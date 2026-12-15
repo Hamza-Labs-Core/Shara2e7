@@ -1,0 +1,13 @@
+[package]
+name="shara2e7-render"
+edition="2024"
+version="0.1.0"
+license = "MPL-2.0"
+
+[dependencies]
+anyhow.workspace=true
+rosoom-render.workspace=true
+shara2e7-core={path="../core"}
+
+[dev-dependencies]
+zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}

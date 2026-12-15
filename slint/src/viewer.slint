@@ -1,0 +1,134 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+
+component Action inherits Rectangle {
+    in property <string> label;
+    in property <color> ink;
+    in property <bool> primary;
+    callback trigger();
+    height: 34px;
+    width: max(34px, title.preferred-width + 24px);
+    border-radius: 6px;
+    background: primary ? #087567 : area.has-hover ? #7c929c33 : transparent;
+    title := Text {
+        text: root.label;
+        color: root.primary ? #ffffff : root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 15px;
+    }
+    area := TouchArea { clicked => { root.trigger(); } }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.trigger(); }
+}
+
+export component Slides inherits Rectangle {
+    in property <image> frame;
+    in property <image> preview;
+    in property <string> notes;
+    in property <string> elapsed;
+    in property <int> current;
+    in property <int> count;
+    in property <bool> presenting;
+    in-out property <bool> dark;
+    callback navigate(int);
+    callback step(int);
+    callback present();
+    callback hit(float,float);
+    pure callback thumbnail(int) -> image;
+    pure callback hidden(int) -> bool;
+    private property <color> ink: dark ? #eef4fa : #1c3144;
+    private property <color> panel: dark ? #202c39 : #ffffff;
+    private property <color> surface: dark ? #111b25 : #e8eef2;
+    private property <float> zoom: 1;
+    private property <length> pan-x;
+    private property <length> pan-y;
+    background: panel;
+    forward-focus: keys;
+    function fit() { zoom = 1; pan-x = 0px; pan-y = 0px; }
+    changed current => { fit(); }
+    changed presenting => { fit(); }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow || event.text == Key.PageDown || event.text == " ") { root.step(1); return accept; }
+            if (event.text == Key.RightArrow || event.text == Key.UpArrow || event.text == Key.PageUp) { root.step(-1); return accept; }
+            if (event.text == Key.Home) { root.navigate(0); return accept; }
+            if (event.text == Key.End) { root.navigate(root.count - 1); return accept; }
+            if (event.text == Key.F5 || (event.text == Key.Escape && root.presenting)) { root.present(); return accept; }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 58px; padding: 12px; spacing: 6px;
+            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; trigger => { root.present(); } }
+            Action { label: root.dark ? "فاتح" : "داكن"; ink: root.ink; trigger => { root.dark = !root.dark; } }
+            Rectangle { horizontal-stretch: 1; }
+            Action { label: "ملاءمة"; ink: root.ink; trigger => { root.fit(); } }
+            Action { label: "−"; ink: root.ink; trigger => { root.zoom = max(0.25,root.zoom / 1.25); } }
+            Text { text: round(root.zoom * 100) + "%"; color: root.ink; vertical-alignment: center; }
+            Action { label: "+"; ink: root.ink; trigger => { root.zoom = min(6,root.zoom * 1.25); } }
+            Rectangle { horizontal-stretch: 1; }
+            Action { label: "‹"; ink: root.ink; trigger => { root.step(1); } }
+            Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
+            Action { label: "›"; ink: root.ink; trigger => { root.step(-1); } }
+            Text { text: "شرائح"; font-weight: 700; font-size: 21px; color: root.ink; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            VerticalLayout {
+                horizontal-stretch: 1;
+                canvas := Rectangle {
+                    clip: true; background: root.surface; vertical-stretch: 1;
+                    property <float> ratio: max(1,root.frame.width) / max(1,root.frame.height);
+                    slide := Image {
+                        source: root.frame; image-fit: fill;
+                        width: max(1px,min(canvas.width - 48px,(canvas.height - 48px) * canvas.ratio)) * root.zoom;
+                        height: self.width / canvas.ratio;
+                        x: (canvas.width - self.width) / 2 + root.pan-x;
+                        y: (canvas.height - self.height) / 2 + root.pan-y;
+                    }
+                    TouchArea {
+                        property <length> origin-x;
+                        property <length> origin-y;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) { keys.focus(); self.origin-x = root.pan-x; self.origin-y = root.pan-y; }
+                            if (e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x) < 4px && abs(self.mouse-y - self.pressed-y) < 4px) {
+                                root.hit((self.mouse-x - slide.x) / slide.width,(self.mouse-y - slide.y) / slide.height);
+                            }
+                        }
+                        moved => { if (self.pressed) { root.pan-x = self.origin-x + self.mouse-x - self.pressed-x; root.pan-y = self.origin-y + self.mouse-y - self.pressed-y; } }
+                    }
+                }
+                VerticalLayout {
+                    height: 120px; padding: 14px; spacing: 6px;
+                    Text { text: "ملاحظات المتحدث"; color: root.ink; font-weight: 700; horizontal-alignment: right; }
+                    notes-view := ScrollView {
+                        Text { width: notes-view.width - 16px; text: root.notes; wrap: word-wrap; color: root.ink; horizontal-alignment: right; vertical-alignment: top; }
+                    }
+                }
+            }
+            if !root.presenting: ListView {
+                width: 194px;
+                for i in root.count: Rectangle {
+                    height: 130px;
+                    Rectangle {
+                        x: 10px; y: 6px; width: parent.width - 20px; height: 118px;
+                        border-radius: 6px; border-width: 2px;
+                        border-color: i == root.current ? #159582 : transparent;
+                        background: root.surface;
+                        Image { source: root.thumbnail(i); y: 7px; height: 84px; width: parent.width; image-fit: contain; }
+                        Text { text: (i + 1) + (root.hidden(i) ? " • مخفية" : ""); color: root.ink; y: 93px; height: 20px; horizontal-alignment: center; }
+                        TouchArea { clicked => { keys.focus(); root.navigate(i); } }
+                    }
+                }
+            }
+            if root.presenting: VerticalLayout {
+                width: 300px; padding: 16px; spacing: 12px;
+                Text { text: root.elapsed; color: root.ink; font-size: 30px; horizontal-alignment: center; }
+                Text { text: "الشريحة التالية"; color: root.ink; horizontal-alignment: right; }
+                Image { source: root.preview; height: 180px; image-fit: contain; }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

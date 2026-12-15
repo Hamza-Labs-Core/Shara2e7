@@ -1,0 +1,13 @@
+[package]
+name="shara2e7-core"
+edition="2024"
+version="0.1.0"
+license = "MPL-2.0"
+
+[dependencies]
+anyhow.workspace=true
+rosoom-core.workspace=true
+nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="6dc2ed8c713b40e14b829b0e297054fa046e28ff"}
+zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}
+roxmltree="0.21"
+image={version="0.25",default-features=false,features=["png","jpeg"]}

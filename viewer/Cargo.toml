@@ -1,0 +1,12 @@
+[package]
+name="shara2e7"
+edition="2024"
+version="0.1.0"
+license = "MPL-2.0"
+
+[dependencies]
+anyhow.workspace=true
+shara2e7-slint={path="../slint"}
+shara2e7-core={path="../core"}
+slint.workspace=true
+image={version="0.25",default-features=false,features=["png"]}
