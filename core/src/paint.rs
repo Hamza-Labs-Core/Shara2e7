@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 pub fn hex(s: &str) -> Option<Color> {
     let s = s.trim_start_matches('#');
@@ -7,16 +8,58 @@ pub fn hex(s: &str) -> Option<Color> {
     let [_, r, g, b] = u32::from_str_radix(s, 16).ok()?.to_be_bytes();
     Some([r, g, b, 255])
 }
-#[derive(Default)]
+fn linear(x: f32) -> f32 {
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+fn srgb(x: f32) -> f32 {
+    if x <= 0.0031308 {
+        x * 12.92
+    } else {
+        1.055 * x.powf(1. / 2.4) - 0.055
+    }
+}
+fn hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let hi = r.max(g).max(b);
+    let lo = r.min(g).min(b);
+    let l = (hi + lo) / 2.;
+    let d = hi - lo;
+    if d <= f32::EPSILON {
+        return [0., 0., l];
+    }
+    let h = if hi == r {
+        (g - b) / d
+    } else if hi == g {
+        (b - r) / d + 2.
+    } else {
+        (r - g) / d + 4.
+    };
+    [h.rem_euclid(6.) * 60., d / (1. - (2. * l - 1.).abs()), l]
+}
+fn rgb([h, s, l]: [f32; 3]) -> [f32; 3] {
+    let a = s.clamp(0., 1.) * l.min(1. - l);
+    [0., 8., 4.].map(|n| {
+        let k = (n + h / 30.).rem_euclid(12.);
+        l - a * (k - 3.).min(9. - k).clamp(-1., 1.)
+    })
+}
+#[derive(Default, Clone)]
 pub struct Theme {
     pub colors: HashMap<String, Color>,
     pub map: HashMap<String, String>,
     pub major: String,
+    pub major_cs: String,
+    pub minor_cs: String,
     pub minor: String,
 }
 impl Theme {
     pub fn new(root: N) -> Self {
         let mut t = Self {
+            major_cs: root.find("majorFont").child("cs").a("typeface").into(),
+            minor_cs: root.find("minorFont").child("cs").a("typeface").into(),
             major: root.find("majorFont").child("latin").a("typeface").into(),
             minor: root.find("minorFont").child("latin").a("typeface").into(),
             ..Default::default()
@@ -29,11 +72,14 @@ impl Theme {
         t
     }
     pub fn color(&self, n: N) -> Option<Color> {
-        let base = n
-            .children()
-            .find(|c| matches!(c.tag(), "srgbClr" | "schemeClr" | "sysClr"))?;
+        let base = n.children().find(|c| {
+            matches!(
+                c.tag(),
+                "srgbClr" | "schemeClr" | "sysClr" | "scrgbClr" | "prstClr"
+            )
+        })?;
         let v = base.a("val");
-        let mut c = match base.tag() {
+        let c = match base.tag() {
             "schemeClr" => {
                 let key = self.map.get(v).map(String::as_str).unwrap_or(match v {
                     "tx1" => "dk1",
@@ -48,47 +94,76 @@ impl Theme {
                     [0, 0, 0, 255]
                 })
             }
-            "sysClr" => hex(base.a("lastClr"))?,
+            "sysClr" => hex(base.a("lastClr")).unwrap_or(match v {
+                "window" | "btnHighlight" | "highlightText" | "menu" => [255; 4],
+                "highlight" => [0, 120, 215, 255],
+                "btnFace" => [240, 240, 240, 255],
+                _ => [0, 0, 0, 255],
+            }),
+            "prstClr" => {
+                let css = v
+                    .replacen("dk", "dark", 1)
+                    .replacen("lt", "light", 1)
+                    .replacen("med", "medium", 1);
+                let col = css.parse::<svgtypes::Color>().ok()?;
+                [col.red, col.green, col.blue, col.alpha]
+            }
+            "scrgbClr" => [0; 4],
             _ => hex(v)?,
         };
-        for op in base.children().filter(Node::is_element) {
-            let k = (op.num("val", 100000.) / 100000.).clamp(-10., 10.);
-            let lo = *c[..3].iter().min()? as f32;
-            let hi = *c[..3].iter().max()? as f32;
-            let l = (hi + lo) * 0.5;
-            let new = if op.tag() == "lumMod" {
-                l * k
-            } else {
-                l + 255. * k
-            }
-            .clamp(0., 255.);
-            for x in &mut c[..3] {
-                let a = *x as f32;
-                *x = match op.tag() {
-                    "lumMod" | "lumOff" => {
-                        new + (a - l) * new.min(255. - new) / l.min(255. - l).max(0.001)
-                    }
-                    "tint" => 255. - (255. - a) * k,
-                    "shade" => a * k,
-                    _ => a,
-                }
-                .round() as u8;
-            }
-            if op.tag() == "alpha" {
-                c[3] = (255. * k).round() as u8
-            }
+        let mut a = c[3] as f32 / 255.;
+        let mut channels = [c[0], c[1], c[2]].map(|x| x as f32 / 255.);
+        if base.tag() == "scrgbClr" {
+            a = 1.;
+            channels = ["r", "g", "b"].map(|k| srgb((base.num(k, 0.) / 100000.).clamp(0., 1.)))
         }
-        Some(c)
+        for op in base.children().filter(Node::is_element).take(64) {
+            let k = op.num("val", 100000.) / 100000.;
+            match op.tag() {
+                "alpha" => a = k,
+                "alphaMod" => a *= k,
+                "alphaOff" => a += k,
+                "tint" | "shade" => {
+                    channels = channels.map(|x| {
+                        srgb(
+                            (linear(x) * k + if op.tag() == "tint" { 1. - k } else { 0. })
+                                .clamp(0., 1.),
+                        )
+                    })
+                }
+                "lumMod" | "lumOff" | "satMod" | "satOff" | "hueMod" | "hueOff" => {
+                    let mut v = hsl(channels);
+                    let i = match &op.tag()[..3] {
+                        "lum" => 2,
+                        "sat" => 1,
+                        _ => 0,
+                    };
+                    if op.tag().ends_with("Mod") {
+                        v[i] *= k
+                    } else if i == 0 {
+                        v[i] += op.num("val", 0.) / 60000.
+                    } else {
+                        v[i] += k
+                    }
+                    v[2] = v[2].clamp(0., 1.);
+                    channels = rgb(v);
+                }
+                _ => {}
+            }
+            a = a.clamp(0., 1.);
+        }
+        Some([channels[0], channels[1], channels[2], a].map(|x| (x * 255.).round() as u8))
     }
     pub fn fill(&self, n: N, b: Box2) -> Option<Fill> {
         let g = n.child("gradFill");
         if g.is_element() {
-            let stops = g
+            let mut stops = g
                 .child("gsLst")
                 .children()
                 .filter_map(|s| Some((s.num("pos", 0.) / 100000., self.color(s)?)))
                 .take(64)
                 .collect::<Vec<_>>();
+            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
             if stops.len() > 1 {
                 let angle = (g.child("lin").num("ang", 0.) / 60000.).to_radians();
                 let (dy, dx) = angle.sin_cos();
@@ -108,67 +183,128 @@ impl Theme {
             return None;
         }
         Some(Stroke {
-            width: n.px("w").clamp(0.5, 256.),
+            cap: match n.a("cap") {
+                "rnd" => LineCap::Round,
+                "sq" => LineCap::Square,
+                _ => LineCap::Butt,
+            },
+            join: if n.child("round").is_element() {
+                LineJoin::Round
+            } else if n.child("bevel").is_element() {
+                LineJoin::Bevel
+            } else {
+                LineJoin::Miter
+            },
+            width: n.num("w", 9525.).clamp(4762.5, 2438400.) / 9525.,
             color: self.color(n.child("solidFill")).unwrap_or(INK),
             ..Default::default()
         })
     }
 }
-pub fn picture(data: &[u8], crop: [f32; 4], repeat: bool, budget: &mut Budget) -> Result<Fill> {
-    budget.spend(data.len())?;
-    let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(64 * MIB as u64);
-    reader.limits(limits);
-    let decoder = reader.into_decoder()?;
-    use image::ImageDecoder;
-    let (w, h) = decoder.dimensions();
-    ensure!(
-        w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 8_388_608,
-        "picture dimensions"
+#[derive(Default)]
+pub struct Pictures {
+    decoded: HashMap<String, image::RgbaImage>,
+    variants: HashMap<(String, [i32; 9], bool), Fill>,
+    pixels: usize,
+}
+pub fn picture(
+    key: &str,
+    data: &[u8],
+    crop: [f32; 4],
+    target: [f32; 4],
+    alpha: f32,
+    repeat: bool,
+    budget: &mut Budget,
+) -> Result<Fill> {
+    let [l, t, r, b] = crop.map(|x| x.clamp(-8., 1.));
+    let [dl, dt, dr, db] = target.map(|x| x.clamp(-8., 1.));
+    let id = (
+        key.to_owned(),
+        [l, t, r, b, dl, dt, dr, db, alpha].map(|x| (x * 100000.).round() as i32),
+        repeat,
     );
-    budget.pixels = budget
-        .pixels
-        .checked_sub((w * h) as usize)
-        .context("pixel budget")?;
-    let img = image::DynamicImage::from_decoder(decoder)?;
-    let [l, t, r, b] = crop.map(|x| x.clamp(0., 1.));
-    let x = (l * w as f32) as u32;
-    let y = (t * h as f32) as u32;
-    let width = ((1. - l - r) * w as f32).round() as u32;
-    let height = ((1. - t - b) * h as f32).round() as u32;
+    if let Some(fill) = budget.pictures.variants.get(&id) {
+        return Ok(fill.clone());
+    }
+    if !budget.pictures.decoded.contains_key(key) {
+        budget.spend(data.len())?;
+        let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        limits.max_alloc = Some(64 * MIB as u64);
+        reader.limits(limits);
+        let decoder = reader.into_decoder()?;
+        use image::ImageDecoder;
+        let (w, h) = decoder.dimensions();
+        ensure!(
+            w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 8_388_608,
+            "picture dimensions"
+        );
+        budget.pixels = budget
+            .pixels
+            .checked_sub((w * h) as usize)
+            .context("pixel budget")?;
+        ensure!(
+            budget.pictures.pixels + (w * h) as usize <= 32 * MIB,
+            "picture cache"
+        );
+        let img = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+        budget.pictures.pixels += (w * h) as usize;
+        budget.pictures.decoded.insert(key.to_owned(), img);
+    }
+    let img = &budget.pictures.decoded[key];
+    let (w, h) = img.dimensions();
+    let (cw, ch, tw, th) = (1. - l - r, 1. - t - b, 1. - dl - dr, 1. - dt - db);
+    ensure!(cw > 0. && ch > 0. && tw > 0. && th > 0., "empty picture");
+    let (ow, oh) = (w as f32 * cw / tw, h as f32 * ch / th);
+    let scale = (4096. / ow.max(oh))
+        .min((4194304. / (ow * oh)).sqrt())
+        .min(1.);
+    let width = (ow * scale).round().max(1.) as u32;
+    let height = (oh * scale).round().max(1.) as u32;
+    let area = (width * height) as usize;
     ensure!(
-        width > 0 && height > 0 && x + width <= w && y + height <= h,
-        "invalid crop"
+        area <= 4194304 && budget.pictures.pixels + area <= 32 * MIB,
+        "picture memory"
     );
-    // Rosoom bounds each pattern to 4096 per side and 4 Mi pixels.
-    let img = img.crop_imm(x, y, width, height);
-    let scale =
-        (4096. / width.max(height) as f32).min((4_194_304. / (width * height) as f32).sqrt());
-    let img = if scale < 1. {
-        img.resize_exact(
-            ((width as f32 * scale) as u32).max(1),
-            ((height as f32 * scale) as u32).max(1),
-            image::imageops::FilterType::Triangle,
-        )
-    } else {
-        img
-    };
-    let (width, height) = (img.width(), img.height());
-    let mut pixels = img.into_rgba8().into_raw();
+    budget.pixels = budget.pixels.checked_sub(area).context("output pixels")?;
+    budget.pictures.pixels += area;
+    let mut pixels = vec![0; area * 4];
+    for y in 0..height {
+        let v = ((y as f32 + 0.5) / height as f32 - dt) / th;
+        let sy = t + v * ch;
+        if !(0.0..1.).contains(&v) || !(0.0..1.).contains(&sy) {
+            continue;
+        }
+        for x in 0..width {
+            let u = ((x as f32 + 0.5) / width as f32 - dl) / tw;
+            let sx = l + u * cw;
+            if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&sx) {
+                continue;
+            }
+            let i = ((y * width + x) * 4) as usize;
+            let p = img.get_pixel(
+                ((sx * w as f32) as u32).min(w - 1),
+                ((sy * h as f32) as u32).min(h - 1),
+            );
+            pixels[i..i + 4].copy_from_slice(&p.0);
+            pixels[i + 3] = (p.0[3] as f32 * alpha).round() as u8;
+        }
+    }
     for p in pixels.chunks_exact_mut(4) {
         for i in 0..3 {
             p[i] = ((p[i] as u16 * p[3] as u16 + 127) / 255) as u8
         }
     }
-    Ok(Fill::Image {
+    let fill = Fill::Image {
         width,
         height,
         rgba: pixels.into(),
         repeat,
-    })
+    };
+    budget.pictures.variants.insert(id, fill.clone());
+    Ok(fill)
 }
 pub fn shape(
     items: &mut Vec<Item>,
@@ -204,6 +340,8 @@ pub fn shape(
             }
             if let Some(path) = pb.finish() {
                 items.push(Item::Shape(Shape {
+                    role: PresetPathFill::Normal,
+                    rule: FillRule::Winding,
                     path,
                     fill: fill.clone(),
                     stroke: stroke.clone(),
@@ -221,8 +359,14 @@ pub fn shape(
     for mut s in preset(if name.is_empty() { "rect" } else { name }, b, &adj)
         .or_else(|_| preset("rect", b, &[]))?
     {
-        s.fill = fill.clone();
-        s.stroke = stroke.clone();
+        if let Some(Fill::Solid(c)) = fill {
+            s.recolor(c)
+        } else if s.role != PresetPathFill::None {
+            s.fill = fill.clone()
+        }
+        if s.stroke.is_some() {
+            s.stroke = stroke.clone();
+        }
         items.push(Item::Shape(s));
     }
     Ok(())
@@ -245,20 +389,40 @@ mod tests {
         .unwrap();
         let mut budget = Budget {
             work: 1024,
-            pixels: 2,
-            glyphs: 0,
+            pixels: 3,
+            ..Default::default()
         };
         let Fill::Image {
             width,
             height,
             rgba,
             repeat,
-        } = picture(bytes.get_ref(), [0.5, 0., 0., 0.], true, &mut budget).unwrap()
+        } = picture(
+            "a",
+            bytes.get_ref(),
+            [0.5, 0., 0., 0.],
+            [0.; 4],
+            1.,
+            true,
+            &mut budget,
+        )
+        .unwrap()
         else {
             panic!()
         };
         assert_eq!((width, height, repeat), (1, 1, true));
         assert_eq!(&*rgba, &[0, 128, 0, 128]);
-        assert!(picture(bytes.get_ref(), [0.; 4], false, &mut budget).is_err());
+        assert!(
+            picture(
+                "a",
+                bytes.get_ref(),
+                [0.; 4],
+                [0.; 4],
+                1.,
+                false,
+                &mut budget
+            )
+            .is_err()
+        );
     }
 }

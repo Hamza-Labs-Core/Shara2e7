@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use nosos_text::{
     Font, Options, Span, Style,
@@ -10,6 +11,13 @@ pub struct Paragraph {
     pub rtl: bool,
     pub reduction: f32,
     pub level: usize,
+    pub bullet_end: usize,
+    pub margin: f32,
+    pub indent: f32,
+    pub before: f32,
+    pub after: f32,
+    pub spacing: Option<f32>,
+    pub leading: f32,
     pub align: String,
     pub spans: Vec<Span>,
     pub colors: Vec<Color>,
@@ -22,6 +30,13 @@ impl Paragraph {
             rtl,
             reduction: 0.,
             level: 0,
+            bullet_end: 0,
+            margin: 0.,
+            indent: 0.,
+            before: 0.,
+            after: 0.,
+            spacing: None,
+            leading: 1.,
             align: String::new(),
             spans: vec![],
             colors: vec![],
@@ -90,49 +105,99 @@ pub fn layout(
     let mut h = 0.;
     let mut col = 0;
     for (i, p) in paras.iter().enumerate() {
-        ensure!(
-            p.text.len() <= 4096 && p.spans.len() <= 256,
-            "paragraph limit"
-        );
-        if p.text.is_empty() {
-            h += p.size;
+        h += p.before;
+        let available = (width - p.margin).max(1.);
+        let mut first = true;
+        let text = &p.text;
+        budget.spend(text.len() * 32 + 128)?;
+        if text.is_empty() {
+            h += p.spacing.unwrap_or(p.size * p.leading) + p.after;
             continue;
         }
-        budget.spend(p.text.len() * 32)?;
-        let available = (width - p.level as f32 * p.size).max(1.);
-        for line in nosos_text::layout(
-            &p.text,
+        let shaped = nosos_text::layout(
+            text,
             &p.spans,
             Options {
                 width: available,
                 rtl: Some(p.rtl),
-                justify: p.align == "just",
+                justify: matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
                 ..Default::default()
             },
-        )
-        .map_err(anyhow::Error::msg)?
-        {
-            budget.glyphs = budget
-                .glyphs
-                .checked_sub(line.glyphs.len())
-                .context("glyph limit")?;
-            let size = line.glyphs.iter().fold(p.size, |s, g| s.max(g.size));
-            let leading = size * 1.25 * (1. - p.reduction);
-            if h + leading > b.h && col + 1 < cols {
+        );
+        let Ok(shaped) = shaped else {
+            s.truncated = true;
+            continue;
+        };
+        for mut line in shaped {
+            if budget.glyphs < line.glyphs.len() {
+                s.truncated = true;
+                break;
+            }
+            budget.glyphs -= line.glyphs.len();
+            let (ascent, descent, gap) = (
+                line.metrics.ascent,
+                line.metrics.descent,
+                line.metrics.line_gap,
+            );
+            if line.truncated {
+                s.truncated = true;
+            }
+            let trim = text
+                .get(line.range.clone())
+                .map_or(text.trim_end().len(), |v| {
+                    line.range.start + v.trim_end().len()
+                });
+            let mut trailing = 0.;
+            for g in &mut line.glyphs {
+                if g.byte >= trim {
+                    trailing += g.advance;
+                }
+            }
+            let advance = p
+                .spacing
+                .unwrap_or((ascent + descent + gap).max(1.) * p.leading)
+                * (1. - p.reduction);
+            if h + advance > b.h && col + 1 < cols {
                 col += 1;
                 h = 0.
             }
-            let offset = match p.align.as_str() {
-                "ctr" | "center" => (available - line.width) / 2.,
-                "r" | "right" => available - line.width,
+            let unused = available - line.width + trailing;
+            let align = match p.align.as_str() {
+                "ctr" | "center" => unused / 2.,
+                "r" | "right" => unused,
                 "l" | "left" => 0.,
-                _ if p.rtl => available - line.width,
+                "end" if !p.rtl => unused,
+                "end" => 0.,
+                _ if p.rtl => unused,
                 _ => 0.,
             };
-            let x = b.x + col as f32 * width + offset + if p.rtl { 0. } else { width - available };
-            lines.push((i, x, h + size, line));
-            h += leading;
+            if first && p.bullet_end > 0 && p.indent < 0. {
+                let advance = line
+                    .glyphs
+                    .iter()
+                    .filter(|g| g.byte < p.bullet_end)
+                    .map(|g| g.advance)
+                    .sum::<f32>();
+                for g in &mut line.glyphs {
+                    if g.byte >= p.bullet_end {
+                        g.x += (-p.indent - advance).max(0.)
+                    }
+                }
+            }
+            let indent = if first { p.indent } else { 0. };
+            let x = b.x
+                + col as f32 * width
+                + align
+                + if p.rtl {
+                    -trailing - indent
+                } else {
+                    p.margin + indent
+                };
+            lines.push((i, x, h + ascent, line));
+            h += advance;
+            first = false;
         }
+        h += p.after;
     }
     let dy = if col > 0 {
         0.
@@ -163,9 +228,15 @@ pub fn layout(
             }
             if let Some(path) = pb.finish() {
                 s.page.items.push(Item::Shape(Shape {
+                    role: PresetPathFill::Normal,
+                    rule: FillRule::Winding,
                     path,
                     fill: Some(Fill::Solid(
-                        paras[i].colors.get(span).copied().unwrap_or(INK),
+                        paras[i]
+                            .colors
+                            .get(span.unwrap_or(0))
+                            .copied()
+                            .unwrap_or(INK),
                     )),
                     stroke: None,
                 }))

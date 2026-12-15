@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! CPU rendering at the slide aspect ratio.
 use anyhow::Result;
 pub use rosoom_render::sk::Pixmap;

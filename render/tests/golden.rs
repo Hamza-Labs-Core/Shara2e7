@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use shara2e7_render::{Pixmap, render};
 use std::io::{Cursor, Write};
 
@@ -90,4 +91,78 @@ fn english() {
 #[test]
 fn arabic() {
     golden("arabic", true)
+}
+
+fn pptx(table: bool) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+    let mut part = |name: &str, xml: &str| {
+        z.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(xml.as_bytes()).unwrap();
+    };
+    part(
+        "ppt/presentation.xml",
+        r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="a"/></sldIdLst><sldSz cx="9144000" cy="5143500"/></presentation>"#,
+    );
+    part(
+        "ppt/_rels/presentation.xml.rels",
+        r#"<Relationships><Relationship Id="a" Target="slides/one.xml"/></Relationships>"#,
+    );
+    part(
+        "ppt/slides/_rels/one.xml.rels",
+        r#"<Relationships><Relationship Id="l" Type="x/slideLayout" Target="../layouts/layout.xml"/></Relationships>"#,
+    );
+    part(
+        "ppt/layouts/layout.xml",
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><nvPr><ph idx="7" type="title"/></nvPr></nvSpPr><spPr><xfrm><off x="381000" y="285750"/><ext cx="8382000" cy="1428750"/></xfrm></spPr><txBody><lstStyle><lvl1pPr><defRPr sz="3300" b="1"><solidFill><srgbClr val="075C67"/></solidFill></defRPr></lvl1pPr></lstStyle></txBody></sp></spTree></cSld></sldLayout>"#,
+    );
+    let content = if table {
+        r#"<graphicFrame><xfrm><off x="476250" y="1810000"/><ext cx="8191500" cy="1714500"/></xfrm><tbl><tblPr rtl="1" firstRow="1" bandRow="1"><tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</tableStyleId></tblPr><tblGrid><gridCol w="4095750"/><gridCol w="4095750"/></tblGrid>
+        <tr h="857250"><tc><txBody><p><pPr rtl="1"/><r><t>المدينة</t></r></p></txBody><tcPr anchor="ctr"/></tc><tc><txBody><p><pPr rtl="1"/><r><t>الدولة</t></r></p></txBody><tcPr anchor="ctr"/></tc></tr>
+        <tr h="857250"><tc><txBody><p><pPr rtl="1"/><r><t>الإسكندرية</t></r></p></txBody><tcPr anchor="ctr"/></tc><tc><txBody><p><pPr rtl="1"/><r><t>مصر</t></r></p></txBody><tcPr anchor="ctr"/></tc></tr></tbl></graphicFrame>"#
+    } else {
+        r#"<sp><spPr><xfrm><off x="381000" y="1714500"/><ext cx="8382000" cy="3124200"/></xfrm></spPr><txBody><lstStyle><lvl1pPr rtl="1"><defRPr sz="2500"><cs typeface="Noto Naskh Arabic"/></defRPr></lvl1pPr></lstStyle>
+        <p><pPr><buChar char="•"/></pPr><r><t>شَواطِئُ البَحْرِ المُتَوَسِّطِ</t></r><br/><r><t>مِنَ الإِسْكَنْدَرِيَّةِ إِلَى البُنْدُقِيَّةِ</t></r></p>
+        <p><pPr><buAutoNum type="arabicPeriod"/></pPr><r><t>رحلة بين الموانئ</t></r></p></txBody></sp>"#
+    };
+    part(
+        "ppt/slides/one.xml",
+        &format!(
+            r#"<sld><cSld><bg><bgPr><solidFill><srgbClr val="F9F4E9"/></solidFill></bgPr></bg><spTree><sp><nvSpPr><nvPr><ph idx="7"/></nvPr></nvSpPr><txBody><p><pPr rtl="1"/><r><t>مدن على الماء</t></r></p></txBody></sp>{content}</spTree></cSld></sld>"#
+        ),
+    );
+    z.finish().unwrap().into_inner()
+}
+fn compare_pptx(name: &str, table: bool) {
+    let bytes = pptx(table);
+    let deck = shara2e7_core::open(&bytes).unwrap();
+    let slide = &deck.slides[0];
+    assert!(!slide.truncated && slide.paragraphs.len() >= 3);
+    let frame = render(slide, 960).unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let png = dir.join(format!("{name}.png"));
+    if std::env::var_os("UPDATE_GOLDENS").is_some() {
+        frame.save_png(&png).unwrap();
+        std::fs::write(dir.join(format!("{name}.pptx")), bytes).unwrap();
+    }
+    let expected = Pixmap::load_png(png).unwrap();
+    assert_eq!(
+        (frame.width(), frame.height()),
+        (expected.width(), expected.height())
+    );
+    let changed = frame
+        .data()
+        .iter()
+        .zip(expected.data())
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    assert!(changed < 100, "{changed} channel samples differ")
+}
+#[test]
+fn pptx_arabic_breaks_bullets_and_placeholder() {
+    compare_pptx("pptx-text", false)
+}
+#[test]
+fn pptx_rtl_table() {
+    compare_pptx("pptx-table", true)
 }

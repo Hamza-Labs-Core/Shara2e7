@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use nosos_text::Font;
 use paint::{hex, picture, shape};
@@ -15,36 +16,69 @@ fn dim(s: &str) -> f32 {
     }
     number(s, 0.)
 }
-struct Styles<'a>(HashMap<&'a str, N<'a>>);
+// ODF style names are only unique within a part and family.
+struct Styles<'a>(HashMap<(bool, &'a str, &'a str), N<'a>>, N<'a>);
 impl<'a> Styles<'a> {
-    fn get(&self, n: N<'a>, key: &str) -> &'a str {
-        let mut node = n;
-        for _ in 0..10 {
-            if !node.a(key).is_empty() {
-                return node.a(key);
+    fn lookup(&self, n: N, family: &str, name: &str) -> Option<N<'a>> {
+        if name.is_empty() {
+            return None;
+        }
+        let local = std::ptr::eq(n.document(), self.1.document());
+        for part in [local, false] {
+            for key in [family, ""] {
+                if let Some(node) = self.0.get(&(part, key, name)) {
+                    return Some(*node);
+                }
             }
-            if node.tag() == "style" || node.tag() == "page-layout" {
-                for c in node.children().filter(Node::is_element).take(32) {
-                    if !c.a(key).is_empty() {
-                        return c.a(key);
+        }
+        None
+    }
+    fn get(&self, n: N<'a>, key: &str) -> &'a str {
+        self.property(n, key, 0)
+    }
+    fn property(&self, n: N<'a>, key: &str, depth: usize) -> &'a str {
+        if depth >= 10 {
+            return "";
+        }
+        if !n.a(key).is_empty() {
+            return n.a(key);
+        }
+        if matches!(n.tag(), "style" | "page-layout") {
+            for c in n.children().filter(Node::is_element).take(32) {
+                if !c.a(key).is_empty() {
+                    return c.a(key);
+                }
+            }
+            return self
+                .lookup(n, n.a("family"), n.a("parent-style-name"))
+                .map_or("", |p| self.property(p, key, depth + 1));
+        }
+        for a in n.attributes().filter(|a| a.name() == "style-name") {
+            let family = match n.tag() {
+                "page" | "master-page" => "drawing-page",
+                "p" => "paragraph",
+                "span" => "text",
+                "table-cell" => "table-cell",
+                _ if a.namespace().is_some_and(|ns| ns.contains("presentation")) => "presentation",
+                _ => "graphic",
+            };
+            for fam in [family, "presentation", "graphic"] {
+                if let Some(style) = self.lookup(n, fam, a.value()) {
+                    let value = self.property(style, key, depth + 1);
+                    if !value.is_empty() {
+                        return value;
                     }
                 }
             }
-            let name = if node.tag() == "style" {
-                node.a("parent-style-name")
-            } else {
-                node.a("style-name")
-            };
-            if name.is_empty() {
-                break;
-            }
-            let Some(next) = self.0.get(name) else { break };
-            node = *next;
         }
         ""
     }
     fn bounds(&self, n: N, root: N) -> Box2 {
-        let layout = self.0.get(root.a("presentation-page-layout-name"));
+        let layout = self.lookup(
+            root,
+            "presentation-page-layout",
+            root.a("presentation-page-layout-name"),
+        );
         let placeholder = layout.and_then(|l| {
             l.children()
                 .take(64)
@@ -61,6 +95,7 @@ impl<'a> Styles<'a> {
     }
     fn text(&self, n: N<'a>, b: Box2, s: &mut Slide, budget: &mut Budget) -> Result<()> {
         let mut paras = vec![];
+        let mut numbered = HashMap::new();
         for p in n.descendants().filter(|p| p.tag() == "p") {
             budget.spend(512)?;
             let prop = |k: &str| {
@@ -76,17 +111,54 @@ impl<'a> Styles<'a> {
                 size,
                 prop("writing-mode").starts_with("rl")
                     || prop("direction") == "rtl"
-                    || content(p)
-                        .chars()
-                        .any(|c| ('\u{600}'..='\u{8ff}').contains(&c)),
+                    || prop("writing-mode").is_empty()
+                        && prop("direction").is_empty()
+                        && content(p)
+                            .chars()
+                            .any(|c| ('\u{600}'..='\u{8ff}').contains(&c)),
             );
             budget.spend(prop("text-align").len())?;
             para.align = prop("text-align").into();
-            if p.ancestors().any(|v| v.tag() == "list-item") {
-                para.push("• ", Font::resolve("Arial", false, false), size, INK)
+            if let Some(item) = p.ancestors().find(|v| v.tag() == "list-item") {
+                let list = item.parent().unwrap_or(item);
+                let def = self.lookup(list, "list-style", list.a("style-name"));
+                let level = item.ancestors().filter(|v| v.tag() == "list").count();
+                let num = def.and_then(|d| {
+                    d.children().find(|v| {
+                        v.tag() == "list-level-style-number" && v.num("level", 1.) as usize == level
+                    })
+                });
+                let label = if let Some(fmt) = num {
+                    let count = numbered
+                        .entry(list.id())
+                        .or_insert(fmt.num("start-value", 1.) as u32);
+                    if !item.a("start-value").is_empty() {
+                        *count = item.num("start-value", 1.) as u32
+                    }
+                    let label = format!("{}{count}{} ", fmt.a("num-prefix"), fmt.a("num-suffix"));
+                    *count = count.saturating_add(1);
+                    label
+                } else {
+                    "• ".into()
+                };
+                budget.spend(label.len())?;
+                para.push(&label, Font::resolve("Arial", false, false), size, INK)
             }
-            for t in p.descendants().filter(Node::is_text) {
+            for t in p
+                .descendants()
+                .filter(|t| t.is_text() || matches!(t.tag(), "s" | "tab" | "line-break"))
+            {
                 ensure!(para.spans.len() < 256, "span limit");
+                let spaces;
+                let text = match t.tag() {
+                    "s" => {
+                        spaces = " ".repeat(t.num("c", 1.).clamp(1., 1024.) as usize);
+                        &spaces
+                    }
+                    "line-break" => "\n",
+                    "tab" => "\t",
+                    _ => t.text().unwrap_or(""),
+                };
                 let parent = t.parent().unwrap_or(p);
                 let style = |k: &str| {
                     let v = self.get(parent, k);
@@ -96,7 +168,7 @@ impl<'a> Styles<'a> {
                 ensure!(font.len() < 256, "font name");
                 let sz = dim(style("font-size"));
                 para.push(
-                    t.text().unwrap_or(""),
+                    text,
                     Font::resolve(
                         font,
                         style("font-weight") == "bold",
@@ -132,30 +204,32 @@ impl<'a> Styles<'a> {
             if n.tag() == "notes" || n.yes("placeholder") {
                 continue;
             }
+            let start = s.page.items.len();
+            let links = s.page.links.len();
+            let transform = transform(n.a("transform"));
+            if !transform.is_valid() || max_scale(transform) > 1000. {
+                s.truncated = true;
+                continue;
+            }
             if matches!(n.tag(), "g" | "a") {
-                let start = s.page.items.len();
-                let links = s.page.links.len();
                 self.draw(n, s, parts, deck, budget, depth + 1)?;
-                if let Some(args) = n
-                    .a("transform")
-                    .strip_prefix("translate(")
-                    .and_then(|v| v.split(')').next())
-                {
-                    let mut values = args.split_whitespace().map(dim);
-                    let transform = Transform::from_translate(
-                        values.next().unwrap_or(0.),
-                        values.next().unwrap_or(0.),
-                    );
-                    for (r, _) in &mut s.page.links[links..] {
-                        r.x += transform.tx;
-                        r.y += transform.ty;
-                    }
-                    let items = s.page.items.split_off(start);
-                    s.page.items.push(Item::Group {
-                        transform,
-                        clip: None,
-                        items,
+                apply(s, start, links, transform);
+                continue;
+            }
+            if n.tag() == "line" {
+                if self.get(n, "stroke") != "none" {
+                    let points = [("x1", "y1"), ("x2", "y2")]
+                        .map(|(x, y)| (dim(n.a(x)), dim(n.a(y))))
+                        .to_vec();
+                    s.page.items.push(Item::Connector {
+                        points,
+                        stroke: Stroke {
+                            color: hex(self.get(n, "stroke-color")).unwrap_or(INK),
+                            width: dim(self.get(n, "stroke-width")).clamp(1., 256.),
+                            ..Default::default()
+                        },
                     });
+                    apply(s, start, links, transform);
                 }
                 continue;
             }
@@ -169,7 +243,10 @@ impl<'a> Styles<'a> {
                 .chain(n.parent().filter(|v| v.tag() == "a"))
             {
                 let url = a.a("href");
-                budget.spend(url.len() * 2)?;
+                budget.spend(256 + url.len() * 2)?;
+                if url.trim().is_empty() {
+                    continue;
+                }
                 s.page.links.push((b, url.into()));
                 if !url.starts_with('#') {
                     deck.external.push(url.into())
@@ -185,28 +262,41 @@ impl<'a> Styles<'a> {
                 .children()
                 .find(|v| matches!(v.tag(), "object" | "plugin" | "applet"));
             if image.is_element() || object.is_some() {
-                let href = object.unwrap_or(image).a("href");
-                let path = resolve("content.xml", href);
-                if path.is_none() || !parts.contains_key(path.as_deref().unwrap_or("")) {
-                    deck.external.push(href.into())
+                fill = None;
+                for source in n
+                    .children()
+                    .filter(|v| matches!(v.tag(), "image" | "plugin" | "object" | "applet"))
+                {
+                    let href = source.a("href");
+                    budget.spend(128 + href.len())?;
+                    let Some(key) = resolve("content.xml", href).filter(|k| parts.contains_key(k))
+                    else {
+                        if !href.is_empty() {
+                            deck.external.push(href.into())
+                        }
+                        continue;
+                    };
+                    if source.tag() == "image" && fill.is_none() {
+                        fill =
+                            picture(&key, &parts[&key], [0.; 4], [0.; 4], 1., false, budget).ok();
+                    }
                 }
-                fill = path
-                    .and_then(|k| parts.get(&k))
-                    .filter(|_| image.is_element())
-                    .and_then(|data| picture(data, [0.; 4], false, budget).ok());
                 if fill.is_none() {
                     s.page.items.push(Item::Placeholder {
                         bounds: b,
-                        reference: href.into(),
+                        reference: object.unwrap_or(image).a("href").into(),
                     });
+                    apply(s, start, links, transform);
                     continue;
                 }
             }
-            let stroke = hex(self.get(n, "stroke-color")).map(|color| Stroke {
-                color,
-                width: dim(self.get(n, "stroke-width")).clamp(1., 256.),
-                ..Default::default()
-            });
+            let stroke = hex(self.get(n, "stroke-color"))
+                .filter(|_| self.get(n, "stroke") != "none")
+                .map(|color| Stroke {
+                    color,
+                    width: dim(self.get(n, "stroke-width")).clamp(1., 256.),
+                    ..Default::default()
+                });
             let preset = match n.tag() {
                 "ellipse" => "ellipse",
                 "custom-shape" => n
@@ -215,7 +305,27 @@ impl<'a> Styles<'a> {
                     .trim_start_matches("ooxml-"),
                 _ => "rect",
             };
-            if fill.is_some() || stroke.is_some() {
+            if matches!(n.tag(), "polygon" | "polyline" | "path") {
+                if let Some(path) = geometry(n, b) {
+                    s.page.items.push(Item::Shape(Shape {
+                        path,
+                        role: PresetPathFill::Normal,
+                        rule: FillRule::Winding,
+                        fill,
+                        stroke,
+                    }))
+                }
+            } else if fill.is_some() || stroke.is_some() {
+                let preset = match preset {
+                    "rectangle" => "rect",
+                    "round-rectangle" => "roundRect",
+                    "right-arrow" => "rightArrow",
+                    "left-arrow" => "leftArrow",
+                    "isosceles-triangle" => "triangle",
+                    "circle" => "ellipse",
+                    "star5" => "star5",
+                    v => v,
+                };
                 shape(&mut s.page.items, b, preset, fill, stroke, None)?
             }
             let table = n.child("table");
@@ -257,6 +367,7 @@ impl<'a> Styles<'a> {
             } else {
                 self.text(n, b, s, budget)?
             }
+            apply(s, start, links, transform);
         }
         Ok(())
     }
@@ -265,19 +376,22 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
     let doc = xml(parts, "content.xml", budget)?;
     let styles = xml(parts, "styles.xml", budget)?;
     let mut deck = Deck::default();
-    let lookup = Styles(
-        styles
-            .descendants()
-            .chain(doc.descendants())
-            .filter(|n| {
-                matches!(
-                    n.tag(),
-                    "style" | "page-layout" | "master-page" | "presentation-page-layout"
-                )
-            })
-            .map(|n| (n.a("name"), n))
-            .collect(),
-    );
+    let mut lookup = Styles(HashMap::new(), doc.root());
+    for (local, doc) in [(false, &styles), (true, &doc)] {
+        for n in doc.descendants().filter(|n| {
+            matches!(
+                n.tag(),
+                "style" | "master-page" | "page-layout" | "presentation-page-layout" | "list-style"
+            )
+        }) {
+            let family = if n.tag() == "style" {
+                n.a("family")
+            } else {
+                n.tag()
+            };
+            lookup.0.insert((local, family, n.a("name")), n);
+        }
+    }
     for page in doc
         .root_element()
         .find("presentation")
@@ -285,22 +399,20 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
         .filter(|n| n.tag() == "page")
     {
         ensure!(deck.slides.len() < 512, "slide limit");
+        budget.begin();
         let master = lookup
-            .0
-            .get(page.a("master-page-name"))
-            .copied()
+            .lookup(styles.root(), "master-page", page.a("master-page-name"))
+            .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
             .unwrap_or(doc.root());
         let layout = lookup
-            .0
-            .get(master.a("page-layout-name"))
-            .copied()
+            .lookup(master, "page-layout", master.a("page-layout-name"))
             .unwrap_or(doc.root());
         let w = dim(lookup.get(layout, "page-width"));
         let h = dim(lookup.get(layout, "page-height"));
         let mut s = Slide::new(
             if w > 0. { w } else { 1280. },
             if h > 0. { h } else { 720. },
-            page.a("visibility") == "hidden",
+            lookup.get(page, "visibility") == "hidden",
         )?;
         s.page.name = page.a("name").into();
         if page.child("notes").is_element() {
@@ -312,22 +424,159 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
                 .collect::<Vec<_>>()
                 .join("\n");
         }
-        for layer in [master, page].into_iter().filter(Node::is_element) {
-            budget.spend(layer.range().len())?;
-            if let Some(c) = hex(lookup.get(layer, "fill-color")) {
-                let b = s.canvas();
-                shape(
-                    &mut s.page.items,
-                    b,
-                    "rect",
-                    Some(Fill::Solid(c)),
-                    None,
-                    None,
-                )?
-            }
-            lookup.draw(layer, &mut s, parts, &mut deck, budget, 0)?;
+        let background =
+            if !lookup.get(page, "fill").is_empty() || !lookup.get(page, "fill-color").is_empty() {
+                page
+            } else {
+                master
+            };
+        if lookup.get(background, "fill") != "none"
+            && let Some(color) = hex(lookup.get(background, "fill-color"))
+        {
+            let b = s.canvas();
+            shape(
+                &mut s.page.items,
+                b,
+                "rect",
+                Some(Fill::Solid(color)),
+                None,
+                None,
+            )?;
         }
+        for layer in [master, page].into_iter().filter(Node::is_element) {
+            if layer == master
+                && matches!(
+                    lookup.get(page, "background-objects-visible"),
+                    "false" | "0"
+                )
+            {
+                continue;
+            }
+            if budget.spend(layer.range().len()).is_err()
+                || lookup
+                    .draw(layer, &mut s, parts, &mut deck, budget, 0)
+                    .is_err()
+            {
+                s.truncated = true;
+            }
+        }
+        budget.retain(&mut s);
         deck.slides.push(s);
     }
     Ok(deck)
+}
+
+fn numbers(s: &str) -> impl Iterator<Item = f32> + '_ {
+    s.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|x| !x.is_empty())
+        .map(dim)
+}
+fn transform(spec: &str) -> Transform {
+    let mut tr = Transform::identity();
+    for op in spec.split(')').take(16) {
+        let Some((name, args)) = op.split_once('(') else {
+            continue;
+        };
+        let mut vals = numbers(args);
+        let x = vals.next().unwrap_or(0.);
+        let t = match name.trim() {
+            "translate" => Transform::from_translate(x, vals.next().unwrap_or(0.)),
+            "rotate" => Transform::from_rotate(-x.to_degrees()),
+            "scale" => Transform::from_scale(x, vals.next().unwrap_or(x)),
+            "matrix" => Transform::from_row(
+                x,
+                vals.next().unwrap_or(0.),
+                vals.next().unwrap_or(0.),
+                vals.next().unwrap_or(1.),
+                vals.next().unwrap_or(0.),
+                vals.next().unwrap_or(0.),
+            ),
+            _ => continue,
+        };
+        tr = t.pre_concat(tr);
+    }
+    tr
+}
+fn apply(s: &mut Slide, start: usize, links: usize, t: Transform) {
+    if t.is_identity() {
+        return;
+    }
+    for (r, _) in &mut s.page.links[links..] {
+        if let Some(rect) =
+            usvg::tiny_skia_path::Rect::from_xywh(r.x, r.y, r.w, r.h).and_then(|r| r.transform(t))
+        {
+            *r = Box2::new(rect.left(), rect.top(), rect.width(), rect.height())
+        }
+    }
+    for item in &mut s.page.items[start..] {
+        match item {
+            Item::Shape(sh) => {
+                if let Some(path) = sh.path.clone().transform(t) {
+                    sh.path = path
+                }
+                if let Some(Fill::Linear { start, end, .. }) = &mut sh.fill {
+                    *start = point(t, *start);
+                    *end = point(t, *end)
+                }
+            }
+            Item::Connector { points, .. } => {
+                for p in points {
+                    *p = point(t, *p)
+                }
+            }
+            Item::Placeholder { bounds, .. } => {
+                (bounds.x, bounds.y) = point(t, (bounds.x, bounds.y))
+            }
+            _ => {}
+        }
+    }
+}
+fn point(t: Transform, (x, y): (f32, f32)) -> (f32, f32) {
+    (t.sx * x + t.kx * y + t.tx, t.ky * x + t.sy * y + t.ty)
+}
+fn geometry(n: N, b: Box2) -> Option<Path> {
+    let mut v = numbers(n.a("viewBox"));
+    let x = v.next().unwrap_or(0.);
+    let y = v.next().unwrap_or(0.);
+    let sx = b.w / v.next().unwrap_or(b.w).max(0.001);
+    let sy = b.h / v.next().unwrap_or(b.h).max(0.001);
+    let mut p = PathBuilder::new();
+    if n.tag() == "path" {
+        use svgtypes::SimplePathSegment::*;
+        for seg in svgtypes::SimplifyingPathParser::from(n.a("d")).take(4096) {
+            match seg.ok()? {
+                MoveTo { x, y } => p.move_to(x as f32, y as f32),
+                LineTo { x, y } => p.line_to(x as f32, y as f32),
+                CurveTo {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    x,
+                    y,
+                } => p.cubic_to(
+                    x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32,
+                ),
+                Quadratic { x1, y1, x, y } => p.quad_to(x1 as f32, y1 as f32, x as f32, y as f32),
+                ClosePath => p.close(),
+            }
+        }
+    } else {
+        let mut points = numbers(n.a("points"));
+        p.move_to(points.next()?, points.next()?);
+        while let (Some(x), Some(y)) = (points.next(), points.next()) {
+            p.line_to(x, y)
+        }
+        if n.tag() == "polygon" {
+            p.close()
+        }
+    }
+    p.finish()?.transform(Transform::from_row(
+        sx,
+        0.,
+        0.,
+        sy,
+        b.x - sx * x,
+        b.y - sy * y,
+    ))
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { ListView, ScrollView } from "std-widgets.slint";
 
 component Action inherits Rectangle {
@@ -33,7 +34,7 @@ export component Slides inherits Rectangle {
     in-out property <bool> dark;
     callback navigate(int);
     callback step(int);
-    callback present();
+    callback present();callback about();callback boundary(bool);in property <string> error;
     callback hit(float,float);
     pure callback thumbnail(int) -> image;
     pure callback hidden(int) -> bool;
@@ -46,14 +47,18 @@ export component Slides inherits Rectangle {
     background: panel;
     forward-focus: keys;
     function fit() { zoom = 1; pan-x = 0px; pan-y = 0px; }
-    changed current => { fit(); }
-    changed presenting => { fit(); }
+    changed current => { fit(); reveal(); }
+    function reveal(){
+        if (current * 130px + rail.content-y < 0px) { rail.content-y = -current * 130px; }
+        if ((current + 1) * 130px + rail.content-y > rail.height) { rail.content-y = min(0px,rail.height - (current + 1) * 130px); }
+    }
+    changed presenting => { fit(); keys.focus(); reveal(); }
     keys := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.LeftArrow || event.text == Key.DownArrow || event.text == Key.PageDown || event.text == " ") { root.step(1); return accept; }
-            if (event.text == Key.RightArrow || event.text == Key.UpArrow || event.text == Key.PageUp) { root.step(-1); return accept; }
-            if (event.text == Key.Home) { root.navigate(0); return accept; }
-            if (event.text == Key.End) { root.navigate(root.count - 1); return accept; }
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == Key.PageDown || event.text == " " || event.text == Key.Return || event.text == "n" || event.text == "N") { root.step(1); return accept; }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow || event.text == Key.PageUp || event.text == "P" || event.text == "p") { root.step(-1); return accept; }
+            if (event.text == Key.Home) { root.boundary(false); return accept; }
+            if (event.text == Key.End) { root.boundary(true); return accept; }
             if (event.text == Key.F5 || (event.text == Key.Escape && root.presenting)) { root.present(); return accept; }
             return reject;
         }
@@ -61,23 +66,25 @@ export component Slides inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             height: 58px; padding: 12px; spacing: 6px;
-            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; trigger => { root.present(); } }
-            Action { label: root.dark ? "فاتح" : "داكن"; ink: root.ink; trigger => { root.dark = !root.dark; } }
+            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; trigger => { keys.focus(); root.present(); } }
+            Action { label: "حول"; ink:root.ink;trigger => { keys.focus();root.about(); } }
+            Action { label: root.dark ? "فاتح" : "داكن"; ink: root.ink; trigger => { keys.focus(); root.dark = !root.dark; } }
             Rectangle { horizontal-stretch: 1; }
-            Action { label: "ملاءمة"; ink: root.ink; trigger => { root.fit(); } }
-            Action { label: "−"; ink: root.ink; trigger => { root.zoom = max(0.25,root.zoom / 1.25); } }
+            Action { label: "ملاءمة"; ink: root.ink; trigger => { keys.focus(); root.fit(); } }
+            Action { label: "−"; ink: root.ink; trigger => { keys.focus(); root.zoom = max(0.25,root.zoom / 1.25); } }
             Text { text: round(root.zoom * 100) + "%"; color: root.ink; vertical-alignment: center; }
-            Action { label: "+"; ink: root.ink; trigger => { root.zoom = min(6,root.zoom * 1.25); } }
+            Action { label: "+"; ink: root.ink; trigger => { keys.focus(); root.zoom = min(6,root.zoom * 1.25); } }
             Rectangle { horizontal-stretch: 1; }
-            Action { label: "‹"; ink: root.ink; trigger => { root.step(1); } }
+            Action { label: "‹"; ink: root.ink; trigger => { keys.focus(); root.step(1); } }
             Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
-            Action { label: "›"; ink: root.ink; trigger => { root.step(-1); } }
+            Action { label: "›"; ink: root.ink; trigger => { keys.focus(); root.step(-1); } }
             Text { text: "شرائح"; font-weight: 700; font-size: 21px; color: root.ink; vertical-alignment: center; }
         }
         HorizontalLayout {
             VerticalLayout {
                 horizontal-stretch: 1;
                 canvas := Rectangle {
+                    if root.error != "": Text { text: root.error; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
                     clip: true; background: root.surface; vertical-stretch: 1;
                     property <float> ratio: max(1,root.frame.width) / max(1,root.frame.height);
                     slide := Image {
@@ -103,12 +110,13 @@ export component Slides inherits Rectangle {
                     height: 120px; padding: 14px; spacing: 6px;
                     Text { text: "ملاحظات المتحدث"; color: root.ink; font-weight: 700; horizontal-alignment: right; }
                     notes-view := ScrollView {
+                        TouchArea { clicked => { keys.focus(); } }
                         Text { width: notes-view.width - 16px; text: root.notes; wrap: word-wrap; color: root.ink; horizontal-alignment: right; vertical-alignment: top; }
                     }
                 }
             }
-            if !root.presenting: ListView {
-                width: 194px;
+            rail := ListView { visible: !root.presenting;
+                width: root.presenting ? 0px : 194px;
                 for i in root.count: Rectangle {
                     height: 130px;
                     Rectangle {

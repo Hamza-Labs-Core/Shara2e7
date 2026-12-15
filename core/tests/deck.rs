@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use shara2e7_core::{Fill, Item, open};
 use std::io::{Cursor, Write};
 fn archive(parts: &[(&str, &str)]) -> Vec<u8> {
@@ -122,7 +123,7 @@ fn xml_limits() {
 }
 #[test]
 fn odp() {
-    let d=open(&archive(&[("content.xml",r#"<presentation><page visibility="hidden"><frame x="1cm" width="4in" height="1in"><text-box><p>مرحبا</p></text-box></frame><notes><p>Note</p></notes></page></presentation>"#)])).unwrap();
+    let d=open(&archive(&[("content.xml",r#"<presentation><style name="dp" family="drawing-page"><drawing-page-properties visibility="hidden"/></style><page style-name="dp"><frame x="1cm" width="4in" height="1in"><text-box><p>مرحبا</p></text-box></frame><notes><p>Note</p></notes></page></presentation>"#)])).unwrap();
     assert_eq!(d.slides[0].notes, "Note");
     assert!(d.slides[0].hidden);
     assert_eq!(d.slides[0].paragraphs.len(), 1);
@@ -143,7 +144,10 @@ fn transformed_custom_geometry() {
         panic!()
     };
     assert_eq!(shape.path.bounds().width(), 80.);
-    assert!(matches!(shape.fill, Some(Fill::Solid([90, 90, 90, 255]))));
+    assert!(matches!(
+        shape.fill,
+        Some(Fill::Solid([162, 162, 162, 255]))
+    ));
 }
 #[test]
 fn automatic_numbering() {
@@ -179,5 +183,10 @@ fn text_respects_frame_origin() {
     let Item::Shape(shape) = &d.slides[0].page.items[0] else {
         panic!()
     };
-    assert!(shape.path.bounds().top() >= 288. && shape.path.bounds().left() >= 192.);
+    let origin=open(&archive(&[("content.xml",r#"<presentation><page><frame width="4in" height="1in"><p>Hello</p></frame></page></presentation>"#)])).unwrap();
+    let Item::Shape(base) = &origin.slides[0].page.items[0] else {
+        panic!()
+    };
+    assert_eq!(shape.path.bounds().left(), base.path.bounds().left() + 192.);
+    assert_eq!(shape.path.bounds().top(), base.path.bounds().top() + 288.);
 }

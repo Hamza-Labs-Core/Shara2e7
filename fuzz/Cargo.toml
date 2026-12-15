@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 [package]
 name = "shara2e7-fuzz"
 version = "0.0.0"

@@ -2005,6 +2005,8 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
  "moxcms",
  "num-traits",
  "png",
@@ -2539,6 +2541,20 @@ name = "nosos-text"
 version = "0.1.0"
 source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=6dc2ed8c713b40e14b829b0e297054fa046e28ff#6dc2ed8c713b40e14b829b0e297054fa046e28ff"
 dependencies = [
+ "hyphenation",
+ "rustybuzz",
+ "unicode-bidi",
+ "unicode-joining-type",
+ "unicode-linebreak",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "nosos-text"
+version = "0.1.0"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=8f77d80466b5157323957d68b8969c7dc1ed5aa3#8f77d80466b5157323957d68b8969c7dc1ed5aa3"
+dependencies = [
+ "fontdb",
  "hyphenation",
  "rustybuzz",
  "unicode-bidi",
@@ -3410,7 +3426,7 @@ dependencies = [
 [[package]]
 name = "rosoom-core"
 version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom#9a322bab022fc895249bced5ba4b07e7c1948179"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445#81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3426,10 +3442,10 @@ dependencies = [
 [[package]]
 name = "rosoom-render"
 version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom#9a322bab022fc895249bced5ba4b07e7c1948179"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445#81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445"
 dependencies = [
  "anyhow",
- "nosos-text",
+ "nosos-text 0.1.0 (git+https://github.com/Hamza-Labs-Core/Nosos?rev=6dc2ed8c713b40e14b829b0e297054fa046e28ff)",
  "resvg",
  "rosoom-core",
 ]
@@ -3653,9 +3669,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
- "nosos-text",
+ "nosos-text 0.1.0 (git+https://github.com/Hamza-Labs-Core/Nosos?rev=8f77d80466b5157323957d68b8969c7dc1ed5aa3)",
  "rosoom-core",
  "roxmltree",
+ "svgtypes",
  "zip",
 ]
 
@@ -3674,6 +3691,7 @@ name = "shara2e7-slint"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "i-slint-backend-testing",
  "shara2e7-core",
  "shara2e7-render",
  "slint",

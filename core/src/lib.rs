@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded presentation import. All geometry is in CSS pixels.
 use anyhow::{Context, Result, ensure};
 pub use rosoom_core::*;
@@ -23,6 +24,8 @@ pub struct Slide {
     pub notes: String,
     pub hidden: bool,
     pub paragraphs: Vec<Paragraph>,
+    pub jumps: Vec<(Box2, usize)>,
+    pub truncated: bool,
 }
 impl Slide {
     fn new(w: f32, h: f32, hidden: bool) -> Result<Self> {
@@ -35,6 +38,8 @@ impl Slide {
             hidden,
             notes: String::new(),
             paragraphs: vec![],
+            jumps: vec![],
+            truncated: false,
         })
     }
     fn canvas(&self) -> Box2 {
@@ -44,13 +49,61 @@ impl Slide {
 const MIB: usize = 1024 * 1024;
 pub const MAX_INPUT: usize = 32 * MIB;
 type Parts = HashMap<String, Vec<u8>>;
+#[derive(Default)]
 struct Budget {
+    pictures: paint::Pictures,
+    retained: usize,
+    processed: usize,
     work: usize,
     pixels: usize,
     glyphs: usize,
 }
 impl Budget {
+    fn begin(&mut self) {
+        self.work = 32 * MIB;
+        self.glyphs = 32768;
+        self.pixels = 16 * MIB;
+    }
+    // Keep a separate ceiling on the display lists retained by an entire deck.
+    fn retain(&mut self, s: &mut Slide) {
+        fn weight(items: &[Item]) -> usize {
+            items
+                .iter()
+                .map(|item| {
+                    256 + match item {
+                        Item::Shape(sh) => sh.path.points().len() * 12,
+                        Item::Group { items, .. } => weight(items),
+                        _ => 0,
+                    }
+                })
+                .sum()
+        }
+        let cost = s.notes.len()
+            + s.jumps.len() * 32
+            + weight(&s.page.items)
+            + s.paragraphs
+                .iter()
+                .map(|p| p.text.len() + p.spans.len() * 64 + 256)
+                .sum::<usize>()
+            + s.page
+                .links
+                .iter()
+                .map(|(_, url)| url.len() + 64)
+                .sum::<usize>();
+        if self.retained + cost > 256 * MIB {
+            s.notes = String::new();
+            s.page.items = vec![];
+            s.page.links = vec![];
+            s.paragraphs = vec![];
+            s.jumps = vec![];
+            s.truncated = true;
+        } else {
+            self.retained += cost
+        }
+    }
     fn spend(&mut self, n: usize) -> Result<()> {
+        self.processed = self.processed.saturating_add(n);
+        ensure!(self.processed <= 1024 * MIB, "aggregate work cap");
         self.work = self
             .work
             .checked_sub(n)
@@ -96,7 +149,8 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
     let mut budget = Budget {
         work: 32 * MIB,
         pixels: 16 * MIB,
-        glyphs: 100_000,
+        glyphs: 32768,
+        ..Default::default()
     };
     let mut deck = if parts.contains_key("ppt/presentation.xml") {
         ppt::read(&parts, &mut budget)?
