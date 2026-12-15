@@ -6,14 +6,9 @@ resolver = "3"
 
 [workspace.dependencies]
 anyhow = "1"
-rosoom-core = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev="38fe732d03ace7293d18ff07ea7e1a486fd64a14" }
-rosoom-render = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev="38fe732d03ace7293d18ff07ea7e1a486fd64a14" }
+rosoom-core = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev="9327730f6b445c62edf06aaa0410d5c706bd5185" }
+rosoom-render = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev="9327730f6b445c62edf06aaa0410d5c706bd5185" }
 slint = { version = "=1.19.1", default-features = false, features = ["std","backend-winit","unstable-winit-030","renderer-software","compat-1-2"] }
 
 [profile.release]
 opt-level = 2
-
-# Cargo requires a distinct patch source. The public git@ HTTPS URL identifies the
-# same repository while overriding Rosoom 38fe732's older Nosos revision.
-[patch."https://github.com/Hamza-Labs-Core/Nosos"]
-nosos-text = { git = "https://git@github.com/Hamza-Labs-Core/Nosos", rev = "d191947056b210692934a62e5fce7eebaac6b41a" }

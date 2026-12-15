@@ -8,7 +8,7 @@ license = "MPL-2.0"
 [dependencies]
 anyhow.workspace=true
 rosoom-core.workspace=true
-nosos-text={git="https://git@github.com/Hamza-Labs-Core/Nosos",rev="d191947056b210692934a62e5fce7eebaac6b41a"}
+nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="7d678901150b21b2092872623137cd335b9dfe42"}
 zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}
 roxmltree="0.21"
 image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp"]}
