@@ -14,3 +14,5 @@ roxmltree="0.21"
 image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp"]}
 
 svgtypes="0.16"
+png="0.18"
+jpeg-decoder={version="0.3",default-features=false}

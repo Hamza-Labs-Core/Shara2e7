@@ -104,7 +104,8 @@ impl Theme {
                 let css = v
                     .replacen("dk", "dark", 1)
                     .replacen("lt", "light", 1)
-                    .replacen("med", "medium", 1);
+                    .replacen("med", "medium", 1)
+                    .replace("AqMarine", "aquamarine");
                 let col = css.parse::<svgtypes::Color>().ok()?;
                 [col.red, col.green, col.blue, col.alpha]
             }
@@ -203,7 +204,6 @@ impl Theme {
 }
 #[derive(Default)]
 pub struct Pictures {
-    decoded: HashMap<String, image::RgbaImage>,
     variants: HashMap<(String, [i32; 9], bool), Fill>,
     pixels: usize,
 }
@@ -226,77 +226,142 @@ pub fn picture(
     if let Some(fill) = budget.pictures.variants.get(&id) {
         return Ok(fill.clone());
     }
-    if !budget.pictures.decoded.contains_key(key) {
-        budget.spend(data.len())?;
-        let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(8192);
-        limits.max_image_height = Some(8192);
-        limits.max_alloc = Some(64 * MIB as u64);
-        reader.limits(limits);
-        let decoder = reader.into_decoder()?;
-        use image::ImageDecoder;
-        let (w, h) = decoder.dimensions();
-        ensure!(
-            w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 8_388_608,
-            "picture dimensions"
-        );
-        budget.pixels = budget
-            .pixels
-            .checked_sub((w * h) as usize)
-            .context("pixel budget")?;
-        ensure!(
-            budget.pictures.pixels + (w * h) as usize <= 32 * MIB,
-            "picture cache"
-        );
-        let img = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
-        budget.pictures.pixels += (w * h) as usize;
-        budget.pictures.decoded.insert(key.to_owned(), img);
-    }
-    let img = &budget.pictures.decoded[key];
-    let (w, h) = img.dimensions();
+    budget.spend(data.len())?;
+    let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+    let format = reader.format();
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * MIB as u64);
+    reader.limits(limits);
+    use image::ImageDecoder;
+    let decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    ensure!(
+        w > 0 && h > 0 && w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
+        "picture dimensions"
+    );
     let (cw, ch, tw, th) = (1. - l - r, 1. - t - b, 1. - dl - dr, 1. - dt - db);
     ensure!(cw > 0. && ch > 0. && tw > 0. && th > 0., "empty picture");
     let (ow, oh) = (w as f32 * cw / tw, h as f32 * ch / th);
+    // Leave room for at least ten full-slide photos in the 32 Mi-pixel cache.
     let scale = (4096. / ow.max(oh))
-        .min((4194304. / (ow * oh)).sqrt())
+        .min(((3 * MIB) as f32 / (ow * oh)).sqrt())
         .min(1.);
-    let width = (ow * scale).round().max(1.) as u32;
-    let height = (oh * scale).round().max(1.) as u32;
+    let width = (ow * scale).floor().max(1.) as u32;
+    let height = (oh * scale).floor().max(1.) as u32;
     let area = (width * height) as usize;
     ensure!(
         area <= 4194304 && budget.pictures.pixels + area <= 32 * MIB,
         "picture memory"
     );
     budget.pixels = budget.pixels.checked_sub(area).context("output pixels")?;
-    budget.pictures.pixels += area;
     let mut pixels = vec![0; area * 4];
-    for y in 0..height {
-        let v = ((y as f32 + 0.5) / height as f32 - dt) / th;
-        let sy = t + v * ch;
-        if !(0.0..1.).contains(&v) || !(0.0..1.).contains(&sy) {
-            continue;
-        }
-        for x in 0..width {
-            let u = ((x as f32 + 0.5) / width as f32 - dl) / tw;
-            let sx = l + u * cw;
-            if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&sx) {
+    // Map the output coordinates once. Padding outside the source stays transparent.
+    let sample = |x: u32, size: u32, offset: f32, extent: f32, start: f32, span: f32, src: u32| {
+        let u = ((x as f32 + 0.5) / size as f32 - offset) / extent;
+        let s = start + u * span;
+        ((0.0..1.).contains(&u) && (0.0..1.).contains(&s))
+            .then(|| ((s * src as f32) as u32).min(src - 1))
+    };
+    let mut draw = |sw: u32,
+                    sh: u32,
+                    channels: usize,
+                    row: &mut dyn FnMut(u32, &mut [u8]) -> Result<()>|
+     -> Result<()> {
+        let xs = (0..width)
+            .map(|x| sample(x, width, dl, tw, l, cw, sw))
+            .collect::<Vec<_>>();
+        let mut line = vec![0; sw as usize * channels];
+        for y in 0..height {
+            if y % 64 == 0 {
+                budget.spend(1)?;
+            }
+            let Some(sy) = sample(y, height, dt, th, t, ch, sh) else {
+                continue;
+            };
+            row(sy, &mut line)?;
+            let offset = (y * width * 4) as usize;
+            let output = pixels[offset..].chunks_exact_mut(4).zip(&xs);
+            if channels == 3 && alpha == 1. {
+                for (dst, sx) in output {
+                    if let Some(x) = sx {
+                        let i = *x as usize * 3;
+                        dst.copy_from_slice(&[line[i], line[i + 1], line[i + 2], 255]);
+                    }
+                }
                 continue;
             }
-            let i = ((y * width + x) * 4) as usize;
-            let p = img.get_pixel(
-                ((sx * w as f32) as u32).min(w - 1),
-                ((sy * h as f32) as u32).min(h - 1),
-            );
-            pixels[i..i + 4].copy_from_slice(&p.0);
-            pixels[i + 3] = (p.0[3] as f32 * alpha).round() as u8;
+            for (dst, sx) in output {
+                let Some(x) = sx else { continue };
+                let i = *x as usize * channels;
+                let p = &line[i..i + channels];
+                if channels <= 2 {
+                    dst[..3].fill(p[0])
+                } else {
+                    dst[..3].copy_from_slice(&p[..3])
+                }
+                let a = if channels == 2 || channels == 4 {
+                    p[channels - 1]
+                } else {
+                    255
+                };
+                let opacity = (a as f32 * alpha).round() as u8;
+                dst[3] = opacity;
+                if opacity < 255 {
+                    for value in &mut dst[..3] {
+                        *value = ((*value as u16 * opacity as u16 + 127) / 255) as u8;
+                    }
+                }
+            }
         }
+        Ok(())
+    };
+    if format == Some(image::ImageFormat::Png) && data.get(28) == Some(&0) {
+        // Stream ordinary non-interlaced PNGs, retaining only one source row.
+        let mut png = png::Decoder::new(Cursor::new(data));
+        png.set_transformations(png::Transformations::normalize_to_color8());
+        let mut png = png.read_info()?;
+        let channels = png.output_color_type().0.samples();
+        let mut next = 0;
+        draw(w, h, channels, &mut |sy, line| {
+            while next <= sy {
+                let row = png.next_row()?.context("short PNG")?;
+                if next == sy {
+                    ensure!(row.data().len() == line.len(), "row size");
+                    line.copy_from_slice(row.data());
+                }
+                next += 1;
+            }
+            Ok(())
+        })?;
+    } else if format == Some(image::ImageFormat::Jpeg) && w * h > 4194304 {
+        let mut jpg = jpeg_decoder::Decoder::new(data);
+        jpg.set_max_decoding_buffer_size(64 * MIB);
+        let (sw, sh) = jpg.scale((w / 2) as u16, (h / 2) as u16)?;
+        let raw = jpg.decode()?;
+        let channels = jpg
+            .info()
+            .context("jpeg metadata")?
+            .pixel_format
+            .pixel_bytes();
+        ensure!(matches!(channels, 1 | 3), "jpeg color");
+        draw(sw.into(), sh.into(), channels, &mut |sy, line| {
+            let n = line.len();
+            let i = sy as usize * n;
+            line.copy_from_slice(raw.get(i..i + n).context("jpeg row")?);
+            Ok(())
+        })?;
+    } else {
+        let img = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+        draw(w, h, 4, &mut |sy, line| {
+            let n = line.len();
+            let i = sy as usize * n;
+            line.copy_from_slice(img.get(i..i + n).context("image row")?);
+            Ok(())
+        })?;
     }
-    for p in pixels.chunks_exact_mut(4) {
-        for i in 0..3 {
-            p[i] = ((p[i] as u16 * p[3] as u16 + 127) / 255) as u8
-        }
-    }
+    budget.pictures.pixels += area;
     let fill = Fill::Image {
         width,
         height,
@@ -389,7 +454,7 @@ mod tests {
         .unwrap();
         let mut budget = Budget {
             work: 1024,
-            pixels: 3,
+            pixels: 1,
             ..Default::default()
         };
         let Fill::Image {

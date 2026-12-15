@@ -8,21 +8,21 @@ struct SharedPart<'a> {
 fn shared<'a>(
     key: &str,
     parts: &'a Parts,
-    cache: &mut HashMap<String, Rc<SharedPart<'a>>>,
+    cache: &mut HashMap<String, Option<Rc<SharedPart<'a>>>>,
     b: &mut Budget,
     deck: &mut Deck,
 ) -> Result<Rc<SharedPart<'a>>> {
     if let Some(p) = cache.get(key) {
-        return Ok(p.clone());
+        return p.clone().context("invalid shared part");
     }
-    let p = Rc::new(SharedPart {
-        doc: xml(parts, key, b)?,
-        rels: Relations::load(parts, key, b, deck)?,
-    });
-    cache.insert(key.into(), p.clone());
+    cache.insert(key.into(), None);
+    let doc = xml(parts, key, b)?;
+    let rels = Relations::load(parts, key, b, deck, &doc)?;
+    let p = Rc::new(SharedPart { doc, rels });
+    cache.insert(key.into(), Some(p.clone()));
     Ok(p)
 }
-fn valid(t: Transform) -> bool {
+pub(super) fn valid(t: Transform) -> bool {
     let norm = max_scale(t);
     let det = (t.sx * t.sy - t.kx * t.ky).abs();
     t.is_valid() && norm <= 1000. && det >= norm * 0.00001 && t.tx.abs() < 1e7 && t.ty.abs() < 1e7
@@ -49,7 +49,30 @@ struct Relations {
     external: std::collections::HashSet<String>,
 }
 impl Relations {
-    fn load(parts: &Parts, path: &str, b: &mut Budget, deck: &mut Deck) -> Result<Self> {
+    fn load(
+        parts: &Parts,
+        path: &str,
+        b: &mut Budget,
+        deck: &mut Deck,
+        owner: &Xml,
+    ) -> Result<Self> {
+        // Relationship inventories are exposed to the host even before a slide is drawn.
+        let frames = owner
+            .descendants()
+            .filter(|n| n.tag() == "oleObj")
+            .filter_map(|n| n.ancestors().find(|p| p.tag() == "graphicFrame"))
+            .map(|n| n.id())
+            .collect::<std::collections::HashSet<_>>();
+        let inert = owner
+            .descendants()
+            .filter(|n| matches!(n.tag(), "oleObj" | "hlinkClick" | "hlinkHover"))
+            .filter(|n| {
+                n.ancestors()
+                    .any(|p| p.tag() == "oleObj" || frames.contains(&p.id()))
+            })
+            .map(|n| n.a("id"))
+            .filter(|id| !id.is_empty())
+            .collect::<std::collections::HashSet<_>>();
         let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
         let doc = xml(parts, &format!("{dir}/_rels/{file}.rels"), b)?;
         let mut rel = Self::default();
@@ -60,6 +83,9 @@ impl Relations {
         {
             let target = r.a("Target");
             let kind = r.a("Type").rsplit('/').next().unwrap_or("");
+            if kind == "oleObject" || inert.contains(r.a("Id")) {
+                continue;
+            }
             ensure!(target.len() <= 2048, "relationship length");
             let normalized = resolve(path, target);
             let value = if r.a("TargetMode") == "External" || normalized.is_none() {
@@ -84,10 +110,12 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
     let path = "ppt/presentation.xml";
     let doc = xml(parts, path, b)?;
     let root = doc.root_element();
-    let rel = Relations::load(parts, path, b, &mut deck)?;
+    let rel = Relations::load(parts, path, b, &mut deck, &doc)?;
     let size = root.child("sldSz");
     let mut cache = HashMap::new();
     let mut themes: HashMap<String, Theme> = HashMap::new();
+    let mut built = HashMap::<&str, usize>::new();
+    let mut artwork = HashMap::new();
     let table_path = rel.path("tableStyles");
     let tables = xml(
         parts,
@@ -131,11 +159,21 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
 
         b.begin();
         let mut s = Slide::new(size.px("cx"), size.px("cy"), false)?;
+        if b.exhausted() {
+            s.truncated = true;
+            deck.slides.push(s);
+            continue;
+        }
         let result = (|| -> Result<()> {
             let path = rel.ids.get(rid).context("missing slide relationship")?;
             ensure!(!rel.external.contains(rid), "external slide");
+            if let Some(&index) = built.get(path.as_str()) {
+                s = deck.slides[index].clone();
+                return Ok(());
+            }
+            built.insert(path, deck.slides.len());
             let slide = xml(parts, path, b)?;
-            let sr = Relations::load(parts, path, b, &mut deck)?;
+            let sr = Relations::load(parts, path, b, &mut deck, &slide)?;
             let layout = shared(sr.path("slideLayout"), parts, &mut cache, b, &mut deck)?;
             let master = shared(
                 layout.rels.path("slideMaster"),
@@ -147,8 +185,8 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
             let (lr, mr) = (&layout.rels, &master.rels);
             let theme_path = mr.path("theme");
             if !themes.contains_key(theme_path) {
-                let doc = xml(parts, theme_path, b)?;
-                themes.insert(theme_path.into(), Theme::new(doc.root_element()));
+                let doc = shared(theme_path, parts, &mut cache, b, &mut deck)?;
+                themes.insert(theme_path.to_owned(), Theme::new(doc.doc.root_element()));
             }
             let mut theme = themes[theme_path].clone();
             let layers = [
@@ -216,7 +254,36 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
                     trees,
                     styles: layers[0].child("txStyles"),
                 };
-                ctx.walk(trees[i], &mut s, i < 2, 0, b, Transform::identity())?;
+                if i == 2 {
+                    ctx.walk(trees[i], &mut s, false, 0, b, Transform::identity())?;
+                    continue;
+                }
+                let mut colors = theme
+                    .map
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect::<Vec<_>>();
+                colors.sort_unstable();
+                let key = (
+                    lr.path("slideMaster").to_owned(),
+                    sr.path("slideLayout").to_owned(),
+                    colors,
+                    i,
+                );
+                if let std::collections::hash_map::Entry::Vacant(entry) = artwork.entry(key.clone())
+                {
+                    let mut layer = Slide::new(s.page.width, s.page.height, false)?;
+                    if ctx
+                        .walk(trees[i], &mut layer, true, 0, b, Transform::identity())
+                        .is_err()
+                    {
+                        layer.truncated = true;
+                    }
+                    layer.truncated |= b.dropped_picture;
+                    b.retain(&mut layer);
+                    entry.insert(layer);
+                }
+                s.append_layer(&artwork[&key]);
             }
             Ok(())
         })();
@@ -244,6 +311,7 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget) -> Option<Fill>
         n.child("tile").is_element(),
         b,
     )
+    .inspect_err(|_| b.dropped_picture = true)
     .ok()
 }
 struct ContextP<'a> {
@@ -300,7 +368,10 @@ impl ContextP<'_> {
         budget: &mut Budget,
         parent: Transform,
     ) -> Result<()> {
-        ensure!(depth <= 10, "group nesting");
+        if depth > 10 {
+            s.truncated = true;
+            return Ok(());
+        }
         for n in tree.children().filter(|n| {
             matches!(
                 n.tag(),
@@ -329,11 +400,6 @@ impl ContextP<'_> {
             let placeholder = ph(n);
             let none = n.document().root();
             if background && placeholder.is_element()
-                || n.child("oleObj").is_element()
-                || n.child("graphic")
-                    .child("graphicData")
-                    .child("oleObj")
-                    .is_element()
                 || n.children()
                     .any(|x| x.tag().starts_with("nv") && x.child("cNvPr").yes("hidden"))
             {
@@ -433,6 +499,16 @@ impl ContextP<'_> {
                 } else if b.w <= 0. || b.h <= 0. {
                     continue;
                 } else {
+                    if n.find("oleObj").is_element() {
+                        let preview = n.find("Fallback").find("pic").child("blipFill");
+                        if let Some(fill) = bitmap(preview, self.rels, self.parts, budget) {
+                            shape(&mut s.page.items, b, "rect", Some(fill), None, None)?;
+                            if !tr.is_identity() {
+                                group(s, start, tr);
+                            }
+                        }
+                        continue;
+                    }
                     let tbl = n.find("tbl");
                     if !tbl.is_element() {
                         self.links(n, b, s, budget)?
@@ -451,6 +527,9 @@ impl ContextP<'_> {
                         let bf = first(&[n, props[0]], "blipFill");
                         let geom = first(&props, "custGeom");
                         let geom = if geom.is_element() {
+                            budget.spend(
+                                geom.descendants().filter(|v| v.tag() == "pt").count() * 128,
+                            )?;
                             geom
                         } else {
                             first(&props, "prstGeom")
@@ -525,6 +604,11 @@ impl ContextP<'_> {
                         )?;
                     }
                 }
+            }
+            if let Some(mid) = text_start
+                && parent.sx * parent.sy - parent.kx * parent.ky < 0.
+            {
+                group(s, mid, Transform::from_row(-1., 0., 0., 1., 2. * cx, 0.));
             }
             if !tr.is_identity() {
                 if let Some(mid) = text_start.filter(|_| xf.yes("flipH") || xf.yes("flipV")) {
@@ -700,17 +784,64 @@ impl ContextP<'_> {
                     }
                     "buAutoNum" => {
                         let count = &mut counts[level];
-                        *count = if *count == 0 {
-                            bu.num("startAt", 1.) as u32
+                        *count = if *count == 0 || !bu.a("startAt").is_empty() {
+                            bu.num("startAt", 1.).clamp(1., 32767.) as u32
                         } else {
                             count.saturating_add(1)
                         };
                         let mut digits = count.to_string();
                         let kind = bu.a("type");
-                        if kind.starts_with("arabicDb") || kind.starts_with("hindiNum") {
+                        if kind.starts_with("alpha") {
+                            let mut n = *count;
+                            digits.clear();
+                            while n > 0 {
+                                n -= 1;
+                                digits.insert(
+                                    0,
+                                    ((if kind.starts_with("alphaUc") {
+                                        b'A'
+                                    } else {
+                                        b'a'
+                                    }) + (n % 26) as u8)
+                                        as char,
+                                );
+                                n /= 26;
+                            }
+                        } else if kind.starts_with("roman") && *count <= 3999 {
+                            digits.clear();
+                            let mut n = *count;
+                            for (k, s) in [
+                                (1000, "M"),
+                                (900, "CM"),
+                                (500, "D"),
+                                (400, "CD"),
+                                (100, "C"),
+                                (90, "XC"),
+                                (50, "L"),
+                                (40, "XL"),
+                                (10, "X"),
+                                (9, "IX"),
+                                (5, "V"),
+                                (4, "IV"),
+                                (1, "I"),
+                            ] {
+                                while n >= k {
+                                    digits.push_str(s);
+                                    n -= k;
+                                }
+                            }
+                            if kind.starts_with("romanLc") {
+                                digits.make_ascii_lowercase();
+                            }
+                        } else if kind.starts_with("arabicDb") || kind.starts_with("hindiNum") {
+                            let zero = if kind.starts_with("arabicDb") {
+                                0xff10
+                            } else {
+                                0x660
+                            };
                             digits = digits
                                 .chars()
-                                .filter_map(|c| char::from_u32(0x660 + c.to_digit(10)?))
+                                .filter_map(|c| char::from_u32(zero + c.to_digit(10)?))
                                 .collect()
                         } else if kind.starts_with("arabicAlpha") || kind.starts_with("arabicAbjad")
                         {
@@ -726,8 +857,9 @@ impl ContextP<'_> {
                                 .to_string();
                         }
                         match kind {
-                            "arabicParenBoth" => format!("({digits}) "),
-                            "arabicParenR" | "arabicDbParenR" | "hindiNumParenR" => {
+                            "arabicDbPeriod" => format!("{digits}． "),
+                            v if v.ends_with("ParenBoth") => format!("({digits}) "),
+                            v if v.ends_with("ParenR") => {
                                 format!("{digits}) ")
                             }
                             "arabicPlain" | "arabicDbPlain" => format!("{digits} "),
@@ -983,5 +1115,50 @@ impl ContextP<'_> {
             y += row.px("h");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn cache_parse_errors() {
+        let mut parts = Parts::new();
+        parts.insert("master".into(), b"<broken>".to_vec());
+        let mut cache = HashMap::new();
+        let mut b = Budget::default();
+        b.begin();
+        for _ in 0..3 {
+            assert!(shared("master", &parts, &mut cache, &mut b, &mut Deck::default()).is_err());
+        }
+        assert_eq!(b.processed, 8);
+    }
+    #[test]
+    fn retention_stops_work() {
+        let mut b = Budget {
+            retained: 256 * MIB,
+            ..Default::default()
+        };
+        b.begin();
+        assert!(b.spend(1).is_err());
+    }
+
+    #[test]
+    fn repeated_slide_shapes_once() {
+        let mut parts = Parts::new();
+        let ids = r#"<sldId id="s"/>"#.repeat(500);
+        parts.insert("ppt/presentation.xml".into(),format!(r#"<presentation><sldIdLst>{ids}</sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#).into_bytes());
+        parts.insert(
+            "ppt/_rels/presentation.xml.rels".into(),
+            br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
+                .to_vec(),
+        );
+        parts.insert("ppt/slides/a.xml".into(),r#"<sld><cSld><spTree><sp><spPr><xfrm><ext cx="9525000" cy="952500"/></xfrm></spPr><txBody><p><r><t>مرحبا</t></r></p></txBody></sp></spTree></cSld></sld>"#.as_bytes().to_vec());
+        let mut budget = Budget::default();
+        budget.begin();
+        let deck = read(&parts, &mut budget).unwrap();
+        assert_eq!(deck.slides.len(), 500);
+        assert_eq!(budget.shaped, 5);
+        assert!(!deck.slides.last().unwrap().page.items.is_empty());
     }
 }

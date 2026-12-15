@@ -586,7 +586,7 @@ fn odf_spaces_direction() {
 }
 #[test]
 fn odf_style_collision() {
-    let d=open(&odp(r#"<styles><page-layout name="x"><page-layout-properties page-width="10in"/></page-layout><master-page name="m" page-layout-name="x"/></styles>"#,r#"<doc xmlns:p="urn:p" xmlns:d="urn:d"><style name="m" family="graphic"/><style name="x" family="presentation"><text-properties font-size="30pt"/></style><presentation><page master-page-name="m"><frame width="500" height="200" p:style-name="x" d:style-name="m"><p>Text</p></frame></page></presentation></doc>"#)).unwrap();
+    let d=open(&odp(r#"<styles><page-layout name="x"><page-layout-properties page-width="10in"/></page-layout><master-page name="m" page-layout-name="x"/></styles>"#,r#"<doc xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><style name="m" family="graphic"/><style name="x" family="presentation"><text-properties font-size="30pt"/></style><presentation><page master-page-name="m"><frame width="500" height="200" p:style-name="x" d:style-name="m"><p>Text</p></frame></page></presentation></doc>"#)).unwrap();
     assert_eq!(d.slides[0].page.width, 960.);
     assert_eq!(d.slides[0].paragraphs[0].size, 40.)
 }

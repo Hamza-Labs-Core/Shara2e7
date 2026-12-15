@@ -37,4 +37,5 @@ jobs:
           mkdir -p fuzz/corpus/attachment
           cp docs/*.odp docs/*.pptx fuzz/corpus/attachment/
           unzip -p docs/arabic.odp content.xml > fuzz/corpus/attachment/content.xml
-          cargo +nightly fuzz run attachment -- -max_total_time=60 -timeout=15 -max_len=65536
+          cargo +nightly fuzz run attachment -- -max_total_time=180 -timeout=15 -max_len=65536
+          cargo +nightly fuzz run pptx -- -max_total_time=180 -timeout=15 -max_len=192

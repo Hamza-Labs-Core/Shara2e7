@@ -18,7 +18,7 @@ pub struct Deck {
     pub slides: Vec<Slide>,
     pub external: Vec<String>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Slide {
     pub page: Page,
     pub notes: String,
@@ -42,6 +42,13 @@ impl Slide {
             truncated: false,
         })
     }
+    fn append_layer(&mut self, layer: &Slide) {
+        self.page.items.extend_from_slice(&layer.page.items);
+        self.page.links.extend_from_slice(&layer.page.links);
+        self.paragraphs.extend_from_slice(&layer.paragraphs);
+        self.jumps.extend_from_slice(&layer.jumps);
+        self.truncated |= layer.truncated;
+    }
     fn canvas(&self) -> Box2 {
         Box2::new(0., 0., self.page.width, self.page.height)
     }
@@ -54,18 +61,32 @@ struct Budget {
     pictures: paint::Pictures,
     retained: usize,
     processed: usize,
+    deadline: Option<std::time::Instant>,
+    shaped: usize,
+    total_glyphs: usize,
+    dropped_picture: bool,
     work: usize,
     pixels: usize,
     glyphs: usize,
 }
 impl Budget {
+    fn exhausted(&self) -> bool {
+        self.retained >= 256 * MIB
+            || self.processed >= 1024 * MIB
+            || self.shaped > 180_000
+            || self.total_glyphs > 180_000
+            || self
+                .deadline
+                .is_some_and(|end| std::time::Instant::now() >= end)
+    }
     fn begin(&mut self) {
+        self.dropped_picture = false;
         self.work = 32 * MIB;
         self.glyphs = 32768;
         self.pixels = 16 * MIB;
     }
     // Keep a separate ceiling on the display lists retained by an entire deck.
-    fn retain(&mut self, s: &mut Slide) {
+    fn cost(s: &Slide) -> usize {
         fn weight(items: &[Item]) -> usize {
             items
                 .iter()
@@ -78,7 +99,7 @@ impl Budget {
                 })
                 .sum()
         }
-        let cost = s.notes.len()
+        s.notes.len()
             + s.jumps.len() * 32
             + weight(&s.page.items)
             + s.paragraphs
@@ -89,8 +110,13 @@ impl Budget {
                 .links
                 .iter()
                 .map(|(_, url)| url.len() + 64)
-                .sum::<usize>();
+                .sum::<usize>()
+    }
+    fn retain(&mut self, s: &mut Slide) {
+        s.truncated |= self.dropped_picture;
+        let cost = Self::cost(s);
         if self.retained + cost > 256 * MIB {
+            self.retained = 256 * MIB;
             s.notes = String::new();
             s.page.items = vec![];
             s.page.links = vec![];
@@ -102,6 +128,7 @@ impl Budget {
         }
     }
     fn spend(&mut self, n: usize) -> Result<()> {
+        ensure!(!self.exhausted(), "deck budget");
         self.processed = self.processed.saturating_add(n);
         ensure!(self.processed <= 1024 * MIB, "aggregate work cap");
         self.work = self
@@ -113,6 +140,7 @@ impl Budget {
 }
 pub fn open(bytes: &[u8]) -> Result<Deck> {
     ensure!(bytes.len() <= MAX_INPUT, "oversized input");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1850);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     ensure!(zip.len() <= 4096, "too many entries");
     let mut parts = Parts::new();
@@ -147,6 +175,7 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
         ensure!(parts.insert(path, data).is_none(), "duplicate part");
     }
     let mut budget = Budget {
+        deadline: Some(deadline),
         work: 32 * MIB,
         pixels: 16 * MIB,
         glyphs: 32768,

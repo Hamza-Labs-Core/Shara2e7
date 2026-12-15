@@ -2,6 +2,7 @@
 //! Import Slides from viewer.slint for embedding, or bind a deck to ViewerWindow.
 use anyhow::{Result, ensure};
 use shara2e7_core::{Deck, Slide};
+use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use std::{
     cell::RefCell,
@@ -25,7 +26,9 @@ slint::slint! {
     callback step(int);
     callback finish();callback boundary(bool);
     forward-focus: input;
-    Image {source:root.frame;image-fit:contain;}
+    preferred-width: 720px; preferred-height: 405px;
+    Image {width:100%;height:100%;source:root.frame;image-fit:contain;}
+    TouchArea { clicked => { input.focus();root.step(1); } }
     input := FocusScope {
         key-pressed(event) => {
             if(event.text==Key.Home||event.text==Key.End){root.boundary(event.text==Key.End);return accept;}
@@ -51,6 +54,7 @@ slint::slint! {
     callback cache(int,image);
     in property <string> elapsed;
     in property <int> current;
+    in property <int> displayed: -1;
     in property <int> count;
     in property <bool> presenting;
     in-out property <bool> dark;
@@ -116,7 +120,10 @@ enum Task {
 }
 type Buffer = SharedPixelBuffer<Rgba8Pixel>;
 fn buffer(slide: &Slide, edge: u32) -> Result<Buffer> {
-    let pix = shara2e7_render::render(slide, edge)?;
+    raster(slide, edge, &|| false)
+}
+fn raster(slide: &Slide, edge: u32, cancel: &dyn Fn() -> bool) -> Result<Buffer> {
+    let pix = shara2e7_render::render_cancellable(slide, edge, cancel)?;
     Ok(Buffer::clone_from_slice(
         pix.data(),
         pix.width(),
@@ -136,7 +143,32 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     std::thread::Builder::new()
         .name("slide rasterizer".into())
         .spawn(move || {
-            while let Ok(job) = recv.recv() {
+            let mut thumbnails = std::collections::VecDeque::new();
+            loop {
+                let mut frame = None;
+                let first = if thumbnails.is_empty() {
+                    match recv.recv() {
+                        Ok(job) => Some(job),
+                        Err(_) => break,
+                    }
+                } else {
+                    None
+                };
+                for task in first.into_iter().chain(recv.try_iter()) {
+                    match task {
+                        Task::Frame { .. } => frame = Some(task),
+                        Task::Thumbnail(i) => {
+                            if !thumbnails.contains(&i) {
+                                thumbnails.push_back(i)
+                            }
+                        }
+                    }
+                }
+                let Some(job) = frame.or_else(|| thumbnails.pop_front().map(Task::Thumbnail))
+                else {
+                    continue;
+                };
+
                 match job {
                     Task::Frame {
                         index,
@@ -146,8 +178,16 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                         if generation.load(Ordering::Relaxed) != id {
                             continue;
                         }
-                        let frame = buffer(&slides.slides[index], 2048);
-                        let next = preview.and_then(|j| buffer(&slides.slides[j], 512).ok());
+                        let cancelled = || generation.load(Ordering::Relaxed) != id;
+                        let frame = raster(&slides.slides[index], 2048, &cancelled);
+                        if cancelled() {
+                            continue;
+                        }
+                        let next =
+                            preview.and_then(|j| raster(&slides.slides[j], 512, &cancelled).ok());
+                        if cancelled() {
+                            continue;
+                        }
                         let guard = generation.clone();
                         if weak
                             .upgrade_in_event_loop(move |ui| {
@@ -159,11 +199,13 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                                 match frame {
                                     Ok(data) => {
                                         let image = Image::from_rgba8_premultiplied(data);
+                                        ui.set_displayed(index as i32);
                                         ui.set_frame(image.clone());
                                         ui.invoke_display(image);
                                         ui.set_error(Default::default());
                                     }
                                     Err(e) => {
+                                        ui.set_displayed(-1);
                                         ui.set_frame(Image::default());
                                         ui.invoke_display(Image::default());
                                         ui.set_error(e.to_string().into());
@@ -180,7 +222,13 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                         }
                     }
                     Task::Thumbnail(i) => {
-                        let frame = buffer(&slides.slides[i], 160).ok();
+                        let id = generation.load(Ordering::Relaxed);
+                        let cancelled = || generation.load(Ordering::Relaxed) != id;
+                        let frame = raster(&slides.slides[i], 160, &cancelled).ok();
+                        if cancelled() {
+                            thumbnails.push_front(i);
+                            continue;
+                        }
                         if weak
                             .upgrade_in_event_loop(move |ui| {
                                 ui.invoke_cache(
@@ -251,6 +299,7 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                 return;
             }
             ui.set_current(i);
+            ui.set_error(Default::default());
             ui.set_notes(slide.notes.as_str().into());
             let preview = if ui.get_presenting() {
                 next(&slides, i, 1, true).map(|v| v as usize)
@@ -285,7 +334,7 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let slides = deck.clone();
     ui.on_hit(move |x, y| {
         if let Some(ui) = weak.upgrade() {
-            let Some(slide) = slides.slides.get(ui.get_current() as usize) else {
+            let Some(slide) = slides.slides.get(ui.get_displayed() as usize) else {
                 return;
             };
             let p = &slide.page;
@@ -338,10 +387,12 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
         }
         slint::CloseRequestResponse::HideWindow
     });
-    let output = audience.as_weak();
+    let host = ui.as_weak();
     ui.window().on_close_requested(move || {
-        if let Some(a) = output.upgrade() {
-            let _ = a.hide();
+        if let Some(ui) = host.upgrade()
+            && ui.get_presenting()
+        {
+            ui.invoke_present();
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -350,6 +401,9 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
         if let Some(ui) = weak.upgrade() {
             let active = !ui.get_presenting();
             let mut i = ui.get_current();
+            if active && deck.slides.get(i as usize).is_none() {
+                return;
+            }
             if active && ui.invoke_hidden(i) {
                 let Some(j) = next(&deck, i, 1, true).or_else(|| next(&deck, -1, 1, true)) else {
                     return;
@@ -358,18 +412,36 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
             }
             ui.set_presenting(active);
             if active {
-                audience.set_frame(if i == ui.get_current() && !ui.invoke_hidden(i) {
+                ui.invoke_display(if i == ui.get_displayed() && !ui.invoke_hidden(i) {
                     ui.get_frame()
                 } else {
                     Image::default()
                 });
-                audience.window().set_fullscreen(true);
+
                 if let Err(e) = audience.show() {
                     ui.set_presenting(false);
                     ui.set_error(e.to_string().into());
                     return;
                 }
+
+                let other = ui
+                    .window()
+                    .with_winit_window(|w| {
+                        let here = w.current_monitor()?;
+                        w.available_monitors().find(|m| m != &here)
+                    })
+                    .flatten();
+                audience.window().with_winit_window(|w| {
+                    if let Some(other) = other {
+                        w.set_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(other))));
+                    }
+                    w.focus_window();
+                });
             } else {
+                audience.window().set_fullscreen(false);
+                audience
+                    .window()
+                    .with_winit_window(|w| w.set_fullscreen(None));
                 let _ = audience.hide();
             }
             if active {
@@ -467,5 +539,64 @@ mod interaction {
     #[test]
     fn first_render_is_deferred() {
         assert_eq!(ui().get_frame().size().width, 0)
+    }
+}
+
+#[cfg(test)]
+mod review {
+    use super::*;
+    fn make() -> ViewerWindow {
+        i_slint_backend_testing::init_no_event_loop();
+        let mut d = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
+        d.slides[0].hidden = true;
+        d.slides[1].page.links.push((
+            shara2e7_core::Box2::new(0., 0., 500., 500.),
+            "https://example.test/".into(),
+        ));
+        viewer(d).unwrap()
+    }
+    #[test]
+    fn invalid_present() {
+        let ui = make();
+        ui.set_current(99);
+        ui.invoke_present();
+        assert!(!ui.get_presenting());
+    }
+    #[test]
+    fn stale_hit() {
+        let ui = make();
+        ui.on_link(|_| panic!("hit requested slide before display"));
+        ui.invoke_navigate(1);
+        ui.invoke_hit(0.1, 0.1)
+    }
+    #[test]
+    fn navigate_clears_error() {
+        let ui = make();
+        ui.set_error("old error".into());
+        ui.invoke_navigate(1);
+        assert!(ui.get_error().is_empty());
+    }
+    #[test]
+    fn close_ends_show() {
+        let ui = make();
+        ui.show().unwrap();
+        ui.invoke_present();
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        assert!(!ui.get_presenting());
+    }
+
+    #[test]
+    fn hidden_frame_is_not_reused() {
+        let ui = make();
+        ui.set_displayed(0);
+        ui.set_frame(Image::from_rgba8_premultiplied(Buffer::new(2, 2)));
+        ui.invoke_navigate(1);
+        let width = Rc::new(std::cell::Cell::new(99));
+        let output = width.clone();
+        ui.on_display(move |image| output.set(image.size().width));
+        ui.invoke_present();
+        assert_eq!(width.get(), 0);
+        ui.invoke_present();
     }
 }

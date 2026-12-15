@@ -2162,6 +2162,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2534,19 +2540,6 @@ checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
 dependencies = [
  "memchr",
  "minimal-lexical",
-]
-
-[[package]]
-name = "nosos-text"
-version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=6dc2ed8c713b40e14b829b0e297054fa046e28ff#6dc2ed8c713b40e14b829b0e297054fa046e28ff"
-dependencies = [
- "hyphenation",
- "rustybuzz",
- "unicode-bidi",
- "unicode-joining-type",
- "unicode-linebreak",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -3426,7 +3419,7 @@ dependencies = [
 [[package]]
 name = "rosoom-core"
 version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445#81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=38fe732d03ace7293d18ff07ea7e1a486fd64a14#38fe732d03ace7293d18ff07ea7e1a486fd64a14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3435,6 +3428,7 @@ dependencies = [
  "flate2",
  "percent-encoding",
  "roxmltree",
+ "svgtypes",
  "usvg",
  "zip",
 ]
@@ -3442,10 +3436,10 @@ dependencies = [
 [[package]]
 name = "rosoom-render"
 version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445#81498d2cf6b1ed24e73b81ddbf80d4f6b6c51445"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=38fe732d03ace7293d18ff07ea7e1a486fd64a14#38fe732d03ace7293d18ff07ea7e1a486fd64a14"
 dependencies = [
  "anyhow",
- "nosos-text 0.1.0 (git+https://github.com/Hamza-Labs-Core/Nosos?rev=6dc2ed8c713b40e14b829b0e297054fa046e28ff)",
+ "nosos-text",
  "resvg",
  "rosoom-core",
 ]
@@ -3669,7 +3663,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
- "nosos-text 0.1.0 (git+https://github.com/Hamza-Labs-Core/Nosos?rev=8f77d80466b5157323957d68b8969c7dc1ed5aa3)",
+ "jpeg-decoder",
+ "nosos-text",
+ "png",
  "rosoom-core",
  "roxmltree",
  "svgtypes",
@@ -3815,6 +3811,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

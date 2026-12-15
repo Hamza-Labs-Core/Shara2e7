@@ -21,3 +21,10 @@ path = "fuzz_targets/attachment.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "pptx"
+path = "fuzz_targets/pptx.rs"
+test = false
+doc = false
+bench = false

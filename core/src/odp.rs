@@ -62,12 +62,10 @@ impl<'a> Styles<'a> {
                 _ if a.namespace().is_some_and(|ns| ns.contains("presentation")) => "presentation",
                 _ => "graphic",
             };
-            for fam in [family, "presentation", "graphic"] {
-                if let Some(style) = self.lookup(n, fam, a.value()) {
-                    let value = self.property(style, key, depth + 1);
-                    if !value.is_empty() {
-                        return value;
-                    }
+            if let Some(style) = self.lookup(n, family, a.value()) {
+                let value = self.property(style, key, depth + 1);
+                if !value.is_empty() {
+                    return value;
                 }
             }
         }
@@ -197,8 +195,12 @@ impl<'a> Styles<'a> {
         deck: &mut Deck,
         budget: &mut Budget,
         depth: usize,
+        parent: Transform,
     ) -> Result<()> {
-        ensure!(depth <= 10, "ODF nesting");
+        if depth > 10 {
+            s.truncated = true;
+            return Ok(());
+        }
         for n in root.children().filter(Node::is_element) {
             budget.spend(2048)?;
             if n.tag() == "notes" || n.yes("placeholder") {
@@ -207,12 +209,13 @@ impl<'a> Styles<'a> {
             let start = s.page.items.len();
             let links = s.page.links.len();
             let transform = transform(n.a("transform"));
-            if !transform.is_valid() || max_scale(transform) > 1000. {
+            let composed = parent.pre_concat(transform);
+            if !ppt::valid(transform) || !ppt::valid(composed) {
                 s.truncated = true;
                 continue;
             }
             if matches!(n.tag(), "g" | "a") {
-                self.draw(n, s, parts, deck, budget, depth + 1)?;
+                self.draw(n, s, parts, deck, budget, depth + 1, composed)?;
                 apply(s, start, links, transform);
                 continue;
             }
@@ -282,6 +285,13 @@ impl<'a> Styles<'a> {
                     }
                 }
                 if fill.is_none() {
+                    if n.children().any(|n| {
+                        n.tag() == "image"
+                            && resolve("content.xml", n.a("href"))
+                                .is_some_and(|key| parts.contains_key(&key))
+                    }) {
+                        s.truncated = true;
+                    }
                     s.page.items.push(Item::Placeholder {
                         bounds: b,
                         reference: object.unwrap_or(image).a("href").into(),
@@ -341,7 +351,7 @@ impl<'a> Styles<'a> {
                         .filter(|v| matches!(v.tag(), "table-cell" | "covered-table-cell"))
                         .collect::<Vec<_>>();
                     let cw = b.w / cells.len().max(1) as f32;
-                    for (j, c) in cells.into_iter().enumerate() {
+                    for (j, c) in cells.iter().copied().enumerate() {
                         budget.spend(1024)?;
                         if c.tag() == "covered-table-cell" {
                             continue;
@@ -349,8 +359,14 @@ impl<'a> Styles<'a> {
                         let frame = Box2::new(
                             b.x + j as f32 * cw,
                             b.y + i as f32 * rh,
-                            cw * c.num("number-columns-spanned", 1.),
-                            rh * c.num("number-rows-spanned", 1.),
+                            cw * c
+                                .num("number-columns-spanned", 1.)
+                                .floor()
+                                .clamp(1., (cells.len() - j) as f32),
+                            rh * c
+                                .num("number-rows-spanned", 1.)
+                                .floor()
+                                .clamp(1., (rows.len() - i) as f32),
                         );
                         let fill = hex(self.get(c, "background-color")).map(Fill::Solid);
                         shape(
@@ -392,6 +408,7 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
             lookup.0.insert((local, family, n.a("name")), n);
         }
     }
+    let mut masters = HashMap::new();
     for page in doc
         .root_element()
         .find("presentation")
@@ -415,6 +432,11 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
             lookup.get(page, "visibility") == "hidden",
         )?;
         s.page.name = page.a("name").into();
+        if budget.exhausted() {
+            s.truncated = true;
+            deck.slides.push(s);
+            continue;
+        }
         if page.child("notes").is_element() {
             s.notes = page
                 .child("notes")
@@ -452,9 +474,45 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
             {
                 continue;
             }
+            if layer == master {
+                let key = (
+                    std::ptr::eq(master.document(), doc.root().document()),
+                    master.id(),
+                );
+                if let std::collections::hash_map::Entry::Vacant(entry) = masters.entry(key) {
+                    let mut art = Slide::new(s.page.width, s.page.height, false)?;
+                    if budget.spend(layer.range().len()).is_err()
+                        || lookup
+                            .draw(
+                                layer,
+                                &mut art,
+                                parts,
+                                &mut deck,
+                                budget,
+                                0,
+                                Transform::identity(),
+                            )
+                            .is_err()
+                    {
+                        art.truncated = true;
+                    }
+                    budget.retain(&mut art);
+                    entry.insert(art);
+                }
+                s.append_layer(&masters[&key]);
+                continue;
+            }
             if budget.spend(layer.range().len()).is_err()
                 || lookup
-                    .draw(layer, &mut s, parts, &mut deck, budget, 0)
+                    .draw(
+                        layer,
+                        &mut s,
+                        parts,
+                        &mut deck,
+                        budget,
+                        0,
+                        Transform::identity(),
+                    )
                     .is_err()
             {
                 s.truncated = true;
@@ -462,6 +520,25 @@ pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
         }
         budget.retain(&mut s);
         deck.slides.push(s);
+    }
+    let names = deck
+        .slides
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.page.name.is_empty())
+        .map(|(i, s)| (s.page.name.clone(), i))
+        .collect::<HashMap<_, _>>();
+    for s in &mut deck.slides {
+        s.page.links.retain(|(bounds, url)| {
+            if let Some(name) = url.strip_prefix('#') {
+                if let Some(&index) = names.get(name) {
+                    s.jumps.push((*bounds, index));
+                }
+                false
+            } else {
+                true
+            }
+        });
     }
     Ok(deck)
 }
@@ -482,6 +559,8 @@ fn transform(spec: &str) -> Transform {
         let t = match name.trim() {
             "translate" => Transform::from_translate(x, vals.next().unwrap_or(0.)),
             "rotate" => Transform::from_rotate(-x.to_degrees()),
+            "skewX" => Transform::from_row(1., 0., x.tan(), 1., 0., 0.),
+            "skewY" => Transform::from_row(1., x.tan(), 0., 1., 0., 0.),
             "scale" => Transform::from_scale(x, vals.next().unwrap_or(x)),
             "matrix" => Transform::from_row(
                 x,

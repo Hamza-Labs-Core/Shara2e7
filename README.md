@@ -17,7 +17,7 @@ cargo test --release --locked -j 4
 cargo run --release --locked -p shara2e7 -- docs/arabic.odp
 ```
 
-Open a local deck by passing its path. Right, Down, N, Enter, Space and Page Down advance. Left, Up, P and Page Up go back. Home and End select the first and last visible slides. Use the toolbar to fit, zoom and change the colour mode. Drag the canvas to pan. F5 opens a separate fullscreen audience window. The presenter keeps notes, the next visible slide and a timer in the original window. Escape ends the presentation. Hidden slides remain available in the viewer.
+Open a local deck by passing its path. Right, Down, N, Enter, Space and Page Down advance. Left, Up, P and Page Up go back. Home and End select the first and last visible slides. Use the toolbar to fit, zoom and change the colour mode. Drag the canvas to pan. F5 opens the audience view fullscreen on a second monitor when the window system exposes one. With a single monitor or unavailable monitor information, the audience view opens in a separate movable window so notes and the end button remain accessible. Click the audience view to advance. The presenter keeps notes, the next visible slide and a timer in the original window. Escape ends the presentation. Hidden slides remain available in the viewer.
 
 ## Architecture
 
@@ -39,11 +39,11 @@ Open a local deck by passing its path. Right, Down, N, Enter, Space and Page Dow
 
 ## Attachment handling
 
-The importer works in memory. It rejects unsafe archive names and symlinks, DTDs, deeply nested XML and over-budget input. Limits include 32 MiB input, 4,096 ZIP entries, 16 MiB per entry, 64 MiB expanded, a 250× expansion ratio, 6 MiB per XML part, 100,000 nodes per part and 512 slides. Shared master, layout, theme and image parts are cached. Per-slide work limits allow partial rendering. Check `Slide::truncated` for incomplete slides and `Slide::jumps` for internal navigation. Aggregate limits still bound the retained pages and image cache. The desktop host reads at most the input cap plus one byte.
+The importer works in memory. It rejects unsafe archive names and symlinks, DTDs, deeply nested XML and over-budget input. Limits include 32 MiB input, 4,096 ZIP entries, 16 MiB per entry, 64 MiB expanded, a 250× expansion ratio, 6 MiB per XML part, 100,000 nodes per part and 512 slides. Master and layout artwork, theme data and downscaled picture variants are cached per deck. Import checks a cooperative 1.85-second deadline between units of work. Individual parsing, shaping and decoding operations may run past that deadline. Per-slide work limits allow partial rendering. Check `Slide::truncated` for incomplete slides and `Slide::jumps` for internal navigation. Aggregate limits still bound the retained pages and image cache. The desktop host reads at most the input cap plus one byte.
 
 No resource is fetched from a URL or the filesystem during import. Inspect `Deck::external`, page links and placeholder references before offering actions. The standalone viewer only reports clicked URLs. Macros, OLE and ActiveX are never executed. These limits can reject large legitimate decks. For email integration, run import and rendering in a worker with host-enforced time and memory limits.
 
-Run `cargo +nightly fuzz run attachment` with cargo-fuzz on a supported sanitizer platform. Tests build archives from XML. To deliberately regenerate the examples and PNG references set `UPDATE_GOLDENS=1` for the render crate's golden tests, then inspect the results and run the tests again with the variable unset.
+Run `cargo +nightly fuzz run attachment` and `cargo +nightly fuzz run pptx` with cargo-fuzz on a supported sanitizer platform. Tests build archives from XML. To deliberately regenerate the examples and PNG references set `UPDATE_GOLDENS=1` for the render crate's golden tests, then inspect the results and run the tests again with the variable unset.
 
 See the [regression log](docs/reproductions.md) and the PPTX references for [multiline Arabic](docs/pptx-text.png) and [RTL tables](docs/pptx-table.png).
 

@@ -4,7 +4,7 @@ use nosos_text::{
     Font, Options, Span, Style,
     ttf_parser::{GlyphId, OutlineBuilder},
 };
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Paragraph {
     pub text: String,
     pub size: f32,
@@ -109,7 +109,9 @@ pub fn layout(
         let available = (width - p.margin).max(1.);
         let mut first = true;
         let text = &p.text;
-        budget.spend(text.len() * 32 + 128)?;
+        budget.spend(text.len() * 256 + 128)?;
+        budget.shaped += text.chars().count();
+        ensure!(budget.shaped <= 180_000, "deck shaping limit");
         if text.is_empty() {
             h += p.spacing.unwrap_or(p.size * p.leading) + p.after;
             continue;
@@ -129,7 +131,8 @@ pub fn layout(
             continue;
         };
         for mut line in shaped {
-            if budget.glyphs < line.glyphs.len() {
+            budget.total_glyphs += line.glyphs.len();
+            if budget.exhausted() || budget.glyphs < line.glyphs.len() {
                 s.truncated = true;
                 break;
             }
@@ -180,7 +183,7 @@ pub fn layout(
                     .sum::<f32>();
                 for g in &mut line.glyphs {
                     if g.byte >= p.bullet_end {
-                        g.x += (-p.indent - advance).max(0.)
+                        g.x += (-p.indent - advance).max(0.) * if p.rtl { -1. } else { 1. }
                     }
                 }
             }

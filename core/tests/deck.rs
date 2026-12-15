@@ -26,7 +26,7 @@ fn ppt(extra: &str) -> Vec<u8> {
         ),
         (
             "ppt/slides/_rels/s.xml.rels",
-            r#"<Relationships><Relationship Id="l" Type="x/slideLayout" Target="../layouts/l.xml"/><Relationship Id="n" Type="x/notesSlide" Target="../notes/n.xml"/><Relationship Id="u" TargetMode="External" Target="https://example.org/"/></Relationships>"#,
+            r#"<Relationships><Relationship Id="l" Type="x/slideLayout" Target="../layouts/l.xml"/><Relationship Id="n" Type="x/notesSlide" Target="../notes/n.xml"/><Relationship Id="u" TargetMode="External" Target="https://example.test/"/></Relationships>"#,
         ),
         (
             "ppt/notes/n.xml",
@@ -85,7 +85,7 @@ fn notes_links_hidden() {
     let s = &d.slides[0];
     assert!(s.hidden);
     assert_eq!(s.notes, "Speak");
-    assert_eq!(s.page.links[0].1, "https://example.org/");
+    assert_eq!(s.page.links[0].1, "https://example.test/");
 }
 #[test]
 fn grouped_table() {
@@ -132,9 +132,9 @@ fn odp() {
 #[test]
 fn linked_picture_stays_inert() {
     let d=open(&ppt(r#"<pic><spPr><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm></spPr><blipFill><blip link="u"/></blipFill></pic>"#)).unwrap();
-    assert_eq!(d.external, ["https://example.org/"]);
+    assert_eq!(d.external, ["https://example.test/"]);
     assert!(
-        matches!(d.slides[0].page.items.last(),Some(Item::Placeholder{reference,..}) if reference=="https://example.org/")
+        matches!(d.slides[0].page.items.last(),Some(Item::Placeholder{reference,..}) if reference=="https://example.test/")
     );
 }
 #[test]
