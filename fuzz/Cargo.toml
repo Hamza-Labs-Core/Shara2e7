@@ -28,3 +28,8 @@ path = "fuzz_targets/pptx.rs"
 test = false
 doc = false
 bench = false
+
+# Cargo requires a distinct patch source. The public git@ HTTPS URL identifies the
+# same repository while overriding Rosoom 38fe732's older Nosos revision.
+[patch."https://github.com/Hamza-Labs-Core/Nosos"]
+nosos-text = { git = "https://git@github.com/Hamza-Labs-Core/Nosos", rev = "d191947056b210692934a62e5fce7eebaac6b41a" }
