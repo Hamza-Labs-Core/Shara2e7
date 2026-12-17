@@ -1039,17 +1039,21 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     );
 
     // 3. P2-4b: 66 flattened slides × 64,000 bytes (4,224,000 > 4 MiB) fails hard on deck text budget.
-    let mut deck_pics_xml = String::new();
-    for i in 0..32 {
-        let crop = if i == 0 { r#"<srcRect l="1000"/>"# } else { "" };
-        deck_pics_xml.push_str(&format!(
-            r#"<pic><nvPicPr><cNvPr id="{}" name="P{i}" descr="{alt_chunk}"/><nvPr/></nvPicPr><blipFill><blip embed="p0"/>{crop}</blipFill><spPr>{BOX}</spPr></pic>"#,
-            i + 2
-        ));
-    }
-    let deck_slides: Vec<String> = (0..66).map(|_| slide(&deck_pics_xml)).collect();
-    let d_deck_agg = open(&with_pictures(&deck_slides, |_| {
-        ("test.png".into(), data.clone())
+    let deck_slides: Vec<String> = (0..66)
+        .map(|si| {
+            let mut deck_pics_xml = String::new();
+            for i in 0..32 {
+                let crop = if i == 0 { r#"<srcRect l="1000"/>"# } else { "" };
+                deck_pics_xml.push_str(&format!(
+                    r#"<pic><nvPicPr><cNvPr id="{}" name="P{i}" descr="{alt_chunk}"/><nvPr/></nvPicPr><blipFill><blip embed="p{si}"/>{crop}</blipFill><spPr>{BOX}</spPr></pic>"#,
+                    i + 2
+                ));
+            }
+            slide(&deck_pics_xml)
+        })
+        .collect();
+    let d_deck_agg = open(&with_pictures(&deck_slides, |si| {
+        (format!("test{si}.png"), data.clone())
     }))
     .unwrap();
     let err_deck = DeckSession::import(&d_deck_agg, |_| Ok(raster.clone())).unwrap_err();
