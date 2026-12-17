@@ -35,7 +35,19 @@ fn unsupported(n: N, theme: &Theme) -> bool {
                         })
                 })
         }
-        "blip" | "effectLst" => n.children().any(|c| c.is_element()),
+        "blip" => !n.a("link").is_empty() || n.children().any(|c| c.is_element()),
+        "effectLst" => n.children().any(|c| c.is_element()),
+        "ln" => {
+            !matches!(n.a("cap"), "" | "flat")
+                || !matches!(n.a("cmpd"), "" | "sng")
+                || n.child("round").is_element()
+                || n.child("bevel").is_element()
+        }
+        "lnL" | "lnR" | "lnT" | "lnB" | "lnTlToBr" | "lnBlToTr" | "buClr" => true,
+        "noFill" => n
+            .parent()
+            .is_some_and(|p| matches!(p.tag(), "rPr" | "defRPr")),
+        "avLst" => n.children().any(|c| c.is_element()),
         "fillRect" => n.attributes().len() != 0,
         "pic" => {
             let pr = n.child("spPr");
@@ -213,12 +225,14 @@ impl PptxSource {
                 placeholders.entry(placeholder.a("idx")).or_insert(n);
             }
         }
-        if body
-            .descendants()
-            .chain(bg.descendants().filter(|_| bg.is_element()))
-            .filter(Node::is_element)
-            .any(|n| unsupported(n, theme))
-        {
+        let unsupported_tree = |node: N| {
+            node.is_element()
+                && node
+                    .descendants()
+                    .filter(Node::is_element)
+                    .any(|n| unsupported(n, theme))
+        };
+        if unsupported_tree(tree) || unsupported_tree(bg) {
             return Ok(None);
         }
         let mut slide = EditableSlide {
@@ -270,17 +284,13 @@ impl PptxSource {
                                 .child("spPr")
                                 .children()
                                 .any(|c| c.is_element() && c.tag() != "xfrm"))
-                        || (base.is_element()
-                            && base
-                                .descendants()
-                                .filter(Node::is_element)
-                                .any(|n| unsupported(n, theme)))
+                        || unsupported_tree(base)
                     {
                         return Ok(None);
                     }
                     let line = pr.child("ln");
                     let fill = paint_of(theme, pr);
-                    let stroke = paint_of(theme, line).map(|c| (c, line.px("w")));
+                    let stroke = theme.line(line).map(|s| (s.color, s.width));
                     let shape = match pr.child("prstGeom").a("prst") {
                         "" if n.child("txBody").is_element() => ShapeKind::TextBox,
                         "rect" if fill.is_none() && stroke.is_none() => ShapeKind::TextBox,

@@ -841,7 +841,7 @@ fn editor_resolves_preset_scheme_and_transformed_paints() {
     let artwork = format!(
         r#"<sp><spPr>{BOX}<prstGeom prst="rect"/>
         <solidFill><prstClr val="blue"><alphaMod val="50000"/></prstClr></solidFill>
-        <ln w="9525"><solidFill><schemeClr val="accent1"/></solidFill></ln></spPr>
+        <ln><solidFill><schemeClr val="accent1"/></solidFill></ln></spPr>
         <txBody><p><r><rPr><solidFill><schemeClr val="accent1"/></solidFill></rPr><t>red</t></r></p></txBody></sp>"#
     );
     let d = open(&deck(
@@ -904,9 +904,7 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
         vec![],
     ))
     .unwrap();
-    let error = DeckSession::import(&d, |_| panic!("element limit bypassed"))
-        .err()
-        .unwrap();
+    let error = DeckSession::import(&d, |_| panic!("element limit bypassed")).unwrap_err();
     assert!(error.to_string().contains("element limit"), "{error}");
 
     let pic = format!(
@@ -919,8 +917,6 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
         ("test.png".into(), data.clone())
     }))
     .unwrap();
-    let error = DeckSession::import(&d, |_| panic!("media limit bypassed"))
-        .err()
-        .unwrap();
+    let error = DeckSession::import(&d, |_| panic!("media limit bypassed")).unwrap_err();
     assert!(error.to_string().contains("media limit"), "{error}");
 }
