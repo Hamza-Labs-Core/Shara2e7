@@ -73,40 +73,50 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
     let mut entries = 0usize;
     let mut total_uncompressed = 0usize;
 
-    let mut write_xml = |z: &mut ZipWriter<Cursor<Vec<u8>>>, path: &str, xml: &str| -> Result<()> {
-        ensure!(
-            xml.len() <= MAX_XML_PART_BYTES,
-            "XML part exceeds 6 MiB reader limit"
-        );
+    let mut write_part = |z: &mut ZipWriter<Cursor<Vec<u8>>>,
+                          path: &str,
+                          bytes: &[u8],
+                          is_xml: bool|
+     -> Result<()> {
+        if is_xml {
+            ensure!(
+                bytes.len() <= MAX_XML_PART_BYTES,
+                "XML part exceeds 6 MiB reader limit"
+            );
+        }
         entries += 1;
         ensure!(
             entries <= MAX_ARCHIVE_ENTRIES,
             "archive entry count exceeds reader limit"
         );
-        total_uncompressed = total_uncompressed.saturating_add(xml.len());
+        total_uncompressed = total_uncompressed.saturating_add(bytes.len());
         ensure!(
             total_uncompressed <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
             "archive expanded size exceeds 64 MiB reader limit"
         );
         z.start_file(path, opts)?;
-        z.write_all(xml.as_bytes())?;
+        z.write_all(bytes)?;
         Ok(())
     };
 
-    write_xml(
+    write_part(
         &mut zip,
         "[Content_Types].xml",
-        &build_content_types(session.slides()),
+        build_content_types(session.slides()).as_bytes(),
+        true,
     )?;
-    write_xml(
+    write_part(
         &mut zip,
         "_rels/.rels",
-        &build_rels_xml(&[("rId1".into(), REL_OFFICE_DOC, "ppt/presentation.xml".into())]),
+        build_rels_xml(&[("rId1".into(), REL_OFFICE_DOC, "ppt/presentation.xml".into())])
+            .as_bytes(),
+        true,
     )?;
-    write_xml(
+    write_part(
         &mut zip,
         "ppt/presentation.xml",
-        &build_presentation_xml(session.width(), session.height(), session.slide_count()),
+        build_presentation_xml(session.width(), session.height(), session.slide_count()).as_bytes(),
+        true,
     )?;
 
     let mut pres_rels: Vec<(String, &str, String)> = vec![(
@@ -121,49 +131,63 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
             format!("slides/slide{i}.xml"),
         ));
     }
-    write_xml(
+    write_part(
         &mut zip,
         "ppt/_rels/presentation.xml.rels",
-        &build_rels_xml(&pres_rels),
+        build_rels_xml(&pres_rels).as_bytes(),
+        true,
     )?;
-    write_xml(
+    write_part(
         &mut zip,
         "ppt/slideMasters/slideMaster1.xml",
-        &build_master_xml(),
+        build_master_xml().as_bytes(),
+        true,
     )?;
-    write_xml(
+    write_part(
         &mut zip,
         "ppt/slideMasters/_rels/slideMaster1.xml.rels",
-        &build_rels_xml(&[
+        build_rels_xml(&[
             (
                 "rId1".into(),
                 REL_LAYOUT,
                 "../slideLayouts/slideLayout1.xml".into(),
             ),
             ("rId2".into(), REL_THEME, "../theme/theme1.xml".into()),
-        ]),
+        ])
+        .as_bytes(),
+        true,
     )?;
-    write_xml(
+    write_part(
         &mut zip,
         "ppt/slideLayouts/slideLayout1.xml",
-        &build_layout_xml(),
+        build_layout_xml().as_bytes(),
+        true,
     )?;
-    write_xml(
+    write_part(
         &mut zip,
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-        &build_rels_xml(&[(
+        build_rels_xml(&[(
             "rId1".into(),
             REL_MASTER,
             "../slideMasters/slideMaster1.xml".into(),
-        )]),
+        )])
+        .as_bytes(),
+        true,
     )?;
-    write_xml(&mut zip, "ppt/theme/theme1.xml", &build_theme_xml())?;
-    write_xml(
+    write_part(
+        &mut zip,
+        "ppt/theme/theme1.xml",
+        build_theme_xml().as_bytes(),
+        true,
+    )?;
+    let tbl_styles = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
+    );
+    write_part(
         &mut zip,
         "ppt/tableStyles.xml",
-        &format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
-        ),
+        tbl_styles.as_bytes(),
+        true,
     )?;
 
     // Single deterministic streaming pass over slides, notes, rels, and media.
@@ -186,10 +210,11 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
                 format!("../notesSlides/notesSlide{num}.xml"),
             ));
             let notes_xml = build_notes_xml(&slide.notes);
-            write_xml(
+            write_part(
                 &mut zip,
                 &format!("ppt/notesSlides/notesSlide{num}.xml"),
-                &notes_xml,
+                notes_xml.as_bytes(),
+                true,
             )?;
         }
 
@@ -206,29 +231,23 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
                 next_rid += 1;
                 slide_rels.push((rid.clone(), REL_IMAGE, format!("../media/{filename}")));
                 img_rids.push((el_idx, rid));
-
-                entries += 1;
-                ensure!(
-                    entries <= MAX_ARCHIVE_ENTRIES,
-                    "archive entry count exceeds reader limit"
-                );
-                total_uncompressed = total_uncompressed.saturating_add(bytes.len());
-                ensure!(
-                    total_uncompressed <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
-                    "archive expanded size exceeds 64 MiB reader limit"
-                );
-                zip.start_file(format!("ppt/media/{filename}"), opts)?;
-                zip.write_all(bytes)?;
+                write_part(&mut zip, &format!("ppt/media/{filename}"), bytes, false)?;
             }
         }
 
         let slide_xml = build_slide_xml(slide, &img_rids);
         let rels_xml = build_rels_xml(&slide_rels);
-        write_xml(&mut zip, &format!("ppt/slides/slide{num}.xml"), &slide_xml)?;
-        write_xml(
+        write_part(
+            &mut zip,
+            &format!("ppt/slides/slide{num}.xml"),
+            slide_xml.as_bytes(),
+            true,
+        )?;
+        write_part(
             &mut zip,
             &format!("ppt/slides/_rels/slide{num}.xml.rels"),
-            &rels_xml,
+            rels_xml.as_bytes(),
+            true,
         )?;
     }
 
