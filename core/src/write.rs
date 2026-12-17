@@ -183,12 +183,7 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
     let tbl_styles = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
     );
-    write_part(
-        &mut zip,
-        "ppt/tableStyles.xml",
-        tbl_styles.as_bytes(),
-        true,
-    )?;
+    write_part(&mut zip, "ppt/tableStyles.xml", tbl_styles.as_bytes(), true)?;
 
     // Single deterministic streaming pass over slides, notes, rels, and media.
     let mut next_img = 1usize;
