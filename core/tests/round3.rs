@@ -1073,7 +1073,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             align: TextAlign::Right,
         },
     ];
-    let reconciled = TextParagraph::reconcile(&old, "العربية", 18.0).unwrap();
+    let reconciled = TextParagraph::reconcile(&old, "العربية", 18.0, false).unwrap();
     assert_eq!(reconciled.len(), 1);
     assert!(reconciled[0].rtl, "surviving RTL direction must be kept");
     assert!(!reconciled[0].bullet, "deleted bullet must not leak");
