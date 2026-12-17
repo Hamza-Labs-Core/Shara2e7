@@ -7,6 +7,7 @@ export enum Command {
     text-box, rectangle, rounded, ellipse, diamond, arrow, table, front, back, remove-element,
     bold, italic, underline, smaller, larger, rtl, ltr, left, center, right, bullet
 }
+export enum Geometry { left, top, width, height, angle }
 export enum Paint { background, ink, stroke, fill }
 export struct Selection {
     active: bool, shape: bool, writable: bool, cell: string,
@@ -47,6 +48,11 @@ export component EditorWindow inherits Window {
     in property <image> frame;
     in property <int> epoch;
 
+    in property <bool> presenting;
+    in property <int> completed;
+    callback draft(Geometry, string) -> int;
+    callback finish(int);
+    callback flush() -> bool;
     callback action(Command);
     callback navigate(int);
     callback hit(float,float);
@@ -88,6 +94,7 @@ export component EditorWindow inherits Window {
         keys.focus(); inline-open = false; action(cmd);
     }
     function save(export-copy: bool) {
+        if !flush() { return; }
         exporting = export-copy;
         writing = true;
         target.text = export-copy ? "Export.pptx" : "Presentation.pptx";
@@ -320,6 +327,7 @@ export component EditorWindow inherits Window {
                         property <float> ry: (local-y * cosine - local-x * sine);
                         pointer-event(e) => {
                             if e.kind == PointerEventKind.down {
+                                if !root.flush() { return; }
                                 keys.focus(); root.inline-open = false;
                                 self.start-x = stage.pan-x; self.start-y = stage.pan-y;
                                 self.hx = 0; self.hy = 0;
@@ -407,18 +415,28 @@ export component EditorWindow inherits Window {
                                 Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    NumberField { label: "X"; value: root.selection.left; commit(v) => { root.bounds(v, root.selection.top, root.selection.w, root.selection.h); } }
-                                    NumberField { label: "Y"; value: root.selection.top; commit(v) => { root.bounds(root.selection.left, v, root.selection.w, root.selection.h); } }
+                                    NumberField { label: "X"; value: root.selection.left; completed: root.completed;
+                                        draft(t) => { return root.draft(Geometry.left, t); }
+                                        finish(id) => { root.finish(id); } }
+                                    NumberField { label: "Y"; value: root.selection.top; completed: root.completed;
+                                        draft(t) => { return root.draft(Geometry.top, t); }
+                                        finish(id) => { root.finish(id); } }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    NumberField { label: "W"; value: root.selection.w; commit(v) => { root.bounds(root.selection.left, root.selection.top, v, root.selection.h); } }
-                                    NumberField { label: "H"; value: root.selection.h; commit(v) => { root.bounds(root.selection.left, root.selection.top, root.selection.w, v); } }
+                                    NumberField { label: "W"; value: root.selection.w; completed: root.completed;
+                                        draft(t) => { return root.draft(Geometry.width, t); }
+                                        finish(id) => { root.finish(id); } }
+                                    NumberField { label: "H"; value: root.selection.h; completed: root.completed;
+                                        draft(t) => { return root.draft(Geometry.height, t); }
+                                        finish(id) => { root.finish(id); } }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
-                                    NumberField { label: "°"; value: root.selection.angle; commit(v) => { root.angle(v); } }
+                                    NumberField { label: "°"; value: root.selection.angle; completed: root.completed;
+                                        draft(t) => { return root.draft(Geometry.angle, t); }
+                                        finish(id) => { root.finish(id); } }
                                 }
                                 Strip {
                                     height: 30px;

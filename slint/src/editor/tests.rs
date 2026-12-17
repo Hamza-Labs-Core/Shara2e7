@@ -378,3 +378,64 @@ fn powerpoint_placeholders_and_tables_are_editable() {
         assert!(!session.to_deck().unwrap().slide(0).unwrap().truncated);
     }
 }
+
+#[test]
+fn inspector_flushes_before_selection_navigation_and_history() {
+    let ui = window();
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_bounds(10., 20., 180., 90.);
+    ui.invoke_text_changed("First".into());
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_bounds(400., 20., 180., 90.);
+    ui.invoke_text_changed("Second".into());
+    let stale = ui.invoke_draft(Geometry::Left, "420".into());
+    ui.invoke_hit(30., 40.);
+    assert_eq!(ui.get_body(), "First");
+    ui.invoke_draft(Geometry::Left, "60".into());
+    ui.invoke_finish(stale);
+    assert_eq!(ui.get_selection().left, 10.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().left, 10.);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_selection().left, 60.);
+    ui.invoke_hit(440., 40.);
+    assert_eq!(ui.get_selection().left, 420.);
+    assert_eq!(ui.get_body(), "Second");
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.invoke_notes_changed("Speaker".into());
+    ui.invoke_hit(440., 40.);
+    let ticket = ui.invoke_draft(Geometry::Width, "200".into());
+    ui.invoke_navigate(1);
+    ui.invoke_finish(ticket);
+    assert!(ui.get_notes().is_empty());
+    ui.invoke_navigate(0);
+    ui.invoke_hit(440., 40.);
+    assert_eq!(ui.get_notes(), "Speaker");
+    assert_eq!(ui.get_selection().w, 200.);
+}
+
+#[test]
+fn pending_geometry_is_in_ctrl_s_output_and_close_guard() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.invoke_action(Command::Rectangle);
+    let ticket = ui.invoke_draft(Geometry::Angle, "28".into());
+    for text in [Key::Control.into(), "s".into()] {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+    }
+    assert_eq!(ui.get_selection().angle, 28.);
+    ui.invoke_finish(ticket);
+    let path = std::env::temp_dir().join(format!("shara2e7-draft-{}.pptx", std::process::id()));
+    assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), false));
+    let saved = shara2e7_core::open(&std::fs::read(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let (session, flat) = import_deck(&saved).unwrap();
+    assert!(!flat);
+    assert_eq!(session.slides()[0].elements[0].rotation_deg, 28.);
+    assert!(!ui.get_dirty());
+    ui.invoke_draft(Geometry::Top, "70".into());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
+    assert_eq!(ui.get_selection().top, 70.);
+}

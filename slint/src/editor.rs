@@ -19,7 +19,7 @@ use std::{
 
 slint::slint! {
     #[edition = "1.19"]
-    export { EditorWindow, Command, Selection, Paint } from "src/editor.slint";
+    export { EditorWindow, Command, Selection, Paint, Geometry } from "src/editor.slint";
 }
 
 mod preview;
@@ -33,7 +33,22 @@ pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
     )
 }
 
+struct InspectorEdit {
+    index: usize,
+    element: Option<u64>,
+    cell: (usize, usize),
+    value: EditValue,
+}
+
+enum EditValue {
+    Number(Geometry, SharedString),
+    Text(SharedString, bool),
+    Notes(SharedString),
+}
+
 struct State {
+    pending: Option<InspectorEdit>,
+    ticket: i32,
     deck: DeckSession,
     index: usize,
     selected: Option<u64>,
@@ -49,6 +64,50 @@ fn rgba(c: Color) -> [u8; 4] {
 }
 
 impl State {
+    fn edit(&self, value: EditValue) -> InspectorEdit {
+        InspectorEdit {
+            index: self.index,
+            element: self.selected,
+            cell: self.cell,
+            value,
+        }
+    }
+
+    fn apply(&mut self, edit: InspectorEdit) -> Result<()> {
+        ensure!(
+            (edit.index, edit.element, edit.cell) == (self.index, self.selected, self.cell),
+            "stale inspector edit"
+        );
+        match edit.value {
+            EditValue::Notes(text) => self.deck.set_slide_notes(edit.index, text.to_string()),
+            EditValue::Text(text, rtl) => self.edit_text(text.to_string(), rtl),
+            EditValue::Number(field, text) => {
+                let value: f32 = text.trim().parse()?;
+                ensure!(value.is_finite(), "invalid number");
+                let el = self.element()?;
+                let id = el.id;
+                let mut b = el.bounds;
+                match field {
+                    Geometry::Left if value != b.x => {
+                        return self.deck.move_element(edit.index, id, value - b.x, 0.);
+                    }
+                    Geometry::Left => return Ok(()),
+                    Geometry::Top if value != b.y => {
+                        return self.deck.move_element(edit.index, id, 0., value - b.y);
+                    }
+                    Geometry::Top => return Ok(()),
+                    Geometry::Width => b.w = value,
+                    Geometry::Height => b.h = value,
+                    Geometry::Angle => return self.deck.rotate_element(edit.index, id, value),
+                }
+                if b == el.bounds {
+                    return Ok(());
+                }
+                self.deck.resize_element(edit.index, id, b)
+            }
+        }
+    }
+
     fn current(&self) -> &shara2e7_core::edit::EditableSlide {
         &self.deck.slides()[self.index]
     }
@@ -434,7 +493,7 @@ fn update(
     state: &SharedState,
     redraw: bool,
     change: impl FnOnce(&mut State) -> Result<()>,
-) {
+) -> bool {
     let mut s = state.borrow_mut();
     let result = change(&mut s);
     s.sync(ui);
@@ -454,6 +513,7 @@ fn update(
             ui.invoke_refresh();
         }
     }
+    result.is_ok()
 }
 
 /// Open a standalone editor. The optional contributing input remains protected
@@ -467,19 +527,63 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     }
     let state = Rc::new(RefCell::new(State {
         deck,
+        pending: None,
+        ticket: 0,
         index: 0,
         selected: None,
         cell: (0, 0),
         source,
     }));
     state.borrow_mut().sync(&ui);
+    // Numeric fields can contain incomplete numbers. Store edits at input
+    // time, and let blur acknowledge only its own still-pending ticket.
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_flush(move || {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        let mut s = shared.borrow_mut();
+        let Some(edit) = s.pending.take() else {
+            return true;
+        };
+        ui.set_completed(s.ticket);
+        drop(s);
+        update(&ui, &shared, true, |s| s.apply(edit))
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_draft(move |field, text| {
+        let Some(ui) = weak.upgrade() else { return 0 };
+        let switching = matches!(shared.borrow().pending.as_ref().map(|edit| &edit.value),
+            Some(EditValue::Number(previous, _)) if *previous != field);
+        if switching {
+            ui.invoke_flush();
+        }
+        let mut s = shared.borrow_mut();
+        s.ticket = s.ticket.wrapping_add(1).max(1);
+        s.pending = Some(s.edit(EditValue::Number(field, text)));
+        ui.set_dirty(true);
+        ui.set_can_undo(true);
+        s.ticket
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_finish(move |ticket| {
+        let current = shared.borrow().ticket;
+        if current == ticket
+            && let Some(ui) = weak.upgrade()
+        {
+            ui.invoke_flush();
+        }
+    });
     // Callbacks use weak handles so closing an editor releases the session.
     macro_rules! bind {
         ($cb:ident, $render:expr, |$s:ident,$window:ident $(,$arg:ident)*| $body:block) => {{
             let shared=state.clone();
             let weak=ui.as_weak();
             ui.$cb(move |$($arg),*|{
-                if let Some($window)=weak.upgrade(){
+                if let Some($window)=weak.upgrade() && !$window.get_presenting() && $window.invoke_flush() {
                     update(&$window,&shared,$render,|$s|$body);
                 }
             });
@@ -514,10 +618,10 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         s.deck.rotate_element(s.index, id, angle)
     });
     bind!(on_notes_changed, false, |s, ui, notes| {
-        s.deck.set_slide_notes(s.index, notes.to_string())
+        s.apply(s.edit(EditValue::Notes(notes)))
     });
     bind!(on_text_changed, true, |s, ui, text| {
-        s.edit_text(text.to_string(), ui.get_ui_rtl())
+        s.apply(s.edit(EditValue::Text(text, ui.get_ui_rtl())))
     });
     bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
 
@@ -537,6 +641,9 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         let Some(ui) = weak.upgrade() else {
             return false;
         };
+        if !ui.invoke_flush() {
+            return false;
+        }
         let path = Path::new(path.as_str());
         let mut s = shared.borrow_mut();
         if s.save(path, export).is_err() {
@@ -562,6 +669,9 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
             ui.invoke_end_show();
+            if !ui.invoke_flush() {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             if ui.get_dirty() {
                 ui.set_confirm_close(true);
                 return slint::CloseRequestResponse::KeepWindowShown;

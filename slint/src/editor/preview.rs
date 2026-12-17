@@ -167,6 +167,10 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     });
     let host = ui.as_weak();
     ui.on_present(move |current| {
+        let Some(ui) = host.upgrade() else { return };
+        if !ui.invoke_flush() {
+            return;
+        }
         let start = || -> Result<Show> {
             let s = state.borrow();
             let deck = s.deck.to_deck()?;
