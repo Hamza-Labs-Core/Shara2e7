@@ -1083,4 +1083,52 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     assert!(!reconciled[0].bullet, "deleted bullet must not leak");
     assert_eq!(reconciled[0].align, TextAlign::Right);
     assert_eq!(reconciled[0].runs[0].font_size, 20.0);
+
+    // 5. P2-5 (shared prefix): Deleting "1. Header\n" before "1. العربية" preserves survivor metadata.
+    let shared_old = vec![
+        TextParagraph {
+            runs: vec![TextRun::plain("1. Header", 24.0)],
+            rtl: false,
+            bullet: true,
+            align: TextAlign::Left,
+        },
+        TextParagraph {
+            runs: vec![TextRun::plain("1. العربية", 20.0)],
+            rtl: true,
+            bullet: false,
+            align: TextAlign::Right,
+        },
+    ];
+    let shared_rec = TextParagraph::reconcile(&shared_old, "1. العربية", 18.0, false).unwrap();
+    assert_eq!(shared_rec.len(), 1);
+    assert!(shared_rec[0].rtl);
+    assert!(!shared_rec[0].bullet);
+    assert_eq!(shared_rec[0].align, TextAlign::Right);
+    assert_eq!(shared_rec[0].runs[0].font_size, 20.0);
+
+    // 6. P2-6: Master list-level inheritance uses paragraph lvl (lvl="1" -> lvl2pPr LTR/left, not lvl1pPr RTL/right).
+    let lvl_master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr/><txBody><lstStyle><lvl1pPr rtl="1" algn="r"/><lvl2pPr rtl="0" algn="l"/></lstStyle><p/></txBody></sp></spTree></cSld></sldMaster>"#;
+    let lvl_layout = format!(
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body" idx="1"/></nvPr></nvSpPr><spPr>{BOX}</spPr></sp></spTree></cSld></sldLayout>"#
+    );
+    let lvl_slide = slide(
+        r#"<sp><nvSpPr><cNvPr id="3" name="T"/><nvPr><ph idx="1"/></nvPr></nvSpPr><spPr/><txBody><p><pPr lvl="0"/><r><t>عربي</t></r></p><p><pPr lvl="1"/><r><t>Nested LTR</t></r></p></txBody></sp>"#,
+    );
+    let d_lvl = open(&deck(lvl_master, &lvl_layout, &[lvl_slide], vec![])).unwrap();
+    let (lvl_session, lvl_flat) = DeckSession::import(&d_lvl, |_| Ok(raster.clone())).unwrap();
+    assert!(
+        !lvl_flat,
+        "standard body placeholder text should import natively"
+    );
+    let shara2e7_core::edit::ElementKind::Shape { ref paragraphs, .. } =
+        lvl_session.slides()[0].elements[0].kind
+    else {
+        panic!("expected shape");
+    };
+    assert_eq!(paragraphs.len(), 2);
+    assert!(paragraphs[0].rtl && paragraphs[0].align == TextAlign::Right);
+    assert!(
+        !paragraphs[1].rtl && paragraphs[1].align == TextAlign::Left,
+        "lvl=1 paragraph must inherit master lvl2pPr LTR/left instead of lvl1pPr RTL/right"
+    );
 }

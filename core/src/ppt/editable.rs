@@ -79,19 +79,34 @@ fn unsupported(n: N, theme: &Theme) -> bool {
 }
 
 fn paragraphs(theme: &Theme, body: N, layout: N, master: N) -> Vec<TextParagraph> {
-    let local = body.child("lstStyle").child("lvl1pPr");
-    let inherited = layout.child("lstStyle").child("lvl1pPr");
-    let master_lvl = master.child("lstStyle").child("lvl1pPr");
+    let bodies = [body, layout, master];
     body.children()
         .filter(|p| p.tag() == "p")
         .map(|p| {
-            let props = [p.child("pPr"), local, inherited, master_lvl];
-            let defaults = props.map(|n| n.child("defRPr"));
+            let pp = p.child("pPr");
+            let level = (pp.num("lvl", 0.) as usize).min(8);
+            let key = format!("lvl{}pPr", level + 1);
+            let mut props = vec![pp];
+            for (idx, b) in bodies.iter().enumerate() {
+                let list = b.child("lstStyle");
+                props.push(list.child(&key));
+                props.push(list.child("defPPr"));
+                if idx > 0
+                    && let Some(example) = b
+                        .children()
+                        .filter(|n| n.tag() == "p")
+                        .take(32)
+                        .map(|n| n.child("pPr"))
+                        .find(|n| (n.num("lvl", 0.) as usize).min(8) == level)
+                {
+                    props.push(example);
+                }
+            }
+            let defaults: Vec<_> = props.iter().map(|n| n.child("defRPr")).collect();
             let rtl = matches!(attr(&props, "rtl"), "1" | "true");
             TextParagraph {
                 rtl,
-                bullet: props[0].child("buChar").is_element()
-                    || props[0].child("buAutoNum").is_element(),
+                bullet: pp.child("buChar").is_element() || pp.child("buAutoNum").is_element(),
                 align: match attr(&props, "algn") {
                     "ctr" => TextAlign::Center,
                     "r" => TextAlign::Right,
@@ -103,13 +118,9 @@ fn paragraphs(theme: &Theme, body: N, layout: N, master: N) -> Vec<TextParagraph
                     .children()
                     .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))
                     .map(|r| {
-                        let pr = [
-                            r.child("rPr"),
-                            defaults[0],
-                            defaults[1],
-                            defaults[2],
-                            defaults[3],
-                        ];
+                        let mut pr = Vec::with_capacity(1 + defaults.len());
+                        pr.push(r.child("rPr"));
+                        pr.extend_from_slice(&defaults);
                         TextRun {
                             text: if r.tag() == "br" {
                                 "\n"

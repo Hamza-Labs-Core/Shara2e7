@@ -173,6 +173,72 @@ impl TextParagraph {
     pub fn reconcile(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
         ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
         if old.is_empty() {
+            return Self::reconcile_char_diff(old, text, size, rtl);
+        }
+        // Prefer exact whole-paragraph prefix/suffix matches before character-level diffing
+        // so deleting a paragraph that shares a leading prefix (e.g. "1. ") with a surviving
+        // paragraph never leaks the deleted paragraph's direction, alignment, or bullet.
+        let old_texts: Vec<String> = old.iter().map(Self::plain_text).collect();
+        let mut p_pref = 0usize;
+        let mut rem = text;
+        let mut rem_consumed = false;
+        while p_pref < old.len() {
+            let s = old_texts[p_pref].as_str();
+            if rem == s {
+                p_pref += 1;
+                rem = "";
+                rem_consumed = true;
+                break;
+            }
+            if let Some(rest) = rem.strip_prefix(s).and_then(|r| r.strip_prefix('\n')) {
+                p_pref += 1;
+                rem = rest;
+            } else {
+                break;
+            }
+        }
+        let mut p_suff = 0usize;
+        if !rem_consumed {
+            while p_pref + p_suff < old.len() {
+                let s = old_texts[old.len() - 1 - p_suff].as_str();
+                if rem == s {
+                    p_suff += 1;
+                    rem = "";
+                    rem_consumed = true;
+                    break;
+                }
+                if let Some(rest) = rem.strip_suffix(s).and_then(|r| r.strip_suffix('\n')) {
+                    p_suff += 1;
+                    rem = rest;
+                } else {
+                    break;
+                }
+            }
+        }
+        if p_pref > 0 || p_suff > 0 {
+            let mut combined: Vec<Self> = Vec::with_capacity(old.len());
+            combined.extend_from_slice(&old[..p_pref]);
+            if !rem_consumed {
+                let old_mid = &old[p_pref..old.len() - p_suff];
+                let mid_rtl = old_mid
+                    .first()
+                    .or_else(|| old[..p_pref].last())
+                    .or_else(|| old[old.len() - p_suff..].first())
+                    .map_or(rtl, |p| p.rtl);
+                let mid = Self::reconcile_char_diff(old_mid, rem, size, mid_rtl)?;
+                combined.extend(mid);
+            }
+            combined.extend_from_slice(&old[old.len() - p_suff..]);
+            ensure!(combined.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+            validate_paragraphs(&combined)?;
+            return Ok(combined);
+        }
+        Self::reconcile_char_diff(old, text, size, rtl)
+    }
+
+    fn reconcile_char_diff(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
+        ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
+        if old.is_empty() {
             let lines: Vec<_> = text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
             ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
             let result: Vec<_> = lines
