@@ -1,0 +1,1632 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Bounded presentation editing session with undo/redo, slide organization,
+//! element authoring, Arabic/RTL text support, and `.pptx` export integration.
+
+use anyhow::{Context, Result, bail, ensure};
+use image::ImageDecoder;
+use rosoom_core::Box2;
+use std::collections::{HashSet, VecDeque};
+use std::io::Cursor;
+use std::sync::Arc;
+
+/// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
+pub const MAX_EDIT_SLIDES: usize = 512;
+/// Maximum elements permitted on a single slide.
+pub const MAX_ELEMENTS_PER_SLIDE: usize = 1024;
+/// Maximum undo snapshots retained.
+pub const MAX_UNDO_STEPS: usize = 100;
+/// Maximum retained memory budget for undo + redo metadata history (16 MiB).
+pub const MAX_UNDO_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum raw bytes for a single embedded image (8 MiB).
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum total embedded media bytes across the entire deck (16 MiB).
+pub const MAX_DECK_MEDIA_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum speaker notes bytes per slide (64 KiB; safely under the 6 MiB XML part limit).
+pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
+/// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
+pub const MAX_SLIDE_BODY_TEXT_BYTES: usize = 64 * 1024;
+/// Maximum Unicode scalar glyphs per slide (safely under reader's 32,768 glyph budget).
+pub const MAX_SLIDE_GLYPHS: usize = 30_000;
+/// Maximum aggregate decoded image pixels per slide (matches reader's 33,554,432 pixel budget).
+pub const MAX_SLIDE_IMAGE_PIXELS: u64 = 33_554_432;
+/// Maximum aggregate text bytes across all slides, notes, shapes, and tables (4 MiB).
+pub const MAX_DECK_TEXT_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum alt-text bytes per image (safely under the 4096-byte XML attribute limit).
+pub const MAX_ALT_TEXT_BYTES: usize = 2048;
+/// Maximum paragraphs permitted inside a single shape or table cell.
+pub const MAX_PARAGRAPHS_PER_BOX: usize = 512;
+/// Maximum runs permitted inside a single paragraph (255 + optional bullet span <= 256 reader cap).
+pub const MAX_RUNS_PER_PARAGRAPH: usize = 255;
+/// Maximum total runs permitted across all paragraphs inside a single shape or table cell.
+pub const MAX_RUNS_PER_BOX: usize = 4096;
+/// Maximum lines permitted in a single slide's speaker notes (fits reader 100k XML node cap).
+pub const MAX_NOTES_LINES: usize = 20_000;
+
+/// Standard slide canvas aspect ratios (CSS pixels at 96 DPI).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SlideAspect {
+    /// 16:9 widescreen (960 × 540 px).
+    Widescreen16x9,
+    /// 4:3 classic (720 × 540 px).
+    Standard4x3,
+    /// Custom CSS pixel dimensions within PresentationML schema bounds (96–5,376 px at 96 DPI).
+    Custom { width: f32, height: f32 },
+}
+
+impl SlideAspect {
+    pub fn dimensions(self) -> Result<(f32, f32)> {
+        let (w, h) = match self {
+            Self::Widescreen16x9 => (960.0, 540.0),
+            Self::Standard4x3 => (720.0, 540.0),
+            Self::Custom { width, height } => (width, height),
+        };
+        // PresentationML ST_SlideSizeCoordinate: 914,400..=51,206,400 EMU = 96..=5,376 CSS px.
+        ensure!(
+            w.is_finite()
+                && h.is_finite()
+                && (96.0..=5376.0).contains(&w)
+                && (96.0..=5376.0).contains(&h),
+            "invalid slide dimensions (expected 96..=5376 px)"
+        );
+        Ok((w, h))
+    }
+}
+
+/// Starter slide layout templates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlideLayoutKind {
+    Blank,
+    Title,
+    TitleAndContent,
+    SectionHeader,
+    TwoContent,
+}
+
+/// Horizontal paragraph alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+/// A styled run of text inside a paragraph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextRun {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// Emitted in OOXML `<a:rPr u="sng"/>` for PowerPoint/Impress fidelity.
+    pub underline: bool,
+    /// Font size in typographic points (e.g. `18.0`, `36.0`).
+    pub font_size: f32,
+    /// RGBA color bytes (including alpha channel).
+    pub color: [u8; 4],
+}
+
+impl TextRun {
+    pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
+        Self {
+            text: text.into(),
+            bold: false,
+            italic: false,
+            underline: false,
+            font_size: font_size.clamp(4.0, 400.0),
+            color: [28, 32, 38, 255],
+        }
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
+        self
+    }
+
+    pub fn with_color(mut self, color: [u8; 4]) -> Self {
+        self.color = color;
+        self
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.text.len()
+    }
+
+    fn approx_bytes(&self) -> usize {
+        64 + self.text.len()
+    }
+}
+
+/// A single paragraph inside a text box, shape, or table cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextParagraph {
+    pub runs: Vec<TextRun>,
+    pub rtl: bool,
+    pub bullet: bool,
+    pub align: TextAlign,
+}
+
+impl TextParagraph {
+    pub fn plain(text: impl Into<String>, font_size: f32, rtl: bool) -> Self {
+        Self {
+            runs: vec![TextRun::plain(text, font_size)],
+            rtl,
+            bullet: false,
+            align: if rtl {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            },
+        }
+    }
+
+    pub fn plain_text(&self) -> String {
+        let mut out = String::new();
+        for run in &self.runs {
+            out.push_str(&run.text);
+        }
+        out
+    }
+
+    fn glyph_count(&self) -> usize {
+        self.runs
+            .iter()
+            .map(|r| r.text.chars().count())
+            .fold(usize::from(self.bullet), usize::saturating_add)
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.runs
+            .iter()
+            .map(TextRun::text_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn approx_bytes(&self) -> usize {
+        32 + self
+            .runs
+            .iter()
+            .map(TextRun::approx_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+}
+
+/// Primitive vector shape presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    TextBox,
+    Rect,
+    RoundRect,
+    Ellipse,
+    Line,
+    Arrow,
+}
+
+/// A single cell in a slide table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCell {
+    pub fill: Option<[u8; 4]>,
+    pub paragraphs: Vec<TextParagraph>,
+}
+
+impl TableCell {
+    pub fn text(text: impl Into<String>, rtl: bool) -> Self {
+        Self {
+            fill: None,
+            paragraphs: vec![TextParagraph::plain(text, 14.0, rtl)],
+        }
+    }
+
+    fn glyph_count(&self) -> usize {
+        self.paragraphs
+            .iter()
+            .map(TextParagraph::glyph_count)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.paragraphs
+            .iter()
+            .map(TextParagraph::text_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn approx_bytes(&self) -> usize {
+        32 + self
+            .paragraphs
+            .iter()
+            .map(TextParagraph::approx_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+}
+
+/// A single row in a slide table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableRow {
+    pub height: f32,
+    pub cells: Vec<TableCell>,
+}
+
+impl TableRow {
+    fn glyph_count(&self) -> usize {
+        self.cells
+            .iter()
+            .map(TableCell::glyph_count)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.cells
+            .iter()
+            .map(TableCell::text_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn approx_bytes(&self) -> usize {
+        24 + self
+            .cells
+            .iter()
+            .map(TableCell::approx_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+}
+
+/// Supported image encodings for slide media embeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+/// Content variants for a slide element.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElementKind {
+    Shape {
+        shape: ShapeKind,
+        fill: Option<[u8; 4]>,
+        stroke: Option<([u8; 4], f32)>,
+        paragraphs: Vec<TextParagraph>,
+    },
+    Table {
+        rtl: bool,
+        col_widths: Vec<f32>,
+        rows: Vec<TableRow>,
+    },
+    Image {
+        format: ImageFormat,
+        /// Shared immutable image payload so undo snapshots never duplicate media buffers.
+        bytes: Arc<[u8]>,
+        alt: String,
+    },
+}
+
+impl ElementKind {
+    fn glyph_count(&self) -> usize {
+        match self {
+            Self::Shape { paragraphs, .. } => paragraphs
+                .iter()
+                .map(TextParagraph::glyph_count)
+                .fold(0usize, usize::saturating_add),
+            Self::Table { rows, .. } => rows
+                .iter()
+                .map(TableRow::glyph_count)
+                .fold(0usize, usize::saturating_add),
+            Self::Image { .. } => 0,
+        }
+    }
+
+    fn text_bytes(&self) -> usize {
+        match self {
+            Self::Shape { paragraphs, .. } => paragraphs
+                .iter()
+                .map(TextParagraph::text_bytes)
+                .fold(0usize, usize::saturating_add),
+            Self::Table { rows, .. } => rows
+                .iter()
+                .map(TableRow::text_bytes)
+                .fold(0usize, usize::saturating_add),
+            Self::Image { alt, .. } => alt.len(),
+        }
+    }
+
+    /// Approximate snapshot metadata cost (immutable `Arc<[u8]>` image payloads are shared).
+    fn approx_snapshot_bytes(&self) -> usize {
+        match self {
+            Self::Shape { paragraphs, .. } => {
+                96 + paragraphs
+                    .iter()
+                    .map(TextParagraph::approx_bytes)
+                    .fold(0usize, usize::saturating_add)
+            }
+            Self::Table {
+                col_widths, rows, ..
+            } => {
+                64 + col_widths.len() * 4
+                    + rows
+                        .iter()
+                        .map(TableRow::approx_bytes)
+                        .fold(0usize, usize::saturating_add)
+            }
+            Self::Image { alt, .. } => 80 + alt.len(),
+        }
+    }
+}
+
+/// A positioned element on an editable slide.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlideElement {
+    pub id: u64,
+    pub bounds: Box2,
+    pub rotation_deg: f32,
+    pub kind: ElementKind,
+}
+
+impl SlideElement {
+    fn glyph_count(&self) -> usize {
+        self.kind.glyph_count()
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.kind.text_bytes()
+    }
+
+    fn approx_snapshot_bytes(&self) -> usize {
+        64 + self.kind.approx_snapshot_bytes()
+    }
+}
+
+/// An editable presentation slide.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditableSlide {
+    pub id: u64,
+    pub hidden: bool,
+    pub background: [u8; 4],
+    pub notes: String,
+    pub elements: Vec<SlideElement>,
+}
+
+impl EditableSlide {
+    pub(crate) fn body_glyph_count(&self) -> usize {
+        self.elements
+            .iter()
+            .map(SlideElement::glyph_count)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    pub(crate) fn body_text_bytes(&self) -> usize {
+        self.elements
+            .iter()
+            .map(SlideElement::text_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.notes.len().saturating_add(self.body_text_bytes())
+    }
+
+    fn approx_snapshot_bytes(&self) -> usize {
+        64 + self.notes.len()
+            + self
+                .elements
+                .iter()
+                .map(SlideElement::approx_snapshot_bytes)
+                .fold(0usize, usize::saturating_add)
+    }
+
+    pub fn element(&self, id: u64) -> Option<&SlideElement> {
+        self.elements.iter().find(|el| el.id == id)
+    }
+
+    fn element_mut(&mut self, id: u64) -> Result<&mut SlideElement> {
+        self.elements
+            .iter_mut()
+            .find(|el| el.id == id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DeckSnapshot {
+    slides: Vec<EditableSlide>,
+    next_id: u64,
+    revision: u64,
+    bytes: usize,
+}
+
+/// Stateful slide-deck editing session with bounded undo/redo history.
+#[derive(Debug, Clone)]
+pub struct DeckSession {
+    width: f32,
+    height: f32,
+    slides: Vec<EditableSlide>,
+    next_id: u64,
+    revision: u64,
+    next_revision: u64,
+    saved_revision: u64,
+    undo: VecDeque<DeckSnapshot>,
+    redo: VecDeque<DeckSnapshot>,
+    history_bytes: usize,
+}
+
+impl DeckSession {
+    /// Create a new single-slide blank deck with the given aspect ratio.
+    pub fn new_blank(aspect: SlideAspect) -> Result<Self> {
+        Self::new_with_layout(aspect, SlideLayoutKind::Blank, false)
+    }
+
+    /// Create a new single-slide deck seeded with a starter layout.
+    pub fn new_with_layout(
+        aspect: SlideAspect,
+        layout: SlideLayoutKind,
+        rtl: bool,
+    ) -> Result<Self> {
+        let (width, height) = aspect.dimensions()?;
+        let mut session = Self {
+            width,
+            height,
+            slides: Vec::new(),
+            next_id: 1,
+            revision: 0,
+            next_revision: 1,
+            saved_revision: 0,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            history_bytes: 0,
+        };
+        let slide = session.build_layout_slide(layout, rtl);
+        session.slides.push(slide);
+        Ok(session)
+    }
+
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+
+    pub fn slides(&self) -> &[EditableSlide] {
+        &self.slides
+    }
+
+    pub fn slide(&self, index: usize) -> Option<&EditableSlide> {
+        self.slides.get(index)
+    }
+
+    pub fn slide_count(&self) -> usize {
+        self.slides.len()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.revision != self.saved_revision
+    }
+
+    pub fn mark_clean(&mut self) {
+        self.saved_revision = self.revision;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.undo.pop_back() else {
+            return false;
+        };
+        self.history_bytes = self.history_bytes.saturating_sub(prev.bytes);
+        let cur_bytes = self.estimate_snapshot_bytes();
+        if cur_bytes <= MAX_UNDO_BYTES {
+            let current = self.capture_snapshot(cur_bytes);
+            self.history_bytes = self.history_bytes.saturating_add(current.bytes);
+            self.redo.push_back(current);
+        } else {
+            for r in self.redo.drain(..) {
+                self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
+            }
+        }
+        self.slides = prev.slides;
+        self.next_id = prev.next_id;
+        self.revision = prev.revision;
+        self.trim_history();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop_back() else {
+            return false;
+        };
+        self.history_bytes = self.history_bytes.saturating_sub(next.bytes);
+        let cur_bytes = self.estimate_snapshot_bytes();
+        if cur_bytes <= MAX_UNDO_BYTES {
+            let current = self.capture_snapshot(cur_bytes);
+            self.history_bytes = self.history_bytes.saturating_add(current.bytes);
+            self.undo.push_back(current);
+        } else {
+            for u in self.undo.drain(..) {
+                self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
+            }
+        }
+        self.slides = next.slides;
+        self.next_id = next.next_id;
+        self.revision = next.revision;
+        self.trim_history();
+        true
+    }
+
+    /// Insert a new slide with `layout` after `after_index` (or at the end if `None`).
+    pub fn add_slide(
+        &mut self,
+        after_index: Option<usize>,
+        layout: SlideLayoutKind,
+        rtl: bool,
+    ) -> Result<usize> {
+        ensure!(
+            self.slides.len() < MAX_EDIT_SLIDES,
+            "slide limit exceeded ({MAX_EDIT_SLIDES})"
+        );
+        let insert_at = match after_index {
+            Some(idx) => {
+                ensure!(idx < self.slides.len(), "slide index out of range");
+                idx + 1
+            }
+            None => self.slides.len(),
+        };
+        let saved_next_id = self.next_id;
+        let slide = self.build_layout_slide(layout, rtl);
+        let next_id_after = self.next_id;
+        self.next_id = saved_next_id;
+        ensure!(
+            self.total_text_bytes().saturating_add(slide.text_bytes()) <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        self.next_id = next_id_after;
+        self.slides.insert(insert_at, slide);
+        self.trim_history();
+        Ok(insert_at)
+    }
+
+    /// Duplicate the slide at `index`, assigning fresh element and slide IDs.
+    pub fn duplicate_slide(&mut self, index: usize) -> Result<usize> {
+        ensure!(index < self.slides.len(), "slide index out of range");
+        ensure!(
+            self.slides.len() < MAX_EDIT_SLIDES,
+            "slide limit exceeded ({MAX_EDIT_SLIDES})"
+        );
+        let added_media = slide_media_bytes(&self.slides[index]);
+        ensure!(
+            self.total_media_bytes().saturating_add(added_media) <= MAX_DECK_MEDIA_BYTES,
+            "deck media budget exceeded"
+        );
+        let added_text = self.slides[index].text_bytes();
+        ensure!(
+            self.total_text_bytes().saturating_add(added_text) <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        let mut copy = self.slides[index].clone();
+        copy.id = self.alloc_id();
+        for el in &mut copy.elements {
+            el.id = self.alloc_id();
+        }
+        let insert_at = index + 1;
+        self.slides.insert(insert_at, copy);
+        self.trim_history();
+        Ok(insert_at)
+    }
+
+    /// Delete the slide at `index`. Refuses to delete the final remaining slide.
+    pub fn delete_slide(&mut self, index: usize) -> Result<()> {
+        ensure!(index < self.slides.len(), "slide index out of range");
+        ensure!(self.slides.len() > 1, "cannot delete the only slide");
+        self.push_undo();
+        self.slides.remove(index);
+        Ok(())
+    }
+
+    /// Move slide from `from` to `to`.
+    pub fn move_slide(&mut self, from: usize, to: usize) -> Result<()> {
+        ensure!(
+            from < self.slides.len() && to < self.slides.len(),
+            "slide index out of range"
+        );
+        if from == to {
+            return Ok(());
+        }
+        self.push_undo();
+        let slide = self.slides.remove(from);
+        self.slides.insert(to, slide);
+        Ok(())
+    }
+
+    pub fn set_slide_hidden(&mut self, index: usize, hidden: bool) -> Result<()> {
+        ensure!(index < self.slides.len(), "slide index out of range");
+        if self.slides[index].hidden == hidden {
+            return Ok(());
+        }
+        self.push_undo();
+        self.slides[index].hidden = hidden;
+        Ok(())
+    }
+
+    pub fn set_slide_background(&mut self, index: usize, background: [u8; 4]) -> Result<()> {
+        ensure!(index < self.slides.len(), "slide index out of range");
+        if self.slides[index].background == background {
+            return Ok(());
+        }
+        self.push_undo();
+        self.slides[index].background = background;
+        Ok(())
+    }
+
+    pub fn set_slide_notes(&mut self, index: usize, notes: String) -> Result<()> {
+        ensure!(index < self.slides.len(), "slide index out of range");
+        ensure!(
+            notes.len() <= MAX_SLIDE_NOTES_BYTES,
+            "speaker notes size limit"
+        );
+        ensure!(
+            notes.split('\n').count() <= MAX_NOTES_LINES,
+            "speaker notes line count exceeds reader XML node limit"
+        );
+        if self.slides[index].notes == notes {
+            return Ok(());
+        }
+        let next_text = self
+            .total_text_bytes()
+            .saturating_sub(self.slides[index].notes.len())
+            .saturating_add(notes.len());
+        ensure!(
+            next_text <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        self.slides[index].notes = notes;
+        Ok(())
+    }
+
+    /// Add a new element to slide `slide_index`, returning its unique element ID.
+    pub fn add_element(
+        &mut self,
+        slide_index: usize,
+        bounds: Box2,
+        kind: ElementKind,
+    ) -> Result<u64> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        ensure!(
+            self.slides[slide_index].elements.len() < MAX_ELEMENTS_PER_SLIDE,
+            "slide element limit exceeded"
+        );
+        validate_bounds(bounds)?;
+        match &kind {
+            ElementKind::Shape { paragraphs, .. } => validate_paragraphs(paragraphs)?,
+            ElementKind::Image { bytes, format, alt } => {
+                ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
+                let new_pixels = validate_image_payload(*format, bytes)?;
+                ensure!(
+                    self.total_media_bytes().saturating_add(bytes.len()) <= MAX_DECK_MEDIA_BYTES,
+                    "deck media budget exceeded"
+                );
+                let existing_pixels = slide_image_pixels(&self.slides[slide_index])?;
+                ensure!(
+                    existing_pixels.saturating_add(new_pixels) <= MAX_SLIDE_IMAGE_PIXELS,
+                    "slide aggregate image pixel budget exceeded"
+                );
+            }
+            ElementKind::Table {
+                col_widths, rows, ..
+            } => {
+                ensure!(
+                    !col_widths.is_empty() && col_widths.len() <= 64,
+                    "invalid table column count"
+                );
+                ensure!(rows.len() <= 256, "invalid table row count");
+                for &cw in col_widths {
+                    ensure!(cw.is_finite() && cw > 0.0, "invalid table column width");
+                }
+                for row in rows {
+                    ensure!(
+                        row.height.is_finite() && row.height > 0.0,
+                        "invalid table row height"
+                    );
+                    ensure!(
+                        row.cells.len() == col_widths.len(),
+                        "table row cell count mismatch"
+                    );
+                    for cell in &row.cells {
+                        validate_paragraphs(&cell.paragraphs)?;
+                    }
+                }
+            }
+        }
+        let added_text = kind.text_bytes();
+        let added_glyphs = kind.glyph_count();
+        ensure!(
+            self.slides[slide_index]
+                .body_text_bytes()
+                .saturating_add(added_text)
+                <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        ensure!(
+            self.slides[slide_index]
+                .body_glyph_count()
+                .saturating_add(added_glyphs)
+                <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
+        );
+        ensure!(
+            self.total_text_bytes().saturating_add(added_text) <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        let id = self.alloc_id();
+        self.slides[slide_index].elements.push(SlideElement {
+            id,
+            bounds,
+            rotation_deg: 0.0,
+            kind,
+        });
+        self.trim_history();
+        Ok(id)
+    }
+
+    pub fn move_element(&mut self, slide_index: usize, id: u64, dx: f32, dy: f32) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        ensure!(dx.is_finite() && dy.is_finite(), "invalid translation");
+        let existing = self.slides[slide_index]
+            .element(id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))?
+            .bounds;
+        let next = Box2::new(existing.x + dx, existing.y + dy, existing.w, existing.h);
+        validate_bounds(next)?;
+        self.push_undo();
+        self.slides[slide_index].element_mut(id)?.bounds = next;
+        Ok(())
+    }
+
+    /// Resize element `id` to `bounds`. For tables, proportionally scales column widths and row
+    /// heights so rendered cells stay synchronized with the table frame.
+    pub fn resize_element(&mut self, slide_index: usize, id: u64, bounds: Box2) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        validate_bounds(bounds)?;
+        let existing = self.slides[slide_index]
+            .element(id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
+        let precomputed = if let ElementKind::Table {
+            col_widths, rows, ..
+        } = &existing.kind
+        {
+            ensure!(
+                bounds.w >= col_widths.len() as f32 && bounds.h >= rows.len() as f32,
+                "table bounds too small for column/row count"
+            );
+            let total_w: f32 = col_widths.iter().sum();
+            let new_cols: Vec<f32> = if total_w > 0.0 {
+                let sx = bounds.w / total_w;
+                col_widths.iter().map(|cw| (*cw * sx).max(1.0)).collect()
+            } else {
+                col_widths.clone()
+            };
+            let total_h: f32 = rows.iter().map(|r| r.height).sum();
+            let new_heights: Vec<f32> = if total_h > 0.0 {
+                let sy = bounds.h / total_h;
+                rows.iter().map(|r| (r.height * sy).max(1.0)).collect()
+            } else {
+                rows.iter().map(|r| r.height).collect()
+            };
+            let final_w = if total_w > 0.0 {
+                new_cols.iter().sum()
+            } else {
+                bounds.w
+            };
+            let final_h = if total_h > 0.0 {
+                new_heights.iter().sum()
+            } else {
+                bounds.h
+            };
+            let final_bounds = Box2::new(bounds.x, bounds.y, final_w, final_h);
+            validate_bounds(final_bounds)?;
+            Some((final_bounds, new_cols, new_heights))
+        } else {
+            None
+        };
+        self.push_undo();
+        let el = self.slides[slide_index].element_mut(id)?;
+        if let Some((final_bounds, new_cols, new_heights)) = precomputed {
+            el.bounds = final_bounds;
+            if let ElementKind::Table {
+                col_widths, rows, ..
+            } = &mut el.kind
+            {
+                *col_widths = new_cols;
+                for (row, h) in rows.iter_mut().zip(new_heights) {
+                    row.height = h;
+                }
+            }
+        } else {
+            el.bounds = bounds;
+        }
+        Ok(())
+    }
+
+    pub fn rotate_element(&mut self, slide_index: usize, id: u64, rotation_deg: f32) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        ensure!(rotation_deg.is_finite(), "invalid rotation");
+        let normalized = rotation_deg.rem_euclid(360.0);
+        let _ = self.slides[slide_index]
+            .element(id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
+        self.push_undo();
+        self.slides[slide_index].element_mut(id)?.rotation_deg = normalized;
+        Ok(())
+    }
+
+    pub fn bring_to_front(&mut self, slide_index: usize, id: u64) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        let pos = self.slides[slide_index]
+            .elements
+            .iter()
+            .position(|el| el.id == id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
+        if pos + 1 == self.slides[slide_index].elements.len() {
+            return Ok(());
+        }
+        self.push_undo();
+        let el = self.slides[slide_index].elements.remove(pos);
+        self.slides[slide_index].elements.push(el);
+        Ok(())
+    }
+
+    pub fn send_to_back(&mut self, slide_index: usize, id: u64) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        let pos = self.slides[slide_index]
+            .elements
+            .iter()
+            .position(|el| el.id == id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
+        if pos == 0 {
+            return Ok(());
+        }
+        self.push_undo();
+        let el = self.slides[slide_index].elements.remove(pos);
+        self.slides[slide_index].elements.insert(0, el);
+        Ok(())
+    }
+
+    pub fn delete_element(&mut self, slide_index: usize, id: u64) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        let pos = self.slides[slide_index]
+            .elements
+            .iter()
+            .position(|el| el.id == id)
+            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
+        self.push_undo();
+        self.slides[slide_index].elements.remove(pos);
+        Ok(())
+    }
+
+    pub fn set_shape_paragraphs(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        paragraphs: Vec<TextParagraph>,
+    ) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        validate_paragraphs(&paragraphs)?;
+        let (old_bytes, old_glyphs) = match self.slides[slide_index].element(id) {
+            Some(SlideElement {
+                kind: ElementKind::Shape {
+                    paragraphs: old, ..
+                },
+                ..
+            }) => (
+                old.iter()
+                    .map(TextParagraph::text_bytes)
+                    .fold(0usize, usize::saturating_add),
+                old.iter()
+                    .map(TextParagraph::glyph_count)
+                    .fold(0usize, usize::saturating_add),
+            ),
+            Some(_) => bail!("element is not a text/shape element"),
+            None => bail!("element not found"),
+        };
+        let new_bytes = paragraphs
+            .iter()
+            .map(TextParagraph::text_bytes)
+            .fold(0usize, usize::saturating_add);
+        let new_glyphs = paragraphs
+            .iter()
+            .map(TextParagraph::glyph_count)
+            .fold(0usize, usize::saturating_add);
+        let next_slide_text = self.slides[slide_index]
+            .body_text_bytes()
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes);
+        ensure!(
+            next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        let next_slide_glyphs = self.slides[slide_index]
+            .body_glyph_count()
+            .saturating_sub(old_glyphs)
+            .saturating_add(new_glyphs);
+        ensure!(
+            next_slide_glyphs <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
+        );
+        let next_total = self
+            .total_text_bytes()
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes);
+        ensure!(
+            next_total <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        if let ElementKind::Shape {
+            paragraphs: dst, ..
+        } = &mut self.slides[slide_index].element_mut(id)?.kind
+        {
+            *dst = paragraphs;
+        }
+        Ok(())
+    }
+
+    pub fn add_table_row(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        cells: Vec<String>,
+        height: f32,
+        rtl: bool,
+    ) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        ensure!(height.is_finite() && height > 0.0, "invalid row height");
+        let (cols, cur_bounds, actual_h) = match self.slides[slide_index].element(id) {
+            Some(SlideElement {
+                bounds,
+                kind:
+                    ElementKind::Table {
+                        col_widths, rows, ..
+                    },
+                ..
+            }) => {
+                ensure!(rows.len() < 256, "table row limit exceeded");
+                let sum_h: f32 = rows.iter().map(|r| r.height).sum();
+                (col_widths.len(), *bounds, sum_h + height)
+            }
+            Some(_) => bail!("element is not a table"),
+            None => bail!("element not found"),
+        };
+        let next_bounds = Box2::new(cur_bounds.x, cur_bounds.y, cur_bounds.w, actual_h);
+        validate_bounds(next_bounds)?;
+        ensure!(cells.len() == cols, "table row cell count mismatch");
+        let added_bytes = cells
+            .iter()
+            .map(String::len)
+            .fold(0usize, usize::saturating_add);
+        let added_glyphs = cells
+            .iter()
+            .map(|c| c.chars().count())
+            .fold(0usize, usize::saturating_add);
+        ensure!(
+            self.slides[slide_index]
+                .body_text_bytes()
+                .saturating_add(added_bytes)
+                <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        ensure!(
+            self.slides[slide_index]
+                .body_glyph_count()
+                .saturating_add(added_glyphs)
+                <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
+        );
+        ensure!(
+            self.total_text_bytes().saturating_add(added_bytes) <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        let el = self.slides[slide_index].element_mut(id)?;
+        if let ElementKind::Table { rows, .. } = &mut el.kind {
+            rows.push(TableRow {
+                height,
+                cells: cells
+                    .into_iter()
+                    .map(|text| TableCell::text(text, rtl))
+                    .collect(),
+            });
+            el.bounds.h = rows.iter().map(|r| r.height).sum();
+        }
+        Ok(())
+    }
+
+    pub fn set_table_cell_text(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        row: usize,
+        col: usize,
+        text: String,
+        rtl: bool,
+    ) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        let (old_bytes, old_glyphs) = match self.slides[slide_index].element(id) {
+            Some(SlideElement {
+                kind: ElementKind::Table { rows, .. },
+                ..
+            }) => {
+                ensure!(row < rows.len(), "table row out of range");
+                ensure!(col < rows[row].cells.len(), "table column out of range");
+                (
+                    rows[row].cells[col].text_bytes(),
+                    rows[row].cells[col].glyph_count(),
+                )
+            }
+            Some(_) => bail!("element is not a table"),
+            None => bail!("element not found"),
+        };
+        let next_slide_text = self.slides[slide_index]
+            .body_text_bytes()
+            .saturating_sub(old_bytes)
+            .saturating_add(text.len());
+        ensure!(
+            next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        let next_slide_glyphs = self.slides[slide_index]
+            .body_glyph_count()
+            .saturating_sub(old_glyphs)
+            .saturating_add(text.chars().count());
+        ensure!(
+            next_slide_glyphs <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
+        );
+        let next_total = self
+            .total_text_bytes()
+            .saturating_sub(old_bytes)
+            .saturating_add(text.len());
+        ensure!(
+            next_total <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        if let ElementKind::Table { rows, .. } = &mut self.slides[slide_index].element_mut(id)?.kind
+        {
+            rows[row].cells[col].paragraphs = vec![TextParagraph::plain(text, 14.0, rtl)];
+        }
+        Ok(())
+    }
+
+    /// Serialize to `.pptx` and reopen through `shara2e7_core::open` to build a live viewer preview.
+    pub fn to_deck(&self) -> Result<crate::Deck> {
+        let bytes = crate::write::write_pptx_bytes(self)?;
+        crate::open(&bytes)
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        id
+    }
+
+    fn alloc_revision(&mut self) -> u64 {
+        let rev = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1);
+        rev
+    }
+
+    fn build_layout_slide(&mut self, layout: SlideLayoutKind, rtl: bool) -> EditableSlide {
+        let slide_id = self.alloc_id();
+        let w = self.width;
+        let h = self.height;
+        let pad_x = (w * 0.06).round();
+        let content_w = (w - 2.0 * pad_x).max(64.0);
+        let mut elements = Vec::new();
+        let make_text = |id: u64, bounds: Box2, text: &str, size: f32, bold: bool| SlideElement {
+            id,
+            bounds,
+            rotation_deg: 0.0,
+            kind: ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![TextParagraph {
+                    runs: vec![if bold {
+                        TextRun::plain(text, size).bold()
+                    } else {
+                        TextRun::plain(text, size)
+                    }],
+                    rtl,
+                    bullet: false,
+                    align: if rtl {
+                        TextAlign::Right
+                    } else {
+                        TextAlign::Left
+                    },
+                }],
+            },
+        };
+        match layout {
+            SlideLayoutKind::Blank => {}
+            SlideLayoutKind::Title => {
+                let id1 = self.alloc_id();
+                let id2 = self.alloc_id();
+                let title = if rtl {
+                    "عنوان العرض"
+                } else {
+                    "Presentation Title"
+                };
+                let sub = if rtl {
+                    "العنوان الفرعي"
+                } else {
+                    "Subtitle"
+                };
+                elements.push(make_text(
+                    id1,
+                    Box2::new(pad_x, h * 0.28, content_w, h * 0.20),
+                    title,
+                    40.0,
+                    true,
+                ));
+                elements.push(make_text(
+                    id2,
+                    Box2::new(pad_x, h * 0.52, content_w, h * 0.14),
+                    sub,
+                    22.0,
+                    false,
+                ));
+            }
+            SlideLayoutKind::TitleAndContent => {
+                let id1 = self.alloc_id();
+                let id2 = self.alloc_id();
+                let title = if rtl {
+                    "عنوان الشريحة"
+                } else {
+                    "Slide Title"
+                };
+                let body = if rtl {
+                    "نقطة رئيسية"
+                } else {
+                    "Key point"
+                };
+                elements.push(make_text(
+                    id1,
+                    Box2::new(pad_x, h * 0.08, content_w, h * 0.14),
+                    title,
+                    32.0,
+                    true,
+                ));
+                let mut body_el = make_text(
+                    id2,
+                    Box2::new(pad_x, h * 0.26, content_w, h * 0.62),
+                    body,
+                    20.0,
+                    false,
+                );
+                if let ElementKind::Shape { paragraphs, .. } = &mut body_el.kind {
+                    paragraphs[0].bullet = true;
+                }
+                elements.push(body_el);
+            }
+            SlideLayoutKind::SectionHeader => {
+                let id1 = self.alloc_id();
+                let title = if rtl {
+                    "عنوان القسم"
+                } else {
+                    "Section Header"
+                };
+                elements.push(make_text(
+                    id1,
+                    Box2::new(pad_x, h * 0.36, content_w, h * 0.20),
+                    title,
+                    36.0,
+                    true,
+                ));
+            }
+            SlideLayoutKind::TwoContent => {
+                let id1 = self.alloc_id();
+                let id2 = self.alloc_id();
+                let id3 = self.alloc_id();
+                let gap = 24.0;
+                let col_w = ((content_w - gap) * 0.5).max(32.0);
+                let title = if rtl {
+                    "عنوان الشريحة"
+                } else {
+                    "Slide Title"
+                };
+                let first_text = if rtl {
+                    "العمود الأول"
+                } else {
+                    "Left column"
+                };
+                let second_text = if rtl {
+                    "العمود الثاني"
+                } else {
+                    "Right column"
+                };
+                // Mirror column positions for RTL so the first Arabic column sits on the right.
+                let (first_x, second_x) = if rtl {
+                    (pad_x + col_w + gap, pad_x)
+                } else {
+                    (pad_x, pad_x + col_w + gap)
+                };
+                elements.push(make_text(
+                    id1,
+                    Box2::new(pad_x, h * 0.08, content_w, h * 0.14),
+                    title,
+                    32.0,
+                    true,
+                ));
+                elements.push(make_text(
+                    id2,
+                    Box2::new(first_x, h * 0.26, col_w, h * 0.62),
+                    first_text,
+                    18.0,
+                    false,
+                ));
+                elements.push(make_text(
+                    id3,
+                    Box2::new(second_x, h * 0.26, col_w, h * 0.62),
+                    second_text,
+                    18.0,
+                    false,
+                ));
+            }
+        }
+        EditableSlide {
+            id: slide_id,
+            hidden: false,
+            background: [255, 255, 255, 255],
+            notes: String::new(),
+            elements,
+        }
+    }
+
+    fn total_media_bytes(&self) -> usize {
+        self.slides
+            .iter()
+            .map(slide_media_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    /// Total unique `Arc<[u8]>` image bytes retained across current slides plus undo & redo history.
+    pub fn retained_media_bytes(&self) -> usize {
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut total = 0usize;
+        let mut account = |slides: &[EditableSlide]| {
+            for slide in slides {
+                for el in &slide.elements {
+                    if let ElementKind::Image { bytes, .. } = &el.kind {
+                        let ptr = Arc::as_ptr(bytes) as *const u8 as usize;
+                        if seen.insert(ptr) {
+                            total = total.saturating_add(bytes.len());
+                        }
+                    }
+                }
+            }
+        };
+        account(&self.slides);
+        for snap in &self.undo {
+            account(&snap.slides);
+        }
+        for snap in &self.redo {
+            account(&snap.slides);
+        }
+        total
+    }
+
+    fn total_text_bytes(&self) -> usize {
+        self.slides
+            .iter()
+            .map(EditableSlide::text_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn estimate_snapshot_bytes(&self) -> usize {
+        self.slides
+            .iter()
+            .map(EditableSlide::approx_snapshot_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
+        DeckSnapshot {
+            slides: self.slides.clone(),
+            next_id: self.next_id,
+            revision: self.revision,
+            bytes,
+        }
+    }
+
+    fn push_undo(&mut self) {
+        for r in self.redo.drain(..) {
+            self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
+        }
+        let est = self.estimate_snapshot_bytes();
+        if est <= MAX_UNDO_BYTES {
+            let snap = self.capture_snapshot(est);
+            self.history_bytes = self.history_bytes.saturating_add(snap.bytes);
+            self.undo.push_back(snap);
+            self.trim_history();
+        } else {
+            // Snapshot exceeds history budget: clear stale undo history so undo never jumps
+            // across skipped edits without a matching redo snapshot.
+            self.undo.clear();
+            self.history_bytes = 0;
+        }
+        self.revision = self.alloc_revision();
+    }
+
+    fn trim_history(&mut self) {
+        while self.undo.len() > MAX_UNDO_STEPS {
+            if let Some(evicted) = self.undo.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
+            }
+        }
+        while self.redo.len() > MAX_UNDO_STEPS {
+            if let Some(evicted) = self.redo.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
+            }
+        }
+        while self.history_bytes > MAX_UNDO_BYTES
+            || self.retained_media_bytes() > MAX_DECK_MEDIA_BYTES
+        {
+            if let Some(evicted) = self.redo.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
+            } else if let Some(evicted) = self.undo.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+fn slide_media_bytes(slide: &EditableSlide) -> usize {
+    slide
+        .elements
+        .iter()
+        .map(|el| match &el.kind {
+            ElementKind::Image { bytes, .. } => bytes.len(),
+            _ => 0,
+        })
+        .fold(0usize, usize::saturating_add)
+}
+
+fn validate_paragraphs(paragraphs: &[TextParagraph]) -> Result<()> {
+    ensure!(
+        paragraphs.len() <= MAX_PARAGRAPHS_PER_BOX,
+        "paragraph count limit exceeded"
+    );
+    let mut total_runs = 0usize;
+    for p in paragraphs {
+        ensure!(
+            p.runs.len() <= MAX_RUNS_PER_PARAGRAPH,
+            "run count limit exceeded"
+        );
+        total_runs = total_runs.saturating_add(p.runs.len());
+        ensure!(
+            total_runs <= MAX_RUNS_PER_BOX,
+            "total run count per text box limit exceeded"
+        );
+    }
+    Ok(())
+}
+
+fn validate_bounds(b: Box2) -> Result<()> {
+    ensure!(
+        b.x.is_finite()
+            && b.y.is_finite()
+            && b.w.is_finite()
+            && b.h.is_finite()
+            && b.w > 0.0
+            && b.h > 0.0
+            && b.w <= 5376.0
+            && b.h <= 5376.0
+            && b.x.abs() <= 16384.0
+            && b.y.abs() <= 16384.0,
+        "invalid element bounds"
+    );
+    Ok(())
+}
+
+fn slide_image_pixels(slide: &EditableSlide) -> Result<u64> {
+    let mut total = 0u64;
+    for el in &slide.elements {
+        if let ElementKind::Image { bytes, .. } = &el.kind {
+            let reader = image::ImageReader::new(Cursor::new(bytes.as_ref()))
+                .with_guessed_format()
+                .context("inspect slide image dimensions")?;
+            let (w, h) = reader.into_dimensions()?;
+            total = total.saturating_add(u64::from(w).saturating_mul(u64::from(h)));
+        }
+    }
+    Ok(total)
+}
+
+fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<u64> {
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
+        "invalid image payload size"
+    );
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let expected = match format {
+        ImageFormat::Png => image::ImageFormat::Png,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+    };
+    ensure!(reader.format() == Some(expected), "image format mismatch");
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    let pixels = u64::from(w).saturating_mul(u64::from(h));
+    ensure!(
+        w > 0 && h > 0 && w <= 8192 && h <= 8192 && pixels <= 16_777_216,
+        "image dimensions exceed reader limits"
+    );
+    ensure!(
+        decoder.total_bytes() <= 64 * 1024 * 1024,
+        "decoded image exceeds 64 MiB allocation limit"
+    );
+    let _decoded = image::DynamicImage::from_decoder(decoder).context("corrupt image payload")?;
+    Ok(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slide_crud_reorder_hide_and_undo_redo() {
+        let mut s = DeckSession::new_with_layout(
+            SlideAspect::Widescreen16x9,
+            SlideLayoutKind::Title,
+            false,
+        )
+        .unwrap();
+        assert_eq!(s.slide_count(), 1);
+        assert!(!s.is_dirty());
+        assert!(s.delete_slide(0).is_err());
+
+        let idx = s
+            .add_slide(Some(0), SlideLayoutKind::TitleAndContent, true)
+            .unwrap();
+        assert_eq!(idx, 1);
+        assert_eq!(s.slide_count(), 2);
+        assert!(s.is_dirty());
+
+        // Branching dirty tracking: save -> undo -> new edit stays dirty.
+        s.mark_clean();
+        assert!(!s.is_dirty());
+        assert!(s.undo());
+        assert!(s.is_dirty());
+        s.add_slide(Some(0), SlideLayoutKind::Blank, false).unwrap();
+        assert!(s.is_dirty());
+
+        s.set_slide_notes(1, "ملاحظات المتحدث".into()).unwrap();
+        s.set_slide_hidden(1, true).unwrap();
+        s.set_slide_background(1, [245, 247, 250, 200]).unwrap();
+        let dup = s.duplicate_slide(1).unwrap();
+        assert_eq!(dup, 2);
+        assert_eq!(s.slide(2).unwrap().notes, "ملاحظات المتحدث");
+        assert_ne!(s.slide(1).unwrap().id, s.slide(2).unwrap().id);
+
+        s.move_slide(2, 0).unwrap();
+        assert!(s.slide(0).unwrap().hidden);
+        assert!(s.undo());
+        assert!(!s.slide(0).unwrap().hidden);
+        assert!(s.redo());
+        assert!(s.slide(0).unwrap().hidden);
+
+        s.delete_slide(0).unwrap();
+        assert_eq!(s.slide_count(), 2);
+
+        // TwoContent RTL mirrors first column to the right side.
+        let rtl_two = DeckSession::new_with_layout(
+            SlideAspect::Widescreen16x9,
+            SlideLayoutKind::TwoContent,
+            true,
+        )
+        .unwrap();
+        let els = &rtl_two.slide(0).unwrap().elements;
+        assert!(els[1].bounds.x > els[2].bounds.x);
+
+        // PresentationML custom bounds reject > 5376 px.
+        assert!(
+            DeckSession::new_blank(SlideAspect::Custom {
+                width: 6000.0,
+                height: 540.0,
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn elements_tables_resize_zorder_and_validation() {
+        let mut s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
+        let rect_id = s
+            .add_element(
+                0,
+                Box2::new(40.0, 40.0, 200.0, 100.0),
+                ElementKind::Shape {
+                    shape: ShapeKind::RoundRect,
+                    fill: Some([40, 110, 210, 180]),
+                    stroke: Some(([16, 40, 90, 255], 2.0)),
+                    paragraphs: vec![TextParagraph::plain("مرحبا بالعالم", 20.0, true)],
+                },
+            )
+            .unwrap();
+        let tbl_id = s
+            .add_element(
+                0,
+                Box2::new(40.0, 180.0, 400.0, 80.0),
+                ElementKind::Table {
+                    rtl: true,
+                    col_widths: vec![200.0, 200.0],
+                    rows: vec![TableRow {
+                        height: 40.0,
+                        cells: vec![
+                            TableCell::text("Item", false),
+                            TableCell::text("Value", false),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        s.add_table_row(0, tbl_id, vec!["Q1".into(), "42".into()], 40.0, false)
+            .unwrap();
+        s.set_table_cell_text(0, tbl_id, 1, 1, "99".into(), false)
+            .unwrap();
+
+        // Resizing a table scales its column widths and row heights proportionally.
+        s.resize_element(0, tbl_id, Box2::new(40.0, 180.0, 600.0, 160.0))
+            .unwrap();
+        if let ElementKind::Table {
+            col_widths, rows, ..
+        } = &s.slide(0).unwrap().element(tbl_id).unwrap().kind
+        {
+            assert!((col_widths[0] - 300.0).abs() < 0.1);
+            assert!((rows[0].height - 80.0).abs() < 0.1);
+        } else {
+            panic!("expected table");
+        }
+
+        s.move_element(0, rect_id, 15.0, 25.0).unwrap();
+        assert_eq!(s.slide(0).unwrap().element(rect_id).unwrap().bounds.x, 55.0);
+        s.rotate_element(0, rect_id, -45.0).unwrap();
+        assert_eq!(
+            s.slide(0).unwrap().element(rect_id).unwrap().rotation_deg,
+            315.0
+        );
+
+        s.bring_to_front(0, rect_id).unwrap();
+        assert_eq!(s.slide(0).unwrap().elements.last().unwrap().id, rect_id);
+        s.send_to_back(0, rect_id).unwrap();
+        assert_eq!(s.slide(0).unwrap().elements[0].id, rect_id);
+
+        // Reject corrupt PNG with valid magic header.
+        assert!(
+            s.add_element(
+                0,
+                Box2::new(10.0, 10.0, 50.0, 50.0),
+                ElementKind::Image {
+                    format: ImageFormat::Png,
+                    bytes: Arc::from(b"\x89PNG\r\n\x1a\nnot-valid-chunks".as_slice()),
+                    alt: String::new(),
+                },
+            )
+            .is_err()
+        );
+    }
+}

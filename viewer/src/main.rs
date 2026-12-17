@@ -1,20 +1,318 @@
 // SPDX-License-Identifier: MPL-2.0
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
+use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
+use shara2e7_core::write::{same_file_identity, save_pptx_atomic};
 use slint::ComponentHandle;
-use std::{fs::File, io::Read};
-fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let path = args.next().context("usage: shara2e7 FILE [snapshot.png]")?;
+use std::{
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{BufWriter, Read, Write},
+    path::{Path, PathBuf},
+};
+
+/// Maximum total UTF-8 bytes streamed by `extract-notes` (prevents repeated-slide amplification).
+const MAX_NOTES_EXPORT_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     let mut data = vec![];
     File::open(path)?
         .take(shara2e7_core::MAX_INPUT as u64 + 1)
         .read_to_end(&mut data)?;
+    Ok(data)
+}
+
+fn run_cli_new(args: &[OsString]) -> Result<()> {
+    let mut rtl = false;
+    let mut force = false;
+    let mut aspect = SlideAspect::Widescreen16x9;
+    let mut out: Option<PathBuf> = None;
+    let mut positional_only = false;
+    for arg in args {
+        if !positional_only {
+            match arg.to_str() {
+                Some("--") => {
+                    positional_only = true;
+                    continue;
+                }
+                Some("--rtl") => {
+                    rtl = true;
+                    continue;
+                }
+                Some("--ltr") => {
+                    rtl = false;
+                    continue;
+                }
+                Some("--force") => {
+                    force = true;
+                    continue;
+                }
+                Some("--aspect=16:9") => {
+                    aspect = SlideAspect::Widescreen16x9;
+                    continue;
+                }
+                Some("--aspect=4:3") => {
+                    aspect = SlideAspect::Standard4x3;
+                    continue;
+                }
+                Some(s) if s.starts_with('-') => {
+                    bail!(
+                        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>"
+                    );
+                }
+                _ => {}
+            }
+        }
+        if out.is_none() {
+            out = Some(PathBuf::from(arg));
+        } else {
+            bail!(
+                "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>"
+            );
+        }
+    }
+    let out = out.context(
+        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>",
+    )?;
+    let session = DeckSession::new_with_layout(aspect, SlideLayoutKind::Title, rtl)?;
+    save_pptx_atomic(&session, &out, None, force)
+}
+
+fn stream_notes_to<W: Write>(
+    deck: &shara2e7_core::Deck,
+    allow_partial: bool,
+    mut writer: W,
+) -> Result<()> {
+    ensure!(
+        allow_partial || !deck.any_truncated(),
+        "refusing to extract notes from truncated presentation (pass --allow-partial to override)"
+    );
+    let mut written = 0usize;
+    for idx in 0..deck.len() {
+        if let Some(slide) = deck.slide(idx) {
+            ensure!(
+                allow_partial || !slide.truncated,
+                "refusing to extract notes from incomplete slide (pass --allow-partial to override)"
+            );
+            if !slide.notes.is_empty() {
+                let header = format!("--- Slide {} ---\n", idx + 1);
+                let chunk_len = header.len() + slide.notes.len() + 1;
+                written = written.saturating_add(chunk_len);
+                ensure!(
+                    written <= MAX_NOTES_EXPORT_BYTES,
+                    "extracted notes exceed 16 MiB export limit"
+                );
+                writer.write_all(header.as_bytes())?;
+                writer.write_all(slide.notes.as_bytes())?;
+                writer.write_all(b"\n")?;
+            }
+        }
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
+    let mut input: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut force = false;
+    let mut allow_partial = false;
+    let mut positional_only = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        if !positional_only {
+            match args[i].to_str() {
+                Some("--") => {
+                    positional_only = true;
+                    i += 1;
+                    continue;
+                }
+                Some("--force") => {
+                    force = true;
+                    i += 1;
+                    continue;
+                }
+                Some("--allow-partial") => {
+                    allow_partial = true;
+                    i += 1;
+                    continue;
+                }
+                Some("-o") | Some("--output") => {
+                    i += 1;
+                    let val = args.get(i).context("missing value for -o/--output")?;
+                    output = Some(PathBuf::from(val));
+                    i += 1;
+                    continue;
+                }
+                Some(s) if s.starts_with('-') => {
+                    bail!(
+                        "usage: shara2e7 extract-notes [--force] [--allow-partial] <in> [-o <out.txt>]"
+                    );
+                }
+                _ => {}
+            }
+        }
+        if input.is_none() {
+            input = Some(PathBuf::from(&args[i]));
+        } else {
+            bail!("usage: shara2e7 extract-notes [--force] [--allow-partial] <in> [-o <out.txt>]");
+        }
+        i += 1;
+    }
+    let input = input
+        .context("usage: shara2e7 extract-notes [--force] [--allow-partial] <in> [-o <out.txt>]")?;
+    let data = read_bounded(&input)?;
+    let deck = shara2e7_core::open(&data)?;
+    if let Some(target) = output {
+        ensure!(
+            !same_file_identity(&input, &target),
+            "refusing to overwrite input presentation"
+        );
+        ensure!(
+            force || !target.exists(),
+            "destination file already exists (pass --force to overwrite)"
+        );
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let stem = target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("notes.txt");
+        let pid = std::process::id();
+        let existing_perms = if force {
+            fs::metadata(&target).ok().map(|m| m.permissions())
+        } else {
+            None
+        };
+        let mut created: Option<(PathBuf, File)> = None;
+        for attempt in 0u32..64 {
+            let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&candidate) {
+                Ok(file) => {
+                    created = Some((candidate, file));
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err).context("create temporary notes file"),
+            }
+        }
+        let Some((temp, file)) = created else {
+            bail!("failed to allocate unique temporary notes file");
+        };
+        let mut bw = BufWriter::new(file);
+        if let Err(err) = stream_notes_to(&deck, allow_partial, &mut bw) {
+            drop(bw);
+            let _ = fs::remove_file(&temp);
+            return Err(err);
+        }
+        let file = match bw.into_inner() {
+            Ok(f) => f,
+            Err(err) => {
+                let _ = fs::remove_file(&temp);
+                return Err(err.into_error().into());
+            }
+        };
+        let sync_res = (|| -> std::io::Result<()> {
+            if let Some(perms) = existing_perms {
+                file.set_permissions(perms)?;
+            }
+            file.sync_all()
+        })();
+        if let Err(err) = sync_res {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err(err.into());
+        }
+        drop(file);
+        if force {
+            if let Err(err) = fs::rename(&temp, &target) {
+                let _ = fs::remove_file(&temp);
+                return Err(err).context("commit notes file");
+            }
+        } else {
+            let link_res = fs::hard_link(&temp, &target);
+            let _ = fs::remove_file(&temp);
+            match link_res {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    bail!("destination file already exists (pass --force to overwrite)");
+                }
+                Err(err) => return Err(err).context("commit notes file without overwrite"),
+            }
+        }
+        #[cfg(unix)]
+        {
+            File::open(parent)
+                .and_then(|dir| dir.sync_all())
+                .context("sync parent directory")?;
+        }
+    } else {
+        let stdout = std::io::stdout();
+        let handle = stdout.lock();
+        stream_notes_to(&deck, allow_partial, BufWriter::new(handle))?;
+    }
+    Ok(())
+}
+
+fn run_cli_info(args: &[OsString]) -> Result<()> {
+    let input = args
+        .first()
+        .map(PathBuf::from)
+        .context("usage: shara2e7 info <input.pptx|input.odp>")?;
+    let data = read_bounded(&input)?;
+    let deck = shara2e7_core::open(&data)?;
+    let open_truncated = deck.any_truncated();
+    let mut slides_truncated = 0usize;
+    for i in 0..deck.len() {
+        if deck.slide(i).is_some_and(|s| s.truncated) {
+            slides_truncated += 1;
+        }
+    }
+    let hidden = (0..deck.len()).filter(|&i| deck.is_hidden(i)).count();
+    println!(
+        "slides={} hidden={} open_truncated={} slides_truncated={} any_truncated={}",
+        deck.len(),
+        hidden,
+        open_truncated,
+        slides_truncated,
+        deck.any_truncated()
+    );
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(cmd) = args.first().and_then(|a| a.to_str()) {
+        if cmd == "new" {
+            return run_cli_new(&args[1..]);
+        }
+        if cmd == "extract-notes" {
+            return run_cli_extract_notes(&args[1..]);
+        }
+        if cmd == "info" {
+            return run_cli_info(&args[1..]);
+        }
+    }
+    let mut iter = args.into_iter();
+    let path = iter
+        .next()
+        .map(PathBuf::from)
+        .context("usage: shara2e7 FILE [snapshot.png]")?;
+    let data = read_bounded(&path)?;
     let deck = shara2e7_core::open(&data)?;
     let ui = shara2e7_slint::viewer(deck)?;
     ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
     let timer = slint::Timer::default();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
-    if let Some(path) = args.next() {
+    if let Some(path) = iter.next() {
         let weak = ui.as_weak();
         let output = result.clone();
         let started = std::time::Instant::now();
@@ -52,4 +350,58 @@ fn snapshot(ui: &shara2e7_slint::ViewerWindow, path: &std::ffi::OsStr) -> Result
         image::ColorType::Rgba8,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_new_and_extract_notes_roundtrip_and_safety() {
+        let dir = std::env::temp_dir().join(format!("shara2e7-cli-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let pptx = dir.join("deck.pptx");
+        let notes_out = dir.join("notes.txt");
+        let _ = fs::remove_file(&pptx);
+        let _ = fs::remove_file(&notes_out);
+        // Unknown flag rejected cleanly.
+        assert!(
+            run_cli_new(&[OsString::from("--unknown"), pptx.as_os_str().to_os_string()]).is_err()
+        );
+        run_cli_new(&[
+            OsString::from("--rtl"),
+            OsString::from("--aspect=16:9"),
+            pptx.as_os_str().to_os_string(),
+        ])
+        .unwrap();
+        // Existing file refused without --force.
+        assert!(run_cli_new(&[pptx.as_os_str().to_os_string()]).is_err());
+
+        let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        session.set_slide_notes(0, "ملاحظة اختبار".into()).unwrap();
+        save_pptx_atomic(&session, &pptx, None, true).unwrap();
+
+        // Refuses to clobber input presentation even with --force.
+        assert!(
+            run_cli_extract_notes(&[
+                OsString::from("--force"),
+                pptx.as_os_str().to_os_string(),
+                OsString::from("-o"),
+                pptx.as_os_str().to_os_string(),
+            ])
+            .is_err()
+        );
+
+        run_cli_extract_notes(&[
+            pptx.as_os_str().to_os_string(),
+            OsString::from("-o"),
+            notes_out.as_os_str().to_os_string(),
+        ])
+        .unwrap();
+        let notes = fs::read_to_string(&notes_out).unwrap();
+        assert!(notes.contains("ملاحظة اختبار"));
+        let _ = fs::remove_file(&pptx);
+        let _ = fs::remove_file(&notes_out);
+        let _ = fs::remove_dir(&dir);
+    }
 }
