@@ -30,8 +30,9 @@ fn r1_odp_composite_scale_render() {
         ),
     ]))
     .unwrap();
+    let sl = d.slide(0).unwrap();
     let t = Instant::now();
-    let r = render(&d.slides[0], 512);
+    let r = render(&sl, 512);
     assert!(r.is_ok());
     eprintln!(
         "R1 render {:?} -> {:?}",
@@ -58,14 +59,15 @@ fn r2_many_fullslide_shapes_render_time() {
         ),
     ]);
     let d = open(&bytes).unwrap();
+    let sl = d.slide(0).unwrap();
     eprintln!(
         "R2 input {} bytes items {} truncated {}",
         bytes.len(),
-        d.slides[0].page.items.len(),
-        d.slides[0].truncated
+        sl.page.items.len(),
+        sl.truncated
     );
     let t = Instant::now();
-    let r = render(&d.slides[0], 512);
+    let r = render(&sl, 512);
     assert!(r.is_ok());
     eprintln!(
         "R2 render {:?} -> {:?}",
@@ -77,5 +79,5 @@ fn r2_many_fullslide_shapes_render_time() {
 #[test]
 fn superseded_frame_is_cancelled() {
     let d=open(&archive(&[("content.xml",r##"<presentation><page><rect width="10" height="10" fill-color="#004455"/></page></presentation>"##.into())])).unwrap();
-    assert!(shara2e7_render::render_cancellable(&d.slides[0], 128, &|| true).is_err());
+    assert!(shara2e7_render::render_cancellable(&d.slide(0).unwrap(), 128, &|| true).is_err());
 }

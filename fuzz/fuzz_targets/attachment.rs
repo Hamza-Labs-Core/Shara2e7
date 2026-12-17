@@ -5,8 +5,10 @@ use std::io::{Cursor, Write};
 
 fn exercise(input: &[u8]) {
     if let Ok(deck) = shara2e7_core::open(input) {
-        for slide in deck.slides.iter().take(3) {
-            let _ = shara2e7_render::thumbnail(slide);
+        for i in 0..deck.len().min(3) {
+            if let Some(slide) = deck.slide(i) {
+                let _ = shara2e7_render::thumbnail(&slide);
+            }
         }
     }
 }

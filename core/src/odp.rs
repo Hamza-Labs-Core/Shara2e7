@@ -2,6 +2,283 @@
 use super::*;
 use nosos_text::Font;
 use paint::{hex, picture, shape};
+
+pub(super) struct OdpSource {
+    parts: Parts,
+    pub(super) slide_count: usize,
+    page_names: HashMap<String, usize>,
+}
+
+impl OdpSource {
+    pub(super) fn build_slide(&self, index: usize, cache: &mut DeckCache) -> Slide {
+        let mut s = Slide::new(1280., 720., false).unwrap();
+        if index >= self.slide_count {
+            s.truncated = true;
+            return s;
+        }
+        let mut budget = Budget::for_slide(&mut cache.pictures);
+        let result = (|| -> Result<()> {
+            let doc = xml(&self.parts, "content.xml", &mut budget)?;
+            let styles = xml(&self.parts, "styles.xml", &mut budget)?;
+            let lookup = build_styles(&doc, &styles);
+            let page = doc
+                .root_element()
+                .find("presentation")
+                .children()
+                .filter(|n| n.tag() == "page")
+                .nth(index)
+                .context("missing ODP slide")?;
+
+            let master = lookup
+                .lookup(styles.root(), "master-page", page.a("master-page-name"))
+                .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
+                .unwrap_or(doc.root());
+            let layout = lookup
+                .lookup(master, "page-layout", master.a("page-layout-name"))
+                .unwrap_or(doc.root());
+            let w = dim(lookup.get(layout, "page-width"));
+            let h = dim(lookup.get(layout, "page-height"));
+            s = Slide::new(
+                if w > 0. { w } else { 1280. },
+                if h > 0. { h } else { 720. },
+                lookup.get(page, "visibility") == "hidden",
+            )?;
+            s.page.name = page.a("name").into();
+            if page.child("notes").is_element() {
+                s.notes = page
+                    .child("notes")
+                    .descendants()
+                    .filter(|p| p.tag() == "p")
+                    .map(content)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            let background = if !lookup.get(page, "fill").is_empty()
+                || !lookup.get(page, "fill-color").is_empty()
+            {
+                page
+            } else {
+                master
+            };
+            if lookup.get(background, "fill") != "none"
+                && let Some(color) = hex(lookup.get(background, "fill-color"))
+            {
+                let b = s.canvas();
+                if shape(
+                    &mut s.page.items,
+                    b,
+                    "rect",
+                    Some(Fill::Solid(color)),
+                    None,
+                    None,
+                    &mut budget,
+                    &mut s.truncated,
+                )
+                .is_err()
+                {
+                    s.truncated = true;
+                }
+            }
+            let mut ext_discard = vec![];
+            for layer in [master, page].into_iter().filter(Node::is_element) {
+                if layer == master
+                    && matches!(
+                        lookup.get(page, "background-objects-visible"),
+                        "false" | "0"
+                    )
+                {
+                    continue;
+                }
+                if layer == master {
+                    let key = format!(
+                        "{}:{}",
+                        std::ptr::eq(master.document(), doc.root().document()),
+                        master.a("name")
+                    );
+                    let cached = if let Some(hit) = cache.odp_masters.get(&key) {
+                        hit
+                    } else {
+                        let prev_dropped = std::mem::replace(&mut budget.dropped_picture, false);
+                        let mut art = Slide::new(s.page.width, s.page.height, false)?;
+                        if budget.spend(layer.range().len()).is_err()
+                            || lookup
+                                .draw(
+                                    layer,
+                                    &mut art,
+                                    &self.parts,
+                                    &mut ext_discard,
+                                    &mut budget,
+                                    0,
+                                    Transform::identity(),
+                                )
+                                .is_err()
+                        {
+                            art.truncated = true;
+                        }
+                        budget.finalize(&mut art);
+                        budget.dropped_picture = prev_dropped;
+                        let arc = Arc::new(art);
+                        cache.odp_masters.insert(key, arc.clone());
+                        arc
+                    };
+                    s.append_layer(&cached);
+                    continue;
+                }
+                if budget.spend(layer.range().len()).is_err()
+                    || lookup
+                        .draw(
+                            layer,
+                            &mut s,
+                            &self.parts,
+                            &mut ext_discard,
+                            &mut budget,
+                            0,
+                            Transform::identity(),
+                        )
+                        .is_err()
+                {
+                    s.truncated = true;
+                }
+            }
+            s.page.links.retain(|(bounds, url)| {
+                if let Some(name) = url.strip_prefix('#') {
+                    if let Some(&target_idx) = self.page_names.get(name) {
+                        s.jumps.push((*bounds, target_idx));
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            Ok(())
+        })();
+        if result.is_err() {
+            s.truncated = true;
+        }
+        budget.finalize(&mut s);
+        s
+    }
+}
+
+fn build_styles<'a>(doc: &'a Xml<'a>, styles: &'a Xml<'a>) -> Styles<'a> {
+    let mut lookup = Styles(HashMap::new(), doc.root());
+    for (local, d) in [(false, styles), (true, doc)] {
+        for n in d.descendants().filter(|n| {
+            matches!(
+                n.tag(),
+                "style" | "master-page" | "page-layout" | "presentation-page-layout" | "list-style"
+            )
+        }) {
+            let family = if n.tag() == "style" {
+                n.a("family")
+            } else {
+                n.tag()
+            };
+            lookup.0.insert((local, family, n.a("name")), n);
+        }
+    }
+    lookup
+}
+
+fn scan_external_links(root: N, parts: &Parts, external: &mut Vec<String>) {
+    for n in root.descendants().filter(Node::is_element) {
+        if n.ancestors()
+            .any(|p| p.tag() == "notes" || p.yes("placeholder"))
+        {
+            continue;
+        }
+        match n.tag() {
+            "a" => {
+                let url = n.a("href");
+                if !url.trim().is_empty() && !url.starts_with('#') {
+                    external.push(url.into());
+                }
+            }
+            "image" | "plugin" | "object" | "applet" => {
+                let href = n.a("href");
+                if !href.is_empty()
+                    && resolve("content.xml", href)
+                        .filter(|k| parts.contains_key(k))
+                        .is_none()
+                {
+                    external.push(href.into());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn open_deck(parts: Parts) -> Result<Deck> {
+    let mut dummy_pics = paint::Pictures::default();
+    let mut budget = Budget::for_open(&mut dummy_pics);
+    let doc = xml(&parts, "content.xml", &mut budget)?;
+    let styles = xml(&parts, "styles.xml", &mut budget)?;
+    let lookup = build_styles(&doc, &styles);
+
+    let mut hidden = vec![];
+    let mut page_names = HashMap::new();
+    let mut external = vec![];
+    let mut scanned_masters = HashSet::new();
+
+    for (idx, page) in doc
+        .root_element()
+        .find("presentation")
+        .children()
+        .filter(|n| n.tag() == "page")
+        .enumerate()
+    {
+        ensure!(hidden.len() < 512, "slide limit");
+        let master = lookup
+            .lookup(styles.root(), "master-page", page.a("master-page-name"))
+            .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
+            .unwrap_or(doc.root());
+        let layout = lookup
+            .lookup(master, "page-layout", master.a("page-layout-name"))
+            .unwrap_or(doc.root());
+        let w = dim(lookup.get(layout, "page-width"));
+        let h = dim(lookup.get(layout, "page-height"));
+        let _ = Slide::new(
+            if w > 0. { w } else { 1280. },
+            if h > 0. { h } else { 720. },
+            false,
+        )?;
+        hidden.push(lookup.get(page, "visibility") == "hidden");
+        let name = page.a("name");
+        if !name.is_empty() {
+            page_names.insert(name.to_owned(), idx);
+        }
+        if master.is_element()
+            && !matches!(
+                lookup.get(page, "background-objects-visible"),
+                "false" | "0"
+            )
+            && scanned_masters.insert((
+                std::ptr::eq(master.document(), doc.root().document()),
+                master.id(),
+            ))
+        {
+            scan_external_links(master, &parts, &mut external);
+        }
+        scan_external_links(page, &parts, &mut external);
+    }
+
+    let slide_count = hidden.len();
+    drop(doc);
+    drop(styles);
+    Ok(Deck::from_source(
+        external,
+        hidden,
+        false,
+        HashSet::new(),
+        DeckSource::Odp(OdpSource {
+            parts,
+            slide_count,
+            page_names,
+        }),
+    ))
+}
+
 fn dim(s: &str) -> f32 {
     for (unit, m) in [
         ("cm", 96. / 2.54),
@@ -140,7 +417,8 @@ impl<'a> Styles<'a> {
                     "• ".into()
                 };
                 budget.spend(label.len())?;
-                para.push(&label, Font::resolve("Arial", false, false), size, INK)
+                para.push(&label, Font::resolve("Arial", false, false), size, INK);
+                para.bullet_end = label.len();
             }
             for t in p
                 .descendants()
@@ -187,12 +465,14 @@ impl<'a> Styles<'a> {
             budget,
         )
     }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw(
         &self,
         root: N<'a>,
         s: &mut Slide,
         parts: &Parts,
-        deck: &mut Deck,
+        external: &mut Vec<String>,
         budget: &mut Budget,
         depth: usize,
         parent: Transform,
@@ -215,7 +495,7 @@ impl<'a> Styles<'a> {
                 continue;
             }
             if matches!(n.tag(), "g" | "a") {
-                self.draw(n, s, parts, deck, budget, depth + 1, composed)?;
+                self.draw(n, s, parts, external, budget, depth + 1, composed)?;
                 apply(s, start, links, transform);
                 continue;
             }
@@ -252,7 +532,7 @@ impl<'a> Styles<'a> {
                 }
                 s.page.links.push((b, url.into()));
                 if !url.starts_with('#') {
-                    deck.external.push(url.into())
+                    external.push(url.into())
                 }
             }
             let mut fill = if self.get(n, "fill") == "none" {
@@ -275,7 +555,7 @@ impl<'a> Styles<'a> {
                     let Some(key) = resolve("content.xml", href).filter(|k| parts.contains_key(k))
                     else {
                         if !href.is_empty() {
-                            deck.external.push(href.into())
+                            external.push(href.into())
                         }
                         continue;
                     };
@@ -316,7 +596,7 @@ impl<'a> Styles<'a> {
                 _ => "rect",
             };
             if matches!(n.tag(), "polygon" | "polyline" | "path") {
-                if let Some(path) = geometry(n, b) {
+                if let Some(path) = geometry(n, b, budget, &mut s.truncated) {
                     s.page.items.push(Item::Shape(Shape {
                         path,
                         role: PresetPathFill::Normal,
@@ -336,7 +616,21 @@ impl<'a> Styles<'a> {
                     "star5" => "star5",
                     v => v,
                 };
-                shape(&mut s.page.items, b, preset, fill, stroke, None)?
+                if shape(
+                    &mut s.page.items,
+                    b,
+                    preset,
+                    fill,
+                    stroke,
+                    None,
+                    budget,
+                    &mut s.truncated,
+                )
+                .is_err()
+                {
+                    s.truncated = true;
+                    continue;
+                }
             }
             let table = n.child("table");
             if table.is_element() {
@@ -369,14 +663,21 @@ impl<'a> Styles<'a> {
                                 .clamp(1., (rows.len() - i) as f32),
                         );
                         let fill = hex(self.get(c, "background-color")).map(Fill::Solid);
-                        shape(
+                        if shape(
                             &mut s.page.items,
                             frame,
                             "rect",
                             fill,
                             Some(Stroke::default()),
                             None,
-                        )?;
+                            budget,
+                            &mut s.truncated,
+                        )
+                        .is_err()
+                        {
+                            s.truncated = true;
+                            continue;
+                        }
                         self.text(c, frame, s, budget)?;
                     }
                 }
@@ -387,160 +688,6 @@ impl<'a> Styles<'a> {
         }
         Ok(())
     }
-}
-pub fn read(parts: &Parts, budget: &mut Budget) -> Result<Deck> {
-    let doc = xml(parts, "content.xml", budget)?;
-    let styles = xml(parts, "styles.xml", budget)?;
-    let mut deck = Deck::default();
-    let mut lookup = Styles(HashMap::new(), doc.root());
-    for (local, doc) in [(false, &styles), (true, &doc)] {
-        for n in doc.descendants().filter(|n| {
-            matches!(
-                n.tag(),
-                "style" | "master-page" | "page-layout" | "presentation-page-layout" | "list-style"
-            )
-        }) {
-            let family = if n.tag() == "style" {
-                n.a("family")
-            } else {
-                n.tag()
-            };
-            lookup.0.insert((local, family, n.a("name")), n);
-        }
-    }
-    let mut masters = HashMap::new();
-    for page in doc
-        .root_element()
-        .find("presentation")
-        .children()
-        .filter(|n| n.tag() == "page")
-    {
-        ensure!(deck.slides.len() < 512, "slide limit");
-        budget.begin();
-        let master = lookup
-            .lookup(styles.root(), "master-page", page.a("master-page-name"))
-            .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
-            .unwrap_or(doc.root());
-        let layout = lookup
-            .lookup(master, "page-layout", master.a("page-layout-name"))
-            .unwrap_or(doc.root());
-        let w = dim(lookup.get(layout, "page-width"));
-        let h = dim(lookup.get(layout, "page-height"));
-        let mut s = Slide::new(
-            if w > 0. { w } else { 1280. },
-            if h > 0. { h } else { 720. },
-            lookup.get(page, "visibility") == "hidden",
-        )?;
-        s.page.name = page.a("name").into();
-        if budget.exhausted() {
-            s.truncated = true;
-            deck.slides.push(s);
-            continue;
-        }
-        if page.child("notes").is_element() {
-            s.notes = page
-                .child("notes")
-                .descendants()
-                .filter(|p| p.tag() == "p")
-                .map(content)
-                .collect::<Vec<_>>()
-                .join("\n");
-        }
-        let background =
-            if !lookup.get(page, "fill").is_empty() || !lookup.get(page, "fill-color").is_empty() {
-                page
-            } else {
-                master
-            };
-        if lookup.get(background, "fill") != "none"
-            && let Some(color) = hex(lookup.get(background, "fill-color"))
-        {
-            let b = s.canvas();
-            shape(
-                &mut s.page.items,
-                b,
-                "rect",
-                Some(Fill::Solid(color)),
-                None,
-                None,
-            )?;
-        }
-        for layer in [master, page].into_iter().filter(Node::is_element) {
-            if layer == master
-                && matches!(
-                    lookup.get(page, "background-objects-visible"),
-                    "false" | "0"
-                )
-            {
-                continue;
-            }
-            if layer == master {
-                let key = (
-                    std::ptr::eq(master.document(), doc.root().document()),
-                    master.id(),
-                );
-                if let std::collections::hash_map::Entry::Vacant(entry) = masters.entry(key) {
-                    let mut art = Slide::new(s.page.width, s.page.height, false)?;
-                    if budget.spend(layer.range().len()).is_err()
-                        || lookup
-                            .draw(
-                                layer,
-                                &mut art,
-                                parts,
-                                &mut deck,
-                                budget,
-                                0,
-                                Transform::identity(),
-                            )
-                            .is_err()
-                    {
-                        art.truncated = true;
-                    }
-                    budget.retain(&mut art);
-                    entry.insert(art);
-                }
-                s.append_layer(&masters[&key]);
-                continue;
-            }
-            if budget.spend(layer.range().len()).is_err()
-                || lookup
-                    .draw(
-                        layer,
-                        &mut s,
-                        parts,
-                        &mut deck,
-                        budget,
-                        0,
-                        Transform::identity(),
-                    )
-                    .is_err()
-            {
-                s.truncated = true;
-            }
-        }
-        budget.retain(&mut s);
-        deck.slides.push(s);
-    }
-    let names = deck
-        .slides
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !s.page.name.is_empty())
-        .map(|(i, s)| (s.page.name.clone(), i))
-        .collect::<HashMap<_, _>>();
-    for s in &mut deck.slides {
-        s.page.links.retain(|(bounds, url)| {
-            if let Some(name) = url.strip_prefix('#') {
-                if let Some(&index) = names.get(name) {
-                    s.jumps.push((*bounds, index));
-                }
-                false
-            } else {
-                true
-            }
-        });
-    }
-    Ok(deck)
 }
 
 fn numbers(s: &str) -> impl Iterator<Item = f32> + '_ {
@@ -613,17 +760,31 @@ fn apply(s: &mut Slide, start: usize, links: usize, t: Transform) {
 fn point(t: Transform, (x, y): (f32, f32)) -> (f32, f32) {
     (t.sx * x + t.kx * y + t.tx, t.ky * x + t.sy * y + t.ty)
 }
-fn geometry(n: N, b: Box2) -> Option<Path> {
+fn geometry(n: N, b: Box2, budget: &mut Budget, truncated: &mut bool) -> Option<Path> {
     let mut v = numbers(n.a("viewBox"));
     let x = v.next().unwrap_or(0.);
     let y = v.next().unwrap_or(0.);
     let sx = b.w / v.next().unwrap_or(b.w).max(0.001);
     let sy = b.h / v.next().unwrap_or(b.h).max(0.001);
     let mut p = PathBuilder::new();
+    let mut path_pts = 0usize;
     if n.tag() == "path" {
         use svgtypes::SimplePathSegment::*;
-        for seg in svgtypes::SimplifyingPathParser::from(n.a("d")).take(4096) {
-            match seg.ok()? {
+        for seg in svgtypes::SimplifyingPathParser::from(n.a("d")) {
+            let seg = seg.ok()?;
+            let add = match seg {
+                MoveTo { .. } | LineTo { .. } => 1,
+                Quadratic { .. } => 2,
+                CurveTo { .. } => 3,
+                ClosePath => 0,
+            };
+            if path_pts + add > paint::MAX_PATH_POINTS || budget.points < add {
+                *truncated = true;
+                break;
+            }
+            path_pts += add;
+            budget.points -= add;
+            match seg {
                 MoveTo { x, y } => p.move_to(x as f32, y as f32),
                 LineTo { x, y } => p.line_to(x as f32, y as f32),
                 CurveTo {
@@ -642,8 +803,21 @@ fn geometry(n: N, b: Box2) -> Option<Path> {
         }
     } else {
         let mut points = numbers(n.a("points"));
-        p.move_to(points.next()?, points.next()?);
+        let (x0, y0) = (points.next()?, points.next()?);
+        if budget.points == 0 {
+            *truncated = true;
+            return None;
+        }
+        path_pts += 1;
+        budget.points -= 1;
+        p.move_to(x0, y0);
         while let (Some(x), Some(y)) = (points.next(), points.next()) {
+            if path_pts + 1 > paint::MAX_PATH_POINTS || budget.points == 0 {
+                *truncated = true;
+                break;
+            }
+            path_pts += 1;
+            budget.points -= 1;
             p.line_to(x, y)
         }
         if n.tag() == "polygon" {

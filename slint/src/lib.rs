@@ -18,7 +18,7 @@ use std::{
 slint::slint! {
  #[edition = "1.19"]
  import { Slides } from "src/viewer.slint";
- import { AboutSlint, Button } from "std-widgets.slint";
+ import { Button } from "std-widgets.slint";
  export component Audience inherits Window {
     title: "شرائح";
     background: black;
@@ -48,6 +48,8 @@ slint::slint! {
     in property <image> preview;
     in property <string> notes;
     in property <string> error;
+    in property <bool> slide-truncated;
+    in property <bool> deck-truncated;
     in property <int> epoch;
     callback boundary(bool);
     callback display(image);
@@ -67,17 +69,27 @@ slint::slint! {
     pure callback hidden(int) -> bool;
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(400px,root.height);
-        Rectangle { background: white; }
+        width: min(420px,root.width); height: min(220px,root.height);
+        Rectangle { background: white; border-radius: 8px; }
         VerticalLayout {
             padding: 18px;
-            Text { text: "حول شرائح"; font-size: 20px; horizontal-alignment: right; }
-            AboutSlint {}
+            spacing: 12px;
+            Text { text: "حول شرائح"; font-size: 20px; horizontal-alignment: right; color: #1c3144; }
+            Text {
+                text: "شرائح · عارض عروض تقديمية\nMade with Slint";
+                color: #1c3144;
+                font-size: 15px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                vertical-stretch: 1;
+            }
             Button { text: "إغلاق"; clicked => { about.close(); } }
         }
     }
     view := Slides {
         error:root.error;
+        slide-truncated: root.slide-truncated;
+        deck-truncated: root.deck-truncated;
         boundary(last) => { root.boundary(last); }
         about => { about.show(); }
         frame: root.frame; preview: root.preview;
@@ -102,10 +114,13 @@ fn next(deck: &Deck, from: i32, delta: i32, skip: bool) -> Option<i32> {
     if delta == 0 {
         return None;
     }
+    let len = deck.len();
     loop {
         i = i.checked_add(delta.signum())?;
-        let slide = deck.slides.get(i as usize)?;
-        if !skip || !slide.hidden {
+        if i < 0 || (i as usize) >= len {
+            return None;
+        }
+        if !skip || !deck.is_hidden(i as usize) {
             return Some(i);
         }
     }
@@ -132,7 +147,7 @@ fn raster(slide: &Slide, edge: u32, cancel: &dyn Fn() -> bool) -> Result<Buffer>
 }
 /// The host decides whether to open untrusted targets received through on_link.
 pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
-    ensure!(!deck.slides.is_empty(), "empty presentation");
+    ensure!(!deck.is_empty(), "empty presentation");
     let ui = ViewerWindow::new()?;
     let deck = Arc::new(deck);
     let (send, recv) = mpsc::channel();
@@ -179,15 +194,26 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                             continue;
                         }
                         let cancelled = || generation.load(Ordering::Relaxed) != id;
-                        let frame = raster(&slides.slides[index], 2048, &cancelled);
+                        let Some(slide) = slides.slide(index) else {
+                            continue;
+                        };
                         if cancelled() {
                             continue;
                         }
-                        let next =
-                            preview.and_then(|j| raster(&slides.slides[j], 512, &cancelled).ok());
+                        let notes = slide.notes.clone();
+                        let slide_truncated = slide.truncated;
+                        let frame = raster(&slide, 2048, &cancelled);
                         if cancelled() {
                             continue;
                         }
+                        let next_preview = preview.and_then(|j| {
+                            let s = slides.slide(j)?;
+                            raster(&s, 512, &cancelled).ok()
+                        });
+                        if cancelled() {
+                            continue;
+                        }
+                        let deck_truncated = slides.any_truncated();
                         let guard = generation.clone();
                         if weak
                             .upgrade_in_event_loop(move |ui| {
@@ -196,6 +222,9 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                                 {
                                     return;
                                 }
+                                ui.set_notes(notes.into());
+                                ui.set_slide_truncated(slide_truncated);
+                                ui.set_deck_truncated(deck_truncated);
                                 match frame {
                                     Ok(data) => {
                                         let image = Image::from_rgba8_premultiplied(data);
@@ -212,7 +241,8 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                                     }
                                 }
                                 ui.set_preview(
-                                    next.map(Image::from_rgba8_premultiplied)
+                                    next_preview
+                                        .map(Image::from_rgba8_premultiplied)
                                         .unwrap_or_default(),
                                 );
                             })
@@ -224,13 +254,17 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                     Task::Thumbnail(i) => {
                         let id = generation.load(Ordering::Relaxed);
                         let cancelled = || generation.load(Ordering::Relaxed) != id;
-                        let frame = raster(&slides.slides[i], 160, &cancelled).ok();
+                        let frame = slides
+                            .slide(i)
+                            .and_then(|s| raster(&s, 160, &cancelled).ok());
                         if cancelled() {
                             thumbnails.push_front(i);
                             continue;
                         }
+                        let deck_truncated = slides.any_truncated();
                         if weak
                             .upgrade_in_event_loop(move |ui| {
+                                ui.set_deck_truncated(deck_truncated);
                                 ui.invoke_cache(
                                     i as i32,
                                     frame
@@ -246,7 +280,7 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                 }
             }
         })?;
-    let cache = Rc::new(RefCell::new(vec![None; deck.slides.len()]));
+    let cache = Rc::new(RefCell::new(vec![None; deck.len()]));
     let loaded = cache.clone();
     let weak = ui.as_weak();
     ui.on_cache(move |i, img| {
@@ -275,9 +309,13 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
             .clone()
     });
     let slides = deck.clone();
-    ui.on_hidden(move |i| slides.slides.get(i as usize).is_some_and(|s| s.hidden));
-    ui.set_count(deck.slides.len() as i32);
-    ui.set_notes(deck.slides[0].notes.as_str().into());
+    ui.on_hidden(move |i| i >= 0 && slides.is_hidden(i as usize));
+    ui.set_count(deck.len() as i32);
+    ui.set_deck_truncated(deck.any_truncated());
+    if let Some(first_slide) = deck.cached_slide(0) {
+        ui.set_notes(first_slide.notes.as_str().into());
+        ui.set_slide_truncated(first_slide.truncated);
+    }
     let weak = ui.as_weak();
     let slides = deck.clone();
     ui.on_boundary(move |last| {
@@ -292,15 +330,21 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let slides = deck.clone();
     ui.on_navigate(move |i| {
         if let Some(ui) = weak.upgrade() {
-            let Some(slide) = slides.slides.get(i as usize) else {
+            if i < 0 || (i as usize) >= slides.len() {
                 return;
-            };
-            if ui.get_presenting() && slide.hidden {
+            }
+            if ui.get_presenting() && slides.is_hidden(i as usize) {
                 return;
             }
             ui.set_current(i);
             ui.set_error(Default::default());
-            ui.set_notes(slide.notes.as_str().into());
+            if let Some(slide) = slides.cached_slide(i as usize) {
+                ui.set_notes(slide.notes.as_str().into());
+                ui.set_slide_truncated(slide.truncated);
+            } else {
+                ui.set_slide_truncated(false);
+            }
+            ui.set_deck_truncated(slides.any_truncated());
             let preview = if ui.get_presenting() {
                 next(&slides, i, 1, true).map(|v| v as usize)
             } else {
@@ -334,7 +378,11 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let slides = deck.clone();
     ui.on_hit(move |x, y| {
         if let Some(ui) = weak.upgrade() {
-            let Some(slide) = slides.slides.get(ui.get_displayed() as usize) else {
+            let displayed = ui.get_displayed();
+            if displayed < 0 {
+                return;
+            }
+            let Some(slide) = slides.cached_slide(displayed as usize) else {
                 return;
             };
             let p = &slide.page;
@@ -401,7 +449,7 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
         if let Some(ui) = weak.upgrade() {
             let active = !ui.get_presenting();
             let mut i = ui.get_current();
-            if active && deck.slides.get(i as usize).is_none() {
+            if active && (i < 0 || (i as usize) >= deck.len()) {
                 return;
             }
             if active && ui.invoke_hidden(i) {
@@ -478,10 +526,7 @@ mod tests {
     }
     #[test]
     fn presenter_omits_hidden_slides_in_both_directions() {
-        let deck = Deck {
-            slides: vec![slide(false), slide(true), slide(false)],
-            ..Deck::default()
-        };
+        let deck = Deck::from_slides(vec![slide(false), slide(true), slide(false)]);
         assert_eq!(next(&deck, 0, 1, false), Some(1));
         assert_eq!(next(&deck, 0, 1, true), Some(2));
         assert_eq!(next(&deck, 2, -1, true), Some(0));
@@ -525,10 +570,13 @@ mod interaction {
     #[test]
     fn visible_ends() {
         i_slint_backend_testing::init_no_event_loop();
-        let mut d = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-        d.slides[0].hidden = true;
-        d.slides[2].hidden = true;
-        let ui = viewer(d).unwrap();
+        let d = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
+        let mut slides: Vec<Slide> = (0..d.len())
+            .map(|i| (*d.slide(i).unwrap()).clone())
+            .collect();
+        slides[0].hidden = true;
+        slides[2].hidden = true;
+        let ui = viewer(Deck::from_slides(slides)).unwrap();
         ui.show().unwrap();
         for k in [slint::platform::Key::Home, slint::platform::Key::End] {
             ui.window()
@@ -547,13 +595,16 @@ mod review {
     use super::*;
     fn make() -> ViewerWindow {
         i_slint_backend_testing::init_no_event_loop();
-        let mut d = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-        d.slides[0].hidden = true;
-        d.slides[1].page.links.push((
+        let d = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
+        let mut slides: Vec<Slide> = (0..d.len())
+            .map(|i| (*d.slide(i).unwrap()).clone())
+            .collect();
+        slides[0].hidden = true;
+        slides[1].page.links.push((
             shara2e7_core::Box2::new(0., 0., 500., 500.),
             "https://example.test/".into(),
         ));
-        viewer(d).unwrap()
+        viewer(Deck::from_slides(slides)).unwrap()
     }
     #[test]
     fn invalid_present() {
@@ -598,5 +649,46 @@ mod review {
         ui.invoke_present();
         assert_eq!(width.get(), 0);
         ui.invoke_present();
+    }
+
+    #[test]
+    fn embedded_viewer_has_no_about_slint() {
+        let lib_src = include_str!("lib.rs");
+        let code = lib_src.split("#[cfg(test)]").next().unwrap_or(lib_src);
+        let ui_src = include_str!("viewer.slint");
+        assert!(
+            !code.contains("AboutSlint") && !ui_src.contains("AboutSlint"),
+            "embedded viewer still references AboutSlint"
+        );
+    }
+
+    #[test]
+    fn viewer_exposes_truncation_info_bar() {
+        let ui_src = include_str!("viewer.slint");
+        assert!(
+            ui_src.contains("slide-truncated")
+                && ui_src.contains("deck-truncated")
+                && ui_src.contains("Some content could not be shown"),
+            "viewer.slint missing truncation info bar"
+        );
+        i_slint_backend_testing::init_no_event_loop();
+        let make_slide = |truncated: bool| Slide {
+            page: shara2e7_core::Page::new("", 640., 360.),
+            hidden: false,
+            notes: String::new(),
+            paragraphs: vec![],
+            jumps: vec![],
+            truncated,
+        };
+        let ui = viewer(Deck::from_slides(vec![make_slide(true), make_slide(false)])).unwrap();
+        assert!(ui.get_slide_truncated());
+        assert!(ui.get_deck_truncated());
+        ui.invoke_navigate(1);
+        assert!(!ui.get_slide_truncated());
+        assert!(ui.get_deck_truncated());
+
+        let clean = viewer(Deck::from_slides(vec![make_slide(false)])).unwrap();
+        assert!(!clean.get_slide_truncated());
+        assert!(!clean.get_deck_truncated());
     }
 }

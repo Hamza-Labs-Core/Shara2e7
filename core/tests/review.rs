@@ -96,12 +96,11 @@ fn master_background_picture_survives_every_slide() {
         vec![s("ppt/media/bg.png", png(1920, 1080))],
     ))
     .unwrap();
-    let broken: Vec<usize> = d
-        .slides
-        .iter()
-        .enumerate()
-        .filter(|(_, sl)| !matches!(&sl.page.items[0], Item::Shape(sh) if matches!(sh.fill, Some(Fill::Image { .. }))))
-        .map(|(i, _)| i)
+    let broken: Vec<usize> = (0..d.len())
+        .filter(|&i| {
+            let sl = d.slide(i).unwrap();
+            !matches!(&sl.page.items[0], Item::Shape(sh) if matches!(sh.fill, Some(Fill::Image { .. })))
+        })
         .collect();
     assert!(
         broken.is_empty(),
@@ -159,11 +158,8 @@ fn empty_paragraph_has_no_bullet() {
         r#"<sp><spPr>{BOX}</spPr><txBody><bodyPr/><p><pPr><buChar char="•"/></pPr><r><t>One</t></r></p><p><pPr><buChar char="•"/></pPr><endParaRPr/></p></txBody></sp>"#
     );
     let d = open(&deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &[slide(&sp)], vec![])).unwrap();
-    let texts: Vec<_> = d.slides[0]
-        .paragraphs
-        .iter()
-        .map(|p| p.text.as_str())
-        .collect();
+    let sl = d.slide(0).unwrap();
+    let texts: Vec<_> = sl.paragraphs.iter().map(|p| p.text.as_str()).collect();
     assert_eq!(texts, ["• One", ""]);
 }
 
@@ -173,7 +169,8 @@ fn subtitle_uses_master_body_style() {
     let layout = r#"<sldLayout><cSld><spTree><sp><nvSpPr><nvPr><ph type="subTitle" idx="1"/></nvPr></nvSpPr><spPr><xfrm><off x="0" y="0"/><ext cx="4762500" cy="952500"/></xfrm></spPr></sp></spTree></cSld></sldLayout>"#;
     let sp = r#"<sp><nvSpPr><nvPr><ph type="subTitle" idx="1"/></nvPr></nvSpPr><spPr/><txBody><bodyPr/><p><r><t>Sub</t></r></p></txBody></sp>"#;
     let d = open(&deck(master, layout, &[slide(sp)], vec![])).unwrap();
-    let p = &d.slides[0].paragraphs[0];
+    let sl = d.slide(0).unwrap();
+    let p = &sl.paragraphs[0];
     assert!(
         (p.size - 3200. / 75.).abs() < 0.01,
         "subtitle size {} px",
@@ -188,10 +185,11 @@ fn hide_background_graphics_hides_layout_artwork() {
     );
     let sl = r#"<sld showMasterSp="0"><cSld><spTree/></cSld></sld>"#.to_string();
     let d = open(&deck(DEFAULT_MASTER, &layout, &[sl], vec![])).unwrap();
+    let sl = d.slide(0).unwrap();
     assert!(
-        d.slides[0].page.items.is_empty(),
+        sl.page.items.is_empty(),
         "{} layout items drawn",
-        d.slides[0].page.items.len()
+        sl.page.items.len()
     );
 }
 
@@ -199,9 +197,10 @@ fn hide_background_graphics_hides_layout_artwork() {
 fn flipped_shape_text_is_not_mirrored() {
     let sp = r#"<sp><spPr><xfrm flipH="1"><off x="0" y="0"/><ext cx="4762500" cy="952500"/></xfrm><prstGeom prst="rightArrow"/><solidFill><srgbClr val="FF0000"/></solidFill></spPr><txBody><bodyPr/><p><r><t>Next</t></r></p></txBody></sp>"#;
     let d = open(&deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &[slide(sp)], vec![])).unwrap();
+    let sl = d.slide(0).unwrap();
     let Some(Item::Group {
         transform, items, ..
-    }) = d.slides[0].page.items.last()
+    }) = sl.page.items.last()
     else {
         panic!()
     };
@@ -220,7 +219,7 @@ fn ole_object_does_not_hide_its_whole_group() {
     );
     let d = open(&deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &[slide(&sp)], vec![])).unwrap();
     assert!(
-        !d.slides[0].page.items.is_empty(),
+        !d.slide(0).unwrap().page.items.is_empty(),
         "group sibling of OLE dropped"
     );
 }
@@ -232,7 +231,7 @@ fn alternate_content_fallback_is_drawn() {
     );
     let d = open(&deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &[slide(&sp)], vec![])).unwrap();
     assert!(
-        !d.slides[0].page.items.is_empty(),
+        !d.slide(0).unwrap().page.items.is_empty(),
         "mc:AlternateContent shape dropped"
     );
 }
@@ -241,7 +240,8 @@ fn alternate_content_fallback_is_drawn() {
 fn rtl_table_puts_first_column_on_the_right() {
     let sp = r#"<graphicFrame><xfrm><off x="0" y="0"/><ext cx="1905000" cy="952500"/></xfrm><graphic><graphicData><tbl><tblPr rtl="1"/><tblGrid><gridCol w="952500"/><gridCol w="952500"/></tblGrid><tr h="952500"><tc><tcPr><solidFill><srgbClr val="FF0000"/></solidFill></tcPr></tc><tc><tcPr/></tc></tr></tbl></graphicData></graphic></graphicFrame>"#;
     let d = open(&deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &[slide(sp)], vec![])).unwrap();
-    let Item::Shape(first) = &d.slides[0].page.items[0] else {
+    let sl = d.slide(0).unwrap();
+    let Item::Shape(first) = &sl.page.items[0] else {
         panic!()
     };
     assert_eq!(
@@ -263,13 +263,9 @@ fn internal_slide_link_is_not_reported_as_a_url() {
         vec![],
     ))
     .unwrap();
-    assert_eq!(d.slides[0].jumps[0].1, 1);
-    let links: Vec<_> = d.slides[0]
-        .page
-        .links
-        .iter()
-        .map(|l| l.1.as_str())
-        .collect();
+    let sl = d.slide(0).unwrap();
+    assert_eq!(sl.jumps[0].1, 1);
+    let links: Vec<_> = sl.page.links.iter().map(|l| l.1.as_str()).collect();
     assert!(
         links.iter().all(|l| !l.starts_with("ppt/")),
         "part path handed to on_link: {links:?}"
@@ -297,7 +293,10 @@ fn odp_hidden_slide_from_drawing_page_style() {
         r#"<document-content><automatic-styles><style name="dp1" family="drawing-page"><drawing-page-properties visibility="hidden"/></style></automatic-styles><body><presentation><page style-name="dp1"/></presentation></body></document-content>"#,
     ))
     .unwrap();
-    assert!(d.slides[0].hidden, "LibreOffice-style hidden slide shown");
+    assert!(
+        d.slide(0).unwrap().hidden,
+        "LibreOffice-style hidden slide shown"
+    );
 }
 
 #[test]
@@ -307,7 +306,8 @@ fn odp_text_align_end_is_right_in_ltr() {
         r#"<document-content><automatic-styles><style name="P1" family="paragraph"><paragraph-properties text-align="end"/></style></automatic-styles><body><presentation><page><frame x="0in" y="0in" width="8in" height="1in"><text-box><p style-name="P1">Hi</p></text-box></frame></page></presentation></body></document-content>"#,
     ))
     .unwrap();
-    let Item::Shape(g) = &d.slides[0].page.items[0] else {
+    let sl = d.slide(0).unwrap();
+    let Item::Shape(g) = &sl.page.items[0] else {
         panic!()
     };
     assert!(
@@ -324,7 +324,8 @@ fn odp_slide_background_does_not_cover_master_objects() {
         r##"<document-content><automatic-styles><style name="dp1" family="drawing-page"><drawing-page-properties fill="solid" fill-color="#FFFFCC"/></style></automatic-styles><body><presentation><page master-page-name="M" style-name="dp1"/></presentation></body></document-content>"##,
     ))
     .unwrap();
-    let fills: Vec<_> = d.slides[0]
+    let sl = d.slide(0).unwrap();
+    let fills: Vec<_> = sl
         .page
         .items
         .iter()
@@ -354,7 +355,8 @@ fn odp_polygon_is_not_a_rectangle() {
         r##"<document-content><automatic-styles><style name="g" family="graphic"><graphic-properties fill="solid" fill-color="#00FF00"/></style></automatic-styles><body><presentation><page><polygon style-name="g" x="0in" y="0in" width="2in" height="2in" viewBox="0 0 100 100" points="50,0 100,100 0,100"/></page></presentation></body></document-content>"##,
     ))
     .unwrap();
-    let Item::Shape(sh) = &d.slides[0].page.items[0] else {
+    let sl = d.slide(0).unwrap();
+    let Item::Shape(sh) = &sl.page.items[0] else {
         panic!()
     };
     assert_ne!(
@@ -372,7 +374,8 @@ fn odp_rotated_shape_keeps_its_position() {
         r##"<document-content><automatic-styles><style name="g" family="graphic"><graphic-properties fill="solid" fill-color="#00FF00"/></style></automatic-styles><body><presentation><page><rect style-name="g" width="2in" height="1in" transform="rotate (0.1) translate (5in 3in)"/></page></presentation></body></document-content>"##,
     ))
     .unwrap();
-    let Item::Shape(sh) = &d.slides[0].page.items[0] else {
+    let sl = d.slide(0).unwrap();
+    let Item::Shape(sh) = &sl.page.items[0] else {
         panic!()
     };
     assert!(
@@ -382,7 +385,7 @@ fn odp_rotated_shape_keeps_its_position() {
     );
 }
 
-fn single(tree: &str) -> shara2e7_core::Slide {
+fn single(tree: &str) -> std::sync::Arc<shara2e7_core::Slide> {
     open(&deck(
         DEFAULT_MASTER,
         DEFAULT_LAYOUT,
@@ -390,22 +393,22 @@ fn single(tree: &str) -> shara2e7_core::Slide {
         vec![],
     ))
     .unwrap()
-    .slides
-    .remove(0)
+    .slide(0)
+    .unwrap()
 }
-fn text_slide(body: &str) -> shara2e7_core::Slide {
+fn text_slide(body: &str) -> std::sync::Arc<shara2e7_core::Slide> {
     single(&format!(
         "<sp><spPr>{BOX}</spPr><txBody>{body}</txBody></sp>"
     ))
 }
-fn od(body: &str) -> shara2e7_core::Slide {
+fn od(body: &str) -> std::sync::Arc<shara2e7_core::Slide> {
     open(&odp(
         "<styles/>",
         &format!("<presentation><page>{body}</page></presentation>"),
     ))
     .unwrap()
-    .slides
-    .remove(0)
+    .slide(0)
+    .unwrap()
 }
 fn bounds(i: &Item) -> shara2e7_core::usvg::tiny_skia_path::Rect {
     let Item::Shape(s) = i else { panic!() };
@@ -512,7 +515,7 @@ fn level_and_autofit() {
     );
     let l = r#"<sldLayout><cSld><spTree><sp><nvSpPr><nvPr><ph type="title"/></nvPr></nvSpPr><spPr><xfrm><off x="1905000"/><ext cx="4762500" cy="952500"/></xfrm></spPr></sp></spTree></cSld></sldLayout>"#;
     let d=open(&deck(&m,l,&[slide(r#"<sp><nvSpPr><nvPr><ph type="body"/></nvPr></nvSpPr><txBody><bodyPr><noAutofit/></bodyPr><p><pPr lvl="1"/><r><t>A</t></r></p></txBody></sp>"#)],vec![])).unwrap();
-    let sl = &d.slides[0];
+    let sl = d.slide(0).unwrap();
     assert_eq!(sl.paragraphs[0].size, 36.);
     assert!(bounds(&sl.page.items[0]).left() < 100.)
 }
@@ -555,8 +558,9 @@ fn table_style_and_cell_link() {
         r#"<graphicFrame>{BOX}<tbl><tblPr><tableStyleId>test</tableStyleId></tblPr><tblGrid><gridCol w="952500"/><gridCol w="3810000"/></tblGrid><tr h="952500"><tc gridSpan="0" rowSpan="0"><tcPr marL="285750" anchor="b"><lnL><noFill/></lnL></tcPr><txBody><p><r><rPr><hlinkClick id="s2"/></rPr><t>X</t></r></p></txBody></tc></tr></tbl></graphicFrame>"#
     );
     let d=open(&deck(DEFAULT_MASTER,DEFAULT_LAYOUT,&[slide(&t),slide("")],vec![s("ppt/tableStyles.xml",r#"<tblStyleLst><tblStyle styleId="test"><wholeTbl><tcStyle><fill><solidFill><srgbClr val="FF0000"/></solidFill></fill></tcStyle></wholeTbl></tblStyle></tblStyleLst>"#)])).unwrap();
-    assert_eq!(d.slides[0].jumps[0].0.w, 100.);
-    let p = &d.slides[0].page;
+    let sl = d.slide(0).unwrap();
+    assert_eq!(sl.jumps[0].0.w, 100.);
+    let p = &sl.page;
     assert!(
         matches!(p.items.first(),Some(Item::Shape(s)) if matches!(s.fill,Some(Fill::Solid([255,0,0,255]))))
     );
@@ -572,8 +576,9 @@ fn picture_padding() {
         vec![s("ppt/media/bg.png", png(4, 1))],
     ))
     .unwrap();
+    let sl = d.slide(0).unwrap();
     assert!(
-        matches!(&d.slides[0].page.items[0],Item::Shape(s) if matches!(&s.fill,Some(Fill::Image{rgba,..}) if rgba[3]==0&&rgba[rgba.len()-1]==0&&rgba.contains(&128)))
+        matches!(&sl.page.items[0],Item::Shape(s) if matches!(&s.fill,Some(Fill::Image{rgba,..}) if rgba[3]==0&&rgba[rgba.len()-1]==0&&rgba.contains(&128)))
     )
 }
 #[test]
@@ -587,8 +592,9 @@ fn odf_spaces_direction() {
 #[test]
 fn odf_style_collision() {
     let d=open(&odp(r#"<styles><page-layout name="x"><page-layout-properties page-width="10in"/></page-layout><master-page name="m" page-layout-name="x"/></styles>"#,r#"<doc xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><style name="m" family="graphic"/><style name="x" family="presentation"><text-properties font-size="30pt"/></style><presentation><page master-page-name="m"><frame width="500" height="200" p:style-name="x" d:style-name="m"><p>Text</p></frame></page></presentation></doc>"#)).unwrap();
-    assert_eq!(d.slides[0].page.width, 960.);
-    assert_eq!(d.slides[0].paragraphs[0].size, 40.)
+    let sl = d.slide(0).unwrap();
+    assert_eq!(sl.page.width, 960.);
+    assert_eq!(sl.paragraphs[0].size, 40.)
 }
 #[test]
 fn odf_line_path() {
@@ -601,7 +607,7 @@ fn odf_line_path() {
 #[test]
 fn odf_hidden_master() {
     let d=open(&odp(r##"<styles><master-page name="m"><rect width="100" height="100" fill-color="#000000"/></master-page></styles>"##,r##"<presentation><page master-page-name="m" background-objects-visible="false" fill="none" fill-color="#FF0000"/></presentation>"##)).unwrap();
-    assert!(d.slides[0].page.items.is_empty())
+    assert!(d.slide(0).unwrap().page.items.is_empty())
 }
 #[test]
 fn odf_numbered() {
@@ -613,7 +619,7 @@ fn odf_numbered() {
 #[test]
 fn odf_picture_fallback() {
     let d=open(&archive(&[s("content.xml",r#"<presentation><page><frame width="500" height="100"><image href="x.svg"/><image href="x.png"/></frame></page></presentation>"#),s("x.svg","<svg/>"),s("x.png",png(2,2))])).unwrap();
-    assert!(matches!(d.slides[0].page.items[0], Item::Shape(_)))
+    assert!(matches!(d.slide(0).unwrap().page.items[0], Item::Shape(_)))
 }
 #[test]
 fn upstream_line_break_glyph_is_not_drawn() {
@@ -665,7 +671,8 @@ fn gradient_stops_and_master_color_reset() {
         r#"<sld><clrMapOvr><masterClrMapping/></clrMapOvr><cSld><spTree><sp><spPr>{BOX}<gradFill><gsLst><gs pos="100000"><srgbClr val="FFFFFF"/></gs><gs pos="0"><schemeClr val="tx1"/></gs></gsLst></gradFill></spPr></sp></spTree></cSld></sld>"#
     );
     let d = open(&deck(DEFAULT_MASTER, l, &[xml], vec![])).unwrap();
-    let Item::Shape(shape) = &d.slides[0].page.items[0] else {
+    let sl = d.slide(0).unwrap();
+    let Item::Shape(shape) = &sl.page.items[0] else {
         panic!()
     };
     let Some(Fill::Linear { stops, .. }) = &shape.fill else {
@@ -695,8 +702,9 @@ fn gif_bmp_decoding() {
         )
         .unwrap();
         let d=open(&archive(&[s("content.xml",r#"<presentation><page><frame width="50" height="50"><image href="x"/></frame></page></presentation>"#),s("x",out.into_inner())])).unwrap();
+        let sl = d.slide(0).unwrap();
         assert!(
-            matches!(&d.slides[0].page.items[0],Item::Shape(shape) if matches!(shape.fill,Some(Fill::Image{..})))
+            matches!(&sl.page.items[0],Item::Shape(shape) if matches!(shape.fill,Some(Fill::Image{..})))
         );
     }
 }
@@ -713,7 +721,8 @@ fn long_deck_retains_content() {
         vec![],
     ))
     .unwrap();
-    assert!(!d.slides[0].page.items.is_empty() && !d.slides[0].truncated);
+    let sl = d.slide(0).unwrap();
+    assert!(!sl.page.items.is_empty() && !sl.truncated);
 }
 #[test]
 fn vertical_flip_rotates_text() {

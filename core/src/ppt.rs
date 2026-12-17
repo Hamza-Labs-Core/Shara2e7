@@ -1,202 +1,123 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use std::rc::Rc;
-struct SharedPart<'a> {
-    doc: Xml<'a>,
-    rels: Relations,
-}
-fn shared<'a>(
-    key: &str,
-    parts: &'a Parts,
-    cache: &mut HashMap<String, Option<Rc<SharedPart<'a>>>>,
-    b: &mut Budget,
-    deck: &mut Deck,
-) -> Result<Rc<SharedPart<'a>>> {
-    if let Some(p) = cache.get(key) {
-        return p.clone().context("invalid shared part");
-    }
-    cache.insert(key.into(), None);
-    let doc = xml(parts, key, b)?;
-    let rels = Relations::load(parts, key, b, deck, &doc)?;
-    let p = Rc::new(SharedPart { doc, rels });
-    cache.insert(key.into(), Some(p.clone()));
-    Ok(p)
-}
-pub(super) fn valid(t: Transform) -> bool {
-    let norm = max_scale(t);
-    let det = (t.sx * t.sy - t.kx * t.ky).abs();
-    t.is_valid() && norm <= 1000. && det >= norm * 0.00001 && t.tx.abs() < 1e7 && t.ty.abs() < 1e7
-}
-fn group(s: &mut Slide, start: usize, tr: Transform) {
-    let items = s.page.items.split_off(start);
-    if !items.is_empty() {
-        s.page.items.push(Item::Group {
-            items,
-            transform: tr,
-            clip: None,
-            opacity: 1.,
-        })
-    }
-}
-
 use nosos_text::Font;
 use paint::{Theme, picture, shape};
 
-#[derive(Default)]
-struct Relations {
-    ids: HashMap<String, String>,
-    kinds: HashMap<String, String>,
-    external: std::collections::HashSet<String>,
+pub(super) struct PptxSource {
+    parts: Parts,
+    width: f32,
+    height: f32,
+    slides: Vec<Option<String>>,
+    targets: HashMap<String, usize>,
+    table_styles_path: String,
 }
-impl Relations {
-    fn load(
-        parts: &Parts,
-        path: &str,
-        b: &mut Budget,
-        deck: &mut Deck,
-        owner: &Xml,
-    ) -> Result<Self> {
-        // Relationship inventories are exposed to the host even before a slide is drawn.
-        let frames = owner
-            .descendants()
-            .filter(|n| n.tag() == "oleObj")
-            .filter_map(|n| n.ancestors().find(|p| p.tag() == "graphicFrame"))
-            .map(|n| n.id())
-            .collect::<std::collections::HashSet<_>>();
-        let inert = owner
-            .descendants()
-            .filter(|n| matches!(n.tag(), "oleObj" | "hlinkClick" | "hlinkHover"))
-            .filter(|n| {
-                n.ancestors()
-                    .any(|p| p.tag() == "oleObj" || frames.contains(&p.id()))
-            })
-            .map(|n| n.a("id"))
-            .filter(|id| !id.is_empty())
-            .collect::<std::collections::HashSet<_>>();
-        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let doc = xml(parts, &format!("{dir}/_rels/{file}.rels"), b)?;
-        let mut rel = Self::default();
-        for r in doc
-            .root_element()
-            .children()
-            .filter(|n| n.tag() == "Relationship")
-        {
-            let target = r.a("Target");
-            let kind = r.a("Type").rsplit('/').next().unwrap_or("");
-            if kind == "oleObject" || inert.contains(r.a("Id")) {
-                continue;
-            }
-            ensure!(target.len() <= 2048, "relationship length");
-            let normalized = resolve(path, target);
-            let value = if r.a("TargetMode") == "External" || normalized.is_none() {
-                rel.external.insert(r.a("Id").into());
-                deck.external.push(target.into());
-                target.to_string()
-            } else {
-                let key = normalized.unwrap_or_default();
-                rel.kinds.insert(kind.into(), key.clone());
-                key
-            };
-            rel.ids.insert(r.a("Id").into(), value);
-        }
-        Ok(rel)
-    }
-    fn path(&self, kind: &str) -> &str {
-        self.kinds.get(kind).map_or("", String::as_str)
-    }
-}
-pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
-    let mut deck = Deck::default();
-    let path = "ppt/presentation.xml";
-    let doc = xml(parts, path, b)?;
-    let root = doc.root_element();
-    let rel = Relations::load(parts, path, b, &mut deck, &doc)?;
-    let size = root.child("sldSz");
-    let mut cache = HashMap::new();
-    let mut themes: HashMap<String, Theme> = HashMap::new();
-    let mut built = HashMap::<&str, usize>::new();
-    let mut artwork = HashMap::new();
-    let table_path = rel.path("tableStyles");
-    let tables = xml(
-        parts,
-        if table_path.is_empty() {
-            "ppt/tableStyles.xml"
-        } else {
-            table_path
-        },
-        b,
-    )?;
-    let table_styles = tables
-        .descendants()
-        .filter(|n| n.tag() == "tblStyle")
-        .map(|n| (n.a("styleId"), n))
-        .collect::<HashMap<_, _>>();
-    let mut targets = HashMap::new();
-    for (i, id) in root
-        .child("sldIdLst")
-        .children()
-        .filter(|n| n.tag() == "sldId")
-        .enumerate()
-    {
-        let rid = id
-            .attributes()
-            .find(|a| a.name() == "id" && a.namespace().is_some())
-            .map_or(id.a("id"), |a| a.value());
-        if let Some(path) = rel.ids.get(rid) {
-            targets.insert(path.as_str(), i);
-        }
-    }
-    for id in root
-        .child("sldIdLst")
-        .children()
-        .filter(|n| n.tag() == "sldId")
-    {
-        ensure!(deck.slides.len() < 512, "slide limit");
-        let rid = id
-            .attributes()
-            .find(|a| a.name() == "id" && a.namespace().is_some())
-            .map_or(id.a("id"), |a| a.value());
 
-        b.begin();
-        let mut s = Slide::new(size.px("cx"), size.px("cy"), false)?;
-        if b.exhausted() {
+impl PptxSource {
+    pub(super) fn cache_key(&self, index: usize) -> Option<String> {
+        let path = self.slides.get(index)?;
+        Some(path.clone().unwrap_or_else(|| format!("#missing-{index}")))
+    }
+
+    pub(super) fn build_slide(&self, index: usize, cache: &mut DeckCache) -> Slide {
+        let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
+            page: Page::new("", 960., 540.),
+            notes: String::new(),
+            hidden: false,
+            paragraphs: vec![],
+            jumps: vec![],
+            truncated: true,
+        });
+        let Some(Some(path)) = self.slides.get(index) else {
             s.truncated = true;
-            deck.slides.push(s);
-            continue;
-        }
+            return s;
+        };
+        let mut b = Budget::for_slide(&mut cache.pictures);
         let result = (|| -> Result<()> {
-            let path = rel.ids.get(rid).context("missing slide relationship")?;
-            ensure!(!rel.external.contains(rid), "external slide");
-            if let Some(&index) = built.get(path.as_str()) {
-                s = deck.slides[index].clone();
-                return Ok(());
-            }
-            built.insert(path, deck.slides.len());
-            let slide = xml(parts, path, b)?;
-            let sr = Relations::load(parts, path, b, &mut deck, &slide)?;
-            let layout = shared(sr.path("slideLayout"), parts, &mut cache, b, &mut deck)?;
-            let master = shared(
-                layout.rels.path("slideMaster"),
-                parts,
-                &mut cache,
-                b,
-                &mut deck,
+            let mut ext_discard = vec![];
+            ensure!(!cache.failed_parts.contains(path), "cached invalid slide");
+            let slide = match xml(&self.parts, path, &mut b) {
+                Ok(doc) => doc,
+                Err(e) => {
+                    cache.failed_parts.insert(path.clone());
+                    return Err(e);
+                }
+            };
+            let sr = Relations::load(&self.parts, path, &mut b, &mut ext_discard, &slide)?;
+
+            let layout_path = sr.path("slideLayout");
+            ensure!(
+                !cache.failed_parts.contains(layout_path),
+                "cached invalid layout"
+            );
+            let layout_doc = match xml(&self.parts, layout_path, &mut b) {
+                Ok(doc) => doc,
+                Err(e) => {
+                    cache.failed_parts.insert(layout_path.to_owned());
+                    return Err(e);
+                }
+            };
+            let lr = Relations::load(
+                &self.parts,
+                layout_path,
+                &mut b,
+                &mut ext_discard,
+                &layout_doc,
             )?;
-            let (lr, mr) = (&layout.rels, &master.rels);
+
+            let master_path = lr.path("slideMaster");
+            ensure!(
+                !cache.failed_parts.contains(master_path),
+                "cached invalid master"
+            );
+            let master_doc = match xml(&self.parts, master_path, &mut b) {
+                Ok(doc) => doc,
+                Err(e) => {
+                    cache.failed_parts.insert(master_path.to_owned());
+                    return Err(e);
+                }
+            };
+            let mr = Relations::load(
+                &self.parts,
+                master_path,
+                &mut b,
+                &mut ext_discard,
+                &master_doc,
+            )?;
+
             let theme_path = mr.path("theme");
-            if !themes.contains_key(theme_path) {
-                let doc = shared(theme_path, parts, &mut cache, b, &mut deck)?;
-                themes.insert(theme_path.to_owned(), Theme::new(doc.doc.root_element()));
+            if !cache.themes.contains_key(theme_path) {
+                ensure!(
+                    !cache.failed_parts.contains(theme_path),
+                    "cached invalid theme"
+                );
+                let doc = match xml(&self.parts, theme_path, &mut b) {
+                    Ok(doc) => doc,
+                    Err(e) => {
+                        cache.failed_parts.insert(theme_path.to_owned());
+                        return Err(e);
+                    }
+                };
+                cache
+                    .themes
+                    .insert(theme_path.to_owned(), Theme::new(doc.root_element()));
             }
-            let mut theme = themes[theme_path].clone();
+            let mut theme = cache.themes[theme_path].clone();
+
+            let tables = xml(&self.parts, &self.table_styles_path, &mut b)?;
+            let table_styles = tables
+                .descendants()
+                .filter(|n| n.tag() == "tblStyle")
+                .map(|n| (n.a("styleId"), n))
+                .collect::<HashMap<_, _>>();
+
             let layers = [
-                master.doc.root_element(),
-                layout.doc.root_element(),
+                master_doc.root_element(),
+                layout_doc.root_element(),
                 slide.root_element(),
             ];
             ensure!(layers[2].tag() == "sld", "invalid slide");
             s.hidden = matches!(layers[2].a("show"), "0" | "false");
-            let notes = xml(parts, sr.path("notesSlide"), b)?;
+            let notes = xml(&self.parts, sr.path("notesSlide"), &mut b)?;
             s.notes = notes
                 .descendants()
                 .filter(|n| n.tag() == "sp" && matches!(n.find("ph").a("type"), "" | "body"))
@@ -223,7 +144,7 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
                 }
             }
             let trees = layers.map(|n| n.child("cSld").child("spTree"));
-            let rels = [mr, lr, &sr];
+            let rels = [&mr, &lr, &sr];
             for i in (0..3).rev() {
                 let bg = layers[i].child("cSld").child("bg");
                 if bg.is_element() {
@@ -232,8 +153,21 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
                     let fill = theme
                         .fill(pr, frame)
                         .or_else(|| theme.color(bg.child("bgRef")).map(Fill::Solid))
-                        .or_else(|| bitmap(pr.child("blipFill"), rels[i], parts, b));
-                    shape(&mut s.page.items, frame, "rect", fill, None, None)?;
+                        .or_else(|| bitmap(pr.child("blipFill"), rels[i], &self.parts, &mut b));
+                    if shape(
+                        &mut s.page.items,
+                        frame,
+                        "rect",
+                        fill,
+                        None,
+                        None,
+                        &mut b,
+                        &mut s.truncated,
+                    )
+                    .is_err()
+                    {
+                        s.truncated = true;
+                    }
                     break;
                 }
             }
@@ -246,16 +180,16 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
                     continue;
                 }
                 let ctx = ContextP {
-                    targets: &targets,
+                    targets: &self.targets,
                     table_styles: &table_styles,
-                    parts,
+                    parts: &self.parts,
                     theme: &theme,
                     rels: rels[i],
                     trees,
                     styles: layers[0].child("txStyles"),
                 };
                 if i == 2 {
-                    ctx.walk(trees[i], &mut s, false, 0, b, Transform::identity())?;
+                    ctx.walk(trees[i], &mut s, false, 0, &mut b, Transform::identity())?;
                     continue;
                 }
                 let mut colors = theme
@@ -264,37 +198,277 @@ pub fn read(parts: &Parts, b: &mut Budget) -> Result<Deck> {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect::<Vec<_>>();
                 colors.sort_unstable();
-                let key = (
-                    lr.path("slideMaster").to_owned(),
-                    sr.path("slideLayout").to_owned(),
-                    colors,
-                    i,
-                );
-                if let std::collections::hash_map::Entry::Vacant(entry) = artwork.entry(key.clone())
-                {
+                let key = (master_path.to_owned(), layout_path.to_owned(), colors, i);
+                let cached_layer = if let Some(hit) = cache.ppt_artwork.get(&key) {
+                    hit
+                } else {
+                    // Save and clear dropped_picture around each cached layer build so a
+                    // dropped background picture on one slide cannot poison shared master/layout artwork.
+                    let prev_dropped = std::mem::replace(&mut b.dropped_picture, false);
                     let mut layer = Slide::new(s.page.width, s.page.height, false)?;
                     if ctx
-                        .walk(trees[i], &mut layer, true, 0, b, Transform::identity())
+                        .walk(trees[i], &mut layer, true, 0, &mut b, Transform::identity())
                         .is_err()
                     {
                         layer.truncated = true;
                     }
-                    layer.truncated |= b.dropped_picture;
-                    b.retain(&mut layer);
-                    entry.insert(layer);
-                }
-                s.append_layer(&artwork[&key]);
+                    b.finalize(&mut layer);
+                    b.dropped_picture = prev_dropped;
+                    let arc = Arc::new(layer);
+                    cache.ppt_artwork.insert(key, arc.clone());
+                    arc
+                };
+                s.append_layer(&cached_layer);
             }
             Ok(())
         })();
         if result.is_err() {
             s.truncated = true;
         }
-        b.retain(&mut s);
-        deck.slides.push(s);
+        b.finalize(&mut s);
+        s
     }
-    Ok(deck)
 }
+
+pub(super) fn valid(t: Transform) -> bool {
+    let norm = max_scale(t);
+    let det = (t.sx * t.sy - t.kx * t.ky).abs();
+    t.is_valid() && norm <= 1000. && det >= norm * 0.00001 && t.tx.abs() < 1e7 && t.ty.abs() < 1e7
+}
+
+fn group(s: &mut Slide, start: usize, tr: Transform) {
+    let items = s.page.items.split_off(start);
+    if !items.is_empty() {
+        s.page.items.push(Item::Group {
+            items,
+            transform: tr,
+            clip: None,
+            opacity: 1.,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Relations {
+    ids: HashMap<String, String>,
+    kinds: HashMap<String, String>,
+    external: HashSet<String>,
+}
+
+impl Relations {
+    fn load(
+        parts: &Parts,
+        path: &str,
+        b: &mut Budget,
+        external_out: &mut Vec<String>,
+        owner: &Xml,
+    ) -> Result<Self> {
+        // Relationship inventories are exposed to the host even before a slide is drawn.
+        let frames = owner
+            .descendants()
+            .filter(|n| n.tag() == "oleObj")
+            .filter_map(|n| n.ancestors().find(|p| p.tag() == "graphicFrame"))
+            .map(|n| n.id())
+            .collect::<HashSet<_>>();
+        // Collect every id, link and embed attribute on OLE/hyperlink descendants (regardless
+        // of namespace prefix) so a dummy attribute cannot shadow an r:id external target.
+        let inert = owner
+            .descendants()
+            .filter(|n| {
+                n.ancestors()
+                    .any(|p| p.tag() == "oleObj" || frames.contains(&p.id()))
+            })
+            .flat_map(|n| {
+                let tag = n.tag();
+                n.attributes().filter_map(move |a| match (tag, a.name()) {
+                    ("oleObj" | "hlinkClick" | "hlinkHover", "id" | "link" | "embed") => {
+                        Some(a.value())
+                    }
+                    ("blip", "link") => Some(a.value()),
+                    _ => None,
+                })
+            })
+            .filter(|id| !id.is_empty())
+            .collect::<HashSet<_>>();
+        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+        let doc = xml(parts, &format!("{dir}/_rels/{file}.rels"), b)?;
+        let mut rel = Self::default();
+        for r in doc
+            .root_element()
+            .children()
+            .filter(|n| n.tag() == "Relationship")
+        {
+            let target = r.a("Target");
+            let kind = r.a("Type").rsplit('/').next().unwrap_or("");
+            if kind == "oleObject" || inert.contains(r.a("Id")) {
+                continue;
+            }
+            ensure!(target.len() <= 2048, "relationship length");
+            let normalized = resolve(path, target);
+            let value = if r.a("TargetMode") == "External" || normalized.is_none() {
+                rel.external.insert(r.a("Id").into());
+                external_out.push(target.into());
+                target.to_string()
+            } else {
+                let key = normalized.unwrap_or_default();
+                rel.kinds.insert(kind.into(), key.clone());
+                key
+            };
+            rel.ids.insert(r.a("Id").into(), value);
+        }
+        Ok(rel)
+    }
+    fn path(&self, kind: &str) -> &str {
+        self.kinds.get(kind).map_or("", String::as_str)
+    }
+}
+
+pub fn open_deck(parts: Parts) -> Result<Deck> {
+    let mut dummy_pics = paint::Pictures::default();
+    let mut b = Budget::for_open(&mut dummy_pics);
+    let mut external = vec![];
+    let path = "ppt/presentation.xml";
+    let doc = xml(&parts, path, &mut b)?;
+    let root = doc.root_element();
+    let rel = Relations::load(&parts, path, &mut b, &mut external, &doc)?;
+    let size = root.child("sldSz");
+    let width = size.px("cx");
+    let height = size.px("cy");
+    let _ = Slide::new(width, height, false)?;
+    let table_path = rel.path("tableStyles");
+    let table_styles_path = if table_path.is_empty() {
+        "ppt/tableStyles.xml".to_owned()
+    } else {
+        table_path.to_owned()
+    };
+    // Validate tableStyles XML once at open time.
+    let _ = xml(&parts, &table_styles_path, &mut b)?;
+
+    let mut targets = HashMap::new();
+    let mut slide_paths = vec![];
+    let mut hidden = vec![];
+    let mut any_truncated = false;
+    let mut failed_parts = HashSet::new();
+    let mut scanned_slides: HashMap<String, (bool, bool)> = HashMap::new();
+    let mut scanned_shared: HashMap<String, Option<Relations>> = HashMap::new();
+
+    for (i, id) in root
+        .child("sldIdLst")
+        .children()
+        .filter(|n| n.tag() == "sldId")
+        .enumerate()
+    {
+        ensure!(slide_paths.len() < 512, "slide limit");
+        let rid = id
+            .attributes()
+            .find(|a| a.name() == "id" && a.namespace().is_some())
+            .map_or(id.a("id"), |a| a.value());
+        if let Some(p) = rel.ids.get(rid)
+            && !rel.external.contains(rid)
+        {
+            targets.entry(p.clone()).or_insert(i);
+            let (is_hidden, failed) = if let Some(&info) = scanned_slides.get(p) {
+                info
+            } else {
+                let info = (|| -> Result<(bool, bool)> {
+                    let sdoc = xml(&parts, p, &mut b)?;
+                    let sr = Relations::load(&parts, p, &mut b, &mut external, &sdoc)?;
+                    let sroot = sdoc.root_element();
+                    let s_hidden = matches!(sroot.a("show"), "0" | "false");
+                    let mut layer_failed = sroot.tag() != "sld";
+
+                    let layout_path = sr.path("slideLayout").to_owned();
+                    if !scanned_shared.contains_key(&layout_path) {
+                        match xml(&parts, &layout_path, &mut b).and_then(|d| {
+                            Relations::load(&parts, &layout_path, &mut b, &mut external, &d)
+                        }) {
+                            Ok(lr) => {
+                                scanned_shared.insert(layout_path.clone(), Some(lr));
+                            }
+                            Err(_) => {
+                                failed_parts.insert(layout_path.clone());
+                                scanned_shared.insert(layout_path.clone(), None);
+                            }
+                        }
+                    }
+                    let master_path = scanned_shared
+                        .get(&layout_path)
+                        .and_then(|o| o.as_ref())
+                        .map(|lr| lr.path("slideMaster").to_owned());
+                    if let Some(mp) = master_path {
+                        if !scanned_shared.contains_key(&mp) {
+                            match xml(&parts, &mp, &mut b).and_then(|d| {
+                                Relations::load(&parts, &mp, &mut b, &mut external, &d)
+                            }) {
+                                Ok(mr) => {
+                                    scanned_shared.insert(mp.clone(), Some(mr));
+                                }
+                                Err(_) => {
+                                    failed_parts.insert(mp.clone());
+                                    scanned_shared.insert(mp.clone(), None);
+                                }
+                            }
+                        }
+                        if let Some(Some(mr)) = scanned_shared.get(&mp) {
+                            let tp = mr.path("theme").to_owned();
+                            if !scanned_shared.contains_key(&tp) {
+                                match xml(&parts, &tp, &mut b).and_then(|d| {
+                                    Relations::load(&parts, &tp, &mut b, &mut external, &d)
+                                }) {
+                                    Ok(tr) => {
+                                        scanned_shared.insert(tp.clone(), Some(tr));
+                                    }
+                                    Err(_) => {
+                                        failed_parts.insert(tp.clone());
+                                        scanned_shared.insert(tp.clone(), None);
+                                    }
+                                }
+                            }
+                            if scanned_shared.get(&tp).is_some_and(Option::is_none) {
+                                layer_failed = true;
+                            }
+                        } else {
+                            layer_failed = true;
+                        }
+                    } else {
+                        layer_failed = true;
+                    }
+                    Ok((s_hidden, layer_failed))
+                })()
+                .unwrap_or_else(|_| {
+                    failed_parts.insert(p.clone());
+                    (false, true)
+                });
+                scanned_slides.insert(p.clone(), info);
+                info
+            };
+            any_truncated |= failed;
+            hidden.push(is_hidden);
+            slide_paths.push(Some(p.clone()));
+        } else {
+            any_truncated = true;
+            hidden.push(false);
+            slide_paths.push(None);
+        }
+    }
+
+    drop(doc);
+    Ok(Deck::from_source(
+        external,
+        hidden,
+        any_truncated,
+        failed_parts,
+        DeckSource::Pptx(PptxSource {
+            parts,
+            width,
+            height,
+            slides: slide_paths,
+            targets,
+            table_styles_path,
+        }),
+    ))
+}
+
 fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget) -> Option<Fill> {
     let id = n.child("blip").a("embed");
     if id.is_empty() || rels.external.contains(id) {
@@ -314,8 +488,9 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget) -> Option<Fill>
     .inspect_err(|_| b.dropped_picture = true)
     .ok()
 }
+
 struct ContextP<'a> {
-    targets: &'a HashMap<&'a str, usize>,
+    targets: &'a HashMap<String, usize>,
     table_styles: &'a HashMap<&'a str, N<'a>>,
     parts: &'a Parts,
     theme: &'a Theme,
@@ -323,6 +498,7 @@ struct ContextP<'a> {
     trees: [N<'a>; 3],
     styles: N<'a>,
 }
+
 fn ph(n: N) -> N {
     n.children()
         .find(|x| x.tag().starts_with("nv"))
@@ -343,6 +519,14 @@ fn attr<'a>(nodes: &[N<'a>], name: &str) -> &'a str {
         .find(|v| !v.is_empty())
         .unwrap_or("")
 }
+
+#[derive(Default, Clone, Copy)]
+struct ListState<'a> {
+    count: u32,
+    kind: &'a str,
+    start_at: Option<u32>,
+}
+
 impl ContextP<'_> {
     fn links(&self, n: N, b: Box2, s: &mut Slide, budget: &mut Budget) -> Result<()> {
         for link in n.descendants().filter(|v| v.tag() == "hlinkClick") {
@@ -500,10 +684,25 @@ impl ContextP<'_> {
                     continue;
                 } else {
                     if n.find("oleObj").is_element() {
-                        let preview = n.find("Fallback").find("pic").child("blipFill");
+                        let mut preview = n.find("Fallback").find("pic").child("blipFill");
+                        if !preview.is_element() {
+                            preview = n.find("oleObj").find("pic").child("blipFill");
+                        }
                         if let Some(fill) = bitmap(preview, self.rels, self.parts, budget) {
-                            shape(&mut s.page.items, b, "rect", Some(fill), None, None)?;
-                            if !tr.is_identity() {
+                            if shape(
+                                &mut s.page.items,
+                                b,
+                                "rect",
+                                Some(fill),
+                                None,
+                                None,
+                                budget,
+                                &mut s.truncated,
+                            )
+                            .is_err()
+                            {
+                                s.truncated = true;
+                            } else if !tr.is_identity() {
                                 group(s, start, tr);
                             }
                         }
@@ -517,7 +716,9 @@ impl ContextP<'_> {
                         .into_iter()
                         .find(|k| n.find(k).is_element());
                     if tbl.is_element() {
-                        self.table(tbl, b, s, budget)?
+                        let composed = parent.pre_concat(tr);
+                        let flipped = composed.sx * composed.sy - composed.kx * composed.ky < 0.;
+                        self.table(tbl, b, s, budget, flipped)?
                     } else if let Some(reference) = media {
                         s.page.items.push(Item::Placeholder {
                             bounds: b,
@@ -528,7 +729,11 @@ impl ContextP<'_> {
                         let geom = first(&props, "custGeom");
                         let geom = if geom.is_element() {
                             budget.spend(
-                                geom.descendants().filter(|v| v.tag() == "pt").count() * 128,
+                                geom.descendants()
+                                    .filter(|v| v.tag() == "pt")
+                                    .take(paint::MAX_PATH_POINTS + 1)
+                                    .count()
+                                    * 128,
                             )?;
                             geom
                         } else {
@@ -574,14 +779,21 @@ impl ContextP<'_> {
                         } else if fill.is_some() || stroke.is_some() {
                             let tile = matches!(fill, Some(Fill::Image { repeat: true, .. }));
                             let from = s.page.items.len();
-                            shape(
+                            if shape(
                                 &mut s.page.items,
                                 if tile { Box2::new(0., 0., b.w, b.h) } else { b },
                                 geom.a("prst"),
                                 fill,
                                 stroke,
                                 Some(geom),
-                            )?;
+                                budget,
+                                &mut s.truncated,
+                            )
+                            .is_err()
+                            {
+                                s.truncated = true;
+                                continue;
+                            }
                             if tile {
                                 group(s, from, Transform::from_translate(b.x, b.y))
                             }
@@ -632,10 +844,13 @@ impl ContextP<'_> {
                     .map(|v| &mut v.0)
                     .chain(s.jumps[jump_start..].iter_mut().map(|v| &mut v.0))
                 {
-                    let rect = usvg::tiny_skia_path::Rect::from_xywh(r.x, r.y, r.w, r.h)
+                    if let Some(rect) = usvg::tiny_skia_path::Rect::from_xywh(r.x, r.y, r.w, r.h)
                         .and_then(|r| r.transform(tr))
-                        .context("link rectangle")?;
-                    *r = Box2::new(rect.left(), rect.top(), rect.width(), rect.height())
+                    {
+                        *r = Box2::new(rect.left(), rect.top(), rect.width(), rect.height())
+                    } else {
+                        s.truncated = true;
+                    }
                 }
             }
         }
@@ -656,6 +871,8 @@ impl ContextP<'_> {
             ..Default::default()
         })
     }
+
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &self,
         bodies: [N; 3],
@@ -695,7 +912,7 @@ impl ContextP<'_> {
         b.y += t;
         b.w -= l + inset("rIns", 91440.);
         b.h -= t + inset("bIns", 45720.);
-        let mut counts = [0u32; 9];
+        let mut lists = [ListState::default(); 9];
         let mut paras = vec![];
         for para in bodies[0].children().filter(|p| p.tag() == "p") {
             budget.spend(512)?;
@@ -727,7 +944,28 @@ impl ContextP<'_> {
             let default_size = size(para.child("r").child("rPr"));
             let mut p = Paragraph::new(default_size, matches!(attr(&attrs, "rtl"), "1" | "true"));
             p.level = level;
-            p.margin = number(attr(&attrs, "marL"), level as f32 * p.size * 9525.) / 9525.;
+            let mar_l = attr(&attrs, "marL");
+            let mar_r = attr(&attrs, "marR");
+            let default_mar = level as f32 * p.size;
+            if p.rtl {
+                if !mar_r.is_empty() {
+                    p.margin_right = number(mar_r, 0.) / 9525.;
+                    p.margin = number(mar_l, 0.) / 9525.;
+                } else if !mar_l.is_empty() {
+                    p.margin_right = number(mar_l, 0.) / 9525.;
+                    p.margin = 0.;
+                } else {
+                    p.margin_right = default_mar;
+                    p.margin = 0.;
+                }
+            } else {
+                p.margin = if mar_l.is_empty() {
+                    default_mar
+                } else {
+                    number(mar_l, 0.) / 9525.
+                };
+                p.margin_right = number(mar_r, 0.) / 9525.;
+            }
             p.indent = number(attr(&attrs, "indent"), 0.) / 9525.;
             let space = |k: &str| {
                 let n = first(&attrs, k);
@@ -744,7 +982,7 @@ impl ContextP<'_> {
                 p.spacing = Some(space("lnSpc").max(1.))
             }
             p.leading = (ln.child("spcPct").num("val", 100000.) / 100000.).clamp(0.1, 10.);
-            counts[level + 1..].fill(0);
+            lists[level + 1..].fill(ListState::default());
             budget.spend(attr(&attrs, "algn").len())?;
             p.align = attr(&attrs, "algn").into();
             p.reduction = (auto.num("lnSpcReduction", 0.) / 100000.).clamp(0., 0.9);
@@ -758,12 +996,14 @@ impl ContextP<'_> {
                 n.children()
                     .find(|c| matches!(c.tag(), "buChar" | "buAutoNum" | "buNone"))
             });
-            if let Some(bu) = bullet.filter(|_| {
-                para.children().any(|r| {
-                    matches!(r.tag(), "r" | "fld")
-                        && r.child("t").text().is_some_and(|v| !v.trim().is_empty())
-                })
-            }) {
+            let has_text = para.children().any(|r| {
+                matches!(r.tag(), "r" | "fld")
+                    && r.child("t").text().is_some_and(|v| !v.trim().is_empty())
+            });
+            if !has_text || !bullet.is_some_and(|bu| bu.tag() == "buAutoNum") {
+                lists[level] = ListState::default();
+            }
+            if let Some(bu) = bullet.filter(|_| has_text) {
                 let family = first(&attrs, "buFont").a("typeface");
                 let label = match bu.tag() {
                     "buChar" => {
@@ -783,16 +1023,24 @@ impl ContextP<'_> {
                         format!("{label} ")
                     }
                     "buAutoNum" => {
-                        let count = &mut counts[level];
-                        *count = if *count == 0 || !bu.a("startAt").is_empty() {
-                            bu.num("startAt", 1.).clamp(1., 32767.) as u32
-                        } else {
-                            count.saturating_add(1)
-                        };
-                        let mut digits = count.to_string();
                         let kind = bu.a("type");
+                        let start_attr = (!bu.a("startAt").is_empty())
+                            .then(|| bu.num("startAt", 1.).clamp(1., 32767.) as u32);
+                        let st = &mut lists[level];
+                        if st.count == 0
+                            || st.kind != kind
+                            || (start_attr.is_some() && start_attr != st.start_at)
+                        {
+                            st.count = start_attr.unwrap_or(1);
+                            st.kind = kind;
+                            st.start_at = start_attr;
+                        } else {
+                            st.count = st.count.saturating_add(1);
+                        }
+                        let count = st.count;
+                        let mut digits = count.to_string();
                         if kind.starts_with("alpha") {
-                            let mut n = *count;
+                            let mut n = count;
                             digits.clear();
                             while n > 0 {
                                 n -= 1;
@@ -807,9 +1055,9 @@ impl ContextP<'_> {
                                 );
                                 n /= 26;
                             }
-                        } else if kind.starts_with("roman") && *count <= 3999 {
+                        } else if kind.starts_with("roman") && count <= 3999 {
                             digits.clear();
-                            let mut n = *count;
+                            let mut n = count;
                             for (k, s) in [
                                 (1000, "M"),
                                 (900, "CM"),
@@ -949,7 +1197,15 @@ impl ContextP<'_> {
             budget,
         )
     }
-    fn table(&self, tbl: N, b: Box2, s: &mut Slide, budget: &mut Budget) -> Result<()> {
+
+    fn table(
+        &self,
+        tbl: N,
+        b: Box2,
+        s: &mut Slide,
+        budget: &mut Budget,
+        flipped: bool,
+    ) -> Result<()> {
         let widths = tbl
             .child("tblGrid")
             .children()
@@ -1023,7 +1279,7 @@ impl ContextP<'_> {
                         }
                     }
                     let pr = cell.child("tcPr");
-                    shape(
+                    if shape(
                         &mut s.page.items,
                         frame,
                         "rect",
@@ -1062,7 +1318,13 @@ impl ContextP<'_> {
                         },
                         None,
                         None,
-                    )?;
+                        budget,
+                        &mut s.truncated,
+                    )
+                    .is_err()
+                    {
+                        s.truncated = true;
+                    }
                     for (edge, a, z) in [
                         ("lnL", (x, y), (x, y + h)),
                         ("lnR", (x + w, y), (x + w, y + h)),
@@ -1099,6 +1361,7 @@ impl ContextP<'_> {
                         }
                     }
                     let none = cell.document().root();
+                    let cell_text_start = s.page.items.len();
                     self.text(
                         [cell.child("txBody"), none, none],
                         none,
@@ -1109,6 +1372,14 @@ impl ContextP<'_> {
                         builtin_header,
                         pr,
                     )?;
+                    if flipped {
+                        let (ccx, _) = frame.center();
+                        group(
+                            s,
+                            cell_text_start,
+                            Transform::from_row(-1., 0., 0., 1., 2. * ccx, 0.),
+                        );
+                    }
                 }
                 x += widths[j];
             }
@@ -1124,41 +1395,53 @@ mod budget_tests {
     #[test]
     fn cache_parse_errors() {
         let mut parts = Parts::new();
-        parts.insert("master".into(), b"<broken>".to_vec());
-        let mut cache = HashMap::new();
-        let mut b = Budget::default();
-        b.begin();
-        for _ in 0..3 {
-            assert!(shared("master", &parts, &mut cache, &mut b, &mut Deck::default()).is_err());
-        }
-        assert_eq!(b.processed, 8);
-    }
-    #[test]
-    fn retention_stops_work() {
-        let mut b = Budget {
-            retained: 256 * MIB,
-            ..Default::default()
-        };
-        b.begin();
-        assert!(b.spend(1).is_err());
-    }
-
-    #[test]
-    fn repeated_slide_shapes_once() {
-        let mut parts = Parts::new();
-        let ids = r#"<sldId id="s"/>"#.repeat(500);
-        parts.insert("ppt/presentation.xml".into(),format!(r#"<presentation><sldIdLst>{ids}</sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#).into_bytes());
+        parts.insert("ppt/presentation.xml".into(), br#"<presentation><sldIdLst><sldId id="s"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#.to_vec());
         parts.insert(
             "ppt/_rels/presentation.xml.rels".into(),
             br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
                 .to_vec(),
         );
-        parts.insert("ppt/slides/a.xml".into(),r#"<sld><cSld><spTree><sp><spPr><xfrm><ext cx="9525000" cy="952500"/></xfrm></spPr><txBody><p><r><t>مرحبا</t></r></p></txBody></sp></spTree></cSld></sld>"#.as_bytes().to_vec());
-        let mut budget = Budget::default();
-        budget.begin();
-        let deck = read(&parts, &mut budget).unwrap();
-        assert_eq!(deck.slides.len(), 500);
-        assert_eq!(budget.shaped, 5);
-        assert!(!deck.slides.last().unwrap().page.items.is_empty());
+        parts.insert("ppt/slides/a.xml".into(), b"<broken>".to_vec());
+        let deck = open_deck(parts).unwrap();
+        assert!(deck.any_truncated());
+        let sl = deck.slide(0).unwrap();
+        assert!(sl.truncated);
+    }
+
+    #[test]
+    fn slide_work_budget_stops_runaway() {
+        let mut pics = paint::Pictures::default();
+        let mut b = Budget::for_slide(&mut pics);
+        assert!(b.spend(32 * MIB + 1).is_err());
+    }
+
+    #[test]
+    fn repeated_slide_shares_cache_entry() {
+        let mut parts = Parts::new();
+        let ids = r#"<sldId id="s"/>"#.repeat(500);
+        parts.insert(
+            "ppt/presentation.xml".into(),
+            format!(
+                r#"<presentation><sldIdLst>{ids}</sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#
+            )
+            .into_bytes(),
+        );
+        parts.insert(
+            "ppt/_rels/presentation.xml.rels".into(),
+            br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
+                .to_vec(),
+        );
+        parts.insert(
+            "ppt/slides/a.xml".into(),
+            r#"<sld><cSld><spTree><sp><spPr><xfrm><ext cx="9525000" cy="952500"/></xfrm></spPr><txBody><p><r><t>مرحبا</t></r></p></txBody></sp></spTree></cSld></sld>"#
+                .as_bytes()
+                .to_vec(),
+        );
+        let deck = open_deck(parts).unwrap();
+        assert_eq!(deck.len(), 500);
+        let first = deck.slide(0).unwrap();
+        let last = deck.slide(499).unwrap();
+        assert!(Arc::ptr_eq(&first, &last));
+        assert!(!last.page.items.is_empty());
     }
 }

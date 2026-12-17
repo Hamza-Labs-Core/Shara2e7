@@ -90,7 +90,7 @@ const BOX: &str = r#"<xfrm><off x="0" y="0"/><ext cx="4762500" cy="952500"/></xf
 
 // ===== adversarial re-review (3bc371b) =====
 use std::time::Instant;
-fn single(tree: &str) -> shara2e7_core::Slide {
+fn single(tree: &str) -> std::sync::Arc<shara2e7_core::Slide> {
     open(&deck(
         DEFAULT_MASTER,
         DEFAULT_LAYOUT,
@@ -98,8 +98,8 @@ fn single(tree: &str) -> shara2e7_core::Slide {
         vec![],
     ))
     .unwrap()
-    .slides
-    .remove(0)
+    .slide(0)
+    .unwrap()
 }
 fn odp(styles: &str, content: &str) -> Vec<u8> {
     archive(&[s("styles.xml", styles), s("content.xml", content)])
@@ -150,12 +150,8 @@ fn a1_photo_deck_every_slide_keeps_its_picture() {
     let start = Instant::now();
     let d = open(&data).unwrap();
     eprintln!("photos {} bytes in {:?}", data.len(), start.elapsed());
-    let missing: Vec<usize> = d
-        .slides
-        .iter()
-        .enumerate()
-        .filter(|(_, sl)| !has_img(&sl.page.items))
-        .map(|(i, _)| i)
+    let missing: Vec<usize> = (0..d.len())
+        .filter(|&i| !has_img(&d.slide(i).unwrap().page.items))
         .collect();
     assert!(
         missing.is_empty(),
@@ -177,11 +173,11 @@ fn a2_phone_photo_is_drawn() {
         vec![s("ppt/media/bg.png", png(4032, 3024))],
     ))
     .unwrap();
+    let sl = d.slide(0).unwrap();
     assert!(
-        has_img(&d.slides[0].page.items),
+        has_img(&sl.page.items),
         "items: {:?}",
-        d.slides[0]
-            .page
+        sl.page
             .items
             .iter()
             .map(|i| match i {
@@ -253,9 +249,10 @@ fn a4b_arabic_db_period() {
 #[test]
 fn a5_odp_internal_link_is_not_a_host_url() {
     let d = open(&odp("<styles/>", r##"<presentation><page name="One"><frame width="100" height="100"><p><a href="#Two">go</a></p></frame></page><page name="Two"/></presentation>"##)).unwrap();
-    let links: Vec<_> = d.slides[0].page.links.iter().map(|l| l.1.clone()).collect();
-    eprintln!("A5 links {links:?} jumps {:?}", d.slides[0].jumps);
-    assert_eq!(d.slides[0].jumps.len(), 1);
+    let sl = d.slide(0).unwrap();
+    let links: Vec<_> = sl.page.links.iter().map(|l| l.1.clone()).collect();
+    eprintln!("A5 links {links:?} jumps {:?}", sl.jumps);
+    assert_eq!(sl.jumps.len(), 1);
     assert!(
         links.is_empty(),
         "internal ODP link handed to on_link: {links:?}"
@@ -275,7 +272,7 @@ fn a6_odp_nested_scale_is_bounded() {
         &format!("<presentation><page>{body}</page></presentation>"),
     ))
     .unwrap();
-    let sl = &d.slides[0];
+    let sl = d.slide(0).unwrap();
     for i in &sl.page.items {
         if let Item::Shape(sh) = i {
             eprintln!("A6 bounds {:?}", sh.path.bounds());
@@ -316,9 +313,10 @@ fn a7_ole_nested_and_wrapped() {
         vec![s("ppt/media/bg.png", png(8, 8))],
     ))
     .unwrap();
-    eprintln!("A7 wrapped OLE items: {}", d.slides[0].page.items.len());
+    let sl0 = d.slide(0).unwrap();
+    eprintln!("A7 wrapped OLE items: {}", sl0.page.items.len());
     assert!(
-        !d.slides[0].page.items.is_empty(),
+        !sl0.page.items.is_empty(),
         "OLE preview picture not drawn (blank area)"
     );
 }
@@ -344,10 +342,18 @@ fn a8_master_text_amplification_time() {
     let t = Instant::now();
     let d = open(&bytes).unwrap();
     let el = t.elapsed();
-    assert_eq!(d.slides.len(), 511);
-    assert!(!d.slides[0].page.items.is_empty());
-    let glyph_items: usize = d.slides.iter().map(|s| s.page.items.len()).sum();
-    let trunc = d.slides.iter().filter(|s| s.truncated).count();
+    assert_eq!(d.len(), 511);
+    let first = d.slide(0).unwrap();
+    assert!(!first.page.items.is_empty());
+    let mut glyph_items = 0usize;
+    let mut trunc = 0usize;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        glyph_items += sl.page.items.len();
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
     eprintln!(
         "A8 open {:?}, items {}, truncated slides {}",
         el, glyph_items, trunc
@@ -392,7 +398,8 @@ fn a9_failing_master_reparse_time() {
     let d = open(&bytes);
     eprintln!("A9 open {:?} ok={}", t.elapsed(), d.is_ok());
     assert!(t.elapsed().as_secs_f32() < 5.);
-    assert!(d.unwrap().slides.iter().all(|s| s.truncated));
+    let d = d.unwrap();
+    assert!((0..d.len()).all(|i| d.slide(i).unwrap().truncated));
 }
 
 // A10: skew + rotate combos through nested PPTX groups.
@@ -440,7 +447,8 @@ fn a11_odp_same_name_different_families() {
     let styles = r##"<styles><style name="S" family="paragraph"><paragraph-properties text-align="end"/><text-properties font-size="10pt"/></style><style name="S" family="graphic"><graphic-properties fill="solid" fill-color="#00FF00"/></style></styles>"##;
     let content = r##"<doc><automatic-styles><style name="S" family="text"><text-properties font-size="40pt"/></style></automatic-styles><presentation><page><frame width="400" height="100" style-name="S"><p style-name="S"><span style-name="S">T</span></p></frame></page></presentation></doc>"##;
     let d = open(&odp(styles, content)).unwrap();
-    let p = &d.slides[0].paragraphs[0];
+    let sl = d.slide(0).unwrap();
+    let p = &sl.paragraphs[0];
     eprintln!(
         "A11 align {:?} sizes {:?}",
         p.align,
@@ -482,8 +490,9 @@ fn a1b_each_photo_alone() {
             vec![s("ppt/media/bg.png", png(3000, 2000 + i))],
         ))
         .unwrap();
-        assert!(has_img(&d.slides[0].page.items));
-        eprintln!("A1b {i} image={}", has_img(&d.slides[0].page.items));
+        let sl = d.slide(0).unwrap();
+        assert!(has_img(&sl.page.items));
+        eprintln!("A1b {i} image={}", has_img(&sl.page.items));
     }
 }
 #[test]
@@ -510,7 +519,7 @@ fn mixed_rtl_hanging_bullet_does_not_overlap_text() {
 #[test]
 fn family_isolation() {
     let d=open(&odp(r#"<styles><style name="S" family="graphic"><text-properties font-size="72pt"/></style></styles>"#,r#"<presentation><page><frame width="300" height="100"><p style-name="S">Hi</p></frame></page></presentation>"#)).unwrap();
-    assert!(d.slides[0].paragraphs[0].spans[0].style.size < 90.);
+    assert!(d.slide(0).unwrap().paragraphs[0].spans[0].style.size < 90.);
 }
 #[test]
 fn wrapped_ole_link() {
@@ -524,12 +533,13 @@ fn wrapped_ole_link() {
         vec![],
     ))
     .unwrap();
-    assert!(d.slides[0].jumps.is_empty());
+    assert!(d.slide(0).unwrap().jumps.is_empty());
 }
 #[test]
 fn odp_skew() {
     let d=open(&odp("<styles/>",r##"<presentation><page><rect transform="skewX(0.5)" width="10" height="10" fill-color="#FF0000"/></page></presentation>"##)).unwrap();
-    assert!(matches!(&d.slides[0].page.items[0],Item::Shape(s) if s.path.bounds().width()>14.));
+    let sl = d.slide(0).unwrap();
+    assert!(matches!(&sl.page.items[0],Item::Shape(s) if s.path.bounds().width()>14.));
 }
 
 #[test]
@@ -568,7 +578,7 @@ fn deep_siblings() {
         g = format!("<g>{g}</g>");
     }
     let d=open(&odp("<styles/>",&format!(r##"<presentation><page>{g}<rect width="10" height="10" fill-color="#FF0000"/></page></presentation>"##))).unwrap();
-    assert!(!d.slides[0].page.items.is_empty());
+    assert!(!d.slide(0).unwrap().page.items.is_empty());
 }
 #[test]
 fn deep_choice() {
@@ -585,8 +595,9 @@ fn deep_choice() {
 #[test]
 fn span_bounds() {
     let d=open(&odp("<styles/>",r#"<presentation><page><frame width="100" height="100"><table><table-row><table-cell number-rows-spanned="20" number-columns-spanned="0"/></table-row></table></frame></page></presentation>"#)).unwrap();
+    let sl = d.slide(0).unwrap();
     assert!(
-        matches!(d.slides[0].page.items.first(),Some(Item::Shape(sh)) if sh.path.bounds().height()==100. && sh.path.bounds().width()==100.)
+        matches!(sl.page.items.first(),Some(Item::Shape(sh)) if sh.path.bounds().height()==100. && sh.path.bounds().width()==100.)
     );
 }
 
@@ -617,7 +628,7 @@ fn image_budget_marks_truncation() {
         vec![s("ppt/media/bg.png", png(8193, 1))],
     ))
     .unwrap();
-    assert!(d.slides[0].truncated);
+    assert!(d.slide(0).unwrap().truncated);
 }
 #[test]
 fn phone_jpeg() {
@@ -644,7 +655,7 @@ fn phone_jpeg() {
         vec![s("ppt/media/bg.png", bytes.into_inner())],
     ))
     .unwrap();
-    assert!(has_img(&d.slides[0].page.items));
+    assert!(has_img(&d.slide(0).unwrap().page.items));
 }
 
 #[test]
@@ -655,6 +666,6 @@ fn wrapped_ole_is_not_in_host_inventory() {
         s("ppt/slides/_rels/a.xml.rels",r#"<Relationships><Relationship Id="u" Type="x/hyperlink" TargetMode="External" Target="https://example.test/ole"/></Relationships>"#),
         s("ppt/slides/a.xml",slide(&format!(r#"<graphicFrame>{BOX}<graphic><graphicData><AlternateContent><Choice><oleObj><hlinkClick id="u"/></oleObj></Choice></AlternateContent></graphicData></graphic></graphicFrame>"#)))
     ])).unwrap();
-    assert!(d.slides[0].page.links.is_empty());
+    assert!(d.slide(0).unwrap().page.links.is_empty());
     assert!(d.external.is_empty(), "OLE link in host inventory");
 }

@@ -63,7 +63,8 @@ fn ppt(extra: &str) -> Vec<u8> {
 #[test]
 fn inheritance_and_theme() {
     let d = open(&ppt("")).unwrap();
-    let p = &d.slides[0].page;
+    let sl = d.slide(0).unwrap();
+    let p = &sl.page;
     assert_eq!(p.width, 1000.);
     let Item::Shape(s) = &p.items[0] else {
         panic!()
@@ -74,7 +75,8 @@ fn inheritance_and_theme() {
 #[test]
 fn rtl_autofit_bullet() {
     let d = open(&ppt("")).unwrap();
-    let t = &d.slides[0].paragraphs[0];
+    let sl = d.slide(0).unwrap();
+    let t = &sl.paragraphs[0];
     assert_eq!(t.size, 30.);
     assert!(t.rtl && t.text.starts_with("•") && t.text.contains("مرحبا"));
     assert_eq!(t.reduction, 0.1);
@@ -82,7 +84,7 @@ fn rtl_autofit_bullet() {
 #[test]
 fn notes_links_hidden() {
     let d = open(&ppt("")).unwrap();
-    let s = &d.slides[0];
+    let s = d.slide(0).unwrap();
     assert!(s.hidden);
     assert_eq!(s.notes, "Speak");
     assert_eq!(s.page.links[0].1, "https://example.test/");
@@ -90,9 +92,10 @@ fn notes_links_hidden() {
 #[test]
 fn grouped_table() {
     let d=open(&ppt(r#"<grpSp><grpSpPr><xfrm><off x="952500" y="0"/><ext cx="1905000" cy="952500"/><chOff x="0" y="0"/><chExt cx="952500" cy="952500"/></xfrm></grpSpPr><graphicFrame><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm><tbl><tblGrid><gridCol w="476250"/><gridCol w="476250"/></tblGrid><tr h="952500"><tc gridSpan="2"><tcPr><solidFill><srgbClr val="00FF00"/></solidFill></tcPr></tc><tc hMerge="1"/></tr></tbl></graphicFrame></grpSp>"#)).unwrap();
+    let sl = d.slide(0).unwrap();
     let Item::Group {
         transform, items, ..
-    } = d.slides[0].page.items.last().unwrap()
+    } = sl.page.items.last().unwrap()
     else {
         panic!()
     };
@@ -124,23 +127,26 @@ fn xml_limits() {
 #[test]
 fn odp() {
     let d=open(&archive(&[("content.xml",r#"<presentation><style name="dp" family="drawing-page"><drawing-page-properties visibility="hidden"/></style><page style-name="dp"><frame x="1cm" width="4in" height="1in"><text-box><p>مرحبا</p></text-box></frame><notes><p>Note</p></notes></page></presentation>"#)])).unwrap();
-    assert_eq!(d.slides[0].notes, "Note");
-    assert!(d.slides[0].hidden);
-    assert_eq!(d.slides[0].paragraphs.len(), 1);
+    let sl = d.slide(0).unwrap();
+    assert_eq!(sl.notes, "Note");
+    assert!(sl.hidden);
+    assert_eq!(sl.paragraphs.len(), 1);
 }
 
 #[test]
 fn linked_picture_stays_inert() {
     let d=open(&ppt(r#"<pic><spPr><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm></spPr><blipFill><blip link="u"/></blipFill></pic>"#)).unwrap();
+    let sl = d.slide(0).unwrap();
     assert_eq!(d.external, ["https://example.test/"]);
     assert!(
-        matches!(d.slides[0].page.items.last(),Some(Item::Placeholder{reference,..}) if reference=="https://example.test/")
+        matches!(sl.page.items.last(),Some(Item::Placeholder{reference,..}) if reference=="https://example.test/")
     );
 }
 #[test]
 fn transformed_custom_geometry() {
     let d=open(&ppt(r#"<sp><spPr><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm><solidFill><srgbClr val="000000"><tint val="50000"/><shade val="50000"/><lumOff val="10000"/></srgbClr></solidFill><custGeom><pathLst><path w="10" h="10"><moveTo><pt x="0" y="0"/></moveTo><lnTo><pt x="8" y="0"/></lnTo><lnTo><pt x="4" y="10"/></lnTo><close/></path></pathLst></custGeom></spPr></sp>"#)).unwrap();
-    let Some(Item::Shape(shape)) = d.slides[0].page.items.last() else {
+    let sl = d.slide(0).unwrap();
+    let Some(Item::Shape(shape)) = sl.page.items.last() else {
         panic!()
     };
     assert_eq!(shape.path.bounds().width(), 80.);
@@ -152,7 +158,8 @@ fn transformed_custom_geometry() {
 #[test]
 fn automatic_numbering() {
     let d=open(&ppt(r#"<sp><spPr><xfrm><off x="0" y="0"/><ext cx="9525000" cy="952500"/></xfrm></spPr><txBody><p><pPr lvl="1"><buAutoNum startAt="3"/></pPr><r><t>Three</t></r></p><p><pPr lvl="1"><buAutoNum/></pPr><r><t>Four</t></r></p></txBody></sp>"#)).unwrap();
-    let paragraphs = &d.slides[0].paragraphs;
+    let sl = d.slide(0).unwrap();
+    let paragraphs = &sl.paragraphs;
     assert_eq!(paragraphs[1].text, "3. Three");
     assert_eq!(paragraphs[2].text, "4. Four");
     assert_eq!(paragraphs[2].level, 1);
@@ -169,7 +176,7 @@ fn rejects_compression_bomb() {
 #[test]
 fn odp_style_inheritance_and_master() {
     let d=open(&archive(&[("styles.xml",r##"<styles><page-layout name="wide"><page-layout-properties page-width="10in" page-height="6in"/></page-layout><master-page name="main" page-layout-name="wide"><rect width="1in" height="1in" fill-color="#123456"/></master-page><style name="base"><text-properties font-size="18pt"/></style><style name="derived" parent-style-name="base"/></styles>"##),("content.xml",r#"<presentation><page master-page-name="main"><frame width="3in" height="1in"><text-box><p style-name="derived">Hello</p></text-box></frame></page></presentation>"#)])).unwrap();
-    let s = &d.slides[0];
+    let s = d.slide(0).unwrap();
     assert_eq!(s.page.width, 960.);
     assert_eq!(s.page.height, 576.);
     assert_eq!(s.paragraphs[0].size, 24.);
@@ -180,11 +187,13 @@ fn odp_style_inheritance_and_master() {
 #[test]
 fn text_respects_frame_origin() {
     let d=open(&archive(&[("content.xml",r#"<presentation><page><frame x="2in" y="3in" width="4in" height="1in"><text-box><p>Hello</p></text-box></frame></page></presentation>"#)])).unwrap();
-    let Item::Shape(shape) = &d.slides[0].page.items[0] else {
+    let sl = d.slide(0).unwrap();
+    let Item::Shape(shape) = &sl.page.items[0] else {
         panic!()
     };
     let origin=open(&archive(&[("content.xml",r#"<presentation><page><frame width="4in" height="1in"><p>Hello</p></frame></page></presentation>"#)])).unwrap();
-    let Item::Shape(base) = &origin.slides[0].page.items[0] else {
+    let osl = origin.slide(0).unwrap();
+    let Item::Shape(base) = &osl.page.items[0] else {
         panic!()
     };
     assert_eq!(shape.path.bounds().left(), base.path.bounds().left() + 192.);

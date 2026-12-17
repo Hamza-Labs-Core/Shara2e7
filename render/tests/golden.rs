@@ -64,8 +64,8 @@ fn example(arabic: bool) -> Vec<u8> {
 fn golden(name: &str, arabic: bool) {
     let bytes = example(arabic);
     let deck = shara2e7_core::open(&bytes).unwrap();
-    assert_eq!(deck.slides.len(), 3);
-    let frame = render(&deck.slides[0], 960).unwrap();
+    assert_eq!(deck.len(), 3);
+    let frame = render(&deck.slide(0).unwrap(), 960).unwrap();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
     let png = dir.join(format!("{name}-slide.png"));
     if std::env::var_os("UPDATE_GOLDENS").is_some() {
@@ -136,9 +136,9 @@ fn pptx(table: bool) -> Vec<u8> {
 fn compare_pptx(name: &str, table: bool) {
     let bytes = pptx(table);
     let deck = shara2e7_core::open(&bytes).unwrap();
-    let slide = &deck.slides[0];
+    let slide = deck.slide(0).unwrap();
     assert!(!slide.truncated && slide.paragraphs.len() >= 3);
-    let frame = render(slide, 960).unwrap();
+    let frame = render(&slide, 960).unwrap();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
     let png = dir.join(format!("{name}.png"));
     if std::env::var_os("UPDATE_GOLDENS").is_some() {

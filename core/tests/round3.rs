@@ -1,0 +1,831 @@
+// SPDX-License-Identifier: MPL-2.0
+// Round-3 review reproductions. Each test asserts the correct behaviour.
+use shara2e7_core::{Fill, Item, open};
+use std::io::{Cursor, Write};
+use std::time::Instant;
+
+fn archive(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, data) in parts {
+        z.start_file(
+            path.as_str(),
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated),
+        )
+        .unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+fn s(p: &str, x: impl Into<Vec<u8>>) -> (String, Vec<u8>) {
+    (p.to_string(), x.into())
+}
+
+const THEME: &str = r#"<theme><clrScheme><dk1><srgbClr val="000000"/></dk1><lt1><srgbClr val="FFFFFF"/></lt1><accent1><srgbClr val="FF0000"/></accent1></clrScheme></theme>"#;
+const DEFAULT_MASTER: &str =
+    r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree/></cSld></sldMaster>"#;
+const DEFAULT_LAYOUT: &str = r#"<sldLayout><cSld><spTree/></cSld></sldLayout>"#;
+const BOX: &str = r#"<xfrm><off x="0" y="0"/><ext cx="4762500" cy="952500"/></xfrm>"#;
+
+fn slide(tree: &str) -> String {
+    format!("<sld><cSld><spTree>{tree}</spTree></cSld></sld>")
+}
+
+fn deck(master: &str, layout: &str, slides: &[String], extra: Vec<(String, Vec<u8>)>) -> Vec<u8> {
+    let mut ids = String::new();
+    let mut rels = String::new();
+    let mut parts = vec![];
+    for (i, slide) in slides.iter().enumerate() {
+        ids.push_str(&format!(r#"<sldId id="{}" r:id="s{i}"/>"#, 256 + i));
+        rels.push_str(&format!(
+            r#"<Relationship Id="s{i}" Target="slides/s{i}.xml"/>"#
+        ));
+        parts.push(s(&format!("ppt/slides/s{i}.xml"), slide.as_str()));
+        parts.push(s(
+            &format!("ppt/slides/_rels/s{i}.xml.rels"),
+            r#"<Relationships><Relationship Id="l" Type="x/slideLayout" Target="../layouts/l.xml"/></Relationships>"#,
+        ));
+    }
+    parts.push(s(
+        "ppt/presentation.xml",
+        format!(
+            r#"<presentation xmlns:r="urn:r"><sldIdLst>{ids}</sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#
+        ),
+    ));
+    parts.push(s(
+        "ppt/_rels/presentation.xml.rels",
+        format!("<Relationships>{rels}</Relationships>"),
+    ));
+    parts.push(s(
+        "ppt/layouts/_rels/l.xml.rels",
+        r#"<Relationships><Relationship Type="x/slideMaster" Target="../masters/m.xml"/></Relationships>"#,
+    ));
+    parts.push(s(
+        "ppt/masters/_rels/m.xml.rels",
+        r#"<Relationships><Relationship Type="x/theme" Target="../theme/t.xml"/><Relationship Id="img" Type="x/image" Target="../media/bg.png"/></Relationships>"#,
+    ));
+    parts.push(s("ppt/theme/t.xml", THEME));
+    parts.push(s("ppt/masters/m.xml", master));
+    parts.push(s("ppt/layouts/l.xml", layout));
+    parts.extend(extra);
+    archive(&parts)
+}
+
+fn single(tree: &str) -> std::sync::Arc<shara2e7_core::Slide> {
+    open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(tree)],
+        vec![],
+    ))
+    .unwrap()
+    .slide(0)
+    .unwrap()
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    let pixels: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, 40, 90]).collect();
+    image::write_buffer_with_format(
+        &mut bytes,
+        &pixels,
+        w,
+        h,
+        image::ColorType::Rgb8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    bytes.into_inner()
+}
+
+fn jpg(w: u32, h: u32, seed: u32) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    let pixels: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let x = i % w;
+            let y = i / w;
+            [
+                ((x / 7 + seed * 13) % 256) as u8,
+                ((y / 5) % 256) as u8,
+                ((x ^ y) % 256) as u8,
+            ]
+        })
+        .collect();
+    image::write_buffer_with_format(
+        &mut bytes,
+        &pixels,
+        w,
+        h,
+        image::ColorType::Rgb8,
+        image::ImageFormat::Jpeg,
+    )
+    .unwrap();
+    bytes.into_inner()
+}
+
+/// Synthesize a minimal valid baseline 4-component Adobe CMYK JPEG (all pixels identical)
+/// at arbitrary dimensions > 4 MP without allocating a huge buffer.
+fn solid_cmyk_jpeg(w: u16, h: u16) -> Vec<u8> {
+    // 4-component SOF0 with 1x1 sampling, Adobe APP14 transform=0 (CMYK),
+    // trivial DC/AC Huffman tables (code 0 -> 0 bits for DC diff=0, code 0 -> EOB for AC),
+    // all-zero entropy stream -> DC=0 (level 128 after +128) for every block,
+    // which in Adobe CMYK gives (C=127, M=127, Y=127, K=127) -> gray RGB.
+    let mut out = Vec::new();
+    // SOI
+    out.extend_from_slice(&[0xFF, 0xD8]);
+    // APP14 Adobe (transform = 0 -> CMYK)
+    out.extend_from_slice(&[
+        0xFF, 0xEE, 0x00, 0x0E, b'A', b'd', b'o', b'b', b'e', 0x00, 0x64, 0x00, 0x00, 0x00, 0x00,
+        0x00,
+    ]);
+    // DQT table 0 (all 1s)
+    out.extend_from_slice(&[0xFF, 0xDB, 0x00, 0x43, 0x00]);
+    out.extend_from_slice(&[1u8; 64]);
+    // SOF0: precision=8, h, w, 4 components (ids 1..=4, 1x1 sampling, qtable 0)
+    out.extend_from_slice(&[
+        0xFF,
+        0xC0,
+        0x00,
+        20,
+        8,
+        (h >> 8) as u8,
+        h as u8,
+        (w >> 8) as u8,
+        w as u8,
+        4,
+        1,
+        0x11,
+        0,
+        2,
+        0x11,
+        0,
+        3,
+        0x11,
+        0,
+        4,
+        0x11,
+        0,
+    ]);
+    // DHT DC table 0: 1 symbol of length 1 -> code '0' = symbol 0x00
+    out.extend_from_slice(&[
+        0xFF, 0xC4, 0x00, 20, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00,
+    ]);
+    // DHT AC table 0: 1 symbol of length 1 -> code '0' = symbol 0x00 (EOB)
+    out.extend_from_slice(&[
+        0xFF, 0xC4, 0x00, 20, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00,
+    ]);
+    // SOS: 4 components, all using DC0/AC0
+    out.extend_from_slice(&[
+        0xFF, 0xDA, 0x00, 14, 4, 1, 0x00, 2, 0x00, 3, 0x00, 4, 0x00, 0x00, 0x3F, 0x00,
+    ]);
+    // Each 8x8 block needs 2 zero bits (DC=0, AC=EOB) -> 8 bits (1 byte 0x00) per MCU of 4 components.
+    let mcus = (usize::from(w).div_ceil(8)) * (usize::from(h).div_ceil(8));
+    out.resize(out.len() + mcus, 0x00);
+    // EOI
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+fn has_img(items: &[Item]) -> bool {
+    items.iter().any(|i| {
+        matches!(i, Item::Shape(sh) if matches!(sh.fill, Some(Fill::Image { .. })))
+            || matches!(i, Item::Group { items, .. } if has_img(items))
+    })
+}
+
+fn photo_deck(n: usize, pic: impl Fn(usize) -> (String, Vec<u8>)) -> Vec<u8> {
+    let slides: Vec<String> = (0..n)
+        .map(|i| {
+            slide(&format!(
+                r#"<pic><blipFill><blip embed="p{i}"/><stretch/></blipFill><spPr>{BOX}</spPr></pic>"#
+            ))
+        })
+        .collect();
+    let base = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &slides, vec![]);
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = vec![];
+    for k in 0..z.len() {
+        let mut f = z.by_index(k).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name.contains("_rels/s") {
+            continue;
+        }
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut f, &mut v).unwrap();
+        parts.push((name, v));
+    }
+    for i in 0..n {
+        let (name, data) = pic(i);
+        parts.push(s(
+            &format!("ppt/slides/_rels/s{i}.xml.rels"),
+            format!(
+                r#"<Relationships><Relationship Id="l" Type="x/slideLayout" Target="../layouts/l.xml"/><Relationship Id="p{i}" Type="x/image" Target="../media/{name}"/></Relationships>"#
+            ),
+        ));
+        parts.push(s(&format!("ppt/media/{name}"), data));
+    }
+    archive(&parts)
+}
+
+// ===== HIGH 1 & 2: Silent slide loss + picture cache eviction + CMYK > 4MP =====
+
+#[test]
+fn b1_photo_album_24_jpegs() {
+    let bytes = photo_deck(24, |i| (format!("p{i}.jpg"), jpg(3000, 2000, i as u32)));
+    let t = Instant::now();
+    let d = open(&bytes).unwrap();
+    let el = t.elapsed();
+    let mut kept = 0;
+    let mut trunc = 0;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        if has_img(&sl.page.items) {
+            kept += 1;
+        }
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
+    eprintln!(
+        "B1: input {} KB, open {el:?}, kept {kept}/{}, truncated {trunc}",
+        bytes.len() / 1024,
+        d.len()
+    );
+    assert!(el.as_secs_f32() < 2.0, "B1 open took {el:?}");
+    assert_eq!(kept, 24, "B1 lost photos: kept {kept}/24");
+    assert_eq!(trunc, 0);
+}
+
+#[test]
+fn b2_twelve_ordinary_photos() {
+    let bytes = photo_deck(12, |i| (format!("p{i}.jpg"), jpg(1920, 1600, i as u32)));
+    let t = Instant::now();
+    let d = open(&bytes).unwrap();
+    let el = t.elapsed();
+    let mut kept = 0;
+    let mut trunc = 0;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        if has_img(&sl.page.items) {
+            kept += 1;
+        }
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
+    eprintln!(
+        "B2: input {} KB, open {el:?}, kept {kept}/{}, truncated {trunc}",
+        bytes.len() / 1024,
+        d.len()
+    );
+    assert!(el.as_secs_f32() < 2.0, "B2 open took {el:?}");
+    assert_eq!(kept, 12, "B2 lost photos: kept {kept}/12");
+    assert_eq!(trunc, 0);
+}
+
+#[test]
+fn b3_forty_1280_photos() {
+    let bytes = photo_deck(40, |i| (format!("p{i}.jpg"), jpg(1280, 960, i as u32)));
+    let t = Instant::now();
+    let d = open(&bytes).unwrap();
+    let el = t.elapsed();
+    let mut kept = 0;
+    let mut trunc = 0;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        if has_img(&sl.page.items) {
+            kept += 1;
+        }
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
+    eprintln!(
+        "B3: input {} KB, open {el:?}, kept {kept}/{}, truncated {trunc}",
+        bytes.len() / 1024,
+        d.len()
+    );
+    assert!(el.as_secs_f32() < 2.0, "B3 open took {el:?}");
+    assert_eq!(kept, 40, "B3 lost photos: kept {kept}/40");
+    assert_eq!(trunc, 0);
+}
+
+#[test]
+fn b4_text_heavy_lecture_deck() {
+    let line = "The quick brown fox jumps over the lazy dog while students take notes. ";
+    let body: String = (0..6)
+        .map(|_| format!("<p><r><t>{}</t></r></p>", line.repeat(3)))
+        .collect();
+    let big = r#"<xfrm><off x="0" y="0"/><ext cx="9525000" cy="5715000"/></xfrm>"#;
+    let slides: Vec<String> = (0..160)
+        .map(|i| {
+            slide(&format!(
+                r#"<sp><spPr>{big}</spPr><txBody><bodyPr/>{}</txBody></sp>"#,
+                body.replace("fox", &format!("fox{i}"))
+            ))
+        })
+        .collect();
+    let bytes = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &slides, vec![]);
+    let t = Instant::now();
+    let d = open(&bytes).unwrap();
+    let el = t.elapsed();
+    let mut kept = 0;
+    let mut trunc = 0;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        if !sl.page.items.is_empty() {
+            kept += 1;
+        }
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
+    eprintln!(
+        "B4: input {} KB, open {el:?}, kept {kept}/{}, truncated {trunc}",
+        bytes.len() / 1024,
+        d.len()
+    );
+    assert!(el.as_secs_f32() < 2.0, "B4 open took {el:?}");
+    assert_eq!(kept, 160, "B4 lost slides: kept {kept}/160");
+    assert_eq!(trunc, 0);
+}
+
+#[test]
+fn b5_arabic_lecture_deck() {
+    let line = "مرحبا بكم في هذه المحاضرة عن تاريخ العلوم والرياضيات في الحضارة العربية. ";
+    let body: String = (0..6)
+        .map(|_| format!("<p><pPr rtl=\"1\"/><r><t>{}</t></r></p>", line.repeat(3)))
+        .collect();
+    let big = r#"<xfrm><off x="0" y="0"/><ext cx="9525000" cy="5715000"/></xfrm>"#;
+    let slides: Vec<String> = (0..120)
+        .map(|i| {
+            slide(&format!(
+                r#"<sp><spPr>{big}</spPr><txBody><bodyPr/>{}</txBody></sp>"#,
+                body.replace("مرحبا", &format!("مرحبا{i}"))
+            ))
+        })
+        .collect();
+    let bytes = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &slides, vec![]);
+    let t = Instant::now();
+    let d = open(&bytes).unwrap();
+    let el = t.elapsed();
+    let mut kept = 0;
+    let mut trunc = 0;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        if !sl.page.items.is_empty() {
+            kept += 1;
+        }
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
+    eprintln!(
+        "B5: input {} KB, open {el:?}, kept {kept}/{}, truncated {trunc}",
+        bytes.len() / 1024,
+        d.len()
+    );
+    assert!(el.as_secs_f32() < 2.0, "B5 open took {el:?}");
+    assert_eq!(kept, 120, "B5 lost slides: kept {kept}/120");
+    assert_eq!(trunc, 0);
+}
+
+#[test]
+fn five_12mp_photos_all_kept() {
+    let bytes = photo_deck(5, |i| (format!("p{i}.jpg"), jpg(4032, 3024, i as u32)));
+    let t = Instant::now();
+    let d = open(&bytes).unwrap();
+    let el = t.elapsed();
+    let mut kept = 0;
+    let mut trunc = 0;
+    for i in 0..d.len() {
+        let sl = d.slide(i).unwrap();
+        if has_img(&sl.page.items) {
+            kept += 1;
+        }
+        if sl.truncated {
+            trunc += 1;
+        }
+    }
+    eprintln!("5x12MP: open {el:?}, kept {kept}/5, truncated {trunc}");
+    assert!(el.as_secs_f32() < 2.0, "5x12MP open took {el:?}");
+    assert_eq!(kept, 5, "5x12MP lost photos: kept {kept}/5");
+    assert_eq!(trunc, 0);
+}
+
+fn archive_stored(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, data) in parts {
+        z.start_file(
+            path.as_str(),
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+#[test]
+fn cmyk_jpeg_over_4mp_is_converted() {
+    let cmyk = solid_cmyk_jpeg(2400, 2000); // 4.8 MP > 4194304
+    let bytes = archive_stored(&[
+        s(
+            "ppt/presentation.xml",
+            r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId id="256" r:id="s0"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#,
+        ),
+        s(
+            "ppt/_rels/presentation.xml.rels",
+            r#"<Relationships><Relationship Id="s0" Target="slides/s0.xml"/></Relationships>"#,
+        ),
+        s(
+            "ppt/slides/_rels/s0.xml.rels",
+            r#"<Relationships><Relationship Id="p0" Type="x/image" Target="../media/cmyk.jpg"/></Relationships>"#,
+        ),
+        s(
+            "ppt/slides/s0.xml",
+            slide(&format!(
+                r#"<pic><blipFill><blip embed="p0"/><stretch/></blipFill><spPr>{BOX}</spPr></pic>"#
+            )),
+        ),
+        s("ppt/media/cmyk.jpg", cmyk),
+    ]);
+    let d = open(&bytes).unwrap();
+    let sl = d.slide(0).unwrap();
+    assert!(has_img(&sl.page.items), "CMYK JPEG > 4MP was rejected");
+    assert!(!sl.truncated);
+    // Verify CMYK -> RGB conversion produces the expected mid-gray (~64, 64, 64, 255).
+    let Item::Shape(sh) = &sl.page.items[0] else {
+        panic!("expected image shape");
+    };
+    let Some(Fill::Image { rgba, .. }) = &sh.fill else {
+        panic!("expected image fill");
+    };
+    assert!(
+        (60..=68).contains(&rgba[0])
+            && (60..=68).contains(&rgba[1])
+            && (60..=68).contains(&rgba[2])
+            && rgba[3] == 255,
+        "unexpected CMYK->RGB pixel: {:?}",
+        &rgba[..4]
+    );
+}
+
+// ===== HIGH 3 (core part): custGeom path point cap =====
+
+#[test]
+fn custgeom_points_per_path_capped() {
+    let mut pts = String::from(r#"<moveTo><pt x="0" y="0"/></moveTo>"#);
+    for i in 0..10_000u32 {
+        let x = (i * 37) % 100000;
+        let y = if i % 2 == 0 { 0 } else { 100000 };
+        pts.push_str(&format!(r#"<lnTo><pt x="{x}" y="{y}"/></lnTo>"#));
+    }
+    let sl = single(&format!(
+        r#"<sp><spPr>{BOX}<solidFill><srgbClr val="FF0000"/></solidFill><custGeom><pathLst><path w="100000" h="100000">{pts}</path></pathLst></custGeom></spPr></sp>"#
+    ));
+    let max_pts = sl
+        .page
+        .items
+        .iter()
+        .map(|i| match i {
+            Item::Shape(sh) => sh.path.points().len(),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_pts <= 4096,
+        "custGeom path exceeded 4096 points: {max_pts}"
+    );
+    assert!(
+        sl.truncated,
+        "truncated custGeom should mark slide truncated"
+    );
+}
+
+// ===== HIGH 4: OLE link leak through r:id shadowing =====
+
+#[test]
+fn ole_rid_shadowing_does_not_leak_external() {
+    let d = open(&archive(&[
+        s(
+            "ppt/presentation.xml",
+            r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="s"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#,
+        ),
+        s(
+            "ppt/_rels/presentation.xml.rels",
+            r#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#,
+        ),
+        s(
+            "ppt/slides/_rels/a.xml.rels",
+            r#"<Relationships><Relationship Id="u" Type="x/hyperlink" TargetMode="External" Target="https://example.test/ole-shadow"/></Relationships>"#,
+        ),
+        s(
+            "ppt/slides/a.xml",
+            slide(&format!(
+                r#"<graphicFrame xmlns:r="urn:r">{BOX}<graphic><graphicData><oleObj r:id="u" id="dummy"/></graphicData></graphic></graphicFrame>"#
+            )),
+        ),
+    ]))
+    .unwrap();
+    assert!(
+        d.external.is_empty(),
+        "OLE r:id shadowed by dummy id leaked into deck.external: {:?}",
+        d.external
+    );
+}
+
+// ===== MEDIUM 6: startAt resets on every paragraph =====
+
+#[test]
+fn start_at_inherited_and_repeated_increments() {
+    // Inherited from lstStyle
+    let sl = single(&format!(
+        r#"<sp><spPr>{BOX}</spPr><txBody><bodyPr/><lstStyle><lvl1pPr><buAutoNum type="arabicPeriod" startAt="4"/></lvl1pPr></lstStyle><p><r><t>A</t></r></p><p><r><t>B</t></r></p><p><r><t>C</t></r></p></txBody></sp>"#
+    ));
+    let texts: Vec<_> = sl.paragraphs.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(texts, ["4. A", "5. B", "6. C"]);
+
+    // Repeated on each pPr, interrupted by a non-list paragraph, then resumed
+    let sl2 = single(&format!(
+        r#"<sp><spPr>{BOX}</spPr><txBody><bodyPr/>
+        <p><pPr><buAutoNum type="arabicPeriod" startAt="4"/></pPr><r><t>A</t></r></p>
+        <p><pPr><buAutoNum type="arabicPeriod" startAt="4"/></pPr><r><t>B</t></r></p>
+        <p><pPr><buNone/></pPr><r><t>Break</t></r></p>
+        <p><pPr><buAutoNum type="arabicPeriod" startAt="4"/></pPr><r><t>C</t></r></p>
+        <p><pPr><buAutoNum type="romanUcPeriod"/></pPr><r><t>D</t></r></p>
+        <p><pPr><buAutoNum type="romanUcPeriod" startAt="10"/></pPr><r><t>E</t></r></p>
+        </txBody></sp>"#
+    ));
+    let texts2: Vec<_> = sl2.paragraphs.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(texts2, ["4. A", "5. B", "Break", "4. C", "I. D", "X. E"]);
+}
+
+// ===== MEDIUM 7: RTL bullets, marR, and positive first-line indent =====
+
+#[test]
+fn rtl_alpha_and_roman_bullets_with_latin_do_not_overlap() {
+    for (tag, bu, text, mar_l, indent) in [
+        (
+            "alpha-latin",
+            r#"<buAutoNum type="alphaLcParenR"/>"#,
+            "Office 365",
+            457200,
+            -457200,
+        ),
+        (
+            "roman-latin",
+            r#"<buAutoNum type="romanUcPeriod"/>"#,
+            "Intro",
+            342900,
+            -342900,
+        ),
+    ] {
+        let sl = single(&format!(
+            r#"<sp><spPr>{BOX}</spPr><txBody><bodyPr/><p><pPr rtl="1" marL="{mar_l}" indent="{indent}"><buClr><srgbClr val="FF0000"/></buClr><buFont typeface="Arial"/>{bu}</pPr><r><t>{text}</t></r></p></txBody></sp>"#
+        ));
+        let mut bullet: Option<(f32, f32)> = None;
+        let mut body: Option<(f32, f32)> = None;
+        for item in &sl.page.items {
+            if let Item::Shape(sh) = item {
+                let r = sh.path.bounds();
+                if matches!(sh.fill, Some(Fill::Solid([255, 0, 0, 255]))) {
+                    bullet = Some((r.left(), r.right()));
+                } else {
+                    body = Some(match body {
+                        None => (r.left(), r.right()),
+                        Some((l, ri)) => (l.min(r.left()), ri.max(r.right())),
+                    });
+                }
+            }
+        }
+        let (b, t) = (bullet.unwrap(), body.unwrap());
+        assert!(
+            t.1 <= b.0,
+            "{tag}: RTL text [{}, {}] overlaps or is on wrong side of bullet [{}, {}]",
+            t.0,
+            t.1,
+            b.0,
+            b.1
+        );
+    }
+}
+
+#[test]
+fn rtl_marr_keeps_bullet_inside_box() {
+    // Box is [0..500] with lIns=0 rIns=0; marR=342900 (36px), indent=-342900 (-36px)
+    let sl = single(&format!(
+        r#"<sp><spPr>{BOX}</spPr><txBody><bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/><p><pPr rtl="1" marR="342900" indent="-342900"><buClr><srgbClr val="FF0000"/></buClr><buFont typeface="Arial"/><buChar char="•"/></pPr><r><t>مرحبا بالعالم</t></r></p></txBody></sp>"#
+    ));
+    let mut bullet = None;
+    let mut body = None;
+    for item in &sl.page.items {
+        if let Item::Shape(sh) = item {
+            let r = sh.path.bounds();
+            if matches!(sh.fill, Some(Fill::Solid([255, 0, 0, 255]))) {
+                bullet = Some((r.left(), r.right()));
+            } else {
+                body = Some((r.left(), r.right()));
+            }
+        }
+    }
+    let (b, t) = (bullet.unwrap(), body.unwrap());
+    assert!(
+        b.1 <= 500.5,
+        "RTL marR bullet escaped box right edge (500): bullet={b:?}"
+    );
+    assert!(t.1 <= b.0, "RTL marR text {t:?} overlaps bullet {b:?}");
+}
+
+#[test]
+fn positive_first_line_indent_does_not_overflow_box() {
+    // Box is [0..300] with 0 insets; positive indent=+48px
+    let sl = single(
+        r#"<sp><spPr><xfrm><off x="0" y="0"/><ext cx="2857500" cy="952500"/></xfrm></spPr><txBody><bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/><p><pPr rtl="1" indent="457200"/><r><t>مرحبا بالعالم العربي الجميل وهذا نص طويل يلتف</t></r></p></txBody></sp>"#,
+    );
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    for item in &sl.page.items {
+        if let Item::Shape(sh) = item {
+            min_x = min_x.min(sh.path.bounds().left());
+            max_x = max_x.max(sh.path.bounds().right());
+        }
+    }
+    assert!(
+        min_x >= -1.0 && max_x <= 301.0,
+        "RTL positive indent overflowed [0..300]: [{min_x}..{max_x}]"
+    );
+}
+
+// ===== MEDIUM 8: One off-canvas shape drops all its later siblings =====
+
+#[test]
+fn off_canvas_shape_does_not_drop_later_siblings() {
+    // First shape at x = 200_000 px (> 100_000 preset limit), second shape valid red rect
+    let bad = r#"<sp><spPr><xfrm><off x="2000000000" y="0"/><ext cx="952500" cy="952500"/></xfrm><solidFill><srgbClr val="00FF00"/></solidFill></spPr></sp>"#;
+    let good =
+        format!(r#"<sp><spPr>{BOX}<solidFill><srgbClr val="FF0000"/></solidFill></spPr></sp>"#);
+    let sl = single(&format!("{bad}{good}"));
+    assert!(
+        !sl.page.items.is_empty(),
+        "valid sibling after off-canvas shape was dropped"
+    );
+    assert!(sl.truncated, "off-canvas shape error should mark truncated");
+}
+
+// ===== MEDIUM 9: dropped_picture poisons cached master/layout artwork =====
+
+#[test]
+fn dropped_picture_on_slide0_does_not_poison_cached_master() {
+    // Slide 0 has an oversized (8193x1) background picture -> dropped_picture = true.
+    // Slide 1 has no bad picture and shares the same clean master/layout.
+    let master = format!(
+        r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><spPr>{BOX}<solidFill><srgbClr val="0000FF"/></solidFill></spPr></sp></spTree></cSld></sldMaster>"#
+    );
+    let s0 = r#"<sld><cSld><bg><bgPr><blipFill><blip embed="bad"/></blipFill></bgPr></bg><spTree/></cSld></sld>"#.to_string();
+    let s1 = slide("");
+    let base = deck(
+        &master,
+        DEFAULT_LAYOUT,
+        &[s0, s1],
+        vec![s("ppt/media/bad.png", png(8193, 1))],
+    );
+    // Add bad rel to s0 only
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = vec![];
+    for k in 0..z.len() {
+        let mut f = z.by_index(k).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name == "ppt/slides/_rels/s0.xml.rels" {
+            continue;
+        }
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut f, &mut v).unwrap();
+        parts.push((name, v));
+    }
+    parts.push(s(
+        "ppt/slides/_rels/s0.xml.rels",
+        r#"<Relationships><Relationship Id="l" Type="x/slideLayout" Target="../layouts/l.xml"/><Relationship Id="bad" Type="x/image" Target="../media/bad.png"/></Relationships>"#,
+    ));
+    let d = open(&archive(&parts)).unwrap();
+    let sl0 = d.slide(0).unwrap();
+    let sl1 = d.slide(1).unwrap();
+    assert!(sl0.truncated, "slide 0 dropped its background");
+    assert!(
+        !sl1.truncated,
+        "slide 1 was poisoned by slide 0's dropped_picture via cached master"
+    );
+}
+
+// ===== LOW 11: Direct <oleObj><pic> with no Fallback =====
+
+#[test]
+fn direct_ole_pic_without_fallback_draws_preview() {
+    let direct = format!(
+        r#"<graphicFrame><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm><graphic><graphicData><oleObj><pic><blipFill><blip embed="img"/><stretch/></blipFill><spPr>{BOX}</spPr></pic></oleObj></graphicData></graphic></graphicFrame>"#
+    );
+    let master = format!("<sldMaster><cSld><spTree>{direct}</spTree></cSld></sldMaster>");
+    let d = open(&deck(
+        &master,
+        DEFAULT_LAYOUT,
+        &[slide("")],
+        vec![s("ppt/media/bg.png", png(8, 8))],
+    ))
+    .unwrap();
+    let sl = d.slide(0).unwrap();
+    assert!(
+        has_img(&sl.page.items),
+        "direct <oleObj><pic> without Fallback drew nothing"
+    );
+}
+
+// ===== LOW 12: Table text inside a flipped grpSp is mirrored =====
+
+#[test]
+fn table_text_in_flipped_group_is_not_mirrored() {
+    let tbl = format!(
+        r#"<grpSp><grpSpPr><xfrm flipH="1"><off x="0" y="0"/><ext cx="4762500" cy="952500"/><chOff x="0" y="0"/><chExt cx="4762500" cy="952500"/></xfrm></grpSpPr><graphicFrame>{BOX}<tbl><tblGrid><gridCol w="4762500"/></tblGrid><tr h="952500"><tc><txBody><p><r><t>Hello</t></r></p></txBody></tc></tr></tbl></graphicFrame></grpSp>"#
+    );
+    let sl = single(&tbl);
+    fn find_text_signs(items: &[Item], sign: f32, out: &mut Vec<f32>) {
+        for item in items {
+            match item {
+                Item::Group {
+                    items,
+                    transform: t,
+                    ..
+                } => find_text_signs(items, sign * (t.sx * t.sy - t.kx * t.ky), out),
+                Item::Shape(sh) => {
+                    // Text glyph outlines have fill Solid([0, 0, 0, 255]) and stroke None
+                    if matches!(sh.fill, Some(Fill::Solid([0, 0, 0, 255]))) && sh.stroke.is_none() {
+                        out.push(sign);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut signs = vec![];
+    find_text_signs(&sl.page.items, 1., &mut signs);
+    assert!(!signs.is_empty(), "no table text glyphs found");
+    assert!(
+        signs.iter().all(|&s| s > 0.),
+        "table text inside flipped grpSp is mirrored: signs={signs:?}"
+    );
+}
+
+#[test]
+fn b6_rtl_bullet_sides() {
+    let color_of = |i: &Item| -> Option<(u8, u8, u8)> {
+        if let Item::Shape(sh) = i
+            && let Some(Fill::Solid(c)) = &sh.fill
+        {
+            return Some((c[0], c[1], c[2]));
+        }
+        None
+    };
+    let rtl_case = |tag: &str, text: &str, rtl: bool| -> ((f32, f32), (f32, f32)) {
+        let sl = single(&format!(
+            r#"<sp><spPr>{BOX}</spPr><txBody><bodyPr/><p><pPr rtl="{}" marL="342900" indent="-342900"><buClr><srgbClr val="00FF00"/></buClr><buFont typeface="Arial"/><buChar char="•"/></pPr><r><rPr><solidFill><srgbClr val="0000FF"/></solidFill></rPr><t>{text}</t></r></p></txBody></sp>"#,
+            rtl as u8
+        ));
+        let union = |want: (u8, u8, u8)| {
+            sl.page
+                .items
+                .iter()
+                .filter(|i| color_of(i) == Some(want))
+                .map(|i| {
+                    if let Item::Shape(sh) = i {
+                        let r = sh.path.bounds();
+                        (r.left(), r.right())
+                    } else {
+                        unreachable!()
+                    }
+                })
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                .unwrap_or_else(|| panic!("{tag}: no items of {want:?}"))
+        };
+        (union((0, 255, 0)), union((0, 0, 255)))
+    };
+    let mut bad = vec![];
+    for (tag, text) in [
+        ("arabic", "مرحبا بالعالم"),
+        ("latin-first", "PDF ملف للتنزيل"),
+        ("digits-first", "2024 سنة جديدة"),
+        ("latin-only", "Hello world"),
+    ] {
+        let (b, t) = rtl_case(tag, text, true);
+        if b.0 < t.1 {
+            bad.push(tag);
+        }
+    }
+    let (b, t) = rtl_case("ltr-control", "Hello world", false);
+    assert!(b.1 <= t.0);
+    assert!(
+        bad.is_empty(),
+        "RTL bullet overlaps or is on the wrong side: {bad:?}"
+    );
+}
