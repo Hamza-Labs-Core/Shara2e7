@@ -337,12 +337,12 @@ impl TextParagraph {
         // When `current` is empty (e.g., an earlier paragraph and its trailing '\n' were
         // deleted) and the surviving suffix starts right on an original paragraph boundary,
         // adopt that surviving paragraph's direction, alignment, and bullet metadata.
-        if current.runs.is_empty() {
-            if let Some(pi) = para_spans.iter().position(|&(ps, _)| ps == old_mid_end) {
-                current.rtl = old[pi].rtl;
-                current.bullet = old[pi].bullet;
-                current.align = old[pi].align;
-            }
+        if current.runs.is_empty()
+            && let Some(pi) = para_spans.iter().position(|&(ps, _)| ps == old_mid_end)
+        {
+            current.rtl = old[pi].rtl;
+            current.bullet = old[pi].bullet;
+            current.align = old[pi].align;
         }
         for (pi, p) in old.iter().enumerate() {
             if pi > 0 {
