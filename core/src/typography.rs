@@ -13,6 +13,7 @@ pub struct Paragraph {
     pub level: usize,
     pub bullet_end: usize,
     pub margin: f32,
+    pub margin_right: f32,
     pub indent: f32,
     pub before: f32,
     pub after: f32,
@@ -32,6 +33,7 @@ impl Paragraph {
             level: 0,
             bullet_end: 0,
             margin: 0.,
+            margin_right: 0.,
             indent: 0.,
             before: 0.,
             after: 0.,
@@ -89,6 +91,24 @@ impl OutlineBuilder for Pen<'_> {
         self.0.close()
     }
 }
+
+struct PlacedLine {
+    para: usize,
+    x: f32,
+    y: f32,
+    span_offset: usize,
+    line: nosos_text::Line,
+}
+
+fn space_advance(style: Style) -> f32 {
+    let face = style.font.face();
+    face.glyph_index(' ')
+        .and_then(|id| face.glyph_hor_advance(id))
+        .map_or(style.size * 0.28, |adv| {
+            adv as f32 * style.size / face.units_per_em() as f32
+        })
+}
+
 pub fn layout(
     s: &mut Slide,
     b: Box2,
@@ -101,53 +121,186 @@ pub fn layout(
     if width < 1. || b.h <= 0. {
         return Ok(());
     }
-    let mut lines = vec![];
+    let mut lines: Vec<PlacedLine> = vec![];
     let mut h = 0.;
     let mut col = 0;
     for (i, p) in paras.iter().enumerate() {
         h += p.before;
-        let available = (width - p.margin).max(1.);
+        let available = (width - p.margin - p.margin_right).max(1.);
         let mut first = true;
         let text = &p.text;
         budget.spend(text.len() * 256 + 128)?;
-        budget.shaped += text.chars().count();
-        ensure!(budget.shaped <= 180_000, "deck shaping limit");
         if text.is_empty() {
             h += p.spacing.unwrap_or(p.size * p.leading) + p.after;
             continue;
         }
-        let shaped = nosos_text::layout(
-            text,
-            &p.spans,
-            Options {
-                width: available,
-                rtl: Some(p.rtl),
-                justify: matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
-                ..Default::default()
-            },
-        );
+        // Lay out bullets independently from body text so bidirectional resolution
+        // cannot merge an LTR bullet (e.g. "a)" or "I.") with Latin body text in an
+        // RTL paragraph.
+        let mut bullet_shaped: Option<(nosos_text::Line, f32, f32)> = None;
+        let mut body_span_offset = 0usize;
+        let (body_text, body_spans): (&str, Vec<Span>) = if p.bullet_end > 0
+            && p.bullet_end <= text.len()
+            && text.is_char_boundary(p.bullet_end)
+        {
+            let bullet_raw = &text[..p.bullet_end];
+            let bullet_trimmed = bullet_raw.trim_end();
+            let bullet_spans: Vec<Span> = p
+                .spans
+                .iter()
+                .filter(|sp| sp.range.end <= p.bullet_end)
+                .map(|sp| Span {
+                    range: sp.range.start..sp.range.end.min(bullet_trimmed.len()),
+                    style: sp.style,
+                })
+                .filter(|sp| !sp.range.is_empty())
+                .collect();
+            body_span_offset = p
+                .spans
+                .iter()
+                .take_while(|sp| sp.range.end <= p.bullet_end)
+                .count();
+            if !bullet_trimmed.is_empty() {
+                let b_style = bullet_spans
+                    .first()
+                    .map(|sp| sp.style)
+                    .unwrap_or_else(|| Style {
+                        size: p.size,
+                        ..Default::default()
+                    });
+                if let Ok(b_lines) = nosos_text::layout(
+                    bullet_trimmed,
+                    &bullet_spans,
+                    Options {
+                        width: available.max(p.size * 8.).max(128.),
+                        rtl: Some(p.rtl),
+                        ..Default::default()
+                    },
+                ) && let Some(b_line) = b_lines.into_iter().next()
+                {
+                    let trailing_space = if bullet_raw.len() > bullet_trimmed.len() {
+                        space_advance(b_style)
+                    } else {
+                        0.
+                    };
+                    let visible_w = b_line.width;
+                    let total_w = visible_w + trailing_space;
+                    bullet_shaped = Some((b_line, visible_w, total_w));
+                }
+            }
+            let rest = &text[p.bullet_end..];
+            let rest_spans = p
+                .spans
+                .iter()
+                .skip(body_span_offset)
+                .filter(|sp| sp.range.start >= p.bullet_end)
+                .map(|sp| Span {
+                    range: (sp.range.start - p.bullet_end)..(sp.range.end - p.bullet_end),
+                    style: sp.style,
+                })
+                .collect();
+            (rest, rest_spans)
+        } else {
+            (text.as_str(), p.spans.clone())
+        };
+
+        let body_first_indent = if let Some((_, _, bullet_total_w)) = &bullet_shaped {
+            if p.indent < 0. {
+                let gap = (-p.indent).max(*bullet_total_w);
+                (gap + p.indent).max(0.)
+            } else {
+                p.indent + *bullet_total_w
+            }
+        } else {
+            p.indent.max(0.)
+        };
+
+        let shaped = if body_text.is_empty() {
+            Ok(vec![])
+        } else {
+            nosos_text::layout(
+                body_text,
+                &body_spans,
+                Options {
+                    width: available,
+                    first_line_indent: body_first_indent,
+                    rtl: Some(p.rtl),
+                    justify: matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
+                    ..Default::default()
+                },
+            )
+        };
         let Ok(shaped) = shaped else {
             s.truncated = true;
             continue;
         };
+
+        if shaped.is_empty() {
+            if let Some((b_line, visible_w, _)) = bullet_shaped.take() {
+                if budget.glyphs < b_line.glyphs.len() {
+                    s.truncated = true;
+                    continue;
+                }
+                budget.glyphs -= b_line.glyphs.len();
+                let ascent = b_line.metrics.ascent;
+                let descent = b_line.metrics.descent;
+                let gap = b_line.metrics.line_gap;
+                let advance = p
+                    .spacing
+                    .unwrap_or((ascent + descent + gap).max(1.) * p.leading)
+                    * (1. - p.reduction);
+                if h + advance > b.h && col + 1 < cols {
+                    col += 1;
+                    h = 0.;
+                }
+                let col_left = b.x + col as f32 * width;
+                let bx = if p.rtl {
+                    col_left + width - p.margin_right - p.indent - visible_w
+                } else {
+                    col_left + p.margin + p.indent
+                };
+                lines.push(PlacedLine {
+                    para: i,
+                    x: bx,
+                    y: h + ascent,
+                    span_offset: 0,
+                    line: b_line,
+                });
+                h += advance;
+            }
+            h += p.after;
+            continue;
+        }
+
         for mut line in shaped {
-            budget.total_glyphs += line.glyphs.len();
-            if budget.exhausted() || budget.glyphs < line.glyphs.len() {
+            let extra_bullet_glyphs = if first {
+                bullet_shaped
+                    .as_ref()
+                    .map_or(0, |(bl, _, _)| bl.glyphs.len())
+            } else {
+                0
+            };
+            if budget.glyphs < line.glyphs.len() + extra_bullet_glyphs {
                 s.truncated = true;
                 break;
             }
-            budget.glyphs -= line.glyphs.len();
-            let (ascent, descent, gap) = (
+            budget.glyphs -= line.glyphs.len() + extra_bullet_glyphs;
+            let (mut ascent, mut descent, mut gap) = (
                 line.metrics.ascent,
                 line.metrics.descent,
                 line.metrics.line_gap,
             );
+            if first && let Some((bl, _, _)) = &bullet_shaped {
+                ascent = ascent.max(bl.metrics.ascent);
+                descent = descent.max(bl.metrics.descent);
+                gap = gap.max(bl.metrics.line_gap);
+            }
             if line.truncated {
                 s.truncated = true;
             }
-            let trim = text
+            let trim = body_text
                 .get(line.range.clone())
-                .map_or(text.trim_end().len(), |v| {
+                .map_or(body_text.trim_end().len(), |v| {
                     line.range.start + v.trim_end().len()
                 });
             let mut trailing = 0.;
@@ -164,7 +317,12 @@ pub fn layout(
                 col += 1;
                 h = 0.
             }
-            let unused = available - line.width + trailing;
+            let line_available = if first {
+                (available - body_first_indent).max(1.)
+            } else {
+                available
+            };
+            let unused = line_available - line.width + trailing;
             let align = match p.align.as_str() {
                 "ctr" | "center" => unused / 2.,
                 "r" | "right" => unused,
@@ -174,29 +332,51 @@ pub fn layout(
                 _ if p.rtl => unused,
                 _ => 0.,
             };
-            if first && p.bullet_end > 0 && p.indent < 0. {
-                let advance = line
-                    .glyphs
-                    .iter()
-                    .filter(|g| g.byte < p.bullet_end)
-                    .map(|g| g.advance)
-                    .sum::<f32>();
-                for g in &mut line.glyphs {
-                    if g.byte >= p.bullet_end {
-                        g.x += (-p.indent - advance).max(0.) * if p.rtl { -1. } else { 1. }
-                    }
-                }
-            }
-            let indent = if first { p.indent } else { 0. };
-            let x = b.x
-                + col as f32 * width
+            let col_left = b.x + col as f32 * width;
+            // For non-bullet hanging indent (negative indent), preserve first-line offset.
+            let hanging_no_bullet = if first && bullet_shaped.is_none() && p.indent < 0. {
+                p.indent
+            } else {
+                0.
+            };
+            let x = col_left
+                + p.margin
                 + align
                 + if p.rtl {
-                    -trailing - indent
+                    -trailing - hanging_no_bullet
+                } else if first {
+                    body_first_indent + hanging_no_bullet
                 } else {
-                    p.margin + indent
+                    0.
                 };
-            lines.push((i, x, h + ascent, line));
+            if first && let Some((b_line, visible_w, total_w)) = bullet_shaped.take() {
+                let gap_w = if p.indent < 0. {
+                    (-p.indent).max(total_w)
+                } else {
+                    total_w
+                };
+                let bx = if p.rtl {
+                    // Bullet sits to the right of the body text on line 0.
+                    x + line.width + gap_w - visible_w
+                } else {
+                    // Bullet sits to the left of the body text on line 0.
+                    x - gap_w
+                };
+                lines.push(PlacedLine {
+                    para: i,
+                    x: bx,
+                    y: h + ascent,
+                    span_offset: 0,
+                    line: b_line,
+                });
+            }
+            lines.push(PlacedLine {
+                para: i,
+                x,
+                y: h + ascent,
+                span_offset: body_span_offset,
+                line,
+            });
             h += advance;
             first = false;
         }
@@ -212,8 +392,8 @@ pub fn layout(
                 _ => 0.,
             }
     };
-    for (i, x, y, line) in lines {
-        let mut glyphs = line.glyphs.into_iter().peekable();
+    for placed in lines {
+        let mut glyphs = placed.line.glyphs.into_iter().peekable();
         while let Some(first) = glyphs.peek() {
             let span = first.span;
             let mut pb = PathBuilder::new();
@@ -223,21 +403,22 @@ pub fn layout(
                     GlyphId(g.id),
                     &mut Pen(
                         &mut pb,
-                        x + g.x,
-                        b.y + dy + y + g.y,
+                        placed.x + g.x,
+                        b.y + dy + placed.y + g.y,
                         g.size / face.units_per_em() as f32,
                     ),
                 );
             }
             if let Some(path) = pb.finish() {
+                let color_idx = placed.span_offset + span.unwrap_or(0);
                 s.page.items.push(Item::Shape(Shape {
                     role: PresetPathFill::Normal,
                     rule: FillRule::Winding,
                     path,
                     fill: Some(Fill::Solid(
-                        paras[i]
+                        paras[placed.para]
                             .colors
-                            .get(span.unwrap_or(0))
+                            .get(color_idx)
                             .copied()
                             .unwrap_or(INK),
                     )),

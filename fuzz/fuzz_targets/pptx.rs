@@ -43,8 +43,8 @@ fn package(input: &[u8]) -> zip::result::ZipResult<Vec<u8>> {
 fuzz_target!(|input: &[u8]| {
     if let Ok(bytes) = package(input)
         && let Ok(deck) = shara2e7_core::open(&bytes)
-        && let Some(slide) = deck.slides.first()
+        && let Some(slide) = deck.slide(0)
     {
-        let _ = shara2e7_render::thumbnail(slide);
+        let _ = shara2e7_render::thumbnail(&slide);
     }
 });

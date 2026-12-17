@@ -4,8 +4,12 @@ use anyhow::{Context, Result, ensure};
 pub use rosoom_core::*;
 use roxmltree::{Document as Xml, Node};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Cursor, Read},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 mod odp;
 mod paint;
@@ -13,11 +17,266 @@ mod ppt;
 mod typography;
 pub use typography::Paragraph;
 
-#[derive(Default, Debug)]
+#[derive(Clone)]
 pub struct Deck {
-    pub slides: Vec<Slide>,
     pub external: Vec<String>,
+    inner: Arc<DeckInner>,
 }
+
+impl Default for Deck {
+    fn default() -> Self {
+        Self::from_slides(vec![])
+    }
+}
+
+impl std::fmt::Debug for Deck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Deck")
+            .field("len", &self.len())
+            .field("external", &self.external)
+            .field("any_truncated", &self.any_truncated())
+            .finish()
+    }
+}
+
+struct DeckInner {
+    hidden: Vec<bool>,
+    any_truncated: AtomicBool,
+    source: DeckSource,
+    cache: Mutex<DeckCache>,
+}
+
+enum DeckSource {
+    Static(Vec<Arc<Slide>>),
+    Pptx(ppt::PptxSource),
+    Odp(odp::OdpSource),
+}
+
+struct SlideCache {
+    entries: HashMap<String, (u64, usize, Arc<Slide>)>,
+    bytes: usize,
+    tick: u64,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Default for SlideCache {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            bytes: 0,
+            tick: 0,
+            max_entries: 16,
+            max_bytes: 64 * MIB,
+        }
+    }
+}
+
+impl SlideCache {
+    fn get(&mut self, key: &str) -> Option<Arc<Slide>> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.0 = self.tick;
+        Some(entry.2.clone())
+    }
+    fn insert(&mut self, key: String, slide: Arc<Slide>) {
+        let cost = Budget::cost(&slide);
+        if let Some((_, old_cost, _)) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(old_cost);
+        }
+        if cost > self.max_bytes {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.max_entries || self.bytes + cost > self.max_bytes)
+        {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (t, _, _))| *t)
+                .map(|(k, _)| k.clone())
+            {
+                if let Some((_, old_cost, _)) = self.entries.remove(&oldest) {
+                    self.bytes = self.bytes.saturating_sub(old_cost);
+                }
+            } else {
+                break;
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.bytes += cost;
+        self.entries.insert(key, (self.tick, cost, slide));
+    }
+}
+
+type ArtworkKey = (String, String, Vec<(String, String)>, usize);
+
+struct BoundedMap<K, V> {
+    entries: HashMap<K, (u64, V)>,
+    tick: u64,
+    cap: usize,
+}
+
+impl<K: Eq + std::hash::Hash + Clone, V: Clone> BoundedMap<K, V> {
+    fn new(cap: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            tick: 0,
+            cap,
+        }
+    }
+    fn get(&mut self, key: &K) -> Option<V> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.0 = self.tick;
+        Some(entry.1.clone())
+    }
+    fn insert(&mut self, key: K, value: V) {
+        if self.entries.len() >= self.cap
+            && !self.entries.contains_key(&key)
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (t, _))| *t)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.entries.insert(key, (self.tick, value));
+    }
+}
+
+struct DeckCache {
+    pictures: paint::Pictures,
+    slides: SlideCache,
+    ppt_artwork: BoundedMap<ArtworkKey, Arc<Slide>>,
+    odp_masters: BoundedMap<String, Arc<Slide>>,
+    themes: HashMap<String, paint::Theme>,
+    failed_parts: HashSet<String>,
+}
+
+impl Default for DeckCache {
+    fn default() -> Self {
+        Self {
+            pictures: paint::Pictures::default(),
+            slides: SlideCache::default(),
+            ppt_artwork: BoundedMap::new(64),
+            odp_masters: BoundedMap::new(64),
+            themes: HashMap::new(),
+            failed_parts: HashSet::new(),
+        }
+    }
+}
+
+impl Deck {
+    pub fn from_slides(slides: Vec<Slide>) -> Self {
+        let hidden = slides.iter().map(|s| s.hidden).collect();
+        let any_truncated = slides.iter().any(|s| s.truncated);
+        let static_slides = slides.into_iter().map(Arc::new).collect();
+        Self {
+            external: vec![],
+            inner: Arc::new(DeckInner {
+                hidden,
+                any_truncated: AtomicBool::new(any_truncated),
+                source: DeckSource::Static(static_slides),
+                cache: Mutex::new(DeckCache::default()),
+            }),
+        }
+    }
+
+    fn from_source(
+        external: Vec<String>,
+        hidden: Vec<bool>,
+        any_truncated: bool,
+        failed_parts: HashSet<String>,
+        source: DeckSource,
+    ) -> Self {
+        let cache = DeckCache {
+            failed_parts,
+            ..Default::default()
+        };
+        Self {
+            external,
+            inner: Arc::new(DeckInner {
+                hidden,
+                any_truncated: AtomicBool::new(any_truncated),
+                source,
+                cache: Mutex::new(cache),
+            }),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.hidden.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner.hidden.is_empty()
+    }
+
+    pub fn is_hidden(&self, index: usize) -> bool {
+        self.inner.hidden.get(index).copied().unwrap_or(false)
+    }
+
+    pub fn any_truncated(&self) -> bool {
+        self.inner.any_truncated.load(Ordering::Relaxed)
+    }
+
+    /// Return a slide if it is already loaded in the cache without importing it.
+    pub fn cached_slide(&self, index: usize) -> Option<Arc<Slide>> {
+        match &self.inner.source {
+            DeckSource::Static(slides) => slides.get(index).cloned(),
+            DeckSource::Pptx(src) => {
+                let key = src.cache_key(index)?;
+                let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+                cache.slides.get(&key)
+            }
+            DeckSource::Odp(src) => {
+                if index >= src.slide_count {
+                    return None;
+                }
+                let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+                cache.slides.get(&index.to_string())
+            }
+        }
+    }
+
+    /// Lazily import (or fetch from LRU cache) a single slide using a fresh per-slide budget.
+    pub fn slide(&self, index: usize) -> Option<Arc<Slide>> {
+        if index >= self.len() {
+            return None;
+        }
+        let slide = match &self.inner.source {
+            DeckSource::Static(slides) => return slides.get(index).cloned(),
+            DeckSource::Pptx(src) => {
+                let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+                let key = src.cache_key(index)?;
+                if let Some(hit) = cache.slides.get(&key) {
+                    return Some(hit);
+                }
+                let built = Arc::new(src.build_slide(index, &mut cache));
+                cache.slides.insert(key, built.clone());
+                built
+            }
+            DeckSource::Odp(src) => {
+                let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+                let key = index.to_string();
+                if let Some(hit) = cache.slides.get(&key) {
+                    return Some(hit);
+                }
+                let built = Arc::new(src.build_slide(index, &mut cache));
+                cache.slides.insert(key, built.clone());
+                built
+            }
+        };
+        if slide.truncated {
+            self.inner.any_truncated.store(true, Ordering::Relaxed);
+        }
+        Some(slide)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Slide {
     pub page: Page,
@@ -55,37 +314,39 @@ impl Slide {
 }
 const MIB: usize = 1024 * 1024;
 pub const MAX_INPUT: usize = 32 * MIB;
+pub const MAX_SLIDE_POINTS: usize = 16_384;
 type Parts = HashMap<String, Vec<u8>>;
-#[derive(Default)]
-struct Budget {
-    pictures: paint::Pictures,
-    retained: usize,
-    processed: usize,
-    deadline: Option<std::time::Instant>,
-    shaped: usize,
-    total_glyphs: usize,
+
+struct Budget<'a> {
+    pictures: &'a mut paint::Pictures,
     dropped_picture: bool,
     work: usize,
     pixels: usize,
     glyphs: usize,
+    points: usize,
 }
-impl Budget {
-    fn exhausted(&self) -> bool {
-        self.retained >= 256 * MIB
-            || self.processed >= 1024 * MIB
-            || self.shaped > 180_000
-            || self.total_glyphs > 180_000
-            || self
-                .deadline
-                .is_some_and(|end| std::time::Instant::now() >= end)
+impl<'a> Budget<'a> {
+    fn for_slide(pictures: &'a mut paint::Pictures) -> Self {
+        Self {
+            pictures,
+            dropped_picture: false,
+            work: 32 * MIB,
+            pixels: 32 * MIB,
+            glyphs: 32_768,
+            points: MAX_SLIDE_POINTS,
+        }
     }
-    fn begin(&mut self) {
-        self.dropped_picture = false;
-        self.work = 32 * MIB;
-        self.glyphs = 32768;
-        self.pixels = 16 * MIB;
+    fn for_open(pictures: &'a mut paint::Pictures) -> Self {
+        Self {
+            pictures,
+            dropped_picture: false,
+            work: 128 * MIB,
+            pixels: 0,
+            glyphs: 0,
+            points: 0,
+        }
     }
-    // Keep a separate ceiling on the display lists retained by an entire deck.
+    // Estimate memory weight of a retained slide display list.
     fn cost(s: &Slide) -> usize {
         fn weight(items: &[Item]) -> usize {
             items
@@ -112,25 +373,18 @@ impl Budget {
                 .map(|(_, url)| url.len() + 64)
                 .sum::<usize>()
     }
-    fn retain(&mut self, s: &mut Slide) {
+    fn finalize(&mut self, s: &mut Slide) {
         s.truncated |= self.dropped_picture;
-        let cost = Self::cost(s);
-        if self.retained + cost > 256 * MIB {
-            self.retained = 256 * MIB;
+        if Self::cost(s) > 64 * MIB {
             s.notes = String::new();
             s.page.items = vec![];
             s.page.links = vec![];
             s.paragraphs = vec![];
             s.jumps = vec![];
             s.truncated = true;
-        } else {
-            self.retained += cost
         }
     }
     fn spend(&mut self, n: usize) -> Result<()> {
-        ensure!(!self.exhausted(), "deck budget");
-        self.processed = self.processed.saturating_add(n);
-        ensure!(self.processed <= 1024 * MIB, "aggregate work cap");
         self.work = self
             .work
             .checked_sub(n)
@@ -140,7 +394,6 @@ impl Budget {
 }
 pub fn open(bytes: &[u8]) -> Result<Deck> {
     ensure!(bytes.len() <= MAX_INPUT, "oversized input");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1850);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     ensure!(zip.len() <= 4096, "too many entries");
     let mut parts = Parts::new();
@@ -174,19 +427,12 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
         remaining -= data.len();
         ensure!(parts.insert(path, data).is_none(), "duplicate part");
     }
-    let mut budget = Budget {
-        deadline: Some(deadline),
-        work: 32 * MIB,
-        pixels: 16 * MIB,
-        glyphs: 32768,
-        ..Default::default()
-    };
     let mut deck = if parts.contains_key("ppt/presentation.xml") {
-        ppt::read(&parts, &mut budget)?
+        ppt::open_deck(parts)?
     } else {
-        odp::read(&parts, &mut budget)?
+        odp::open_deck(parts)?
     };
-    ensure!(!deck.slides.is_empty(), "empty presentation");
+    ensure!(!deck.is_empty(), "empty presentation");
     deck.external.sort();
     deck.external.dedup();
     Ok(deck)

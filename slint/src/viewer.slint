@@ -35,6 +35,8 @@ export component Slides inherits Rectangle {
     callback navigate(int);
     callback step(int);
     callback present();callback about();callback boundary(bool);in property <string> error;
+    in property <bool> slide-truncated;
+    in property <bool> deck-truncated;
     callback hit(float,float);
     pure callback thumbnail(int) -> image;
     pure callback hidden(int) -> bool;
@@ -83,6 +85,22 @@ export component Slides inherits Rectangle {
         HorizontalLayout {
             VerticalLayout {
                 horizontal-stretch: 1;
+                if root.slide-truncated || root.deck-truncated: Rectangle {
+                    height: 30px;
+                    background: root.dark ? #3d321c : #fff4d6;
+                    Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        color: root.dark ? #f5d88c : #6b4e00;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        text: root.slide-truncated
+                            ? "تعذر عرض بعض المحتوى في هذه الشريحة · Some content could not be shown"
+                            : "تعذر عرض بعض المحتوى في هذا العرض · Some content could not be shown";
+                    }
+                }
                 canvas := Rectangle {
                     if root.error != "": Text { text: root.error; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
                     clip: true; background: root.surface; vertical-stretch: 1;

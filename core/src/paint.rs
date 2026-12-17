@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+pub const MAX_PATH_POINTS: usize = 4096;
+
 pub fn hex(s: &str) -> Option<Color> {
     let s = s.trim_start_matches('#');
     if s.len() != 6 || !s.is_ascii() {
@@ -202,11 +204,62 @@ impl Theme {
         })
     }
 }
-#[derive(Default)]
+
+type PicKey = (String, [i32; 9], bool);
+const PICTURE_CACHE_PIXELS: usize = 32 * MIB;
+
+/// Bounded LRU cache of decoded picture fills. Evicts oldest entries rather than
+/// rejecting new pictures so long photo decks keep every slide's artwork.
 pub struct Pictures {
-    variants: HashMap<(String, [i32; 9], bool), Fill>,
+    variants: HashMap<PicKey, (u64, usize, Fill)>,
     pixels: usize,
+    tick: u64,
+    limit: usize,
 }
+impl Default for Pictures {
+    fn default() -> Self {
+        Self {
+            variants: HashMap::new(),
+            pixels: 0,
+            tick: 0,
+            limit: PICTURE_CACHE_PIXELS,
+        }
+    }
+}
+impl Pictures {
+    fn get(&mut self, id: &PicKey) -> Option<Fill> {
+        let entry = self.variants.get_mut(id)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.0 = self.tick;
+        Some(entry.2.clone())
+    }
+    fn insert(&mut self, id: PicKey, area: usize, fill: Fill) {
+        if let Some((_, old_area, _)) = self.variants.remove(&id) {
+            self.pixels = self.pixels.saturating_sub(old_area);
+        }
+        if area > self.limit {
+            return;
+        }
+        while !self.variants.is_empty() && self.pixels + area > self.limit {
+            if let Some(oldest) = self
+                .variants
+                .iter()
+                .min_by_key(|(_, (t, _, _))| *t)
+                .map(|(k, _)| k.clone())
+            {
+                if let Some((_, old_area, _)) = self.variants.remove(&oldest) {
+                    self.pixels = self.pixels.saturating_sub(old_area);
+                }
+            } else {
+                break;
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.pixels += area;
+        self.variants.insert(id, (self.tick, area, fill));
+    }
+}
+
 pub fn picture(
     key: &str,
     data: &[u8],
@@ -223,8 +276,8 @@ pub fn picture(
         [l, t, r, b, dl, dt, dr, db, alpha].map(|x| (x * 100000.).round() as i32),
         repeat,
     );
-    if let Some(fill) = budget.pictures.variants.get(&id) {
-        return Ok(fill.clone());
+    if let Some(fill) = budget.pictures.get(&id) {
+        return Ok(fill);
     }
     budget.spend(data.len())?;
     let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
@@ -244,17 +297,13 @@ pub fn picture(
     let (cw, ch, tw, th) = (1. - l - r, 1. - t - b, 1. - dl - dr, 1. - dt - db);
     ensure!(cw > 0. && ch > 0. && tw > 0. && th > 0., "empty picture");
     let (ow, oh) = (w as f32 * cw / tw, h as f32 * ch / th);
-    // Leave room for at least ten full-slide photos in the 32 Mi-pixel cache.
     let scale = (4096. / ow.max(oh))
         .min(((3 * MIB) as f32 / (ow * oh)).sqrt())
         .min(1.);
     let width = (ow * scale).floor().max(1.) as u32;
     let height = (oh * scale).floor().max(1.) as u32;
     let area = (width * height) as usize;
-    ensure!(
-        area <= 4194304 && budget.pictures.pixels + area <= 32 * MIB,
-        "picture memory"
-    );
+    ensure!(area <= 4_194_304, "picture memory");
     budget.pixels = budget.pixels.checked_sub(area).context("output pixels")?;
     let mut pixels = vec![0; area * 4];
     // Map the output coordinates once. Padding outside the source stays transparent.
@@ -282,7 +331,7 @@ pub fn picture(
             };
             row(sy, &mut line)?;
             let offset = (y * width * 4) as usize;
-            let output = pixels[offset..].chunks_exact_mut(4).zip(&xs);
+            let output = pixels[offset..].as_chunks_mut::<4>().0.iter_mut().zip(&xs);
             if channels == 3 && alpha == 1. {
                 for (dst, sx) in output {
                     if let Some(x) = sx {
@@ -335,23 +384,61 @@ pub fn picture(
             }
             Ok(())
         })?;
-    } else if format == Some(image::ImageFormat::Jpeg) && w * h > 4194304 {
+    } else if format == Some(image::ImageFormat::Jpeg) && w * h > 4_194_304 {
         let mut jpg = jpeg_decoder::Decoder::new(data);
         jpg.set_max_decoding_buffer_size(64 * MIB);
         let (sw, sh) = jpg.scale((w / 2) as u16, (h / 2) as u16)?;
         let raw = jpg.decode()?;
-        let channels = jpg
-            .info()
-            .context("jpeg metadata")?
-            .pixel_format
-            .pixel_bytes();
-        ensure!(matches!(channels, 1 | 3), "jpeg color");
-        draw(sw.into(), sh.into(), channels, &mut |sy, line| {
-            let n = line.len();
-            let i = sy as usize * n;
-            line.copy_from_slice(raw.get(i..i + n).context("jpeg row")?);
-            Ok(())
-        })?;
+        let fmt = jpg.info().context("jpeg metadata")?.pixel_format;
+        match fmt {
+            jpeg_decoder::PixelFormat::L8 => {
+                draw(sw.into(), sh.into(), 1, &mut |sy, line| {
+                    let n = line.len();
+                    let i = sy as usize * n;
+                    line.copy_from_slice(raw.get(i..i + n).context("jpeg row")?);
+                    Ok(())
+                })?;
+            }
+            jpeg_decoder::PixelFormat::RGB24 => {
+                draw(sw.into(), sh.into(), 3, &mut |sy, line| {
+                    let n = line.len();
+                    let i = sy as usize * n;
+                    line.copy_from_slice(raw.get(i..i + n).context("jpeg row")?);
+                    Ok(())
+                })?;
+            }
+            jpeg_decoder::PixelFormat::CMYK32 => {
+                // jpeg-decoder emits [C, M, Y, K] ink values for both Adobe CMYK and YCCK.
+                draw(sw.into(), sh.into(), 3, &mut |sy, line| {
+                    let row_bytes = sw as usize * 4;
+                    let i = sy as usize * row_bytes;
+                    let src = raw.get(i..i + row_bytes).context("jpeg row")?;
+                    for (dst, px) in line
+                        .as_chunks_mut::<3>()
+                        .0
+                        .iter_mut()
+                        .zip(src.as_chunks::<4>().0)
+                    {
+                        let k = 255 - u16::from(px[3]);
+                        dst[0] = (((255 - u16::from(px[0])) * k + 127) / 255) as u8;
+                        dst[1] = (((255 - u16::from(px[1])) * k + 127) / 255) as u8;
+                        dst[2] = (((255 - u16::from(px[2])) * k + 127) / 255) as u8;
+                    }
+                    Ok(())
+                })?;
+            }
+            jpeg_decoder::PixelFormat::L16 => {
+                draw(sw.into(), sh.into(), 1, &mut |sy, line| {
+                    let row_bytes = sw as usize * 2;
+                    let i = sy as usize * row_bytes;
+                    let src = raw.get(i..i + row_bytes).context("jpeg row")?;
+                    for (dst, px) in line.iter_mut().zip(src.as_chunks::<2>().0) {
+                        *dst = px[0];
+                    }
+                    Ok(())
+                })?;
+            }
+        }
     } else {
         let img = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
         draw(w, h, 4, &mut |sy, line| {
@@ -361,16 +448,16 @@ pub fn picture(
             Ok(())
         })?;
     }
-    budget.pictures.pixels += area;
     let fill = Fill::Image {
         width,
         height,
         rgba: pixels.into(),
         repeat,
     };
-    budget.pictures.variants.insert(id, fill.clone());
+    budget.pictures.insert(id, area, fill.clone());
     Ok(fill)
 }
+#[allow(clippy::too_many_arguments)]
 pub fn shape(
     items: &mut Vec<Item>,
     b: Box2,
@@ -378,6 +465,8 @@ pub fn shape(
     fill: Option<Fill>,
     stroke: Option<Stroke>,
     geom: Option<N>,
+    budget: &mut Budget,
+    truncated: &mut bool,
 ) -> Result<()> {
     if b.w <= 0. || b.h <= 0. {
         return Ok(());
@@ -387,6 +476,7 @@ pub fn shape(
             let mut pb = PathBuilder::new();
             let sx = b.w / path.num("w", b.w * 9525.).max(1.);
             let sy = b.h / path.num("h", b.h * 9525.).max(1.);
+            let mut path_pts = 0usize;
             for cmd in path.children().filter(Node::is_element) {
                 let pts = cmd
                     .children()
@@ -394,6 +484,19 @@ pub fn shape(
                     .map(|p| (b.x + sx * p.num("x", 0.), b.y + sy * p.num("y", 0.)))
                     .take(3)
                     .collect::<Vec<_>>();
+                let add = match (cmd.tag(), pts.as_slice()) {
+                    ("moveTo", [_]) | ("lnTo", [_]) => 1,
+                    ("quadBezTo", [_, _]) => 2,
+                    ("cubicBezTo", [_, _, _]) => 3,
+                    ("close", _) => 0,
+                    _ => continue,
+                };
+                if path_pts + add > MAX_PATH_POINTS || budget.points < add {
+                    *truncated = true;
+                    break;
+                }
+                path_pts += add;
+                budget.points -= add;
                 match (cmd.tag(), pts.as_slice()) {
                     ("moveTo", [(x, y)]) => pb.move_to(*x, *y),
                     ("lnTo", [(x, y)]) => pb.line_to(*x, *y),
@@ -411,6 +514,9 @@ pub fn shape(
                     fill: fill.clone(),
                     stroke: stroke.clone(),
                 }))
+            }
+            if budget.points == 0 {
+                break;
             }
         }
         return Ok(());
@@ -452,10 +558,14 @@ mod tests {
             image::ImageFormat::Png,
         )
         .unwrap();
+        let mut pics = Pictures::default();
         let mut budget = Budget {
+            pictures: &mut pics,
+            dropped_picture: false,
             work: 1024,
             pixels: 1,
-            ..Default::default()
+            glyphs: 0,
+            points: 0,
         };
         let Fill::Image {
             width,
@@ -489,5 +599,29 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn pictures_lru_evicts_oldest() {
+        let mut cache = Pictures {
+            limit: 4,
+            ..Default::default()
+        };
+        let fill = |v: u8| Fill::Image {
+            width: 2,
+            height: 1,
+            rgba: vec![v; 8].into(),
+            repeat: false,
+        };
+        let k = |s: &str| (s.to_owned(), [0; 9], false);
+        cache.insert(k("a"), 2, fill(1));
+        cache.insert(k("b"), 2, fill(2));
+        // Touch "a" so "b" is LRU
+        assert!(cache.get(&k("a")).is_some());
+        cache.insert(k("c"), 2, fill(3));
+        assert!(cache.get(&k("a")).is_some());
+        assert!(cache.get(&k("b")).is_none());
+        assert!(cache.get(&k("c")).is_some());
+        assert_eq!(cache.pixels, 4);
     }
 }
