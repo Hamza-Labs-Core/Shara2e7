@@ -78,7 +78,7 @@ fn unsupported(n: N, theme: &Theme) -> bool {
     }
 }
 
-fn paragraphs(theme: &Theme, body: N, layout: N, master: N) -> Vec<TextParagraph> {
+fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<TextParagraph> {
     let bodies = [body, layout, master];
     body.children()
         .filter(|p| p.tag() == "p")
@@ -102,6 +102,7 @@ fn paragraphs(theme: &Theme, body: N, layout: N, master: N) -> Vec<TextParagraph
                     props.push(example);
                 }
             }
+            props.extend([tx_style.child(&key), tx_style.child("defPPr")]);
             let defaults: Vec<_> = props.iter().map(|n| n.child("defRPr")).collect();
             let rtl = matches!(attr(&props, "rtl"), "1" | "true");
             TextParagraph {
@@ -166,6 +167,7 @@ fn table(theme: &Theme, tbl: N) -> ElementKind {
                         paragraphs: paragraphs(
                             theme,
                             cell.child("txBody"),
+                            cell.document().root(),
                             cell.document().root(),
                             cell.document().root(),
                         ),
@@ -323,6 +325,7 @@ impl PptxSource {
         let mut bg = body.child("bg");
         let layout_tree = layout.root_element().child("cSld").child("spTree");
         let master_tree = master.root_element().child("cSld").child("spTree");
+        let master_styles = master.root_element().child("txStyles");
         for layer in [layout.root_element(), master.root_element()] {
             let source = layer.child("cSld");
             if !bg.is_element() {
@@ -390,8 +393,8 @@ impl PptxSource {
             // matching the viewer's idx and type-based inheritance rules.
             let placeholder = ph(n);
             let mut chain = [n, none, none];
+            let mut kind = placeholder.a("type");
             if placeholder.is_element() {
-                let mut kind = placeholder.a("type");
                 if layout_tree.is_element() {
                     for l in layout_tree.children().filter(Node::is_element) {
                         let p = ph(l);
@@ -428,6 +431,11 @@ impl PptxSource {
                     }
                 }
             }
+            let tx_style = master_styles.child(match kind {
+                "title" => "titleStyle",
+                "body" => "bodyStyle",
+                _ => "otherStyle",
+            });
             let pr = n.child("spPr");
             let xf = if n.tag() == "graphicFrame" {
                 n.child("xfrm")
@@ -485,6 +493,7 @@ impl PptxSource {
                             n.child("txBody"),
                             chain[1].child("txBody"),
                             chain[2].child("txBody"),
+                            tx_style,
                         ),
                     }
                 }

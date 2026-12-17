@@ -1131,4 +1131,45 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
         !paragraphs[1].rtl && paragraphs[1].align == TextAlign::Left,
         "lvl=1 paragraph must inherit master lvl2pPr LTR/left instead of lvl1pPr RTL/right"
     );
+
+    // 7. P2 (r5): Appending a paragraph via Enter inherits bullet, alignment, bold, color, and font size.
+    let styled_old = vec![TextParagraph {
+        runs: vec![TextRun {
+            text: "عنوان".into(),
+            bold: true,
+            italic: false,
+            underline: false,
+            font_size: 26.0,
+            color: [180, 20, 30, 255],
+        }],
+        rtl: true,
+        bullet: true,
+        align: TextAlign::Center,
+    }];
+    let appended = TextParagraph::reconcile(&styled_old, "عنوان\nسطر جديد", 18.0, false).unwrap();
+    assert_eq!(appended.len(), 2);
+    assert!(appended[1].rtl && appended[1].bullet && appended[1].align == TextAlign::Center);
+    assert!(appended[1].runs[0].bold);
+    assert_eq!(appended[1].runs[0].font_size, 26.0);
+    assert_eq!(appended[1].runs[0].color, [180, 20, 30, 255]);
+
+    // 8. P2 (r5): Master txStyles/bodyStyle/lvl2pPr fallback applies when placeholders omit lvl2pPr.
+    let tx_master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr/></sp></spTree></cSld><txStyles><bodyStyle><lvl1pPr rtl="0" algn="l"/><lvl2pPr rtl="1" algn="r"/></bodyStyle></txStyles></sldMaster>"#;
+    let tx_slide = slide(
+        r#"<sp><nvSpPr><cNvPr id="3" name="T"/><nvPr><ph idx="1"/></nvPr></nvSpPr><spPr/><txBody><p><pPr lvl="1"/><r><t>عربي متداخل</t></r></p></txBody></sp>"#,
+    );
+    let d_tx = open(&deck(tx_master, &lvl_layout, &[tx_slide], vec![])).unwrap();
+    let (tx_session, tx_flat) = DeckSession::import(&d_tx, |_| Ok(raster.clone())).unwrap();
+    assert!(!tx_flat);
+    let shara2e7_core::edit::ElementKind::Shape {
+        paragraphs: ref tx_paras,
+        ..
+    } = tx_session.slides()[0].elements[0].kind
+    else {
+        panic!("expected shape");
+    };
+    assert!(
+        tx_paras[0].rtl && tx_paras[0].align == TextAlign::Right,
+        "master txStyles/bodyStyle/lvl2pPr RTL/right must be inherited"
+    );
 }

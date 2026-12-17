@@ -220,12 +220,47 @@ impl TextParagraph {
             combined.extend_from_slice(&old[..p_pref]);
             if !rem_consumed {
                 let old_mid = &old[p_pref..old.len() - p_suff];
-                let mid_rtl = old_mid
-                    .first()
-                    .or_else(|| old[..p_pref].last())
-                    .or_else(|| old[old.len() - p_suff..].first())
-                    .map_or(rtl, |p| p.rtl);
-                let mid = Self::reconcile_char_diff(old_mid, rem, size, mid_rtl)?;
+                let mid = if old_mid.is_empty() {
+                    let template = old[..p_pref]
+                        .last()
+                        .or_else(|| old[old.len() - p_suff..].first());
+                    let mut base_run = old[..p_pref]
+                        .last()
+                        .and_then(|p| p.runs.last())
+                        .or_else(|| {
+                            old[old.len() - p_suff..]
+                                .first()
+                                .and_then(|p| p.runs.first())
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| TextRun::plain("", size));
+                    base_run.text.clear();
+                    let lines: Vec<_> = rem.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
+                    ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    lines
+                        .into_iter()
+                        .map(|line| {
+                            let mut run = base_run.clone();
+                            run.text = line.to_owned();
+                            Self {
+                                runs: vec![run],
+                                rtl: template.map_or(rtl, |p| p.rtl),
+                                bullet: template.is_some_and(|p| p.bullet),
+                                align: template.map_or(
+                                    if rtl {
+                                        TextAlign::Right
+                                    } else {
+                                        TextAlign::Left
+                                    },
+                                    |p| p.align,
+                                ),
+                            }
+                        })
+                        .collect()
+                } else {
+                    let mid_rtl = old_mid.first().map_or(rtl, |p| p.rtl);
+                    Self::reconcile_char_diff(old_mid, rem, size, mid_rtl)?
+                };
                 combined.extend(mid);
             }
             combined.extend_from_slice(&old[old.len() - p_suff..]);
