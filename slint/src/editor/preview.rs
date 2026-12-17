@@ -1,7 +1,47 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use shara2e7_core::edit::EditableSlide;
-use std::{cell::Cell, collections::HashMap, sync::mpsc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
+
+// Only the wakeup crosses the channel. Replacing the slot drops the old
+// session immediately, even while the worker is busy rasterizing a frame.
+fn latest<T>() -> (impl Fn(T) + Clone, impl Fn() -> Option<T>) {
+    let slot = Arc::new(Mutex::new(None));
+    let pending = slot.clone();
+    let (wake, wait) = mpsc::sync_channel(1);
+    let send = move |job| {
+        *pending.lock().unwrap() = Some(job);
+        let _ = wake.try_send(());
+    };
+    let receive = move || {
+        while wait.recv().is_ok() {
+            if let Some(job) = slot.lock().unwrap().take() {
+                return Some(job);
+            }
+        }
+        None
+    };
+    (send, receive)
+}
+
+#[test]
+fn queued_preview_is_replaced_immediately_and_disconnect_stops_worker() {
+    let (send, receive) = latest();
+    let first = Arc::new(0);
+    send(first.clone());
+    for epoch in 1..=1000 {
+        send(Arc::new(epoch));
+    }
+    assert_eq!(Arc::strong_count(&first), 1);
+    assert_eq!(*receive().unwrap(), 1000);
+    drop(send);
+    assert!(receive().is_none());
+}
 
 fn slide(deck: &DeckSession) -> Result<std::sync::Arc<shara2e7_core::Slide>> {
     deck.to_deck()?.slide(0).context("preview unavailable")
@@ -38,13 +78,12 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = mpsc::channel::<(i32, DeckSession)>();
+    let (send, recv) = latest::<(i32, DeckSession)>();
     let weak = ui.as_weak();
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
-            while let Ok(job) = recv.recv() {
-                let (epoch, deck) = recv.try_iter().last().unwrap_or(job);
+            while let Some((epoch, deck)) = recv() {
                 let frame = slide(&deck).and_then(|page| crate::buffer(&page, 1600));
                 if weak
                     .upgrade_in_event_loop(move |ui| {
@@ -92,7 +131,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
             move || {
                 let s = shared.borrow();
                 if let Ok(deck) = s.deck.single_slide(s.index) {
-                    let _ = send.send((epoch, deck));
+                    send((epoch, deck));
                 }
             },
         );
