@@ -173,7 +173,29 @@ impl TextParagraph {
     /// sides of the edited span (including multibyte text).
     pub fn reconcile(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
         ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
-        let lines: Vec<_> = text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
+        // Imported soft breaks belong to runs. When the line count stays
+        // constant, only split at the existing paragraph boundaries.
+        let breaks = |p: &Self| {
+            p.runs
+                .iter()
+                .map(|r| r.text.matches('\n').count())
+                .sum::<usize>()
+        };
+        let soft = old.iter().map(breaks).sum::<usize>();
+        let lines: Vec<_> = if soft != 0 && text.matches('\n').count() + 1 == old.len() + soft {
+            let mut start = 0;
+            let mut separators = text.match_indices('\n');
+            old.iter()
+                .map(|p| {
+                    let end = separators.nth(breaks(p)).map_or(text.len(), |(at, _)| at);
+                    let paragraph = &text[start..end];
+                    start = end + 1;
+                    paragraph
+                })
+                .collect()
+        } else {
+            text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect()
+        };
         ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
         let suffix = old
             .iter()
@@ -1747,6 +1769,16 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn reconcile_preserves_soft_breaks_inside_a_paragraph() {
+        let mut paragraph = TextParagraph::plain("أ\nب", 24., true);
+        paragraph.runs.push(TextRun::plain(" example", 16.).bold());
+        let mut expected = paragraph.clone();
+        expected.runs[0].text = "أ\nت".into();
+        let result = TextParagraph::reconcile(&[paragraph], "أ\nت example", 14., false).unwrap();
+        assert_eq!(result, [expected]);
     }
 
     #[test]
