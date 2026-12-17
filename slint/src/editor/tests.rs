@@ -439,3 +439,40 @@ fn pending_geometry_is_in_ctrl_s_output_and_close_guard() {
     assert!(ui.get_confirm_close());
     assert_eq!(ui.get_selection().top, 70.);
 }
+
+#[test]
+fn presenter_steps_sync_notes_preview_and_editable_slide() {
+    let ui = window();
+    ui.invoke_notes_changed("Start".into());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Visibility);
+    ui.invoke_notes_changed("Hidden".into());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_notes_changed("End".into());
+    ui.invoke_action(Command::Rectangle);
+    let ticket = ui.invoke_draft(Geometry::Angle, "35".into());
+    ui.invoke_present(false);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    assert_eq!(ui.get_completed(), ticket);
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_notes(), "Start");
+    assert_eq!(ui.get_following(), 2);
+    assert!(ui.get_preview().size().width > 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_notes(), "End");
+    assert_eq!(ui.get_following(), -1);
+    assert_eq!(ui.get_preview().size().width, 0);
+    ui.invoke_show_step(-1, false);
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_show_step(-1, true);
+    assert_eq!(ui.get_current(), 2);
+    ui.invoke_end_show();
+    assert!(!ui.get_presenting());
+    ui.invoke_hit(480., 270.);
+    assert_eq!(ui.get_selection().angle, 35.);
+    ui.invoke_navigate(1);
+    ui.invoke_present(true);
+    assert_eq!(ui.get_current(), 2);
+    ui.invoke_end_show();
+}

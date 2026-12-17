@@ -25,7 +25,7 @@ Open a local deck by passing its path. Right, Down, N, Enter, Space and Page Dow
 
 Run `shara2e7` or `shara2e7 edit` for a blank 16:9 deck. Use `shara2e7 edit FILE` or `shara2e7 --edit FILE` to edit a copy. Opening a file without the edit switch still starts the read-only viewer.
 
-Use **+ Slide** to choose a layout. Select an object to edit its geometry, text and colors. Drag it to move, drag an edge or corner to resize, and double-click a shape to type on the slide. Select a table cell to change its text in the inspector. Press **Esc** to finish inline editing. **Ctrl+Z**, **Ctrl+Y** and **Ctrl+Shift+Z** step through history. Use **F5** to present the current unsaved deck or **Shift+F5** to start at the current slide. Hidden slides are skipped.
+Use **+ Slide** to choose a layout. Select an object to edit its geometry, text and colors. Drag it to move, drag an edge or corner to resize, and double-click a shape to type on the slide. Select a table cell to change its text in the inspector. Press **Esc** to finish inline editing. **Ctrl+Z**, **Ctrl+Y** and **Ctrl+Shift+Z** step through history. Use **F5** to present the current unsaved deck or **Shift+F5** to start at the current slide. Hidden slides are skipped. The editor shows the current slide, notes and next visible slide. The audience window opens fullscreen on another monitor when available and stays movable on a single monitor.
 
 **Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
 

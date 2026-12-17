@@ -49,6 +49,10 @@ export component EditorWindow inherits Window {
     in property <int> epoch;
 
     in property <bool> presenting;
+    in property <image> preview;
+    in property <int> following: -1;
+    callback show-step(int, bool);
+    changed presenting => { inline-open = false; keys.focus(); }
     in property <int> completed;
     callback draft(Geometry, string) -> int;
     callback finish(int);
@@ -113,6 +117,14 @@ export component EditorWindow inherits Window {
 
     keys := FocusScope {
         capture-key-pressed(e) => {
+            if root.presenting {
+                if e.text == Key.Escape || e.text == Key.F5 { root.end-show(); }
+                if e.text == Key.Home { root.show-step(1, true); }
+                if e.text == Key.End { root.show-step(-1, true); }
+                if e.text == Key.PageDown || e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == " " || e.text == Key.Return { root.show-step(1, false); }
+                if e.text == Key.PageUp || e.text == Key.LeftArrow || e.text == Key.UpArrow { root.show-step(-1, false); }
+                return accept;
+            }
             if root.modal {
                 if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
                 return reject;
@@ -545,6 +557,40 @@ export component EditorWindow inherits Window {
                 color: Maktab.info-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
             }
             Tool { x: root.ui-rtl ? 8px : parent.width - 38px; label: "×"; trigger => { if root.error != "" { root.error = ""; } else { root.flattened = false; } } }
+        }
+        if root.presenting: Rectangle {
+            background: Maktab.page;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px; spacing: 12px;
+                Strip {
+                    height: 36px; gap: 10px; distribute: true;
+                    Tool { primary: true; label: root.ui-rtl ? "إنهاء العرض" : "End show"; trigger => { root.end-show(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { ghost: true; label: root.ui-rtl ? "السابق" : "Previous"; trigger => { root.show-step(-1, false); } }
+                    Text { text: (root.current + 1) + " / " + root.count; color: Maktab.ink; }
+                    Tool { ghost: true; enabled: root.following >= 0; label: root.ui-rtl ? "التالي" : "Next"; trigger => { root.show-step(1, false); } }
+                }
+                HorizontalLayout {
+                    spacing: 18px;
+                    Rectangle {
+                        background: Maktab.stage; horizontal-stretch: 1;
+                        Image { source: root.frame; image-fit: contain; width: 100%; height: 100%; }
+                    }
+                    VerticalLayout {
+                        width: 300px; spacing: 12px;
+                        Caption { text: root.following < 0 ? (root.ui-rtl ? "نهاية العرض" : "End of show")
+                            : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
+                        Image { height: 170px; source: root.preview; image-fit: contain; }
+                        Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
+                        speaker := ScrollView {
+                            content-width: self.visible-width;
+                            Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Maktab.ink;
+                                font-size: 16px; horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: top; }
+                        }
+                    }
+                }
+            }
         }
     }
 }

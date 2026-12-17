@@ -87,7 +87,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 let frame = slide(&deck).and_then(|page| crate::buffer(&page, 1600));
                 if weak
                     .upgrade_in_event_loop(move |ui| {
-                        if ui.get_epoch() != epoch {
+                        if ui.get_presenting() || ui.get_epoch() != epoch {
                             return;
                         }
                         match frame {
@@ -145,10 +145,34 @@ struct Show {
 }
 
 impl Show {
-    fn display(&mut self, win: &Audience, index: i32) -> Result<()> {
+    fn display(
+        &mut self,
+        win: &Audience,
+        ui: &EditorWindow,
+        state: &SharedState,
+        index: i32,
+    ) -> Result<()> {
         let page = self.deck.slide(index as usize).context("missing slide")?;
-        win.set_frame(image(&page, 2048)?);
+        let frame = image(&page, 2048)?;
+        let following = next(&self.deck, index, 1, true);
+        let preview = if let Some(i) = following {
+            let page = self.deck.slide(i as usize).context("missing preview")?;
+            image(&page, 480)?
+        } else {
+            Image::default()
+        };
+        // Commit the audience frame and presenter state together. Invalidate
+        // any outstanding canvas work from before F5.
+        let mut s = state.borrow_mut();
+        s.select_slide(index as usize);
+        s.sync(ui);
+        drop(s);
         self.index = index;
+        ui.set_epoch(ui.get_epoch().wrapping_add(1));
+        ui.set_frame(frame.clone());
+        ui.set_preview(preview);
+        ui.set_following(following.unwrap_or(-1));
+        win.set_frame(frame);
         Ok(())
     }
 }
@@ -158,9 +182,12 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     let show = Rc::new(RefCell::new(None::<Show>));
     let weak = audience.as_weak();
     let active = show.clone();
+    let shared = state.clone();
     let host = ui.as_weak();
-    let advance = Rc::new(move |step: i32, boundary: bool| {
-        let Some(win) = weak.upgrade() else { return };
+    ui.on_show_step(move |step, boundary| {
+        let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
+            return;
+        };
         let mut guard = active.borrow_mut();
         let Some(show) = guard.as_mut() else { return };
         let from = if !boundary {
@@ -171,17 +198,25 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             show.deck.len() as i32
         };
         if let Some(i) = next(&show.deck, from, step, true)
-            && show.display(&win, i).is_err()
-            && let Some(ui) = host.upgrade()
+            && show.display(&win, &ui, &shared, i).is_err()
         {
             drop(guard);
             ui.invoke_end_show();
             ui.set_error("تعذر العرض · Presentation failed".into());
         }
     });
-    let step = advance.clone();
-    audience.on_step(move |d| step(d, false));
-    audience.on_boundary(move |end| advance(if end { -1 } else { 1 }, true));
+    let host = ui.as_weak();
+    audience.on_step(move |d| {
+        if let Some(ui) = host.upgrade() {
+            ui.invoke_show_step(d, false);
+        }
+    });
+    let host = ui.as_weak();
+    audience.on_boundary(move |end| {
+        if let Some(ui) = host.upgrade() {
+            ui.invoke_show_step(if end { -1 } else { 1 }, true);
+        }
+    });
     let host = ui.as_weak();
     audience.on_finish(move || {
         if let Some(ui) = host.upgrade() {
@@ -197,45 +232,58 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     });
     let weak = audience.as_weak();
     let active = show.clone();
+    let host = ui.as_weak();
     ui.on_end_show(move || {
-        active.borrow_mut().take();
+        if active.borrow_mut().take().is_none() {
+            return;
+        }
         if let Some(win) = weak.upgrade() {
-            win.window().set_fullscreen(false);
-            let _ = win.hide();
+            crate::hide_audience(&win);
+            win.set_frame(Image::default());
+        }
+        if let Some(ui) = host.upgrade() {
+            ui.set_presenting(false);
+            ui.set_preview(Image::default());
+            ui.set_following(-1);
+            ui.invoke_refresh();
         }
     });
     let host = ui.as_weak();
     ui.on_present(move |current| {
         let Some(ui) = host.upgrade() else { return };
-        if !ui.invoke_flush() {
+        if ui.get_presenting() || !ui.invoke_flush() {
             return;
         }
         let start = || -> Result<Show> {
             let s = state.borrow();
             let deck = s.deck.to_deck()?;
             let from = if current { s.index as i32 - 1 } else { -1 };
+            drop(s);
             let index = next(&deck, from, 1, true)
                 .or_else(|| next(&deck, -1, 1, true))
                 .context("no visible slides")?;
             let mut show = Show { deck, index };
-            show.display(&audience, index)?;
-            audience.show()?;
-            audience.window().set_fullscreen(true);
+            show.display(&audience, &ui, &state, index)?;
+            crate::show_audience(ui.window(), &audience)?;
             Ok(show)
         };
         match start() {
-            Ok(active) => *show.borrow_mut() = Some(active),
+            Ok(active) => {
+                *show.borrow_mut() = Some(active);
+                ui.set_error(SharedString::default());
+                ui.set_presenting(true);
+            }
             Err(_) => {
-                if let Some(ui) = host.upgrade() {
-                    ui.set_error(
-                        if ui.get_ui_rtl() {
-                            "تعذر العرض. تحقق من وجود شريحة ظاهرة."
-                        } else {
-                            "Presentation failed. Check that a slide is visible."
-                        }
-                        .into(),
-                    );
-                }
+                ui.set_preview(Image::default());
+                ui.set_following(-1);
+                ui.set_error(
+                    if ui.get_ui_rtl() {
+                        "تعذر العرض. تحقق من وجود شريحة ظاهرة."
+                    } else {
+                        "Presentation failed. Check that a slide is visible."
+                    }
+                    .into(),
+                );
             }
         }
     });
