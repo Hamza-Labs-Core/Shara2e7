@@ -78,36 +78,111 @@ fn unsupported(n: N, theme: &Theme) -> bool {
     }
 }
 
+fn resolve_placeholder<'a>(
+    n: N<'a>,
+    layout_tree: N<'a>,
+    master_tree: N<'a>,
+    master_styles: N<'a>,
+    none: N<'a>,
+) -> ([N<'a>; 3], N<'a>) {
+    let placeholder = ph(n);
+    let mut chain = [n, none, none];
+    let mut kind = placeholder.a("type");
+    if placeholder.is_element() {
+        if layout_tree.is_element() {
+            for l in layout_tree.children().filter(Node::is_element) {
+                let p = ph(l);
+                if !p.is_element() {
+                    continue;
+                }
+                if !placeholder.a("idx").is_empty() && p.a("idx") == placeholder.a("idx") {
+                    chain[1] = l;
+                    break;
+                }
+                if !kind.is_empty() && p.a("type") == kind && !chain[1].is_element() {
+                    chain[1] = l;
+                }
+            }
+        }
+        if kind.is_empty() {
+            kind = ph(chain[1]).a("type");
+        }
+        if kind == "ctrTitle" {
+            kind = "title";
+        }
+        if matches!(
+            kind,
+            "" | "obj" | "subTitle" | "pic" | "tbl" | "chart" | "media" | "dgm"
+        ) {
+            kind = "body";
+        }
+        if master_tree.is_element() {
+            for m in master_tree.children().filter(Node::is_element) {
+                if ph(m).a("type") == kind {
+                    chain[2] = m;
+                    break;
+                }
+            }
+        }
+    }
+    let tx_style = master_styles.child(match kind {
+        "title" => "titleStyle",
+        "body" => "bodyStyle",
+        _ => "otherStyle",
+    });
+    (chain, tx_style)
+}
+
+fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
+    let pp = p.child("pPr");
+    let level = (pp.num("lvl", 0.) as usize).min(8);
+    let key = format!("lvl{}pPr", level + 1);
+    let mut props = vec![pp];
+    for (idx, b) in bodies.iter().enumerate() {
+        let list = b.child("lstStyle");
+        props.push(list.child(&key));
+        props.push(list.child("defPPr"));
+        if idx > 0
+            && let Some(example) = b
+                .children()
+                .filter(|n| n.tag() == "p")
+                .take(32)
+                .map(|n| n.child("pPr"))
+                .find(|n| (n.num("lvl", 0.) as usize).min(8) == level)
+        {
+            props.push(example);
+        }
+    }
+    props.extend([tx_style.child(&key), tx_style.child("defPPr")]);
+    props
+}
+
+fn resolved_bullet(props: &[N]) -> bool {
+    for n in props {
+        if !n.is_element() {
+            continue;
+        }
+        if n.child("buNone").is_element() {
+            return false;
+        }
+        if n.child("buChar").is_element() || n.child("buAutoNum").is_element() {
+            return true;
+        }
+    }
+    false
+}
+
 fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<TextParagraph> {
     let bodies = [body, layout, master];
     body.children()
         .filter(|p| p.tag() == "p")
         .map(|p| {
-            let pp = p.child("pPr");
-            let level = (pp.num("lvl", 0.) as usize).min(8);
-            let key = format!("lvl{}pPr", level + 1);
-            let mut props = vec![pp];
-            for (idx, b) in bodies.iter().enumerate() {
-                let list = b.child("lstStyle");
-                props.push(list.child(&key));
-                props.push(list.child("defPPr"));
-                if idx > 0
-                    && let Some(example) = b
-                        .children()
-                        .filter(|n| n.tag() == "p")
-                        .take(32)
-                        .map(|n| n.child("pPr"))
-                        .find(|n| (n.num("lvl", 0.) as usize).min(8) == level)
-                {
-                    props.push(example);
-                }
-            }
-            props.extend([tx_style.child(&key), tx_style.child("defPPr")]);
+            let props = para_props(p, bodies, tx_style);
             let defaults: Vec<_> = props.iter().map(|n| n.child("defRPr")).collect();
             let rtl = matches!(attr(&props, "rtl"), "1" | "true");
             TextParagraph {
                 rtl,
-                bullet: pp.child("buChar").is_element() || pp.child("buAutoNum").is_element(),
+                bullet: resolved_bullet(&props),
                 align: match attr(&props, "algn") {
                     "ctr" => TextAlign::Center,
                     "r" => TextAlign::Right,
@@ -214,23 +289,31 @@ impl PptxSource {
         let theme = &theme;
         let tree = body.child("spTree");
         ensure!(tree.is_element(), "missing slide artwork");
+        let layout_tree = layout.root_element().child("cSld").child("spTree");
+        let master_tree = master.root_element().child("cSld").child("spTree");
+        let master_styles = master.root_element().child("txStyles");
+        let none = doc.root();
         let mut count = 0usize;
         let mut slide_text_bytes = 0usize;
         let mut slide_glyphs = 0usize;
-        let check_tx_body = |tx: N, text_bytes: &mut usize, glyphs: &mut usize| -> Result<()> {
+        let check_tx_body = |tx: N,
+                             layout_tx: N,
+                             master_tx: N,
+                             tx_style: N,
+                             text_bytes: &mut usize,
+                             glyphs: &mut usize|
+         -> Result<()> {
             if !tx.is_element() {
                 return Ok(());
             }
+            let bodies = [tx, layout_tx, master_tx];
             let mut p_count = 0usize;
             let mut box_runs = 0usize;
             for p in tx.children().filter(|c| c.tag() == "p") {
                 p_count += 1;
                 ensure!(p_count <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
-                let has_bullet = {
-                    let ppr = p.child("pPr");
-                    ppr.child("buChar").is_element() || ppr.child("buAutoNum").is_element()
-                };
-                if has_bullet {
+                let props = para_props(p, bodies, tx_style);
+                if resolved_bullet(&props) {
                     *glyphs = glyphs.saturating_add(1);
                     ensure!(*glyphs <= MAX_SLIDE_GLYPHS, "slide glyph budget exceeded");
                 }
@@ -274,7 +357,16 @@ impl PptxSource {
                 );
             }
             if n.tag() == "sp" {
-                check_tx_body(n.child("txBody"), &mut slide_text_bytes, &mut slide_glyphs)?;
+                let (chain, tx_style) =
+                    resolve_placeholder(n, layout_tree, master_tree, master_styles, none);
+                check_tx_body(
+                    n.child("txBody"),
+                    chain[1].child("txBody"),
+                    chain[2].child("txBody"),
+                    tx_style,
+                    &mut slide_text_bytes,
+                    &mut slide_glyphs,
+                )?;
             }
             if n.tag() == "tbl" {
                 let col_widths: Vec<f32> = n
@@ -301,6 +393,9 @@ impl PptxSource {
                         cell_count += 1;
                         check_tx_body(
                             cell.child("txBody"),
+                            none,
+                            none,
+                            none,
                             &mut slide_text_bytes,
                             &mut slide_glyphs,
                         )?;
@@ -323,9 +418,6 @@ impl PptxSource {
             .checked_sub(slide_text_bytes)
             .context("deck text budget exceeded")?;
         let mut bg = body.child("bg");
-        let layout_tree = layout.root_element().child("cSld").child("spTree");
-        let master_tree = master.root_element().child("cSld").child("spTree");
-        let master_styles = master.root_element().child("txStyles");
         for layer in [layout.root_element(), master.root_element()] {
             let source = layer.child("cSld");
             if !bg.is_element() {
@@ -381,7 +473,6 @@ impl PptxSource {
             },
             elements: vec![],
         };
-        let none = doc.root();
         for n in tree.children().filter(Node::is_element) {
             if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
                 continue;
@@ -391,51 +482,8 @@ impl PptxSource {
             }
             // Resolve the complete slide -> layout -> master placeholder chain,
             // matching the viewer's idx and type-based inheritance rules.
-            let placeholder = ph(n);
-            let mut chain = [n, none, none];
-            let mut kind = placeholder.a("type");
-            if placeholder.is_element() {
-                if layout_tree.is_element() {
-                    for l in layout_tree.children().filter(Node::is_element) {
-                        let p = ph(l);
-                        if !p.is_element() {
-                            continue;
-                        }
-                        if !placeholder.a("idx").is_empty() && p.a("idx") == placeholder.a("idx") {
-                            chain[1] = l;
-                            break;
-                        }
-                        if !kind.is_empty() && p.a("type") == kind && !chain[1].is_element() {
-                            chain[1] = l;
-                        }
-                    }
-                }
-                if kind.is_empty() {
-                    kind = ph(chain[1]).a("type");
-                }
-                if kind == "ctrTitle" {
-                    kind = "title";
-                }
-                if matches!(
-                    kind,
-                    "" | "obj" | "subTitle" | "pic" | "tbl" | "chart" | "media" | "dgm"
-                ) {
-                    kind = "body";
-                }
-                if master_tree.is_element() {
-                    for m in master_tree.children().filter(Node::is_element) {
-                        if ph(m).a("type") == kind {
-                            chain[2] = m;
-                            break;
-                        }
-                    }
-                }
-            }
-            let tx_style = master_styles.child(match kind {
-                "title" => "titleStyle",
-                "body" => "bodyStyle",
-                _ => "otherStyle",
-            });
+            let (chain, tx_style) =
+                resolve_placeholder(n, layout_tree, master_tree, master_styles, none);
             let pr = n.child("spPr");
             let xf = if n.tag() == "graphicFrame" {
                 n.child("xfrm")

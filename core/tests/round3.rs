@@ -1153,10 +1153,11 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     assert_eq!(appended[1].runs[0].font_size, 26.0);
     assert_eq!(appended[1].runs[0].color, [180, 20, 30, 255]);
 
-    // 8. P2 (r5): Master txStyles/bodyStyle/lvl2pPr fallback applies when placeholders omit lvl2pPr.
-    let tx_master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr/></sp></spTree></cSld><txStyles><bodyStyle><lvl1pPr rtl="0" algn="l"/><lvl2pPr rtl="1" algn="r"/></bodyStyle></txStyles></sldMaster>"#;
+    // 8. P2 (r5/r6): Master txStyles/bodyStyle/lvl2pPr RTL/right and bullets are inherited,
+    //    while explicit <buNone/> overrides inherited bullets.
+    let tx_master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr/></sp></spTree></cSld><txStyles><bodyStyle><lvl1pPr rtl="0" algn="l"/><lvl2pPr rtl="1" algn="r"><buChar char="•"/></lvl2pPr></bodyStyle></txStyles></sldMaster>"#;
     let tx_slide = slide(
-        r#"<sp><nvSpPr><cNvPr id="3" name="T"/><nvPr><ph idx="1"/></nvPr></nvSpPr><spPr/><txBody><p><pPr lvl="1"/><r><t>عربي متداخل</t></r></p></txBody></sp>"#,
+        r#"<sp><nvSpPr><cNvPr id="3" name="T"/><nvPr><ph idx="1"/></nvPr></nvSpPr><spPr/><txBody><p><pPr lvl="1"/><r><t>عربي متداخل</t></r></p><p><pPr lvl="1"><buNone/></pPr><r><t>بلا تعداد</t></r></p></txBody></sp>"#,
     );
     let d_tx = open(&deck(tx_master, &lvl_layout, &[tx_slide], vec![])).unwrap();
     let (tx_session, tx_flat) = DeckSession::import(&d_tx, |_| Ok(raster.clone())).unwrap();
@@ -1169,7 +1170,11 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
         panic!("expected shape");
     };
     assert!(
-        tx_paras[0].rtl && tx_paras[0].align == TextAlign::Right,
-        "master txStyles/bodyStyle/lvl2pPr RTL/right must be inherited"
+        tx_paras[0].rtl && tx_paras[0].align == TextAlign::Right && tx_paras[0].bullet,
+        "master txStyles/bodyStyle/lvl2pPr RTL/right and bullet must be inherited"
+    );
+    assert!(
+        !tx_paras[1].bullet,
+        "explicit <buNone/> must override inherited bullet"
     );
 }
