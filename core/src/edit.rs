@@ -168,108 +168,206 @@ impl TextParagraph {
         out
     }
 
-    /// Apply a plain-text edit to rich text. Keep unchanged trailing paragraphs
-    /// aligned when lines are inserted or removed, and retain styles on both
-    /// sides of the edited span (including multibyte text).
+    /// Apply a plain-text edit to rich text while preserving run styles across
+    /// paragraph splits/merges and keeping unaffected imported soft breaks intact.
     pub fn reconcile(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
         ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
-        // Imported soft breaks belong to runs. When the line count stays
-        // constant, only split at the existing paragraph boundaries.
-        let breaks = |p: &Self| {
-            p.runs
-                .iter()
-                .map(|r| r.text.matches('\n').count())
-                .sum::<usize>()
-        };
-        let soft = old.iter().map(breaks).sum::<usize>();
-        let lines: Vec<_> = if soft != 0 && text.matches('\n').count() + 1 == old.len() + soft {
-            let mut start = 0;
-            let mut separators = text.match_indices('\n');
-            old.iter()
-                .map(|p| {
-                    let end = separators.nth(breaks(p)).map_or(text.len(), |(at, _)| at);
-                    let paragraph = &text[start..end];
-                    start = end + 1;
-                    paragraph
-                })
-                .collect()
-        } else {
-            text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect()
-        };
-        ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
-        let suffix = old
-            .iter()
-            .rev()
-            .zip(lines.iter().rev())
-            .take_while(|(p, line)| p.plain_text() == **line)
-            .count();
-        let mut result = Vec::with_capacity(lines.len());
-        for (i, line) in lines[..lines.len() - suffix].iter().enumerate() {
-            if let Some(p) = old.get(i).filter(|_| i < old.len() - suffix) {
-                let mut p = p.clone();
-                p.replace_text(line, size);
-                result.push(p);
-            } else if let Some(p) = result.last().or_else(|| old.first()) {
-                let mut run = p
-                    .runs
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| TextRun::plain("", size));
-                run.text = (*line).into();
-                result.push(Self {
-                    runs: vec![run],
-                    rtl: p.rtl,
-                    bullet: p.bullet,
-                    align: p.align,
-                });
-            } else {
-                result.push(Self::plain(*line, size, rtl));
-            }
+        if old.is_empty() {
+            let lines: Vec<_> = text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
+            ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+            let result: Vec<_> = lines
+                .into_iter()
+                .map(|line| Self::plain(line, size, rtl))
+                .collect();
+            validate_paragraphs(&result)?;
+            return Ok(result);
         }
-        result.extend_from_slice(&old[old.len() - suffix..]);
-        validate_paragraphs(&result)?;
-        Ok(result)
-    }
 
-    fn replace_text(&mut self, text: &str, size: f32) {
-        let old = self.plain_text();
-        if old == text {
-            return;
+        // Flatten existing paragraphs with hard '\n' separators while recording
+        // exact byte ranges for every paragraph and run (leaving internal soft '\n'
+        // inside their originating runs).
+        let mut old_full = String::new();
+        let mut para_spans: Vec<(usize, usize)> = Vec::with_capacity(old.len());
+        let mut run_spans: Vec<Vec<(usize, usize)>> = Vec::with_capacity(old.len());
+        for (idx, p) in old.iter().enumerate() {
+            if idx > 0 {
+                old_full.push('\n');
+            }
+            let p_start = old_full.len();
+            let mut r_spans = Vec::with_capacity(p.runs.len());
+            for r in &p.runs {
+                let r_start = old_full.len();
+                old_full.push_str(&r.text);
+                r_spans.push((r_start, old_full.len()));
+            }
+            para_spans.push((p_start, old_full.len()));
+            run_spans.push(r_spans);
         }
-        if self.runs.is_empty() {
-            self.runs.push(TextRun::plain(text, size));
-            return;
+
+        if old_full == text {
+            validate_paragraphs(old)?;
+            return Ok(old.to_vec());
         }
-        let prefix: usize = old
+
+        let prefix: usize = old_full
             .chars()
             .zip(text.chars())
             .take_while(|(a, b)| a == b)
             .map(|(c, _)| c.len_utf8())
             .sum();
-        let suffix: usize = old[prefix..]
+        let suffix: usize = old_full[prefix..]
             .chars()
             .rev()
             .zip(text[prefix..].chars().rev())
             .take_while(|(a, b)| a == b)
             .map(|(c, _)| c.len_utf8())
             .sum();
-        let replacement = &text[prefix..text.len() - suffix];
-        let mut offset = 0;
-        let mut inserted = false;
-        for run in &mut self.runs {
-            let end = offset + run.text.len();
-            let start_byte = prefix.saturating_sub(offset).min(run.text.len());
-            let end_byte = (old.len() - suffix)
-                .saturating_sub(offset)
-                .min(run.text.len());
-            if !inserted && (prefix < end || end == old.len()) {
-                run.text.replace_range(start_byte..end_byte, replacement);
-                inserted = true;
-            } else if start_byte != end_byte {
-                run.text.replace_range(start_byte..end_byte, "");
+        let old_mid_end = old_full.len() - suffix;
+        let inserted = &text[prefix..text.len() - suffix];
+
+        let same_style = |a: &TextRun, b: &TextRun| {
+            a.bold == b.bold
+                && a.italic == b.italic
+                && a.underline == b.underline
+                && a.font_size == b.font_size
+                && a.color == b.color
+        };
+        let push_run = |runs: &mut Vec<TextRun>, run: TextRun| {
+            if run.text.is_empty() {
+                return;
             }
-            offset = end;
+            if let Some(last) = runs.last_mut()
+                && same_style(last, &run)
+            {
+                last.text.push_str(&run.text);
+            } else {
+                runs.push(run);
+            }
+        };
+
+        // Pick insertion run style: when replacing characters, inherit the first
+        // replaced run's style; on pure insertion, inherit the run preceding/at the caret.
+        let mut insert_style: Option<TextRun> = None;
+        if old_mid_end > prefix {
+            'find_replaced: for (pi, p) in old.iter().enumerate() {
+                for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                    if re > prefix && rs < old_mid_end {
+                        insert_style = Some(r.clone());
+                        break 'find_replaced;
+                    }
+                }
+            }
         }
+        if insert_style.is_none() {
+            for (pi, p) in old.iter().enumerate() {
+                for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                    if rs <= prefix && prefix <= re {
+                        insert_style = Some(r.clone());
+                        if re > rs || prefix == rs {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let mut base_run = insert_style
+            .or_else(|| old.iter().find_map(|p| p.runs.first().cloned()))
+            .unwrap_or_else(|| TextRun::plain("", size));
+        base_run.text.clear();
+
+        let mut result: Vec<Self> = Vec::new();
+        let mut current = Self {
+            runs: Vec::new(),
+            rtl: old[0].rtl,
+            bullet: old[0].bullet,
+            align: old[0].align,
+        };
+
+        // 1. Emit unchanged prefix (preserving existing hard & soft breaks and styles).
+        for (pi, p) in old.iter().enumerate() {
+            if pi > 0 {
+                let sep = para_spans[pi].0 - 1;
+                if sep < prefix {
+                    result.push(current);
+                    ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    current = Self {
+                        runs: Vec::new(),
+                        rtl: p.rtl,
+                        bullet: p.bullet,
+                        align: p.align,
+                    };
+                } else {
+                    break;
+                }
+            }
+            for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                if rs >= prefix {
+                    break;
+                }
+                let take = &r.text[..re.min(prefix) - rs];
+                let mut cloned = r.clone();
+                cloned.text = take.to_owned();
+                push_run(&mut current.runs, cloned);
+            }
+        }
+
+        // 2. Emit newly inserted text (splitting only new '\n' into new paragraphs).
+        if !inserted.is_empty() {
+            for (piece_idx, piece) in inserted.split('\n').enumerate() {
+                if piece_idx > 0 {
+                    result.push(current);
+                    ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    let prev = result.last().unwrap();
+                    current = Self {
+                        runs: Vec::new(),
+                        rtl: prev.rtl,
+                        bullet: prev.bullet,
+                        align: prev.align,
+                    };
+                }
+                if !piece.is_empty() {
+                    let mut run = base_run.clone();
+                    run.text = piece.to_owned();
+                    push_run(&mut current.runs, run);
+                }
+            }
+        }
+
+        // 3. Emit unchanged suffix (preserving existing hard & soft breaks and styles).
+        for (pi, p) in old.iter().enumerate() {
+            if pi > 0 {
+                let sep = para_spans[pi].0 - 1;
+                if sep >= old_mid_end {
+                    result.push(current);
+                    ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    current = Self {
+                        runs: Vec::new(),
+                        rtl: p.rtl,
+                        bullet: p.bullet,
+                        align: p.align,
+                    };
+                }
+            }
+            for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                if re <= old_mid_end {
+                    continue;
+                }
+                let lo = old_mid_end.saturating_sub(rs);
+                let mut cloned = r.clone();
+                cloned.text = r.text[lo..].to_owned();
+                push_run(&mut current.runs, cloned);
+            }
+        }
+        result.push(current);
+
+        // Keep at least one run per paragraph so style metadata is never lost on empty lines.
+        for p in &mut result {
+            if p.runs.is_empty() {
+                p.runs.push(base_run.clone());
+            }
+        }
+        validate_paragraphs(&result)?;
+        Ok(result)
     }
 
     fn glyph_count(&self) -> usize {
@@ -1779,6 +1877,37 @@ mod tests {
         expected.runs[0].text = "أ\nت".into();
         let result = TextParagraph::reconcile(&[paragraph], "أ\nت example", 14., false).unwrap();
         assert_eq!(result, [expected]);
+    }
+
+    #[test]
+    fn reconcile_preserves_run_formatting_on_split_and_soft_breaks_on_append() {
+        // Splitting immediately before a bold red run preserves its formatting in the new paragraph.
+        let mut p = TextParagraph::plain("plain ", 18., false);
+        let styled = TextRun::plain("target", 22.)
+            .bold()
+            .with_color([200, 20, 20, 255]);
+        p.runs.push(styled.clone());
+        let split = TextParagraph::reconcile(&[p], "plain \ntarget", 14., false).unwrap();
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].runs.len(), 1);
+        assert_eq!(split[0].runs[0].text, "plain ");
+        assert_eq!(split[1].runs, vec![styled]);
+
+        // Adding a new paragraph leaves an earlier paragraph's imported soft break untouched.
+        let mut soft_p = TextParagraph::plain("line1\nline2", 18., false);
+        soft_p.runs[0].italic = true;
+        let p2 = TextParagraph::plain("second", 18., false);
+        let appended = TextParagraph::reconcile(
+            &[soft_p.clone(), p2.clone()],
+            "line1\nline2\nsecond\nthird",
+            14.,
+            false,
+        )
+        .unwrap();
+        assert_eq!(appended.len(), 3);
+        assert_eq!(appended[0], soft_p);
+        assert_eq!(appended[1], p2);
+        assert_eq!(appended[2].plain_text(), "third");
     }
 
     #[test]

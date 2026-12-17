@@ -920,3 +920,59 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
     let error = DeckSession::import(&d, |_| panic!("media limit bypassed")).unwrap_err();
     assert!(error.to_string().contains("media limit"), "{error}");
 }
+
+#[test]
+fn editor_handles_inherited_pic_masks_alt_text_limits_and_axis_aligned_lines() {
+    use shara2e7_core::edit::{DeckSession, MAX_ALT_TEXT_BYTES};
+
+    // 1. Picture inheriting an elliptical mask from its layout placeholder must use raster fallback.
+    let layout = format!(
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="MaskPh"/><nvPr><ph idx="7"/></nvPr></nvSpPr><spPr>{BOX}<prstGeom prst="ellipse"/></spPr></sp></spTree></cSld></sldLayout>"#
+    );
+    let pic_slide = slide(
+        r#"<pic><nvPicPr><cNvPr id="3" name="P"/><nvPr><ph idx="7"/></nvPr></nvPicPr><blipFill><blip embed="p0"/></blipFill><spPr/></pic>"#,
+    );
+    let data = png(16, 16);
+    let base = with_pictures(&[pic_slide], |_| ("test.png".into(), data.clone()));
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = vec![];
+    for k in 0..z.len() {
+        let mut f = z.by_index(k).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name == "ppt/layouts/l.xml" {
+            parts.push(s(&name, layout.as_str()));
+            continue;
+        }
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut f, &mut v).unwrap();
+        parts.push((name, v));
+    }
+    let d_mask = open(&archive(&parts)).unwrap();
+    let raster = png(32, 32);
+    let (_session, flat) = DeckSession::import(&d_mask, |_| Ok(raster.clone())).unwrap();
+    assert!(flat, "inherited picture mask must rasterize with warning");
+
+    // 2. Cropped picture exceeding MAX_ALT_TEXT_BYTES must fail hard instead of falling back to raster.
+    let long_alt = "a".repeat(MAX_ALT_TEXT_BYTES + 1);
+    let alt_pic = format!(
+        r#"<pic><nvPicPr><cNvPr id="2" name="P" descr="{long_alt}"/><nvPr/></nvPicPr><blipFill><blip embed="p0"/><srcRect l="1000"/></blipFill><spPr>{BOX}</spPr></pic>"#
+    );
+    let d_alt = open(&with_pictures(&[slide(&alt_pic)], |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let err = DeckSession::import(&d_alt, |_| panic!("alt-text limit bypassed")).unwrap_err();
+    assert!(err.to_string().contains("alt text"), "{err}");
+
+    // 3. Zero-height horizontal line shape must not abort deck import (falls back cleanly to raster).
+    let hline = r#"<sp><spPr><xfrm><off x="95250" y="952500"/><ext cx="1905000" cy="0"/></xfrm><prstGeom prst="line"/><ln w="12700"><solidFill><srgbClr val="112233"/></solidFill></ln></spPr></sp>"#;
+    let d_line = open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(hline)],
+        vec![],
+    ))
+    .unwrap();
+    let (_session_line, flat_line) = DeckSession::import(&d_line, |_| Ok(raster.clone())).unwrap();
+    assert!(flat_line, "axis-aligned line should rasterize cleanly");
+}

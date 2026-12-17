@@ -3,8 +3,10 @@
 //! Use the viewer raster for artwork that cannot be expressed by DeckSession.
 use super::*;
 use crate::edit::{
-    EditableSlide, ElementKind, ImageFormat, MAX_ELEMENTS_PER_SLIDE, MAX_IMAGE_BYTES, ShapeKind,
-    SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
+    MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH,
+    MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, ShapeKind, SlideElement, TableCell, TableRow,
+    TextAlign, TextParagraph, TextRun,
 };
 
 fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
@@ -186,11 +188,99 @@ impl PptxSource {
         let theme = &theme;
         let tree = body.child("spTree");
         ensure!(tree.is_element(), "missing slide artwork");
-        let mut count = 0;
+        let mut count = 0usize;
+        let mut slide_text_bytes = 0usize;
+        let mut slide_glyphs = 0usize;
+        let check_tx_body = |tx: N, text_bytes: &mut usize, glyphs: &mut usize| -> Result<()> {
+            if !tx.is_element() {
+                return Ok(());
+            }
+            let mut p_count = 0usize;
+            let mut box_runs = 0usize;
+            for p in tx.children().filter(|c| c.tag() == "p") {
+                p_count += 1;
+                ensure!(p_count <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                let has_bullet = {
+                    let ppr = p.child("pPr");
+                    ppr.child("buChar").is_element() || ppr.child("buAutoNum").is_element()
+                };
+                if has_bullet {
+                    *glyphs = glyphs.saturating_add(1);
+                    ensure!(*glyphs <= MAX_SLIDE_GLYPHS, "slide glyph budget exceeded");
+                }
+                let mut r_count = 0usize;
+                for r in p
+                    .children()
+                    .filter(|c| matches!(c.tag(), "r" | "fld" | "br"))
+                {
+                    r_count += 1;
+                    box_runs += 1;
+                    ensure!(r_count <= MAX_RUNS_PER_PARAGRAPH, "run limit");
+                    ensure!(box_runs <= MAX_RUNS_PER_BOX, "box run limit");
+                    let t = if r.tag() == "br" {
+                        "\n"
+                    } else {
+                        r.child("t").text().unwrap_or_default()
+                    };
+                    *text_bytes = text_bytes.saturating_add(t.len());
+                    *glyphs = glyphs.saturating_add(t.chars().count());
+                    ensure!(
+                        *text_bytes <= MAX_SLIDE_BODY_TEXT_BYTES,
+                        "slide text budget exceeded"
+                    );
+                    ensure!(*glyphs <= MAX_SLIDE_GLYPHS, "slide glyph budget exceeded");
+                }
+            }
+            Ok(())
+        };
         for n in tree.descendants().filter(Node::is_element) {
             if matches!(n.tag(), "sp" | "pic" | "graphicFrame" | "cxnSp") {
                 count += 1;
                 ensure!(count <= MAX_ELEMENTS_PER_SLIDE, "element limit");
+            }
+            if n.tag() == "pic" {
+                ensure!(
+                    n.find("cNvPr").a("descr").len() <= MAX_ALT_TEXT_BYTES,
+                    "image alt text too long"
+                );
+            }
+            if n.tag() == "sp" {
+                check_tx_body(n.child("txBody"), &mut slide_text_bytes, &mut slide_glyphs)?;
+            }
+            if n.tag() == "tbl" {
+                let col_widths: Vec<f32> = n
+                    .child("tblGrid")
+                    .children()
+                    .filter(|c| c.tag() == "gridCol")
+                    .map(|c| c.px("w"))
+                    .collect();
+                ensure!(
+                    !col_widths.is_empty() && col_widths.len() <= 64,
+                    "invalid table column count"
+                );
+                for &cw in &col_widths {
+                    ensure!(cw.is_finite() && cw > 0.0, "invalid table column width");
+                }
+                let mut row_count = 0usize;
+                for row in n.children().filter(|c| c.tag() == "tr") {
+                    row_count += 1;
+                    ensure!(row_count <= 256, "invalid table row count");
+                    let rh = row.px("h");
+                    ensure!(rh.is_finite() && rh > 0.0, "invalid table row height");
+                    let mut cell_count = 0usize;
+                    for cell in row.children().filter(|c| c.tag() == "tc") {
+                        cell_count += 1;
+                        check_tx_body(
+                            cell.child("txBody"),
+                            &mut slide_text_bytes,
+                            &mut slide_glyphs,
+                        )?;
+                    }
+                    ensure!(
+                        cell_count == col_widths.len(),
+                        "table row cell count mismatch"
+                    );
+                }
             }
             if n.tag() == "blip" && !n.a("embed").is_empty() && !rel.external.contains(n.a("embed"))
             {
@@ -274,7 +364,18 @@ impl PptxSource {
             if !xf.is_element() {
                 return Ok(None);
             }
-            ensure!(e.px("cx") > 0. && e.px("cy") > 0., "missing bounds");
+            let (w, h) = (e.px("cx"), e.px("cy"));
+            let is_line =
+                n.tag() == "cxnSp" || (n.tag() == "sp" && pr.child("prstGeom").a("prst") == "line");
+            if is_line && ((w == 0. && h > 0.) || (h == 0. && w > 0.)) {
+                // Axis-aligned horizontal/vertical line shapes are valid in the viewer
+                // even though DeckSession requires strictly positive box dimensions.
+                return Ok(None);
+            }
+            ensure!(
+                w.is_finite() && h.is_finite() && w > 0. && h > 0.,
+                "missing bounds"
+            );
             let kind = match n.tag() {
                 "sp" => {
                     if n.child("style").is_element()
@@ -311,6 +412,16 @@ impl PptxSource {
                 }
                 "graphicFrame" if n.find("tbl").is_element() => table(theme, n.find("tbl")),
                 "pic" => {
+                    if base.child("style").is_element()
+                        || (base.child("spPr").is_element()
+                            && base
+                                .child("spPr")
+                                .children()
+                                .any(|c| c.is_element() && c.tag() != "xfrm"))
+                        || unsupported_tree(base)
+                    {
+                        return Ok(None);
+                    }
                     let id = n.child("blipFill").child("blip").a("embed");
                     if rel.external.contains(id) {
                         return Ok(None);
