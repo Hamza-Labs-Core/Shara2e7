@@ -60,7 +60,11 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
             let notes_path = format!("ppt/notesSlides/notesSlide{num}.xml");
             let rid = format!("rId{next_rid}");
             next_rid += 1;
-            slide_rels.push((rid, REL_NOTES, format!("../notesSlides/notesSlide{num}.xml")));
+            slide_rels.push((
+                rid,
+                REL_NOTES,
+                format!("../notesSlides/notesSlide{num}.xml"),
+            ));
             Some((notes_path, build_notes_xml(&slide.notes)))
         };
 
@@ -131,11 +135,8 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     let ct_xml = build_content_types(session.slides());
     write_str_part(&mut zip, opts, "[Content_Types].xml", &ct_xml)?;
 
-    let root_rels = build_rels_xml(&[(
-        "rId1".into(),
-        REL_OFFICE_DOC,
-        "ppt/presentation.xml".into(),
-    )]);
+    let root_rels =
+        build_rels_xml(&[("rId1".into(), REL_OFFICE_DOC, "ppt/presentation.xml".into())]);
     write_str_part(&mut zip, opts, "_rels/.rels", &root_rels)?;
 
     let pres_xml = build_presentation_xml(session.width(), session.height(), session.slide_count());
@@ -284,9 +285,8 @@ fn xml_escape(input: &str) -> String {
 }
 
 fn build_rels_xml(entries: &[(String, &str, String)]) -> String {
-    let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{NS_REL}">"#
-    );
+    let mut s =
+        format!(r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{NS_REL}">"#);
     for (id, kind, target) in entries {
         let _ = write!(
             s,

@@ -188,7 +188,11 @@ pub struct TableRow {
 
 impl TableRow {
     fn approx_bytes(&self) -> usize {
-        24 + self.cells.iter().map(TableCell::approx_bytes).sum::<usize>()
+        24 + self
+            .cells
+            .iter()
+            .map(TableCell::approx_bytes)
+            .sum::<usize>()
     }
 }
 
@@ -575,12 +579,7 @@ impl DeckSession {
         Ok(())
     }
 
-    pub fn rotate_element(
-        &mut self,
-        slide_index: usize,
-        id: u64,
-        rotation_deg: f32,
-    ) -> Result<()> {
+    pub fn rotate_element(&mut self, slide_index: usize, id: u64, rotation_deg: f32) -> Result<()> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
         ensure!(rotation_deg.is_finite(), "invalid rotation");
         let normalized = rotation_deg.rem_euclid(360.0);
@@ -774,8 +773,16 @@ impl DeckSession {
             SlideLayoutKind::Title => {
                 let id1 = self.alloc_id();
                 let id2 = self.alloc_id();
-                let title = if rtl { "عنوان العرض" } else { "Presentation Title" };
-                let sub = if rtl { "العنوان الفرعي" } else { "Subtitle" };
+                let title = if rtl {
+                    "عنوان العرض"
+                } else {
+                    "Presentation Title"
+                };
+                let sub = if rtl {
+                    "العنوان الفرعي"
+                } else {
+                    "Subtitle"
+                };
                 elements.push(make_text(
                     id1,
                     Box2::new(pad_x, h * 0.28, content_w, h * 0.20),
@@ -794,8 +801,16 @@ impl DeckSession {
             SlideLayoutKind::TitleAndContent => {
                 let id1 = self.alloc_id();
                 let id2 = self.alloc_id();
-                let title = if rtl { "عنوان الشريحة" } else { "Slide Title" };
-                let body = if rtl { "نقطة رئيسية" } else { "Key point" };
+                let title = if rtl {
+                    "عنوان الشريحة"
+                } else {
+                    "Slide Title"
+                };
+                let body = if rtl {
+                    "نقطة رئيسية"
+                } else {
+                    "Key point"
+                };
                 elements.push(make_text(
                     id1,
                     Box2::new(pad_x, h * 0.08, content_w, h * 0.14),
@@ -817,7 +832,11 @@ impl DeckSession {
             }
             SlideLayoutKind::SectionHeader => {
                 let id1 = self.alloc_id();
-                let title = if rtl { "عنوان القسم" } else { "Section Header" };
+                let title = if rtl {
+                    "عنوان القسم"
+                } else {
+                    "Section Header"
+                };
                 elements.push(make_text(
                     id1,
                     Box2::new(pad_x, h * 0.36, content_w, h * 0.20),
@@ -832,9 +851,21 @@ impl DeckSession {
                 let id3 = self.alloc_id();
                 let gap = 24.0;
                 let col_w = ((content_w - gap) * 0.5).max(32.0);
-                let title = if rtl { "عنوان الشريحة" } else { "Slide Title" };
-                let left_text = if rtl { "العمود الأول" } else { "Left column" };
-                let right_text = if rtl { "العمود الثاني" } else { "Right column" };
+                let title = if rtl {
+                    "عنوان الشريحة"
+                } else {
+                    "Slide Title"
+                };
+                let left_text = if rtl {
+                    "العمود الأول"
+                } else {
+                    "Left column"
+                };
+                let right_text = if rtl {
+                    "العمود الثاني"
+                } else {
+                    "Right column"
+                };
                 elements.push(make_text(
                     id1,
                     Box2::new(pad_x, h * 0.08, content_w, h * 0.14),
