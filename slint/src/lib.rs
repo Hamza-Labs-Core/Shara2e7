@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import Slides from viewer.slint for embedding, or bind a deck to ViewerWindow.
 mod editor;
-pub use editor::{EditorWindow, editor, import_deck};
+pub use editor::{Command, EditorWindow, Paint, Selection, editor, import_deck};
 
 use anyhow::{Result, ensure};
 use shara2e7_core::{Deck, Slide};

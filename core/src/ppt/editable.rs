@@ -34,7 +34,7 @@ fn paragraphs(body: N) -> Vec<TextParagraph> {
                     .map(|r| {
                         let pr = r.child("rPr");
                         TextRun {
-                            text: content(r.child("t")),
+                            text: r.child("t").text().unwrap_or_default().to_owned(),
                             bold: pr.yes("b"),
                             italic: pr.yes("i"),
                             underline: pr.a("u") == "sng",

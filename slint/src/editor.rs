@@ -435,6 +435,7 @@ impl State {
         );
         // Only a file published by this session, still byte-for-byte identical,
         // is eligible for Save. Export always uses atomic no-replace.
+        let bytes = write_pptx_bytes(&self.deck)?;
         let replace = if !export
             && let Some((previous, bytes)) = &self.saved
             && path == previous
@@ -454,7 +455,6 @@ impl State {
         } else {
             false
         };
-        let bytes = write_pptx_bytes(&self.deck)?;
         write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)?;
         if !export {
             self.saved = Some((path.into(), bytes));

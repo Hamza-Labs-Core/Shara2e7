@@ -21,6 +21,14 @@ cargo run --release --locked -p shara2e7 -- docs/arabic.odp
 
 Open a local deck by passing its path. Right, Down, N, Enter, Space and Page Down advance. Left, Up, P and Page Up go back. Home and End select the first and last visible slides. Use the toolbar to fit, zoom and change the colour mode. Drag the canvas to pan. F5 opens the audience view fullscreen on a second monitor when the window system exposes one. With a single monitor or unavailable monitor information, the audience view opens in a separate movable window so notes and the end button remain accessible. Click the audience view to advance. The presenter keeps notes, the next visible slide and a timer in the original window. Escape ends the presentation. Hidden slides remain available in the viewer.
 
+## Edit a presentation
+
+Run `shara2e7` or `shara2e7 edit` for a blank 16:9 deck. Use `shara2e7 edit FILE` or `shara2e7 --edit FILE` to edit a copy. Opening a file without the edit switch still starts the read-only viewer.
+
+Use **+ Slide** to choose a layout. Select an object to edit its geometry, text and colors. Drag it to move, drag an edge or corner to resize, and double-click a shape to type on the slide. Select a table cell to change its text in the inspector. Press **Esc** to finish inline editing. **Ctrl+Z**, **Ctrl+Y** and **Ctrl+Shift+Z** step through history. Use **F5** to present the current unsaved deck or **Shift+F5** to start at the current slide. Hidden slides are skipped.
+
+**Ctrl+S** asks for a new `.pptx` path on the first save. Relative paths use the launch directory. Later saves check the previous output for external changes before replacement. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected. Native slide XML written by this editor reopens as editable objects. Other slides, including ODP slides, open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. Import rejects truncated decks and presentations over the editing or media limits.
+
 ## Architecture
 
 - **shara2e7-core** reads a byte slice with `open`. Each slide carries a Rosoom page in CSS pixels, paragraph runs, notes and visibility. Nosos shapes the text with its bundled fonts. A small adapter places glyph outlines in the display list so sizes, colours, alignment and paragraph direction survive rendering.
@@ -53,7 +61,7 @@ See the [regression log](docs/reproductions.md) and the PPTX references for [mul
 
 1. Embed the desktop viewer in Bareed for attachment previews.
 2. Reuse the same importer and display list in Bareed Mobile.
-3. Build an editor with editable objects and integrate Jadawel for charts and richer tables.
+3. Extend the editor with Jadawel charts and richer tables.
 
 ## License
 

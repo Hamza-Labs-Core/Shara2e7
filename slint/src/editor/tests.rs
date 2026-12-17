@@ -144,7 +144,15 @@ fn render_mirrored_workspace() {
     ui.window().set_size(slint::PhysicalSize::new(1360, 840));
     ui.invoke_action(Command::TitleContent);
     ui.invoke_hit(120., 70.);
-    ui.set_frame(ui.invoke_thumbnail(1));
+    let preview = DeckSession::new_with_layout(
+        SlideAspect::Widescreen16x9,
+        SlideLayoutKind::TitleAndContent,
+        true,
+    )
+    .unwrap()
+    .to_deck()
+    .unwrap();
+    ui.set_frame(image(&preview.slide(0).unwrap(), 1600).unwrap());
     for (name, rtl, dark) in [
         ("light", true, false),
         ("dark", true, true),
@@ -173,4 +181,130 @@ fn render_mirrored_workspace() {
             if dark { 13 } else { 245 }
         );
     }
+}
+
+#[test]
+fn pointer_drag_and_corner_resize_each_make_one_undo_step() {
+    use slint::{
+        LogicalPosition, PhysicalSize,
+        platform::{PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    // 1540 - 48 - 224 - 244 - 64 = 960. The slide is at 1:1 scale.
+    ui.window().set_size(PhysicalSize::new(1540, 840));
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_bounds(100., 100., 200., 120.);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    let drag = |x: f32, y: f32, dx: f32, dy: f32| {
+        let start = LogicalPosition::new(276. + x, 179. + y);
+        let end = LogicalPosition::new(start.x + dx, start.y + dy);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: start });
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position: start,
+            button,
+        });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: end });
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position: end,
+            button,
+        });
+    };
+    drag(150., 160., 45., 20.);
+    let moved = ui.get_selection();
+    assert_eq!((moved.left, moved.top), (145., 120.));
+    drag(345., 240., 30., 15.);
+    let resized = ui.get_selection();
+    assert_eq!((resized.w, resized.h), (230., 135.));
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().w, 200.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().left, 100.);
+}
+
+#[test]
+fn unsupported_input_preserves_notes_and_visual_content() {
+    let deck = shara2e7_core::open(include_bytes!("../../../docs/english.odp")).unwrap();
+    let (session, flattened) = import_deck(&deck).unwrap();
+    assert!(flattened && !session.is_dirty() && !session.can_undo());
+    assert_eq!(session.slide_count(), deck.len());
+    for (i, slide) in session.slides().iter().enumerate() {
+        assert_eq!(slide.notes, deck.slide(i).unwrap().notes);
+        assert!(
+            matches!(&slide.elements[0].kind, ElementKind::Image{bytes,..} if bytes.starts_with(b"\x89PNG"))
+        );
+    }
+}
+
+#[test]
+fn shortcuts_and_close_guard() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    let press = |text| ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+    let release = |text| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text })
+    };
+    ui.invoke_action(Command::Columns);
+    press(Key::Control.into());
+    press("z".into());
+    assert_eq!(ui.get_count(), 1);
+    assert!(!ui.get_dirty());
+    press(Key::Shift.into());
+    press("Z".into());
+    release(Key::Shift.into());
+    assert_eq!(ui.get_count(), 2);
+    press("z".into());
+    press("y".into());
+    release(Key::Control.into());
+    assert_eq!(ui.get_count(), 2);
+    ui.invoke_navigate(1);
+    ui.invoke_action(Command::Visibility);
+    ui.invoke_navigate(0);
+    ui.invoke_action(Command::Visibility);
+    press(Key::F5.into());
+    assert!(!ui.get_error().is_empty());
+    ui.invoke_action(Command::Visibility);
+    press(Key::F5.into());
+    assert!(ui.get_error().is_empty());
+    ui.invoke_end_show();
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
+}
+
+#[test]
+fn shape_presets_stacking_and_invalid_edits() {
+    let ui = window();
+    let blue = Color::from_rgb_u8(38, 134, 235);
+    ui.invoke_paint(Paint::Background, blue);
+    assert_eq!(ui.get_paper(), blue);
+    for cmd in [
+        Command::Rectangle,
+        Command::Rounded,
+        Command::Ellipse,
+        Command::Diamond,
+        Command::Arrow,
+    ] {
+        ui.invoke_action(cmd);
+        assert!(ui.get_selection().shape);
+        ui.invoke_bounds(10., 10., 260., 130.);
+    }
+    ui.invoke_text_changed("Arrow".into());
+    ui.invoke_action(Command::Back);
+    ui.invoke_hit(100., 60.);
+    assert!(ui.get_body().is_empty());
+    ui.invoke_action(Command::RemoveElement);
+    ui.invoke_hit(100., 60.);
+    ui.invoke_action(Command::Front);
+    ui.invoke_bounds(10., 10., 0., -5.);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_selection().w, 260.);
+    ui.invoke_notes_changed(
+        "x".repeat(shara2e7_core::edit::MAX_SLIDE_NOTES_BYTES + 1)
+            .into(),
+    );
+    assert!(ui.get_notes().is_empty());
+    assert!(!ui.get_error().is_empty());
 }

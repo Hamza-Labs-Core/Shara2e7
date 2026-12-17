@@ -76,7 +76,8 @@ export component Tool inherits Rectangle {
 export component RailButton inherits Rectangle {
     in property <bool> active;
     in property <string> label;
-    in property <string> glyph;
+    in property <int> symbol;
+    private property <color> tint: active ? white : #ffffff9e;
     callback trigger();
     width: 34px; height: 34px; border-radius: 8px;
     background: active ? #ffffff29 : tap.has-hover ? #ffffff1a : transparent;
@@ -84,8 +85,29 @@ export component RailButton inherits Rectangle {
         x: Maktab.rtl ? 38px : -7px; y: 8px;
         width: 3px; height: 18px; background: Maktab.blue;
     }
-    Text { text: root.glyph; font-size: 19px; color: root.active ? white : #ffffff9e;
-        horizontal-alignment: center; vertical-alignment: center; }
+    Rectangle {
+        width: 16px; height: 16px;
+        if root.symbol == 0: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.2px;
+            commands: "M3 2 H13 Q15 2 15 4 V12 Q15 14 13 14 H3 Q1 14 1 12 V4 Q1 2 3 2 Z M10 2 V14";
+        }
+        if root.symbol == 1: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.3px; stroke-line-cap: round;
+            commands: "M1 3 H5 M8 3 H15 M1 8 H9 M12 8 H15 M1 13 H4 M7 13 H15 M5 3 A1.5 1.5 0 1 0 8 3 A1.5 1.5 0 1 0 5 3 M9 8 A1.5 1.5 0 1 0 12 8 A1.5 1.5 0 1 0 9 8 M4 13 A1.5 1.5 0 1 0 7 13 A1.5 1.5 0 1 0 4 13";
+        }
+        if root.symbol == 2: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.2px;
+            commands: "M3 2 H13 Q15 2 15 4 V12 Q15 14 13 14 H3 Q1 14 1 12 V4 Q1 2 3 2 Z M7 2 V14 M1 7 H15";
+        }
+        if root.symbol == 3: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.2px; stroke-line-cap: round;
+            commands: "M8 1 V10 M4 6 L8 10 L12 6 M1 10 V13 Q1 15 3 15 H13 Q15 15 15 13 V10";
+        }
+    }
     tap := TouchArea { mouse-cursor: pointer; clicked => { root.trigger(); } }
     accessible-role: button; accessible-label: label;
     accessible-action-default => { root.trigger(); }
