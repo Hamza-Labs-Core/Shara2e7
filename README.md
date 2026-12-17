@@ -27,7 +27,7 @@ Run `shara2e7` or `shara2e7 edit` for a blank 16:9 deck. Use `shara2e7 edit FILE
 
 Use **+ Slide** to choose a layout. Select an object to edit its geometry, text and colors. Drag it to move, drag an edge or corner to resize, and double-click a shape to type on the slide. Select a table cell to change its text in the inspector. Press **Esc** to finish inline editing. **Ctrl+Z**, **Ctrl+Y** and **Ctrl+Shift+Z** step through history. Use **F5** to present the current unsaved deck or **Shift+F5** to start at the current slide. Hidden slides are skipped.
 
-**Ctrl+S** asks for a new `.pptx` path on the first save. Relative paths use the launch directory. Later saves check the previous output for external changes before replacement. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
+**Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
 
 The editor imports simple PowerPoint text boxes, layout placeholders, shapes, tables and PNG/JPEG pictures as objects. Fonts, numbered lists, theme styles and paragraph spacing can change. Editing a paragraph uses its first run’s style. ODP and unsupported PowerPoint slides open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. Import rejects truncated decks and presentations over the editing or media limits.
 

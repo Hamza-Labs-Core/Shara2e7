@@ -32,7 +32,6 @@ export component EditorWindow inherits Window {
     in-out property <bool> flattened;
     in-out property <string> error;
     in property <string> document-name;
-    in property <string> saved-path;
     in property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -89,7 +88,6 @@ export component EditorWindow inherits Window {
         keys.focus(); inline-open = false; action(cmd);
     }
     function save(export-copy: bool) {
-        if !export-copy && saved-path != "" && save-to(saved-path, false) { return; }
         exporting = export-copy;
         writing = true;
         target.text = export-copy ? "Export.pptx" : "Presentation.pptx";
@@ -165,7 +163,7 @@ export component EditorWindow inherits Window {
                 Text { text: root.dirty ? (root.ui-rtl ? "غير محفوظ" : "Unsaved") : (root.ui-rtl ? "محفوظ" : "Saved");
                     font-size: 11.5px; color: Maktab.muted; }
                 Rectangle { horizontal-stretch: 1; }
-                Tool { label: root.ui-rtl ? "حفظ" : "Save"; ghost: true; enabled: root.dirty || root.saved-path == ""; trigger => { root.save(false); } }
+                Tool { label: root.ui-rtl ? "حفظ باسم" : "Save As"; ghost: true; trigger => { root.save(false); } }
                 Tool { label: root.ui-rtl ? "تصدير ↓" : "Export ↓"; ghost: true; trigger => { root.save(true); } }
                 Tool { label: root.ui-rtl ? "عرض  ▷" : "▷  Present"; primary: true; trigger => { root.present(false); } }
             }

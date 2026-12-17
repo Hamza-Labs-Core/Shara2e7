@@ -109,8 +109,16 @@ fn save_export_and_reopen_editable_objects() {
     assert_eq!(exported.slide(0).unwrap().notes, "Second");
     std::fs::remove_file(copy).unwrap();
     assert!(ui.get_dirty());
-    assert!(ui.invoke_save_to(target.clone(), false));
-    let bytes = std::fs::read(&path).unwrap();
+    // Even an unchanged previous output is never eligible for replacement.
+    let original = std::fs::read(&path).unwrap();
+    assert!(!ui.invoke_save_to(target.clone(), false));
+    assert!(ui.get_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let fresh = path.with_extension("second.pptx");
+    let second: SharedString = fresh.to_string_lossy().as_ref().into();
+    assert!(ui.invoke_save_to(second.clone(), false));
+    assert!(!ui.get_dirty());
+    let bytes = std::fs::read(&fresh).unwrap();
     let deck = shara2e7_core::open(&bytes).unwrap();
     assert_eq!(deck.slide(0).unwrap().notes, "Second");
     let (session, flattened) = import_deck(&deck).unwrap();
@@ -124,11 +132,12 @@ fn save_export_and_reopen_editable_objects() {
     );
     let reopened = editor(session, Some(path.clone())).unwrap();
     assert!(!reopened.invoke_save_to(target.clone(), false));
-    std::fs::write(&path, b"external edit").unwrap();
+    std::fs::write(&fresh, b"external edit").unwrap();
     ui.invoke_notes_changed("Third".into());
-    assert!(!ui.invoke_save_to(target, false));
+    assert!(!ui.invoke_save_to(second, false));
     assert!(ui.get_dirty());
-    assert_eq!(std::fs::read(&path).unwrap(), b"external edit");
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"external edit");
+    std::fs::remove_file(fresh).unwrap();
     std::fs::remove_file(path).unwrap();
 }
 

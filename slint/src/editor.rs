@@ -8,7 +8,7 @@ use shara2e7_core::{
         DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
         TextAlign, TextParagraph,
     },
-    write::{write_bytes_atomic, write_pptx_bytes},
+    write::save_pptx_atomic,
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -39,7 +39,6 @@ struct State {
     selected: Option<u64>,
     cell: (usize, usize),
     source: Option<PathBuf>,
-    saved: Option<(PathBuf, Vec<u8>)>,
 }
 
 fn color([r, g, b, a]: [u8; 4]) -> Color {
@@ -410,31 +409,10 @@ impl State {
                 .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
             "expected .pptx"
         );
-        // Only a file published by this session, still byte-for-byte identical,
-        // is eligible for Save. Export always uses atomic no-replace.
-        let bytes = write_pptx_bytes(&self.deck)?;
-        let replace = if !export
-            && let Some((previous, bytes)) = &self.saved
-            && path == previous
-        {
-            use std::io::Read;
-            let meta = std::fs::symlink_metadata(path)?;
-            ensure!(
-                meta.is_file() && meta.len() == bytes.len() as u64,
-                "destination changed"
-            );
-            let mut data = vec![];
-            std::fs::File::open(path)?
-                .take(meta.len() + 1)
-                .read_to_end(&mut data)?;
-            ensure!(&data == bytes, "destination changed");
-            true
-        } else {
-            false
-        };
-        write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)?;
+        // A prior byte comparison cannot guard a subsequent rename. Publish
+        // every editor output with the writer's atomic no-replace operation.
+        save_pptx_atomic(&self.deck, path, self.source.as_deref(), false)?;
         if !export {
-            self.saved = Some((path.into(), bytes));
             self.deck.mark_clean();
         }
         Ok(())
@@ -493,7 +471,6 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         selected: None,
         cell: (0, 0),
         source,
-        saved: None,
     }));
     state.borrow_mut().sync(&ui);
     // Callbacks use weak handles so closing an editor releases the session.
@@ -575,7 +552,6 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         }
         if !export {
             ui.set_document_name(label(path));
-            ui.set_saved_path(path.to_string_lossy().as_ref().into());
             ui.set_dirty(s.deck.is_dirty());
         }
         ui.set_error(SharedString::default());
