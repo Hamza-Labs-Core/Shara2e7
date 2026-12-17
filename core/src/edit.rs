@@ -475,6 +475,7 @@ impl DeckSession {
             height: first.page.height,
         })?;
         let mut flattened = false;
+        let mut remaining = MAX_DECK_MEDIA_BYTES;
         session.importing = true;
         ensure!(
             deck.len() <= MAX_EDIT_SLIDES && !deck.any_truncated(),
@@ -489,7 +490,7 @@ impl DeckSession {
             session.set_slide_notes(i, slide.notes.clone())?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
             let native = match &deck.inner.source {
-                crate::DeckSource::Pptx(src) => src.editable(i).ok(),
+                crate::DeckSource::Pptx(src) => src.editable(i, &mut remaining)?,
                 _ => None,
             };
             if let Some(source) = native {

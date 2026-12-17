@@ -3,18 +3,68 @@
 //! Use the viewer raster for artwork that cannot be expressed by DeckSession.
 use super::*;
 use crate::edit::{
-    EditableSlide, ElementKind, ImageFormat, MAX_DECK_MEDIA_BYTES, MAX_ELEMENTS_PER_SLIDE,
-    ShapeKind, SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    EditableSlide, ElementKind, ImageFormat, MAX_ELEMENTS_PER_SLIDE, MAX_IMAGE_BYTES, ShapeKind,
+    SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
 
-fn paint_of(node: N) -> Option<[u8; 4]> {
-    let rgb = node.child("solidFill").child("srgbClr");
-    let mut color = paint::hex(rgb.a("val"))?;
-    color[3] = (rgb.child("alpha").num("val", 100000.) * 255. / 100000.).round() as u8;
-    Some(color)
+fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
+    theme.color(node.child("solidFill"))
 }
 
-fn paragraphs(body: N, layout: N) -> Vec<TextParagraph> {
+fn unsupported(n: N, theme: &Theme) -> bool {
+    match n.tag() {
+        "solidFill" => {
+            theme.color(n).is_none()
+                || n.children().filter(Node::is_element).any(|base| {
+                    base.children().filter(Node::is_element).count() > 64
+                        || base.children().filter(Node::is_element).any(|op| {
+                            !matches!(
+                                op.tag(),
+                                "alpha"
+                                    | "alphaMod"
+                                    | "alphaOff"
+                                    | "tint"
+                                    | "shade"
+                                    | "lumMod"
+                                    | "lumOff"
+                                    | "satMod"
+                                    | "satOff"
+                                    | "hueMod"
+                                    | "hueOff"
+                            )
+                        })
+                })
+        }
+        "blip" | "effectLst" => n.children().any(|c| c.is_element()),
+        "fillRect" => n.attributes().len() != 0,
+        "pic" => {
+            let pr = n.child("spPr");
+            !matches!(pr.child("prstGeom").a("prst"), "" | "rect")
+                || pr
+                    .children()
+                    .filter(Node::is_element)
+                    .any(|c| !matches!(c.tag(), "xfrm" | "prstGeom"))
+                || n.child("style").is_element()
+        }
+        "blipFill" => n.parent().is_none_or(|p| p.tag() != "pic"),
+        "custGeom" | "gradFill" | "pattFill" | "grpFill" | "srcRect" | "tile" | "oleObj"
+        | "chart" | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "duotone"
+        | "prstDash" | "custDash" | "headEnd" | "tailEnd" | "highlight" | "scene3d" | "sp3d" => {
+            true
+        }
+        _ => {
+            n.yes("hMerge")
+                || n.yes("vMerge")
+                || n.yes("flipH")
+                || n.yes("flipV")
+                || n.yes("hidden")
+                || n.num("gridSpan", 1.) > 1.
+                || n.num("rowSpan", 1.) > 1.
+        }
+    }
+}
+
+fn paragraphs(theme: &Theme, body: N, layout: N) -> Vec<TextParagraph> {
     let local = body.child("lstStyle").child("lvl1pPr");
     let inherited = layout.child("lstStyle").child("lvl1pPr");
     body.children()
@@ -50,7 +100,10 @@ fn paragraphs(body: N, layout: N) -> Vec<TextParagraph> {
                             italic: matches!(attr(&pr, "i"), "1" | "true"),
                             underline: attr(&pr, "u") == "sng",
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
-                            color: pr.into_iter().find_map(paint_of).unwrap_or([0, 0, 0, 255]),
+                            color: pr
+                                .into_iter()
+                                .find_map(|n| paint_of(theme, n))
+                                .unwrap_or([0, 0, 0, 255]),
                         }
                     })
                     .collect(),
@@ -59,7 +112,7 @@ fn paragraphs(body: N, layout: N) -> Vec<TextParagraph> {
         .collect()
 }
 
-fn table(tbl: N) -> ElementKind {
+fn table(theme: &Theme, tbl: N) -> ElementKind {
     ElementKind::Table {
         rtl: tbl.child("tblPr").yes("rtl"),
         col_widths: tbl
@@ -77,8 +130,8 @@ fn table(tbl: N) -> ElementKind {
                     .children()
                     .filter(|n| n.tag() == "tc")
                     .map(|cell| TableCell {
-                        fill: paint_of(cell.child("tcPr")),
-                        paragraphs: paragraphs(cell.child("txBody"), cell.document().root()),
+                        fill: paint_of(theme, cell.child("tcPr")),
+                        paragraphs: paragraphs(theme, cell.child("txBody"), cell.document().root()),
                     })
                     .collect(),
             })
@@ -87,7 +140,13 @@ fn table(tbl: N) -> ElementKind {
 }
 
 impl PptxSource {
-    pub(crate) fn editable(&self, index: usize) -> Result<EditableSlide> {
+    /// Only representational gaps return Ok(None). Invalid parts and exhausted
+    /// budgets remain errors, even when the slide also needs rasterization.
+    pub(crate) fn editable(
+        &self,
+        index: usize,
+        remaining: &mut usize,
+    ) -> Result<Option<EditableSlide>> {
         let path = self.slides[index].as_deref().context("missing slide")?;
         let mut pictures = paint::Pictures::default();
         let mut budget = Budget::for_slide(&mut pictures);
@@ -99,6 +158,36 @@ impl PptxSource {
         let layout = xml(&self.parts, layout_path, &mut budget)?;
         let lr = Relations::load(&self.parts, layout_path, &mut budget, &mut vec![], &layout)?;
         let master = xml(&self.parts, lr.path("slideMaster"), &mut budget)?;
+        let mr = Relations::load(
+            &self.parts,
+            lr.path("slideMaster"),
+            &mut budget,
+            &mut vec![],
+            &master,
+        )?;
+        let theme_doc = xml(&self.parts, mr.path("theme"), &mut budget)?;
+        let mut theme = Theme::new(theme_doc.root_element());
+        apply_color_maps(
+            &mut theme,
+            [master.root_element(), layout.root_element(), root],
+        );
+        let theme = &theme;
+        let tree = body.child("spTree");
+        ensure!(tree.is_element(), "missing slide artwork");
+        let mut count = 0;
+        for n in tree.descendants().filter(Node::is_element) {
+            if matches!(n.tag(), "sp" | "pic" | "graphicFrame" | "cxnSp") {
+                count += 1;
+                ensure!(count <= MAX_ELEMENTS_PER_SLIDE, "element limit");
+            }
+            if n.tag() == "blip" && !n.a("embed").is_empty() && !rel.external.contains(n.a("embed"))
+            {
+                let key = rel.ids.get(n.a("embed")).context("missing picture")?;
+                let bytes = self.parts.get(key).context("missing media")?;
+                ensure!(bytes.len() <= MAX_IMAGE_BYTES, "image limit");
+                *remaining = remaining.checked_sub(bytes.len()).context("media limit")?;
+            }
+        }
         let mut placeholders = HashMap::new();
         let mut bg = body.child("bg");
         for layer in [layout.root_element(), master.root_element()] {
@@ -118,50 +207,40 @@ impl PptxSource {
                     continue;
                 }
                 let placeholder = ph(n);
-                ensure!(placeholder.is_element(), "master artwork");
+                if !placeholder.is_element() {
+                    return Ok(None);
+                }
                 placeholders.entry(placeholder.a("idx")).or_insert(n);
             }
         }
-        ensure!(
-            !body.descendants().any(|n| matches!(
-                n.tag(),
-                "custGeom"
-                    | "gradFill"
-                    | "pattFill"
-                    | "srcRect"
-                    | "tile"
-                    | "oleObj"
-                    | "chart"
-                    | "videoFile"
-                    | "audioFile"
-                    | "effectDag"
-                    | "hlinkClick"
-            ) || n.yes("hMerge")
-                || n.yes("vMerge")
-                || n.yes("flipH")
-                || n.yes("flipV")
-                || n.yes("hidden")
-                || n.num("gridSpan", 1.) > 1.
-                || n.num("rowSpan", 1.) > 1.),
-            "unsupported artwork"
-        );
+        if body
+            .descendants()
+            .chain(bg.descendants().filter(|_| bg.is_element()))
+            .filter(Node::is_element)
+            .any(|n| unsupported(n, theme))
+        {
+            return Ok(None);
+        }
         let mut slide = EditableSlide {
             id: 0,
             hidden: matches!(root.a("show"), "0" | "false"),
             notes: String::new(),
             background: if bg.is_element() {
-                paint_of(bg.child("bgPr")).context("unsupported background")?
+                let Some(color) = paint_of(theme, bg.child("bgPr")) else {
+                    return Ok(None);
+                };
+                color
             } else {
                 [255; 4]
             },
             elements: vec![],
         };
-        let mut remaining = MAX_DECK_MEDIA_BYTES;
-        let tree = body.child("spTree");
-        ensure!(tree.is_element(), "missing slide artwork");
         for n in tree.children().filter(Node::is_element) {
             if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
                 continue;
+            }
+            if !matches!(n.tag(), "sp" | "pic" | "graphicFrame") {
+                return Ok(None);
             }
             let placeholder = ph(n);
             let base = if placeholder.is_element() {
@@ -178,18 +257,30 @@ impl PptxSource {
             };
             let o = xf.child("off");
             let e = xf.child("ext");
+            if !xf.is_element() {
+                return Ok(None);
+            }
             ensure!(e.px("cx") > 0. && e.px("cy") > 0., "missing bounds");
             let kind = match n.tag() {
                 "sp" => {
-                    ensure!(
-                        !pr.child("blipFill").is_element()
-                            && !n.child("style").is_element()
-                            && !pr.find("schemeClr").is_element(),
-                        "unsupported shape style"
-                    );
+                    if n.child("style").is_element()
+                        || base.child("style").is_element()
+                        || (base.child("spPr").is_element()
+                            && base
+                                .child("spPr")
+                                .children()
+                                .any(|c| c.is_element() && c.tag() != "xfrm"))
+                        || (base.is_element()
+                            && base
+                                .descendants()
+                                .filter(Node::is_element)
+                                .any(|n| unsupported(n, theme)))
+                    {
+                        return Ok(None);
+                    }
                     let line = pr.child("ln");
-                    let fill = paint_of(pr);
-                    let stroke = paint_of(line).map(|c| (c, line.px("w")));
+                    let fill = paint_of(theme, pr);
+                    let stroke = paint_of(theme, line).map(|c| (c, line.px("w")));
                     let shape = match pr.child("prstGeom").a("prst") {
                         "" if n.child("txBody").is_element() => ShapeKind::TextBox,
                         "rect" if fill.is_none() && stroke.is_none() => ShapeKind::TextBox,
@@ -199,26 +290,26 @@ impl PptxSource {
                         "diamond" => ShapeKind::Diamond,
                         "line" => ShapeKind::Line,
                         "rightArrow" => ShapeKind::Arrow,
-                        _ => anyhow::bail!("unsupported preset"),
+                        _ => return Ok(None),
                     };
                     ElementKind::Shape {
                         shape,
                         fill,
                         stroke,
-                        paragraphs: paragraphs(n.child("txBody"), base.child("txBody")),
+                        paragraphs: paragraphs(theme, n.child("txBody"), base.child("txBody")),
                     }
                 }
-                "graphicFrame" if n.find("tbl").is_element() => table(n.find("tbl")),
+                "graphicFrame" if n.find("tbl").is_element() => table(theme, n.find("tbl")),
                 "pic" => {
                     let id = n.child("blipFill").child("blip").a("embed");
-                    ensure!(!rel.external.contains(id), "external picture");
+                    if rel.external.contains(id) {
+                        return Ok(None);
+                    }
                     let key = rel.ids.get(id).context("missing picture")?;
                     let bytes = self.parts.get(key).context("missing media")?;
-                    remaining = remaining.checked_sub(bytes.len()).context("media limit")?;
-                    ensure!(
-                        bytes.starts_with(b"\x89PNG") || bytes.starts_with(&[255, 216]),
-                        "unsupported media"
-                    );
+                    if !bytes.starts_with(b"\x89PNG") && !bytes.starts_with(&[255, 216]) {
+                        return Ok(None);
+                    }
                     ElementKind::Image {
                         format: if bytes.starts_with(b"\x89PNG") {
                             ImageFormat::Png
@@ -229,12 +320,8 @@ impl PptxSource {
                         alt: n.find("cNvPr").a("descr").into(),
                     }
                 }
-                _ => anyhow::bail!("unsupported drawing"),
+                _ => return Ok(None),
             };
-            ensure!(
-                slide.elements.len() < MAX_ELEMENTS_PER_SLIDE,
-                "element limit"
-            );
             slide.elements.push(SlideElement {
                 id: 0,
                 bounds: Box2::new(o.px("x"), o.px("y"), e.px("cx"), e.px("cy")),
@@ -242,6 +329,6 @@ impl PptxSource {
                 kind,
             });
         }
-        Ok(slide)
+        Ok(Some(slide))
     }
 }

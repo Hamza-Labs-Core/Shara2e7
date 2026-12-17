@@ -202,7 +202,12 @@ fn photo_deck(n: usize, pic: impl Fn(usize) -> (String, Vec<u8>)) -> Vec<u8> {
             ))
         })
         .collect();
-    let base = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &slides, vec![]);
+    with_pictures(&slides, pic)
+}
+
+fn with_pictures(slides: &[String], pic: impl Fn(usize) -> (String, Vec<u8>)) -> Vec<u8> {
+    let n = slides.len();
+    let base = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, slides, vec![]);
     let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut parts: Vec<(String, Vec<u8>)> = vec![];
     for k in 0..z.len() {
@@ -828,4 +833,94 @@ fn b6_rtl_bullet_sides() {
         bad.is_empty(),
         "RTL bullet overlaps or is on the wrong side: {bad:?}"
     );
+}
+
+#[test]
+fn editor_resolves_preset_scheme_and_transformed_paints() {
+    use shara2e7_core::edit::{DeckSession, ElementKind};
+    let artwork = format!(
+        r#"<sp><spPr>{BOX}<prstGeom prst="rect"/>
+        <solidFill><prstClr val="blue"><alphaMod val="50000"/></prstClr></solidFill>
+        <ln w="9525"><solidFill><schemeClr val="accent1"/></solidFill></ln></spPr>
+        <txBody><p><r><rPr><solidFill><schemeClr val="accent1"/></solidFill></rPr><t>red</t></r></p></txBody></sp>"#
+    );
+    let d = open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(&artwork)],
+        vec![],
+    ))
+    .unwrap();
+    let (s, flat) = DeckSession::import(&d, |_| panic!("supported paint")).unwrap();
+    assert!(!flat);
+    let ElementKind::Shape {
+        fill,
+        stroke,
+        paragraphs,
+        ..
+    } = &s.slides()[0].elements[0].kind
+    else {
+        panic!()
+    };
+    assert_eq!(*fill, Some([0, 0, 255, 128]));
+    assert_eq!(*stroke, Some(([255, 0, 0, 255], 1.)));
+    assert_eq!(paragraphs[0].runs[0].color, [255, 0, 0, 255]);
+}
+
+#[test]
+fn editor_warns_and_uses_viewer_for_modified_pictures() {
+    use shara2e7_core::edit::{DeckSession, ElementKind};
+    for (effect, crop, inset, mask) in [
+        (r#"<alphaModFix amt="40000"/>"#, "", "", "rect"),
+        ("", r#"<srcRect t="5000"/>"#, "", "rect"),
+        ("", "", r#"l="20000""#, "rect"),
+        ("", "", "", "ellipse"),
+    ] {
+        let pic = format!(
+            r#"<pic><blipFill><blip embed="p0">{effect}</blip>{crop}<stretch><fillRect {inset}/></stretch></blipFill><spPr>{BOX}<prstGeom prst="{mask}"/></spPr></pic>"#
+        );
+        let d = open(&with_pictures(&[slide(&pic)], |_| {
+            ("test.png".into(), png(4, 4))
+        }))
+        .unwrap();
+        let raster = png(8, 8);
+        let (s, flat) = DeckSession::import(&d, |_| Ok(raster.clone())).unwrap();
+        assert!(flat);
+        assert!(
+            matches!(&s.slides()[0].elements[0].kind, ElementKind::Image {bytes,..} if bytes.as_ref() == raster.as_slice())
+        );
+    }
+}
+
+#[test]
+fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
+    use shara2e7_core::edit::{DeckSession, MAX_DECK_MEDIA_BYTES, MAX_ELEMENTS_PER_SLIDE};
+    let shape = format!(r#"<sp><spPr>{BOX}<prstGeom prst="rect"/><noFill/></spPr></sp>"#);
+    let tree = shape.repeat(MAX_ELEMENTS_PER_SLIDE + 1);
+    let d = open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(&tree)],
+        vec![],
+    ))
+    .unwrap();
+    let error = DeckSession::import(&d, |_| panic!("element limit bypassed"))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("element limit"), "{error}");
+
+    let pic = format!(
+        r#"<pic><blipFill><blip embed="p0"/><srcRect l="1000"/></blipFill><spPr>{BOX}</spPr></pic>"#
+    );
+    let mut data = png(16, 16);
+    // Repeated placements of one small decoded picture still consume import bytes.
+    data.extend((0..MAX_DECK_MEDIA_BYTES / 256).map(|i| (i % 251) as u8));
+    let d = open(&with_pictures(&[slide(&pic.repeat(256))], |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let error = DeckSession::import(&d, |_| panic!("media limit bypassed"))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("media limit"), "{error}");
 }

@@ -130,20 +130,7 @@ impl PptxSource {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            let mut master_map = HashMap::new();
-            for (idx, layer) in layers.into_iter().enumerate() {
-                if layer.find("masterClrMapping").is_element() {
-                    theme.map = master_map.clone();
-                }
-                for map in [layer.child("clrMap"), layer.find("overrideClrMapping")] {
-                    for a in map.attributes() {
-                        theme.map.insert(a.name().into(), a.value().into());
-                    }
-                }
-                if idx == 0 {
-                    master_map = theme.map.clone();
-                }
-            }
+            apply_color_maps(&mut theme, layers);
             let trees = layers.map(|n| n.child("cSld").child("spTree"));
             let rels = [&mr, &lr, &sr];
             for i in (0..3).rev() {
@@ -468,6 +455,23 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             table_styles_path,
         }),
     ))
+}
+
+fn apply_color_maps(theme: &mut Theme, layers: [N; 3]) {
+    let mut master_map = HashMap::new();
+    for (idx, layer) in layers.into_iter().enumerate() {
+        if layer.find("masterClrMapping").is_element() {
+            theme.map = master_map.clone();
+        }
+        for map in [layer.child("clrMap"), layer.find("overrideClrMapping")] {
+            for a in map.attributes() {
+                theme.map.insert(a.name().into(), a.value().into());
+            }
+        }
+        if idx == 0 {
+            master_map = theme.map.clone();
+        }
+    }
 }
 
 fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget) -> Option<Fill> {
