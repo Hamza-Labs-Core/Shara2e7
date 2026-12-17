@@ -23,14 +23,16 @@ pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_DECK_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum speaker notes bytes per slide (64 KiB; safely under the 6 MiB XML part limit).
 pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
+/// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
+pub const MAX_SLIDE_BODY_TEXT_BYTES: usize = 64 * 1024;
 /// Maximum aggregate text bytes across all slides, notes, shapes, and tables (4 MiB).
 pub const MAX_DECK_TEXT_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum alt-text bytes per image (safely under the 4096-byte XML attribute limit).
 pub const MAX_ALT_TEXT_BYTES: usize = 2048;
 /// Maximum paragraphs permitted inside a single shape or table cell.
 pub const MAX_PARAGRAPHS_PER_BOX: usize = 512;
-/// Maximum runs permitted inside a single paragraph.
-pub const MAX_RUNS_PER_PARAGRAPH: usize = 256;
+/// Maximum runs permitted inside a single paragraph (255 + optional bullet span <= 256 reader cap).
+pub const MAX_RUNS_PER_PARAGRAPH: usize = 255;
 /// Maximum total runs permitted across all paragraphs inside a single shape or table cell.
 pub const MAX_RUNS_PER_BOX: usize = 4096;
 /// Maximum lines permitted in a single slide's speaker notes (fits reader 100k XML node cap).
@@ -341,13 +343,15 @@ pub struct EditableSlide {
 }
 
 impl EditableSlide {
+    pub(crate) fn body_text_bytes(&self) -> usize {
+        self.elements
+            .iter()
+            .map(SlideElement::text_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
     fn text_bytes(&self) -> usize {
-        self.notes.len().saturating_add(
-            self.elements
-                .iter()
-                .map(SlideElement::text_bytes)
-                .fold(0usize, usize::saturating_add),
-        )
+        self.notes.len().saturating_add(self.body_text_bytes())
     }
 
     fn approx_snapshot_bytes(&self) -> usize {
@@ -687,6 +691,13 @@ impl DeckSession {
         }
         let added_text = kind.text_bytes();
         ensure!(
+            self.slides[slide_index]
+                .body_text_bytes()
+                .saturating_add(added_text)
+                <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        ensure!(
             self.total_text_bytes().saturating_add(added_text) <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
         );
@@ -724,7 +735,7 @@ impl DeckSession {
         let existing = self.slides[slide_index]
             .element(id)
             .ok_or_else(|| anyhow::anyhow!("element not found"))?;
-        if let ElementKind::Table {
+        let precomputed = if let ElementKind::Table {
             col_widths, rows, ..
         } = &existing.kind
         {
@@ -732,30 +743,51 @@ impl DeckSession {
                 bounds.w >= col_widths.len() as f32 && bounds.h >= rows.len() as f32,
                 "table bounds too small for column/row count"
             );
-        }
+            let total_w: f32 = col_widths.iter().sum();
+            let new_cols: Vec<f32> = if total_w > 0.0 {
+                let sx = bounds.w / total_w;
+                col_widths.iter().map(|cw| (*cw * sx).max(1.0)).collect()
+            } else {
+                col_widths.clone()
+            };
+            let total_h: f32 = rows.iter().map(|r| r.height).sum();
+            let new_heights: Vec<f32> = if total_h > 0.0 {
+                let sy = bounds.h / total_h;
+                rows.iter().map(|r| (r.height * sy).max(1.0)).collect()
+            } else {
+                rows.iter().map(|r| r.height).collect()
+            };
+            let final_w = if total_w > 0.0 {
+                new_cols.iter().sum()
+            } else {
+                bounds.w
+            };
+            let final_h = if total_h > 0.0 {
+                new_heights.iter().sum()
+            } else {
+                bounds.h
+            };
+            let final_bounds = Box2::new(bounds.x, bounds.y, final_w, final_h);
+            validate_bounds(final_bounds)?;
+            Some((final_bounds, new_cols, new_heights))
+        } else {
+            None
+        };
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
-        el.bounds = bounds;
-        if let ElementKind::Table {
-            col_widths, rows, ..
-        } = &mut el.kind
-        {
-            let total_w: f32 = col_widths.iter().sum();
-            if total_w > 0.0 {
-                let sx = bounds.w / total_w;
-                for cw in col_widths.iter_mut() {
-                    *cw = (*cw * sx).max(1.0);
+        if let Some((final_bounds, new_cols, new_heights)) = precomputed {
+            el.bounds = final_bounds;
+            if let ElementKind::Table {
+                col_widths, rows, ..
+            } = &mut el.kind
+            {
+                *col_widths = new_cols;
+                for (row, h) in rows.iter_mut().zip(new_heights) {
+                    row.height = h;
                 }
-                el.bounds.w = col_widths.iter().sum();
             }
-            let total_h: f32 = rows.iter().map(|r| r.height).sum();
-            if total_h > 0.0 {
-                let sy = bounds.h / total_h;
-                for row in rows.iter_mut() {
-                    row.height = (row.height * sy).max(1.0);
-                }
-                el.bounds.h = rows.iter().map(|r| r.height).sum();
-            }
+        } else {
+            el.bounds = bounds;
         }
         Ok(())
     }
@@ -841,6 +873,14 @@ impl DeckSession {
             .iter()
             .map(TextParagraph::text_bytes)
             .fold(0usize, usize::saturating_add);
+        let next_slide_text = self.slides[slide_index]
+            .body_text_bytes()
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes);
+        ensure!(
+            next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
         let next_total = self
             .total_text_bytes()
             .saturating_sub(old_bytes)
@@ -869,7 +909,7 @@ impl DeckSession {
     ) -> Result<()> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
         ensure!(height.is_finite() && height > 0.0, "invalid row height");
-        let (cols, cur_bounds) = match self.slides[slide_index].element(id) {
+        let (cols, cur_bounds, actual_h) = match self.slides[slide_index].element(id) {
             Some(SlideElement {
                 bounds,
                 kind:
@@ -879,23 +919,26 @@ impl DeckSession {
                 ..
             }) => {
                 ensure!(rows.len() < 256, "table row limit exceeded");
-                (col_widths.len(), *bounds)
+                let sum_h: f32 = rows.iter().map(|r| r.height).sum();
+                (col_widths.len(), *bounds, sum_h + height)
             }
             Some(_) => bail!("element is not a table"),
             None => bail!("element not found"),
         };
-        let next_bounds = Box2::new(
-            cur_bounds.x,
-            cur_bounds.y,
-            cur_bounds.w,
-            cur_bounds.h + height,
-        );
+        let next_bounds = Box2::new(cur_bounds.x, cur_bounds.y, cur_bounds.w, actual_h);
         validate_bounds(next_bounds)?;
         ensure!(cells.len() == cols, "table row cell count mismatch");
         let added_bytes = cells
             .iter()
             .map(String::len)
             .fold(0usize, usize::saturating_add);
+        ensure!(
+            self.slides[slide_index]
+                .body_text_bytes()
+                .saturating_add(added_bytes)
+                <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
         ensure!(
             self.total_text_bytes().saturating_add(added_bytes) <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
@@ -937,6 +980,14 @@ impl DeckSession {
             Some(_) => bail!("element is not a table"),
             None => bail!("element not found"),
         };
+        let next_slide_text = self.slides[slide_index]
+            .body_text_bytes()
+            .saturating_sub(old_bytes)
+            .saturating_add(text.len());
+        ensure!(
+            next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
         let next_total = self
             .total_text_bytes()
             .saturating_sub(old_bytes)
@@ -1307,6 +1358,10 @@ fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<()> {
     ensure!(
         w > 0 && h > 0 && w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
         "image dimensions exceed reader limits"
+    );
+    ensure!(
+        decoder.total_bytes() <= 64 * 1024 * 1024,
+        "decoded image exceeds 64 MiB allocation limit"
     );
     let _decoded = image::DynamicImage::from_decoder(decoder).context("corrupt image payload")?;
     Ok(())

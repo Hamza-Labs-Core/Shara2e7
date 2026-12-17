@@ -518,6 +518,44 @@ fn check_xml_budget(out: &str, nodes: usize) -> Result<()> {
     Ok(())
 }
 
+fn append_xml_escaped(out: &mut String, input: &str, nodes: usize) -> Result<()> {
+    check_xml_budget(out, nodes)?;
+    for ch in input.chars() {
+        let piece: &str = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&apos;",
+            '\t' | '\n' | '\r' => {
+                let len = ch.len_utf8();
+                ensure!(
+                    out.len().saturating_add(len) <= MAX_XML_PART_BYTES,
+                    "XML part exceeds 6 MiB reader limit"
+                );
+                out.push(ch);
+                continue;
+            }
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => continue,
+            c => {
+                let len = c.len_utf8();
+                ensure!(
+                    out.len().saturating_add(len) <= MAX_XML_PART_BYTES,
+                    "XML part exceeds 6 MiB reader limit"
+                );
+                out.push(c);
+                continue;
+            }
+        };
+        ensure!(
+            out.len().saturating_add(piece.len()) <= MAX_XML_PART_BYTES,
+            "XML part exceeds 6 MiB reader limit"
+        );
+        out.push_str(piece);
+    }
+    Ok(())
+}
+
 fn build_notes_xml(notes: &str) -> Result<String> {
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><p:notes xmlns:a="{NS_A}" xmlns:p="{NS_P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>"#
@@ -525,11 +563,9 @@ fn build_notes_xml(notes: &str) -> Result<String> {
     let mut nodes = 20usize;
     for line in notes.split('\n') {
         nodes = nodes.saturating_add(4);
-        let _ = write!(
-            s,
-            r#"<a:p><a:r><a:t>{}</a:t></a:r></a:p>"#,
-            xml_escape(line)
-        );
+        s.push_str("<a:p><a:r><a:t>");
+        append_xml_escaped(&mut s, line, nodes)?;
+        s.push_str("</a:t></a:r></a:p>");
         check_xml_budget(&s, nodes)?;
     }
     s.push_str("</p:txBody></p:sp></p:spTree></p:cSld></p:notes>");
@@ -538,6 +574,10 @@ fn build_notes_xml(notes: &str) -> Result<String> {
 }
 
 fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Result<String> {
+    ensure!(
+        slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
+        "slide text exceeds reader typography work budget"
+    );
     let show_attr = if slide.hidden { r#" show="0""# } else { "" };
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show_attr}><p:cSld><p:bg><p:bgPr><a:solidFill>"#
@@ -666,10 +706,14 @@ fn append_element_xml(
         ElementKind::Image { alt, .. } => {
             if let Some(rid) = img_rid {
                 *nodes = nodes.saturating_add(18);
-                let descr = xml_escape(alt);
                 let _ = write!(
                     out,
-                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr="{descr}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
+                );
+                append_xml_escaped(out, alt, *nodes)?;
+                let _ = write!(
+                    out,
+                    r#""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
                 );
             }
         }
@@ -709,11 +753,9 @@ fn append_paragraphs_xml(
                 r#"<a:r><a:rPr sz="{sz}"{b_attr}{i_attr}{u_attr}><a:solidFill>"#
             );
             append_srgb_clr(out, run.color);
-            let _ = write!(
-                out,
-                r#"</a:solidFill></a:rPr><a:t>{}</a:t></a:r>"#,
-                xml_escape(&run.text)
-            );
+            out.push_str("</a:solidFill></a:rPr><a:t>");
+            append_xml_escaped(out, &run.text, *nodes)?;
+            out.push_str("</a:t></a:r>");
             check_xml_budget(out, *nodes)?;
         }
         out.push_str("</a:p>");
@@ -909,5 +951,61 @@ mod tests {
             .unwrap();
         ms.delete_element(0, id).unwrap();
         assert!(ms.retained_media_bytes() <= crate::edit::MAX_DECK_MEDIA_BYTES);
+
+        // 5. Bulleted paragraph enforces 255-run cap (256 runs rejected; 255 + bullet reloads cleanly).
+        let mut rs = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let make_bulleted = |count: usize| TextParagraph {
+            runs: (0..count)
+                .map(|_| crate::edit::TextRun {
+                    text: "a".into(),
+                    font_size: 12.0,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    color: [0, 0, 0, 255],
+                })
+                .collect(),
+            rtl: false,
+            bullet: true,
+            align: TextAlign::Left,
+        };
+        let too_many_runs = rs.add_element(
+            0,
+            Box2::new(20.0, 20.0, 400.0, 100.0),
+            ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![make_bulleted(256)],
+            },
+        );
+        assert!(too_many_runs.is_err());
+        rs.add_element(
+            0,
+            Box2::new(20.0, 20.0, 400.0, 100.0),
+            ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![make_bulleted(255)],
+            },
+        )
+        .unwrap();
+        let reloaded_runs = rs.to_deck().unwrap();
+        assert!(!reloaded_runs.any_truncated());
+
+        // 6. Single-slide body text cap (64 KiB) prevents typography budget truncation on reload.
+        let mut ts = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let too_large = ts.add_element(
+            0,
+            Box2::new(20.0, 20.0, 600.0, 300.0),
+            ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![TextParagraph::plain("x".repeat(128 * 1024), 12.0, false)],
+            },
+        );
+        assert!(too_large.is_err());
     }
 }
