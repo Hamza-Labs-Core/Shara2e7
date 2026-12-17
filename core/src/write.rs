@@ -68,6 +68,18 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
         final_bytes.len() <= crate::MAX_INPUT,
         "serialized presentation exceeds reader 32 MiB input limit"
     );
+    // Validate full materialized reload compatibility (glyphs, layout work, and image pixels).
+    let reopened =
+        crate::open(&final_bytes).context("serialized presentation failed reader validation")?;
+    for idx in 0..reopened.len() {
+        let slide = reopened
+            .slide(idx)
+            .context("serialized slide failed reader materialization")?;
+        ensure!(
+            !slide.truncated,
+            "serialized slide exceeds reader rendering budgets"
+        );
+    }
     Ok(final_bytes)
 }
 
@@ -578,6 +590,10 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
         slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
         "slide text exceeds reader typography work budget"
     );
+    ensure!(
+        slide.body_glyph_count() <= crate::edit::MAX_SLIDE_GLYPHS,
+        "slide text exceeds reader glyph budget"
+    );
     let show_attr = if slide.hidden { r#" show="0""# } else { "" };
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show_attr}><p:cSld><p:bg><p:bgPr><a:solidFill>"#
@@ -992,20 +1008,42 @@ mod tests {
         )
         .unwrap();
         let reloaded_runs = rs.to_deck().unwrap();
-        assert!(!reloaded_runs.any_truncated());
+        let reloaded_slide0 = reloaded_runs.slide(0).unwrap();
+        assert!(!reloaded_slide0.truncated);
 
-        // 6. Single-slide body text cap (64 KiB) prevents typography budget truncation on reload.
+        // 6. Slide glyph cap (30,000) rejects 40 x 1,000 ASCII chars while 29,000 glyphs reload cleanly.
         let mut ts = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
-        let too_large = ts.add_element(
+        let forty_k: Vec<TextParagraph> = (0..40)
+            .map(|_| TextParagraph::plain("x".repeat(1000), 12.0, false))
+            .collect();
+        let too_many_glyphs = ts.add_element(
             0,
             Box2::new(20.0, 20.0, 600.0, 300.0),
             ElementKind::Shape {
                 shape: ShapeKind::TextBox,
                 fill: None,
                 stroke: None,
-                paragraphs: vec![TextParagraph::plain("x".repeat(128 * 1024), 12.0, false)],
+                paragraphs: forty_k,
             },
         );
-        assert!(too_large.is_err());
+        assert!(too_many_glyphs.is_err());
+
+        let twenty_nine_k: Vec<TextParagraph> = (0..29)
+            .map(|_| TextParagraph::plain("x".repeat(1000), 12.0, false))
+            .collect();
+        ts.add_element(
+            0,
+            Box2::new(20.0, 20.0, 600.0, 300.0),
+            ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: twenty_nine_k,
+            },
+        )
+        .unwrap();
+        let reloaded_ok = ts.to_deck().unwrap();
+        let ok_slide0 = reloaded_ok.slide(0).unwrap();
+        assert!(!ok_slide0.truncated);
     }
 }

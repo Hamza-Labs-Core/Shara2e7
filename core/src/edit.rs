@@ -25,6 +25,10 @@ pub const MAX_DECK_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
 /// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
 pub const MAX_SLIDE_BODY_TEXT_BYTES: usize = 64 * 1024;
+/// Maximum Unicode scalar glyphs per slide (safely under reader's 32,768 glyph budget).
+pub const MAX_SLIDE_GLYPHS: usize = 30_000;
+/// Maximum aggregate decoded image pixels per slide (matches reader's 33,554,432 pixel budget).
+pub const MAX_SLIDE_IMAGE_PIXELS: u64 = 33_554_432;
 /// Maximum aggregate text bytes across all slides, notes, shapes, and tables (4 MiB).
 pub const MAX_DECK_TEXT_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum alt-text bytes per image (safely under the 4096-byte XML attribute limit).
@@ -164,6 +168,13 @@ impl TextParagraph {
         out
     }
 
+    fn glyph_count(&self) -> usize {
+        self.runs
+            .iter()
+            .map(|r| r.text.chars().count())
+            .fold(usize::from(self.bullet), usize::saturating_add)
+    }
+
     fn text_bytes(&self) -> usize {
         self.runs
             .iter()
@@ -206,6 +217,13 @@ impl TableCell {
         }
     }
 
+    fn glyph_count(&self) -> usize {
+        self.paragraphs
+            .iter()
+            .map(TextParagraph::glyph_count)
+            .fold(0usize, usize::saturating_add)
+    }
+
     fn text_bytes(&self) -> usize {
         self.paragraphs
             .iter()
@@ -230,6 +248,13 @@ pub struct TableRow {
 }
 
 impl TableRow {
+    fn glyph_count(&self) -> usize {
+        self.cells
+            .iter()
+            .map(TableCell::glyph_count)
+            .fold(0usize, usize::saturating_add)
+    }
+
     fn text_bytes(&self) -> usize {
         self.cells
             .iter()
@@ -276,6 +301,20 @@ pub enum ElementKind {
 }
 
 impl ElementKind {
+    fn glyph_count(&self) -> usize {
+        match self {
+            Self::Shape { paragraphs, .. } => paragraphs
+                .iter()
+                .map(TextParagraph::glyph_count)
+                .fold(0usize, usize::saturating_add),
+            Self::Table { rows, .. } => rows
+                .iter()
+                .map(TableRow::glyph_count)
+                .fold(0usize, usize::saturating_add),
+            Self::Image { .. } => 0,
+        }
+    }
+
     fn text_bytes(&self) -> usize {
         match self {
             Self::Shape { paragraphs, .. } => paragraphs
@@ -323,6 +362,10 @@ pub struct SlideElement {
 }
 
 impl SlideElement {
+    fn glyph_count(&self) -> usize {
+        self.kind.glyph_count()
+    }
+
     fn text_bytes(&self) -> usize {
         self.kind.text_bytes()
     }
@@ -343,6 +386,13 @@ pub struct EditableSlide {
 }
 
 impl EditableSlide {
+    pub(crate) fn body_glyph_count(&self) -> usize {
+        self.elements
+            .iter()
+            .map(SlideElement::glyph_count)
+            .fold(0usize, usize::saturating_add)
+    }
+
     pub(crate) fn body_text_bytes(&self) -> usize {
         self.elements
             .iter()
@@ -657,10 +707,15 @@ impl DeckSession {
             ElementKind::Shape { paragraphs, .. } => validate_paragraphs(paragraphs)?,
             ElementKind::Image { bytes, format, alt } => {
                 ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
-                validate_image_payload(*format, bytes)?;
+                let new_pixels = validate_image_payload(*format, bytes)?;
                 ensure!(
                     self.total_media_bytes().saturating_add(bytes.len()) <= MAX_DECK_MEDIA_BYTES,
                     "deck media budget exceeded"
+                );
+                let existing_pixels = slide_image_pixels(&self.slides[slide_index])?;
+                ensure!(
+                    existing_pixels.saturating_add(new_pixels) <= MAX_SLIDE_IMAGE_PIXELS,
+                    "slide aggregate image pixel budget exceeded"
                 );
             }
             ElementKind::Table {
@@ -690,12 +745,20 @@ impl DeckSession {
             }
         }
         let added_text = kind.text_bytes();
+        let added_glyphs = kind.glyph_count();
         ensure!(
             self.slides[slide_index]
                 .body_text_bytes()
                 .saturating_add(added_text)
                 <= MAX_SLIDE_BODY_TEXT_BYTES,
             "slide text budget exceeded"
+        );
+        ensure!(
+            self.slides[slide_index]
+                .body_glyph_count()
+                .saturating_add(added_glyphs)
+                <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
         );
         ensure!(
             self.total_text_bytes().saturating_add(added_text) <= MAX_DECK_TEXT_BYTES,
@@ -856,22 +919,30 @@ impl DeckSession {
     ) -> Result<()> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
         validate_paragraphs(&paragraphs)?;
-        let old_bytes = match self.slides[slide_index].element(id) {
+        let (old_bytes, old_glyphs) = match self.slides[slide_index].element(id) {
             Some(SlideElement {
                 kind: ElementKind::Shape {
                     paragraphs: old, ..
                 },
                 ..
-            }) => old
-                .iter()
-                .map(TextParagraph::text_bytes)
-                .fold(0usize, usize::saturating_add),
+            }) => (
+                old.iter()
+                    .map(TextParagraph::text_bytes)
+                    .fold(0usize, usize::saturating_add),
+                old.iter()
+                    .map(TextParagraph::glyph_count)
+                    .fold(0usize, usize::saturating_add),
+            ),
             Some(_) => bail!("element is not a text/shape element"),
             None => bail!("element not found"),
         };
         let new_bytes = paragraphs
             .iter()
             .map(TextParagraph::text_bytes)
+            .fold(0usize, usize::saturating_add);
+        let new_glyphs = paragraphs
+            .iter()
+            .map(TextParagraph::glyph_count)
             .fold(0usize, usize::saturating_add);
         let next_slide_text = self.slides[slide_index]
             .body_text_bytes()
@@ -880,6 +951,14 @@ impl DeckSession {
         ensure!(
             next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
             "slide text budget exceeded"
+        );
+        let next_slide_glyphs = self.slides[slide_index]
+            .body_glyph_count()
+            .saturating_sub(old_glyphs)
+            .saturating_add(new_glyphs);
+        ensure!(
+            next_slide_glyphs <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
         );
         let next_total = self
             .total_text_bytes()
@@ -932,12 +1011,23 @@ impl DeckSession {
             .iter()
             .map(String::len)
             .fold(0usize, usize::saturating_add);
+        let added_glyphs = cells
+            .iter()
+            .map(|c| c.chars().count())
+            .fold(0usize, usize::saturating_add);
         ensure!(
             self.slides[slide_index]
                 .body_text_bytes()
                 .saturating_add(added_bytes)
                 <= MAX_SLIDE_BODY_TEXT_BYTES,
             "slide text budget exceeded"
+        );
+        ensure!(
+            self.slides[slide_index]
+                .body_glyph_count()
+                .saturating_add(added_glyphs)
+                <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
         );
         ensure!(
             self.total_text_bytes().saturating_add(added_bytes) <= MAX_DECK_TEXT_BYTES,
@@ -968,14 +1058,17 @@ impl DeckSession {
         rtl: bool,
     ) -> Result<()> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
-        let old_bytes = match self.slides[slide_index].element(id) {
+        let (old_bytes, old_glyphs) = match self.slides[slide_index].element(id) {
             Some(SlideElement {
                 kind: ElementKind::Table { rows, .. },
                 ..
             }) => {
                 ensure!(row < rows.len(), "table row out of range");
                 ensure!(col < rows[row].cells.len(), "table column out of range");
-                rows[row].cells[col].text_bytes()
+                (
+                    rows[row].cells[col].text_bytes(),
+                    rows[row].cells[col].glyph_count(),
+                )
             }
             Some(_) => bail!("element is not a table"),
             None => bail!("element not found"),
@@ -987,6 +1080,14 @@ impl DeckSession {
         ensure!(
             next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
             "slide text budget exceeded"
+        );
+        let next_slide_glyphs = self.slides[slide_index]
+            .body_glyph_count()
+            .saturating_sub(old_glyphs)
+            .saturating_add(text.chars().count());
+        ensure!(
+            next_slide_glyphs <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
         );
         let next_total = self
             .total_text_bytes()
@@ -1337,7 +1438,21 @@ fn validate_bounds(b: Box2) -> Result<()> {
     Ok(())
 }
 
-fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<()> {
+fn slide_image_pixels(slide: &EditableSlide) -> Result<u64> {
+    let mut total = 0u64;
+    for el in &slide.elements {
+        if let ElementKind::Image { bytes, .. } = &el.kind {
+            let reader = image::ImageReader::new(Cursor::new(bytes.as_ref()))
+                .with_guessed_format()
+                .context("inspect slide image dimensions")?;
+            let (w, h) = reader.into_dimensions()?;
+            total = total.saturating_add(u64::from(w).saturating_mul(u64::from(h)));
+        }
+    }
+    Ok(total)
+}
+
+fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<u64> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
         "invalid image payload size"
@@ -1355,8 +1470,9 @@ fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<()> {
     reader.limits(limits);
     let decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();
+    let pixels = u64::from(w).saturating_mul(u64::from(h));
     ensure!(
-        w > 0 && h > 0 && w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
+        w > 0 && h > 0 && w <= 8192 && h <= 8192 && pixels <= 16_777_216,
         "image dimensions exceed reader limits"
     );
     ensure!(
@@ -1364,7 +1480,7 @@ fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<()> {
         "decoded image exceeds 64 MiB allocation limit"
     );
     let _decoded = image::DynamicImage::from_decoder(decoder).context("corrupt image payload")?;
-    Ok(())
+    Ok(pixels)
 }
 
 #[cfg(test)]
