@@ -171,20 +171,31 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
             force || !target.exists(),
             "destination file already exists (pass --force to overwrite)"
         );
-        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         let stem = target
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("notes.txt");
         let pid = std::process::id();
+        let existing_perms = if force {
+            fs::metadata(&target).ok().map(|m| m.permissions())
+        } else {
+            None
+        };
         let mut created: Option<(PathBuf, File)> = None;
         for attempt in 0u32..64 {
             let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
             {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&candidate) {
                 Ok(file) => {
                     created = Some((candidate, file));
                     break;
@@ -202,16 +213,46 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
             let _ = fs::remove_file(&temp);
             return Err(err);
         }
-        let file = bw.into_inner().map_err(|e| e.into_error())?;
-        if let Err(err) = file.sync_all() {
+        let file = match bw.into_inner() {
+            Ok(f) => f,
+            Err(err) => {
+                let _ = fs::remove_file(&temp);
+                return Err(err.into_error().into());
+            }
+        };
+        let sync_res = (|| -> std::io::Result<()> {
+            if let Some(perms) = existing_perms {
+                file.set_permissions(perms)?;
+            }
+            file.sync_all()
+        })();
+        if let Err(err) = sync_res {
             drop(file);
             let _ = fs::remove_file(&temp);
             return Err(err.into());
         }
         drop(file);
-        if let Err(err) = fs::rename(&temp, &target) {
+        if force {
+            if let Err(err) = fs::rename(&temp, &target) {
+                let _ = fs::remove_file(&temp);
+                return Err(err).context("commit notes file");
+            }
+        } else {
+            let link_res = fs::hard_link(&temp, &target);
             let _ = fs::remove_file(&temp);
-            return Err(err).context("commit notes file");
+            match link_res {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    bail!("destination file already exists (pass --force to overwrite)");
+                }
+                Err(err) => return Err(err).context("commit notes file without overwrite"),
+            }
+        }
+        #[cfg(unix)]
+        {
+            File::open(parent)
+                .and_then(|dir| dir.sync_all())
+                .context("sync parent directory")?;
         }
     } else {
         let stdout = std::io::stdout();
