@@ -158,9 +158,8 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
         }
         i += 1;
     }
-    let input = input.context(
-        "usage: shara2e7 extract-notes [--force] [--allow-partial] <in> [-o <out.txt>]",
-    )?;
+    let input = input
+        .context("usage: shara2e7 extract-notes [--force] [--allow-partial] <in> [-o <out.txt>]")?;
     let data = read_bounded(&input)?;
     let deck = shara2e7_core::open(&data)?;
     if let Some(target) = output {
@@ -181,7 +180,11 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
         let mut created: Option<(PathBuf, File)> = None;
         for attempt in 0u32..64 {
             let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
-            match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
                 Ok(file) => {
                     created = Some((candidate, file));
                     break;

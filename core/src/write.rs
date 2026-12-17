@@ -126,7 +126,11 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
         "ppt/_rels/presentation.xml.rels",
         &build_rels_xml(&pres_rels),
     )?;
-    write_xml(&mut zip, "ppt/slideMasters/slideMaster1.xml", &build_master_xml())?;
+    write_xml(
+        &mut zip,
+        "ppt/slideMasters/slideMaster1.xml",
+        &build_master_xml(),
+    )?;
     write_xml(
         &mut zip,
         "ppt/slideMasters/_rels/slideMaster1.xml.rels",
@@ -139,7 +143,11 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
             ("rId2".into(), REL_THEME, "../theme/theme1.xml".into()),
         ]),
     )?;
-    write_xml(&mut zip, "ppt/slideLayouts/slideLayout1.xml", &build_layout_xml())?;
+    write_xml(
+        &mut zip,
+        "ppt/slideLayouts/slideLayout1.xml",
+        &build_layout_xml(),
+    )?;
     write_xml(
         &mut zip,
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
@@ -253,7 +261,11 @@ pub fn write_bytes_atomic(
     let mut created: Option<(PathBuf, fs::File)> = None;
     for attempt in 0u32..64 {
         let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
-        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
             Ok(file) => {
                 created = Some((candidate, file));
                 break;

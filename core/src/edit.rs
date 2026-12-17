@@ -293,7 +293,9 @@ impl ElementKind {
                     .map(TextParagraph::approx_bytes)
                     .fold(0usize, usize::saturating_add)
             }
-            Self::Table { col_widths, rows, .. } => {
+            Self::Table {
+                col_widths, rows, ..
+            } => {
                 64 + col_widths.len() * 4
                     + rows
                         .iter()
@@ -599,7 +601,10 @@ impl DeckSession {
             .total_text_bytes()
             .saturating_sub(self.slides[index].notes.len())
             .saturating_add(notes.len());
-        ensure!(next_text <= MAX_DECK_TEXT_BYTES, "deck text budget exceeded");
+        ensure!(
+            next_text <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
         self.push_undo();
         self.slides[index].notes = notes;
         Ok(())
@@ -783,7 +788,9 @@ impl DeckSession {
         validate_paragraphs(&paragraphs)?;
         let old_bytes = match self.slides[slide_index].element(id) {
             Some(SlideElement {
-                kind: ElementKind::Shape { paragraphs: old, .. },
+                kind: ElementKind::Shape {
+                    paragraphs: old, ..
+                },
                 ..
             }) => old
                 .iter()
@@ -826,7 +833,10 @@ impl DeckSession {
         ensure!(height.is_finite() && height > 0.0, "invalid row height");
         let cols = match self.slides[slide_index].element(id) {
             Some(SlideElement {
-                kind: ElementKind::Table { col_widths, rows, .. },
+                kind:
+                    ElementKind::Table {
+                        col_widths, rows, ..
+                    },
                 ..
             }) => {
                 ensure!(rows.len() < 256, "table row limit exceeded");
