@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Deterministic OOXML `.pptx` serializer with strict XML escaping and atomic saving.
+//! Deterministic OOXML `.pptx` serializer with schema compliance, reader-budget validation,
+//! strict XML escaping, and atomic exclusive-creation saving.
 
 use crate::edit::{
     DeckSession, EditableSlide, ElementKind, ImageFormat, ShapeKind, SlideElement, TextAlign,
     TextParagraph,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Write};
-use std::path::Path;
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+use std::path::{Path, PathBuf};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const EMU_PER_PX: f64 = 9525.0;
+const MAX_XML_PART_BYTES: usize = 6 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 4096;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SAFE_RATIO: u64 = 180;
+
 const NS_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -31,116 +37,77 @@ const REL_NOTES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
-/// Serialize a `DeckSession` to deterministic `.pptx` archive bytes.
+/// Serialize a `DeckSession` to deterministic, reader-compatible `.pptx` archive bytes.
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
+    let candidate = build_pptx_archive(session, CompressionMethod::Deflated)?;
+    let mut needs_store = false;
+    if let Ok(mut archive) = ZipArchive::new(Cursor::new(&candidate)) {
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                let comp = entry.compressed_size().max(1);
+                if entry.size() > comp.saturating_mul(MAX_SAFE_RATIO) {
+                    needs_store = true;
+                    break;
+                }
+            }
+        }
+    }
+    let final_bytes = if needs_store {
+        build_pptx_archive(session, CompressionMethod::Stored)?
+    } else {
+        candidate
+    };
+    ensure!(
+        final_bytes.len() <= crate::MAX_INPUT,
+        "serialized presentation exceeds reader 32 MiB input limit"
+    );
+    Ok(final_bytes)
+}
+
+fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Result<Vec<u8>> {
     let opts = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated)
+        .compression_method(method)
         .last_modified_time(zip::DateTime::default());
     let mut zip = ZipWriter::new(Cursor::new(Vec::with_capacity(16 * 1024)));
+    let mut entries = 0usize;
+    let mut total_uncompressed = 0usize;
 
-    let mut media_parts: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut slide_parts: Vec<(String, String, String, Option<(String, String)>)> = Vec::new();
-    let mut next_img = 1usize;
+    let mut write_xml = |z: &mut ZipWriter<Cursor<Vec<u8>>>, path: &str, xml: &str| -> Result<()> {
+        ensure!(
+            xml.len() <= MAX_XML_PART_BYTES,
+            "XML part exceeds 6 MiB reader limit"
+        );
+        entries += 1;
+        ensure!(
+            entries <= MAX_ARCHIVE_ENTRIES,
+            "archive entry count exceeds reader limit"
+        );
+        total_uncompressed = total_uncompressed.saturating_add(xml.len());
+        ensure!(
+            total_uncompressed <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+            "archive expanded size exceeds 64 MiB reader limit"
+        );
+        z.start_file(path, opts)?;
+        z.write_all(xml.as_bytes())?;
+        Ok(())
+    };
 
-    for (idx, slide) in session.slides().iter().enumerate() {
-        let num = idx + 1;
-        let slide_path = format!("ppt/slides/slide{num}.xml");
-        let rels_path = format!("ppt/slides/_rels/slide{num}.xml.rels");
-        let mut slide_rels: Vec<(String, &str, String)> = vec![(
-            "rId1".into(),
-            REL_LAYOUT,
-            "../slideLayouts/slideLayout1.xml".into(),
-        )];
-        let mut next_rid = 2usize;
-
-        let notes_entry = if slide.notes.is_empty() {
-            None
-        } else {
-            let notes_path = format!("ppt/notesSlides/notesSlide{num}.xml");
-            let rid = format!("rId{next_rid}");
-            next_rid += 1;
-            slide_rels.push((
-                rid,
-                REL_NOTES,
-                format!("../notesSlides/notesSlide{num}.xml"),
-            ));
-            Some((notes_path, build_notes_xml(&slide.notes)))
-        };
-
-        let mut img_rids: Vec<(usize, String)> = Vec::new();
-        for (el_idx, el) in slide.elements.iter().enumerate() {
-            if let ElementKind::Image { format, bytes, .. } = &el.kind {
-                let ext = match format {
-                    ImageFormat::Png => "png",
-                    ImageFormat::Jpeg => "jpg",
-                };
-                let filename = format!("image{next_img}.{ext}");
-                next_img += 1;
-                let rid = format!("rId{next_rid}");
-                next_rid += 1;
-                slide_rels.push((rid.clone(), REL_IMAGE, format!("../media/{filename}")));
-                media_parts.push((format!("ppt/media/{filename}"), bytes.clone()));
-                img_rids.push((el_idx, rid));
-            }
-        }
-
-        let slide_xml = build_slide_xml(slide, &img_rids);
-        let rels_xml = build_rels_xml(&slide_rels);
-        slide_parts.push((slide_path, slide_xml, rels_path, notes_entry));
-        // Store rels XML via a parallel pass below; keep exact ordering deterministic.
-        let _ = rels_xml;
-    }
-
-    // Re-collect slide rels cleanly in deterministic order.
-    let mut all_slide_rels: Vec<(String, String)> = Vec::with_capacity(session.slide_count());
-    let mut img_counter = 1usize;
-    for (idx, slide) in session.slides().iter().enumerate() {
-        let num = idx + 1;
-        let mut rels: Vec<(String, &str, String)> = vec![(
-            "rId1".into(),
-            REL_LAYOUT,
-            "../slideLayouts/slideLayout1.xml".into(),
-        )];
-        let mut rid_n = 2usize;
-        if !slide.notes.is_empty() {
-            rels.push((
-                format!("rId{rid_n}"),
-                REL_NOTES,
-                format!("../notesSlides/notesSlide{num}.xml"),
-            ));
-            rid_n += 1;
-        }
-        for el in &slide.elements {
-            if let ElementKind::Image { format, .. } = &el.kind {
-                let ext = match format {
-                    ImageFormat::Png => "png",
-                    ImageFormat::Jpeg => "jpg",
-                };
-                rels.push((
-                    format!("rId{rid_n}"),
-                    REL_IMAGE,
-                    format!("../media/image{img_counter}.{ext}"),
-                ));
-                img_counter += 1;
-                rid_n += 1;
-            }
-        }
-        all_slide_rels.push((
-            format!("ppt/slides/_rels/slide{num}.xml.rels"),
-            build_rels_xml(&rels),
-        ));
-    }
-
-    let ct_xml = build_content_types(session.slides());
-    write_str_part(&mut zip, opts, "[Content_Types].xml", &ct_xml)?;
-
-    let root_rels =
-        build_rels_xml(&[("rId1".into(), REL_OFFICE_DOC, "ppt/presentation.xml".into())]);
-    write_str_part(&mut zip, opts, "_rels/.rels", &root_rels)?;
-
-    let pres_xml = build_presentation_xml(session.width(), session.height(), session.slide_count());
-    write_str_part(&mut zip, opts, "ppt/presentation.xml", &pres_xml)?;
+    write_xml(
+        &mut zip,
+        "[Content_Types].xml",
+        &build_content_types(session.slides()),
+    )?;
+    write_xml(
+        &mut zip,
+        "_rels/.rels",
+        &build_rels_xml(&[("rId1".into(), REL_OFFICE_DOC, "ppt/presentation.xml".into())]),
+    )?;
+    write_xml(
+        &mut zip,
+        "ppt/presentation.xml",
+        &build_presentation_xml(session.width(), session.height(), session.slide_count()),
+    )?;
 
     let mut pres_rels: Vec<(String, &str, String)> = vec![(
         "rId1".into(),
@@ -154,22 +121,14 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
             format!("slides/slide{i}.xml"),
         ));
     }
-    write_str_part(
+    write_xml(
         &mut zip,
-        opts,
         "ppt/_rels/presentation.xml.rels",
         &build_rels_xml(&pres_rels),
     )?;
-
-    write_str_part(
+    write_xml(&mut zip, "ppt/slideMasters/slideMaster1.xml", &build_master_xml())?;
+    write_xml(
         &mut zip,
-        opts,
-        "ppt/slideMasters/slideMaster1.xml",
-        &build_master_xml(),
-    )?;
-    write_str_part(
-        &mut zip,
-        opts,
         "ppt/slideMasters/_rels/slideMaster1.xml.rels",
         &build_rels_xml(&[
             (
@@ -180,16 +139,9 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
             ("rId2".into(), REL_THEME, "../theme/theme1.xml".into()),
         ]),
     )?;
-
-    write_str_part(
+    write_xml(&mut zip, "ppt/slideLayouts/slideLayout1.xml", &build_layout_xml())?;
+    write_xml(
         &mut zip,
-        opts,
-        "ppt/slideLayouts/slideLayout1.xml",
-        &build_layout_xml(),
-    )?;
-    write_str_part(
-        &mut zip,
-        opts,
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
         &build_rels_xml(&[(
             "rId1".into(),
@@ -197,74 +149,188 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
             "../slideMasters/slideMaster1.xml".into(),
         )]),
     )?;
-
-    write_str_part(&mut zip, opts, "ppt/theme/theme1.xml", &build_theme_xml())?;
-    write_str_part(
+    write_xml(&mut zip, "ppt/theme/theme1.xml", &build_theme_xml())?;
+    write_xml(
         &mut zip,
-        opts,
         "ppt/tableStyles.xml",
-        &format!(r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}"/>"#),
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
+        ),
     )?;
 
-    for ((slide_path, slide_xml, _, notes_entry), (rels_path, rels_xml)) in
-        slide_parts.into_iter().zip(all_slide_rels.into_iter())
-    {
-        write_str_part(&mut zip, opts, &slide_path, &slide_xml)?;
-        write_str_part(&mut zip, opts, &rels_path, &rels_xml)?;
-        if let Some((notes_path, notes_xml)) = notes_entry {
-            write_str_part(&mut zip, opts, &notes_path, &notes_xml)?;
-        }
-    }
+    // Single deterministic streaming pass over slides, notes, rels, and media.
+    let mut next_img = 1usize;
+    for (idx, slide) in session.slides().iter().enumerate() {
+        let num = idx + 1;
+        let mut slide_rels: Vec<(String, &str, String)> = vec![(
+            "rId1".into(),
+            REL_LAYOUT,
+            "../slideLayouts/slideLayout1.xml".into(),
+        )];
+        let mut next_rid = 2usize;
 
-    for (path, bytes) in media_parts {
-        zip.start_file(path, opts)?;
-        zip.write_all(&bytes)?;
+        if !slide.notes.is_empty() {
+            let rid = format!("rId{next_rid}");
+            next_rid += 1;
+            slide_rels.push((
+                rid,
+                REL_NOTES,
+                format!("../notesSlides/notesSlide{num}.xml"),
+            ));
+            let notes_xml = build_notes_xml(&slide.notes);
+            write_xml(
+                &mut zip,
+                &format!("ppt/notesSlides/notesSlide{num}.xml"),
+                &notes_xml,
+            )?;
+        }
+
+        let mut img_rids: Vec<(usize, String)> = Vec::new();
+        for (el_idx, el) in slide.elements.iter().enumerate() {
+            if let ElementKind::Image { format, bytes, .. } = &el.kind {
+                let ext = match format {
+                    ImageFormat::Png => "png",
+                    ImageFormat::Jpeg => "jpg",
+                };
+                let filename = format!("image{next_img}.{ext}");
+                next_img += 1;
+                let rid = format!("rId{next_rid}");
+                next_rid += 1;
+                slide_rels.push((rid.clone(), REL_IMAGE, format!("../media/{filename}")));
+                img_rids.push((el_idx, rid));
+
+                entries += 1;
+                ensure!(
+                    entries <= MAX_ARCHIVE_ENTRIES,
+                    "archive entry count exceeds reader limit"
+                );
+                total_uncompressed = total_uncompressed.saturating_add(bytes.len());
+                ensure!(
+                    total_uncompressed <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+                    "archive expanded size exceeds 64 MiB reader limit"
+                );
+                zip.start_file(format!("ppt/media/{filename}"), opts)?;
+                zip.write_all(bytes)?;
+            }
+        }
+
+        let slide_xml = build_slide_xml(slide, &img_rids);
+        let rels_xml = build_rels_xml(&slide_rels);
+        write_xml(&mut zip, &format!("ppt/slides/slide{num}.xml"), &slide_xml)?;
+        write_xml(
+            &mut zip,
+            &format!("ppt/slides/_rels/slide{num}.xml.rels"),
+            &rels_xml,
+        )?;
     }
 
     let cursor = zip.finish()?;
     Ok(cursor.into_inner())
 }
 
-/// Atomically save a `DeckSession` to `target` via a sibling temporary file + rename.
-pub fn save_pptx_atomic(session: &DeckSession, target: &Path) -> Result<()> {
-    let bytes = write_pptx_bytes(session)?;
+/// Atomically write raw bytes to `target` using exclusive temporary-file creation (`create_new`),
+/// fsync, rename, and contributing-input identity protection.
+pub fn write_bytes_atomic(
+    bytes: &[u8],
+    target: &Path,
+    protected_input: Option<&Path>,
+    allow_overwrite: bool,
+) -> Result<()> {
+    ensure!(
+        !protected_input.is_some_and(|src| same_file_identity(src, target)),
+        "refusing to overwrite protected input file"
+    );
+    ensure!(
+        allow_overwrite || !target.exists(),
+        "destination file already exists (pass --force to overwrite)"
+    );
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     let stem = target
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("deck.pptx");
     let pid = std::process::id();
-    let mut temp = parent.join(format!(".{stem}.tmp.{pid}"));
-    let mut attempt = 0u32;
-    while temp.exists() && attempt < 64 {
-        attempt += 1;
-        temp = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
+    let mut created: Option<(PathBuf, fs::File)> = None;
+    for attempt in 0u32..64 {
+        let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err).context("create temporary file"),
+        }
     }
-    fs::write(&temp, &bytes).context("write temporary presentation")?;
+    let Some((temp, mut file)) = created else {
+        bail!("failed to allocate unique temporary file");
+    };
+    if let Err(err) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temp);
+        return Err(err).context("write temporary file");
+    }
+    drop(file);
     if let Err(err) = fs::rename(&temp, target) {
         let _ = fs::remove_file(&temp);
-        return Err(err).context("commit presentation file");
+        return Err(err).context("commit saved file");
     }
     Ok(())
 }
 
-fn write_str_part(
-    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
-    opts: SimpleFileOptions,
-    path: &str,
-    content: &str,
+/// Atomically save a `DeckSession` to `target` with exclusive temp-file creation and optional
+/// overwrite / contributing-input protection.
+pub fn save_pptx_atomic(
+    session: &DeckSession,
+    target: &Path,
+    protected_input: Option<&Path>,
+    allow_overwrite: bool,
 ) -> Result<()> {
-    zip.start_file(path, opts)?;
-    zip.write_all(content.as_bytes())?;
-    Ok(())
+    let bytes = write_pptx_bytes(session)?;
+    write_bytes_atomic(&bytes, target, protected_input, allow_overwrite)
+}
+
+/// Return `true` if `a` and `b` denote the same file (direct equality, canonical path, or inode).
+pub fn same_file_identity(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if fs::canonicalize(a)
+        .ok()
+        .zip(fs::canonicalize(b).ok())
+        .is_some_and(|(ca, cb)| ca == cb)
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fs::metadata(a)
+            .ok()
+            .zip(fs::metadata(b).ok())
+            .is_some_and(|(ma, mb)| ma.dev() == mb.dev() && ma.ino() == mb.ino())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn px_to_emu(px: f32) -> i64 {
     (px as f64 * EMU_PER_PX).round() as i64
 }
 
-fn hex_rgb(c: [u8; 4]) -> String {
-    format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+fn append_srgb_clr(out: &mut String, c: [u8; 4]) {
+    let hex = format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+    if c[3] == 255 {
+        let _ = write!(out, r#"<a:srgbClr val="{hex}"/>"#);
+    } else {
+        let alpha = ((c[3] as f64 / 255.0) * 100_000.0).round() as u32;
+        let _ = write!(
+            out,
+            r#"<a:srgbClr val="{hex}"><a:alpha val="{alpha}"/></a:srgbClr>"#
+        );
+    }
 }
 
 fn xml_escape(input: &str) -> String {
@@ -350,8 +416,10 @@ fn build_layout_xml() -> String {
 }
 
 fn build_theme_xml() -> String {
+    // ECMA-376 DrawingML compliant: majorFont/minorFont include latin/ea/cs, and each style list
+    // in fmtScheme contains the schema-required minimum of 3 entries.
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="{NS_A}" name="Shara2e7"><a:themeElements><a:clrScheme name="Default"><a:dk1><a:srgbClr val="1C2026"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="334155"/></a:dk2><a:lt2><a:srgbClr val="F1F5F9"/></a:lt2><a:accent1><a:srgbClr val="2563EB"/></a:accent1><a:accent2><a:srgbClr val="059669"/></a:accent2><a:accent3><a:srgbClr val="D97706"/></a:accent3><a:accent4><a:srgbClr val="DC2626"/></a:accent4><a:accent5><a:srgbClr val="7C3AED"/></a:accent5><a:accent6><a:srgbClr val="0891B2"/></a:accent6><a:hlink><a:srgbClr val="1D4ED8"/></a:hlink><a:folHlink><a:srgbClr val="6D28D9"/></a:folHlink></a:clrScheme><a:fontScheme name="Default"><a:majorFont><a:latin typeface="DejaVu Sans"/></a:majorFont><a:minorFont><a:latin typeface="DejaVu Sans"/></a:minorFont></a:fontScheme><a:fmtScheme name="Default"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="{NS_A}" name="Shara2e7"><a:themeElements><a:clrScheme name="Default"><a:dk1><a:srgbClr val="1C2026"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="334155"/></a:dk2><a:lt2><a:srgbClr val="F1F5F9"/></a:lt2><a:accent1><a:srgbClr val="2563EB"/></a:accent1><a:accent2><a:srgbClr val="059669"/></a:accent2><a:accent3><a:srgbClr val="D97706"/></a:accent3><a:accent4><a:srgbClr val="DC2626"/></a:accent4><a:accent5><a:srgbClr val="7C3AED"/></a:accent5><a:accent6><a:srgbClr val="0891B2"/></a:accent6><a:hlink><a:srgbClr val="1D4ED8"/></a:hlink><a:folHlink><a:srgbClr val="6D28D9"/></a:folHlink></a:clrScheme><a:fontScheme name="Default"><a:majorFont><a:latin typeface="DejaVu Sans"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="DejaVu Sans"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Default"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="28575"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
     )
 }
 
@@ -372,9 +440,12 @@ fn build_notes_xml(notes: &str) -> String {
 
 fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> String {
     let show_attr = if slide.hidden { r#" show="0""# } else { "" };
-    let bg_hex = hex_rgb(slide.background);
     let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show_attr}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="{bg_hex}"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show_attr}><p:cSld><p:bg><p:bgPr><a:solidFill>"#
+    );
+    append_srgb_clr(&mut s, slide.background);
+    s.push_str(
+        r#"</a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
     );
 
     for (el_idx, el) in slide.elements.iter().enumerate() {
@@ -420,21 +491,17 @@ fn append_element_xml(out: &mut String, shape_id: usize, el: &SlideElement, img_
                 r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom>"#
             );
             if let Some(c) = fill {
-                let _ = write!(
-                    out,
-                    r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
-                    hex_rgb(*c)
-                );
+                out.push_str("<a:solidFill>");
+                append_srgb_clr(out, *c);
+                out.push_str("</a:solidFill>");
             } else {
                 out.push_str("<a:noFill/>");
             }
             if let Some((sc, sw)) = stroke {
                 let w_emu = px_to_emu(sw.max(0.5));
-                let _ = write!(
-                    out,
-                    r#"<a:ln w="{w_emu}"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:ln>"#,
-                    hex_rgb(*sc)
-                );
+                let _ = write!(out, r#"<a:ln w="{w_emu}"><a:solidFill>"#);
+                append_srgb_clr(out, *sc);
+                out.push_str("</a:solidFill></a:ln>");
             } else {
                 out.push_str("<a:ln><a:noFill/></a:ln>");
             }
@@ -446,10 +513,15 @@ fn append_element_xml(out: &mut String, shape_id: usize, el: &SlideElement, img_
             }
             out.push_str("</p:sp>");
         }
-        ElementKind::Table { col_widths, rows } => {
+        ElementKind::Table {
+            rtl,
+            col_widths,
+            rows,
+        } => {
+            let rtl_attr = if *rtl { r#" rtl="1""# } else { "" };
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"{rtl_attr}/><a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
@@ -466,11 +538,9 @@ fn append_element_xml(out: &mut String, shape_id: usize, el: &SlideElement, img_
                     }
                     out.push_str("</a:txBody><a:tcPr>");
                     if let Some(fill) = cell.fill {
-                        let _ = write!(
-                            out,
-                            r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
-                            hex_rgb(fill)
-                        );
+                        out.push_str("<a:solidFill>");
+                        append_srgb_clr(out, fill);
+                        out.push_str("</a:solidFill>");
                     }
                     out.push_str("</a:tcPr></a:tc>");
                 }
@@ -511,10 +581,14 @@ fn append_paragraphs_xml(out: &mut String, paragraphs: &[TextParagraph]) {
             let b_attr = if run.bold { r#" b="1""# } else { "" };
             let i_attr = if run.italic { r#" i="1""# } else { "" };
             let u_attr = if run.underline { r#" u="sng""# } else { "" };
-            let hex = hex_rgb(run.color);
             let _ = write!(
                 out,
-                r#"<a:r><a:rPr sz="{sz}"{b_attr}{i_attr}{u_attr}><a:solidFill><a:srgbClr val="{hex}"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r>"#,
+                r#"<a:r><a:rPr sz="{sz}"{b_attr}{i_attr}{u_attr}><a:solidFill>"#
+            );
+            append_srgb_clr(out, run.color);
+            let _ = write!(
+                out,
+                r#"</a:solidFill></a:rPr><a:t>{}</a:t></a:r>"#,
                 xml_escape(&run.text)
             );
         }
@@ -527,9 +601,25 @@ mod tests {
     use super::*;
     use crate::edit::{SlideAspect, SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
+    use std::sync::Arc;
+
+    fn tiny_png() -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut buf, 2, 2);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            let pixels = [
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+            ];
+            writer.write_image_data(&pixels).unwrap();
+        }
+        buf
+    }
 
     #[test]
-    fn pptx_roundtrip_preserves_slides_hidden_notes_rtl_shapes_and_tables() {
+    fn pptx_roundtrip_preserves_slides_hidden_notes_rtl_alpha_images_and_tables() {
         let mut s = DeckSession::new_with_layout(
             SlideAspect::Widescreen16x9,
             SlideLayoutKind::Title,
@@ -542,11 +632,13 @@ mod tests {
             .add_slide(Some(0), SlideLayoutKind::TitleAndContent, true)
             .unwrap();
         s.set_slide_hidden(s2, true).unwrap();
+        s.set_slide_background(s2, [240, 244, 250, 128]).unwrap();
         s.set_slide_notes(s2, "ملاحظة عربية".into()).unwrap();
         s.add_element(
             s2,
             Box2::new(60.0, 320.0, 420.0, 140.0),
             ElementKind::Table {
+                rtl: true,
                 col_widths: vec![210.0, 210.0],
                 rows: vec![TableRow {
                     height: 45.0,
@@ -558,10 +650,45 @@ mod tests {
             },
         )
         .unwrap();
+        s.add_element(
+            s2,
+            Box2::new(520.0, 320.0, 80.0, 80.0),
+            ElementKind::Image {
+                format: ImageFormat::Png,
+                bytes: Arc::from(tiny_png()),
+                alt: "Sample PNG".into(),
+            },
+        )
+        .unwrap();
 
         let bytes = write_pptx_bytes(&s).unwrap();
-        // Deterministic output: two consecutive writes must match byte-for-byte.
         assert_eq!(bytes, write_pptx_bytes(&s).unwrap());
+
+        // Verify schema-required theme font and style list elements + tableStyles def attr.
+        let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut theme_xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("ppt/theme/theme1.xml").unwrap(),
+            &mut theme_xml,
+        )
+        .unwrap();
+        assert!(theme_xml.contains("<a:ea "));
+        assert!(theme_xml.contains("<a:cs "));
+        let mut tbl_styles = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("ppt/tableStyles.xml").unwrap(),
+            &mut tbl_styles,
+        )
+        .unwrap();
+        assert!(tbl_styles.contains("def=\""));
+        let mut slide2_xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("ppt/slides/slide2.xml").unwrap(),
+            &mut slide2_xml,
+        )
+        .unwrap();
+        assert!(slide2_xml.contains("a:alpha"));
+        assert!(slide2_xml.contains("rtl=\"1\""));
 
         let deck = crate::open(&bytes).unwrap();
         assert_eq!(deck.len(), 2);
@@ -584,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn xml_escape_neutralizes_injection_and_control_chars() {
+    fn xml_escape_and_atomic_save_guards() {
         let mut s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
         s.set_slide_notes(0, "a < b & \"c\" \x00\x07 end".into())
             .unwrap();
@@ -592,5 +719,16 @@ mod tests {
         let slide = deck.slide(0).unwrap();
         assert_eq!(slide.notes, "a < b & \"c\"  end");
         assert!(deck.external.is_empty());
+
+        let dir = std::env::temp_dir().join(format!("shara2e7-save-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("deck.pptx");
+        let _ = fs::remove_file(&p);
+        save_pptx_atomic(&s, &p, None, false).unwrap();
+        assert!(save_pptx_atomic(&s, &p, None, false).is_err());
+        assert!(save_pptx_atomic(&s, &p, Some(&p), true).is_err());
+        save_pptx_atomic(&s, &p, None, true).unwrap();
+        let _ = fs::remove_file(&p);
+        let _ = fs::remove_dir(&dir);
     }
 }
