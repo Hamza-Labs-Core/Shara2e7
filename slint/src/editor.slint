@@ -228,7 +228,7 @@ export component EditorWindow inherits Window {
                         x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
                         for i in root.count: Rectangle {
                             height: 130px;
-                            property <bool> skipped: root.epoch >= 0 && root.hidden(i);
+                            property <bool> skipped: root.hidden(i);
                             Rectangle {
                                 x: 10px; y: 8px; width: parent.width - 20px; height: 110px;
                                 border-width: 1.5px; border-radius: 8px;
@@ -236,7 +236,7 @@ export component EditorWindow inherits Window {
                                 background: thumb-tap.has-hover ? Maktab.hover : Maktab.subtle;
                                 Image {
                                     x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
-                                    source: root.epoch >= 0 ? root.thumbnail(i) : @image-url("../../assets/logo.png");
+                                    source: i == root.current && root.frame.width > 0 ? root.frame : root.thumbnail(i);
                                     image-fit: contain; opacity: skipped ? 0.42 : 1;
                                 }
                                 Rectangle {
@@ -303,8 +303,8 @@ export component EditorWindow inherits Window {
                         property <float> dy: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
                         property <float> cosine: Math.cos(root.selection.angle * 1deg);
                         property <float> sine: Math.sin(root.selection.angle * 1deg);
-                        property <float> dw: max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
-                        property <float> dh: max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
+                        property <float> dw: hx == 0 ? 0 : max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
+                        property <float> dh: hy == 0 ? 0 : max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
                         property <bool> resizing: hx != 0 || hy != 0;
                         property <float> left: root.selection.left + (resizing ? (dw * hx * cosine - dh * hy * sine - dw) / 2 : dx);
                         property <float> top: root.selection.top + (resizing ? (dw * hx * sine + dh * hy * cosine - dh) / 2 : dy);

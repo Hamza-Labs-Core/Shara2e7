@@ -585,10 +585,7 @@ fn build_notes_xml(notes: &str) -> Result<String> {
     Ok(s)
 }
 
-pub(crate) fn build_slide_xml(
-    slide: &EditableSlide,
-    img_rids: &[(usize, String)],
-) -> Result<String> {
+fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Result<String> {
     ensure!(
         slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
         "slide text exceeds reader typography work budget"

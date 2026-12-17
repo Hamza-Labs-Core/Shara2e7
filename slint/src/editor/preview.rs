@@ -8,10 +8,11 @@ fn slide(deck: &DeckSession) -> Result<std::sync::Arc<shara2e7_core::Slide>> {
 }
 
 pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
-    let cache = Rc::new(RefCell::new(HashMap::<u64, (EditableSlide, Image)>::new()));
-    let thumbs = cache.clone();
+    let thumbs = RefCell::new(HashMap::<u64, (EditableSlide, Image)>::new());
+    let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
+        let _ = weak.upgrade().map(|ui| ui.get_epoch());
         let s = shared.borrow();
         let Some(page) = s.deck.slide(idx as usize) else {
             return Image::default();

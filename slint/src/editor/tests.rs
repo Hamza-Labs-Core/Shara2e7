@@ -103,6 +103,11 @@ fn save_export_and_reopen_editable_objects() {
     assert!(!ui.get_dirty());
     ui.invoke_notes_changed("Second".into());
     assert!(!ui.invoke_save_to(target.clone(), true));
+    let copy = path.with_extension("export.pptx");
+    assert!(ui.invoke_save_to(copy.to_string_lossy().as_ref().into(), true));
+    let exported = shara2e7_core::open(&std::fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(exported.slide(0).unwrap().notes, "Second");
+    std::fs::remove_file(copy).unwrap();
     assert!(ui.get_dirty());
     assert!(ui.invoke_save_to(target.clone(), false));
     let bytes = std::fs::read(&path).unwrap();
@@ -307,4 +312,41 @@ fn shape_presets_stacking_and_invalid_edits() {
     );
     assert!(ui.get_notes().is_empty());
     assert!(!ui.get_error().is_empty());
+}
+
+#[test]
+fn powerpoint_placeholders_and_tables_are_editable() {
+    for (bytes, table) in [
+        (
+            include_bytes!("../../../docs/pptx-text.pptx").as_slice(),
+            false,
+        ),
+        (
+            include_bytes!("../../../docs/pptx-table.pptx").as_slice(),
+            true,
+        ),
+    ] {
+        let source = shara2e7_core::open(bytes).unwrap();
+        let (session, flattened) = import_deck(&source).unwrap();
+        assert!(!flattened);
+        let elements = &session.slides()[0].elements;
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0].bounds.x, 40.);
+        let ElementKind::Shape { paragraphs, .. } = &elements[0].kind else {
+            panic!("missing title")
+        };
+        assert!(paragraphs[0].rtl && paragraphs[0].runs[0].bold);
+        assert_eq!(paragraphs[0].runs[0].font_size, 33.);
+        assert_eq!(paragraphs[0].plain_text(), "مدن على الماء");
+        if table {
+            assert!(
+                matches!(&elements[1].kind,ElementKind::Table{rows,rtl:true,..} if rows[1].cells[0].paragraphs[0].plain_text()=="الإسكندرية")
+            );
+        } else {
+            assert!(
+                matches!(&elements[1].kind,ElementKind::Shape{paragraphs,..} if paragraphs[0].rtl && paragraphs[0].plain_text().contains('\n'))
+            );
+        }
+        assert!(!session.to_deck().unwrap().slide(0).unwrap().truncated);
+    }
 }

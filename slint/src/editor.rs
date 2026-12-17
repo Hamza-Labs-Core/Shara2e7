@@ -568,7 +568,9 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
 
     let shared = state.clone();
+    let weak = ui.as_weak();
     ui.on_hidden(move |i| {
+        let _ = weak.upgrade().map(|ui| ui.get_epoch());
         shared
             .borrow()
             .deck
