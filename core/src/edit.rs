@@ -198,6 +198,7 @@ pub enum ShapeKind {
     Rect,
     RoundRect,
     Ellipse,
+    Diamond,
     Line,
     Arrow,
 }
@@ -446,9 +447,75 @@ pub struct DeckSession {
     undo: VecDeque<DeckSnapshot>,
     redo: VecDeque<DeckSnapshot>,
     history_bytes: usize,
+    importing: bool,
 }
 
 impl DeckSession {
+    /// Project a single slide for the editor's canvas and thumbnail workers.
+    /// The isolated session carries neither undo history nor unrelated media.
+    pub fn single_slide(&self, index: usize) -> Result<Self> {
+        let mut copy = Self::new_blank(SlideAspect::Custom {
+            width: self.width,
+            height: self.height,
+        })?;
+        copy.slides[0] = self.slide(index).context("invalid slide")?.clone();
+        copy.next_id = self.next_id;
+        Ok(copy)
+    }
+
+    /// Import supported DrawingML objects, preserving complex slides as rendered
+    /// pictures. The host supplies the rasterizer so core stays renderer-free.
+    pub fn import(
+        deck: &crate::Deck,
+        raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
+    ) -> Result<(Self, bool)> {
+        let first = deck.slide(0).context("empty presentation")?;
+        let mut session = Self::new_blank(SlideAspect::Custom {
+            width: first.page.width,
+            height: first.page.height,
+        })?;
+        let mut flattened = false;
+        session.importing = true;
+        ensure!(
+            deck.len() <= MAX_EDIT_SLIDES && !deck.any_truncated(),
+            "incomplete presentation"
+        );
+        for i in 0..deck.len() {
+            let slide = deck.slide(i).context("missing slide")?;
+            ensure!(!slide.truncated, "incomplete slide");
+            if i > 0 {
+                session.add_slide(None, SlideLayoutKind::Blank, false)?;
+            }
+            session.set_slide_notes(i, slide.notes.clone())?;
+            session.set_slide_hidden(i, deck.is_hidden(i))?;
+            let native = match &deck.inner.source {
+                crate::DeckSource::Pptx(src) => src.editable(i).ok(),
+                _ => None,
+            };
+            if let Some(source) = native {
+                session.set_slide_background(i, source.background)?;
+                for el in source.elements {
+                    let id = session.add_element(i, el.bounds, el.kind)?;
+                    session.slides[i].element_mut(id)?.rotation_deg = el.rotation_deg;
+                }
+            } else {
+                flattened = true;
+                session.add_element(
+                    i,
+                    slide.canvas(),
+                    ElementKind::Image {
+                        format: ImageFormat::Png,
+                        bytes: raster(&slide)?.into(),
+                        alt: String::new(),
+                    },
+                )?;
+            }
+        }
+        session.importing = false;
+        session.mark_clean();
+        Ok((session, flattened))
+    }
+
     /// Create a new single-slide blank deck with the given aspect ratio.
     pub fn new_blank(aspect: SlideAspect) -> Result<Self> {
         Self::new_with_layout(aspect, SlideLayoutKind::Blank, false)
@@ -472,6 +539,7 @@ impl DeckSession {
             undo: VecDeque::new(),
             redo: VecDeque::new(),
             history_bytes: 0,
+            importing: false,
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);
@@ -911,6 +979,44 @@ impl DeckSession {
         Ok(())
     }
 
+    /// Update both shape paints in one reversible operation.
+    pub fn set_shape_paint(
+        &mut self,
+        index: usize,
+        id: u64,
+        fill: Option<[u8; 4]>,
+        stroke: Option<([u8; 4], f32)>,
+    ) -> Result<()> {
+        let el = self
+            .slide(index)
+            .and_then(|s| s.element(id))
+            .context("missing element")?;
+        let ElementKind::Shape {
+            fill: old,
+            stroke: line,
+            ..
+        } = &el.kind
+        else {
+            bail!("expected shape")
+        };
+        ensure!(
+            stroke.is_none_or(|(_, w)| w.is_finite() && w > 0. && w <= 5376.),
+            "invalid stroke width"
+        );
+        if (*old, *line) == (fill, stroke) {
+            return Ok(());
+        }
+        self.push_undo();
+        if let ElementKind::Shape {
+            fill: f, stroke: s, ..
+        } = &mut self.slides[index].element_mut(id)?.kind
+        {
+            *f = fill;
+            *s = stroke;
+        }
+        Ok(())
+    }
+
     pub fn set_shape_paragraphs(
         &mut self,
         slide_index: usize,
@@ -1347,6 +1453,9 @@ impl DeckSession {
     }
 
     fn push_undo(&mut self) {
+        if self.importing {
+            return;
+        }
         for r in self.redo.drain(..) {
             self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
         }

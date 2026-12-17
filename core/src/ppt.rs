@@ -2,6 +2,7 @@
 use super::*;
 use nosos_text::Font;
 use paint::{Theme, picture, shape};
+mod editable;
 
 pub(super) struct PptxSource {
     parts: Parts,

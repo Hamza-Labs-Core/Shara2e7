@@ -585,7 +585,10 @@ fn build_notes_xml(notes: &str) -> Result<String> {
     Ok(s)
 }
 
-fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Result<String> {
+pub(crate) fn build_slide_xml(
+    slide: &EditableSlide,
+    img_rids: &[(usize, String)],
+) -> Result<String> {
     ensure!(
         slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
         "slide text exceeds reader typography work budget"
@@ -647,6 +650,7 @@ fn append_element_xml(
                 ShapeKind::TextBox | ShapeKind::Rect => "rect",
                 ShapeKind::RoundRect => "roundRect",
                 ShapeKind::Ellipse => "ellipse",
+                ShapeKind::Diamond => "diamond",
                 ShapeKind::Line => "line",
                 ShapeKind::Arrow => "rightArrow",
             };
