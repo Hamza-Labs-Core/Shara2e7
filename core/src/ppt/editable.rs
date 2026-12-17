@@ -106,7 +106,14 @@ impl PptxSource {
             if !bg.is_element() {
                 bg = source.child("bg");
             }
-            for n in source.child("spTree").children().filter(Node::is_element) {
+            // The shared XML reader represents a missing part with <empty/>.
+            // A missing child is the document root, whose children include that
+            // sentinel. Only iterate actual drawing trees.
+            let tree = source.child("spTree");
+            if !tree.is_element() {
+                continue;
+            }
+            for n in tree.children().filter(Node::is_element) {
                 if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
                     continue;
                 }
@@ -150,7 +157,9 @@ impl PptxSource {
             elements: vec![],
         };
         let mut remaining = MAX_DECK_MEDIA_BYTES;
-        for n in body.child("spTree").children().filter(Node::is_element) {
+        let tree = body.child("spTree");
+        ensure!(tree.is_element(), "missing slide artwork");
+        for n in tree.children().filter(Node::is_element) {
             if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
                 continue;
             }
