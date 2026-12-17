@@ -168,6 +168,88 @@ impl TextParagraph {
         out
     }
 
+    /// Apply a plain-text edit to rich text. Keep unchanged trailing paragraphs
+    /// aligned when lines are inserted or removed, and retain styles on both
+    /// sides of the edited span (including multibyte text).
+    pub fn reconcile(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
+        ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
+        let lines: Vec<_> = text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
+        ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+        let suffix = old
+            .iter()
+            .rev()
+            .zip(lines.iter().rev())
+            .take_while(|(p, line)| p.plain_text() == **line)
+            .count();
+        let mut result = Vec::with_capacity(lines.len());
+        for (i, line) in lines[..lines.len() - suffix].iter().enumerate() {
+            if let Some(p) = old.get(i).filter(|_| i < old.len() - suffix) {
+                let mut p = p.clone();
+                p.replace_text(line, size);
+                result.push(p);
+            } else if let Some(p) = result.last().or_else(|| old.first()) {
+                let mut run = p
+                    .runs
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| TextRun::plain("", size));
+                run.text = (*line).into();
+                result.push(Self {
+                    runs: vec![run],
+                    rtl: p.rtl,
+                    bullet: p.bullet,
+                    align: p.align,
+                });
+            } else {
+                result.push(Self::plain(*line, size, rtl));
+            }
+        }
+        result.extend_from_slice(&old[old.len() - suffix..]);
+        validate_paragraphs(&result)?;
+        Ok(result)
+    }
+
+    fn replace_text(&mut self, text: &str, size: f32) {
+        let old = self.plain_text();
+        if old == text {
+            return;
+        }
+        if self.runs.is_empty() {
+            self.runs.push(TextRun::plain(text, size));
+            return;
+        }
+        let prefix: usize = old
+            .chars()
+            .zip(text.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum();
+        let suffix: usize = old[prefix..]
+            .chars()
+            .rev()
+            .zip(text[prefix..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum();
+        let replacement = &text[prefix..text.len() - suffix];
+        let mut offset = 0;
+        let mut inserted = false;
+        for run in &mut self.runs {
+            let end = offset + run.text.len();
+            let start_byte = prefix.saturating_sub(offset).min(run.text.len());
+            let end_byte = (old.len() - suffix)
+                .saturating_sub(offset)
+                .min(run.text.len());
+            if !inserted && (prefix < end || end == old.len()) {
+                run.text.replace_range(start_byte..end_byte, replacement);
+                inserted = true;
+            } else if start_byte != end_byte {
+                run.text.replace_range(start_byte..end_byte, "");
+            }
+            offset = end;
+        }
+    }
+
     fn glyph_count(&self) -> usize {
         self.runs
             .iter()
@@ -1165,25 +1247,30 @@ impl DeckSession {
         rtl: bool,
     ) -> Result<()> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
-        let (old_bytes, old_glyphs) = match self.slides[slide_index].element(id) {
+        let cell = match self.slides[slide_index].element(id) {
             Some(SlideElement {
                 kind: ElementKind::Table { rows, .. },
                 ..
             }) => {
                 ensure!(row < rows.len(), "table row out of range");
                 ensure!(col < rows[row].cells.len(), "table column out of range");
-                (
-                    rows[row].cells[col].text_bytes(),
-                    rows[row].cells[col].glyph_count(),
-                )
+                &rows[row].cells[col]
             }
             Some(_) => bail!("element is not a table"),
             None => bail!("element not found"),
         };
+        let paragraphs = TextParagraph::reconcile(&cell.paragraphs, &text, 14., rtl)?;
+        if paragraphs == cell.paragraphs {
+            return Ok(());
+        }
+        let old_bytes = cell.text_bytes();
+        let old_glyphs = cell.glyph_count();
+        let new_bytes: usize = paragraphs.iter().map(TextParagraph::text_bytes).sum();
+        let new_glyphs: usize = paragraphs.iter().map(TextParagraph::glyph_count).sum();
         let next_slide_text = self.slides[slide_index]
             .body_text_bytes()
             .saturating_sub(old_bytes)
-            .saturating_add(text.len());
+            .saturating_add(new_bytes);
         ensure!(
             next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
             "slide text budget exceeded"
@@ -1191,7 +1278,7 @@ impl DeckSession {
         let next_slide_glyphs = self.slides[slide_index]
             .body_glyph_count()
             .saturating_sub(old_glyphs)
-            .saturating_add(text.chars().count());
+            .saturating_add(new_glyphs);
         ensure!(
             next_slide_glyphs <= MAX_SLIDE_GLYPHS,
             "slide glyph budget exceeded"
@@ -1199,7 +1286,7 @@ impl DeckSession {
         let next_total = self
             .total_text_bytes()
             .saturating_sub(old_bytes)
-            .saturating_add(text.len());
+            .saturating_add(new_bytes);
         ensure!(
             next_total <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
@@ -1207,7 +1294,7 @@ impl DeckSession {
         self.push_undo();
         if let ElementKind::Table { rows, .. } = &mut self.slides[slide_index].element_mut(id)?.kind
         {
-            rows[row].cells[col].paragraphs = vec![TextParagraph::plain(text, 14.0, rtl)];
+            rows[row].cells[col].paragraphs = paragraphs;
         }
         Ok(())
     }
@@ -1660,6 +1747,53 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn editing_cell_retains_mixed_runs_direction_and_paragraphs() {
+        let mut s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
+        let mut first = TextParagraph::plain("Item ", 18., false);
+        first.align = TextAlign::Center;
+        first.bullet = true;
+        let mut run = TextRun::plain("one", 23.)
+            .bold()
+            .with_color([20, 40, 80, 120]);
+        run.italic = true;
+        run.underline = true;
+        first.runs.push(run);
+        let last = TextParagraph::plain("العربية", 29., true);
+        let mut cell = TableCell::text("", false);
+        cell.paragraphs = vec![first.clone(), last.clone()];
+        let id = s
+            .add_element(
+                0,
+                Box2::new(10., 10., 300., 100.),
+                ElementKind::Table {
+                    rtl: true,
+                    col_widths: vec![300.],
+                    rows: vec![TableRow {
+                        height: 100.,
+                        cells: vec![cell.clone()],
+                    }],
+                },
+            )
+            .unwrap();
+        s.set_table_cell_text(0, id, 0, 0, "Item اثنان\nInserted\nالعربية".into(), true)
+            .unwrap();
+        first.runs[1].text = "اثنان".into();
+        let ElementKind::Table { rows, .. } = &s.slides()[0].elements[0].kind else {
+            panic!()
+        };
+        let lines = &rows[0].cells[0].paragraphs;
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], first);
+        assert_eq!(lines[1].plain_text(), "Inserted");
+        assert_eq!(lines[2], last);
+        s.undo();
+        let ElementKind::Table { rows, .. } = &s.slides()[0].elements[0].kind else {
+            panic!()
+        };
+        assert_eq!(rows[0].cells[0], cell);
     }
 
     #[test]

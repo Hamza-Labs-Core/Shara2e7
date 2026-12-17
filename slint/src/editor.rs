@@ -6,7 +6,7 @@ use shara2e7_core::{
     Box2, Deck,
     edit::{
         DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
-        TextAlign, TextParagraph, TextRun,
+        TextAlign, TextParagraph,
     },
     write::{write_bytes_atomic, write_pptx_bytes},
 };
@@ -275,37 +275,14 @@ impl State {
                 *rtl,
             );
         }
-        ensure!(
-            text.len() <= shara2e7_core::edit::MAX_SLIDE_BODY_TEXT_BYTES,
-            "text limit"
-        );
-        self.paragraphs(rtl, |lines| {
-            let mut next = Vec::new();
-            for (i, line) in text
-                .split('\n')
-                .take(shara2e7_core::edit::MAX_PARAGRAPHS_PER_BOX + 1)
-                .enumerate()
-            {
-                let old = &lines[i.min(lines.len() - 1)];
-                if old.plain_text() == line {
-                    next.push(old.clone());
-                    continue;
-                }
-                let mut run = old
-                    .runs
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| TextRun::plain("", 22.));
-                run.text = line.into();
-                next.push(TextParagraph {
-                    runs: vec![run],
-                    rtl: old.rtl,
-                    bullet: old.bullet,
-                    align: old.align,
-                });
-            }
-            *lines = next;
-        })
+        let ElementKind::Shape { paragraphs, .. } = &el.kind else {
+            bail!("expected shape")
+        };
+        let lines = TextParagraph::reconcile(paragraphs, &text, 22., rtl)?;
+        if &lines == paragraphs {
+            return Ok(());
+        }
+        self.deck.set_shape_paragraphs(self.index, el.id, lines)
     }
 
     fn action(&mut self, cmd: Command, rtl: bool) -> Result<()> {
