@@ -976,3 +976,107 @@ fn editor_handles_inherited_pic_masks_alt_text_limits_and_axis_aligned_lines() {
     let (_session_line, flat_line) = DeckSession::import(&d_line, |_| Ok(raster.clone())).unwrap();
     assert!(flat_line, "axis-aligned line should rasterize cleanly");
 }
+
+#[test]
+fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserves_surviving_para_meta()
+ {
+    use shara2e7_core::edit::{DeckSession, MAX_ALT_TEXT_BYTES, TextAlign, TextParagraph, TextRun};
+
+    // 1. P2-3: Master body placeholder supplies elliptical geometry inherited via layout type="pic".
+    let master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr><prstGeom prst="ellipse"/></spPr></sp></spTree></cSld></sldMaster>"#;
+    let layout = format!(
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="PicPh"/><nvPr><ph type="pic" idx="7"/></nvPr></nvSpPr><spPr>{BOX}</spPr></sp></spTree></cSld></sldLayout>"#
+    );
+    let pic_slide = slide(
+        r#"<pic><nvPicPr><cNvPr id="3" name="P"/><nvPr><ph idx="7"/></nvPr></nvPicPr><blipFill><blip embed="p0"/></blipFill><spPr/></pic>"#,
+    );
+    let data = png(16, 16);
+    let base = with_pictures(&[pic_slide], |_| ("test.png".into(), data.clone()));
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = vec![];
+    for k in 0..z.len() {
+        let mut f = z.by_index(k).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name == "ppt/masters/m.xml" {
+            parts.push(s(&name, master));
+            continue;
+        }
+        if name == "ppt/layouts/l.xml" {
+            parts.push(s(&name, layout.as_str()));
+            continue;
+        }
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut f, &mut v).unwrap();
+        parts.push((name, v));
+    }
+    let d_master = open(&archive(&parts)).unwrap();
+    let raster = png(32, 32);
+    let (_s_master, flat_master) = DeckSession::import(&d_master, |_| Ok(raster.clone())).unwrap();
+    assert!(
+        flat_master,
+        "master type=body elliptical mask inherited by slide pic must trigger raster fallback"
+    );
+
+    // 2. P2-4a: 33 pictures × 2,048-byte alt text (67,584 > 65,536) with crop fails hard before rasterization.
+    let alt_chunk = "a".repeat(MAX_ALT_TEXT_BYTES);
+    let mut pics_xml = String::new();
+    for i in 0..33 {
+        let crop = if i == 0 { r#"<srcRect l="1000"/>"# } else { "" };
+        pics_xml.push_str(&format!(
+            r#"<pic><nvPicPr><cNvPr id="{}" name="P{i}" descr="{alt_chunk}"/><nvPr/></nvPicPr><blipFill><blip embed="p0"/>{crop}</blipFill><spPr>{BOX}</spPr></pic>"#,
+            i + 2
+        ));
+    }
+    let d_alt_agg = open(&with_pictures(&[slide(&pics_xml)], |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let err_slide =
+        DeckSession::import(&d_alt_agg, |_| panic!("slide text limit bypassed")).unwrap_err();
+    assert!(
+        err_slide.to_string().contains("slide text budget"),
+        "{err_slide}"
+    );
+
+    // 3. P2-4b: 66 flattened slides × 64,000 bytes (4,224,000 > 4 MiB) fails hard on deck text budget.
+    let mut deck_pics_xml = String::new();
+    for i in 0..32 {
+        let crop = if i == 0 { r#"<srcRect l="1000"/>"# } else { "" };
+        deck_pics_xml.push_str(&format!(
+            r#"<pic><nvPicPr><cNvPr id="{}" name="P{i}" descr="{alt_chunk}"/><nvPr/></nvPicPr><blipFill><blip embed="p0"/>{crop}</blipFill><spPr>{BOX}</spPr></pic>"#,
+            i + 2
+        ));
+    }
+    let deck_slides: Vec<String> = (0..66).map(|_| slide(&deck_pics_xml)).collect();
+    let d_deck_agg = open(&with_pictures(&deck_slides, |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let err_deck = DeckSession::import(&d_deck_agg, |_| Ok(raster.clone())).unwrap_err();
+    assert!(
+        err_deck.to_string().contains("deck text budget"),
+        "{err_deck}"
+    );
+
+    // 4. P2-5: Deleting leading LTR bulleted paragraph preserves surviving RTL paragraph metadata.
+    let old = vec![
+        TextParagraph {
+            runs: vec![TextRun::plain("Header", 24.0)],
+            rtl: false,
+            bullet: true,
+            align: TextAlign::Left,
+        },
+        TextParagraph {
+            runs: vec![TextRun::plain("العربية", 20.0)],
+            rtl: true,
+            bullet: false,
+            align: TextAlign::Right,
+        },
+    ];
+    let reconciled = TextParagraph::reconcile(&old, "العربية", 18.0).unwrap();
+    assert_eq!(reconciled.len(), 1);
+    assert!(reconciled[0].rtl, "surviving RTL direction must be kept");
+    assert!(!reconciled[0].bullet, "deleted bullet must not leak");
+    assert_eq!(reconciled[0].align, TextAlign::Right);
+    assert_eq!(reconciled[0].runs[0].font_size, 20.0);
+}

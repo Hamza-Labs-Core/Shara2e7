@@ -78,13 +78,14 @@ fn unsupported(n: N, theme: &Theme) -> bool {
     }
 }
 
-fn paragraphs(theme: &Theme, body: N, layout: N) -> Vec<TextParagraph> {
+fn paragraphs(theme: &Theme, body: N, layout: N, master: N) -> Vec<TextParagraph> {
     let local = body.child("lstStyle").child("lvl1pPr");
     let inherited = layout.child("lstStyle").child("lvl1pPr");
+    let master_lvl = master.child("lstStyle").child("lvl1pPr");
     body.children()
         .filter(|p| p.tag() == "p")
         .map(|p| {
-            let props = [p.child("pPr"), local, inherited];
+            let props = [p.child("pPr"), local, inherited, master_lvl];
             let defaults = props.map(|n| n.child("defRPr"));
             let rtl = matches!(attr(&props, "rtl"), "1" | "true");
             TextParagraph {
@@ -102,7 +103,13 @@ fn paragraphs(theme: &Theme, body: N, layout: N) -> Vec<TextParagraph> {
                     .children()
                     .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))
                     .map(|r| {
-                        let pr = [r.child("rPr"), defaults[0], defaults[1], defaults[2]];
+                        let pr = [
+                            r.child("rPr"),
+                            defaults[0],
+                            defaults[1],
+                            defaults[2],
+                            defaults[3],
+                        ];
                         TextRun {
                             text: if r.tag() == "br" {
                                 "\n"
@@ -145,7 +152,12 @@ fn table(theme: &Theme, tbl: N) -> ElementKind {
                     .filter(|n| n.tag() == "tc")
                     .map(|cell| TableCell {
                         fill: paint_of(theme, cell.child("tcPr")),
-                        paragraphs: paragraphs(theme, cell.child("txBody"), cell.document().root()),
+                        paragraphs: paragraphs(
+                            theme,
+                            cell.child("txBody"),
+                            cell.document().root(),
+                            cell.document().root(),
+                        ),
                     })
                     .collect(),
             })
@@ -160,6 +172,7 @@ impl PptxSource {
         &self,
         index: usize,
         remaining: &mut usize,
+        remaining_text: &mut usize,
     ) -> Result<Option<EditableSlide>> {
         let path = self.slides[index].as_deref().context("missing slide")?;
         let mut pictures = paint::Pictures::default();
@@ -239,9 +252,12 @@ impl PptxSource {
                 ensure!(count <= MAX_ELEMENTS_PER_SLIDE, "element limit");
             }
             if n.tag() == "pic" {
+                let alt_len = n.find("cNvPr").a("descr").len();
+                ensure!(alt_len <= MAX_ALT_TEXT_BYTES, "image alt text too long");
+                slide_text_bytes = slide_text_bytes.saturating_add(alt_len);
                 ensure!(
-                    n.find("cNvPr").a("descr").len() <= MAX_ALT_TEXT_BYTES,
-                    "image alt text too long"
+                    slide_text_bytes <= MAX_SLIDE_BODY_TEXT_BYTES,
+                    "slide text budget exceeded"
                 );
             }
             if n.tag() == "sp" {
@@ -290,8 +306,12 @@ impl PptxSource {
                 *remaining = remaining.checked_sub(bytes.len()).context("media limit")?;
             }
         }
-        let mut placeholders = HashMap::new();
+        *remaining_text = remaining_text
+            .checked_sub(slide_text_bytes)
+            .context("deck text budget exceeded")?;
         let mut bg = body.child("bg");
+        let layout_tree = layout.root_element().child("cSld").child("spTree");
+        let master_tree = master.root_element().child("cSld").child("spTree");
         for layer in [layout.root_element(), master.root_element()] {
             let source = layer.child("cSld");
             if !bg.is_element() {
@@ -300,19 +320,17 @@ impl PptxSource {
             // The shared XML reader represents a missing part with <empty/>.
             // A missing child is the document root, whose children include that
             // sentinel. Only iterate actual drawing trees.
-            let tree = source.child("spTree");
-            if !tree.is_element() {
+            let layer_tree = source.child("spTree");
+            if !layer_tree.is_element() {
                 continue;
             }
-            for n in tree.children().filter(Node::is_element) {
+            for n in layer_tree.children().filter(Node::is_element) {
                 if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
                     continue;
                 }
-                let placeholder = ph(n);
-                if !placeholder.is_element() {
+                if !ph(n).is_element() {
                     return Ok(None);
                 }
-                placeholders.entry(placeholder.a("idx")).or_insert(n);
             }
         }
         let unsupported_tree = |node: N| {
@@ -321,6 +339,16 @@ impl PptxSource {
                     .descendants()
                     .filter(Node::is_element)
                     .any(|n| unsupported(n, theme))
+        };
+        let has_inherited_styling = |base: N| {
+            base.is_element()
+                && (base.child("style").is_element()
+                    || (base.child("spPr").is_element()
+                        && base
+                            .child("spPr")
+                            .children()
+                            .any(|c| c.is_element() && c.tag() != "xfrm"))
+                    || unsupported_tree(base))
         };
         if unsupported_tree(tree) || unsupported_tree(bg) {
             return Ok(None);
@@ -339,6 +367,7 @@ impl PptxSource {
             },
             elements: vec![],
         };
+        let none = doc.root();
         for n in tree.children().filter(Node::is_element) {
             if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
                 continue;
@@ -346,18 +375,56 @@ impl PptxSource {
             if !matches!(n.tag(), "sp" | "pic" | "graphicFrame") {
                 return Ok(None);
             }
+            // Resolve the complete slide -> layout -> master placeholder chain,
+            // matching the viewer's idx and type-based inheritance rules.
             let placeholder = ph(n);
-            let base = if placeholder.is_element() {
-                placeholders.get(placeholder.a("idx")).copied()
-            } else {
-                None
+            let mut chain = [n, none, none];
+            if placeholder.is_element() {
+                let mut kind = placeholder.a("type");
+                if layout_tree.is_element() {
+                    for l in layout_tree.children().filter(Node::is_element) {
+                        let p = ph(l);
+                        if !p.is_element() {
+                            continue;
+                        }
+                        if !placeholder.a("idx").is_empty() && p.a("idx") == placeholder.a("idx") {
+                            chain[1] = l;
+                            break;
+                        }
+                        if !kind.is_empty() && p.a("type") == kind && !chain[1].is_element() {
+                            chain[1] = l;
+                        }
+                    }
+                }
+                if kind.is_empty() {
+                    kind = ph(chain[1]).a("type");
+                }
+                if kind == "ctrTitle" {
+                    kind = "title";
+                }
+                if matches!(
+                    kind,
+                    "" | "obj" | "subTitle" | "pic" | "tbl" | "chart" | "media" | "dgm"
+                ) {
+                    kind = "body";
+                }
+                if master_tree.is_element() {
+                    for m in master_tree.children().filter(Node::is_element) {
+                        if ph(m).a("type") == kind {
+                            chain[2] = m;
+                            break;
+                        }
+                    }
+                }
             }
-            .unwrap_or(doc.root());
             let pr = n.child("spPr");
             let xf = if n.tag() == "graphicFrame" {
                 n.child("xfrm")
             } else {
-                first(&[pr, base.child("spPr")], "xfrm")
+                first(
+                    &[pr, chain[1].child("spPr"), chain[2].child("spPr")],
+                    "xfrm",
+                )
             };
             let o = xf.child("off");
             let e = xf.child("ext");
@@ -379,13 +446,8 @@ impl PptxSource {
             let kind = match n.tag() {
                 "sp" => {
                     if n.child("style").is_element()
-                        || base.child("style").is_element()
-                        || (base.child("spPr").is_element()
-                            && base
-                                .child("spPr")
-                                .children()
-                                .any(|c| c.is_element() && c.tag() != "xfrm"))
-                        || unsupported_tree(base)
+                        || has_inherited_styling(chain[1])
+                        || has_inherited_styling(chain[2])
                     {
                         return Ok(None);
                     }
@@ -407,19 +469,17 @@ impl PptxSource {
                         shape,
                         fill,
                         stroke,
-                        paragraphs: paragraphs(theme, n.child("txBody"), base.child("txBody")),
+                        paragraphs: paragraphs(
+                            theme,
+                            n.child("txBody"),
+                            chain[1].child("txBody"),
+                            chain[2].child("txBody"),
+                        ),
                     }
                 }
                 "graphicFrame" if n.find("tbl").is_element() => table(theme, n.find("tbl")),
                 "pic" => {
-                    if base.child("style").is_element()
-                        || (base.child("spPr").is_element()
-                            && base
-                                .child("spPr")
-                                .children()
-                                .any(|c| c.is_element() && c.tag() != "xfrm"))
-                        || unsupported_tree(base)
-                    {
+                    if has_inherited_styling(chain[1]) || has_inherited_styling(chain[2]) {
                         return Ok(None);
                     }
                     let id = n.child("blipFill").child("blip").a("embed");

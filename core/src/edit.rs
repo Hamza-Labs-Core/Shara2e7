@@ -334,6 +334,16 @@ impl TextParagraph {
         }
 
         // 3. Emit unchanged suffix (preserving existing hard & soft breaks and styles).
+        // When `current` is empty (e.g., an earlier paragraph and its trailing '\n' were
+        // deleted) and the surviving suffix starts right on an original paragraph boundary,
+        // adopt that surviving paragraph's direction, alignment, and bullet metadata.
+        if current.runs.is_empty() {
+            if let Some(pi) = para_spans.iter().position(|&(ps, _)| ps == old_mid_end) {
+                current.rtl = old[pi].rtl;
+                current.bullet = old[pi].bullet;
+                current.align = old[pi].align;
+            }
+        }
         for (pi, p) in old.iter().enumerate() {
             if pi > 0 {
                 let sep = para_spans[pi].0 - 1;
@@ -678,6 +688,7 @@ impl DeckSession {
         })?;
         let mut flattened = false;
         let mut remaining = MAX_DECK_MEDIA_BYTES;
+        let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
         ensure!(
             deck.len() <= MAX_EDIT_SLIDES && !deck.any_truncated(),
@@ -690,9 +701,14 @@ impl DeckSession {
                 session.add_slide(None, SlideLayoutKind::Blank, false)?;
             }
             session.set_slide_notes(i, slide.notes.clone())?;
+            remaining_text = remaining_text
+                .checked_sub(slide.notes.len())
+                .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
             let native = match &deck.inner.source {
-                crate::DeckSource::Pptx(src) => src.editable(i, &mut remaining)?,
+                crate::DeckSource::Pptx(src) => {
+                    src.editable(i, &mut remaining, &mut remaining_text)?
+                }
                 _ => None,
             };
             if let Some(source) = native {
