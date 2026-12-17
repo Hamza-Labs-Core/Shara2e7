@@ -1,0 +1,23 @@
+<svg width="128" height="128" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#ffdb99"/>
+      <stop offset=".53" stop-color="#ffa55d"/>
+      <stop offset="1" stop-color="#e37435"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#673018"/>
+      <stop offset="1" stop-color="#35160d"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".2" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff0d7"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tile)" d="M64 2C90 2 103 2 114 13S126 38 126 64 125 104 114 115 90 126 64 126 25 126 14 115 2 90 2 64 3 24 14 13 38 2 64 2Z"/>
+  <path fill="url(#ink)" d="M20 38Q20 24 34 24H94Q108 24 108 38V75Q108 89 94 89H70L78 103Q80 106 76 106H52Q48 106 50 103L58 89H34Q20 89 20 75Z"/>
+  <path fill="url(#paper)" d="M30 39Q30 34 35 34H93Q98 34 98 39V74Q98 79 93 79H35Q30 79 30 74Z"/>
+  <path fill="url(#ink)" d="M40 64Q40 61 43 61H49Q52 61 52 64V71H40Z"/>
+  <path fill="url(#ink)" d="M58 55Q58 52 61 52H67Q70 52 70 55V71H58Z"/>
+  <path fill="url(#ink)" d="M76 46Q76 43 79 43H85Q88 43 88 46V71H76Z"/>
+</svg>

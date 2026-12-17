@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="Shara2e7 logo" width="64" height="64">
+
 [![Made with Slint](https://slint.dev/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)
 
 # Shara2e7 · شرائح

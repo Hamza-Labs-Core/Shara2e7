@@ -21,6 +21,7 @@ slint::slint! {
  import { Button } from "std-widgets.slint";
  export component Audience inherits Window {
     title: "شرائح";
+    icon: @image-url("../assets/logo.png");
     background: black;
     in property <image> frame;
     callback step(int);
@@ -41,6 +42,7 @@ slint::slint! {
  }
  export component ViewerWindow inherits Window {
     title: "شرائح  •  Shara2e7";
+    icon: @image-url("../assets/logo.png");
     preferred-width: 1120px;
     preferred-height: 740px;
     forward-focus: view;
