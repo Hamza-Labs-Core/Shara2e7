@@ -11,10 +11,12 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+pub mod edit;
 mod odp;
 mod paint;
 mod ppt;
 mod typography;
+pub mod write;
 pub use typography::Paragraph;
 
 #[derive(Clone)]
