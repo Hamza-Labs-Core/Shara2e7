@@ -1,0 +1,625 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Standalone editor. Only this controller owns mutable document state.
+use crate::{Audience, image, next};
+use anyhow::{Context, Result, bail, ensure};
+use shara2e7_core::{
+    Box2, Deck,
+    edit::{
+        DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
+        TextAlign, TextParagraph, TextRun,
+    },
+    write::{write_bytes_atomic, write_pptx_bytes},
+};
+use slint::{Color, ComponentHandle, Image, SharedString};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+slint::slint! {
+    #[edition = "1.19"]
+    export { EditorWindow, Command, Selection, Paint } from "src/editor.slint";
+}
+
+mod preview;
+#[cfg(test)]
+mod tests;
+
+pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
+    DeckSession::import(
+        deck,
+        |s| Ok(shara2e7_render::render(s, 1280)?.encode_png()?),
+    )
+}
+
+struct State {
+    deck: DeckSession,
+    index: usize,
+    selected: Option<u64>,
+    cell: (usize, usize),
+    source: Option<PathBuf>,
+    saved: Option<(PathBuf, Vec<u8>)>,
+}
+
+fn color([r, g, b, a]: [u8; 4]) -> Color {
+    Color::from_argb_u8(a, r, g, b)
+}
+fn rgba(c: Color) -> [u8; 4] {
+    [c.red(), c.green(), c.blue(), c.alpha()]
+}
+
+impl State {
+    fn current(&self) -> &shara2e7_core::edit::EditableSlide {
+        &self.deck.slides()[self.index]
+    }
+    fn element(&self) -> Result<&SlideElement> {
+        self.selected
+            .and_then(|id| self.current().element(id))
+            .context("select an element")
+    }
+    fn select_slide(&mut self, index: usize) {
+        self.index = index.min(self.deck.slide_count() - 1);
+        self.selected = None;
+        self.cell = (0, 0);
+    }
+    fn sync(&mut self, ui: &EditorWindow) {
+        self.index = self.index.min(self.deck.slide_count() - 1);
+        if self.element().is_err() {
+            self.selected = None;
+        }
+        ui.set_count(self.deck.slide_count() as i32);
+        ui.set_current(self.index as i32);
+        ui.set_dirty(self.deck.is_dirty());
+        ui.set_can_undo(self.deck.can_undo());
+        ui.set_can_redo(self.deck.can_redo());
+        ui.set_slide_hidden(self.current().hidden);
+        ui.set_paper(color(self.current().background));
+        ui.set_notes(self.current().notes.as_str().into());
+        let mut s = Selection::default();
+        let mut text = String::new();
+        if let Ok(el) = self.element() {
+            let b = el.bounds;
+            s.active = true;
+            (s.left, s.top, s.w, s.h, s.angle) = (b.x, b.y, b.w, b.h, el.rotation_deg);
+            let lines = match &el.kind {
+                ElementKind::Shape {
+                    paragraphs,
+                    fill,
+                    stroke,
+                    ..
+                } => {
+                    s.shape = true;
+                    s.fill = fill.map(color).unwrap_or_default();
+                    s.stroke = stroke.map(|(c, _)| color(c)).unwrap_or_default();
+                    Some(paragraphs)
+                }
+                ElementKind::Table { rows, .. } => {
+                    let (r, c) = self.cell;
+                    s.cell = format!("{} × {}", r + 1, c + 1).into();
+                    rows.get(r)
+                        .and_then(|row| row.cells.get(c))
+                        .map(|cell| &cell.paragraphs)
+                }
+                _ => None,
+            };
+            if let Some(lines) = lines {
+                s.writable = true;
+                text = lines
+                    .iter()
+                    .map(TextParagraph::plain_text)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if let Some(p) = lines.first() {
+                    s.rtl = p.rtl;
+                    s.bullet = p.bullet;
+                    s.alignment = match p.align {
+                        TextAlign::Left => 0,
+                        TextAlign::Center => 1,
+                        TextAlign::Right => 2,
+                        TextAlign::Justify => 3,
+                    };
+                    if let Some(r) = p.runs.first() {
+                        s.bold = r.bold;
+                        s.italic = r.italic;
+                        s.underline = r.underline;
+                        s.ink = color(r.color);
+                        s.size = r.font_size;
+                    }
+                }
+            }
+        }
+        ui.set_body(text.into());
+        ui.set_selection(s);
+    }
+
+    fn hit(&mut self, x: f32, y: f32) {
+        self.selected = None;
+        for el in self.deck.slides()[self.index].elements.iter().rev() {
+            let b = el.bounds;
+            let (cx, cy) = b.center();
+            let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
+            let local_x = cx + (x - cx) * cos + (y - cy) * sin;
+            let local_y = cy - (x - cx) * sin + (y - cy) * cos;
+            if !b.contains(local_x, local_y) {
+                continue;
+            }
+            self.selected = Some(el.id);
+            self.cell = (0, 0);
+            if let ElementKind::Table {
+                rows,
+                col_widths,
+                rtl,
+            } = &el.kind
+            {
+                let mut dx = if *rtl {
+                    b.x + b.w - local_x
+                } else {
+                    local_x - b.x
+                };
+                let mut dy = local_y - b.y;
+                for (i, w) in col_widths.iter().enumerate() {
+                    dx -= w;
+                    if dx <= 0. {
+                        self.cell.1 = i;
+                        break;
+                    }
+                }
+                for (i, row) in rows.iter().enumerate() {
+                    dy -= row.height;
+                    if dy <= 0. {
+                        self.cell.0 = i;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
+        let w = self.deck.width();
+        let h = self.deck.height();
+        let (bw, bh, kind) = if cmd == Command::Table {
+            let bw = w * 0.6;
+            let bh = h * 0.3;
+            let mut rows = vec![
+                TableRow {
+                    height: bh / 3.,
+                    cells: vec![TableCell::text("", rtl); 3]
+                };
+                3
+            ];
+            for (i, c) in rows[0].cells.iter_mut().enumerate() {
+                *c = TableCell::text(
+                    format!("{} {}", if rtl { "عمود" } else { "Column" }, i + 1),
+                    rtl,
+                );
+                c.fill = Some([231, 240, 253, 255]);
+            }
+            (
+                bw,
+                bh,
+                ElementKind::Table {
+                    rtl,
+                    col_widths: vec![bw / 3.; 3],
+                    rows,
+                },
+            )
+        } else {
+            let shape = match cmd {
+                Command::TextBox => ShapeKind::TextBox,
+                Command::Rectangle => ShapeKind::Rect,
+                Command::Rounded => ShapeKind::RoundRect,
+                Command::Ellipse => ShapeKind::Ellipse,
+                Command::Diamond => ShapeKind::Diamond,
+                Command::Arrow => ShapeKind::Arrow,
+                _ => bail!("invalid preset"),
+            };
+            let text = shape == ShapeKind::TextBox;
+            let label = if !text {
+                ""
+            } else if rtl {
+                "نص جديد"
+            } else {
+                "New text"
+            };
+            (
+                w * if text { 0.42 } else { 0.25 },
+                h * if text { 0.16 } else { 0.25 },
+                ElementKind::Shape {
+                    shape,
+                    fill: (!text).then_some([231, 240, 253, 255]),
+                    stroke: (!text).then_some(([38, 134, 235, 255], 2.)),
+                    paragraphs: vec![TextParagraph::plain(label, 22., rtl)],
+                },
+            )
+        };
+        let stagger = (self.current().elements.len() % 7) as f32 * w.min(h) * 0.025;
+        let b = Box2::new((w - bw) / 2. + stagger, (h - bh) / 2. + stagger, bw, bh);
+        self.selected = Some(self.deck.add_element(self.index, b, kind)?);
+        self.cell = (0, 0);
+        Ok(())
+    }
+
+    fn paragraphs(
+        &mut self,
+        rtl: bool,
+        change: impl FnOnce(&mut Vec<TextParagraph>),
+    ) -> Result<()> {
+        let el = self.element()?;
+        let id = el.id;
+        let ElementKind::Shape { paragraphs, .. } = &el.kind else {
+            bail!("expected shape")
+        };
+        let mut lines = paragraphs.clone();
+        if lines.is_empty() {
+            lines.push(TextParagraph::plain("", 22., rtl));
+        }
+        change(&mut lines);
+        if &lines == paragraphs {
+            return Ok(());
+        }
+        self.deck.set_shape_paragraphs(self.index, id, lines)
+    }
+
+    fn edit_text(&mut self, text: String, rtl: bool) -> Result<()> {
+        let el = self.element()?;
+        if let ElementKind::Table { rtl, .. } = &el.kind {
+            return self.deck.set_table_cell_text(
+                self.index,
+                el.id,
+                self.cell.0,
+                self.cell.1,
+                text,
+                *rtl,
+            );
+        }
+        ensure!(
+            text.len() <= shara2e7_core::edit::MAX_SLIDE_BODY_TEXT_BYTES,
+            "text limit"
+        );
+        self.paragraphs(rtl, |lines| {
+            let mut next = Vec::new();
+            for (i, line) in text
+                .split('\n')
+                .take(shara2e7_core::edit::MAX_PARAGRAPHS_PER_BOX + 1)
+                .enumerate()
+            {
+                let old = &lines[i.min(lines.len() - 1)];
+                if old.plain_text() == line {
+                    next.push(old.clone());
+                    continue;
+                }
+                let mut run = old
+                    .runs
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| TextRun::plain("", 22.));
+                run.text = line.into();
+                next.push(TextParagraph {
+                    runs: vec![run],
+                    rtl: old.rtl,
+                    bullet: old.bullet,
+                    align: old.align,
+                });
+            }
+            *lines = next;
+        })
+    }
+
+    fn action(&mut self, cmd: Command, rtl: bool) -> Result<()> {
+        use Command::*;
+        let i = self.index;
+        match cmd {
+            Undo | Redo => {
+                let slide = self.current().id;
+                if cmd == Undo {
+                    self.deck.undo();
+                } else {
+                    self.deck.redo();
+                }
+                if let Some(index) = self.deck.slides().iter().position(|s| s.id == slide) {
+                    self.index = index;
+                }
+            }
+            Blank | Title | TitleContent | Columns => {
+                let layout = match cmd {
+                    Title => SlideLayoutKind::Title,
+                    TitleContent => SlideLayoutKind::TitleAndContent,
+                    Columns => SlideLayoutKind::TwoContent,
+                    _ => SlideLayoutKind::Blank,
+                };
+                let index = self.deck.add_slide(Some(i), layout, rtl)?;
+                self.select_slide(index);
+            }
+            Duplicate => {
+                let index = self.deck.duplicate_slide(i)?;
+                self.select_slide(index);
+            }
+            Earlier | Later => {
+                let to = if cmd == Earlier {
+                    i.saturating_sub(1)
+                } else {
+                    i + 1
+                };
+                self.deck.move_slide(i, to)?;
+                self.index = to;
+            }
+            RemoveSlide => {
+                self.deck.delete_slide(i)?;
+                self.select_slide(i);
+            }
+            Visibility => self.deck.set_slide_hidden(i, !self.current().hidden)?,
+            TextBox | Rectangle | Rounded | Ellipse | Diamond | Arrow | Table => {
+                self.insert(cmd, rtl)?
+            }
+            Front | Back | RemoveElement => {
+                let id = self.element()?.id;
+                match cmd {
+                    Front => self.deck.bring_to_front(i, id)?,
+                    Back => self.deck.send_to_back(i, id)?,
+                    _ => {
+                        self.deck.delete_element(i, id)?;
+                        self.selected = None;
+                    }
+                }
+            }
+            _ => self.paragraphs(rtl, |lines| {
+                for p in lines {
+                    match cmd {
+                        Ltr | Rtl => {
+                            p.rtl = cmd == Rtl;
+                            p.align = if p.rtl {
+                                TextAlign::Right
+                            } else {
+                                TextAlign::Left
+                            };
+                        }
+                        Left => p.align = TextAlign::Left,
+                        Center => p.align = TextAlign::Center,
+                        Right => p.align = TextAlign::Right,
+                        Bullet => p.bullet = !p.bullet,
+                        _ => {
+                            for run in &mut p.runs {
+                                match cmd {
+                                    Bold => run.bold = !run.bold,
+                                    Italic => run.italic = !run.italic,
+                                    Underline => run.underline = !run.underline,
+                                    Larger => run.font_size = (run.font_size + 2.).min(400.),
+                                    Smaller => run.font_size = (run.font_size - 2.).max(4.),
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            })?,
+        }
+        Ok(())
+    }
+
+    fn paint(&mut self, kind: Paint, c: Color) -> Result<()> {
+        let value = rgba(c);
+        if kind == Paint::Background {
+            return self.deck.set_slide_background(self.index, value);
+        }
+        if kind == Paint::Ink {
+            return self.paragraphs(false, |lines| {
+                for p in lines {
+                    for r in &mut p.runs {
+                        r.color = value;
+                    }
+                }
+            });
+        }
+        let el = self.element()?;
+        let ElementKind::Shape { fill, stroke, .. } = &el.kind else {
+            bail!("expected shape")
+        };
+        let next = (c.alpha() != 0).then_some(value);
+        let (fill, stroke) = if kind == Paint::Fill {
+            (next, *stroke)
+        } else {
+            (*fill, next.map(|v| (v, stroke.map_or(2., |s| s.1))))
+        };
+        let id = el.id;
+        self.deck.set_shape_paint(self.index, id, fill, stroke)
+    }
+
+    fn save(&mut self, path: &Path, export: bool) -> Result<()> {
+        ensure!(
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
+            "expected .pptx"
+        );
+        // Only a file published by this session, still byte-for-byte identical,
+        // is eligible for Save. Export always uses atomic no-replace.
+        let replace = if !export
+            && let Some((previous, bytes)) = &self.saved
+            && path == previous
+        {
+            use std::io::Read;
+            let meta = std::fs::symlink_metadata(path)?;
+            ensure!(
+                meta.is_file() && meta.len() == bytes.len() as u64,
+                "destination changed"
+            );
+            let mut data = vec![];
+            std::fs::File::open(path)?
+                .take(meta.len() + 1)
+                .read_to_end(&mut data)?;
+            ensure!(&data == bytes, "destination changed");
+            true
+        } else {
+            false
+        };
+        let bytes = write_pptx_bytes(&self.deck)?;
+        write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)?;
+        if !export {
+            self.saved = Some((path.into(), bytes));
+            self.deck.mark_clean();
+        }
+        Ok(())
+    }
+}
+
+fn label(path: &Path) -> SharedString {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .as_ref()
+        .into()
+}
+
+type SharedState = Rc<RefCell<State>>;
+
+fn update(
+    ui: &EditorWindow,
+    state: &SharedState,
+    redraw: bool,
+    change: impl FnOnce(&mut State) -> Result<()>,
+) {
+    let mut s = state.borrow_mut();
+    let result = change(&mut s);
+    s.sync(ui);
+    drop(s);
+    if result.is_err() {
+        ui.set_error(
+            if ui.get_ui_rtl() {
+                "تعذر تطبيق التعديل. تحقق من القيم وحدود الشريحة."
+            } else {
+                "Could not apply edit. Check the values and slide limits."
+            }
+            .into(),
+        );
+    } else {
+        ui.set_error(SharedString::default());
+        if redraw {
+            ui.invoke_refresh();
+        }
+    }
+}
+
+/// Open a standalone editor. The optional contributing input remains protected
+/// for the entire session, including after Save As.
+pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
+    let ui = EditorWindow::new()?;
+    ui.set_page_width(deck.width());
+    ui.set_page_height(deck.height());
+    if let Some(path) = &source {
+        ui.set_document_name(label(path));
+    }
+    let state = Rc::new(RefCell::new(State {
+        deck,
+        index: 0,
+        selected: None,
+        cell: (0, 0),
+        source,
+        saved: None,
+    }));
+    state.borrow_mut().sync(&ui);
+    // Callbacks use weak handles so closing an editor releases the session.
+    macro_rules! bind {
+        ($cb:ident, $render:expr, |$s:ident,$window:ident $(,$arg:ident)*| $body:block) => {{
+            let shared=state.clone();
+            let weak=ui.as_weak();
+            ui.$cb(move |$($arg),*|{
+                if let Some($window)=weak.upgrade(){
+                    update(&$window,&shared,$render,|$s|$body);
+                }
+            });
+        }};
+    }
+    bind!(on_action, true, |s, ui, cmd| {
+        s.action(cmd, ui.get_ui_rtl())
+    });
+    bind!(on_navigate, true, |s, ui, i| {
+        ensure!((0..ui.get_count()).contains(&i), "slide index");
+        s.select_slide(i as usize);
+        Ok(())
+    });
+    bind!(on_hit, false, |s, ui, x, y| {
+        s.hit(x, y);
+        Ok(())
+    });
+    bind!(on_bounds, true, |s, ui, x, y, w, h| {
+        let el = s.element()?;
+        let (id, b) = (el.id, el.bounds);
+        if (b.w, b.h) == (w, h) {
+            if (b.x, b.y) == (x, y) {
+                return Ok(());
+            }
+            s.deck.move_element(s.index, id, x - b.x, y - b.y)
+        } else {
+            s.deck.resize_element(s.index, id, Box2::new(x, y, w, h))
+        }
+    });
+    bind!(on_angle, true, |s, ui, angle| {
+        let id = s.element()?.id;
+        s.deck.rotate_element(s.index, id, angle)
+    });
+    bind!(on_notes_changed, false, |s, ui, notes| {
+        s.deck.set_slide_notes(s.index, notes.to_string())
+    });
+    bind!(on_text_changed, true, |s, ui, text| {
+        s.edit_text(text.to_string(), ui.get_ui_rtl())
+    });
+    bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
+
+    let shared = state.clone();
+    ui.on_hidden(move |i| {
+        shared
+            .borrow()
+            .deck
+            .slide(i as usize)
+            .is_some_and(|s| s.hidden)
+    });
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    ui.on_save_to(move |path, export| {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        let path = Path::new(path.as_str());
+        let mut s = shared.borrow_mut();
+        if s.save(path, export).is_err() {
+            ui.set_error(
+                if ui.get_ui_rtl() {
+                    "تعذر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقق من الأذونات."
+                } else {
+                    "Save failed. Choose an unused .pptx path and check write access."
+                }
+                .into(),
+            );
+            return false;
+        }
+        if !export {
+            ui.set_document_name(label(path));
+            ui.set_saved_path(path.to_string_lossy().as_ref().into());
+            ui.set_dirty(s.deck.is_dirty());
+        }
+        ui.set_error(SharedString::default());
+        true
+    });
+    preview::install(&ui, state)?;
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_end_show();
+            if ui.get_dirty() {
+                ui.set_confirm_close(true);
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+    let weak = ui.as_weak();
+    ui.on_discard(move || {
+        if let Some(ui) = weak.upgrade() {
+            let _ = ui.hide();
+        }
+    });
+    ui.invoke_refresh();
+    Ok(ui)
+}

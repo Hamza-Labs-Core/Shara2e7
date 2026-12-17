@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import Slides from viewer.slint for embedding, or bind a deck to ViewerWindow.
+mod editor;
+pub use editor::{EditorWindow, editor, import_deck};
+
 use anyhow::{Result, ensure};
 use shara2e7_core::{Deck, Slide};
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -370,10 +373,10 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let weak = ui.as_weak();
     let slides = deck.clone();
     ui.on_step(move |d| {
-        if let Some(ui) = weak.upgrade() {
-            if let Some(i) = next(&slides, ui.get_current(), d, ui.get_presenting()) {
-                ui.invoke_navigate(i)
-            }
+        if let Some(ui) = weak.upgrade()
+            && let Some(i) = next(&slides, ui.get_current(), d, ui.get_presenting())
+        {
+            ui.invoke_navigate(i)
         }
     });
     let weak = ui.as_weak();

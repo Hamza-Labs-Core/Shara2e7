@@ -288,9 +288,30 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+fn run_editor(args: &[OsString]) -> Result<()> {
+    ensure!(args.len() <= 1, "usage: shara2e7 edit [FILE]");
+    let source = args.first().map(PathBuf::from);
+    let (session, flattened) = if let Some(path) = &source {
+        let deck = shara2e7_core::open(&read_bounded(path)?)?;
+        shara2e7_slint::import_deck(&deck)?
+    } else {
+        (DeckSession::new_blank(SlideAspect::Widescreen16x9)?, false)
+    };
+    let ui = shara2e7_slint::editor(session, source)?;
+    ui.set_flattened(flattened);
+    ui.run()?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args.is_empty() {
+        return run_editor(&[]);
+    }
     if let Some(cmd) = args.first().and_then(|a| a.to_str()) {
+        if matches!(cmd, "edit" | "--edit") {
+            return run_editor(&args[1..]);
+        }
         if cmd == "new" {
             return run_cli_new(&args[1..]);
         }

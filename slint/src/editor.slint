@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: MPL-2.0
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Maktab, Strip, Tool, RailButton, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
+
+export enum Command {
+    undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
+    text-box, rectangle, rounded, ellipse, diamond, arrow, table, front, back, remove-element,
+    bold, italic, underline, smaller, larger, rtl, ltr, left, center, right, bullet
+}
+export enum Paint { background, ink, stroke, fill }
+export struct Selection {
+    active: bool, shape: bool, writable: bool, cell: string,
+    left: float, top: float, w: float, h: float, angle: float,
+    bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
+    size: float, ink: color, fill: color, stroke: color,
+}
+
+export component EditorWindow inherits Window {
+    title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + "  ·  Shara2e7";
+    icon: @image-url("../../assets/logo.png");
+    background: Maktab.page;
+    preferred-width: 1360px; preferred-height: 840px;
+    min-width: 940px; min-height: 560px;
+    default-font-size: 12.5px;
+    forward-focus: keys;
+
+    in-out property <bool> ui-rtl <=> Maktab.rtl;
+    in-out property <bool> dark <=> Maktab.dark;
+    in-out property <bool> rail-open: true;
+    in-out property <bool> inspector-open: true;
+    in-out property <bool> confirm-close;
+    in-out property <bool> flattened;
+    in-out property <string> error;
+    in property <string> document-name;
+    in property <string> saved-path;
+    in property <bool> dirty;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <int> count;
+    in property <int> current;
+    in property <bool> slide-hidden;
+    in property <color> paper;
+    in property <float> page-width: 960;
+    in property <float> page-height: 540;
+    in property <Selection> selection;
+    in-out property <string> notes;
+    in-out property <string> body;
+    in property <image> frame;
+    in property <int> epoch;
+
+    callback action(Command);
+    callback navigate(int);
+    callback hit(float,float);
+    callback bounds(float,float,float,float);
+    callback angle(float);
+    callback paint(Paint,color);
+    callback text-changed(string);
+    callback notes-changed(string);
+    callback refresh();
+    callback present(bool);
+    callback end-show();
+    callback discard();
+    callback save-to(string,bool) -> bool;
+    pure callback thumbnail(int) -> image;
+    pure callback hidden(int) -> bool;
+
+    private property <bool> grid;
+    private property <int> zoom: 100;
+    private property <bool> writing;
+    private property <bool> exporting;
+    private property <bool> inline-open;
+    private property <bool> modal: writing || confirm-close;
+    private property <length> slides-width: rail-open ? 224px : 0px;
+    private property <length> inspector-width: inspector-open ? 244px : 0px;
+
+    public function toggle-rail() { rail-open = !rail-open; }
+    public function toggle-inspector() { inspector-open = !inspector-open; }
+    public function toggle-language() { ui-rtl = !ui-rtl; }
+    public function toggle-theme() { dark = !dark; }
+    function run(cmd: Command) {
+        keys.focus(); inline-open = false; action(cmd);
+    }
+    function save(export-copy: bool) {
+        if !export-copy && saved-path != "" && save-to(saved-path, false) { return; }
+        exporting = export-copy;
+        writing = true;
+        target.text = export-copy ? "Export.pptx" : "Presentation.pptx";
+        target.focus(); target.select-all();
+    }
+    function submit() {
+        if save-to(target.text, exporting) { writing = false; keys.focus(); }
+    }
+    changed current => {
+        inline-open = false;
+        if current * 130px + film.content-y < 0px { film.content-y = -current * 130px; }
+        if (current + 1) * 130px + film.content-y > film.height {
+            film.content-y = min(0px, film.height - (current + 1) * 130px);
+        }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if root.modal {
+                if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
+                return reject;
+            }
+            if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
+            if e.modifiers.control {
+                if e.text == "s" || e.text == "S" { root.save(false); return accept; }
+                if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
+                if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
+            }
+            if e.text == Key.Escape { root.inline-open = false; keys.focus(); return accept; }
+            return reject;
+        }
+        key-pressed(e) => {
+            if root.modal { return reject; }
+            if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
+            if e.text == Key.PageDown && root.current + 1 < root.count { root.navigate(root.current + 1); return accept; }
+            if e.text == Key.PageUp && root.current > 0 { root.navigate(root.current - 1); return accept; }
+            return reject;
+        }
+
+        Rectangle {
+            width: 48px; x: root.ui-rtl ? parent.width - 48px : 0px;
+            background: #000000;
+            VerticalLayout {
+                padding-top: 11px; padding-bottom: 11px; spacing: 8px;
+                Rectangle {
+                    height: 34px;
+                    Image { width: 30px; height: 30px; source: @image-url("../../assets/logo.png"); }
+                }
+                RailButton { label: root.ui-rtl ? "الشرائح" : "Slides"; glyph: "◫"; active: root.rail-open; trigger => { root.toggle-rail(); } }
+                RailButton { label: root.ui-rtl ? "خصائص" : "Inspector"; glyph: "☷"; active: root.inspector-open; trigger => { root.toggle-inspector(); } }
+                RailButton { label: root.ui-rtl ? "شبكة" : "Grid"; glyph: "⊞"; active: root.grid; trigger => { root.grid = !root.grid; } }
+                Rectangle { vertical-stretch: 1; }
+                Rectangle { width: 20px; height: 1px; background: #ffffff24; }
+                RailButton { label: root.ui-rtl ? "تصدير" : "Export"; glyph: "⇩"; trigger => { root.save(true); } }
+            }
+        }
+        main := Rectangle {
+            x: root.ui-rtl ? 0px : 48px; width: parent.width - 48px;
+            Strip {
+                y: 0px; height: 46px; inset: 16px; gap: 8px; distribute: true;
+                Field {
+                    width: 104px; height: 30px;
+                    Text { text: "مكتب  Maktab"; color: Maktab.ink; font-size: 13px; font-weight: 600;
+                        horizontal-alignment: center; vertical-alignment: center; }
+                }
+                Text {
+                    text: root.document-name == "" ? (root.ui-rtl ? "عرض تقديمي جديد" : "Untitled presentation") : root.document-name;
+                    color: Maktab.ink; font-size: 13.5px; font-weight: 600; overflow: elide;
+                    width: min(main.width * 0.26, 310px);
+                    horizontal-alignment: root.ui-rtl ? right : left;
+                }
+                Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.dirty ? #e37435 : #6cbf86; }
+                Text { text: root.dirty ? (root.ui-rtl ? "غير محفوظ" : "Unsaved") : (root.ui-rtl ? "محفوظ" : "Saved");
+                    font-size: 11.5px; color: Maktab.muted; }
+                Rectangle { horizontal-stretch: 1; }
+                Tool { label: root.ui-rtl ? "حفظ" : "Save"; ghost: true; enabled: root.dirty || root.saved-path == ""; trigger => { root.save(false); } }
+                Tool { label: root.ui-rtl ? "تصدير ↓" : "Export ↓"; ghost: true; trigger => { root.save(true); } }
+                Tool { label: root.ui-rtl ? "عرض  ▷" : "▷  Present"; primary: true; trigger => { root.present(false); } }
+            }
+            Rectangle { y: 45px; height: 1px; background: Maktab.outer; }
+            Strip {
+                y: 46px; height: 44px; inset: 14px;
+                Tool { label: root.ui-rtl ? "↪" : "↩"; description: root.ui-rtl ? "تراجع" : "Undo"; size: 17px; enabled: root.can-undo; trigger => { root.run(Command.undo); } }
+                Tool { label: root.ui-rtl ? "↩" : "↪"; description: root.ui-rtl ? "إعادة" : "Redo"; size: 17px; enabled: root.can-redo; trigger => { root.run(Command.redo); } }
+                Separator {}
+                Tool { label: "A−"; enabled: root.selection.shape; trigger => { root.run(Command.smaller); } }
+                Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Maktab.muted; font-size: 12px; width: 40px; horizontal-alignment: center; }
+                Tool { label: "A+"; enabled: root.selection.shape; trigger => { root.run(Command.larger); } }
+                Separator {}
+                Tool { label: "B"; weight: 700; active: root.selection.bold; enabled: root.selection.shape; trigger => { root.run(Command.bold); } }
+                Tool { label: "I"; italic: true; active: root.selection.italic; enabled: root.selection.shape; trigger => { root.run(Command.italic); } }
+                Tool { label: "U̲"; active: root.selection.underline; enabled: root.selection.shape; trigger => { root.run(Command.underline); } }
+                Tool { label: "• ≡"; active: root.selection.bullet; enabled: root.selection.shape; trigger => { root.run(Command.bullet); } }
+                Separator {}
+                Tool { label: "¶ RTL"; active: root.selection.rtl; enabled: root.selection.shape; trigger => { root.run(Command.rtl); } }
+                Tool { label: "¶ LTR"; active: root.selection.shape && !root.selection.rtl; enabled: root.selection.shape; trigger => { root.run(Command.ltr); } }
+                Separator {}
+                Tool { label: root.ui-rtl ? "T  مربع نص" : "T  Text box"; trigger => { root.run(Command.text-box); } }
+                shape-button := Tool { label: root.ui-rtl ? "◇  شكل  ⌄" : "◇  Shape  ⌄"; trigger => { shapes.show(); } }
+                Tool { label: root.ui-rtl ? "⊞  جدول" : "⊞  Table"; trigger => { root.run(Command.table); } }
+                shapes := PopupWindow {
+                    x: shape-button.x; y: 40px; width: 158px; height: 162px;
+                    Rectangle { background: Maktab.page; border-radius: 8px; border-width: 1px; border-color: Maktab.outer; }
+                    VerticalLayout {
+                        padding: 6px;
+                        Tool { width: 146px; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { shapes.close(); root.run(Command.rectangle); } }
+                        Tool { width: 146px; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { shapes.close(); root.run(Command.rounded); } }
+                        Tool { width: 146px; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { shapes.close(); root.run(Command.ellipse); } }
+                        Tool { width: 146px; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { shapes.close(); root.run(Command.diamond); } }
+                        Tool { width: 146px; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { shapes.close(); root.run(Command.arrow); } }
+                    }
+                }
+            }
+            Rectangle { y: 89px; height: 1px; background: Maktab.inner; }
+
+            workspace := Rectangle {
+                y: 90px; height: main.height - 122px;
+                background: Maktab.stage;
+                Rectangle {
+                    x: root.ui-rtl ? parent.width - self.width : 0px;
+                    width: 224px; visible: root.rail-open; background: Maktab.page;
+                    Rectangle { x: root.ui-rtl ? 0px : 223px; width: 1px; background: Maktab.outer; }
+                    Rectangle {
+                        x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Maktab.chip;
+                        Strip {
+                            inset: 2px; gap: 0px;
+                            Tool { width: 98px; segment: true; active: true; label: root.ui-rtl ? "الشرائح" : "Slides"; trigger => { root.toggle-rail(); } }
+                            Tool { width: 98px; segment: true; label: root.ui-rtl ? "+ شريحة" : "+ Slide"; trigger => { layouts.show(); } }
+                        }
+                        layouts := PopupWindow {
+                            x: 0px; y: 30px; width: 200px; height: 132px;
+                            Rectangle { background: Maktab.page; border-radius: 8px; border-width: 1px; border-color: Maktab.outer; }
+                            VerticalLayout {
+                                padding: 6px;
+                                Tool { width: 188px; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
+                                Tool { width: 188px; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
+                                Tool { width: 188px; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
+                                Tool { width: 188px; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
+                            }
+                        }
+                    }
+                    Rectangle { y: 50px; height: 1px; background: Maktab.line; }
+                    film := ListView {
+                        x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
+                        for i in root.count: Rectangle {
+                            height: 130px;
+                            property <bool> skipped: root.epoch >= 0 && root.hidden(i);
+                            Rectangle {
+                                x: 10px; y: 8px; width: parent.width - 20px; height: 110px;
+                                border-width: 1.5px; border-radius: 8px;
+                                border-color: root.current == i ? Maktab.blue : Maktab.inner;
+                                background: thumb-tap.has-hover ? Maktab.hover : Maktab.subtle;
+                                Image {
+                                    x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+                                    source: root.epoch >= 0 ? root.thumbnail(i) : @image-url("../../assets/logo.png");
+                                    image-fit: contain; opacity: skipped ? 0.42 : 1;
+                                }
+                                Rectangle {
+                                    x: root.ui-rtl ? parent.width - self.width - 6px : 6px; y: 6px;
+                                    width: skipped ? 72px : 26px; height: 20px; border-radius: 4px;
+                                    background: root.current == i ? Maktab.info : Maktab.chip;
+                                    Text { text: (i + 1) + (skipped ? (root.ui-rtl ? " مخفية" : " Hidden") : "");
+                                        font-size: 11px; color: root.current == i ? Maktab.info-ink : Maktab.muted;
+                                        horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                thumb-tap := TouchArea { clicked => { keys.focus(); root.inline-open = false; root.navigate(i); } }
+                            }
+                        }
+                    }
+                    Rectangle { y: parent.height - 48px; height: 1px; background: Maktab.line; }
+                    Strip {
+                        y: parent.height - 47px; height: 47px; inset: 10px; gap: 2px;
+                        Tool { label: "⧉"; description: root.ui-rtl ? "تكرار" : "Duplicate"; size: 17px; trigger => { root.run(Command.duplicate); } }
+                        Tool { label: "↑"; enabled: root.current > 0; size: 16px; trigger => { root.run(Command.earlier); } }
+                        Tool { label: "↓"; enabled: root.current + 1 < root.count; size: 16px; trigger => { root.run(Command.later); } }
+                        Tool { label: root.slide-hidden ? (root.ui-rtl ? "إظهار" : "Show") : (root.ui-rtl ? "إخفاء" : "Hide"); active: root.slide-hidden; trigger => { root.run(Command.visibility); } }
+                        Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: root.count > 1; trigger => { root.run(Command.remove-slide); } }
+                    }
+                }
+
+                stage := Rectangle {
+                    x: root.ui-rtl ? root.inspector-width : root.slides-width;
+                    width: parent.width - root.inspector-width - root.slides-width;
+                    clip: true;
+                    property <length> unit: min((self.width - 64px) / root.page-width, (self.height - 64px) / root.page-height) * root.zoom / 100;
+                    property <length> pan-x;
+                    property <length> pan-y;
+                    slide := Rectangle {
+                        x: (parent.width - self.width) / 2 + stage.pan-x;
+                        y: (parent.height - self.height) / 2 + stage.pan-y;
+                        width: root.page-width * stage.unit; height: root.page-height * stage.unit;
+                        background: root.paper; border-width: 1px; border-color: Maktab.outer;
+                        border-radius: 10px;
+                        Image { source: root.frame; image-fit: fill; width: 100%; height: 100%; }
+                        if root.grid: Rectangle {
+                            for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }
+                            for i in 8: Rectangle { y: parent.height * (i + 1) / 9; height: 1px; background: #2686eb33; }
+                        }
+                    }
+                    drag := TouchArea {
+                        property <int> hx;
+                        property <int> hy;
+                        property <bool> moving;
+                        property <length> start-x;
+                        property <length> start-y;
+                        property <float> dx: moving ? (mouse-x - pressed-x) / stage.unit : 0;
+                        property <float> dy: moving ? (mouse-y - pressed-y) / stage.unit : 0;
+                        property <float> cosine: Math.cos(root.selection.angle * 1deg);
+                        property <float> sine: Math.sin(root.selection.angle * 1deg);
+                        property <float> dw: max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
+                        property <float> dh: max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
+                        property <bool> resizing: hx != 0 || hy != 0;
+                        property <float> left: root.selection.left + (resizing ? (dw * hx * cosine - dh * hy * sine - dw) / 2 : dx);
+                        property <float> top: root.selection.top + (resizing ? (dw * hx * sine + dh * hy * cosine - dh) / 2 : dy);
+                        property <float> local-x: (mouse-x - slide.x) / stage.unit - root.selection.left - root.selection.w / 2;
+                        property <float> local-y: (mouse-y - slide.y) / stage.unit - root.selection.top - root.selection.h / 2;
+                        property <float> rx: (local-x * cosine + local-y * sine);
+                        property <float> ry: (local-y * cosine - local-x * sine);
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                keys.focus(); root.inline-open = false;
+                                self.start-x = stage.pan-x; self.start-y = stage.pan-y;
+                                self.hx = 0; self.hy = 0;
+                                if root.selection.active {
+                                    if abs(abs(rx) - root.selection.w / 2) * stage.unit <= 6px &&
+                                        (abs(ry) * stage.unit <= 6px || abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px) { self.hx = rx < 0 ? -1 : 1; }
+                                    if abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px &&
+                                        (abs(rx) * stage.unit <= 6px || self.hx != 0) { self.hy = ry < 0 ? -1 : 1; }
+                                }
+                                if !resizing { root.hit((mouse-x - slide.x) / stage.unit, (mouse-y - slide.y) / stage.unit); }
+                                moving = root.selection.active;
+                            }
+                            if e.kind == PointerEventKind.up {
+                                if moving && (abs(dx) + abs(dy)) * stage.unit > 2px {
+                                    root.bounds(left, top, root.selection.w + dw, root.selection.h + dh);
+                                }
+                                moving = false; hx = 0; hy = 0;
+                            }
+                            if e.kind == PointerEventKind.cancel { moving = false; hx = 0; hy = 0; }
+                        }
+                        moved => {
+                            if self.pressed && !moving && root.zoom > 100 {
+                                stage.pan-x = start-x + mouse-x - pressed-x;
+                                stage.pan-y = start-y + mouse-y - pressed-y;
+                            }
+                        }
+                        double-clicked => {
+                            if root.selection.shape { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
+                        }
+                    }
+                    outline := Rectangle {
+                        visible: root.selection.active;
+                        x: slide.x + drag.left * stage.unit; y: slide.y + drag.top * stage.unit;
+                        width: (root.selection.w + drag.dw) * stage.unit; height: (root.selection.h + drag.dh) * stage.unit;
+                        transform-rotation: root.selection.angle * 1deg;
+                        border-color: Maktab.blue; border-width: 1.5px;
+                        for i in 9: Rectangle {
+                            visible: i != 4;
+                            x: parent.width * mod(i, 3) / 2 - 4px;
+                            y: parent.height * floor(i / 3) / 2 - 4px;
+                            width: 8px; height: 8px; background: white;
+                            border-width: 1px; border-color: Maktab.blue;
+                        }
+                        Rectangle {
+                            visible: root.inline-open; clip: true; background: Maktab.page;
+                            x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
+                            inline-input := TextInput {
+                                width: 100%; height: 100%; text <=> root.body; color: Maktab.ink;
+                                single-line: false; wrap: word-wrap; vertical-alignment: top;
+                                font-size: max(12px, root.selection.size * 1.333 * stage.unit);
+                                font-weight: root.selection.bold ? 700 : 400; font-italic: root.selection.italic;
+                                horizontal-alignment: root.selection.alignment == 2 ? right : root.selection.alignment == 1 ? center : left;
+                                edited => { root.text-changed(self.text); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: root.inspector-open; width: 244px;
+                    x: root.ui-rtl ? 0px : parent.width - self.width;
+                    background: Maktab.page;
+                    Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Maktab.outer; }
+                    inspect := ScrollView {
+                        x: 1px; width: 242px; content-width: self.visible-width;
+                        VerticalLayout {
+                            width: inspect.visible-width;
+                            if root.selection.active: VerticalLayout {
+                                padding: 14px; spacing: 7px;
+                                Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    NumberField { label: "X"; value: root.selection.left; commit(v) => { root.bounds(v, root.selection.top, root.selection.w, root.selection.h); } }
+                                    NumberField { label: "Y"; value: root.selection.top; commit(v) => { root.bounds(root.selection.left, v, root.selection.w, root.selection.h); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    NumberField { label: "W"; value: root.selection.w; commit(v) => { root.bounds(root.selection.left, root.selection.top, v, root.selection.h); } }
+                                    NumberField { label: "H"; value: root.selection.h; commit(v) => { root.bounds(root.selection.left, root.selection.top, root.selection.w, v); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
+                                    NumberField { label: "°"; value: root.selection.angle; commit(v) => { root.angle(v); } }
+                                }
+                                Strip {
+                                    height: 30px;
+                                    Tool { label: root.ui-rtl ? "للأمام" : "Front"; ghost: true; trigger => { root.run(Command.front); } }
+                                    Tool { label: root.ui-rtl ? "للخلف" : "Back"; ghost: true; trigger => { root.run(Command.back); } }
+                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; trigger => { root.run(Command.remove-element); } }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Maktab.line; }
+                            if root.selection.writable: VerticalLayout {
+                                padding: 14px; spacing: 7px;
+                                Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
+                                Memo { height: 76px; value <=> root.body; rtl: root.selection.rtl; edited(t) => { root.text-changed(t); } }
+                                if root.selection.shape: Field {
+                                    height: 30px;
+                                    Strip {
+                                        inset: 3px; gap: 0px;
+                                        Tool { width: (parent.width - 6px) / 2; segment: true; label: "عربي RTL"; active: root.selection.rtl; trigger => { root.run(Command.rtl); } }
+                                        Tool { width: (parent.width - 6px) / 2; segment: true; label: "LTR English"; active: !root.selection.rtl; trigger => { root.run(Command.ltr); } }
+                                    }
+                                }
+                                if root.selection.shape: Field {
+                                    height: 30px;
+                                    Strip {
+                                        inset: 3px; gap: 0px;
+                                        Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "يمين" : "Right"; active: root.selection.alignment == 2; trigger => { root.run(Command.right); } }
+                                        Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "وسط" : "Center"; active: root.selection.alignment == 1; trigger => { root.run(Command.center); } }
+                                        Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "يسار" : "Left"; active: root.selection.alignment == 0; trigger => { root.run(Command.left); } }
+                                    }
+                                }
+                            }
+                            if root.selection.shape: VerticalLayout {
+                                spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
+                                Caption { text: root.ui-rtl ? "لون النص" : "Ink"; }
+                                Swatches { chosen: root.selection.ink; picked(c) => { root.paint(Paint.ink, c); } }
+                                Caption { text: root.ui-rtl ? "التعبئة" : "Fill"; }
+                                Swatches { clearable: true; chosen: root.selection.fill; picked(c) => { root.paint(Paint.fill, c); } }
+                                Caption { text: root.ui-rtl ? "الحدود" : "Stroke"; }
+                                Swatches { clearable: true; chosen: root.selection.stroke; picked(c) => { root.paint(Paint.stroke, c); } }
+                            }
+                            Rectangle { height: 1px; background: Maktab.line; }
+                            VerticalLayout {
+                                padding: 14px; spacing: 10px;
+                                Caption { text: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; }
+                                Swatches { chosen: root.paper; picked(c) => { root.paint(Paint.background, c); } }
+                            }
+                            Rectangle { height: 1px; background: Maktab.line; }
+                            VerticalLayout {
+                                padding: 14px; spacing: 10px;
+                                Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
+                                Memo { height: 126px; value <=> root.notes; edited(t) => { root.notes-changed(t); } }
+                            }
+                        }
+                    }
+                }
+            }
+            Strip {
+                y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
+                Text { text: root.ui-rtl ? "شريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
+                    font-size: 11.5px; color: Maktab.muted; }
+                Tool { label: root.ui-rtl ? "العربية · RTL" : "English · LTR"; quiet: true; trigger => { root.toggle-language(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Tool { label: "−"; quiet: true; trigger => { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } }
+                Tool { label: root.zoom + "%"; size: 11.5px; trigger => { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } }
+                Tool { label: "+"; quiet: true; trigger => { root.zoom = min(300, root.zoom + 25); } }
+                Tool { label: root.dark ? (root.ui-rtl ? "☀ فاتح" : "☀ Light") : (root.ui-rtl ? "☾ داكن" : "☾ Dark");
+                    quiet: true; trigger => { root.toggle-theme(); } }
+            }
+            Rectangle { y: parent.height - 32px; height: 1px; background: Maktab.outer; }
+        }
+        Rectangle {
+            visible: root.modal; background: #00000055;
+            TouchArea {}
+            Field {
+                width: 466px; height: 172px; background: Maktab.page; border-radius: 10px;
+                VerticalLayout {
+                    padding: 18px; spacing: 12px;
+                    Text {
+                        text: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
+                            : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
+                            : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
+                        color: Maktab.ink; font-size: 13.5px; font-weight: 600;
+                        horizontal-alignment: root.ui-rtl ? right : left;
+                    }
+                    Field {
+                        visible: root.writing; height: 34px;
+                        border-color: target.has-focus ? Maktab.focus-ring : Maktab.line;
+                        target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Maktab.ink; vertical-alignment: center; accepted => { root.submit(); } }
+                    }
+                    Strip {
+                        height: 30px; gap: 8px;
+                        Tool {
+                            primary: true;
+                            label: root.confirm-close ? (root.ui-rtl ? "تجاهل" : "Discard") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                            trigger => { if root.confirm-close { root.discard(); } else { root.submit(); } }
+                        }
+                        Tool { ghost: true; label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.writing = false; root.confirm-close = false; keys.focus(); } }
+                    }
+                }
+            }
+        }
+        if root.error != "" || root.flattened: Rectangle {
+            x: main.x; y: 90px; height: 34px; width: main.width; background: Maktab.info;
+            Text {
+                text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور. احفظ نسخة جديدة." : "Some slides opened as images. Save to a new file.");
+                color: Maktab.info-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
+            }
+            Tool { x: root.ui-rtl ? 8px : parent.width - 38px; label: "×"; trigger => { if root.error != "" { root.error = ""; } else { root.flattened = false; } } }
+        }
+    }
+}
