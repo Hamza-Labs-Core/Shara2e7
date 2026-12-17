@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: MPL-2.0
+use super::*;
+use shara2e7_core::edit::SlideAspect;
+use std::time::Duration;
+
+fn window() -> EditorWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.show().unwrap();
+    ui
+}
+
+#[test]
+fn organize_and_restore() {
+    let ui = window();
+    assert!(!ui.get_dirty());
+    ui.invoke_action(Command::Title);
+    ui.invoke_notes_changed("ملاحظات".into());
+    ui.invoke_action(Command::Duplicate);
+    assert_eq!(ui.get_count(), 3);
+    ui.invoke_notes_changed("Copy".into());
+    ui.invoke_action(Command::Earlier);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_action(Command::Visibility);
+    assert!(ui.invoke_hidden(1));
+    ui.invoke_navigate(2);
+    assert_eq!(ui.get_notes(), "ملاحظات");
+    ui.invoke_action(Command::RemoveSlide);
+    assert_eq!(ui.get_notes(), "Copy");
+    assert!(ui.get_can_undo());
+    ui.invoke_action(Command::Undo);
+    assert!(ui.get_can_redo());
+    assert_eq!(ui.get_count(), 3);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_count(), 2);
+    assert!(ui.get_dirty());
+}
+
+#[test]
+fn canvas_and_inspector_share_selection_and_history() {
+    let ui = window();
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed("الفصل الأول\nTitle".into());
+    ui.invoke_action(Command::Bold);
+    ui.invoke_action(Command::Rtl);
+    ui.invoke_bounds(10., 20., 300., 90.);
+    ui.invoke_bounds(50., 60., 300., 90.);
+    ui.invoke_hit(2., 2.);
+    assert!(!ui.get_selection().active);
+    ui.invoke_hit(100., 70.);
+    let s = ui.get_selection();
+    assert!(s.active && s.bold && s.rtl);
+    assert_eq!(ui.get_body(), "الفصل الأول\nTitle");
+    assert_eq!((s.left, s.top, s.w, s.h), (50., 60., 300., 90.));
+    ui.invoke_angle(45.);
+    assert_eq!(ui.get_selection().angle, 45.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().angle, 0.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().left, 10.);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_selection().left, 50.);
+    ui.invoke_action(Command::RemoveElement);
+    assert!(!ui.get_selection().active);
+    assert!(ui.get_error().is_empty());
+}
+
+#[test]
+fn chrome_is_independent_of_slide_history() {
+    let ui = window();
+    assert!(ui.get_ui_rtl() && ui.get_rail_open() && ui.get_inspector_open());
+    ui.invoke_toggle_rail();
+    ui.invoke_toggle_inspector();
+    ui.invoke_toggle_theme();
+    ui.invoke_toggle_language();
+    assert!(!ui.get_rail_open() && !ui.get_inspector_open());
+    assert!(ui.get_dark() && !ui.get_ui_rtl());
+    assert!(!ui.get_dirty());
+}
+
+#[test]
+fn save_export_and_reopen_editable_objects() {
+    let ui = window();
+    let path = std::env::temp_dir().join(format!("shara2e7-editor-{}.pptx", std::process::id()));
+    let target: slint::SharedString = path.to_string_lossy().as_ref().into();
+    ui.invoke_action(Command::Diamond);
+    let blue = slint::Color::from_rgb_u8(38, 134, 235);
+    ui.invoke_paint(Paint::Fill, blue);
+    ui.invoke_paint(Paint::Stroke, blue);
+    ui.invoke_text_changed("عرض".into());
+    ui.invoke_action(Command::Table);
+    ui.invoke_text_changed("Cell".into());
+    ui.invoke_notes_changed("First".into());
+    assert!(
+        ui.invoke_save_to(target.clone(), false),
+        "{}",
+        ui.get_error()
+    );
+    assert!(!ui.get_dirty());
+    ui.invoke_notes_changed("Second".into());
+    assert!(!ui.invoke_save_to(target.clone(), true));
+    let copy = path.with_extension("export.pptx");
+    assert!(ui.invoke_save_to(copy.to_string_lossy().as_ref().into(), true));
+    let exported = shara2e7_core::open(&std::fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(exported.slide(0).unwrap().notes, "Second");
+    std::fs::remove_file(copy).unwrap();
+    assert!(ui.get_dirty());
+    // Even an unchanged previous output is never eligible for replacement.
+    let original = std::fs::read(&path).unwrap();
+    assert!(!ui.invoke_save_to(target.clone(), false));
+    assert!(ui.get_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let fresh = path.with_extension("second.pptx");
+    let second: SharedString = fresh.to_string_lossy().as_ref().into();
+    assert!(ui.invoke_save_to(second.clone(), false));
+    assert!(!ui.get_dirty());
+    let bytes = std::fs::read(&fresh).unwrap();
+    let deck = shara2e7_core::open(&bytes).unwrap();
+    assert_eq!(deck.slide(0).unwrap().notes, "Second");
+    let (session, flattened) = import_deck(&deck).unwrap();
+    assert!(!flattened && !session.can_undo());
+    let elements = &session.slides()[0].elements;
+    assert!(
+        matches!(&elements[0].kind,ElementKind::Shape {shape:ShapeKind::Diamond,fill:Some([38,134,235,255]),stroke:Some(_),paragraphs} if paragraphs[0].plain_text()=="عرض")
+    );
+    assert!(
+        matches!(&elements[1].kind,ElementKind::Table {rows,..} if rows[0].cells[0].paragraphs[0].plain_text()=="Cell")
+    );
+    let reopened = editor(session, Some(path.clone())).unwrap();
+    assert!(!reopened.invoke_save_to(target.clone(), false));
+    std::fs::write(&fresh, b"external edit").unwrap();
+    ui.invoke_notes_changed("Third".into());
+    assert!(!ui.invoke_save_to(second, false));
+    assert!(ui.get_dirty());
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"external edit");
+    std::fs::remove_file(fresh).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn render_mirrored_workspace() {
+    use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        renderer_name: Some("software".into()),
+        mock_time: true,
+        threading: false,
+    })))
+    .unwrap();
+    let deck =
+        DeckSession::new_with_layout(SlideAspect::Widescreen16x9, SlideLayoutKind::Title, true)
+            .unwrap();
+    let ui = editor(deck, None).unwrap();
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(1360, 840));
+    ui.invoke_action(Command::TitleContent);
+    ui.invoke_hit(120., 70.);
+    let mut preview = DeckSession::new_with_layout(
+        SlideAspect::Widescreen16x9,
+        SlideLayoutKind::TitleAndContent,
+        true,
+    )
+    .unwrap();
+    for (name, rtl, dark) in [
+        ("light", true, false),
+        ("dark", true, true),
+        ("ltr", false, false),
+        ("rotated", true, false),
+    ] {
+        ui.set_ui_rtl(rtl);
+        ui.set_dark(dark);
+        if name == "rotated" {
+            let id = preview.slides()[0].elements[0].id;
+            preview
+                .resize_element(0, id, Box2::new(320., 190., 320., 160.))
+                .unwrap();
+            preview.rotate_element(0, id, 90.).unwrap();
+            ui.invoke_bounds(320., 190., 320., 160.);
+            ui.invoke_angle(90.);
+        }
+        ui.set_frame(image(&preview.to_deck().unwrap().slide(0).unwrap(), 1600).unwrap());
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        let shot = ui.window().take_snapshot().unwrap();
+        let (w, h) = (shot.width(), shot.height());
+        assert_eq!((w, h), (1360, 840));
+        let mut pix = shara2e7_render::Pixmap::new(w, h).unwrap();
+        pix.data_mut().copy_from_slice(shot.as_bytes());
+        if let Some(dir) = std::env::var_os("EDITOR_SNAPSHOTS") {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                Path::new(&dir).join(format!("{name}.png")),
+                pix.encode_png().unwrap(),
+            )
+            .unwrap();
+        }
+        let x = if rtl { w - 4 } else { 4 };
+        assert_eq!(pix.pixel(x, 400).unwrap().red(), 0);
+        assert_eq!(
+            pix.pixel(w / 2, 110).unwrap().red(),
+            if dark { 13 } else { 245 }
+        );
+    }
+    // At 1360 × 840 the RTL canvas is centered at (666, 449) with
+    // 780/960 scale. The 320 × 160 box turns into a 130 × 260 outline.
+    let shot = ui.window().take_snapshot().unwrap();
+    let blue = |x: usize, y: usize| {
+        let offset = 4 * (y * 1360 + x);
+        let c = &shot.as_bytes()[offset..offset + 3];
+        c[2] > 200 && c[0] < 170 && c[1] > 80
+    };
+    assert!((725..738).any(|x| blue(x, 319)), "rotated corner handle");
+    assert!((728..734).any(|x| blue(x, 390)), "rotated edge");
+    assert!(!(531..542).any(|x| blue(x, 384)), "stale unrotated handle");
+}
+
+#[test]
+fn pointer_drag_and_corner_resize_each_make_one_undo_step() {
+    use slint::{
+        LogicalPosition, PhysicalSize,
+        platform::{PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    // 1540 - 48 - 224 - 244 - 64 = 960. The slide is at 1:1 scale.
+    ui.window().set_size(PhysicalSize::new(1540, 840));
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_bounds(100., 100., 200., 120.);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    let drag = |x: f32, y: f32, dx: f32, dy: f32| {
+        let start = LogicalPosition::new(276. + x, 179. + y);
+        let end = LogicalPosition::new(start.x + dx, start.y + dy);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: start });
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position: start,
+            button,
+        });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: end });
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position: end,
+            button,
+        });
+    };
+    drag(150., 160., 45., 20.);
+    let moved = ui.get_selection();
+    assert_eq!((moved.left, moved.top), (145., 120.));
+    drag(345., 240., 30., 15.);
+    let resized = ui.get_selection();
+    assert_eq!((resized.w, resized.h), (230., 135.));
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().w, 200.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().left, 100.);
+}
+
+#[test]
+fn unsupported_input_preserves_notes_and_visual_content() {
+    let deck = shara2e7_core::open(include_bytes!("../../../docs/english.odp")).unwrap();
+    let (session, flattened) = import_deck(&deck).unwrap();
+    assert!(flattened && !session.is_dirty() && !session.can_undo());
+    assert_eq!(session.slide_count(), deck.len());
+    for (i, slide) in session.slides().iter().enumerate() {
+        assert_eq!(slide.notes, deck.slide(i).unwrap().notes);
+        assert!(
+            matches!(&slide.elements[0].kind, ElementKind::Image{bytes,..} if bytes.starts_with(b"\x89PNG"))
+        );
+    }
+}
+
+#[test]
+fn shortcuts_and_close_guard() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    let press = |text| ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+    let release = |text| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text })
+    };
+    ui.invoke_action(Command::Columns);
+    press(Key::Control.into());
+    press("z".into());
+    assert_eq!(ui.get_count(), 1);
+    assert!(!ui.get_dirty());
+    press(Key::Shift.into());
+    press("Z".into());
+    release(Key::Shift.into());
+    assert_eq!(ui.get_count(), 2);
+    press("z".into());
+    press("y".into());
+    release(Key::Control.into());
+    assert_eq!(ui.get_count(), 2);
+    ui.invoke_navigate(1);
+    ui.invoke_action(Command::Visibility);
+    ui.invoke_navigate(0);
+    ui.invoke_action(Command::Visibility);
+    press(Key::F5.into());
+    assert!(!ui.get_error().is_empty());
+    ui.invoke_action(Command::Visibility);
+    press(Key::F5.into());
+    assert!(ui.get_error().is_empty());
+    ui.invoke_end_show();
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
+}
+
+#[test]
+fn shape_presets_stacking_and_invalid_edits() {
+    let ui = window();
+    let blue = Color::from_rgb_u8(38, 134, 235);
+    ui.invoke_paint(Paint::Background, blue);
+    assert_eq!(ui.get_paper(), blue);
+    for cmd in [
+        Command::Rectangle,
+        Command::Rounded,
+        Command::Ellipse,
+        Command::Diamond,
+        Command::Arrow,
+    ] {
+        ui.invoke_action(cmd);
+        assert!(ui.get_selection().shape);
+        ui.invoke_bounds(10., 10., 260., 130.);
+    }
+    ui.invoke_text_changed("Arrow".into());
+    ui.invoke_action(Command::Back);
+    ui.invoke_hit(100., 60.);
+    assert!(ui.get_body().is_empty());
+    ui.invoke_action(Command::RemoveElement);
+    ui.invoke_hit(100., 60.);
+    ui.invoke_action(Command::Front);
+    ui.invoke_bounds(10., 10., 0., -5.);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_selection().w, 260.);
+    ui.invoke_notes_changed(
+        "x".repeat(shara2e7_core::edit::MAX_SLIDE_NOTES_BYTES + 1)
+            .into(),
+    );
+    assert!(ui.get_notes().is_empty());
+    assert!(!ui.get_error().is_empty());
+}
+
+#[test]
+fn powerpoint_placeholders_and_tables_are_editable() {
+    for (bytes, table) in [
+        (
+            include_bytes!("../../../docs/pptx-text.pptx").as_slice(),
+            false,
+        ),
+        (
+            include_bytes!("../../../docs/pptx-table.pptx").as_slice(),
+            true,
+        ),
+    ] {
+        let source = shara2e7_core::open(bytes).unwrap();
+        let (session, flattened) = import_deck(&source).unwrap();
+        assert!(!flattened);
+        let elements = &session.slides()[0].elements;
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0].bounds.x, 40.);
+        let ElementKind::Shape { paragraphs, .. } = &elements[0].kind else {
+            panic!("missing title")
+        };
+        assert!(paragraphs[0].rtl && paragraphs[0].runs[0].bold);
+        assert_eq!(paragraphs[0].runs[0].font_size, 33.);
+        assert_eq!(paragraphs[0].plain_text(), "مدن على الماء");
+        if table {
+            assert!(
+                matches!(&elements[1].kind,ElementKind::Table{rows,rtl:true,..} if rows[1].cells[0].paragraphs[0].plain_text()=="الإسكندرية")
+            );
+        } else {
+            assert!(
+                matches!(&elements[1].kind,ElementKind::Shape{paragraphs,..} if paragraphs[0].rtl && paragraphs[0].plain_text().contains('\n'))
+            );
+        }
+        assert!(!session.to_deck().unwrap().slide(0).unwrap().truncated);
+    }
+}
+
+#[test]
+fn inspector_flushes_before_selection_navigation_and_history() {
+    let ui = window();
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_bounds(10., 20., 180., 90.);
+    ui.invoke_text_changed("First".into());
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_bounds(400., 20., 180., 90.);
+    ui.invoke_text_changed("Second".into());
+    let stale = ui.invoke_draft(Geometry::Left, "420".into());
+    ui.invoke_hit(30., 40.);
+    assert_eq!(ui.get_body(), "First");
+    ui.invoke_draft(Geometry::Left, "60".into());
+    ui.invoke_finish(stale);
+    assert_eq!(ui.get_selection().left, 10.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().left, 10.);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_selection().left, 60.);
+    ui.invoke_hit(440., 40.);
+    assert_eq!(ui.get_selection().left, 420.);
+    assert_eq!(ui.get_body(), "Second");
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.invoke_notes_changed("Speaker".into());
+    ui.invoke_hit(440., 40.);
+    let ticket = ui.invoke_draft(Geometry::Width, "200".into());
+    ui.invoke_navigate(1);
+    ui.invoke_finish(ticket);
+    assert!(ui.get_notes().is_empty());
+    ui.invoke_navigate(0);
+    ui.invoke_hit(440., 40.);
+    assert_eq!(ui.get_notes(), "Speaker");
+    assert_eq!(ui.get_selection().w, 200.);
+}
+
+#[test]
+fn pending_geometry_is_in_ctrl_s_output_and_close_guard() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.invoke_action(Command::Rectangle);
+    let ticket = ui.invoke_draft(Geometry::Angle, "28".into());
+    for text in [Key::Control.into(), "s".into()] {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+    }
+    assert_eq!(ui.get_selection().angle, 28.);
+    ui.invoke_finish(ticket);
+    let path = std::env::temp_dir().join(format!("shara2e7-draft-{}.pptx", std::process::id()));
+    assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), false));
+    let saved = shara2e7_core::open(&std::fs::read(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let (session, flat) = import_deck(&saved).unwrap();
+    assert!(!flat);
+    assert_eq!(session.slides()[0].elements[0].rotation_deg, 28.);
+    assert!(!ui.get_dirty());
+    ui.invoke_draft(Geometry::Top, "70".into());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
+    assert_eq!(ui.get_selection().top, 70.);
+}
+
+#[test]
+fn presenter_steps_sync_notes_preview_and_editable_slide() {
+    let ui = window();
+    ui.invoke_notes_changed("Start".into());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Visibility);
+    ui.invoke_notes_changed("Hidden".into());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_notes_changed("End".into());
+    ui.invoke_action(Command::Rectangle);
+    let ticket = ui.invoke_draft(Geometry::Angle, "35".into());
+    ui.invoke_present(false);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    assert_eq!(ui.get_completed(), ticket);
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_notes(), "Start");
+    assert_eq!(ui.get_following(), 2);
+    assert!(ui.get_preview().size().width > 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_notes(), "End");
+    assert_eq!(ui.get_following(), -1);
+    assert_eq!(ui.get_preview().size().width, 0);
+    ui.invoke_show_step(-1, false);
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_show_step(-1, true);
+    assert_eq!(ui.get_current(), 2);
+    ui.invoke_end_show();
+    assert!(!ui.get_presenting());
+    ui.invoke_hit(480., 270.);
+    assert_eq!(ui.get_selection().angle, 35.);
+    ui.invoke_navigate(1);
+    ui.invoke_present(true);
+    assert_eq!(ui.get_current(), 2);
+    ui.invoke_end_show();
+}

@@ -168,6 +168,319 @@ impl TextParagraph {
         out
     }
 
+    /// Apply a plain-text edit to rich text while preserving run styles across
+    /// paragraph splits/merges and keeping unaffected imported soft breaks intact.
+    pub fn reconcile(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
+        ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
+        if old.is_empty() {
+            return Self::reconcile_char_diff(old, text, size, rtl);
+        }
+        // Prefer exact whole-paragraph prefix/suffix matches before character-level diffing
+        // so deleting a paragraph that shares a leading prefix (e.g. "1. ") with a surviving
+        // paragraph never leaks the deleted paragraph's direction, alignment, or bullet.
+        let old_texts: Vec<String> = old.iter().map(Self::plain_text).collect();
+        let mut p_pref = 0usize;
+        let mut rem = text;
+        let mut rem_consumed = false;
+        while p_pref < old.len() {
+            let s = old_texts[p_pref].as_str();
+            if rem == s {
+                p_pref += 1;
+                rem = "";
+                rem_consumed = true;
+                break;
+            }
+            if let Some(rest) = rem.strip_prefix(s).and_then(|r| r.strip_prefix('\n')) {
+                p_pref += 1;
+                rem = rest;
+            } else {
+                break;
+            }
+        }
+        let mut p_suff = 0usize;
+        if !rem_consumed {
+            while p_pref + p_suff < old.len() {
+                let s = old_texts[old.len() - 1 - p_suff].as_str();
+                if rem == s {
+                    p_suff += 1;
+                    rem = "";
+                    rem_consumed = true;
+                    break;
+                }
+                if let Some(rest) = rem.strip_suffix(s).and_then(|r| r.strip_suffix('\n')) {
+                    p_suff += 1;
+                    rem = rest;
+                } else {
+                    break;
+                }
+            }
+        }
+        if p_pref > 0 || p_suff > 0 {
+            let mut combined: Vec<Self> = Vec::with_capacity(old.len());
+            combined.extend_from_slice(&old[..p_pref]);
+            if !rem_consumed {
+                let old_mid = &old[p_pref..old.len() - p_suff];
+                let mid = if old_mid.is_empty() {
+                    let template = old[..p_pref]
+                        .last()
+                        .or_else(|| old[old.len() - p_suff..].first());
+                    let mut base_run = old[..p_pref]
+                        .last()
+                        .and_then(|p| p.runs.last())
+                        .or_else(|| {
+                            old[old.len() - p_suff..]
+                                .first()
+                                .and_then(|p| p.runs.first())
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| TextRun::plain("", size));
+                    base_run.text.clear();
+                    let lines: Vec<_> = rem.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
+                    ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    lines
+                        .into_iter()
+                        .map(|line| {
+                            let mut run = base_run.clone();
+                            run.text = line.to_owned();
+                            Self {
+                                runs: vec![run],
+                                rtl: template.map_or(rtl, |p| p.rtl),
+                                bullet: template.is_some_and(|p| p.bullet),
+                                align: template.map_or(
+                                    if rtl {
+                                        TextAlign::Right
+                                    } else {
+                                        TextAlign::Left
+                                    },
+                                    |p| p.align,
+                                ),
+                            }
+                        })
+                        .collect()
+                } else {
+                    let mid_rtl = old_mid.first().map_or(rtl, |p| p.rtl);
+                    Self::reconcile_char_diff(old_mid, rem, size, mid_rtl)?
+                };
+                combined.extend(mid);
+            }
+            combined.extend_from_slice(&old[old.len() - p_suff..]);
+            ensure!(combined.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+            validate_paragraphs(&combined)?;
+            return Ok(combined);
+        }
+        Self::reconcile_char_diff(old, text, size, rtl)
+    }
+
+    fn reconcile_char_diff(old: &[Self], text: &str, size: f32, rtl: bool) -> Result<Vec<Self>> {
+        ensure!(text.len() <= MAX_SLIDE_BODY_TEXT_BYTES, "text limit");
+        if old.is_empty() {
+            let lines: Vec<_> = text.split('\n').take(MAX_PARAGRAPHS_PER_BOX + 1).collect();
+            ensure!(lines.len() <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+            let result: Vec<_> = lines
+                .into_iter()
+                .map(|line| Self::plain(line, size, rtl))
+                .collect();
+            validate_paragraphs(&result)?;
+            return Ok(result);
+        }
+
+        // Flatten existing paragraphs with hard '\n' separators while recording
+        // exact byte ranges for every paragraph and run (leaving internal soft '\n'
+        // inside their originating runs).
+        let mut old_full = String::new();
+        let mut para_spans: Vec<(usize, usize)> = Vec::with_capacity(old.len());
+        let mut run_spans: Vec<Vec<(usize, usize)>> = Vec::with_capacity(old.len());
+        for (idx, p) in old.iter().enumerate() {
+            if idx > 0 {
+                old_full.push('\n');
+            }
+            let p_start = old_full.len();
+            let mut r_spans = Vec::with_capacity(p.runs.len());
+            for r in &p.runs {
+                let r_start = old_full.len();
+                old_full.push_str(&r.text);
+                r_spans.push((r_start, old_full.len()));
+            }
+            para_spans.push((p_start, old_full.len()));
+            run_spans.push(r_spans);
+        }
+
+        if old_full == text {
+            validate_paragraphs(old)?;
+            return Ok(old.to_vec());
+        }
+
+        let prefix: usize = old_full
+            .chars()
+            .zip(text.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum();
+        let suffix: usize = old_full[prefix..]
+            .chars()
+            .rev()
+            .zip(text[prefix..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum();
+        let old_mid_end = old_full.len() - suffix;
+        let inserted = &text[prefix..text.len() - suffix];
+
+        let same_style = |a: &TextRun, b: &TextRun| {
+            a.bold == b.bold
+                && a.italic == b.italic
+                && a.underline == b.underline
+                && a.font_size == b.font_size
+                && a.color == b.color
+        };
+        let push_run = |runs: &mut Vec<TextRun>, run: TextRun| {
+            if run.text.is_empty() {
+                return;
+            }
+            if let Some(last) = runs.last_mut()
+                && same_style(last, &run)
+            {
+                last.text.push_str(&run.text);
+            } else {
+                runs.push(run);
+            }
+        };
+
+        // Pick insertion run style: when replacing characters, inherit the first
+        // replaced run's style; on pure insertion, inherit the run preceding/at the caret.
+        let mut insert_style: Option<TextRun> = None;
+        if old_mid_end > prefix {
+            'find_replaced: for (pi, p) in old.iter().enumerate() {
+                for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                    if re > prefix && rs < old_mid_end {
+                        insert_style = Some(r.clone());
+                        break 'find_replaced;
+                    }
+                }
+            }
+        }
+        if insert_style.is_none() {
+            for (pi, p) in old.iter().enumerate() {
+                for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                    if rs <= prefix && prefix <= re {
+                        insert_style = Some(r.clone());
+                        if re > rs || prefix == rs {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let mut base_run = insert_style
+            .or_else(|| old.iter().find_map(|p| p.runs.first().cloned()))
+            .unwrap_or_else(|| TextRun::plain("", size));
+        base_run.text.clear();
+
+        let mut result: Vec<Self> = Vec::new();
+        let mut current = Self {
+            runs: Vec::new(),
+            rtl: old[0].rtl,
+            bullet: old[0].bullet,
+            align: old[0].align,
+        };
+
+        // 1. Emit unchanged prefix (preserving existing hard & soft breaks and styles).
+        for (pi, p) in old.iter().enumerate() {
+            if pi > 0 {
+                let sep = para_spans[pi].0 - 1;
+                if sep < prefix {
+                    result.push(current);
+                    ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    current = Self {
+                        runs: Vec::new(),
+                        rtl: p.rtl,
+                        bullet: p.bullet,
+                        align: p.align,
+                    };
+                } else {
+                    break;
+                }
+            }
+            for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                if rs >= prefix {
+                    break;
+                }
+                let take = &r.text[..re.min(prefix) - rs];
+                let mut cloned = r.clone();
+                cloned.text = take.to_owned();
+                push_run(&mut current.runs, cloned);
+            }
+        }
+
+        // 2. Emit newly inserted text (splitting only new '\n' into new paragraphs).
+        if !inserted.is_empty() {
+            for (piece_idx, piece) in inserted.split('\n').enumerate() {
+                if piece_idx > 0 {
+                    result.push(current);
+                    ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    let prev = result.last().unwrap();
+                    current = Self {
+                        runs: Vec::new(),
+                        rtl: prev.rtl,
+                        bullet: prev.bullet,
+                        align: prev.align,
+                    };
+                }
+                if !piece.is_empty() {
+                    let mut run = base_run.clone();
+                    run.text = piece.to_owned();
+                    push_run(&mut current.runs, run);
+                }
+            }
+        }
+
+        // 3. Emit unchanged suffix (preserving existing hard & soft breaks and styles).
+        // When `current` is empty (e.g., an earlier paragraph and its trailing '\n' were
+        // deleted) and the surviving suffix starts right on an original paragraph boundary,
+        // adopt that surviving paragraph's direction, alignment, and bullet metadata.
+        if current.runs.is_empty()
+            && let Some(pi) = para_spans.iter().position(|&(ps, _)| ps == old_mid_end)
+        {
+            current.rtl = old[pi].rtl;
+            current.bullet = old[pi].bullet;
+            current.align = old[pi].align;
+        }
+        for (pi, p) in old.iter().enumerate() {
+            if pi > 0 {
+                let sep = para_spans[pi].0 - 1;
+                if sep >= old_mid_end {
+                    result.push(current);
+                    ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+                    current = Self {
+                        runs: Vec::new(),
+                        rtl: p.rtl,
+                        bullet: p.bullet,
+                        align: p.align,
+                    };
+                }
+            }
+            for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
+                if re <= old_mid_end {
+                    continue;
+                }
+                let lo = old_mid_end.saturating_sub(rs);
+                let mut cloned = r.clone();
+                cloned.text = r.text[lo..].to_owned();
+                push_run(&mut current.runs, cloned);
+            }
+        }
+        result.push(current);
+
+        // Keep at least one run per paragraph so style metadata is never lost on empty lines.
+        for p in &mut result {
+            if p.runs.is_empty() {
+                p.runs.push(base_run.clone());
+            }
+        }
+        validate_paragraphs(&result)?;
+        Ok(result)
+    }
+
     fn glyph_count(&self) -> usize {
         self.runs
             .iter()
@@ -198,6 +511,7 @@ pub enum ShapeKind {
     Rect,
     RoundRect,
     Ellipse,
+    Diamond,
     Line,
     Arrow,
 }
@@ -446,9 +760,82 @@ pub struct DeckSession {
     undo: VecDeque<DeckSnapshot>,
     redo: VecDeque<DeckSnapshot>,
     history_bytes: usize,
+    importing: bool,
 }
 
 impl DeckSession {
+    /// Project a single slide for the editor's canvas and thumbnail workers.
+    /// The isolated session carries neither undo history nor unrelated media.
+    pub fn single_slide(&self, index: usize) -> Result<Self> {
+        let mut copy = Self::new_blank(SlideAspect::Custom {
+            width: self.width,
+            height: self.height,
+        })?;
+        copy.slides[0] = self.slide(index).context("invalid slide")?.clone();
+        copy.next_id = self.next_id;
+        Ok(copy)
+    }
+
+    /// Import supported DrawingML objects, preserving complex slides as rendered
+    /// pictures. The host supplies the rasterizer so core stays renderer-free.
+    pub fn import(
+        deck: &crate::Deck,
+        raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
+    ) -> Result<(Self, bool)> {
+        let first = deck.slide(0).context("empty presentation")?;
+        let mut session = Self::new_blank(SlideAspect::Custom {
+            width: first.page.width,
+            height: first.page.height,
+        })?;
+        let mut flattened = false;
+        let mut remaining = MAX_DECK_MEDIA_BYTES;
+        let mut remaining_text = MAX_DECK_TEXT_BYTES;
+        session.importing = true;
+        ensure!(
+            deck.len() <= MAX_EDIT_SLIDES && !deck.any_truncated(),
+            "incomplete presentation"
+        );
+        for i in 0..deck.len() {
+            let slide = deck.slide(i).context("missing slide")?;
+            ensure!(!slide.truncated, "incomplete slide");
+            if i > 0 {
+                session.add_slide(None, SlideLayoutKind::Blank, false)?;
+            }
+            session.set_slide_notes(i, slide.notes.clone())?;
+            remaining_text = remaining_text
+                .checked_sub(slide.notes.len())
+                .context("deck text budget exceeded")?;
+            session.set_slide_hidden(i, deck.is_hidden(i))?;
+            let native = match &deck.inner.source {
+                crate::DeckSource::Pptx(src) => {
+                    src.editable(i, &mut remaining, &mut remaining_text)?
+                }
+                _ => None,
+            };
+            if let Some(source) = native {
+                session.set_slide_background(i, source.background)?;
+                for el in source.elements {
+                    let id = session.add_element(i, el.bounds, el.kind)?;
+                    session.slides[i].element_mut(id)?.rotation_deg = el.rotation_deg;
+                }
+            } else {
+                flattened = true;
+                session.add_element(
+                    i,
+                    slide.canvas(),
+                    ElementKind::Image {
+                        format: ImageFormat::Png,
+                        bytes: raster(&slide)?.into(),
+                        alt: String::new(),
+                    },
+                )?;
+            }
+        }
+        session.importing = false;
+        session.mark_clean();
+        Ok((session, flattened))
+    }
+
     /// Create a new single-slide blank deck with the given aspect ratio.
     pub fn new_blank(aspect: SlideAspect) -> Result<Self> {
         Self::new_with_layout(aspect, SlideLayoutKind::Blank, false)
@@ -472,6 +859,7 @@ impl DeckSession {
             undo: VecDeque::new(),
             redo: VecDeque::new(),
             history_bytes: 0,
+            importing: false,
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);
@@ -911,6 +1299,44 @@ impl DeckSession {
         Ok(())
     }
 
+    /// Update both shape paints in one reversible operation.
+    pub fn set_shape_paint(
+        &mut self,
+        index: usize,
+        id: u64,
+        fill: Option<[u8; 4]>,
+        stroke: Option<([u8; 4], f32)>,
+    ) -> Result<()> {
+        let el = self
+            .slide(index)
+            .and_then(|s| s.element(id))
+            .context("missing element")?;
+        let ElementKind::Shape {
+            fill: old,
+            stroke: line,
+            ..
+        } = &el.kind
+        else {
+            bail!("expected shape")
+        };
+        ensure!(
+            stroke.is_none_or(|(_, w)| w.is_finite() && w > 0. && w <= 5376.),
+            "invalid stroke width"
+        );
+        if (*old, *line) == (fill, stroke) {
+            return Ok(());
+        }
+        self.push_undo();
+        if let ElementKind::Shape {
+            fill: f, stroke: s, ..
+        } = &mut self.slides[index].element_mut(id)?.kind
+        {
+            *f = fill;
+            *s = stroke;
+        }
+        Ok(())
+    }
+
     pub fn set_shape_paragraphs(
         &mut self,
         slide_index: usize,
@@ -1058,25 +1484,30 @@ impl DeckSession {
         rtl: bool,
     ) -> Result<()> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
-        let (old_bytes, old_glyphs) = match self.slides[slide_index].element(id) {
+        let cell = match self.slides[slide_index].element(id) {
             Some(SlideElement {
                 kind: ElementKind::Table { rows, .. },
                 ..
             }) => {
                 ensure!(row < rows.len(), "table row out of range");
                 ensure!(col < rows[row].cells.len(), "table column out of range");
-                (
-                    rows[row].cells[col].text_bytes(),
-                    rows[row].cells[col].glyph_count(),
-                )
+                &rows[row].cells[col]
             }
             Some(_) => bail!("element is not a table"),
             None => bail!("element not found"),
         };
+        let paragraphs = TextParagraph::reconcile(&cell.paragraphs, &text, 14., rtl)?;
+        if paragraphs == cell.paragraphs {
+            return Ok(());
+        }
+        let old_bytes = cell.text_bytes();
+        let old_glyphs = cell.glyph_count();
+        let new_bytes: usize = paragraphs.iter().map(TextParagraph::text_bytes).sum();
+        let new_glyphs: usize = paragraphs.iter().map(TextParagraph::glyph_count).sum();
         let next_slide_text = self.slides[slide_index]
             .body_text_bytes()
             .saturating_sub(old_bytes)
-            .saturating_add(text.len());
+            .saturating_add(new_bytes);
         ensure!(
             next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
             "slide text budget exceeded"
@@ -1084,7 +1515,7 @@ impl DeckSession {
         let next_slide_glyphs = self.slides[slide_index]
             .body_glyph_count()
             .saturating_sub(old_glyphs)
-            .saturating_add(text.chars().count());
+            .saturating_add(new_glyphs);
         ensure!(
             next_slide_glyphs <= MAX_SLIDE_GLYPHS,
             "slide glyph budget exceeded"
@@ -1092,7 +1523,7 @@ impl DeckSession {
         let next_total = self
             .total_text_bytes()
             .saturating_sub(old_bytes)
-            .saturating_add(text.len());
+            .saturating_add(new_bytes);
         ensure!(
             next_total <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
@@ -1100,7 +1531,7 @@ impl DeckSession {
         self.push_undo();
         if let ElementKind::Table { rows, .. } = &mut self.slides[slide_index].element_mut(id)?.kind
         {
-            rows[row].cells[col].paragraphs = vec![TextParagraph::plain(text, 14.0, rtl)];
+            rows[row].cells[col].paragraphs = paragraphs;
         }
         Ok(())
     }
@@ -1347,6 +1778,9 @@ impl DeckSession {
     }
 
     fn push_undo(&mut self) {
+        if self.importing {
+            return;
+        }
         for r in self.redo.drain(..) {
             self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
         }
@@ -1550,6 +1984,94 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn reconcile_preserves_soft_breaks_inside_a_paragraph() {
+        let mut paragraph = TextParagraph::plain("أ\nب", 24., true);
+        paragraph.runs.push(TextRun::plain(" example", 16.).bold());
+        let mut expected = paragraph.clone();
+        expected.runs[0].text = "أ\nت".into();
+        let result = TextParagraph::reconcile(&[paragraph], "أ\nت example", 14., false).unwrap();
+        assert_eq!(result, [expected]);
+    }
+
+    #[test]
+    fn reconcile_preserves_run_formatting_on_split_and_soft_breaks_on_append() {
+        // Splitting immediately before a bold red run preserves its formatting in the new paragraph.
+        let mut p = TextParagraph::plain("plain ", 18., false);
+        let styled = TextRun::plain("target", 22.)
+            .bold()
+            .with_color([200, 20, 20, 255]);
+        p.runs.push(styled.clone());
+        let split = TextParagraph::reconcile(&[p], "plain \ntarget", 14., false).unwrap();
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].runs.len(), 1);
+        assert_eq!(split[0].runs[0].text, "plain ");
+        assert_eq!(split[1].runs, vec![styled]);
+
+        // Adding a new paragraph leaves an earlier paragraph's imported soft break untouched.
+        let mut soft_p = TextParagraph::plain("line1\nline2", 18., false);
+        soft_p.runs[0].italic = true;
+        let p2 = TextParagraph::plain("second", 18., false);
+        let appended = TextParagraph::reconcile(
+            &[soft_p.clone(), p2.clone()],
+            "line1\nline2\nsecond\nthird",
+            14.,
+            false,
+        )
+        .unwrap();
+        assert_eq!(appended.len(), 3);
+        assert_eq!(appended[0], soft_p);
+        assert_eq!(appended[1], p2);
+        assert_eq!(appended[2].plain_text(), "third");
+    }
+
+    #[test]
+    fn editing_cell_retains_mixed_runs_direction_and_paragraphs() {
+        let mut s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
+        let mut first = TextParagraph::plain("Item ", 18., false);
+        first.align = TextAlign::Center;
+        first.bullet = true;
+        let mut run = TextRun::plain("one", 23.)
+            .bold()
+            .with_color([20, 40, 80, 120]);
+        run.italic = true;
+        run.underline = true;
+        first.runs.push(run);
+        let last = TextParagraph::plain("العربية", 29., true);
+        let mut cell = TableCell::text("", false);
+        cell.paragraphs = vec![first.clone(), last.clone()];
+        let id = s
+            .add_element(
+                0,
+                Box2::new(10., 10., 300., 100.),
+                ElementKind::Table {
+                    rtl: true,
+                    col_widths: vec![300.],
+                    rows: vec![TableRow {
+                        height: 100.,
+                        cells: vec![cell.clone()],
+                    }],
+                },
+            )
+            .unwrap();
+        s.set_table_cell_text(0, id, 0, 0, "Item اثنان\nInserted\nالعربية".into(), true)
+            .unwrap();
+        first.runs[1].text = "اثنان".into();
+        let ElementKind::Table { rows, .. } = &s.slides()[0].elements[0].kind else {
+            panic!()
+        };
+        let lines = &rows[0].cells[0].paragraphs;
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], first);
+        assert_eq!(lines[1].plain_text(), "Inserted");
+        assert_eq!(lines[2], last);
+        s.undo();
+        let ElementKind::Table { rows, .. } = &s.slides()[0].elements[0].kind else {
+            panic!()
+        };
+        assert_eq!(rows[0].cells[0], cell);
     }
 
     #[test]

@@ -202,7 +202,12 @@ fn photo_deck(n: usize, pic: impl Fn(usize) -> (String, Vec<u8>)) -> Vec<u8> {
             ))
         })
         .collect();
-    let base = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, &slides, vec![]);
+    with_pictures(&slides, pic)
+}
+
+fn with_pictures(slides: &[String], pic: impl Fn(usize) -> (String, Vec<u8>)) -> Vec<u8> {
+    let n = slides.len();
+    let base = deck(DEFAULT_MASTER, DEFAULT_LAYOUT, slides, vec![]);
     let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut parts: Vec<(String, Vec<u8>)> = vec![];
     for k in 0..z.len() {
@@ -827,5 +832,349 @@ fn b6_rtl_bullet_sides() {
     assert!(
         bad.is_empty(),
         "RTL bullet overlaps or is on the wrong side: {bad:?}"
+    );
+}
+
+#[test]
+fn editor_resolves_preset_scheme_and_transformed_paints() {
+    use shara2e7_core::edit::{DeckSession, ElementKind};
+    let artwork = format!(
+        r#"<sp><spPr>{BOX}<prstGeom prst="rect"/>
+        <solidFill><prstClr val="blue"><alphaMod val="50000"/></prstClr></solidFill>
+        <ln><solidFill><schemeClr val="accent1"/></solidFill></ln></spPr>
+        <txBody><p><r><rPr><solidFill><schemeClr val="accent1"/></solidFill></rPr><t>red</t></r></p></txBody></sp>"#
+    );
+    let d = open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(&artwork)],
+        vec![],
+    ))
+    .unwrap();
+    let (s, flat) = DeckSession::import(&d, |_| panic!("supported paint")).unwrap();
+    assert!(!flat);
+    let ElementKind::Shape {
+        fill,
+        stroke,
+        paragraphs,
+        ..
+    } = &s.slides()[0].elements[0].kind
+    else {
+        panic!()
+    };
+    assert_eq!(*fill, Some([0, 0, 255, 128]));
+    assert_eq!(*stroke, Some(([255, 0, 0, 255], 1.)));
+    assert_eq!(paragraphs[0].runs[0].color, [255, 0, 0, 255]);
+}
+
+#[test]
+fn editor_warns_and_uses_viewer_for_modified_pictures() {
+    use shara2e7_core::edit::{DeckSession, ElementKind};
+    for (effect, crop, inset, mask) in [
+        (r#"<alphaModFix amt="40000"/>"#, "", "", "rect"),
+        ("", r#"<srcRect t="5000"/>"#, "", "rect"),
+        ("", "", r#"l="20000""#, "rect"),
+        ("", "", "", "ellipse"),
+    ] {
+        let pic = format!(
+            r#"<pic><blipFill><blip embed="p0">{effect}</blip>{crop}<stretch><fillRect {inset}/></stretch></blipFill><spPr>{BOX}<prstGeom prst="{mask}"/></spPr></pic>"#
+        );
+        let d = open(&with_pictures(&[slide(&pic)], |_| {
+            ("test.png".into(), png(4, 4))
+        }))
+        .unwrap();
+        let raster = png(8, 8);
+        let (s, flat) = DeckSession::import(&d, |_| Ok(raster.clone())).unwrap();
+        assert!(flat);
+        assert!(
+            matches!(&s.slides()[0].elements[0].kind, ElementKind::Image {bytes,..} if bytes.as_ref() == raster.as_slice())
+        );
+    }
+}
+
+#[test]
+fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
+    use shara2e7_core::edit::{DeckSession, MAX_DECK_MEDIA_BYTES, MAX_ELEMENTS_PER_SLIDE};
+    let shape = format!(r#"<sp><spPr>{BOX}<prstGeom prst="rect"/><noFill/></spPr></sp>"#);
+    let tree = shape.repeat(MAX_ELEMENTS_PER_SLIDE + 1);
+    let d = open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(&tree)],
+        vec![],
+    ))
+    .unwrap();
+    let error = DeckSession::import(&d, |_| panic!("element limit bypassed")).unwrap_err();
+    assert!(error.to_string().contains("element limit"), "{error}");
+
+    let pic = format!(
+        r#"<pic><blipFill><blip embed="p0"/><srcRect l="1000"/></blipFill><spPr>{BOX}</spPr></pic>"#
+    );
+    let mut data = png(16, 16);
+    // Repeated placements of one small decoded picture still consume import bytes.
+    data.extend((0..MAX_DECK_MEDIA_BYTES / 256).map(|i| (i % 251) as u8));
+    let d = open(&with_pictures(&[slide(&pic.repeat(256))], |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let error = DeckSession::import(&d, |_| panic!("media limit bypassed")).unwrap_err();
+    assert!(error.to_string().contains("media limit"), "{error}");
+}
+
+#[test]
+fn editor_handles_inherited_pic_masks_alt_text_limits_and_axis_aligned_lines() {
+    use shara2e7_core::edit::{DeckSession, MAX_ALT_TEXT_BYTES};
+
+    // 1. Picture inheriting an elliptical mask from its layout placeholder must use raster fallback.
+    let layout = format!(
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="MaskPh"/><nvPr><ph idx="7"/></nvPr></nvSpPr><spPr>{BOX}<prstGeom prst="ellipse"/></spPr></sp></spTree></cSld></sldLayout>"#
+    );
+    let pic_slide = slide(
+        r#"<pic><nvPicPr><cNvPr id="3" name="P"/><nvPr><ph idx="7"/></nvPr></nvPicPr><blipFill><blip embed="p0"/></blipFill><spPr/></pic>"#,
+    );
+    let data = png(16, 16);
+    let base = with_pictures(&[pic_slide], |_| ("test.png".into(), data.clone()));
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = vec![];
+    for k in 0..z.len() {
+        let mut f = z.by_index(k).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name == "ppt/layouts/l.xml" {
+            parts.push(s(&name, layout.as_str()));
+            continue;
+        }
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut f, &mut v).unwrap();
+        parts.push((name, v));
+    }
+    let d_mask = open(&archive(&parts)).unwrap();
+    let raster = png(32, 32);
+    let (_session, flat) = DeckSession::import(&d_mask, |_| Ok(raster.clone())).unwrap();
+    assert!(flat, "inherited picture mask must rasterize with warning");
+
+    // 2. Cropped picture exceeding MAX_ALT_TEXT_BYTES must fail hard instead of falling back to raster.
+    let long_alt = "a".repeat(MAX_ALT_TEXT_BYTES + 1);
+    let alt_pic = format!(
+        r#"<pic><nvPicPr><cNvPr id="2" name="P" descr="{long_alt}"/><nvPr/></nvPicPr><blipFill><blip embed="p0"/><srcRect l="1000"/></blipFill><spPr>{BOX}</spPr></pic>"#
+    );
+    let d_alt = open(&with_pictures(&[slide(&alt_pic)], |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let err = DeckSession::import(&d_alt, |_| panic!("alt-text limit bypassed")).unwrap_err();
+    assert!(err.to_string().contains("alt text"), "{err}");
+
+    // 3. Zero-height horizontal line shape must not abort deck import (falls back cleanly to raster).
+    let hline = r#"<sp><spPr><xfrm><off x="95250" y="952500"/><ext cx="1905000" cy="0"/></xfrm><prstGeom prst="line"/><ln w="12700"><solidFill><srgbClr val="112233"/></solidFill></ln></spPr></sp>"#;
+    let d_line = open(&deck(
+        DEFAULT_MASTER,
+        DEFAULT_LAYOUT,
+        &[slide(hline)],
+        vec![],
+    ))
+    .unwrap();
+    let (_session_line, flat_line) = DeckSession::import(&d_line, |_| Ok(raster.clone())).unwrap();
+    assert!(flat_line, "axis-aligned line should rasterize cleanly");
+}
+
+#[test]
+fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserves_surviving_para_meta()
+ {
+    use shara2e7_core::edit::{DeckSession, MAX_ALT_TEXT_BYTES, TextAlign, TextParagraph, TextRun};
+
+    // 1. P2-3: Master body placeholder supplies elliptical geometry inherited via layout type="pic".
+    let master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr><prstGeom prst="ellipse"/></spPr></sp></spTree></cSld></sldMaster>"#;
+    let layout = format!(
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="PicPh"/><nvPr><ph type="pic" idx="7"/></nvPr></nvSpPr><spPr>{BOX}</spPr></sp></spTree></cSld></sldLayout>"#
+    );
+    let pic_slide = slide(
+        r#"<pic><nvPicPr><cNvPr id="3" name="P"/><nvPr><ph idx="7"/></nvPr></nvPicPr><blipFill><blip embed="p0"/></blipFill><spPr/></pic>"#,
+    );
+    let data = png(16, 16);
+    let base = with_pictures(&[pic_slide], |_| ("test.png".into(), data.clone()));
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = vec![];
+    for k in 0..z.len() {
+        let mut f = z.by_index(k).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name == "ppt/masters/m.xml" {
+            parts.push(s(&name, master));
+            continue;
+        }
+        if name == "ppt/layouts/l.xml" {
+            parts.push(s(&name, layout.as_str()));
+            continue;
+        }
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut f, &mut v).unwrap();
+        parts.push((name, v));
+    }
+    let d_master = open(&archive(&parts)).unwrap();
+    let raster = png(32, 32);
+    let (_s_master, flat_master) = DeckSession::import(&d_master, |_| Ok(raster.clone())).unwrap();
+    assert!(
+        flat_master,
+        "master type=body elliptical mask inherited by slide pic must trigger raster fallback"
+    );
+
+    // 2. P2-4a: 33 pictures × 2,048-byte alt text (67,584 > 65,536) with crop fails hard before rasterization.
+    let alt_chunk = "a".repeat(MAX_ALT_TEXT_BYTES);
+    let mut pics_xml = String::new();
+    for i in 0..33 {
+        let crop = if i == 0 { r#"<srcRect l="1000"/>"# } else { "" };
+        pics_xml.push_str(&format!(
+            r#"<pic><nvPicPr><cNvPr id="{}" name="P{i}" descr="{alt_chunk}"/><nvPr/></nvPicPr><blipFill><blip embed="p0"/>{crop}</blipFill><spPr>{BOX}</spPr></pic>"#,
+            i + 2
+        ));
+    }
+    let d_alt_agg = open(&with_pictures(&[slide(&pics_xml)], |_| {
+        ("test.png".into(), data.clone())
+    }))
+    .unwrap();
+    let err_slide =
+        DeckSession::import(&d_alt_agg, |_| panic!("slide text limit bypassed")).unwrap_err();
+    assert!(
+        err_slide.to_string().contains("slide text budget"),
+        "{err_slide}"
+    );
+
+    // 3. P2-4b: 66 flattened slides × 64,000 bytes (4,224,000 > 4 MiB) fails hard on deck text budget.
+    let deck_slides: Vec<String> = (0..66)
+        .map(|si| {
+            let mut deck_pics_xml = String::new();
+            for i in 0..32 {
+                let crop = if i == 0 { r#"<srcRect l="1000"/>"# } else { "" };
+                deck_pics_xml.push_str(&format!(
+                    r#"<pic><nvPicPr><cNvPr id="{}" name="P{i}" descr="{alt_chunk}"/><nvPr/></nvPicPr><blipFill><blip embed="p{si}"/>{crop}</blipFill><spPr>{BOX}</spPr></pic>"#,
+                    i + 2
+                ));
+            }
+            slide(&deck_pics_xml)
+        })
+        .collect();
+    let d_deck_agg = open(&with_pictures(&deck_slides, |si| {
+        (format!("test{si}.png"), data.clone())
+    }))
+    .unwrap();
+    let err_deck = DeckSession::import(&d_deck_agg, |_| Ok(raster.clone())).unwrap_err();
+    assert!(
+        err_deck.to_string().contains("deck text budget"),
+        "{err_deck}"
+    );
+
+    // 4. P2-5: Deleting leading LTR bulleted paragraph preserves surviving RTL paragraph metadata.
+    let old = vec![
+        TextParagraph {
+            runs: vec![TextRun::plain("Header", 24.0)],
+            rtl: false,
+            bullet: true,
+            align: TextAlign::Left,
+        },
+        TextParagraph {
+            runs: vec![TextRun::plain("العربية", 20.0)],
+            rtl: true,
+            bullet: false,
+            align: TextAlign::Right,
+        },
+    ];
+    let reconciled = TextParagraph::reconcile(&old, "العربية", 18.0, false).unwrap();
+    assert_eq!(reconciled.len(), 1);
+    assert!(reconciled[0].rtl, "surviving RTL direction must be kept");
+    assert!(!reconciled[0].bullet, "deleted bullet must not leak");
+    assert_eq!(reconciled[0].align, TextAlign::Right);
+    assert_eq!(reconciled[0].runs[0].font_size, 20.0);
+
+    // 5. P2-5 (shared prefix): Deleting "1. Header\n" before "1. العربية" preserves survivor metadata.
+    let shared_old = vec![
+        TextParagraph {
+            runs: vec![TextRun::plain("1. Header", 24.0)],
+            rtl: false,
+            bullet: true,
+            align: TextAlign::Left,
+        },
+        TextParagraph {
+            runs: vec![TextRun::plain("1. العربية", 20.0)],
+            rtl: true,
+            bullet: false,
+            align: TextAlign::Right,
+        },
+    ];
+    let shared_rec = TextParagraph::reconcile(&shared_old, "1. العربية", 18.0, false).unwrap();
+    assert_eq!(shared_rec.len(), 1);
+    assert!(shared_rec[0].rtl);
+    assert!(!shared_rec[0].bullet);
+    assert_eq!(shared_rec[0].align, TextAlign::Right);
+    assert_eq!(shared_rec[0].runs[0].font_size, 20.0);
+
+    // 6. P2-6: Master list-level inheritance uses paragraph lvl (lvl="1" -> lvl2pPr LTR/left, not lvl1pPr RTL/right).
+    let lvl_master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr/><txBody><lstStyle><lvl1pPr rtl="1" algn="r"/><lvl2pPr rtl="0" algn="l"/></lstStyle><p/></txBody></sp></spTree></cSld></sldMaster>"#;
+    let lvl_layout = format!(
+        r#"<sldLayout><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body" idx="1"/></nvPr></nvSpPr><spPr>{BOX}</spPr></sp></spTree></cSld></sldLayout>"#
+    );
+    let lvl_slide = slide(
+        r#"<sp><nvSpPr><cNvPr id="3" name="T"/><nvPr><ph idx="1"/></nvPr></nvSpPr><spPr/><txBody><p><pPr lvl="0"/><r><t>عربي</t></r></p><p><pPr lvl="1"/><r><t>Nested LTR</t></r></p></txBody></sp>"#,
+    );
+    let d_lvl = open(&deck(lvl_master, &lvl_layout, &[lvl_slide], vec![])).unwrap();
+    let (lvl_session, lvl_flat) = DeckSession::import(&d_lvl, |_| Ok(raster.clone())).unwrap();
+    assert!(
+        !lvl_flat,
+        "standard body placeholder text should import natively"
+    );
+    let shara2e7_core::edit::ElementKind::Shape { ref paragraphs, .. } =
+        lvl_session.slides()[0].elements[0].kind
+    else {
+        panic!("expected shape");
+    };
+    assert_eq!(paragraphs.len(), 2);
+    assert!(paragraphs[0].rtl && paragraphs[0].align == TextAlign::Right);
+    assert!(
+        !paragraphs[1].rtl && paragraphs[1].align == TextAlign::Left,
+        "lvl=1 paragraph must inherit master lvl2pPr LTR/left instead of lvl1pPr RTL/right"
+    );
+
+    // 7. P2 (r5): Appending a paragraph via Enter inherits bullet, alignment, bold, color, and font size.
+    let styled_old = vec![TextParagraph {
+        runs: vec![TextRun {
+            text: "عنوان".into(),
+            bold: true,
+            italic: false,
+            underline: false,
+            font_size: 26.0,
+            color: [180, 20, 30, 255],
+        }],
+        rtl: true,
+        bullet: true,
+        align: TextAlign::Center,
+    }];
+    let appended = TextParagraph::reconcile(&styled_old, "عنوان\nسطر جديد", 18.0, false).unwrap();
+    assert_eq!(appended.len(), 2);
+    assert!(appended[1].rtl && appended[1].bullet && appended[1].align == TextAlign::Center);
+    assert!(appended[1].runs[0].bold);
+    assert_eq!(appended[1].runs[0].font_size, 26.0);
+    assert_eq!(appended[1].runs[0].color, [180, 20, 30, 255]);
+
+    // 8. P2 (r5/r6): Master txStyles/bodyStyle/lvl2pPr RTL/right and bullets are inherited,
+    //    while explicit <buNone/> overrides inherited bullets.
+    let tx_master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr/></sp></spTree></cSld><txStyles><bodyStyle><lvl1pPr rtl="0" algn="l"/><lvl2pPr rtl="1" algn="r"><buChar char="•"/></lvl2pPr></bodyStyle></txStyles></sldMaster>"#;
+    let tx_slide = slide(
+        r#"<sp><nvSpPr><cNvPr id="3" name="T"/><nvPr><ph idx="1"/></nvPr></nvSpPr><spPr/><txBody><p><pPr lvl="1"/><r><t>عربي متداخل</t></r></p><p><pPr lvl="1"><buNone/></pPr><r><t>بلا تعداد</t></r></p></txBody></sp>"#,
+    );
+    let d_tx = open(&deck(tx_master, &lvl_layout, &[tx_slide], vec![])).unwrap();
+    let (tx_session, tx_flat) = DeckSession::import(&d_tx, |_| Ok(raster.clone())).unwrap();
+    assert!(!tx_flat);
+    let shara2e7_core::edit::ElementKind::Shape {
+        paragraphs: ref tx_paras,
+        ..
+    } = tx_session.slides()[0].elements[0].kind
+    else {
+        panic!("expected shape");
+    };
+    assert!(
+        tx_paras[0].rtl && tx_paras[0].align == TextAlign::Right && tx_paras[0].bullet,
+        "master txStyles/bodyStyle/lvl2pPr RTL/right and bullet must be inherited"
+    );
+    assert!(
+        !tx_paras[1].bullet,
+        "explicit <buNone/> must override inherited bullet"
     );
 }

@@ -647,6 +647,7 @@ fn append_element_xml(
                 ShapeKind::TextBox | ShapeKind::Rect => "rect",
                 ShapeKind::RoundRect => "roundRect",
                 ShapeKind::Ellipse => "ellipse",
+                ShapeKind::Diamond => "diamond",
                 ShapeKind::Line => "line",
                 ShapeKind::Arrow => "rightArrow",
             };

@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: MPL-2.0
+import { ScrollView } from "std-widgets.slint";
+
+export global Maktab {
+    in-out property <bool> dark;
+    in-out property <bool> rtl: true;
+    out property <color> page: dark ? #141414 : #ffffff;
+    out property <color> subtle: dark ? #1a1a1a : #fafafa;
+    out property <color> stage: dark ? #0d0d0d : #f5f5f5;
+    out property <color> hover: dark ? #222222 : #f5f3f5;
+    out property <color> chip: dark ? #202020 : #f4f4f4;
+    out property <color> ink: dark ? #f2f2f2 : #080808;
+    out property <color> icon: dark ? #e5e5e5 : #111111;
+    out property <color> muted: dark ? #9a9a9a : #777777;
+    out property <color> caption: dark ? #7a7a7a : #888888;
+    out property <color> outer: dark ? #262626 : #e8e8e8;
+    out property <color> line: dark ? #232323 : #eeeeee;
+    out property <color> inner: dark ? #2e2e2e : #dddddd;
+    out property <color> blue: #2686eb;
+    out property <color> focus-ring: #2f6fe4;
+    out property <color> info: dark ? #17273b : #e7f0fd;
+    out property <color> info-ink: dark ? #6ea8f7 : #2768b6;
+}
+
+export component Strip inherits Rectangle {
+    in property <length> gap: 4px;
+    in property <length> inset;
+    in property <bool> distribute;
+    FlexboxLayout {
+        flex-direction: Maktab.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        alignment: root.distribute ? stretch : start;
+        cross-axis-alignment: center;
+        padding-left: root.inset; padding-right: root.inset;
+        spacing: root.gap;
+        @children
+    }
+}
+
+export component Tool inherits Rectangle {
+    in property <string> label;
+    in property <string> description: label;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> ghost;
+    in property <bool> quiet;
+    in property <bool> segment;
+    in property <length> size: quiet ? 11.5px : 12.5px;
+    in property <int> weight: primary ? 600 : 500;
+    in property <bool> italic;
+    callback trigger();
+    width: max(30px, caption.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
+    height: segment ? 24px : 30px;
+    border-radius: segment ? 4px : ghost || primary ? 6px : 8px;
+    border-width: ghost ? 1px : 0px;
+    border-color: Maktab.line;
+    opacity: enabled ? 1 : 0.36;
+    background: primary ? (Maktab.dark ? #ffffff : #080808)
+        : active ? (segment ? Maktab.page : Maktab.chip)
+        : area.has-hover ? Maktab.hover : ghost ? Maktab.subtle : transparent;
+    caption := Text {
+        text: root.label;
+        color: root.primary ? (Maktab.dark ? #080808 : #ffffff)
+            : root.active ? (root.segment ? Maktab.ink : Maktab.blue)
+            : root.quiet ? Maktab.muted : root.ghost ? Maktab.ink : Maktab.icon;
+        font-size: root.size; font-weight: root.weight; font-italic: root.italic;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.trigger(); } }
+    accessible-role: button;
+    accessible-label: description;
+    accessible-action-default => { if root.enabled { root.trigger(); } }
+}
+
+export component RailButton inherits Rectangle {
+    in property <bool> active;
+    in property <string> label;
+    in property <int> symbol;
+    private property <color> tint: active ? white : #ffffff9e;
+    callback trigger();
+    width: 34px; height: 34px; border-radius: 8px;
+    background: active ? #ffffff29 : tap.has-hover ? #ffffff1a : transparent;
+    if root.active: Rectangle {
+        x: Maktab.rtl ? 38px : -7px; y: 8px;
+        width: 3px; height: 18px; background: Maktab.blue;
+    }
+    Rectangle {
+        width: 16px; height: 16px;
+        if root.symbol == 0: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.2px;
+            commands: "M3 2 H13 Q15 2 15 4 V12 Q15 14 13 14 H3 Q1 14 1 12 V4 Q1 2 3 2 Z M10 2 V14";
+        }
+        if root.symbol == 1: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.3px; stroke-line-cap: round;
+            commands: "M1 3 H5 M8 3 H15 M1 8 H9 M12 8 H15 M1 13 H4 M7 13 H15 M5 3 A1.5 1.5 0 1 0 8 3 A1.5 1.5 0 1 0 5 3 M9 8 A1.5 1.5 0 1 0 12 8 A1.5 1.5 0 1 0 9 8 M4 13 A1.5 1.5 0 1 0 7 13 A1.5 1.5 0 1 0 4 13";
+        }
+        if root.symbol == 2: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.2px;
+            commands: "M3 2 H13 Q15 2 15 4 V12 Q15 14 13 14 H3 Q1 14 1 12 V4 Q1 2 3 2 Z M7 2 V14 M1 7 H15";
+        }
+        if root.symbol == 3: Path {
+            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+            stroke: root.tint; stroke-width: 1.2px; stroke-line-cap: round;
+            commands: "M8 1 V10 M4 6 L8 10 L12 6 M1 10 V13 Q1 15 3 15 H13 Q15 15 15 13 V10";
+        }
+    }
+    tap := TouchArea { mouse-cursor: pointer; clicked => { root.trigger(); } }
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { root.trigger(); }
+}
+
+export component Separator inherits Rectangle {
+    width: 13px; height: 20px;
+    Rectangle { x: 6px; width: 1px; background: Maktab.inner; }
+}
+
+export component Caption inherits Text {
+    font-size: 11px; font-weight: 600; color: Maktab.caption;
+    height: 18px; vertical-alignment: center;
+    horizontal-alignment: Maktab.rtl ? right : left;
+}
+
+export component Field inherits Rectangle {
+    border-radius: 6px; border-width: 1px;
+    background: Maktab.subtle; border-color: Maktab.line;
+}
+
+export component NumberField inherits Field {
+    in property <string> label;
+    in property <float> value;
+    in property <int> completed;
+    private property <int> ticket;
+    callback draft(string) -> int;
+    callback finish(int);
+    height: 30px; min-width: 0px; horizontal-stretch: 1;
+    border-color: input.has-focus ? Maktab.focus-ring : Maktab.line;
+    Text { x: 8px; width: 22px; text: root.label; color: Maktab.caption; font-size: 11px; vertical-alignment: center; }
+    function reset() { input.text = "" + (round(root.value * 10) / 10); }
+    changed value => { if ticket == 0 { reset(); } }
+    changed completed => {
+        if ticket != 0 && ticket <= completed { ticket = 0; reset(); }
+    }
+    function apply() {
+        if ticket != 0 { finish(ticket); ticket = 0; }
+        reset();
+    }
+    input := TextInput {
+        x: 30px; width: parent.width - 38px; height: 100%;
+        font-size: 12px; color: Maktab.ink; vertical-alignment: center;
+        text: "" + (round(root.value * 10) / 10);
+        edited => { root.ticket = root.draft(self.text); }
+        accepted => { root.apply(); }
+        changed has-focus => { if !self.has-focus { root.apply(); } }
+    }
+}
+
+export component Memo inherits Field {
+    in-out property <string> value <=> input.text;
+    in property <bool> rtl: Maktab.rtl;
+    callback edited(string);
+    border-color: input.has-focus ? Maktab.focus-ring : Maktab.line;
+    view := ScrollView {
+        x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height,input.preferred-height);
+        input := TextInput {
+            width: view.visible-width; height: view.content-height;
+            color: Maktab.ink; font-size: 12px;
+            single-line: false; wrap: word-wrap;
+            horizontal-alignment: root.rtl ? right : left; vertical-alignment: top;
+            edited => { root.edited(self.text); }
+            cursor-position-changed(p) => {
+                if p.y + view.content-y < 0px { view.content-y = -p.y; }
+                if p.y + view.content-y > view.visible-height - 18px {
+                    view.content-y = min(0px, view.visible-height - p.y - 18px);
+                }
+            }
+        }
+    }
+}
+
+export component Swatches inherits Strip {
+    in property <color> chosen;
+    in property <bool> clearable;
+    callback picked(color);
+    height: 26px; gap: 6px;
+    for c in [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
+        width: 20px; height: 20px; border-radius: 10px;
+        visible: root.clearable || c != #00000000;
+        background: c; border-width: 1.5px; border-color: Maktab.inner;
+        if c == #00000000: Text { text: "╱"; color: Maktab.muted; horizontal-alignment: center; vertical-alignment: center; }
+        if root.chosen == c: Rectangle {
+            x: -3px; y: -3px; width: 26px; height: 26px; border-radius: 13px;
+            border-width: 2px; border-color: Maktab.blue;
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.picked(c); } }
+    }
+}

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import Slides from viewer.slint for embedding, or bind a deck to ViewerWindow.
+mod editor;
+pub use editor::{Command, EditorWindow, Paint, Selection, editor, import_deck};
+
 use anyhow::{Result, ensure};
 use shara2e7_core::{Deck, Slide};
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -127,6 +130,40 @@ fn next(deck: &Deck, from: i32, delta: i32, skip: bool) -> Option<i32> {
         }
     }
 }
+fn secondary<T: PartialEq>(current: Option<T>, mut monitors: impl Iterator<Item = T>) -> Option<T> {
+    let here = current?;
+    monitors.find(|m| m != &here)
+}
+
+fn show_audience(host: &slint::Window, audience: &Audience) -> Result<()> {
+    audience.show()?;
+    let other = host
+        .with_winit_window(|w| secondary(w.current_monitor(), w.available_monitors()))
+        .flatten();
+    audience.window().with_winit_window(|w| {
+        // With no distinct monitor the regular movable window stays visible.
+        w.set_fullscreen(other.map(|m| winit::window::Fullscreen::Borderless(Some(m))));
+        w.focus_window();
+    });
+    Ok(())
+}
+
+fn hide_audience(audience: &Audience) {
+    audience.window().set_fullscreen(false);
+    audience
+        .window()
+        .with_winit_window(|w| w.set_fullscreen(None));
+    let _ = audience.hide();
+}
+
+#[test]
+fn audience_fullscreen_requires_a_distinct_monitor() {
+    assert_eq!(secondary(Some(1), [1, 2].into_iter()), Some(2));
+    assert_eq!(secondary(Some(2), [1, 2].into_iter()), Some(1));
+    assert_eq!(secondary(Some(1), [1].into_iter()), None);
+    assert_eq!(secondary(None, [1, 2].into_iter()), None);
+}
+
 enum Task {
     Frame {
         index: usize,
@@ -370,10 +407,10 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let weak = ui.as_weak();
     let slides = deck.clone();
     ui.on_step(move |d| {
-        if let Some(ui) = weak.upgrade() {
-            if let Some(i) = next(&slides, ui.get_current(), d, ui.get_presenting()) {
-                ui.invoke_navigate(i)
-            }
+        if let Some(ui) = weak.upgrade()
+            && let Some(i) = next(&slides, ui.get_current(), d, ui.get_presenting())
+        {
+            ui.invoke_navigate(i)
         }
     });
     let weak = ui.as_weak();
@@ -468,31 +505,13 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
                     Image::default()
                 });
 
-                if let Err(e) = audience.show() {
+                if let Err(e) = show_audience(ui.window(), &audience) {
                     ui.set_presenting(false);
                     ui.set_error(e.to_string().into());
                     return;
                 }
-
-                let other = ui
-                    .window()
-                    .with_winit_window(|w| {
-                        let here = w.current_monitor()?;
-                        w.available_monitors().find(|m| m != &here)
-                    })
-                    .flatten();
-                audience.window().with_winit_window(|w| {
-                    if let Some(other) = other {
-                        w.set_fullscreen(Some(winit::window::Fullscreen::Borderless(Some(other))));
-                    }
-                    w.focus_window();
-                });
             } else {
-                audience.window().set_fullscreen(false);
-                audience
-                    .window()
-                    .with_winit_window(|w| w.set_fullscreen(None));
-                let _ = audience.hide();
+                hide_audience(&audience);
             }
             if active {
                 let weak = ui.as_weak();
