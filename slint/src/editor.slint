@@ -77,6 +77,14 @@ export component EditorWindow inherits Window {
     public function toggle-inspector() { inspector-open = !inspector-open; }
     public function toggle-language() { ui-rtl = !ui-rtl; }
     public function toggle-theme() { dark = !dark; }
+    // Slint's software renderer ignores item rotation. Project the outline and
+    // handles with the same basis used for pointer hit testing.
+    pure function offset-x(u: float, v: float) -> length {
+        return (outline.width * u * drag.cosine - outline.height * v * drag.sine) / 2;
+    }
+    pure function offset-y(u: float, v: float) -> length {
+        return (outline.width * u * drag.sine + outline.height * v * drag.cosine) / 2;
+    }
     function run(cmd: Command) {
         keys.focus(); inline-open = false; action(cmd);
     }
@@ -344,16 +352,31 @@ export component EditorWindow inherits Window {
                             if root.selection.shape { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
                         }
                     }
-                    Rectangle {
+                    outline := Rectangle {
                         visible: root.selection.active;
                         x: slide.x + drag.left * stage.unit; y: slide.y + drag.top * stage.unit;
                         width: (root.selection.w + drag.dw) * stage.unit; height: (root.selection.h + drag.dh) * stage.unit;
-                        transform-rotation: root.selection.angle * 1deg;
-                        border-color: Maktab.blue; border-width: 1.5px;
+                        border-color: Maktab.blue; border-width: root.selection.angle == 0 ? 1.5px : 0px;
+                        if root.selection.angle != 0: Path {
+                            width: abs(outline.width * drag.cosine) + abs(outline.height * drag.sine) + 4px;
+                            height: abs(outline.width * drag.sine) + abs(outline.height * drag.cosine) + 4px;
+                            x: (outline.width - self.width) / 2;
+                            y: (outline.height - self.height) / 2;
+                            viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+                            viewbox-x: -self.viewbox-width / 2; viewbox-y: -self.viewbox-height / 2;
+                            stroke: Maktab.blue; stroke-width: 1.5px;
+                            MoveTo { x: root.offset-x(-1,-1) / 1px; y: root.offset-y(-1,-1) / 1px; }
+                            LineTo { x: root.offset-x(1,-1) / 1px; y: root.offset-y(1,-1) / 1px; }
+                            LineTo { x: root.offset-x(1,1) / 1px; y: root.offset-y(1,1) / 1px; }
+                            LineTo { x: root.offset-x(-1,1) / 1px; y: root.offset-y(-1,1) / 1px; }
+                            Close {}
+                        }
                         for i in 9: Rectangle {
                             visible: i != 4;
-                            x: parent.width * mod(i, 3) / 2 - 4px;
-                            y: parent.height * floor(i / 3) / 2 - 4px;
+                            property <float> u: mod(i, 3) - 1;
+                            property <float> v: floor(i / 3) - 1;
+                            x: outline.width / 2 + root.offset-x(u,v) - 4px;
+                            y: outline.height / 2 + root.offset-y(u,v) - 4px;
                             width: 8px; height: 8px; background: white;
                             border-width: 1px; border-color: Maktab.blue;
                         }

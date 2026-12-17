@@ -149,22 +149,30 @@ fn render_mirrored_workspace() {
     ui.window().set_size(slint::PhysicalSize::new(1360, 840));
     ui.invoke_action(Command::TitleContent);
     ui.invoke_hit(120., 70.);
-    let preview = DeckSession::new_with_layout(
+    let mut preview = DeckSession::new_with_layout(
         SlideAspect::Widescreen16x9,
         SlideLayoutKind::TitleAndContent,
         true,
     )
-    .unwrap()
-    .to_deck()
     .unwrap();
-    ui.set_frame(image(&preview.slide(0).unwrap(), 1600).unwrap());
     for (name, rtl, dark) in [
         ("light", true, false),
         ("dark", true, true),
         ("ltr", false, false),
+        ("rotated", true, false),
     ] {
         ui.set_ui_rtl(rtl);
         ui.set_dark(dark);
+        if name == "rotated" {
+            let id = preview.slides()[0].elements[0].id;
+            preview
+                .resize_element(0, id, Box2::new(320., 190., 320., 160.))
+                .unwrap();
+            preview.rotate_element(0, id, 90.).unwrap();
+            ui.invoke_bounds(320., 190., 320., 160.);
+            ui.invoke_angle(90.);
+        }
+        ui.set_frame(image(&preview.to_deck().unwrap().slide(0).unwrap(), 1600).unwrap());
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
         let shot = ui.window().take_snapshot().unwrap();
         let (w, h) = (shot.width(), shot.height());
@@ -186,6 +194,17 @@ fn render_mirrored_workspace() {
             if dark { 13 } else { 245 }
         );
     }
+    // At 1360 × 840 the RTL canvas is centered at (666, 449) with
+    // 780/960 scale. The 320 × 160 box turns into a 130 × 260 outline.
+    let shot = ui.window().take_snapshot().unwrap();
+    let blue = |x: usize, y: usize| {
+        let offset = 4 * (y * 1360 + x);
+        let c = &shot.as_bytes()[offset..offset + 3];
+        c[2] > 200 && c[0] < 170 && c[1] > 80
+    };
+    assert!((725..738).any(|x| blue(x, 319)), "rotated corner handle");
+    assert!((728..734).any(|x| blue(x, 390)), "rotated edge");
+    assert!(!(531..542).any(|x| blue(x, 384)), "stale unrotated handle");
 }
 
 #[test]
