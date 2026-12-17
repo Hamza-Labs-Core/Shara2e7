@@ -134,6 +134,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             && show.display(&win, i).is_err()
             && let Some(ui) = host.upgrade()
         {
+            drop(guard);
             ui.invoke_end_show();
             ui.set_error("تعذر العرض · Presentation failed".into());
         }

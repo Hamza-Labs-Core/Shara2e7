@@ -12,4 +12,4 @@ shara2e7-render={path="../render"}
 slint.workspace=true
 
 [dev-dependencies]
-i-slint-backend-testing="=1.19.1"
+i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}

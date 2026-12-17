@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use shara2e7_core::edit::SlideAspect;
+use std::time::Duration;
 
 fn window() -> EditorWindow {
     i_slint_backend_testing::init_no_event_loop();
@@ -124,4 +125,52 @@ fn save_export_and_reopen_editable_objects() {
     assert!(ui.get_dirty());
     assert_eq!(std::fs::read(&path).unwrap(), b"external edit");
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn render_mirrored_workspace() {
+    use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        renderer_name: Some("software".into()),
+        mock_time: true,
+        threading: false,
+    })))
+    .unwrap();
+    let deck =
+        DeckSession::new_with_layout(SlideAspect::Widescreen16x9, SlideLayoutKind::Title, true)
+            .unwrap();
+    let ui = editor(deck, None).unwrap();
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(1360, 840));
+    ui.invoke_action(Command::TitleContent);
+    ui.invoke_hit(120., 70.);
+    ui.set_frame(ui.invoke_thumbnail(1));
+    for (name, rtl, dark) in [
+        ("light", true, false),
+        ("dark", true, true),
+        ("ltr", false, false),
+    ] {
+        ui.set_ui_rtl(rtl);
+        ui.set_dark(dark);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        let shot = ui.window().take_snapshot().unwrap();
+        let (w, h) = (shot.width(), shot.height());
+        assert_eq!((w, h), (1360, 840));
+        let mut pix = shara2e7_render::Pixmap::new(w, h).unwrap();
+        pix.data_mut().copy_from_slice(shot.as_bytes());
+        if let Some(dir) = std::env::var_os("EDITOR_SNAPSHOTS") {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                Path::new(&dir).join(format!("{name}.png")),
+                pix.encode_png().unwrap(),
+            )
+            .unwrap();
+        }
+        let x = if rtl { w - 4 } else { 4 };
+        assert_eq!(pix.pixel(x, 400).unwrap().red(), 0);
+        assert_eq!(
+            pix.pixel(w / 2, 110).unwrap().red(),
+            if dark { 13 } else { 245 }
+        );
+    }
 }
