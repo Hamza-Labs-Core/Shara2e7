@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(not(target_arch = "wasm32"))]
 use shara2e7_core::open;
 use shara2e7_render::render;
 use std::io::{Cursor, Write};

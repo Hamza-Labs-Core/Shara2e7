@@ -6,8 +6,8 @@ resolver = "3"
 
 [workspace.dependencies]
 anyhow = "1"
-rosoom-core = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev="9327730f6b445c62edf06aaa0410d5c706bd5185" }
-rosoom-render = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev="9327730f6b445c62edf06aaa0410d5c706bd5185" }
+rosoom-core = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev = "e3e1b8b144ae9fb2852f483a906d4f8da0f2db30" }
+rosoom-render = { git = "https://github.com/Hamza-Labs-Core/Rosoom", rev = "e3e1b8b144ae9fb2852f483a906d4f8da0f2db30", default-features = false }
 slint = { version = "=1.19.1", default-features = false, features = ["std","backend-winit","unstable-winit-030","renderer-software","compat-1-2"] }
 
 [profile.release]

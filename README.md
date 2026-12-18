@@ -33,10 +33,16 @@ The editor imports simple PowerPoint text boxes, layout placeholders, shapes, ta
 
 ## Architecture
 
-- **shara2e7-core** reads a byte slice with `open`. Each slide carries a Rosoom page in CSS pixels, paragraph runs, notes and visibility. Nosos shapes the text with its bundled fonts. A small adapter places glyph outlines in the display list so sizes, colours, alignment and paragraph direction survive rendering.
+- **shara2e7-core** reads a byte slice with `open`. Each slide carries a Rosoom page in CSS pixels, paragraph runs, notes and visibility. Nosos shapes the text with bundled fonts by default. A small adapter places glyph outlines in the display list so sizes, colours, alignment and paragraph direction survive rendering.
 - **shara2e7-render** rasterizes a slide or thumbnail through Rosoom and tiny-skia. Neither this crate nor the core depends on Slint.
 - **shara2e7-slint** exports the embeddable [Slides component](slint/src/viewer.slint) and a Rust `viewer(deck)` window. Supply raster images and callbacks directly when embedding. A worker rasterizes frames and thumbnails. The viewer caches thumbnails on demand and discards obsolete frames. Register `on_link` on the window to handle untrusted targets.
 - **shara2e7** is the desktop host. An optional second path writes a window snapshot and closes the viewer.
+
+### WASM and runtime fonts
+
+Build `shara2e7-core` and `shara2e7-render` with `--no-default-features` to omit bundled fonts. On `wasm32`, use `open`, `render` and `shara2e7_core::write::write_pptx_bytes` for in-memory work. Atomic disk saves are available on native targets.
+
+Before requesting slides, use `shara2e7_core::FontRegistry::default().register(name, 400, false, bytes, 0)` to register trusted Carlito and Noto Naskh Arabic fonts. Registration is process-wide. Without fonts, imported text can be missing and the slide is marked truncated. After adding fonts, call `deck.reset_font_cache()` and fetch slides again with `deck.slide(index)` to rebuild glyph outlines, including master artwork.
 
 ## Format coverage
 

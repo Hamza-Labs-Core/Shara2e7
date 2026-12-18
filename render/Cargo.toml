@@ -5,10 +5,14 @@ edition="2024"
 version="0.1.0"
 license = "MPL-2.0"
 
+[features]
+default = ["bundled-fonts"]
+bundled-fonts = ["rosoom-render/bundled-fonts", "shara2e7-core/bundled-fonts"]
+
 [dependencies]
 anyhow.workspace=true
-rosoom-render.workspace=true
-shara2e7-core={path="../core"}
+rosoom-render = { workspace = true, default-features = false }
+shara2e7-core = { path = "../core", default-features = false }
 
 [dev-dependencies]
 zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}

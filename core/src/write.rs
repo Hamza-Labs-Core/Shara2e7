@@ -6,10 +6,14 @@ use crate::edit::{
     DeckSession, EditableSlide, ElementKind, ImageFormat, ShapeKind, SlideElement, TextAlign,
     TextParagraph,
 };
-use anyhow::{Context, Result, bail, ensure};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::bail;
+use anyhow::{Context, Result, ensure};
 use std::fmt::Write as _;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -285,6 +289,7 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
 
 /// Atomically write raw bytes to `target` using exclusive temporary-file creation (`create_new`),
 /// fsync, rename, and contributing-input identity protection.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_bytes_atomic(
     bytes: &[u8],
     target: &Path,
@@ -378,6 +383,7 @@ pub fn write_bytes_atomic(
 
 /// Atomically save a `DeckSession` to `target` with exclusive temp-file creation and optional
 /// overwrite / contributing-input protection.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_pptx_atomic(
     session: &DeckSession,
     target: &Path,
@@ -389,6 +395,7 @@ pub fn save_pptx_atomic(
 }
 
 /// Return `true` if `a` and `b` denote the same file (direct equality, canonical path, or inode).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn same_file_identity(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
@@ -781,10 +788,16 @@ fn append_paragraphs_xml(
     Ok(())
 }
 
+#[cfg(all(test, not(feature = "bundled-fonts"), not(target_arch = "wasm32")))]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::{SlideAspect, SlideLayoutKind, TableCell, TableRow};
+    use crate::edit::SlideAspect;
+    #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
+    use crate::edit::{SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
     use std::sync::Arc;
 
@@ -803,8 +816,11 @@ mod tests {
         buf
     }
 
+    #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
     #[test]
     fn pptx_roundtrip_preserves_slides_hidden_notes_rtl_alpha_images_and_tables() {
+        #[cfg(not(feature = "bundled-fonts"))]
+        common::register_test_font();
         let mut s = DeckSession::new_with_layout(
             SlideAspect::Widescreen16x9,
             SlideLayoutKind::Title,
@@ -896,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn xml_escape_and_atomic_save_guards() {
+    fn xml_escape() {
         let mut s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
         s.set_slide_notes(0, "a < b & \"c\" \x00\x07 end".into())
             .unwrap();
@@ -904,7 +920,12 @@ mod tests {
         let slide = deck.slide(0).unwrap();
         assert_eq!(slide.notes, "a < b & \"c\"  end");
         assert!(deck.external.is_empty());
+    }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn atomic_save_guards() {
+        let s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
         let dir = std::env::temp_dir().join(format!("shara2e7-save-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let p = dir.join("deck.pptx");
@@ -968,8 +989,14 @@ mod tests {
             .unwrap();
         ms.delete_element(0, id).unwrap();
         assert!(ms.retained_media_bytes() <= crate::edit::MAX_DECK_MEDIA_BYTES);
+    }
 
-        // 5. Bulleted paragraph enforces 255-run cap (256 runs rejected; 255 + bullet reloads cleanly).
+    #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
+    #[test]
+    fn bulleted_run_and_slide_glyph_limits_roundtrip() {
+        #[cfg(not(feature = "bundled-fonts"))]
+        common::register_test_font();
+        // Bulleted paragraph enforces 255-run cap (256 runs rejected; 255 + bullet reloads cleanly).
         let mut rs = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
         let make_bulleted = |count: usize| TextParagraph {
             runs: (0..count)
@@ -1012,7 +1039,7 @@ mod tests {
         let reloaded_slide0 = reloaded_runs.slide(0).unwrap();
         assert!(!reloaded_slide0.truncated);
 
-        // 6. Slide glyph cap (30,000) rejects 40 x 1,000 ASCII chars while 29,000 glyphs reload cleanly.
+        // Slide glyph cap (30,000) rejects 40 x 1,000 ASCII chars while 29,000 glyphs reload cleanly.
         let mut ts = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
         let forty_k: Vec<TextParagraph> = (0..40)
             .map(|_| TextParagraph::plain("x".repeat(1000), 12.0, false))

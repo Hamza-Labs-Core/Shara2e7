@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(not(target_arch = "wasm32"))]
 // Round-3 render cost and cancellation reproductions.
 use shara2e7_core::open;
 use shara2e7_render::{render, render_cancellable};
@@ -221,6 +222,7 @@ fn r3_100_fullslide_64stop_gradients() {
     );
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn r3_legitimate_arabic_text_slide_renders_cleanly() {
     let line = "مرحبا بكم في هذه المحاضرة عن تاريخ العلوم والرياضيات في الحضارة العربية. ";

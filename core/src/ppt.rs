@@ -1409,6 +1409,8 @@ mod budget_tests {
         parts.insert("ppt/slides/a.xml".into(), b"<broken>".to_vec());
         let deck = open_deck(parts).unwrap();
         assert!(deck.any_truncated());
+        deck.reset_font_cache();
+        assert!(deck.any_truncated());
         let sl = deck.slide(0).unwrap();
         assert!(sl.truncated);
     }
@@ -1447,6 +1449,8 @@ mod budget_tests {
         let first = deck.slide(0).unwrap();
         let last = deck.slide(499).unwrap();
         assert!(Arc::ptr_eq(&first, &last));
+        #[cfg(feature = "bundled-fonts")]
         assert!(!last.page.items.is_empty());
+        assert!(!last.paragraphs.is_empty());
     }
 }

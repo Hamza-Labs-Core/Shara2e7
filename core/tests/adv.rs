@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(not(target_arch = "wasm32"))]
 // Review reproductions. Each test asserts the CORRECT behaviour, so a failure demonstrates a defect.
 use shara2e7_core::{Fill, Item, open};
 use std::io::{Cursor, Write};
@@ -189,6 +190,7 @@ fn a2_phone_photo_is_drawn() {
 }
 
 // A3: RTL paragraph with a hanging-indent bullet. Text must not overlap the bullet.
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn a3_rtl_hanging_bullet_does_not_overlap_text() {
     let sl = single(&format!(
@@ -211,6 +213,7 @@ fn a3_rtl_hanging_bullet_does_not_overlap_text() {
     );
 }
 // A3b: same in LTR for comparison
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn a3b_ltr_hanging_bullet_control() {
     let sl = single(&format!(
@@ -322,6 +325,7 @@ fn a7_ole_nested_and_wrapped() {
 }
 
 // A8: per-slide budgets x 512 slides. One master text box of ~30k chars repeated on every slide.
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn a8_master_text_amplification_time() {
     let _guard = LARGE_FIXTURE.lock().unwrap_or_else(|p| p.into_inner());
@@ -495,6 +499,7 @@ fn a1b_each_photo_alone() {
         eprintln!("A1b {i} image={}", has_img(&sl.page.items));
     }
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn mixed_rtl_hanging_bullet_does_not_overlap_text() {
     let sl = single(&format!(
@@ -551,6 +556,7 @@ fn aqua() {
         matches!(&sl.page.items[..],[Item::Shape(sh)] if matches!(sh.fill,Some(shara2e7_core::Fill::Solid([102,205,170,255]))))
     );
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn group_text() {
     let sl = single(&format!(

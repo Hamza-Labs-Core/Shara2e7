@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(not(target_arch = "wasm32"))]
 // Round-3 review reproductions. Each test asserts the correct behaviour.
 use shara2e7_core::{Fill, Item, open};
 use std::io::{Cursor, Write};
 use std::time::Instant;
+
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
 
 fn archive(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -316,6 +320,7 @@ fn b3_forty_1280_photos() {
     assert_eq!(trunc, 0);
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn b4_text_heavy_lecture_deck() {
     let line = "The quick brown fox jumps over the lazy dog while students take notes. ";
@@ -356,6 +361,7 @@ fn b4_text_heavy_lecture_deck() {
     assert_eq!(trunc, 0);
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn b5_arabic_lecture_deck() {
     let line = "مرحبا بكم في هذه المحاضرة عن تاريخ العلوم والرياضيات في الحضارة العربية. ";
@@ -571,6 +577,7 @@ fn start_at_inherited_and_repeated_increments() {
 
 // ===== MEDIUM 7: RTL bullets, marR, and positive first-line indent =====
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn rtl_alpha_and_roman_bullets_with_latin_do_not_overlap() {
     for (tag, bu, text, mar_l, indent) in [
@@ -619,6 +626,7 @@ fn rtl_alpha_and_roman_bullets_with_latin_do_not_overlap() {
     }
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn rtl_marr_keeps_bullet_inside_box() {
     // Box is [0..500] with lIns=0 rIns=0; marR=342900 (36px), indent=-342900 (-36px)
@@ -645,6 +653,7 @@ fn rtl_marr_keeps_bullet_inside_box() {
     assert!(t.1 <= b.0, "RTL marR text {t:?} overlaps bullet {b:?}");
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn positive_first_line_indent_does_not_overflow_box() {
     // Box is [0..300] with 0 insets; positive indent=+48px
@@ -749,6 +758,7 @@ fn direct_ole_pic_without_fallback_draws_preview() {
 
 // ===== LOW 12: Table text inside a flipped grpSp is mirrored =====
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn table_text_in_flipped_group_is_not_mirrored() {
     let tbl = format!(
@@ -782,6 +792,7 @@ fn table_text_in_flipped_group_is_not_mirrored() {
     );
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn b6_rtl_bullet_sides() {
     let color_of = |i: &Item| -> Option<(u8, u8, u8)> {
@@ -838,6 +849,8 @@ fn b6_rtl_bullet_sides() {
 #[test]
 fn editor_resolves_preset_scheme_and_transformed_paints() {
     use shara2e7_core::edit::{DeckSession, ElementKind};
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
     let artwork = format!(
         r#"<sp><spPr>{BOX}<prstGeom prst="rect"/>
         <solidFill><prstClr val="blue"><alphaMod val="50000"/></prstClr></solidFill>
@@ -981,6 +994,8 @@ fn editor_handles_inherited_pic_masks_alt_text_limits_and_axis_aligned_lines() {
 fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserves_surviving_para_meta()
  {
     use shara2e7_core::edit::{DeckSession, MAX_ALT_TEXT_BYTES, TextAlign, TextParagraph, TextRun};
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
 
     // 1. P2-3: Master body placeholder supplies elliptical geometry inherited via layout type="pic".
     let master = r#"<sldMaster><clrMap bg1="lt1" tx1="dk1"/><cSld><spTree><sp><nvSpPr><cNvPr id="2" name="BodyPh"/><nvPr><ph type="body"/></nvPr></nvSpPr><spPr><prstGeom prst="ellipse"/></spPr></sp></spTree></cSld></sldMaster>"#;

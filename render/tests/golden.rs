@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(all(feature = "bundled-fonts", not(target_arch = "wasm32")))]
 use shara2e7_render::{Pixmap, render};
 use std::io::{Cursor, Write};
 

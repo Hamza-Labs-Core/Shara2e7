@@ -193,6 +193,7 @@ fn hide_background_graphics_hides_layout_artwork() {
     );
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn flipped_shape_text_is_not_mirrored() {
     let sp = r#"<sp><spPr><xfrm flipH="1"><off x="0" y="0"/><ext cx="4762500" cy="952500"/></xfrm><prstGeom prst="rightArrow"/><solidFill><srgbClr val="FF0000"/></solidFill></spPr><txBody><bodyPr/><p><r><t>Next</t></r></p></txBody></sp>"#;
@@ -272,6 +273,7 @@ fn internal_slide_link_is_not_reported_as_a_url() {
     );
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn line_break_glyph_is_not_drawn() {
     // Compare explicit breaks with separate paragraphs.
@@ -299,6 +301,7 @@ fn odp_hidden_slide_from_drawing_page_style() {
     );
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn odp_text_align_end_is_right_in_ltr() {
     let d = open(&odp(
@@ -434,12 +437,14 @@ fn empty_links() {
             .is_empty()
     )
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn explicit_break() {
     let sl = text_slide("<p><r><t>A</t></r><br/><r><t>B</t></r></p>");
     assert_eq!(sl.page.items.len(), 2, "one outline per line");
     assert!(bounds(&sl.page.items[1]).top() > bounds(&sl.page.items[0]).bottom());
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn cs_and_adjacent_runs() {
     let sl = text_slide(
@@ -466,6 +471,7 @@ fn cs_and_adjacent_runs() {
         nosos_text::Font::resolve("Noto Naskh Arabic", false, false)
     )
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn spacing_and_trailing() {
     let sl = text_slide(
@@ -493,6 +499,7 @@ fn nested_numbering() {
     );
     assert_eq!(sl.paragraphs[3].text, "1. X")
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn bullet_styles() {
     let sl = text_slide(
@@ -508,6 +515,7 @@ fn bullet_styles() {
         p
     )
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn level_and_autofit() {
     let m = format!(
@@ -519,6 +527,7 @@ fn level_and_autofit() {
     assert_eq!(sl.paragraphs[0].size, 36.);
     assert!(bounds(&sl.page.items[0]).left() < 100.)
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn references_and_no_fill() {
     let sl = single(&format!(
@@ -552,6 +561,7 @@ fn color_models() {
         )
     }
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn table_style_and_cell_link() {
     let t = format!(
@@ -621,6 +631,7 @@ fn odf_picture_fallback() {
     let d=open(&archive(&[s("content.xml",r#"<presentation><page><frame width="500" height="100"><image href="x.svg"/><image href="x.png"/></frame></page></presentation>"#),s("x.svg","<svg/>"),s("x.png",png(2,2))])).unwrap();
     assert!(matches!(d.slide(0).unwrap().page.items[0], Item::Shape(_)))
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn upstream_line_break_glyph_is_not_drawn() {
     use nosos_text::{Font, Options, Span, Style};
@@ -708,6 +719,7 @@ fn gif_bmp_decoding() {
         );
     }
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn long_deck_retains_content() {
     let body = format!(
@@ -724,6 +736,7 @@ fn long_deck_retains_content() {
     let sl = d.slide(0).unwrap();
     assert!(!sl.page.items.is_empty() && !sl.truncated);
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn vertical_flip_rotates_text() {
     let sl = single(&format!(

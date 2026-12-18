@@ -184,6 +184,7 @@ fn odp_style_inheritance_and_master() {
     assert!(matches!(s.page.items[0], Item::Shape(_)));
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn text_respects_frame_origin() {
     let d=open(&archive(&[("content.xml",r#"<presentation><page><frame x="2in" y="3in" width="4in" height="1in"><text-box><p>Hello</p></text-box></frame></page></presentation>"#)])).unwrap();
