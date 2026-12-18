@@ -30,7 +30,9 @@ pub fn render_cancellable(
         (h as f32 - scale * p.height) / 2.,
     );
     preflight(p, w, h, tr, cancel)?;
-    rosoom_render::viewport_cancellable(p, w, h, tr, &rosoom_render::LocalText, cancel)
+    let preview = rosoom_render::viewport_report(p, w, h, tr, &rosoom_render::LocalText, cancel)?;
+    ensure!(!preview.partial, "render work limit");
+    Ok(preview.pixmap)
 }
 
 pub fn thumbnail(slide: &Slide) -> Result<Pixmap> {
