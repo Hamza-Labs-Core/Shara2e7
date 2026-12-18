@@ -4,6 +4,33 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  wasm32-check:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -Dwarnings
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --locked
+      - run: cargo check -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --no-default-features --locked
+      - run: cargo clippy -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --no-default-features --locked -- -D warnings
+      - name: Check that WASM uses only runtime fonts
+        shell: bash
+        run: |
+          features=$(cargo tree --locked -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --no-default-features -e normal --prefix none --format '{p} {f}')
+          grep -E '^(nosos-text|usvg|fontdb) ' <<< "$features"
+          if grep -E '^nosos-text .*bundled-fonts|^usvg .*(system-fonts|memmap-fonts)|^fontdb .*\b(fs|memmap|memmap2)\b' <<< "$features"; then
+            exit 1
+          fi
+      - run: cargo test -p shara2e7-core -p shara2e7-render --no-default-features --locked
+        env:
+          # Image and cancellation tests enforce deadlines on optimized code.
+          CARGO_PROFILE_TEST_OPT_LEVEL: 2
+
   viewer:
     strategy:
       fail-fast: false

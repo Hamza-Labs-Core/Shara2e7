@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bounded presentation import. All geometry is in CSS pixels.
 use anyhow::{Context, Result, ensure};
+pub use nosos_text::FontRegistry;
 pub use rosoom_core::*;
 use roxmltree::{Document as Xml, Node};
 use std::{
@@ -43,6 +44,7 @@ impl std::fmt::Debug for Deck {
 
 struct DeckInner {
     hidden: Vec<bool>,
+    initially_truncated: bool,
     any_truncated: AtomicBool,
     source: DeckSource,
     cache: Mutex<DeckCache>,
@@ -180,6 +182,7 @@ impl Deck {
             external: vec![],
             inner: Arc::new(DeckInner {
                 hidden,
+                initially_truncated: any_truncated,
                 any_truncated: AtomicBool::new(any_truncated),
                 source: DeckSource::Static(static_slides),
                 cache: Mutex::new(DeckCache::default()),
@@ -202,6 +205,7 @@ impl Deck {
             external,
             inner: Arc::new(DeckInner {
                 hidden,
+                initially_truncated: any_truncated,
                 any_truncated: AtomicBool::new(any_truncated),
                 source,
                 cache: Mutex::new(cache),
@@ -223,6 +227,19 @@ impl Deck {
 
     pub fn any_truncated(&self) -> bool {
         self.inner.any_truncated.load(Ordering::Relaxed)
+    }
+
+    /// Call after registering fonts with [`FontRegistry`]. Imported slides and
+    /// master artwork retain glyph outlines, so fetch the slides again after
+    /// resetting. Previously returned slides and static decks are unchanged.
+    pub fn reset_font_cache(&self) {
+        let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+        cache.slides = SlideCache::default();
+        cache.ppt_artwork.entries.clear();
+        cache.odp_masters.entries.clear();
+        self.inner
+            .any_truncated
+            .store(self.inner.initially_truncated, Ordering::Relaxed);
     }
 
     /// Return a slide if it is already loaded in the cache without importing it.
@@ -249,10 +266,10 @@ impl Deck {
         if index >= self.len() {
             return None;
         }
+        let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
         let slide = match &self.inner.source {
             DeckSource::Static(slides) => return slides.get(index).cloned(),
             DeckSource::Pptx(src) => {
-                let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
                 let key = src.cache_key(index)?;
                 if let Some(hit) = cache.slides.get(&key) {
                     return Some(hit);
@@ -262,7 +279,6 @@ impl Deck {
                 built
             }
             DeckSource::Odp(src) => {
-                let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
                 let key = index.to_string();
                 if let Some(hit) = cache.slides.get(&key) {
                     return Some(hit);

@@ -101,7 +101,9 @@ struct PlacedLine {
 }
 
 fn space_advance(style: Style) -> f32 {
-    let face = style.font.face();
+    let Some(face) = style.font.try_face() else {
+        return style.size * 0.28;
+    };
     face.glyph_index(' ')
         .and_then(|id| face.glyph_hor_advance(id))
         .map_or(style.size * 0.28, |adv| {
@@ -168,7 +170,7 @@ pub fn layout(
                         size: p.size,
                         ..Default::default()
                     });
-                if let Ok(b_lines) = nosos_text::layout(
+                let bullet_lines = nosos_text::layout(
                     bullet_trimmed,
                     &bullet_spans,
                     Options {
@@ -176,7 +178,12 @@ pub fn layout(
                         rtl: Some(p.rtl),
                         ..Default::default()
                     },
-                ) && let Some(b_line) = b_lines.into_iter().next()
+                );
+                if matches!(bullet_lines, Err(nosos_text::Error::Font)) {
+                    s.truncated = true;
+                }
+                if let Ok(b_lines) = bullet_lines
+                    && let Some(b_line) = b_lines.into_iter().next()
                 {
                     let trailing_space = if bullet_raw.len() > bullet_trimmed.len() {
                         space_advance(b_style)
@@ -398,7 +405,7 @@ pub fn layout(
             let span = first.span;
             let mut pb = PathBuilder::new();
             while let Some(g) = glyphs.next_if(|g| g.span == span) {
-                let face = g.font.face();
+                let face = g.font.try_face().context("missing glyph font")?;
                 face.outline_glyph(
                     GlyphId(g.id),
                     &mut Pen(
