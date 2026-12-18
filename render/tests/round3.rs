@@ -279,8 +279,7 @@ fn partial_rosoom_render_is_rejected_for_direct_and_editor_import() {
     );
     let import_err =
         shara2e7_core::edit::DeckSession::import(&deck, |s| Ok(render(s, 1280)?.encode_png()?))
-            .err()
-            .expect("editor flattening must reject partial rasters");
+            .expect_err("editor flattening must reject partial rasters");
     assert!(
         import_err.to_string().contains("render work limit"),
         "unexpected import error: {import_err}"
