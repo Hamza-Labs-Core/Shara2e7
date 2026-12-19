@@ -386,8 +386,7 @@ export component EditorWindow inherits Window {
                                             Text { text: i + 1;
                                                 font-size: 11px; color: root.current == i ? Tokens.accent : Tokens.ink-body;
                                                 horizontal-alignment: center; vertical-alignment: center; }
-                                            if skipped: StateIcon { y: 2px; state: StateKind.custom; icon: SlideIcons.hide; color: Tokens.ink-body;
-                                                text: root.ui-rtl ? "مخفية في العرض" : "Hidden in the show"; }
+                                            if skipped: VerticalLayout { alignment: center; StateIcon { state: StateKind.custom; icon: SlideIcons.hide; color: Tokens.ink-body; text: root.ui-rtl ? "مخفية في العرض" : "Hidden in the show"; } }
                                         }
                                     }
                                     thumb-tap := TouchArea { clicked => { keys.focus(); root.inline-open = false; root.navigate(i); } }

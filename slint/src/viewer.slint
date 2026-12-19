@@ -82,20 +82,19 @@ export component Slides inherits Rectangle {
         HorizontalLayout {
             height: 58px; padding: 12px; spacing: 6px;
             Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; trigger => { keys.focus(); root.present(); } }
-            IconButton { y: 1px; size: 32px; icon: AppIcons.info; text: "حول شرائح"; clicked => { keys.focus(); root.about(); } }
-            IconButton { y: 1px; size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن";
-                clicked => { keys.focus(); root.dark = !root.dark; } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.info; text: "حول شرائح"; clicked => { keys.focus(); root.about(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن"; clicked => { keys.focus(); root.dark = !root.dark; } } }
             Rectangle { horizontal-stretch: 1; }
-            IconButton { y: 1px; size: 32px; icon: SlideIcons.fit; text: "ملاءمة الشريحة للنافذة"; clicked => { keys.focus(); root.fit(); } }
-            IconButton { y: 1px; size: 32px; icon: AppIcons.zoom-out; text: "تصغير العرض"; clicked => { keys.focus(); root.zoom-out(); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: SlideIcons.fit; text: "ملاءمة الشريحة للنافذة"; clicked => { keys.focus(); root.fit(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-out; text: "تصغير العرض"; clicked => { keys.focus(); root.zoom-out(); } } }
             Text { text: round(root.zoom * 100) + "%"; color: root.ink; vertical-alignment: center; }
-            IconButton { y: 1px; size: 32px; icon: AppIcons.zoom-in; text: "تكبير العرض"; clicked => { keys.focus(); root.zoom-in(); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-in; text: "تكبير العرض"; clicked => { keys.focus(); root.zoom-in(); } } }
             Rectangle { horizontal-stretch: 1; }
             // The bar is laid out left to right, so the start-side arrow
             // (pointing left in Arabic) moves forward.
-            IconButton { y: 1px; size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; shortcut: "PageDown"; clicked => { keys.focus(); root.step(1); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; shortcut: "PageDown"; clicked => { keys.focus(); root.step(1); } } }
             Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
-            IconButton { y: 1px; size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; shortcut: "PageUp"; clicked => { keys.focus(); root.step(-1); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; shortcut: "PageUp"; clicked => { keys.focus(); root.step(-1); } } }
             Text { text: "شرائح"; font-weight: 700; font-size: 21px; color: root.ink; vertical-alignment: center; }
         }
         HorizontalLayout {
@@ -163,7 +162,7 @@ export component Slides inherits Rectangle {
                         HorizontalLayout {
                             y: 93px; height: 20px; alignment: center; spacing: 4px;
                             Text { text: i + 1; color: root.ink; vertical-alignment: center; }
-                            if root.hidden(i): StateIcon { y: 2px; state: StateKind.custom; icon: SlideIcons.hide; color: root.ink; text: "مخفية في العرض"; }
+                            if root.hidden(i): VerticalLayout { alignment: center; StateIcon { state: StateKind.custom; icon: SlideIcons.hide; color: root.ink; text: "مخفية في العرض"; } }
                         }
                         TouchArea { clicked => { keys.focus(); root.navigate(i); } }
                     }
