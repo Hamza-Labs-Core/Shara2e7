@@ -73,4 +73,4 @@ See the [regression log](docs/reproductions.md) and the PPTX references for [mul
 
 ## License
 
-Shara2e7 is licensed under [MPL-2.0](LICENSE). Slint uses its royalty-free licence option. Applications embedding the viewer must follow Slint's terms. Dependencies retain their own licences. Include the [font licence notices](docs/font-licenses) for the fonts bundled by Nosos when redistributing the viewer.
+Shara2e7 is licensed under [MPL-2.0](LICENSE). Slint uses its royalty-free licence option. Applications embedding the viewer must follow Slint's terms. Dependencies retain their own licences. Include the [font licence notices](docs/font-licenses) for the fonts bundled by Nosos when redistributing the viewer. The app interface uses the embedded Alexandria typeface ([assets/fonts](assets/fonts), SIL OFL 1.1); slide text keeps its own document fonts.
