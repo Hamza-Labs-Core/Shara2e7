@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ListView, ScrollView } from "std-widgets.slint";
+// Alexandria is the UI chrome typeface. Slide text is drawn by the renderer
+// with the document's own fonts, so this only affects the app chrome.
+import "../../assets/fonts/Alexandria.ttf";
 import { Maktab, Strip, Tool, RailButton, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
 
 export enum Command {
@@ -22,6 +25,7 @@ export component EditorWindow inherits Window {
     background: Maktab.page;
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 940px; min-height: 560px;
+    default-font-family: "Alexandria";
     default-font-size: 12.5px;
     forward-focus: keys;
 
@@ -288,8 +292,8 @@ export component EditorWindow inherits Window {
                                 commands: "M4 11 H2 V2 H11 V4 M5 5 H14 V14 H5 Z M7 9.5 H12 M9.5 7 V12";
                             }
                         }
-                        Tool { label: "↑"; enabled: root.current > 0; size: 16px; trigger => { root.run(Command.earlier); } }
-                        Tool { label: "↓"; enabled: root.current + 1 < root.count; size: 16px; trigger => { root.run(Command.later); } }
+                        Tool { label: "↑"; enabled: root.current > 0; size: 20px; trigger => { root.run(Command.earlier); } }
+                        Tool { label: "↓"; enabled: root.current + 1 < root.count; size: 20px; trigger => { root.run(Command.later); } }
                         Tool { label: root.slide-hidden ? (root.ui-rtl ? "إظهار" : "Show") : (root.ui-rtl ? "إخفاء" : "Hide"); active: root.slide-hidden; trigger => { root.run(Command.visibility); } }
                         Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: root.count > 1; trigger => { root.run(Command.remove-slide); } }
                     }

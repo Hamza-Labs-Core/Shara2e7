@@ -22,8 +22,10 @@ slint::slint! {
  #[edition = "1.19"]
  import { Slides } from "src/viewer.slint";
  import { Button } from "std-widgets.slint";
+ import "../assets/fonts/Alexandria.ttf";
  export component Audience inherits Window {
     title: "شرائح";
+    default-font-family: "Alexandria";
     icon: @image-url("../assets/logo.png");
     background: black;
     in property <image> frame;
@@ -45,6 +47,7 @@ slint::slint! {
  }
  export component ViewerWindow inherits Window {
     title: "شرائح  •  Shara2e7";
+    default-font-family: "Alexandria";
     icon: @image-url("../assets/logo.png");
     preferred-width: 1120px;
     preferred-height: 740px;
