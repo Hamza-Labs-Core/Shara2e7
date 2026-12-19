@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Every action button is an icon whose accessible name is its tooltip: the
+//! action, then the shortcut if it has one. The tooltip shows after the
+//! hover delay and hides when the pointer leaves. Pointer events go through
+//! the window event API, never the system cursor.
+use crate::{EditorWindow, TooltipState, ViewerWindow, editor, viewer};
+use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use shara2e7_core::edit::{DeckSession, SlideAspect};
+use slint::platform::WindowEvent;
+use slint::{ComponentHandle, LogicalPosition, LogicalSize};
+use std::time::Duration;
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+fn editor_window() -> EditorWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.window().set_size(LogicalSize::new(1440., 900.));
+    ui.show().unwrap();
+    ui
+}
+
+fn viewer_window() -> ViewerWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
+    let ui = viewer(deck).unwrap();
+    ui.window().set_size(LogicalSize::new(1440., 900.));
+    ui.show().unwrap();
+    ui
+}
+
+/// The visible elements with this accessible name.
+fn shown(ui: &impl ElementRoot, label: &str) -> Vec<ElementHandle> {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| e.size().width > 0.)
+        .collect()
+}
+
+fn assert_named(ui: &impl ElementRoot, labels: &[&str]) {
+    for label in labels {
+        assert!(!shown(ui, label).is_empty(), "a button named {label:?}");
+    }
+}
+
+fn tip<C: ComponentHandle>(ui: &C) -> (bool, String)
+where
+    for<'a> TooltipState<'a>: slint::Global<'a, C>,
+{
+    let state = ui.global::<TooltipState>();
+    (state.get_visible(), state.get_text().to_string())
+}
+
+fn point_at(ui: &impl ComponentHandle, element: &ElementHandle) {
+    let (at, size) = (element.absolute_position(), element.size());
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.),
+    });
+}
+
+#[test]
+fn editor_buttons_are_named_in_both_languages() {
+    let ui = editor_window();
+    ui.set_ui_rtl(false);
+    wait(1);
+    assert_named(
+        &ui,
+        &[
+            "Slides",
+            "Inspector",
+            "Grid",
+            "Export",
+            "Undo (Ctrl+Z)",
+            "Redo (Ctrl+Y)",
+            "Smaller text",
+            "Larger text",
+            "Bold",
+            "Italic",
+            "Underline",
+            "Bulleted list",
+            "Text right to left",
+            "Text left to right",
+            "Text box",
+            "Shape",
+            "Table",
+            "New slide",
+            "Duplicate slide",
+            "Move slide up",
+            "Move slide down",
+            "Hide slide from the show",
+            "Delete slide",
+            "Zoom out",
+            "Zoom in",
+            "Reset zoom to 100%",
+            "Interface: English, left to right",
+        ],
+    );
+    ui.set_ui_rtl(true);
+    wait(1);
+    assert_named(
+        &ui,
+        &[
+            "الشرائح",
+            "خصائص",
+            "شبكة",
+            "تصدير",
+            "تراجع (Ctrl+Z)",
+            "إعادة (Ctrl+Y)",
+            "غامق",
+            "مائل",
+            "تسطير",
+            "قائمة نقطية",
+            "مربع نص",
+            "شكل",
+            "جدول",
+            "تكرار الشريحة",
+            "حذف الشريحة",
+            "تصغير العرض",
+            "تكبير العرض",
+            "الواجهة: العربية، من اليمين إلى اليسار",
+        ],
+    );
+    // The error banner: a state icon and a dismiss button.
+    ui.set_error("Could not save".into());
+    wait(1);
+    assert!(!shown(&ui, "Could not save").is_empty());
+    let dismiss = shown(&ui, "إغلاق الرسالة");
+    assert_eq!(dismiss.len(), 1);
+    dismiss[0].invoke_accessible_default_action();
+    wait(1);
+    assert!(ui.get_error().is_empty(), "dismissed");
+}
+
+#[test]
+fn editor_close_dialog_cancel_is_an_icon() {
+    let ui = editor_window();
+    ui.set_ui_rtl(false);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    if !ui.get_confirm_close() {
+        // A clean deck closes without asking; make it dirty first.
+        ui.invoke_action(crate::Command::Columns);
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+    }
+    assert!(ui.get_confirm_close());
+    let cancel = shown(&ui, "Cancel (Esc)");
+    assert_eq!(cancel.len(), 1);
+    cancel[0].invoke_accessible_default_action();
+    wait(1);
+    assert!(!ui.get_confirm_close(), "cancel closes the dialog");
+}
+
+#[test]
+fn editor_tooltip_follows_the_pointer() {
+    let ui = editor_window();
+    ui.set_ui_rtl(false);
+    wait(1);
+    let undo = shown(&ui, "Undo (Ctrl+Z)").remove(0);
+    point_at(&ui, &undo);
+    wait(100);
+    assert!(!tip(&ui).0, "not before the delay");
+    wait(700);
+    assert_eq!(tip(&ui), (true, "Undo (Ctrl+Z)".into()));
+    ui.window().dispatch_event(WindowEvent::PointerExited);
+    wait(1);
+    assert!(!tip(&ui).0, "hidden when the pointer leaves");
+
+    // In Arabic too; a click on the icon still runs the action.
+    ui.set_ui_rtl(true);
+    wait(1);
+    let grid = shown(&ui, "شبكة").remove(0);
+    point_at(&ui, &grid);
+    wait(700);
+    assert_eq!(tip(&ui), (true, "شبكة".into()));
+    assert_eq!(grid.accessible_checked(), Some(false));
+    grid.invoke_accessible_default_action();
+    wait(1);
+    assert_eq!(grid.accessible_checked(), Some(true), "the grid toggles");
+}
+
+#[test]
+fn viewer_buttons_are_icons_with_tooltips() {
+    let ui = viewer_window();
+    wait(1);
+    assert_named(
+        &ui,
+        &[
+            "حول شرائح",
+            "ملاءمة الشريحة للنافذة",
+            "تصغير العرض",
+            "تكبير العرض",
+            "الشريحة التالية (PageDown)",
+            "الشريحة السابقة (PageUp)",
+        ],
+    );
+    ui.set_dark(false);
+    wait(1);
+    assert_named(&ui, &["المظهر الداكن"]);
+    let next = shown(&ui, "الشريحة التالية (PageDown)").remove(0);
+    point_at(&ui, &next);
+    wait(700);
+    assert_eq!(tip(&ui), (true, "الشريحة التالية (PageDown)".into()));
+    let current = ui.get_current();
+    next.invoke_accessible_default_action();
+    wait(1);
+    assert_eq!(ui.get_current(), current + 1, "next slide");
+}

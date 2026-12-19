@@ -3,6 +3,10 @@
 mod chrome;
 mod editor;
 #[cfg(test)]
+mod icons_tests;
+#[cfg(test)]
+mod shots_tests;
+#[cfg(test)]
 mod titlebar_tests;
 pub use editor::{editor, import_deck};
 

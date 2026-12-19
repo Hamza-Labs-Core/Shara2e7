@@ -3,7 +3,8 @@ import { ListView, ScrollView } from "std-widgets.slint";
 // Chrome colours come from the Maktab-Kit tokens, so an embedding host's
 // theme applies here too. The accent stays Shara2e7's own, whichever app
 // embeds the component.
-import { Tokens, Accents } from "@maktab-kit/kit.slint";
+import { Tokens, Accents, IconButton, StateIcon, StateKind, AppIcons, NavIcons } from "@maktab-kit/kit.slint";
+import { SlideIcons } from "icons.slint";
 
 global Accent {
     out property <color> base: Accents.shara2e7;
@@ -81,17 +82,20 @@ export component Slides inherits Rectangle {
         HorizontalLayout {
             height: 58px; padding: 12px; spacing: 6px;
             Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; trigger => { keys.focus(); root.present(); } }
-            Action { label: "حول"; ink:root.ink;trigger => { keys.focus();root.about(); } }
-            Action { label: root.dark ? "فاتح" : "داكن"; ink: root.ink; trigger => { keys.focus(); root.dark = !root.dark; } }
+            IconButton { y: 1px; size: 32px; icon: AppIcons.info; text: "حول شرائح"; clicked => { keys.focus(); root.about(); } }
+            IconButton { y: 1px; size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن";
+                clicked => { keys.focus(); root.dark = !root.dark; } }
             Rectangle { horizontal-stretch: 1; }
-            Action { label: "ملاءمة"; ink: root.ink; trigger => { keys.focus(); root.fit(); } }
-            Action { label: "−"; ink: root.ink; trigger => { keys.focus(); root.zoom-out(); } }
+            IconButton { y: 1px; size: 32px; icon: SlideIcons.fit; text: "ملاءمة الشريحة للنافذة"; clicked => { keys.focus(); root.fit(); } }
+            IconButton { y: 1px; size: 32px; icon: AppIcons.zoom-out; text: "تصغير العرض"; clicked => { keys.focus(); root.zoom-out(); } }
             Text { text: round(root.zoom * 100) + "%"; color: root.ink; vertical-alignment: center; }
-            Action { label: "+"; ink: root.ink; trigger => { keys.focus(); root.zoom-in(); } }
+            IconButton { y: 1px; size: 32px; icon: AppIcons.zoom-in; text: "تكبير العرض"; clicked => { keys.focus(); root.zoom-in(); } }
             Rectangle { horizontal-stretch: 1; }
-            Action { label: "‹"; ink: root.ink; trigger => { keys.focus(); root.step(1); } }
+            // The bar is laid out left to right, so the start-side arrow
+            // (pointing left in Arabic) moves forward.
+            IconButton { y: 1px; size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; shortcut: "PageDown"; clicked => { keys.focus(); root.step(1); } }
             Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
-            Action { label: "›"; ink: root.ink; trigger => { keys.focus(); root.step(-1); } }
+            IconButton { y: 1px; size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; shortcut: "PageUp"; clicked => { keys.focus(); root.step(-1); } }
             Text { text: "شرائح"; font-weight: 700; font-size: 21px; color: root.ink; vertical-alignment: center; }
         }
         HorizontalLayout {
@@ -100,9 +104,10 @@ export component Slides inherits Rectangle {
                 if root.slide-truncated || root.deck-truncated: Rectangle {
                     height: 30px;
                     background: Tokens.warn-bg;
+                    StateIcon { x: parent.width - 28px; y: 7px; state: StateKind.warning; text: "تعذر عرض بعض المحتوى"; }
                     Text {
                         x: 12px;
-                        width: parent.width - 24px;
+                        width: parent.width - 48px;
                         height: parent.height;
                         color: Tokens.warn-ink;
                         font-size: 13px;
@@ -155,7 +160,11 @@ export component Slides inherits Rectangle {
                         border-color: i == root.current ? Accent.base : transparent;
                         background: root.surface;
                         Image { source: root.thumbnail(i); y: 7px; height: 84px; width: parent.width; image-fit: contain; }
-                        Text { text: (i + 1) + (root.hidden(i) ? " • مخفية" : ""); color: root.ink; y: 93px; height: 20px; horizontal-alignment: center; }
+                        HorizontalLayout {
+                            y: 93px; height: 20px; alignment: center; spacing: 4px;
+                            Text { text: i + 1; color: root.ink; vertical-alignment: center; }
+                            if root.hidden(i): StateIcon { y: 2px; state: StateKind.custom; icon: SlideIcons.hide; color: root.ink; text: "مخفية في العرض"; }
+                        }
                         TouchArea { clicked => { keys.focus(); root.navigate(i); } }
                     }
                 }
