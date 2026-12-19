@@ -1,12 +1,16 @@
 <svg width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <defs>
-    <linearGradient id="tile" x2=".25" y2="1">
-      <stop stop-color="#ffd089"/>
-      <stop offset="1" stop-color="#ee823b"/>
+    <linearGradient id="tile" x2=".3" y2="1">
+      <stop stop-color="#fdba74"/>
+      <stop offset=".5" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#c2410c"/>
     </linearGradient>
   </defs>
   <rect width="16" height="16" rx="4" fill="url(#tile)"/>
-  <path fill="#35160d" d="M2 4.5Q2 3 3.5 3H12.5Q14 3 14 4.5V9.5Q14 11 12.5 11H9L10.5 13.5H5.5L7 11H3.5Q2 11 2 9.5Z"/>
-  <path fill="#fff" d="M3 4H13V10H3Z"/>
-  <path fill="#35160d" d="M4 8H6V9H4ZM7 7H9V9H7ZM10 5H12V9H10Z"/>
+  <rect x="4" y="2.5" width="8" height="2.2" rx=".9" fill="#431407" opacity=".45"/>
+  <rect x="3" y="4.2" width="10" height="2.6" rx="1" fill="#431407" opacity=".75"/>
+  <rect x="2" y="6" width="12" height="7.4" rx="1.4" fill="#fff"/>
+  <path fill="#f97316" d="M2 11.4Q6 9.5 9.5 11T14 10.6V12Q14 13.4 12.6 13.4H3.4Q2 13.4 2 12Z"/>
+  <circle cx="11" cy="8.4" r="1.4" fill="#fb923c"/>
+  <rect x="3.6" y="7.5" width="4.4" height="1.2" rx=".6" fill="#431407"/>
 </svg>
