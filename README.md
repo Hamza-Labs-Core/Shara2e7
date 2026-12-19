@@ -35,7 +35,7 @@ The editor imports simple PowerPoint text boxes, layout placeholders, shapes, ta
 
 - **shara2e7-core** reads a byte slice with `open`. Each slide carries a Rosoom page in CSS pixels, paragraph runs, notes and visibility. Nosos shapes the text with bundled fonts by default. A small adapter places glyph outlines in the display list so sizes, colours, alignment and paragraph direction survive rendering.
 - **shara2e7-render** rasterizes a slide or thumbnail through Rosoom and tiny-skia. Neither this crate nor the core depends on Slint.
-- **shara2e7-slint** exports the embeddable [Slides component](slint/src/viewer.slint) and a Rust `viewer(deck)` window. Supply raster images and callbacks directly when embedding. A worker rasterizes frames and thumbnails. The viewer caches thumbnails on demand and discards obsolete frames. Register `on_link` on the window to handle untrusted targets.
+- **shara2e7-slint** exports the embeddable [Slides component](slint/src/viewer.slint) and a Rust `viewer(deck)` window. Supply raster images and callbacks directly when embedding. The title bar, chrome colours, window behaviour and UI font come from [Maktab-Kit](https://github.com/Hamza-Labs-Core/Maktab-Kit): `build.rs` compiles the windows with the kit as the `@maktab-kit` library, so a host that imports `viewer.slint` passes the same library path. Slides takes the host's kit theme and keeps the Shara2e7 accent. A worker rasterizes frames and thumbnails. The viewer caches thumbnails on demand and discards obsolete frames. Register `on_link` on the window to handle untrusted targets.
 - **shara2e7** is the desktop host. An optional second path writes a window snapshot and closes the viewer.
 
 ### WASM and runtime fonts
@@ -73,4 +73,4 @@ See the [regression log](docs/reproductions.md) and the PPTX references for [mul
 
 ## License
 
-Shara2e7 is licensed under [MPL-2.0](LICENSE). Slint uses its royalty-free licence option. Applications embedding the viewer must follow Slint's terms. Dependencies retain their own licences. Include the [font licence notices](docs/font-licenses) for the fonts bundled by Nosos when redistributing the viewer. The app interface uses the embedded Alexandria typeface ([assets/fonts](assets/fonts), SIL OFL 1.1); slide text keeps its own document fonts.
+Shara2e7 is licensed under [MPL-2.0](LICENSE). Slint uses its royalty-free licence option. Applications embedding the viewer must follow Slint's terms. Dependencies retain their own licences. Include the [font licence notices](docs/font-licenses) for the fonts bundled by Nosos when redistributing the viewer. The app interface uses the Alexandria typeface bundled with [Maktab-Kit](https://github.com/Hamza-Labs-Core/Maktab-Kit) (SIL OFL 1.1); slide text keeps its own document fonts.

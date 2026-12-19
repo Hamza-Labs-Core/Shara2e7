@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone editor. Only this controller owns mutable document state.
-use crate::{Audience, image, next};
+use crate::{Audience, Command, EditorWindow, Geometry, Paint, Selection, image, next};
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{
     Box2, Deck,
@@ -16,11 +16,6 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
 };
-
-slint::slint! {
-    #[edition = "1.19"]
-    export { EditorWindow, Command, Selection, Paint, Geometry, PaletteItem } from "src/editor.slint";
-}
 
 mod preview;
 #[cfg(test)]
@@ -665,7 +660,7 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         true
     });
     preview::install(&ui, state)?;
-    crate::chrome::install!(&ui, PaletteItem);
+    crate::chrome::install!(&ui);
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ScrollView } from "std-widgets.slint";
-import { Tokens } from "tokens.slint";
+import { Tokens } from "@maktab-kit/kit.slint";
 
 export component Strip inherits Rectangle {
     in property <length> gap: 4px;
@@ -41,7 +41,7 @@ export component Tool inherits Rectangle {
         : area.has-hover ? (ghost ? Tokens.control : Tokens.surface) : ghost ? Tokens.surface : transparent;
     caption := Text {
         text: root.label;
-        color: root.primary ? Tokens.on-accent
+        color: root.primary ? #ffffff
             : root.active ? (root.segment ? Tokens.ink : Tokens.accent)
             : root.quiet ? Tokens.ink-body : root.ghost ? Tokens.ink : Tokens.ink-secondary;
         font-size: root.size; font-weight: root.weight; font-italic: root.italic;

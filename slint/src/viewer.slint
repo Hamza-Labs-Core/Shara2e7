@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ListView, ScrollView } from "std-widgets.slint";
-import { Tokens } from "tokens.slint";
+// Chrome colours come from the Maktab-Kit tokens, so an embedding host's
+// theme applies here too. The accent stays Shara2e7's own, whichever app
+// embeds the component.
+import { Tokens, Accents } from "@maktab-kit/kit.slint";
+
+global Accent {
+    out property <color> base: Accents.shara2e7;
+    out property <color> hover: Accents.shara2e7.darker(0.12);
+}
 
 component Action inherits Rectangle {
     in property <string> label;
@@ -10,10 +18,10 @@ component Action inherits Rectangle {
     height: 34px;
     width: max(34px, title.preferred-width + 24px);
     border-radius: 6px;
-    background: primary ? (area.has-hover ? Tokens.accent-hover : Tokens.accent) : area.has-hover ? Tokens.surface : transparent;
+    background: primary ? (area.has-hover ? Accent.hover : Accent.base) : area.has-hover ? Tokens.surface : transparent;
     title := Text {
         text: root.label;
-        color: root.primary ? Tokens.on-accent : root.ink;
+        color: root.primary ? #ffffff : root.ink;
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 15px;
@@ -144,7 +152,7 @@ export component Slides inherits Rectangle {
                     Rectangle {
                         x: 10px; y: 6px; width: parent.width - 20px; height: 118px;
                         border-radius: 6px; border-width: 2px;
-                        border-color: i == root.current ? Tokens.accent : transparent;
+                        border-color: i == root.current ? Accent.base : transparent;
                         background: root.surface;
                         Image { source: root.thumbnail(i); y: 7px; height: 84px; width: parent.width; image-fit: contain; }
                         Text { text: (i + 1) + (root.hidden(i) ? " • مخفية" : ""); color: root.ink; y: 93px; height: 20px; horizontal-alignment: center; }

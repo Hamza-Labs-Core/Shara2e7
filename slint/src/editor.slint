@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ListView, ScrollView } from "std-widgets.slint";
-// Alexandria is the UI chrome typeface. Slide text is drawn by the renderer
-// with the document's own fonts, so this only affects the app chrome.
-import "../../assets/fonts/Alexandria.ttf";
+// The kit registers the Alexandria UI font for the chrome. Slide text is drawn
+// by the renderer with the document's own fonts.
 import { Strip, Tool, RailButton, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
-import { Tokens } from "tokens.slint";
-import { TitleBar, ResizeFrame, PaletteItem } from "titlebar.slint";
-export { PaletteItem }
+import { Tokens, TitleBar, ChromeKeys, ResizeFrame, PaletteItem } from "@maktab-kit/kit.slint";
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
@@ -25,12 +22,12 @@ export struct Selection {
 export component EditorWindow inherits Window {
     title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + "  ·  Shara2e7";
     icon: @image-url("../../assets/logo.png");
-    // The app draws its own Maktab title bar, see titlebar.slint.
+    // The Maktab title bar from the kit replaces the system caption.
     no-frame: true;
     background: Tokens.base;
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 940px; min-height: 560px;
-    default-font-family: "Alexandria";
+    default-font-family: Tokens.font;
     default-font-size: 12.5px;
     forward-focus: keys;
 
@@ -57,14 +54,17 @@ export component EditorWindow inherits Window {
     in property <image> frame;
     in property <int> epoch;
 
-    in property <bool> is-maximized;
+    // Title bar wiring (see maktab_kit and chrome.rs).
     in property <[bool]> installed;
+    in-out property <bool> maximize-hovered;
+    in-out property <bool> maximize-pressed;
+    out property <length> maximize-x: titlebar.maximize-x;
+    out property <length> maximize-y: titlebar.maximize-y;
+    out property <length> maximize-width: titlebar.maximize-width;
+    out property <length> maximize-height: titlebar.maximize-height;
     callback chrome(string);
     callback launch(int);
-    callback geometry-changed();
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
-    changed width => { geometry-changed(); }
-    changed height => { geometry-changed(); }
 
     in property <bool> presenting;
     in property <image> preview;
@@ -215,502 +215,511 @@ export component EditorWindow inherits Window {
         }
     }
 
-    keys := FocusScope {
-        capture-key-pressed(e) => {
-            if root.presenting {
-                if e.text == Key.Escape || e.text == Key.F5 { root.end-show(); }
-                if e.text == Key.Home { root.show-step(1, true); }
-                if e.text == Key.End { root.show-step(-1, true); }
-                if e.text == Key.PageDown || e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == " " || e.text == Key.Return { root.show-step(1, false); }
-                if e.text == Key.PageUp || e.text == Key.LeftArrow || e.text == Key.UpArrow { root.show-step(-1, false); }
-                return accept;
-            }
-            if root.modal {
-                if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
+    // Ctrl+K anywhere in the window opens the command field.
+    ChromeKeys {
+        open-palette => { root.open-palette(); }
+        keys := FocusScope {
+            capture-key-pressed(e) => {
+                if root.presenting {
+                    if e.text == Key.Escape || e.text == Key.F5 { root.end-show(); }
+                    if e.text == Key.Home { root.show-step(1, true); }
+                    if e.text == Key.End { root.show-step(-1, true); }
+                    if e.text == Key.PageDown || e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == " " || e.text == Key.Return { root.show-step(1, false); }
+                    if e.text == Key.PageUp || e.text == Key.LeftArrow || e.text == Key.UpArrow { root.show-step(-1, false); }
+                    return accept;
+                }
+                if root.modal {
+                    if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
+                    return reject;
+                }
+                if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
+                if e.modifiers.control {
+                    if e.text == "s" || e.text == "S" { root.save(false); return accept; }
+                    if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
+                    if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
+                }
+                if e.text == Key.Escape { root.inline-open = false; keys.focus(); return accept; }
                 return reject;
             }
-            if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
-            if e.modifiers.control {
-                if e.text == "k" || e.text == "K" { root.open-palette(); return accept; }
-                if e.text == "s" || e.text == "S" { root.save(false); return accept; }
-                if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
+            key-pressed(e) => {
+                if root.modal { return reject; }
+                if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
+                if e.text == Key.PageDown && root.current + 1 < root.count { root.navigate(root.current + 1); return accept; }
+                if e.text == Key.PageUp && root.current > 0 { root.navigate(root.current - 1); return accept; }
+                return reject;
             }
-            if e.text == Key.Escape { root.inline-open = false; keys.focus(); return accept; }
-            return reject;
-        }
-        key-pressed(e) => {
-            if root.modal { return reject; }
-            if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
-            if e.text == Key.PageDown && root.current + 1 < root.count { root.navigate(root.current + 1); return accept; }
-            if e.text == Key.PageUp && root.current > 0 { root.navigate(root.current - 1); return accept; }
-            return reject;
-        }
 
-        titlebar := TitleBar {
-            y: 0px; width: parent.width;
-            document: root.document-name == "" ? (root.ui-rtl ? "عرض تقديمي جديد" : "Untitled presentation") : root.document-name;
-            saved: root.document-name != "" && !root.dirty;
-            unsaved: root.dirty;
-            maximized: root.is-maximized;
-            installed: root.installed;
-            commands: root.palette;
-            chrome(action) => { root.chrome(action); }
-            save => { if !root.presenting && !root.modal { root.save(false); } }
-            toggle-theme => { root.toggle-theme(); }
-            toggle-language => { root.toggle-language(); }
-            launch(i) => { root.launch(i); }
-            command(id) => { root.palette-run(id); }
-            filter(items, query) => { return root.filter-commands(items, query); }
-        }
-        Rectangle {
-            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
-            width: 48px; x: root.ui-rtl ? parent.width - 48px : 0px;
-            background: Tokens.panel;
-            Rectangle { x: root.ui-rtl ? 0px : 47px; width: 1px; background: Tokens.border-stage; }
-            VerticalLayout {
-                padding-top: 10px; padding-bottom: 11px; padding-left: 7px; padding-right: 7px; spacing: 8px;
-                RailButton { label: root.ui-rtl ? "الشرائح" : "Slides"; symbol: 0; active: root.rail-open; trigger => { root.toggle-rail(); } }
-                RailButton { label: root.ui-rtl ? "خصائص" : "Inspector"; symbol: 1; active: root.inspector-open; trigger => { root.toggle-inspector(); } }
-                RailButton { label: root.ui-rtl ? "شبكة" : "Grid"; symbol: 2; active: root.grid; trigger => { root.grid = !root.grid; } }
-                Rectangle { vertical-stretch: 1; }
-                Rectangle { height: 1px; Rectangle { width: 20px; background: Tokens.border-card; } }
-                RailButton { label: root.ui-rtl ? "تصدير" : "Export"; symbol: 3; trigger => { root.save(true); } }
+            titlebar := TitleBar {
+                y: 0px; width: parent.width;
+                app: 3;
+                show-save: true;
+                show-language: true;
+                can-rename: false;
+                maximize-hovered: root.maximize-hovered;
+                maximize-pressed: root.maximize-pressed;
+                document: root.document-name == "" ? (root.ui-rtl ? "عرض تقديمي جديد" : "Untitled presentation") : root.document-name;
+                saved: root.document-name != "" && !root.dirty;
+                unsaved: root.dirty;
+                maximized: root.maximized;
+                installed: root.installed;
+                commands: root.palette;
+                chrome(action) => { root.chrome(action); }
+                save => { if !root.presenting && !root.modal { root.save(false); } }
+                toggle-theme => { root.toggle-theme(); }
+                toggle-language => { root.toggle-language(); }
+                launch(i) => { root.launch(i); }
+                command(id) => { root.palette-run(id); }
+                filter(items, query) => { return root.filter-commands(items, query); }
             }
-        }
-        main := Rectangle {
-            x: root.ui-rtl ? 0px : 48px; width: parent.width - 48px;
-            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
-            Rectangle { height: 46px; y: 0px; background: Tokens.base; }
-            Strip {
-                y: 0px; height: 46px; inset: 8px; gap: 3px; distribute: true;
-                Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; description: root.ui-rtl ? "بدء العرض (F5)" : "Present (F5)"; primary: true; trigger => { root.present(false); } }
-                Separator {}
-                // Drawn arrows: the UI font has no ↩ ↪ glyphs. They mirror in RTL.
-                Tool {
-                    description: root.ui-rtl ? "تراجع (Ctrl+Z)" : "Undo (Ctrl+Z)"; enabled: root.can-undo; trigger => { root.run(Command.undo); }
-                    Path {
-                        x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-                        stroke: Tokens.ink-secondary; stroke-width: 1.4px; stroke-line-cap: round; stroke-line-join: round;
-                        commands: root.ui-rtl ? "M12 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H9 M9.5 3 L12.5 6 L9.5 9" : "M4 6 H10.5 A3.5 3.5 0 0 1 10.5 13 H7 M6.5 3 L3.5 6 L6.5 9";
-                    }
-                }
-                Tool {
-                    description: root.ui-rtl ? "إعادة (Ctrl+Y)" : "Redo (Ctrl+Y)"; enabled: root.can-redo; trigger => { root.run(Command.redo); }
-                    Path {
-                        x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-                        stroke: Tokens.ink-secondary; stroke-width: 1.4px; stroke-line-cap: round; stroke-line-join: round;
-                        commands: root.ui-rtl ? "M4 6 H10.5 A3.5 3.5 0 0 1 10.5 13 H7 M6.5 3 L3.5 6 L6.5 9" : "M12 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H9 M9.5 3 L12.5 6 L9.5 9";
-                    }
-                }
-                Separator {}
-                Tool { label: "A−"; enabled: root.selection.shape; trigger => { root.run(Command.smaller); } }
-                Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Tokens.ink-body; font-size: 12px; width: 40px; horizontal-alignment: center; }
-                Tool { label: "A+"; enabled: root.selection.shape; trigger => { root.run(Command.larger); } }
-                Separator {}
-                Tool { label: "B"; weight: 700; active: root.selection.bold; enabled: root.selection.shape; trigger => { root.run(Command.bold); } }
-                Tool { label: "I"; italic: true; active: root.selection.italic; enabled: root.selection.shape; trigger => { root.run(Command.italic); } }
-                Tool { label: "U̲"; active: root.selection.underline; enabled: root.selection.shape; trigger => { root.run(Command.underline); } }
-                Tool { label: "• ≡"; active: root.selection.bullet; enabled: root.selection.shape; trigger => { root.run(Command.bullet); } }
-                Separator {}
-                Tool { label: "¶ RTL"; active: root.selection.rtl; enabled: root.selection.shape; trigger => { root.run(Command.rtl); } }
-                Tool { label: "¶ LTR"; active: root.selection.shape && !root.selection.rtl; enabled: root.selection.shape; trigger => { root.run(Command.ltr); } }
-                Separator {}
-                Tool { label: root.ui-rtl ? "T  مربع نص" : "T  Text box"; trigger => { root.run(Command.text-box); } }
-                shape-button := Tool { label: root.ui-rtl ? "◇  شكل  ⌄" : "◇  Shape  ⌄"; trigger => { shapes.show(); } }
-                Tool { label: root.ui-rtl ? "⊞  جدول" : "⊞  Table"; trigger => { root.run(Command.table); } }
-                Rectangle { horizontal-stretch: 1; }
-                // Save As is the title bar's quick-save button (Ctrl+S).
-                Tool { label: root.ui-rtl ? "تصدير ↓" : "Export ↓"; ghost: true; trigger => { root.save(true); } }
-                shapes := PopupWindow {
-                    x: shape-button.x; y: 40px; width: 158px; height: 162px;
-                    Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                    VerticalLayout {
-                        padding: 6px;
-                        Tool { width: 146px; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { shapes.close(); root.run(Command.rectangle); } }
-                        Tool { width: 146px; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { shapes.close(); root.run(Command.rounded); } }
-                        Tool { width: 146px; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { shapes.close(); root.run(Command.ellipse); } }
-                        Tool { width: 146px; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { shapes.close(); root.run(Command.diamond); } }
-                        Tool { width: 146px; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { shapes.close(); root.run(Command.arrow); } }
-                    }
+            Rectangle {
+                y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+                width: 48px; x: root.ui-rtl ? parent.width - 48px : 0px;
+                background: Tokens.panel;
+                Rectangle { x: root.ui-rtl ? 0px : 47px; width: 1px; background: Tokens.border-stage; }
+                VerticalLayout {
+                    padding-top: 10px; padding-bottom: 11px; padding-left: 7px; padding-right: 7px; spacing: 8px;
+                    RailButton { label: root.ui-rtl ? "الشرائح" : "Slides"; symbol: 0; active: root.rail-open; trigger => { root.toggle-rail(); } }
+                    RailButton { label: root.ui-rtl ? "خصائص" : "Inspector"; symbol: 1; active: root.inspector-open; trigger => { root.toggle-inspector(); } }
+                    RailButton { label: root.ui-rtl ? "شبكة" : "Grid"; symbol: 2; active: root.grid; trigger => { root.grid = !root.grid; } }
+                    Rectangle { vertical-stretch: 1; }
+                    Rectangle { height: 1px; Rectangle { width: 20px; background: Tokens.border-card; } }
+                    RailButton { label: root.ui-rtl ? "تصدير" : "Export"; symbol: 3; trigger => { root.save(true); } }
                 }
             }
-            Rectangle { y: 45px; height: 1px; background: Tokens.border-stage; }
-
-            workspace := Rectangle {
-                y: 46px; height: main.height - 78px;
-                background: Tokens.canvas;
-                Rectangle {
-                    x: root.ui-rtl ? parent.width - self.width : 0px;
-                    width: 224px; visible: root.rail-open; background: Tokens.panel;
-                    Rectangle { x: root.ui-rtl ? 0px : 223px; width: 1px; background: Tokens.border-stage; }
-                    Rectangle {
-                        x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
-                        Strip {
-                            inset: 2px; gap: 0px;
-                            Tool { width: 98px; segment: true; active: true; label: root.ui-rtl ? "الشرائح" : "Slides"; trigger => { root.toggle-rail(); } }
-                            Tool { width: 98px; segment: true; label: root.ui-rtl ? "+ شريحة" : "+ Slide"; trigger => { layouts.show(); } }
-                        }
-                        layouts := PopupWindow {
-                            x: 0px; y: 30px; width: 200px; height: 132px;
-                            Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                            VerticalLayout {
-                                padding: 6px;
-                                Tool { width: 188px; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
-                                Tool { width: 188px; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
-                                Tool { width: 188px; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
-                                Tool { width: 188px; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
-                            }
+            main := Rectangle {
+                x: root.ui-rtl ? 0px : 48px; width: parent.width - 48px;
+                y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+                Rectangle { height: 46px; y: 0px; background: Tokens.base; }
+                Strip {
+                    y: 0px; height: 46px; inset: 8px; gap: 3px; distribute: true;
+                    Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; description: root.ui-rtl ? "بدء العرض (F5)" : "Present (F5)"; primary: true; trigger => { root.present(false); } }
+                    Separator {}
+                    // Drawn arrows: the UI font has no ↩ ↪ glyphs. They mirror in RTL.
+                    Tool {
+                        description: root.ui-rtl ? "تراجع (Ctrl+Z)" : "Undo (Ctrl+Z)"; enabled: root.can-undo; trigger => { root.run(Command.undo); }
+                        Path {
+                            x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                            stroke: Tokens.ink-secondary; stroke-width: 1.4px; stroke-line-cap: round; stroke-line-join: round;
+                            commands: root.ui-rtl ? "M12 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H9 M9.5 3 L12.5 6 L9.5 9" : "M4 6 H10.5 A3.5 3.5 0 0 1 10.5 13 H7 M6.5 3 L3.5 6 L6.5 9";
                         }
                     }
-                    Rectangle { y: 50px; height: 1px; background: Tokens.border-card; }
-                    film := ListView {
-                        x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
-                        for i in root.count: Rectangle {
-                            height: 130px;
-                            property <bool> skipped: root.hidden(i);
-                            Rectangle {
-                                x: 10px; y: 8px; width: parent.width - 20px; height: 110px;
-                                border-width: 1.5px; border-radius: 8px;
-                                border-color: root.current == i ? Tokens.accent : Tokens.border-control;
-                                background: thumb-tap.has-hover ? Tokens.control : Tokens.surface;
-                                Image {
-                                    x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
-                                    source: i == root.current && root.frame.width > 0 ? root.frame : root.thumbnail(i);
-                                    image-fit: contain; opacity: skipped ? 0.42 : 1;
-                                }
-                                Rectangle {
-                                    x: root.ui-rtl ? parent.width - self.width - 6px : 6px; y: 6px;
-                                    width: skipped ? 72px : 26px; height: 20px; border-radius: 4px;
-                                    background: root.current == i ? Tokens.accent-soft : Tokens.control;
-                                    Text { text: (i + 1) + (skipped ? (root.ui-rtl ? " مخفية" : " Hidden") : "");
-                                        font-size: 11px; color: root.current == i ? Tokens.accent : Tokens.ink-body;
-                                        horizontal-alignment: center; vertical-alignment: center; }
-                                }
-                                thumb-tap := TouchArea { clicked => { keys.focus(); root.inline-open = false; root.navigate(i); } }
-                            }
+                    Tool {
+                        description: root.ui-rtl ? "إعادة (Ctrl+Y)" : "Redo (Ctrl+Y)"; enabled: root.can-redo; trigger => { root.run(Command.redo); }
+                        Path {
+                            x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                            stroke: Tokens.ink-secondary; stroke-width: 1.4px; stroke-line-cap: round; stroke-line-join: round;
+                            commands: root.ui-rtl ? "M4 6 H10.5 A3.5 3.5 0 0 1 10.5 13 H7 M6.5 3 L3.5 6 L6.5 9" : "M12 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H9 M9.5 3 L12.5 6 L9.5 9";
                         }
                     }
-                    Rectangle { y: parent.height - 48px; height: 1px; background: Tokens.border-card; }
-                    Strip {
-                        y: parent.height - 47px; height: 47px; inset: 10px; gap: 2px;
-                        Tool {
-                            description: root.ui-rtl ? "تكرار" : "Duplicate";
-                            trigger => { root.run(Command.duplicate); }
-                            Path {
-                                x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-                                stroke: Tokens.ink-secondary; stroke-width: 1.2px;
-                                commands: "M4 11 H2 V2 H11 V4 M5 5 H14 V14 H5 Z M7 9.5 H12 M9.5 7 V12";
-                            }
-                        }
-                        Tool { label: "↑"; enabled: root.current > 0; size: 20px; trigger => { root.run(Command.earlier); } }
-                        Tool { label: "↓"; enabled: root.current + 1 < root.count; size: 20px; trigger => { root.run(Command.later); } }
-                        Tool { label: root.slide-hidden ? (root.ui-rtl ? "إظهار" : "Show") : (root.ui-rtl ? "إخفاء" : "Hide"); active: root.slide-hidden; trigger => { root.run(Command.visibility); } }
-                        Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: root.count > 1; trigger => { root.run(Command.remove-slide); } }
-                    }
-                }
-
-                stage := Rectangle {
-                    x: root.ui-rtl ? root.inspector-width : root.slides-width;
-                    width: parent.width - root.inspector-width - root.slides-width;
-                    clip: true;
-                    property <length> unit: min((self.width - 64px) / root.page-width, (self.height - 64px) / root.page-height) * root.zoom / 100;
-                    property <length> pan-x;
-                    property <length> pan-y;
-                    slide := Rectangle {
-                        x: (parent.width - self.width) / 2 + stage.pan-x;
-                        y: (parent.height - self.height) / 2 + stage.pan-y;
-                        width: root.page-width * stage.unit; height: root.page-height * stage.unit;
-                        background: root.paper; border-width: 1px; border-color: Tokens.border-stage;
-                        border-radius: 10px;
-                        Rectangle {
-                            x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
-                            clip: true; border-radius: 9px;
-                            Image { source: root.frame; image-fit: fill; width: 100%; height: 100%; }
-                        }
-                        if root.grid: Rectangle {
-                            for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }
-                            for i in 8: Rectangle { y: parent.height * (i + 1) / 9; height: 1px; background: #2686eb33; }
-                        }
-                    }
-                    drag := TouchArea {
-                        property <int> hx;
-                        property <int> hy;
-                        property <bool> moving;
-                        property <length> start-x;
-                        property <length> start-y;
-                        property <float> dx: moving ? (self.mouse-x - self.pressed-x) / stage.unit : 0;
-                        property <float> dy: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
-                        property <float> cosine: Math.cos(root.selection.angle * 1deg);
-                        property <float> sine: Math.sin(root.selection.angle * 1deg);
-                        property <float> dw: hx == 0 ? 0 : max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
-                        property <float> dh: hy == 0 ? 0 : max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
-                        property <bool> resizing: hx != 0 || hy != 0;
-                        property <float> left: root.selection.left + (resizing ? (dw * hx * cosine - dh * hy * sine - dw) / 2 : dx);
-                        property <float> top: root.selection.top + (resizing ? (dw * hx * sine + dh * hy * cosine - dh) / 2 : dy);
-                        property <float> local-x: (self.mouse-x - slide.x) / stage.unit - root.selection.left - root.selection.w / 2;
-                        property <float> local-y: (self.mouse-y - slide.y) / stage.unit - root.selection.top - root.selection.h / 2;
-                        property <float> rx: (local-x * cosine + local-y * sine);
-                        property <float> ry: (local-y * cosine - local-x * sine);
-                        pointer-event(e) => {
-                            if e.kind == PointerEventKind.down {
-                                if !root.flush() { return; }
-                                keys.focus(); root.inline-open = false;
-                                self.start-x = stage.pan-x; self.start-y = stage.pan-y;
-                                self.hx = 0; self.hy = 0;
-                                if root.selection.active {
-                                    if abs(abs(rx) - root.selection.w / 2) * stage.unit <= 6px &&
-                                        (abs(ry) * stage.unit <= 6px || abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px) { self.hx = rx < 0 ? -1 : 1; }
-                                    if abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px &&
-                                        (abs(rx) * stage.unit <= 6px || self.hx != 0) { self.hy = ry < 0 ? -1 : 1; }
-                                }
-                                if !resizing { root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
-                                moving = root.selection.active;
-                            }
-                            if e.kind == PointerEventKind.up {
-                                if moving && (abs(dx) + abs(dy)) * stage.unit > 2px {
-                                    root.bounds(left, top, root.selection.w + dw, root.selection.h + dh);
-                                }
-                                moving = false; hx = 0; hy = 0;
-                            }
-                            if e.kind == PointerEventKind.cancel { moving = false; hx = 0; hy = 0; }
-                        }
-                        moved => {
-                            if self.pressed && !moving && root.zoom > 100 {
-                                stage.pan-x = start-x + self.mouse-x - self.pressed-x;
-                                stage.pan-y = start-y + self.mouse-y - self.pressed-y;
-                            }
-                        }
-                        double-clicked => {
-                            if root.selection.shape { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
-                        }
-                    }
-                    outline := Rectangle {
-                        visible: root.selection.active;
-                        x: slide.x + drag.left * stage.unit; y: slide.y + drag.top * stage.unit;
-                        width: (root.selection.w + drag.dw) * stage.unit; height: (root.selection.h + drag.dh) * stage.unit;
-                        border-color: Tokens.accent; border-width: root.selection.angle == 0 ? 1.5px : 0px;
-                        if root.selection.angle != 0: Path {
-                            width: abs(outline.width * drag.cosine) + abs(outline.height * drag.sine) + 4px;
-                            height: abs(outline.width * drag.sine) + abs(outline.height * drag.cosine) + 4px;
-                            x: (outline.width - self.width) / 2;
-                            y: (outline.height - self.height) / 2;
-                            viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
-                            viewbox-x: -self.viewbox-width / 2; viewbox-y: -self.viewbox-height / 2;
-                            stroke: Tokens.accent; stroke-width: 1.5px;
-                            MoveTo { x: root.offset-x(-1,-1) / 1px; y: root.offset-y(-1,-1) / 1px; }
-                            LineTo { x: root.offset-x(1,-1) / 1px; y: root.offset-y(1,-1) / 1px; }
-                            LineTo { x: root.offset-x(1,1) / 1px; y: root.offset-y(1,1) / 1px; }
-                            LineTo { x: root.offset-x(-1,1) / 1px; y: root.offset-y(-1,1) / 1px; }
-                            Close {}
-                        }
-                        for i in 9: Rectangle {
-                            visible: i != 4;
-                            property <float> u: mod(i, 3) - 1;
-                            property <float> v: floor(i / 3) - 1;
-                            x: outline.width / 2 + root.offset-x(u,v) - 4px;
-                            y: outline.height / 2 + root.offset-y(u,v) - 4px;
-                            width: 8px; height: 8px; background: white;
-                            border-width: 1px; border-color: Tokens.accent;
-                        }
-                        Rectangle {
-                            visible: root.inline-open; clip: true; background: Tokens.panel;
-                            x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
-                            inline-input := TextInput {
-                                width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
-                                single-line: false; wrap: word-wrap; vertical-alignment: top;
-                                font-size: max(12px, root.selection.size * 1.333 * stage.unit);
-                                font-weight: root.selection.bold ? 700 : 400; font-italic: root.selection.italic;
-                                horizontal-alignment: root.selection.alignment == 2 ? right : root.selection.alignment == 1 ? center : left;
-                                edited => { root.text-changed(self.text); }
-                            }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    visible: root.inspector-open; width: 244px;
-                    x: root.ui-rtl ? 0px : parent.width - self.width;
-                    background: Tokens.panel;
-                    Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Tokens.border-stage; }
-                    inspect := ScrollView {
-                        x: 1px; width: 242px; content-width: self.visible-width;
+                    Separator {}
+                    Tool { label: "A−"; enabled: root.selection.shape; trigger => { root.run(Command.smaller); } }
+                    Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Tokens.ink-body; font-size: 12px; width: 40px; horizontal-alignment: center; }
+                    Tool { label: "A+"; enabled: root.selection.shape; trigger => { root.run(Command.larger); } }
+                    Separator {}
+                    Tool { label: "B"; weight: 700; active: root.selection.bold; enabled: root.selection.shape; trigger => { root.run(Command.bold); } }
+                    Tool { label: "I"; italic: true; active: root.selection.italic; enabled: root.selection.shape; trigger => { root.run(Command.italic); } }
+                    Tool { label: "U̲"; active: root.selection.underline; enabled: root.selection.shape; trigger => { root.run(Command.underline); } }
+                    Tool { label: "• ≡"; active: root.selection.bullet; enabled: root.selection.shape; trigger => { root.run(Command.bullet); } }
+                    Separator {}
+                    Tool { label: "¶ RTL"; active: root.selection.rtl; enabled: root.selection.shape; trigger => { root.run(Command.rtl); } }
+                    Tool { label: "¶ LTR"; active: root.selection.shape && !root.selection.rtl; enabled: root.selection.shape; trigger => { root.run(Command.ltr); } }
+                    Separator {}
+                    Tool { label: root.ui-rtl ? "T  مربع نص" : "T  Text box"; trigger => { root.run(Command.text-box); } }
+                    shape-button := Tool { label: root.ui-rtl ? "◇  شكل  ⌄" : "◇  Shape  ⌄"; trigger => { shapes.show(); } }
+                    Tool { label: root.ui-rtl ? "⊞  جدول" : "⊞  Table"; trigger => { root.run(Command.table); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    // Save As is the title bar's quick-save button (Ctrl+S).
+                    Tool { label: root.ui-rtl ? "تصدير ↓" : "Export ↓"; ghost: true; trigger => { root.save(true); } }
+                    shapes := PopupWindow {
+                        x: shape-button.x; y: 40px; width: 158px; height: 162px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         VerticalLayout {
-                            width: inspect.visible-width;
-                            if root.selection.active: VerticalLayout {
-                                padding: 14px; spacing: 7px;
-                                Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    NumberField { label: "X"; value: root.selection.left; completed: root.completed;
-                                        draft(t) => { return root.draft(Geometry.left, t); }
-                                        finish(id) => { root.finish(id); } }
-                                    NumberField { label: "Y"; value: root.selection.top; completed: root.completed;
-                                        draft(t) => { return root.draft(Geometry.top, t); }
-                                        finish(id) => { root.finish(id); } }
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    NumberField { label: "W"; value: root.selection.w; completed: root.completed;
-                                        draft(t) => { return root.draft(Geometry.width, t); }
-                                        finish(id) => { root.finish(id); } }
-                                    NumberField { label: "H"; value: root.selection.h; completed: root.completed;
-                                        draft(t) => { return root.draft(Geometry.height, t); }
-                                        finish(id) => { root.finish(id); } }
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
-                                    NumberField { label: "°"; value: root.selection.angle; completed: root.completed;
-                                        draft(t) => { return root.draft(Geometry.angle, t); }
-                                        finish(id) => { root.finish(id); } }
-                                }
-                                Strip {
-                                    height: 30px;
-                                    Tool { label: root.ui-rtl ? "للأمام" : "Front"; ghost: true; trigger => { root.run(Command.front); } }
-                                    Tool { label: root.ui-rtl ? "للخلف" : "Back"; ghost: true; trigger => { root.run(Command.back); } }
-                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; trigger => { root.run(Command.remove-element); } }
+                            padding: 6px;
+                            Tool { width: 146px; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { shapes.close(); root.run(Command.rectangle); } }
+                            Tool { width: 146px; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { shapes.close(); root.run(Command.rounded); } }
+                            Tool { width: 146px; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { shapes.close(); root.run(Command.ellipse); } }
+                            Tool { width: 146px; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { shapes.close(); root.run(Command.diamond); } }
+                            Tool { width: 146px; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { shapes.close(); root.run(Command.arrow); } }
+                        }
+                    }
+                }
+                Rectangle { y: 45px; height: 1px; background: Tokens.border-stage; }
+
+                workspace := Rectangle {
+                    y: 46px; height: main.height - 78px;
+                    background: Tokens.canvas;
+                    Rectangle {
+                        x: root.ui-rtl ? parent.width - self.width : 0px;
+                        width: 224px; visible: root.rail-open; background: Tokens.panel;
+                        Rectangle { x: root.ui-rtl ? 0px : 223px; width: 1px; background: Tokens.border-stage; }
+                        Rectangle {
+                            x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
+                            Strip {
+                                inset: 2px; gap: 0px;
+                                Tool { width: 98px; segment: true; active: true; label: root.ui-rtl ? "الشرائح" : "Slides"; trigger => { root.toggle-rail(); } }
+                                Tool { width: 98px; segment: true; label: root.ui-rtl ? "+ شريحة" : "+ Slide"; trigger => { layouts.show(); } }
+                            }
+                            layouts := PopupWindow {
+                                x: 0px; y: 30px; width: 200px; height: 132px;
+                                Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                                VerticalLayout {
+                                    padding: 6px;
+                                    Tool { width: 188px; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
+                                    Tool { width: 188px; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
+                                    Tool { width: 188px; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
+                                    Tool { width: 188px; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
                                 }
                             }
-                            Rectangle { height: 1px; background: Tokens.border-card; }
-                            if root.selection.writable: VerticalLayout {
-                                padding: 14px; spacing: 7px;
-                                Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
-                                Memo { height: 76px; value <=> root.body; rtl: root.selection.rtl; edited(t) => { root.text-changed(t); } }
-                                if root.selection.shape: Field {
-                                    height: 30px;
+                        }
+                        Rectangle { y: 50px; height: 1px; background: Tokens.border-card; }
+                        film := ListView {
+                            x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
+                            for i in root.count: Rectangle {
+                                height: 130px;
+                                property <bool> skipped: root.hidden(i);
+                                Rectangle {
+                                    x: 10px; y: 8px; width: parent.width - 20px; height: 110px;
+                                    border-width: 1.5px; border-radius: 8px;
+                                    border-color: root.current == i ? Tokens.accent : Tokens.border-control;
+                                    background: thumb-tap.has-hover ? Tokens.control : Tokens.surface;
+                                    Image {
+                                        x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+                                        source: i == root.current && root.frame.width > 0 ? root.frame : root.thumbnail(i);
+                                        image-fit: contain; opacity: skipped ? 0.42 : 1;
+                                    }
+                                    Rectangle {
+                                        x: root.ui-rtl ? parent.width - self.width - 6px : 6px; y: 6px;
+                                        width: skipped ? 72px : 26px; height: 20px; border-radius: 4px;
+                                        background: root.current == i ? Tokens.accent-soft : Tokens.control;
+                                        Text { text: (i + 1) + (skipped ? (root.ui-rtl ? " مخفية" : " Hidden") : "");
+                                            font-size: 11px; color: root.current == i ? Tokens.accent : Tokens.ink-body;
+                                            horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    thumb-tap := TouchArea { clicked => { keys.focus(); root.inline-open = false; root.navigate(i); } }
+                                }
+                            }
+                        }
+                        Rectangle { y: parent.height - 48px; height: 1px; background: Tokens.border-card; }
+                        Strip {
+                            y: parent.height - 47px; height: 47px; inset: 10px; gap: 2px;
+                            Tool {
+                                description: root.ui-rtl ? "تكرار" : "Duplicate";
+                                trigger => { root.run(Command.duplicate); }
+                                Path {
+                                    x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                                    stroke: Tokens.ink-secondary; stroke-width: 1.2px;
+                                    commands: "M4 11 H2 V2 H11 V4 M5 5 H14 V14 H5 Z M7 9.5 H12 M9.5 7 V12";
+                                }
+                            }
+                            Tool { label: "↑"; enabled: root.current > 0; size: 20px; trigger => { root.run(Command.earlier); } }
+                            Tool { label: "↓"; enabled: root.current + 1 < root.count; size: 20px; trigger => { root.run(Command.later); } }
+                            Tool { label: root.slide-hidden ? (root.ui-rtl ? "إظهار" : "Show") : (root.ui-rtl ? "إخفاء" : "Hide"); active: root.slide-hidden; trigger => { root.run(Command.visibility); } }
+                            Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: root.count > 1; trigger => { root.run(Command.remove-slide); } }
+                        }
+                    }
+
+                    stage := Rectangle {
+                        x: root.ui-rtl ? root.inspector-width : root.slides-width;
+                        width: parent.width - root.inspector-width - root.slides-width;
+                        clip: true;
+                        property <length> unit: min((self.width - 64px) / root.page-width, (self.height - 64px) / root.page-height) * root.zoom / 100;
+                        property <length> pan-x;
+                        property <length> pan-y;
+                        slide := Rectangle {
+                            x: (parent.width - self.width) / 2 + stage.pan-x;
+                            y: (parent.height - self.height) / 2 + stage.pan-y;
+                            width: root.page-width * stage.unit; height: root.page-height * stage.unit;
+                            background: root.paper; border-width: 1px; border-color: Tokens.border-stage;
+                            border-radius: 10px;
+                            Rectangle {
+                                x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                                clip: true; border-radius: 9px;
+                                Image { source: root.frame; image-fit: fill; width: 100%; height: 100%; }
+                            }
+                            if root.grid: Rectangle {
+                                for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }
+                                for i in 8: Rectangle { y: parent.height * (i + 1) / 9; height: 1px; background: #2686eb33; }
+                            }
+                        }
+                        drag := TouchArea {
+                            property <int> hx;
+                            property <int> hy;
+                            property <bool> moving;
+                            property <length> start-x;
+                            property <length> start-y;
+                            property <float> dx: moving ? (self.mouse-x - self.pressed-x) / stage.unit : 0;
+                            property <float> dy: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
+                            property <float> cosine: Math.cos(root.selection.angle * 1deg);
+                            property <float> sine: Math.sin(root.selection.angle * 1deg);
+                            property <float> dw: hx == 0 ? 0 : max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
+                            property <float> dh: hy == 0 ? 0 : max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
+                            property <bool> resizing: hx != 0 || hy != 0;
+                            property <float> left: root.selection.left + (resizing ? (dw * hx * cosine - dh * hy * sine - dw) / 2 : dx);
+                            property <float> top: root.selection.top + (resizing ? (dw * hx * sine + dh * hy * cosine - dh) / 2 : dy);
+                            property <float> local-x: (self.mouse-x - slide.x) / stage.unit - root.selection.left - root.selection.w / 2;
+                            property <float> local-y: (self.mouse-y - slide.y) / stage.unit - root.selection.top - root.selection.h / 2;
+                            property <float> rx: (local-x * cosine + local-y * sine);
+                            property <float> ry: (local-y * cosine - local-x * sine);
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down {
+                                    if !root.flush() { return; }
+                                    keys.focus(); root.inline-open = false;
+                                    self.start-x = stage.pan-x; self.start-y = stage.pan-y;
+                                    self.hx = 0; self.hy = 0;
+                                    if root.selection.active {
+                                        if abs(abs(rx) - root.selection.w / 2) * stage.unit <= 6px &&
+                                            (abs(ry) * stage.unit <= 6px || abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px) { self.hx = rx < 0 ? -1 : 1; }
+                                        if abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px &&
+                                            (abs(rx) * stage.unit <= 6px || self.hx != 0) { self.hy = ry < 0 ? -1 : 1; }
+                                    }
+                                    if !resizing { root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
+                                    moving = root.selection.active;
+                                }
+                                if e.kind == PointerEventKind.up {
+                                    if moving && (abs(dx) + abs(dy)) * stage.unit > 2px {
+                                        root.bounds(left, top, root.selection.w + dw, root.selection.h + dh);
+                                    }
+                                    moving = false; hx = 0; hy = 0;
+                                }
+                                if e.kind == PointerEventKind.cancel { moving = false; hx = 0; hy = 0; }
+                            }
+                            moved => {
+                                if self.pressed && !moving && root.zoom > 100 {
+                                    stage.pan-x = start-x + self.mouse-x - self.pressed-x;
+                                    stage.pan-y = start-y + self.mouse-y - self.pressed-y;
+                                }
+                            }
+                            double-clicked => {
+                                if root.selection.shape { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
+                            }
+                        }
+                        outline := Rectangle {
+                            visible: root.selection.active;
+                            x: slide.x + drag.left * stage.unit; y: slide.y + drag.top * stage.unit;
+                            width: (root.selection.w + drag.dw) * stage.unit; height: (root.selection.h + drag.dh) * stage.unit;
+                            border-color: Tokens.accent; border-width: root.selection.angle == 0 ? 1.5px : 0px;
+                            if root.selection.angle != 0: Path {
+                                width: abs(outline.width * drag.cosine) + abs(outline.height * drag.sine) + 4px;
+                                height: abs(outline.width * drag.sine) + abs(outline.height * drag.cosine) + 4px;
+                                x: (outline.width - self.width) / 2;
+                                y: (outline.height - self.height) / 2;
+                                viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+                                viewbox-x: -self.viewbox-width / 2; viewbox-y: -self.viewbox-height / 2;
+                                stroke: Tokens.accent; stroke-width: 1.5px;
+                                MoveTo { x: root.offset-x(-1,-1) / 1px; y: root.offset-y(-1,-1) / 1px; }
+                                LineTo { x: root.offset-x(1,-1) / 1px; y: root.offset-y(1,-1) / 1px; }
+                                LineTo { x: root.offset-x(1,1) / 1px; y: root.offset-y(1,1) / 1px; }
+                                LineTo { x: root.offset-x(-1,1) / 1px; y: root.offset-y(-1,1) / 1px; }
+                                Close {}
+                            }
+                            for i in 9: Rectangle {
+                                visible: i != 4;
+                                property <float> u: mod(i, 3) - 1;
+                                property <float> v: floor(i / 3) - 1;
+                                x: outline.width / 2 + root.offset-x(u,v) - 4px;
+                                y: outline.height / 2 + root.offset-y(u,v) - 4px;
+                                width: 8px; height: 8px; background: white;
+                                border-width: 1px; border-color: Tokens.accent;
+                            }
+                            Rectangle {
+                                visible: root.inline-open; clip: true; background: Tokens.panel;
+                                x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
+                                inline-input := TextInput {
+                                    width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
+                                    single-line: false; wrap: word-wrap; vertical-alignment: top;
+                                    font-size: max(12px, root.selection.size * 1.333 * stage.unit);
+                                    font-weight: root.selection.bold ? 700 : 400; font-italic: root.selection.italic;
+                                    horizontal-alignment: root.selection.alignment == 2 ? right : root.selection.alignment == 1 ? center : left;
+                                    edited => { root.text-changed(self.text); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: root.inspector-open; width: 244px;
+                        x: root.ui-rtl ? 0px : parent.width - self.width;
+                        background: Tokens.panel;
+                        Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Tokens.border-stage; }
+                        inspect := ScrollView {
+                            x: 1px; width: 242px; content-width: self.visible-width;
+                            VerticalLayout {
+                                width: inspect.visible-width;
+                                if root.selection.active: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        NumberField { label: "X"; value: root.selection.left; completed: root.completed;
+                                            draft(t) => { return root.draft(Geometry.left, t); }
+                                            finish(id) => { root.finish(id); } }
+                                        NumberField { label: "Y"; value: root.selection.top; completed: root.completed;
+                                            draft(t) => { return root.draft(Geometry.top, t); }
+                                            finish(id) => { root.finish(id); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        NumberField { label: "W"; value: root.selection.w; completed: root.completed;
+                                            draft(t) => { return root.draft(Geometry.width, t); }
+                                            finish(id) => { root.finish(id); } }
+                                        NumberField { label: "H"; value: root.selection.h; completed: root.completed;
+                                            draft(t) => { return root.draft(Geometry.height, t); }
+                                            finish(id) => { root.finish(id); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
+                                        NumberField { label: "°"; value: root.selection.angle; completed: root.completed;
+                                            draft(t) => { return root.draft(Geometry.angle, t); }
+                                            finish(id) => { root.finish(id); } }
+                                    }
                                     Strip {
-                                        inset: 3px; gap: 0px;
-                                        Tool { width: (parent.width - 6px) / 2; segment: true; label: "عربي RTL"; active: root.selection.rtl; trigger => { root.run(Command.rtl); } }
-                                        Tool { width: (parent.width - 6px) / 2; segment: true; label: "LTR English"; active: !root.selection.rtl; trigger => { root.run(Command.ltr); } }
+                                        height: 30px;
+                                        Tool { label: root.ui-rtl ? "للأمام" : "Front"; ghost: true; trigger => { root.run(Command.front); } }
+                                        Tool { label: root.ui-rtl ? "للخلف" : "Back"; ghost: true; trigger => { root.run(Command.back); } }
+                                        Tool { label: root.ui-rtl ? "حذف" : "Delete"; trigger => { root.run(Command.remove-element); } }
                                     }
                                 }
-                                if root.selection.shape: Field {
-                                    height: 30px;
-                                    Strip {
-                                        inset: 3px; gap: 0px;
-                                        Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "يمين" : "Right"; active: root.selection.alignment == 2; trigger => { root.run(Command.right); } }
-                                        Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "وسط" : "Center"; active: root.selection.alignment == 1; trigger => { root.run(Command.center); } }
-                                        Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "يسار" : "Left"; active: root.selection.alignment == 0; trigger => { root.run(Command.left); } }
+                                Rectangle { height: 1px; background: Tokens.border-card; }
+                                if root.selection.writable: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
+                                    Memo { height: 76px; value <=> root.body; rtl: root.selection.rtl; edited(t) => { root.text-changed(t); } }
+                                    if root.selection.shape: Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            Tool { width: (parent.width - 6px) / 2; segment: true; label: "عربي RTL"; active: root.selection.rtl; trigger => { root.run(Command.rtl); } }
+                                            Tool { width: (parent.width - 6px) / 2; segment: true; label: "LTR English"; active: !root.selection.rtl; trigger => { root.run(Command.ltr); } }
+                                        }
+                                    }
+                                    if root.selection.shape: Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "يمين" : "Right"; active: root.selection.alignment == 2; trigger => { root.run(Command.right); } }
+                                            Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "وسط" : "Center"; active: root.selection.alignment == 1; trigger => { root.run(Command.center); } }
+                                            Tool { width: (parent.width - 6px) / 3; segment: true; label: root.ui-rtl ? "يسار" : "Left"; active: root.selection.alignment == 0; trigger => { root.run(Command.left); } }
+                                        }
                                     }
                                 }
-                            }
-                            if root.selection.shape: VerticalLayout {
-                                spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
-                                Caption { text: root.ui-rtl ? "لون النص" : "Ink"; }
-                                Swatches { chosen: root.selection.ink; picked(c) => { root.paint(Paint.ink, c); } }
-                                Caption { text: root.ui-rtl ? "التعبئة" : "Fill"; }
-                                Swatches { clearable: true; chosen: root.selection.fill; picked(c) => { root.paint(Paint.fill, c); } }
-                                Caption { text: root.ui-rtl ? "الحدود" : "Stroke"; }
-                                Swatches { clearable: true; chosen: root.selection.stroke; picked(c) => { root.paint(Paint.stroke, c); } }
-                            }
-                            Rectangle { height: 1px; background: Tokens.border-card; }
-                            VerticalLayout {
-                                padding: 14px; spacing: 10px;
-                                Caption { text: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; }
-                                Swatches { chosen: root.paper; picked(c) => { root.paint(Paint.background, c); } }
-                            }
-                            Rectangle { height: 1px; background: Tokens.border-card; }
-                            VerticalLayout {
-                                padding: 14px; spacing: 10px;
-                                Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
-                                Memo { height: 126px; value <=> root.notes; edited(t) => { root.notes-changed(t); } }
+                                if root.selection.shape: VerticalLayout {
+                                    spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
+                                    Caption { text: root.ui-rtl ? "لون النص" : "Ink"; }
+                                    Swatches { chosen: root.selection.ink; picked(c) => { root.paint(Paint.ink, c); } }
+                                    Caption { text: root.ui-rtl ? "التعبئة" : "Fill"; }
+                                    Swatches { clearable: true; chosen: root.selection.fill; picked(c) => { root.paint(Paint.fill, c); } }
+                                    Caption { text: root.ui-rtl ? "الحدود" : "Stroke"; }
+                                    Swatches { clearable: true; chosen: root.selection.stroke; picked(c) => { root.paint(Paint.stroke, c); } }
+                                }
+                                Rectangle { height: 1px; background: Tokens.border-card; }
+                                VerticalLayout {
+                                    padding: 14px; spacing: 10px;
+                                    Caption { text: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; }
+                                    Swatches { chosen: root.paper; picked(c) => { root.paint(Paint.background, c); } }
+                                }
+                                Rectangle { height: 1px; background: Tokens.border-card; }
+                                VerticalLayout {
+                                    padding: 14px; spacing: 10px;
+                                    Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
+                                    Memo { height: 126px; value <=> root.notes; edited(t) => { root.notes-changed(t); } }
+                                }
                             }
                         }
                     }
                 }
+                Strip {
+                    y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
+                    Text { text: root.ui-rtl ? "شريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
+                        font-size: 11.5px; color: Tokens.ink-body; }
+                    Text { text: root.ui-rtl ? "العربية · RTL" : "English · LTR"; font-size: 11.5px; color: Tokens.ink-muted; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { label: "−"; quiet: true; trigger => { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } }
+                    Tool { label: root.zoom + "%"; size: 11.5px; trigger => { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } }
+                    Tool { label: "+"; quiet: true; trigger => { root.zoom = min(300, root.zoom + 25); } }
+                }
+                Rectangle { y: parent.height - 32px; height: 1px; background: Tokens.border-stage; }
             }
-            Strip {
-                y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
-                Text { text: root.ui-rtl ? "شريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
-                    font-size: 11.5px; color: Tokens.ink-body; }
-                Text { text: root.ui-rtl ? "العربية · RTL" : "English · LTR"; font-size: 11.5px; color: Tokens.ink-muted; }
-                Rectangle { horizontal-stretch: 1; }
-                Tool { label: "−"; quiet: true; trigger => { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } }
-                Tool { label: root.zoom + "%"; size: 11.5px; trigger => { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } }
-                Tool { label: "+"; quiet: true; trigger => { root.zoom = min(300, root.zoom + 25); } }
+            Rectangle {
+                y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+                visible: root.modal; background: Tokens.scrim;
+                TouchArea {}
+                Field {
+                    width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
+                    border-color: Tokens.border-strong;
+                    VerticalLayout {
+                        padding: 18px; spacing: 12px;
+                        Text {
+                            text: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
+                                : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
+                                : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
+                            color: Tokens.ink; font-size: 13.5px; font-weight: 600;
+                            horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        Field {
+                            visible: root.writing; height: 34px;
+                            border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
+                            target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; accepted => { root.submit(); } }
+                        }
+                        Strip {
+                            height: 30px; gap: 8px;
+                            Tool {
+                                primary: true;
+                                label: root.confirm-close ? (root.ui-rtl ? "تجاهل" : "Discard") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                trigger => { if root.confirm-close { root.discard(); } else { root.submit(); } }
+                            }
+                            Tool { ghost: true; label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.writing = false; root.confirm-close = false; keys.focus(); } }
+                        }
+                    }
+                }
             }
-            Rectangle { y: parent.height - 32px; height: 1px; background: Tokens.border-stage; }
-        }
-        Rectangle {
-            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
-            visible: root.modal; background: Tokens.scrim;
-            TouchArea {}
-            Field {
-                width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
-                border-color: Tokens.border-strong;
+            if root.error != "" || root.flattened: Rectangle {
+                x: main.x; y: main.y + 46px; height: 34px; width: main.width;
+                background: root.error != "" ? Tokens.err-bg : Tokens.warn-bg;
+                Rectangle { y: parent.height - 1px; height: 1px; background: root.error != "" ? Tokens.err-border : Tokens.warn-border; }
+                Text {
+                    text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور. احفظ نسخة جديدة." : "Some slides opened as images. Save to a new file.");
+                    color: root.error != "" ? Tokens.err-ink : Tokens.warn-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
+                }
+                Tool { x: root.ui-rtl ? 8px : parent.width - 38px; label: "×"; trigger => { if root.error != "" { root.error = ""; } else { root.flattened = false; } } }
+            }
+            if root.presenting: Rectangle {
+                y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+                background: Tokens.base;
+                TouchArea {}
                 VerticalLayout {
                     padding: 18px; spacing: 12px;
-                    Text {
-                        text: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
-                            : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
-                            : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
-                        color: Tokens.ink; font-size: 13.5px; font-weight: 600;
-                        horizontal-alignment: root.ui-rtl ? right : left;
-                    }
-                    Field {
-                        visible: root.writing; height: 34px;
-                        border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                        target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; accepted => { root.submit(); } }
-                    }
                     Strip {
-                        height: 30px; gap: 8px;
-                        Tool {
-                            primary: true;
-                            label: root.confirm-close ? (root.ui-rtl ? "تجاهل" : "Discard") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
-                            trigger => { if root.confirm-close { root.discard(); } else { root.submit(); } }
+                        height: 36px; gap: 10px; distribute: true;
+                        Tool { primary: true; label: root.ui-rtl ? "إنهاء العرض" : "End show"; trigger => { root.end-show(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Tool { ghost: true; label: root.ui-rtl ? "السابق" : "Previous"; trigger => { root.show-step(-1, false); } }
+                        Text { text: (root.current + 1) + " / " + root.count; color: Tokens.ink; }
+                        Tool { ghost: true; enabled: root.following >= 0; label: root.ui-rtl ? "التالي" : "Next"; trigger => { root.show-step(1, false); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 18px;
+                        Rectangle {
+                            background: Tokens.canvas; horizontal-stretch: 1;
+                            Image { source: root.frame; image-fit: contain; width: 100%; height: 100%; }
                         }
-                        Tool { ghost: true; label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.writing = false; root.confirm-close = false; keys.focus(); } }
-                    }
-                }
-            }
-        }
-        if root.error != "" || root.flattened: Rectangle {
-            x: main.x; y: main.y + 46px; height: 34px; width: main.width;
-            background: root.error != "" ? Tokens.err-bg : Tokens.warn-bg;
-            Rectangle { y: parent.height - 1px; height: 1px; background: root.error != "" ? Tokens.err-border : Tokens.warn-border; }
-            Text {
-                text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور. احفظ نسخة جديدة." : "Some slides opened as images. Save to a new file.");
-                color: root.error != "" ? Tokens.err-ink : Tokens.warn-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
-            }
-            Tool { x: root.ui-rtl ? 8px : parent.width - 38px; label: "×"; trigger => { if root.error != "" { root.error = ""; } else { root.flattened = false; } } }
-        }
-        if root.presenting: Rectangle {
-            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
-            background: Tokens.base;
-            TouchArea {}
-            VerticalLayout {
-                padding: 18px; spacing: 12px;
-                Strip {
-                    height: 36px; gap: 10px; distribute: true;
-                    Tool { primary: true; label: root.ui-rtl ? "إنهاء العرض" : "End show"; trigger => { root.end-show(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                    Tool { ghost: true; label: root.ui-rtl ? "السابق" : "Previous"; trigger => { root.show-step(-1, false); } }
-                    Text { text: (root.current + 1) + " / " + root.count; color: Tokens.ink; }
-                    Tool { ghost: true; enabled: root.following >= 0; label: root.ui-rtl ? "التالي" : "Next"; trigger => { root.show-step(1, false); } }
-                }
-                HorizontalLayout {
-                    spacing: 18px;
-                    Rectangle {
-                        background: Tokens.canvas; horizontal-stretch: 1;
-                        Image { source: root.frame; image-fit: contain; width: 100%; height: 100%; }
-                    }
-                    VerticalLayout {
-                        width: 300px; spacing: 12px;
-                        Caption { text: root.following < 0 ? (root.ui-rtl ? "نهاية العرض" : "End of show")
-                            : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
-                        Image { height: 170px; source: root.preview; image-fit: contain; }
-                        Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
-                        speaker := ScrollView {
-                            content-width: self.visible-width;
-                            Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Tokens.ink;
-                                font-size: 16px; horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: top; }
+                        VerticalLayout {
+                            width: 300px; spacing: 12px;
+                            Caption { text: root.following < 0 ? (root.ui-rtl ? "نهاية العرض" : "End of show")
+                                : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
+                            Image { height: 170px; source: root.preview; image-fit: contain; }
+                            Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
+                            speaker := ScrollView {
+                                content-width: self.visible-width;
+                                Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Tokens.ink;
+                                    font-size: 16px; horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: top; }
+                            }
                         }
                     }
                 }
             }
+            // A frameless window keeps OS resizing through these edge strips.
+            ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
         }
-        // A frameless window keeps OS resizing through these edge strips.
-        ResizeFrame { enabled: !root.is-maximized; chrome(action) => { root.chrome(action); } }
     }
 }

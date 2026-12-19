@@ -489,3 +489,54 @@ fn presenter_steps_sync_notes_preview_and_editable_slide() {
     assert_eq!(ui.get_current(), 2);
     ui.invoke_end_show();
 }
+
+/// Screenshots of the editor with the kit title bar, from the software
+/// renderer. Run alone: `KIT_SCREENSHOTS=dir cargo test -p shara2e7-slint
+/// kit_screenshots -- --ignored --exact editor::tests::kit_screenshots`.
+#[test]
+#[ignore = "writes screenshots; needs its own process for the software renderer"]
+fn kit_screenshots() {
+    use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+    let Some(dir) = std::env::var_os("KIT_SCREENSHOTS") else {
+        return;
+    };
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        renderer_name: Some("software".into()),
+        mock_time: true,
+        threading: false,
+    })))
+    .unwrap();
+    let deck = DeckSession::new_with_layout(
+        SlideAspect::Widescreen16x9,
+        SlideLayoutKind::TitleAndContent,
+        true,
+    )
+    .unwrap();
+    let frame = image(&deck.to_deck().unwrap().slide(0).unwrap(), 1600).unwrap();
+    let ui = editor(deck, None).unwrap();
+    ui.set_document_name("عرض_الربع_الثالث.pptx".into());
+    ui.show().unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, rtl, dark, width, height) in [
+        ("arabic-dark-1440", true, true, 1440, 900),
+        ("arabic-light-1440", true, false, 1440, 900),
+        ("english-dark-1440", false, true, 1440, 900),
+        ("english-light-1440", false, false, 1440, 900),
+        ("arabic-dark-1000", true, true, 1000, 700),
+    ] {
+        ui.window()
+            .set_size(slint::PhysicalSize::new(width, height));
+        ui.set_ui_rtl(rtl);
+        ui.set_dark(dark);
+        ui.set_frame(frame.clone());
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        let shot = ui.window().take_snapshot().unwrap();
+        let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
+        pix.data_mut().copy_from_slice(shot.as_bytes());
+        std::fs::write(
+            Path::new(&dir).join(format!("{name}.png")),
+            pix.encode_png().unwrap(),
+        )
+        .unwrap();
+    }
+}
