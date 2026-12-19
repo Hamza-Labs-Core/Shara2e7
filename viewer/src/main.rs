@@ -330,6 +330,9 @@ fn main() -> Result<()> {
     let data = read_bounded(&path)?;
     let deck = shara2e7_core::open(&data)?;
     let ui = shara2e7_slint::viewer(deck)?;
+    if let Some(name) = path.file_name() {
+        ui.set_document_name(name.to_string_lossy().as_ref().into());
+    }
     ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
     let timer = slint::Timer::default();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import Slides from viewer.slint for embedding, or bind a deck to ViewerWindow.
+mod chrome;
 mod editor;
 pub use editor::{Command, EditorWindow, Paint, Selection, editor, import_deck};
 
@@ -21,7 +22,10 @@ use std::{
 slint::slint! {
  #[edition = "1.19"]
  import { Slides } from "src/viewer.slint";
+ import { Tokens } from "src/tokens.slint";
+ import { TitleBar, ResizeFrame, PaletteItem } from "src/titlebar.slint";
  import { Button } from "std-widgets.slint";
+ export { PaletteItem }
  import "../assets/fonts/Alexandria.ttf";
  export component Audience inherits Window {
     title: "شرائح";
@@ -47,6 +51,9 @@ slint::slint! {
  }
  export component ViewerWindow inherits Window {
     title: "شرائح  •  Shara2e7";
+    // The app draws its own Maktab title bar, see titlebar.slint.
+    no-frame: true;
+    background: Tokens.base;
     default-font-family: "Alexandria";
     icon: @image-url("../assets/logo.png");
     preferred-width: 1120px;
@@ -67,7 +74,37 @@ slint::slint! {
     in property <int> displayed: -1;
     in property <int> count;
     in property <bool> presenting;
-    in-out property <bool> dark;
+    in-out property <bool> dark <=> Tokens.dark;
+    in property <string> document-name: "شرائح";
+    in property <bool> is-maximized;
+    in property <[bool]> installed;
+    callback chrome(string);
+    callback launch(int);
+    callback geometry-changed();
+    pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
+    changed width => { geometry-changed(); }
+    changed height => { geometry-changed(); }
+    // Every entry is an existing command of the viewer; nothing here is new.
+    private property <[PaletteItem]> palette: [
+        { id: 0, ar: "بدء العرض أو إنهاؤه", en: "Start or end the show", keys: "F5" },
+        { id: 1, ar: "الشريحة التالية", en: "Next slide", keys: "→" },
+        { id: 2, ar: "الشريحة السابقة", en: "Previous slide", keys: "←" },
+        { id: 3, ar: "أول شريحة", en: "First slide", keys: "Home" },
+        { id: 4, ar: "آخر شريحة", en: "Last slide", keys: "End" },
+        { id: 5, ar: "ملاءمة الشريحة", en: "Fit slide", keys: "" },
+        { id: 6, ar: "تكبير العرض", en: "Zoom in", keys: "" },
+        { id: 7, ar: "تصغير العرض", en: "Zoom out", keys: "" },
+        { id: 8, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
+        { id: 9, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
+    ];
+    function palette-run(id: int) {
+        view.focus();
+        if id == 0 { root.present(); }
+        else if id == 1 { root.step(1); } else if id == 2 { root.step(-1); }
+        else if id == 3 { root.boundary(false); } else if id == 4 { root.boundary(true); }
+        else if id == 5 { view.fit(); } else if id == 6 { view.zoom-in(); } else if id == 7 { view.zoom-out(); }
+        else if id == 8 { about.show(); } else if id == 9 { root.dark = !root.dark; }
+    }
     callback navigate(int);
     callback step(int);
     callback present();
@@ -78,14 +115,14 @@ slint::slint! {
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
         width: min(420px,root.width); height: min(220px,root.height);
-        Rectangle { background: white; border-radius: 8px; }
+        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
         VerticalLayout {
             padding: 18px;
             spacing: 12px;
-            Text { text: "حول شرائح"; font-size: 20px; horizontal-alignment: right; color: #1c3144; }
+            Text { text: "حول شرائح"; font-size: 20px; horizontal-alignment: right; color: Tokens.ink; }
             Text {
                 text: "شرائح · عارض عروض تقديمية\nMade with Slint";
-                color: #1c3144;
+                color: Tokens.ink-secondary;
                 font-size: 15px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -94,7 +131,27 @@ slint::slint! {
             Button { text: "إغلاق"; clicked => { about.close(); } }
         }
     }
+    shortcuts := FocusScope {
+        key-pressed(e) => {
+            if e.modifiers.control && (e.text == "k" || e.text == "K") && !root.presenting { titlebar.open-palette(); return accept; }
+            return reject;
+        }
+    VerticalLayout {
+    titlebar := TitleBar {
+        document: root.document-name;
+        can-save: false;
+        can-switch-language: false;
+        maximized: root.is-maximized;
+        installed: root.installed;
+        commands: root.palette;
+        chrome(action) => { root.chrome(action); }
+        toggle-theme => { root.dark = !root.dark; }
+        launch(i) => { root.launch(i); }
+        command(id) => { root.palette-run(id); }
+        filter(items, query) => { return root.filter-commands(items, query); }
+    }
     view := Slides {
+        vertical-stretch: 1;
         error:root.error;
         slide-truncated: root.slide-truncated;
         deck-truncated: root.deck-truncated;
@@ -111,6 +168,9 @@ slint::slint! {
         thumbnail(i) => { return root.thumbnail(i); }
         hidden(i) => { return root.hidden(i); }
     }
+    }
+    }
+    ResizeFrame { enabled: !root.is-maximized; chrome(action) => { root.chrome(action); } }
  }
 }
 pub fn image(slide: &Slide, edge: u32) -> Result<Image> {
@@ -191,6 +251,7 @@ fn raster(slide: &Slide, edge: u32, cancel: &dyn Fn() -> bool) -> Result<Buffer>
 pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     ensure!(!deck.is_empty(), "empty presentation");
     let ui = ViewerWindow::new()?;
+    chrome::install!(&ui, PaletteItem);
     let deck = Arc::new(deck);
     let (send, recv) = mpsc::channel();
     let latest = Arc::new(AtomicU64::new(0));
