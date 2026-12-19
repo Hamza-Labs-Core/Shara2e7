@@ -19,7 +19,7 @@ use std::{
 
 slint::slint! {
     #[edition = "1.19"]
-    export { EditorWindow, Command, Selection, Paint, Geometry } from "src/editor.slint";
+    export { EditorWindow, Command, Selection, Paint, Geometry, PaletteItem } from "src/editor.slint";
 }
 
 mod preview;
@@ -665,6 +665,7 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         true
     });
     preview::install(&ui, state)?;
+    crate::chrome::install!(&ui, PaletteItem);
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {

@@ -196,24 +196,36 @@ fn render_mirrored_workspace() {
             )
             .unwrap();
         }
+        // The tool rail is a panel and the stage is the canvas surface.
         let x = if rtl { w - 4 } else { 4 };
-        assert_eq!(pix.pixel(x, 400).unwrap().red(), 0);
+        assert_eq!(
+            pix.pixel(x, 400).unwrap().red(),
+            if dark { 0x1c } else { 0xff }
+        );
         assert_eq!(
             pix.pixel(w / 2, 110).unwrap().red(),
-            if dark { 13 } else { 245 }
+            if dark { 0x19 } else { 0xed }
+        );
+        // The 40px title bar is a card surface with a hairline below it.
+        assert_eq!(
+            pix.pixel(w / 4, 4).unwrap().red(),
+            if dark { 0x1b } else { 0xff }
         );
     }
-    // At 1360 × 840 the RTL canvas is centered at (666, 449) with
+    // At 1360 × 840 the RTL canvas is centered at (666, 447) with
     // 780/960 scale. The 320 × 160 box turns into a 130 × 260 outline.
     let shot = ui.window().take_snapshot().unwrap();
-    let blue = |x: usize, y: usize| {
+    let accent = |x: usize, y: usize| {
         let offset = 4 * (y * 1360 + x);
         let c = &shot.as_bytes()[offset..offset + 3];
-        c[2] > 200 && c[0] < 170 && c[1] > 80
+        c[0] > 200 && c[1] > 80 && c[1] < 170 && c[2] < 90
     };
-    assert!((725..738).any(|x| blue(x, 319)), "rotated corner handle");
-    assert!((728..734).any(|x| blue(x, 390)), "rotated edge");
-    assert!(!(531..542).any(|x| blue(x, 384)), "stale unrotated handle");
+    assert!((725..738).any(|x| accent(x, 317)), "rotated corner handle");
+    assert!((728..734).any(|x| accent(x, 388)), "rotated edge");
+    assert!(
+        !(531..542).any(|x| accent(x, 382)),
+        "stale unrotated handle"
+    );
 }
 
 #[test]
@@ -223,13 +235,14 @@ fn pointer_drag_and_corner_resize_each_make_one_undo_step() {
         platform::{PointerEventButton, WindowEvent},
     };
     let ui = window();
-    // 1540 - 48 - 224 - 244 - 64 = 960. The slide is at 1:1 scale.
+    // 1540 - 48 - 224 - 244 - 64 = 960. The slide is at 1:1 scale, below
+    // the 40px title bar and the 46px toolbar.
     ui.window().set_size(PhysicalSize::new(1540, 840));
     ui.invoke_action(Command::Rectangle);
     ui.invoke_bounds(100., 100., 200., 120.);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     let drag = |x: f32, y: f32, dx: f32, dy: f32| {
-        let start = LogicalPosition::new(276. + x, 179. + y);
+        let start = LogicalPosition::new(276. + x, 177. + y);
         let end = LogicalPosition::new(start.x + dx, start.y + dy);
         let button = PointerEventButton::Left;
         ui.window()

@@ -3,7 +3,10 @@ import { ListView, ScrollView } from "std-widgets.slint";
 // Alexandria is the UI chrome typeface. Slide text is drawn by the renderer
 // with the document's own fonts, so this only affects the app chrome.
 import "../../assets/fonts/Alexandria.ttf";
-import { Maktab, Strip, Tool, RailButton, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
+import { Strip, Tool, RailButton, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
+import { Tokens } from "tokens.slint";
+import { TitleBar, ResizeFrame, PaletteItem } from "titlebar.slint";
+export { PaletteItem }
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
@@ -22,15 +25,17 @@ export struct Selection {
 export component EditorWindow inherits Window {
     title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + "  ·  Shara2e7";
     icon: @image-url("../../assets/logo.png");
-    background: Maktab.page;
+    // The app draws its own Maktab title bar, see titlebar.slint.
+    no-frame: true;
+    background: Tokens.base;
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 940px; min-height: 560px;
     default-font-family: "Alexandria";
     default-font-size: 12.5px;
     forward-focus: keys;
 
-    in-out property <bool> ui-rtl <=> Maktab.rtl;
-    in-out property <bool> dark <=> Maktab.dark;
+    in-out property <bool> ui-rtl <=> Tokens.rtl;
+    in-out property <bool> dark <=> Tokens.dark;
     in-out property <bool> rail-open: true;
     in-out property <bool> inspector-open: true;
     in-out property <bool> confirm-close;
@@ -51,6 +56,15 @@ export component EditorWindow inherits Window {
     in-out property <string> body;
     in property <image> frame;
     in property <int> epoch;
+
+    in property <bool> is-maximized;
+    in property <[bool]> installed;
+    callback chrome(string);
+    callback launch(int);
+    callback geometry-changed();
+    pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
+    changed width => { geometry-changed(); }
+    changed height => { geometry-changed(); }
 
     in property <bool> presenting;
     in property <image> preview;
@@ -111,6 +125,88 @@ export component EditorWindow inherits Window {
     function submit() {
         if save-to(target.text, exporting) { writing = false; keys.focus(); }
     }
+    // Every entry is an existing command of the editor; nothing here is new.
+    private property <[PaletteItem]> palette: [
+        { id: 0, ar: "حفظ باسم ‎.pptx", en: "Save as .pptx", keys: "Ctrl+S" },
+        { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
+        { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
+        { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
+        { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
+        { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
+        { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
+        { id: 7, ar: "شريحة جديدة: عنوان", en: "New slide: Title", keys: "" },
+        { id: 8, ar: "شريحة جديدة: عنوان ومحتوى", en: "New slide: Title + content", keys: "" },
+        { id: 9, ar: "شريحة جديدة: عمودان", en: "New slide: Two columns", keys: "" },
+        { id: 10, ar: "تكرار الشريحة", en: "Duplicate slide", keys: "" },
+        { id: 11, ar: "نقل الشريحة للأعلى", en: "Move slide up", keys: "" },
+        { id: 12, ar: "نقل الشريحة للأسفل", en: "Move slide down", keys: "" },
+        { id: 13, ar: "إخفاء الشريحة أو إظهارها", en: "Hide or show slide", keys: "" },
+        { id: 14, ar: "حذف الشريحة", en: "Delete slide", keys: "" },
+        { id: 15, ar: "إدراج مربع نص", en: "Insert text box", keys: "" },
+        { id: 16, ar: "إدراج مستطيل", en: "Insert rectangle", keys: "" },
+        { id: 17, ar: "إدراج مستطيل مستدير", en: "Insert rounded rectangle", keys: "" },
+        { id: 18, ar: "إدراج شكل بيضاوي", en: "Insert ellipse", keys: "" },
+        { id: 19, ar: "إدراج معيّن", en: "Insert diamond", keys: "" },
+        { id: 20, ar: "إدراج سهم", en: "Insert arrow", keys: "" },
+        { id: 21, ar: "إدراج جدول", en: "Insert table", keys: "" },
+        { id: 22, ar: "إحضار العنصر للأمام", en: "Bring element to front", keys: "" },
+        { id: 23, ar: "إرسال العنصر للخلف", en: "Send element to back", keys: "" },
+        { id: 24, ar: "حذف العنصر", en: "Delete element", keys: "Del" },
+        { id: 25, ar: "غامق", en: "Bold", keys: "" },
+        { id: 26, ar: "مائل", en: "Italic", keys: "" },
+        { id: 27, ar: "تسطير", en: "Underline", keys: "" },
+        { id: 28, ar: "تصغير الخط", en: "Smaller text", keys: "" },
+        { id: 29, ar: "تكبير الخط", en: "Larger text", keys: "" },
+        { id: 30, ar: "اتجاه الفقرة من اليمين لليسار", en: "Paragraph right to left", keys: "" },
+        { id: 31, ar: "اتجاه الفقرة من اليسار لليمين", en: "Paragraph left to right", keys: "" },
+        { id: 32, ar: "محاذاة لليسار", en: "Align left", keys: "" },
+        { id: 33, ar: "توسيط", en: "Align center", keys: "" },
+        { id: 34, ar: "محاذاة لليمين", en: "Align right", keys: "" },
+        { id: 35, ar: "قائمة نقطية", en: "Bulleted list", keys: "" },
+        { id: 36, ar: "إظهار لوحة الشرائح أو إخفاؤها", en: "Show or hide the slides pane", keys: "" },
+        { id: 37, ar: "إظهار لوحة الخصائص أو إخفاؤها", en: "Show or hide the inspector", keys: "" },
+        { id: 38, ar: "إظهار الشبكة أو إخفاؤها", en: "Show or hide the grid", keys: "" },
+        { id: 39, ar: "تكبير العرض", en: "Zoom in", keys: "" },
+        { id: 40, ar: "تصغير العرض", en: "Zoom out", keys: "" },
+        { id: 41, ar: "حجم العرض 100%", en: "Zoom to 100%", keys: "" },
+        { id: 42, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
+        { id: 43, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
+        { id: 44, ar: "الشريحة التالية", en: "Next slide", keys: "PgDn" },
+        { id: 45, ar: "الشريحة السابقة", en: "Previous slide", keys: "PgUp" },
+    ];
+    public function open-palette() { if !root.presenting && !root.modal { titlebar.open-palette(); } }
+    function zoom-by(step: int) {
+        zoom = max(25, min(300, zoom + step));
+        if step <= 0 { stage.pan-x = 0px; stage.pan-y = 0px; }
+    }
+    function palette-run(id: int) {
+        if id == 0 { save(false); }
+        else if id == 1 { save(true); }
+        else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
+        else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
+        else if id == 6 { run(Command.blank); } else if id == 7 { run(Command.title); }
+        else if id == 8 { run(Command.title-content); } else if id == 9 { run(Command.columns); }
+        else if id == 10 { run(Command.duplicate); } else if id == 11 { run(Command.earlier); }
+        else if id == 12 { run(Command.later); } else if id == 13 { run(Command.visibility); }
+        else if id == 14 { run(Command.remove-slide); } else if id == 15 { run(Command.text-box); }
+        else if id == 16 { run(Command.rectangle); } else if id == 17 { run(Command.rounded); }
+        else if id == 18 { run(Command.ellipse); } else if id == 19 { run(Command.diamond); }
+        else if id == 20 { run(Command.arrow); } else if id == 21 { run(Command.table); }
+        else if id == 22 { run(Command.front); } else if id == 23 { run(Command.back); }
+        else if id == 24 { run(Command.remove-element); } else if id == 25 { run(Command.bold); }
+        else if id == 26 { run(Command.italic); } else if id == 27 { run(Command.underline); }
+        else if id == 28 { run(Command.smaller); } else if id == 29 { run(Command.larger); }
+        else if id == 30 { run(Command.rtl); } else if id == 31 { run(Command.ltr); }
+        else if id == 32 { run(Command.left); } else if id == 33 { run(Command.center); }
+        else if id == 34 { run(Command.right); } else if id == 35 { run(Command.bullet); }
+        else if id == 36 { toggle-rail(); keys.focus(); } else if id == 37 { toggle-inspector(); keys.focus(); }
+        else if id == 38 { grid = !grid; keys.focus(); }
+        else if id == 39 { zoom-by(25); keys.focus(); } else if id == 40 { zoom-by(-25); keys.focus(); }
+        else if id == 41 { zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; keys.focus(); }
+        else if id == 42 { toggle-theme(); keys.focus(); } else if id == 43 { toggle-language(); keys.focus(); }
+        else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
+        else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
+    }
     changed current => {
         inline-open = false;
         if current * 130px + film.content-y < 0px { film.content-y = -current * 130px; }
@@ -135,6 +231,7 @@ export component EditorWindow inherits Window {
             }
             if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
             if e.modifiers.control {
+                if e.text == "k" || e.text == "K" { root.open-palette(); return accept; }
                 if e.text == "s" || e.text == "S" { root.save(false); return accept; }
                 if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                 if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
@@ -150,54 +247,65 @@ export component EditorWindow inherits Window {
             return reject;
         }
 
+        titlebar := TitleBar {
+            y: 0px; width: parent.width;
+            document: root.document-name == "" ? (root.ui-rtl ? "عرض تقديمي جديد" : "Untitled presentation") : root.document-name;
+            saved: root.document-name != "" && !root.dirty;
+            unsaved: root.dirty;
+            maximized: root.is-maximized;
+            installed: root.installed;
+            commands: root.palette;
+            chrome(action) => { root.chrome(action); }
+            save => { if !root.presenting && !root.modal { root.save(false); } }
+            toggle-theme => { root.toggle-theme(); }
+            toggle-language => { root.toggle-language(); }
+            launch(i) => { root.launch(i); }
+            command(id) => { root.palette-run(id); }
+            filter(items, query) => { return root.filter-commands(items, query); }
+        }
         Rectangle {
+            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
             width: 48px; x: root.ui-rtl ? parent.width - 48px : 0px;
-            background: #000000;
+            background: Tokens.panel;
+            Rectangle { x: root.ui-rtl ? 0px : 47px; width: 1px; background: Tokens.border-stage; }
             VerticalLayout {
-                padding-top: 11px; padding-bottom: 11px; padding-left: 7px; padding-right: 7px; spacing: 8px;
-                Rectangle {
-                    height: 42px;
-                    Image { y: 2px; width: 30px; height: 30px; source: @image-url("../../assets/logo.png"); }
-                }
+                padding-top: 10px; padding-bottom: 11px; padding-left: 7px; padding-right: 7px; spacing: 8px;
                 RailButton { label: root.ui-rtl ? "الشرائح" : "Slides"; symbol: 0; active: root.rail-open; trigger => { root.toggle-rail(); } }
                 RailButton { label: root.ui-rtl ? "خصائص" : "Inspector"; symbol: 1; active: root.inspector-open; trigger => { root.toggle-inspector(); } }
                 RailButton { label: root.ui-rtl ? "شبكة" : "Grid"; symbol: 2; active: root.grid; trigger => { root.grid = !root.grid; } }
                 Rectangle { vertical-stretch: 1; }
-                Rectangle { height: 1px; Rectangle { width: 20px; background: #ffffff24; } }
+                Rectangle { height: 1px; Rectangle { width: 20px; background: Tokens.border-card; } }
                 RailButton { label: root.ui-rtl ? "تصدير" : "Export"; symbol: 3; trigger => { root.save(true); } }
             }
         }
         main := Rectangle {
             x: root.ui-rtl ? 0px : 48px; width: parent.width - 48px;
+            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+            Rectangle { height: 46px; y: 0px; background: Tokens.base; }
             Strip {
-                y: 0px; height: 46px; inset: 16px; gap: 8px; distribute: true;
-                Field {
-                    width: 104px; height: 30px;
-                    Text { text: "مكتب  Maktab"; color: Maktab.ink; font-size: 13px; font-weight: 600;
-                        horizontal-alignment: center; vertical-alignment: center; }
+                y: 0px; height: 46px; inset: 8px; gap: 3px; distribute: true;
+                Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; description: root.ui-rtl ? "بدء العرض (F5)" : "Present (F5)"; primary: true; trigger => { root.present(false); } }
+                Separator {}
+                // Drawn arrows: the UI font has no ↩ ↪ glyphs. They mirror in RTL.
+                Tool {
+                    description: root.ui-rtl ? "تراجع (Ctrl+Z)" : "Undo (Ctrl+Z)"; enabled: root.can-undo; trigger => { root.run(Command.undo); }
+                    Path {
+                        x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                        stroke: Tokens.ink-secondary; stroke-width: 1.4px; stroke-line-cap: round; stroke-line-join: round;
+                        commands: root.ui-rtl ? "M12 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H9 M9.5 3 L12.5 6 L9.5 9" : "M4 6 H10.5 A3.5 3.5 0 0 1 10.5 13 H7 M6.5 3 L3.5 6 L6.5 9";
+                    }
                 }
-                Text {
-                    text: root.document-name == "" ? (root.ui-rtl ? "عرض تقديمي جديد" : "Untitled presentation") : root.document-name;
-                    color: Maktab.ink; font-size: 13.5px; font-weight: 600; overflow: elide;
-                    width: min(main.width * 0.26, 310px);
-                    horizontal-alignment: root.ui-rtl ? right : left;
+                Tool {
+                    description: root.ui-rtl ? "إعادة (Ctrl+Y)" : "Redo (Ctrl+Y)"; enabled: root.can-redo; trigger => { root.run(Command.redo); }
+                    Path {
+                        x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                        stroke: Tokens.ink-secondary; stroke-width: 1.4px; stroke-line-cap: round; stroke-line-join: round;
+                        commands: root.ui-rtl ? "M4 6 H10.5 A3.5 3.5 0 0 1 10.5 13 H7 M6.5 3 L3.5 6 L6.5 9" : "M12 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H9 M9.5 3 L12.5 6 L9.5 9";
+                    }
                 }
-                Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.dirty ? #e37435 : #6cbf86; }
-                Text { text: root.dirty ? (root.ui-rtl ? "غير محفوظ" : "Unsaved") : (root.ui-rtl ? "محفوظ" : "Saved");
-                    font-size: 11.5px; color: Maktab.muted; }
-                Rectangle { horizontal-stretch: 1; }
-                Tool { label: root.ui-rtl ? "حفظ باسم" : "Save As"; ghost: true; trigger => { root.save(false); } }
-                Tool { label: root.ui-rtl ? "تصدير ↓" : "Export ↓"; ghost: true; trigger => { root.save(true); } }
-                Tool { label: root.ui-rtl ? "عرض  ▷" : "▷  Present"; primary: true; trigger => { root.present(false); } }
-            }
-            Rectangle { y: 45px; height: 1px; background: Maktab.outer; }
-            Strip {
-                y: 46px; height: 44px; inset: 14px;
-                Tool { label: root.ui-rtl ? "↪" : "↩"; description: root.ui-rtl ? "تراجع" : "Undo"; size: 17px; enabled: root.can-undo; trigger => { root.run(Command.undo); } }
-                Tool { label: root.ui-rtl ? "↩" : "↪"; description: root.ui-rtl ? "إعادة" : "Redo"; size: 17px; enabled: root.can-redo; trigger => { root.run(Command.redo); } }
                 Separator {}
                 Tool { label: "A−"; enabled: root.selection.shape; trigger => { root.run(Command.smaller); } }
-                Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Maktab.muted; font-size: 12px; width: 40px; horizontal-alignment: center; }
+                Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Tokens.ink-body; font-size: 12px; width: 40px; horizontal-alignment: center; }
                 Tool { label: "A+"; enabled: root.selection.shape; trigger => { root.run(Command.larger); } }
                 Separator {}
                 Tool { label: "B"; weight: 700; active: root.selection.bold; enabled: root.selection.shape; trigger => { root.run(Command.bold); } }
@@ -211,9 +319,12 @@ export component EditorWindow inherits Window {
                 Tool { label: root.ui-rtl ? "T  مربع نص" : "T  Text box"; trigger => { root.run(Command.text-box); } }
                 shape-button := Tool { label: root.ui-rtl ? "◇  شكل  ⌄" : "◇  Shape  ⌄"; trigger => { shapes.show(); } }
                 Tool { label: root.ui-rtl ? "⊞  جدول" : "⊞  Table"; trigger => { root.run(Command.table); } }
+                Rectangle { horizontal-stretch: 1; }
+                // Save As is the title bar's quick-save button (Ctrl+S).
+                Tool { label: root.ui-rtl ? "تصدير ↓" : "Export ↓"; ghost: true; trigger => { root.save(true); } }
                 shapes := PopupWindow {
                     x: shape-button.x; y: 40px; width: 158px; height: 162px;
-                    Rectangle { background: Maktab.page; border-radius: 8px; border-width: 1px; border-color: Maktab.outer; }
+                    Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                     VerticalLayout {
                         padding: 6px;
                         Tool { width: 146px; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { shapes.close(); root.run(Command.rectangle); } }
@@ -224,17 +335,17 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
-            Rectangle { y: 89px; height: 1px; background: Maktab.inner; }
+            Rectangle { y: 45px; height: 1px; background: Tokens.border-stage; }
 
             workspace := Rectangle {
-                y: 90px; height: main.height - 122px;
-                background: Maktab.stage;
+                y: 46px; height: main.height - 78px;
+                background: Tokens.canvas;
                 Rectangle {
                     x: root.ui-rtl ? parent.width - self.width : 0px;
-                    width: 224px; visible: root.rail-open; background: Maktab.page;
-                    Rectangle { x: root.ui-rtl ? 0px : 223px; width: 1px; background: Maktab.outer; }
+                    width: 224px; visible: root.rail-open; background: Tokens.panel;
+                    Rectangle { x: root.ui-rtl ? 0px : 223px; width: 1px; background: Tokens.border-stage; }
                     Rectangle {
-                        x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Maktab.chip;
+                        x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
                         Strip {
                             inset: 2px; gap: 0px;
                             Tool { width: 98px; segment: true; active: true; label: root.ui-rtl ? "الشرائح" : "Slides"; trigger => { root.toggle-rail(); } }
@@ -242,7 +353,7 @@ export component EditorWindow inherits Window {
                         }
                         layouts := PopupWindow {
                             x: 0px; y: 30px; width: 200px; height: 132px;
-                            Rectangle { background: Maktab.page; border-radius: 8px; border-width: 1px; border-color: Maktab.outer; }
+                            Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                             VerticalLayout {
                                 padding: 6px;
                                 Tool { width: 188px; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
@@ -252,7 +363,7 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
-                    Rectangle { y: 50px; height: 1px; background: Maktab.line; }
+                    Rectangle { y: 50px; height: 1px; background: Tokens.border-card; }
                     film := ListView {
                         x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
                         for i in root.count: Rectangle {
@@ -261,8 +372,8 @@ export component EditorWindow inherits Window {
                             Rectangle {
                                 x: 10px; y: 8px; width: parent.width - 20px; height: 110px;
                                 border-width: 1.5px; border-radius: 8px;
-                                border-color: root.current == i ? Maktab.blue : Maktab.inner;
-                                background: thumb-tap.has-hover ? Maktab.hover : Maktab.subtle;
+                                border-color: root.current == i ? Tokens.accent : Tokens.border-control;
+                                background: thumb-tap.has-hover ? Tokens.control : Tokens.surface;
                                 Image {
                                     x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
                                     source: i == root.current && root.frame.width > 0 ? root.frame : root.thumbnail(i);
@@ -271,16 +382,16 @@ export component EditorWindow inherits Window {
                                 Rectangle {
                                     x: root.ui-rtl ? parent.width - self.width - 6px : 6px; y: 6px;
                                     width: skipped ? 72px : 26px; height: 20px; border-radius: 4px;
-                                    background: root.current == i ? Maktab.info : Maktab.chip;
+                                    background: root.current == i ? Tokens.accent-soft : Tokens.control;
                                     Text { text: (i + 1) + (skipped ? (root.ui-rtl ? " مخفية" : " Hidden") : "");
-                                        font-size: 11px; color: root.current == i ? Maktab.info-ink : Maktab.muted;
+                                        font-size: 11px; color: root.current == i ? Tokens.accent : Tokens.ink-body;
                                         horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 thumb-tap := TouchArea { clicked => { keys.focus(); root.inline-open = false; root.navigate(i); } }
                             }
                         }
                     }
-                    Rectangle { y: parent.height - 48px; height: 1px; background: Maktab.line; }
+                    Rectangle { y: parent.height - 48px; height: 1px; background: Tokens.border-card; }
                     Strip {
                         y: parent.height - 47px; height: 47px; inset: 10px; gap: 2px;
                         Tool {
@@ -288,7 +399,7 @@ export component EditorWindow inherits Window {
                             trigger => { root.run(Command.duplicate); }
                             Path {
                                 x: 7px; y: 7px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-                                stroke: Maktab.icon; stroke-width: 1.2px;
+                                stroke: Tokens.ink-secondary; stroke-width: 1.2px;
                                 commands: "M4 11 H2 V2 H11 V4 M5 5 H14 V14 H5 Z M7 9.5 H12 M9.5 7 V12";
                             }
                         }
@@ -310,7 +421,7 @@ export component EditorWindow inherits Window {
                         x: (parent.width - self.width) / 2 + stage.pan-x;
                         y: (parent.height - self.height) / 2 + stage.pan-y;
                         width: root.page-width * stage.unit; height: root.page-height * stage.unit;
-                        background: root.paper; border-width: 1px; border-color: Maktab.outer;
+                        background: root.paper; border-width: 1px; border-color: Tokens.border-stage;
                         border-radius: 10px;
                         Rectangle {
                             x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
@@ -378,7 +489,7 @@ export component EditorWindow inherits Window {
                         visible: root.selection.active;
                         x: slide.x + drag.left * stage.unit; y: slide.y + drag.top * stage.unit;
                         width: (root.selection.w + drag.dw) * stage.unit; height: (root.selection.h + drag.dh) * stage.unit;
-                        border-color: Maktab.blue; border-width: root.selection.angle == 0 ? 1.5px : 0px;
+                        border-color: Tokens.accent; border-width: root.selection.angle == 0 ? 1.5px : 0px;
                         if root.selection.angle != 0: Path {
                             width: abs(outline.width * drag.cosine) + abs(outline.height * drag.sine) + 4px;
                             height: abs(outline.width * drag.sine) + abs(outline.height * drag.cosine) + 4px;
@@ -386,7 +497,7 @@ export component EditorWindow inherits Window {
                             y: (outline.height - self.height) / 2;
                             viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
                             viewbox-x: -self.viewbox-width / 2; viewbox-y: -self.viewbox-height / 2;
-                            stroke: Maktab.blue; stroke-width: 1.5px;
+                            stroke: Tokens.accent; stroke-width: 1.5px;
                             MoveTo { x: root.offset-x(-1,-1) / 1px; y: root.offset-y(-1,-1) / 1px; }
                             LineTo { x: root.offset-x(1,-1) / 1px; y: root.offset-y(1,-1) / 1px; }
                             LineTo { x: root.offset-x(1,1) / 1px; y: root.offset-y(1,1) / 1px; }
@@ -400,13 +511,13 @@ export component EditorWindow inherits Window {
                             x: outline.width / 2 + root.offset-x(u,v) - 4px;
                             y: outline.height / 2 + root.offset-y(u,v) - 4px;
                             width: 8px; height: 8px; background: white;
-                            border-width: 1px; border-color: Maktab.blue;
+                            border-width: 1px; border-color: Tokens.accent;
                         }
                         Rectangle {
-                            visible: root.inline-open; clip: true; background: Maktab.page;
+                            visible: root.inline-open; clip: true; background: Tokens.panel;
                             x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
                             inline-input := TextInput {
-                                width: 100%; height: 100%; text <=> root.body; color: Maktab.ink;
+                                width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
                                 single-line: false; wrap: word-wrap; vertical-alignment: top;
                                 font-size: max(12px, root.selection.size * 1.333 * stage.unit);
                                 font-weight: root.selection.bold ? 700 : 400; font-italic: root.selection.italic;
@@ -420,8 +531,8 @@ export component EditorWindow inherits Window {
                 Rectangle {
                     visible: root.inspector-open; width: 244px;
                     x: root.ui-rtl ? 0px : parent.width - self.width;
-                    background: Maktab.page;
-                    Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Maktab.outer; }
+                    background: Tokens.panel;
+                    Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Tokens.border-stage; }
                     inspect := ScrollView {
                         x: 1px; width: 242px; content-width: self.visible-width;
                         VerticalLayout {
@@ -461,7 +572,7 @@ export component EditorWindow inherits Window {
                                     Tool { label: root.ui-rtl ? "حذف" : "Delete"; trigger => { root.run(Command.remove-element); } }
                                 }
                             }
-                            Rectangle { height: 1px; background: Maktab.line; }
+                            Rectangle { height: 1px; background: Tokens.border-card; }
                             if root.selection.writable: VerticalLayout {
                                 padding: 14px; spacing: 7px;
                                 Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
@@ -493,13 +604,13 @@ export component EditorWindow inherits Window {
                                 Caption { text: root.ui-rtl ? "الحدود" : "Stroke"; }
                                 Swatches { clearable: true; chosen: root.selection.stroke; picked(c) => { root.paint(Paint.stroke, c); } }
                             }
-                            Rectangle { height: 1px; background: Maktab.line; }
+                            Rectangle { height: 1px; background: Tokens.border-card; }
                             VerticalLayout {
                                 padding: 14px; spacing: 10px;
                                 Caption { text: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; }
                                 Swatches { chosen: root.paper; picked(c) => { root.paint(Paint.background, c); } }
                             }
-                            Rectangle { height: 1px; background: Maktab.line; }
+                            Rectangle { height: 1px; background: Tokens.border-card; }
                             VerticalLayout {
                                 padding: 14px; spacing: 10px;
                                 Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
@@ -512,35 +623,35 @@ export component EditorWindow inherits Window {
             Strip {
                 y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                 Text { text: root.ui-rtl ? "شريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
-                    font-size: 11.5px; color: Maktab.muted; }
-                Tool { label: root.ui-rtl ? "العربية · RTL" : "English · LTR"; quiet: true; trigger => { root.toggle-language(); } }
+                    font-size: 11.5px; color: Tokens.ink-body; }
+                Text { text: root.ui-rtl ? "العربية · RTL" : "English · LTR"; font-size: 11.5px; color: Tokens.ink-muted; }
                 Rectangle { horizontal-stretch: 1; }
                 Tool { label: "−"; quiet: true; trigger => { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } }
                 Tool { label: root.zoom + "%"; size: 11.5px; trigger => { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } }
                 Tool { label: "+"; quiet: true; trigger => { root.zoom = min(300, root.zoom + 25); } }
-                Tool { label: root.dark ? (root.ui-rtl ? "☀ فاتح" : "☀ Light") : (root.ui-rtl ? "☾ داكن" : "☾ Dark");
-                    quiet: true; trigger => { root.toggle-theme(); } }
             }
-            Rectangle { y: parent.height - 32px; height: 1px; background: Maktab.outer; }
+            Rectangle { y: parent.height - 32px; height: 1px; background: Tokens.border-stage; }
         }
         Rectangle {
-            visible: root.modal; background: #00000055;
+            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+            visible: root.modal; background: Tokens.scrim;
             TouchArea {}
             Field {
-                width: 466px; height: 172px; background: Maktab.page; border-radius: 10px;
+                width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
+                border-color: Tokens.border-strong;
                 VerticalLayout {
                     padding: 18px; spacing: 12px;
                     Text {
                         text: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
                             : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                             : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
-                        color: Maktab.ink; font-size: 13.5px; font-weight: 600;
+                        color: Tokens.ink; font-size: 13.5px; font-weight: 600;
                         horizontal-alignment: root.ui-rtl ? right : left;
                     }
                     Field {
                         visible: root.writing; height: 34px;
-                        border-color: target.has-focus ? Maktab.focus-ring : Maktab.line;
-                        target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Maktab.ink; vertical-alignment: center; accepted => { root.submit(); } }
+                        border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
+                        target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; accepted => { root.submit(); } }
                     }
                     Strip {
                         height: 30px; gap: 8px;
@@ -555,15 +666,18 @@ export component EditorWindow inherits Window {
             }
         }
         if root.error != "" || root.flattened: Rectangle {
-            x: main.x; y: 90px; height: 34px; width: main.width; background: Maktab.info;
+            x: main.x; y: main.y + 46px; height: 34px; width: main.width;
+            background: root.error != "" ? Tokens.err-bg : Tokens.warn-bg;
+            Rectangle { y: parent.height - 1px; height: 1px; background: root.error != "" ? Tokens.err-border : Tokens.warn-border; }
             Text {
                 text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور. احفظ نسخة جديدة." : "Some slides opened as images. Save to a new file.");
-                color: Maktab.info-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
+                color: root.error != "" ? Tokens.err-ink : Tokens.warn-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
             }
             Tool { x: root.ui-rtl ? 8px : parent.width - 38px; label: "×"; trigger => { if root.error != "" { root.error = ""; } else { root.flattened = false; } } }
         }
         if root.presenting: Rectangle {
-            background: Maktab.page;
+            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+            background: Tokens.base;
             TouchArea {}
             VerticalLayout {
                 padding: 18px; spacing: 12px;
@@ -572,13 +686,13 @@ export component EditorWindow inherits Window {
                     Tool { primary: true; label: root.ui-rtl ? "إنهاء العرض" : "End show"; trigger => { root.end-show(); } }
                     Rectangle { horizontal-stretch: 1; }
                     Tool { ghost: true; label: root.ui-rtl ? "السابق" : "Previous"; trigger => { root.show-step(-1, false); } }
-                    Text { text: (root.current + 1) + " / " + root.count; color: Maktab.ink; }
+                    Text { text: (root.current + 1) + " / " + root.count; color: Tokens.ink; }
                     Tool { ghost: true; enabled: root.following >= 0; label: root.ui-rtl ? "التالي" : "Next"; trigger => { root.show-step(1, false); } }
                 }
                 HorizontalLayout {
                     spacing: 18px;
                     Rectangle {
-                        background: Maktab.stage; horizontal-stretch: 1;
+                        background: Tokens.canvas; horizontal-stretch: 1;
                         Image { source: root.frame; image-fit: contain; width: 100%; height: 100%; }
                     }
                     VerticalLayout {
@@ -589,12 +703,14 @@ export component EditorWindow inherits Window {
                         Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
                         speaker := ScrollView {
                             content-width: self.visible-width;
-                            Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Maktab.ink;
+                            Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Tokens.ink;
                                 font-size: 16px; horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: top; }
                         }
                     }
                 }
             }
         }
+        // A frameless window keeps OS resizing through these edge strips.
+        ResizeFrame { enabled: !root.is-maximized; chrome(action) => { root.chrome(action); } }
     }
 }

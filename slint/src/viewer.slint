@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ListView, ScrollView } from "std-widgets.slint";
+import { Tokens } from "tokens.slint";
 
 component Action inherits Rectangle {
     in property <string> label;
@@ -9,10 +10,10 @@ component Action inherits Rectangle {
     height: 34px;
     width: max(34px, title.preferred-width + 24px);
     border-radius: 6px;
-    background: primary ? #087567 : area.has-hover ? #7c929c33 : transparent;
+    background: primary ? (area.has-hover ? Tokens.accent-hover : Tokens.accent) : area.has-hover ? Tokens.surface : transparent;
     title := Text {
         text: root.label;
-        color: root.primary ? #ffffff : root.ink;
+        color: root.primary ? Tokens.on-accent : root.ink;
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 15px;
@@ -40,15 +41,18 @@ export component Slides inherits Rectangle {
     callback hit(float,float);
     pure callback thumbnail(int) -> image;
     pure callback hidden(int) -> bool;
-    private property <color> ink: dark ? #eef4fa : #1c3144;
-    private property <color> panel: dark ? #202c39 : #ffffff;
-    private property <color> surface: dark ? #111b25 : #e8eef2;
+    // Chrome colors come from the shared tokens; slides keep their own.
+    private property <color> ink: Tokens.ink;
+    private property <color> panel: Tokens.panel;
+    private property <color> surface: Tokens.canvas;
     private property <float> zoom: 1;
     private property <length> pan-x;
     private property <length> pan-y;
     background: panel;
     forward-focus: keys;
-    function fit() { zoom = 1; pan-x = 0px; pan-y = 0px; }
+    public function fit() { zoom = 1; pan-x = 0px; pan-y = 0px; }
+    public function zoom-in() { zoom = min(6, zoom * 1.25); }
+    public function zoom-out() { zoom = max(0.25, zoom / 1.25); }
     changed current => { fit(); reveal(); }
     function reveal(){
         if (current * 130px + rail.content-y < 0px) { rail.content-y = -current * 130px; }
@@ -73,9 +77,9 @@ export component Slides inherits Rectangle {
             Action { label: root.dark ? "فاتح" : "داكن"; ink: root.ink; trigger => { keys.focus(); root.dark = !root.dark; } }
             Rectangle { horizontal-stretch: 1; }
             Action { label: "ملاءمة"; ink: root.ink; trigger => { keys.focus(); root.fit(); } }
-            Action { label: "−"; ink: root.ink; trigger => { keys.focus(); root.zoom = max(0.25,root.zoom / 1.25); } }
+            Action { label: "−"; ink: root.ink; trigger => { keys.focus(); root.zoom-out(); } }
             Text { text: round(root.zoom * 100) + "%"; color: root.ink; vertical-alignment: center; }
-            Action { label: "+"; ink: root.ink; trigger => { keys.focus(); root.zoom = min(6,root.zoom * 1.25); } }
+            Action { label: "+"; ink: root.ink; trigger => { keys.focus(); root.zoom-in(); } }
             Rectangle { horizontal-stretch: 1; }
             Action { label: "‹"; ink: root.ink; trigger => { keys.focus(); root.step(1); } }
             Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
@@ -87,12 +91,12 @@ export component Slides inherits Rectangle {
                 horizontal-stretch: 1;
                 if root.slide-truncated || root.deck-truncated: Rectangle {
                     height: 30px;
-                    background: root.dark ? #3d321c : #fff4d6;
+                    background: Tokens.warn-bg;
                     Text {
                         x: 12px;
                         width: parent.width - 24px;
                         height: parent.height;
-                        color: root.dark ? #f5d88c : #6b4e00;
+                        color: Tokens.warn-ink;
                         font-size: 13px;
                         vertical-alignment: center;
                         horizontal-alignment: center;
@@ -140,7 +144,7 @@ export component Slides inherits Rectangle {
                     Rectangle {
                         x: 10px; y: 6px; width: parent.width - 20px; height: 118px;
                         border-radius: 6px; border-width: 2px;
-                        border-color: i == root.current ? #159582 : transparent;
+                        border-color: i == root.current ? Tokens.accent : transparent;
                         background: root.surface;
                         Image { source: root.thumbnail(i); y: 7px; height: 84px; width: parent.width; image-fit: contain; }
                         Text { text: (i + 1) + (root.hidden(i) ? " • مخفية" : ""); color: root.ink; y: 93px; height: 20px; horizontal-alignment: center; }
