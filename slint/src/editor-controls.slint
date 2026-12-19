@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ScrollView } from "std-widgets.slint";
-import { Tokens } from "@maktab-kit/kit.slint";
+import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
 
 export component Strip inherits Rectangle {
     in property <length> gap: 4px;
@@ -29,6 +29,8 @@ export component Tool inherits Rectangle {
     in property <length> size: quiet ? 11.5px : 12.5px;
     in property <int> weight: primary ? 600 : 500;
     in property <bool> italic;
+    /// A tooltip for a button whose label is a value rather than its action.
+    in property <string> tip;
     callback trigger();
     width: max(30px, caption.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
     height: segment ? 24px : 30px;
@@ -48,49 +50,10 @@ export component Tool inherits Rectangle {
         horizontal-alignment: center; vertical-alignment: center;
     }
     area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.trigger(); } }
+    if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: area.has-hover; }
     accessible-role: button;
     accessible-label: description;
     accessible-action-default => { if root.enabled { root.trigger(); } }
-}
-
-export component RailButton inherits Rectangle {
-    in property <bool> active;
-    in property <string> label;
-    in property <int> symbol;
-    private property <color> tint: active ? Tokens.accent : tap.has-hover ? Tokens.ink : Tokens.ink-body;
-    callback trigger();
-    width: 34px; height: 34px; border-radius: Tokens.radius;
-    background: active ? Tokens.accent-soft : tap.has-hover ? Tokens.surface : transparent;
-    if root.active: Rectangle {
-        x: Tokens.rtl ? 38px : -7px; y: 8px;
-        width: 3px; height: 18px; background: Tokens.accent;
-    }
-    Rectangle {
-        width: 16px; height: 16px;
-        if root.symbol == 0: Path {
-            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-            stroke: root.tint; stroke-width: 1.2px;
-            commands: "M3 2 H13 Q15 2 15 4 V12 Q15 14 13 14 H3 Q1 14 1 12 V4 Q1 2 3 2 Z M10 2 V14";
-        }
-        if root.symbol == 1: Path {
-            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-            stroke: root.tint; stroke-width: 1.3px; stroke-line-cap: round;
-            commands: "M1 3 H5 M8 3 H15 M1 8 H9 M12 8 H15 M1 13 H4 M7 13 H15 M5 3 A1.5 1.5 0 1 0 8 3 A1.5 1.5 0 1 0 5 3 M9 8 A1.5 1.5 0 1 0 12 8 A1.5 1.5 0 1 0 9 8 M4 13 A1.5 1.5 0 1 0 7 13 A1.5 1.5 0 1 0 4 13";
-        }
-        if root.symbol == 2: Path {
-            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-            stroke: root.tint; stroke-width: 1.2px;
-            commands: "M3 2 H13 Q15 2 15 4 V12 Q15 14 13 14 H3 Q1 14 1 12 V4 Q1 2 3 2 Z M7 2 V14 M1 7 H15";
-        }
-        if root.symbol == 3: Path {
-            width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-            stroke: root.tint; stroke-width: 1.2px; stroke-line-cap: round;
-            commands: "M8 1 V10 M4 6 L8 10 L12 6 M1 10 V13 Q1 15 3 15 H13 Q15 15 15 13 V10";
-        }
-    }
-    tap := TouchArea { mouse-cursor: pointer; clicked => { root.trigger(); } }
-    accessible-role: button; accessible-label: label;
-    accessible-action-default => { root.trigger(); }
 }
 
 export component Separator inherits Rectangle {
@@ -168,15 +131,22 @@ export component Swatches inherits Strip {
     in property <bool> clearable;
     callback picked(color);
     height: 26px; gap: 6px;
-    for c in [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
+    private property <[string]> names: Tokens.rtl
+        ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا لون"]
+        : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No colour"];
+    for c[i] in [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
         width: 20px; height: 20px; border-radius: 10px;
         visible: root.clearable || c != #00000000;
         background: c; border-width: 1.5px; border-color: Tokens.border-control;
-        if c == #00000000: Text { text: "╱"; color: Tokens.ink-body; horizontal-alignment: center; vertical-alignment: center; }
+        if c == #00000000: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
         if root.chosen == c: Rectangle {
             x: -3px; y: -3px; width: 26px; height: 26px; border-radius: 13px;
             border-width: 2px; border-color: Tokens.accent;
         }
-        TouchArea { mouse-cursor: pointer; clicked => { root.picked(c); } }
+        swatch := TouchArea { mouse-cursor: pointer; clicked => { root.picked(c); } }
+        Tooltip { width: 100%; height: 100%; text: root.names[i]; hovered: swatch.has-hover; }
+        accessible-role: button;
+        accessible-label: root.names[i];
+        accessible-action-default => { root.picked(c); }
     }
 }

@@ -3,9 +3,8 @@
 // window behaviour and UI font come from Maktab-Kit; the slides, the
 // presenter and the editor are the app's own.
 import { Slides } from "viewer.slint";
-import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem } from "@maktab-kit/kit.slint";
-import { Button } from "std-widgets.slint";
-export { Tokens, Accents, KitText, PaletteItem }
+import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem, TooltipLayer, TooltipState, IconButton, AppIcons } from "@maktab-kit/kit.slint";
+export { Tokens, Accents, KitText, PaletteItem, TooltipState }
 export { EditorWindow, Command, Selection, Paint, Geometry } from "editor.slint";
 
 export component Audience inherits Window {
@@ -121,7 +120,7 @@ export component ViewerWindow inherits Window {
                 vertical-alignment: center;
                 vertical-stretch: 1;
             }
-            Button { text: "إغلاق"; clicked => { about.close(); } }
+            HorizontalLayout { alignment: center; IconButton { icon: AppIcons.close; text: "إغلاق"; clicked => { about.close(); } } }
         }
     }
     ChromeKeys {
@@ -170,4 +169,6 @@ export component ViewerWindow inherits Window {
     }
     // Last, so the edges lie above the content.
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
+    // The window's one tooltip bubble, above everything.
+    TooltipLayer { width: 100%; height: 100%; }
 }
