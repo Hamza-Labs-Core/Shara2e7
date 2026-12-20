@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+// A GUI program on Windows: starting it from the Start menu opens no console
+// window. `console` keeps the command line and the errors working.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod console;
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
 use shara2e7_core::write::{same_file_identity, save_pptx_atomic};
@@ -8,7 +12,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
+    process::ExitCode,
 };
+
+/// The name of the app, for the title of a message box.
+const APP: &str = "Shara2e7 · شرائح";
 
 /// Maximum total UTF-8 bytes streamed by `extract-notes` (prevents repeated-slide amplification).
 const MAX_NOTES_EXPORT_BYTES: usize = 16 * 1024 * 1024;
@@ -299,12 +307,36 @@ fn run_editor(args: &[OsString]) -> Result<()> {
     };
     let ui = shara2e7_slint::editor(session, source)?;
     ui.set_flattened(flattened);
+    // The window outlives the terminal the app was started from.
+    console::detach();
     ui.run()?;
     Ok(())
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    console::attach();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // The commands of the terminal open no window: their errors go to
+    // standard error alone.
+    let terminal = matches!(
+        args.first().and_then(|a| a.to_str()),
+        Some("new" | "extract-notes" | "info")
+    );
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let message = format!("{error:#}");
+            if terminal {
+                eprintln!("{message}");
+            } else {
+                console::fail(APP, &message);
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: Vec<OsString>) -> Result<()> {
     if args.is_empty() {
         return run_editor(&[]);
     }
@@ -336,7 +368,13 @@ fn main() -> Result<()> {
     ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
     let timer = slint::Timer::default();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
-    if let Some(path) = iter.next() {
+    let picture = iter.next();
+    if picture.is_none() {
+        // The window outlives the terminal the app was started from. A
+        // snapshot is a command of the terminal, and stays with it.
+        console::detach();
+    }
+    if let Some(path) = picture {
         let weak = ui.as_weak();
         let output = result.clone();
         let started = std::time::Instant::now();
