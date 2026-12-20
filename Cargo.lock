@@ -2603,6 +2603,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nosos-text"
+version = "0.1.5"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?tag=v0.1.5#7c711e1824c8392f459d7e8879f23f80a1a4a063"
+dependencies = [
+ "fontdb",
+ "hyphenation",
+ "rustybuzz",
+ "unicode-bidi",
+ "unicode-joining-type",
+ "unicode-linebreak",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3505,7 +3519,7 @@ version = "0.1.0"
 source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=e3e1b8b144ae9fb2852f483a906d4f8da0f2db30#e3e1b8b144ae9fb2852f483a906d4f8da0f2db30"
 dependencies = [
  "anyhow",
- "nosos-text",
+ "nosos-text 0.1.0",
  "resvg",
  "rosoom-core",
 ]
@@ -3727,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "image",
@@ -3739,12 +3753,12 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "image",
  "jpeg-decoder",
- "nosos-text",
+ "nosos-text 0.1.5",
  "png",
  "rosoom-core",
  "roxmltree",
@@ -3754,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -3764,7 +3778,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
