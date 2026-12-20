@@ -307,6 +307,8 @@ fn run_editor(args: &[OsString]) -> Result<()> {
     };
     let ui = shara2e7_slint::editor(session, source)?;
     ui.set_flattened(flattened);
+    // The window outlives the terminal the app was started from.
+    console::detach();
     ui.run()?;
     Ok(())
 }
@@ -366,7 +368,13 @@ fn run(args: Vec<OsString>) -> Result<()> {
     ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
     let timer = slint::Timer::default();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
-    if let Some(path) = iter.next() {
+    let picture = iter.next();
+    if picture.is_none() {
+        // The window outlives the terminal the app was started from. A
+        // snapshot is a command of the terminal, and stays with it.
+        console::detach();
+    }
+    if let Some(path) = picture {
         let weak = ui.as_weak();
         let output = result.clone();
         let started = std::time::Instant::now();
