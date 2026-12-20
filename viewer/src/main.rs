@@ -2,8 +2,8 @@
 // A GUI program on Windows: starting it from the Start menu opens no console
 // window. `console` keeps the command line and the errors working.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
-mod console;
 use anyhow::{Context, Result, bail, ensure};
+use maktab_kit::console;
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
 use shara2e7_core::write::{same_file_identity, save_pptx_atomic};
 use slint::ComponentHandle;

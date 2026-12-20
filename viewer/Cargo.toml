@@ -7,6 +7,7 @@ license = "MPL-2.0"
 
 [dependencies]
 anyhow.workspace=true
+maktab-kit={workspace=true,features=["console"]}
 shara2e7-slint={path="../slint"}
 shara2e7-core={path="../core"}
 slint.workspace=true
