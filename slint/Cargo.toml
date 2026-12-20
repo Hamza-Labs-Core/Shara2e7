@@ -13,7 +13,7 @@ slint.workspace=true
 # The Maktab chrome shared by every suite app: title bar, tokens, window
 # behaviour, suite switcher, command field and Snap Layouts. Desktop only: the
 # wasm32 core and render crates never depend on it.
-maktab-kit={git="https://github.com/Hamza-Labs-Core/Maktab-Kit",tag="v0.3.0"}
+maktab-kit={workspace=true,features=["winit"]}
 
 [build-dependencies]
 slint-build="=1.19.1"
