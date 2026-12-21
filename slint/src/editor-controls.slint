@@ -76,10 +76,14 @@ export component NumberField inherits Field {
     in property <string> label;
     in property <float> value;
     in property <int> completed;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
     private property <int> ticket;
     callback draft(string) -> int;
     callback finish(int);
+    callback focus-changed(bool);
     height: 30px; min-width: 0px; horizontal-stretch: 1;
+    opacity: root.enabled ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     Text { x: 8px; width: 22px; text: root.label; color: Tokens.ink-muted; font-size: 11px; vertical-alignment: center; }
     function reset() { input.text = "" + (round(root.value * 10) / 10); }
@@ -88,23 +92,37 @@ export component NumberField inherits Field {
         if ticket != 0 && ticket <= completed { ticket = 0; reset(); }
     }
     function apply() {
+        if !root.enabled { ticket = 0; reset(); return; }
         if ticket != 0 { finish(ticket); ticket = 0; }
         reset();
     }
     input := TextInput {
         x: 30px; width: parent.width - 38px; height: 100%;
         font-size: 12px; color: Tokens.ink; vertical-alignment: center;
+        enabled: root.enabled;
+        read-only: !root.enabled;
         text: "" + (round(root.value * 10) / 10);
-        edited => { root.ticket = root.draft(self.text); }
+        edited => {
+            if !root.enabled { root.reset(); return; }
+            root.ticket = root.draft(self.text);
+        }
         accepted => { root.apply(); }
-        changed has-focus => { if !self.has-focus { root.apply(); } }
+        changed has-focus => {
+            root.focus-changed(self.has-focus);
+            if !self.has-focus { root.apply(); }
+        }
     }
 }
 
 export component Memo inherits Field {
     in-out property <string> value <=> input.text;
     in property <bool> rtl: Tokens.rtl;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
     callback edited(string);
+    callback focus-changed(bool);
+    public function focus-input() { if root.enabled { input.focus(); } }
+    opacity: root.enabled ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     view := ScrollView {
         x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
@@ -113,9 +131,12 @@ export component Memo inherits Field {
         input := TextInput {
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
+            enabled: root.enabled;
+            read-only: !root.enabled;
             single-line: false; wrap: word-wrap;
             horizontal-alignment: root.rtl ? right : left; vertical-alignment: top;
-            edited => { root.edited(self.text); }
+            edited => { if root.enabled { root.edited(self.text); } }
+            changed has-focus => { root.focus-changed(self.has-focus); }
             cursor-position-changed(p) => {
                 if p.y + view.content-y < 0px { view.content-y = -p.y; }
                 if p.y + view.content-y > view.visible-height - 18px {
@@ -129,6 +150,7 @@ export component Memo inherits Field {
 export component Swatches inherits Strip {
     in property <color> chosen;
     in property <bool> clearable;
+    in property <bool> enabled: true;
     callback picked(color);
     height: 26px; gap: 6px;
     private property <[string]> names: Tokens.rtl
@@ -137,16 +159,18 @@ export component Swatches inherits Strip {
     for c[i] in [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
         width: 20px; height: 20px; border-radius: 10px;
         visible: root.clearable || c != #00000000;
+        opacity: root.enabled ? 1 : 0.4;
         background: c; border-width: 1.5px; border-color: Tokens.border-control;
         if c == #00000000: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
         if root.chosen == c: Rectangle {
             x: -3px; y: -3px; width: 26px; height: 26px; border-radius: 13px;
             border-width: 2px; border-color: Tokens.accent;
         }
-        swatch := TouchArea { mouse-cursor: pointer; clicked => { root.picked(c); } }
+        swatch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { if root.enabled { root.picked(c); } } }
         Tooltip { width: 100%; height: 100%; text: root.names[i]; hovered: swatch.has-hover; }
         accessible-role: button;
         accessible-label: root.names[i];
-        accessible-action-default => { root.picked(c); }
+        accessible-enabled: root.enabled;
+        accessible-action-default => { if root.enabled { root.picked(c); } }
     }
 }

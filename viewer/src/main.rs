@@ -30,6 +30,11 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>> {
 }
 
 fn run_cli_new(args: &[OsString]) -> Result<()> {
+    let install_dir = shara2e7_slint::update::managed_install_dir();
+    run_cli_new_with_install_dir(args, install_dir.as_deref())
+}
+
+fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -> Result<()> {
     let mut rtl = false;
     let mut force = false;
     let mut aspect = SlideAspect::Widescreen16x9;
@@ -81,6 +86,14 @@ fn run_cli_new(args: &[OsString]) -> Result<()> {
     let out = out.context(
         "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>",
     )?;
+    if let Some(dir) = install_dir
+        && shara2e7_slint::update::is_inside_install_dir(&out, dir)
+    {
+        bail!(
+            "cannot create presentation inside the application installation folder ({}) because updates replace it; choose another folder such as Documents. / لا يمكن إنشاء عرض تقديمي داخل مجلد تثبيت التطبيق لأن التحديثات تستبدله؛ اختر مجلدًا آخر مثل المستندات.",
+            dir.display()
+        );
+    }
     let session = DeckSession::new_with_layout(aspect, SlideLayoutKind::Title, rtl)?;
     save_pptx_atomic(&session, &out, None, force)
 }
@@ -365,6 +378,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
     if let Some(name) = path.file_name() {
         ui.set_document_name(name.to_string_lossy().as_ref().into());
     }
+    ui.set_document_path(path.to_string_lossy().as_ref().into());
     ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
     let timer = slint::Timer::default();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
@@ -465,5 +479,78 @@ mod tests {
         let _ = fs::remove_file(&pptx);
         let _ = fs::remove_file(&notes_out);
         let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn cli_new_rejects_destinations_inside_install_dir() {
+        let root =
+            std::env::temp_dir().join(format!("shara2e7-cli-install-guard-{}", std::process::id()));
+        let install_dir = root.join("Shara2e7");
+        let safe_dir = root.join("Documents");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::create_dir_all(&safe_dir).unwrap();
+
+        let direct = install_dir.join("Presentation.pptx");
+        let err =
+            run_cli_new_with_install_dir(&[direct.as_os_str().to_os_string()], Some(&install_dir))
+                .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("installation folder"));
+        assert!(msg.contains("مجلد تثبيت التطبيق"));
+        assert!(!direct.exists());
+
+        // Traversal via non-existent child back into install_dir is also rejected.
+        let traversal = install_dir.join("missing").join("..").join("nested.pptx");
+        assert!(
+            run_cli_new_with_install_dir(
+                &[traversal.as_os_str().to_os_string()],
+                Some(&install_dir),
+            )
+            .is_err()
+        );
+        assert!(!install_dir.join("nested.pptx").exists());
+
+        // Destination outside install_dir succeeds cleanly.
+        let ok_path = safe_dir.join("Safe.pptx");
+        run_cli_new_with_install_dir(&[ok_path.as_os_str().to_os_string()], Some(&install_dir))
+            .unwrap();
+        assert!(ok_path.is_file());
+
+        // A symlink inside install_dir pointing to an outside file MUST still be rejected
+        // even with --force, so atomic rename never replaces the symlink with a file inside
+        // install_dir.
+        let link_in_install = install_dir.join("link-to-safe.pptx");
+        #[cfg(unix)]
+        let symlink_res = std::os::unix::fs::symlink(&ok_path, &link_in_install);
+        #[cfg(windows)]
+        let symlink_res = std::os::windows::fs::symlink_file(&ok_path, &link_in_install);
+        match symlink_res {
+            Ok(()) => {
+                assert!(
+                    run_cli_new_with_install_dir(
+                        &[
+                            OsString::from("--force"),
+                            link_in_install.as_os_str().to_os_string(),
+                        ],
+                        Some(&install_dir),
+                    )
+                    .is_err()
+                );
+                assert!(
+                    fs::symlink_metadata(&link_in_install)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            #[cfg(windows)]
+            Err(err)
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(1314) => {}
+            Err(err) => panic!("unexpected error creating symlink in CLI test: {err}"),
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

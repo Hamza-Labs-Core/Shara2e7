@@ -251,6 +251,10 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     let host = ui.as_weak();
     ui.on_present(move |current| {
         let Some(ui) = host.upgrade() else { return };
+        if ui.get_update_installing() {
+            tracing::warn!("ignoring present while update installation is in progress");
+            return;
+        }
         if ui.get_presenting() || !ui.invoke_flush() {
             return;
         }

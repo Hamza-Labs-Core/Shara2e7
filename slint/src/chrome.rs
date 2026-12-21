@@ -2,10 +2,29 @@
 //! Wiring of the Maktab-Kit title bar in the editor and viewer windows. The
 //! behaviour itself (move, resize, maximize, close, suite switcher, command
 //! filter, Snap Layouts) lives in the kit; this only connects the callbacks.
+use crate::{EditorWindow, UpdatePhase, ViewerWindow};
 use maktab_kit::App;
 
 /// This app in the Maktab suite.
 pub const APP: App = App::Shara2e7;
+
+/// Put keyboard focus directly on the editor's update banner's primary
+/// actionable button without synthetic Tab events (immune to held modifiers).
+pub fn focus_update_banner_editor(ui: &EditorWindow) {
+    if ui.get_update_phase() == UpdatePhase::Idle || ui.get_update_installing() {
+        return;
+    }
+    ui.invoke_enter_update_banner();
+}
+
+/// Put keyboard focus directly on the viewer's update banner's primary
+/// actionable button without synthetic Tab events (immune to held modifiers).
+pub fn focus_update_banner_viewer(ui: &ViewerWindow) {
+    if ui.get_update_phase() == UpdatePhase::Idle || ui.get_update_installing() {
+        return;
+    }
+    ui.invoke_enter_update_banner();
+}
 
 /// Wire a window's title bar to the kit. Both windows declare the same
 /// chrome properties and callbacks, so one macro serves them.

@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MPL-2.0
+// Shara2e7 update banner built on Maktab-Kit tokens and controls.
+// Adds direct programmatic focus for keyboard shortcuts (immune to held
+// modifier keys) and an accessible bilingual Cancel control during active
+// checks/downloads while keeping cancellation strictly disabled during install.
+import {
+    Tokens, KitText, AppIcons, EditIcons,
+    IconButton, IconLabelButton, StateIcon, StateKind, UpdatePhase,
+} from "@maktab-kit/kit.slint";
+
+export component UpdateBar inherits Rectangle {
+    in property <UpdatePhase> phase: UpdatePhase.idle;
+    in property <string> message;
+    in property <string> available-version;
+    in property <bool> busy;
+    in property <bool> installing;
+    in property <bool> dismissible: true;
+
+    callback check-updates();
+    callback install-update();
+    callback dismiss();
+
+    out property <bool> shown: root.phase != UpdatePhase.idle;
+    out property <bool> can-cancel: (root.phase == UpdatePhase.checking || root.phase == UpdatePhase.downloading)
+        && !root.installing;
+    out property <bool> has-action-focus: cancel-btn.has-focus || action-btn.has-focus || dismiss-btn.has-focus;
+    out property <string> display-message: root.message != "" ? root.message
+        : root.phase == UpdatePhase.checking ? KitText.update-checking
+        : root.phase == UpdatePhase.downloading ? KitText.update-downloading
+        : root.phase == UpdatePhase.latest ? KitText.update-latest
+        : root.phase == UpdatePhase.available ? (
+            Tokens.rtl
+                ? (root.available-version != "" ? "الإصدار " + root.available-version + " متاح الآن." : "يتوفر تحديث جديد.")
+                : (root.available-version != "" ? "Version " + root.available-version + " is available." : "An update is available.")
+        )
+        : root.phase == UpdatePhase.paused ? KitText.update-paused
+        : root.phase == UpdatePhase.blocked ? KitText.update-blocked
+        : root.phase == UpdatePhase.waiting ? KitText.update-waiting
+        : root.phase == UpdatePhase.closing ? KitText.update-closing
+        : root.phase == UpdatePhase.relaunch-failed ? KitText.update-relaunch-failed
+        : root.phase == UpdatePhase.failed ? KitText.update-failed
+        : "";
+
+    property <bool> is-error: root.phase == UpdatePhase.failed || root.phase == UpdatePhase.relaunch-failed;
+    property <bool> is-warn: root.phase == UpdatePhase.paused || root.phase == UpdatePhase.blocked;
+    property <bool> is-success: root.phase == UpdatePhase.latest;
+    property <bool> is-loading: root.phase == UpdatePhase.checking || root.phase == UpdatePhase.downloading
+        || root.phase == UpdatePhase.waiting || root.phase == UpdatePhase.closing;
+    property <bool> is-available: root.phase == UpdatePhase.available;
+    property <bool> can-retry: root.phase == UpdatePhase.paused || root.phase == UpdatePhase.failed
+        || root.phase == UpdatePhase.relaunch-failed || root.phase == UpdatePhase.blocked;
+    property <bool> has-primary-action: root.shown && (root.is-available || root.can-retry);
+    property <bool> can-dismiss: root.shown && root.dismissible && !root.is-loading && !root.installing;
+
+    public function focus-primary() {
+        if !root.shown || root.installing {
+            return;
+        }
+        if root.can-cancel {
+            cancel-btn.focus-button();
+        } else if root.has-primary-action {
+            action-btn.focus-button();
+        } else if root.can-dismiss {
+            dismiss-btn.focus-button();
+        }
+    }
+
+    visible: root.shown;
+    height: root.shown ? 42px : 0px;
+    clip: true;
+    background: root.is-error ? Tokens.err-bg
+        : root.is-warn ? Tokens.warn-bg
+        : root.is-success ? Tokens.valid-bg
+        : root.is-available ? Tokens.accent-soft
+        : Tokens.surface;
+    border-width: root.shown ? 1px : 0px;
+    border-color: root.is-error ? Tokens.err-border
+        : root.is-warn ? Tokens.warn-border
+        : root.is-success ? Tokens.valid-border
+        : root.is-available ? Tokens.accent.with-alpha(0.35)
+        : Tokens.border-card;
+
+    FlexboxLayout {
+        width: 100%;
+        height: 100%;
+        visible: root.shown;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 0px;
+        flex-direction: Tokens.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        cross-axis-alignment: center;
+
+        StateIcon {
+            visible: root.shown;
+            state: root.is-loading ? StateKind.loading
+                : root.is-error ? StateKind.error
+                : root.is-warn ? StateKind.warning
+                : root.is-success ? StateKind.enabled
+                : StateKind.signed;
+            text: root.display-message;
+            size: 16px;
+        }
+
+        Rectangle { width: 10px; height: 1px; }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.display-message;
+            color: root.is-error ? Tokens.err-ink
+                : root.is-warn ? Tokens.warn-ink
+                : root.is-success ? Tokens.valid-ink
+                : Tokens.ink;
+            font-size: 12.5px;
+            font-weight: root.is-available ? 500 : 400;
+            horizontal-alignment: Tokens.rtl ? right : left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // Dedicated Cancel button kept separate from Update now / Retry so a
+        // phase transition between pointer-down on Cancel and pointer-up can
+        // never dispatch install-update or check-updates.
+        Rectangle {
+            visible: root.can-cancel;
+            clip: true;
+            width: root.can-cancel ? cancel-btn.width + 10px : 0px;
+            height: parent.height;
+            cancel-btn := IconLabelButton {
+                x: Tokens.rtl ? 0px : 10px;
+                y: (parent.height - self.height) / 2;
+                visible: root.can-cancel;
+                primary: false;
+                enabled: root.can-cancel;
+                icon: AppIcons.close;
+                label: root.can-cancel ? (Tokens.rtl ? "إلغاء" : "Cancel") : "";
+                tooltip: root.can-cancel
+                    ? (Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check")
+                    : "";
+                clicked => {
+                    if root.can-cancel {
+                        root.dismiss();
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.has-primary-action;
+            clip: true;
+            width: root.has-primary-action ? action-btn.width + 10px : 0px;
+            height: parent.height;
+            action-btn := IconLabelButton {
+                x: Tokens.rtl ? 0px : 10px;
+                y: (parent.height - self.height) / 2;
+                visible: root.has-primary-action;
+                primary: root.is-available;
+                enabled: root.has-primary-action && !root.busy;
+                icon: root.is-available ? AppIcons.import : EditIcons.refresh;
+                label: root.is-available ? KitText.update-now
+                    : root.can-retry ? (root.phase == UpdatePhase.paused ? KitText.check-for-updates : KitText.update-retry)
+                    : "";
+                tooltip: root.is-available ? (root.available-version != ""
+                        ? (Tokens.rtl ? "تثبيت الإصدار " + root.available-version : "Install version " + root.available-version)
+                        : KitText.update-now)
+                    : root.can-retry ? KitText.check-for-updates
+                    : "";
+                clicked => {
+                    if root.is-available {
+                        root.install-update();
+                    } else if root.can-retry {
+                        root.check-updates();
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.can-dismiss;
+            clip: true;
+            width: root.can-dismiss ? dismiss-btn.width + 10px : 0px;
+            height: parent.height;
+            dismiss-btn := IconButton {
+                x: Tokens.rtl ? 0px : 10px;
+                y: (parent.height - self.height) / 2;
+                visible: root.can-dismiss;
+                icon: AppIcons.close;
+                text: root.can-dismiss ? KitText.update-dismiss : "";
+                enabled: root.can-dismiss && !root.busy;
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+}
