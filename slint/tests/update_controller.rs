@@ -189,6 +189,7 @@ struct GateState {
 struct MockBackend {
     check_calls: AtomicUsize,
     handoff_calls: AtomicUsize,
+    replaces_in_place: bool,
     check_mode: Mutex<CheckMode>,
     check_started: AtomicBool,
     check_completed: AtomicBool,
@@ -198,9 +199,14 @@ struct MockBackend {
 
 impl MockBackend {
     fn new(mode: CheckMode) -> Arc<Self> {
+        Self::with_in_place(mode, false)
+    }
+
+    fn with_in_place(mode: CheckMode, replaces_in_place: bool) -> Arc<Self> {
         Arc::new(Self {
             check_calls: AtomicUsize::new(0),
             handoff_calls: AtomicUsize::new(0),
+            replaces_in_place,
             check_mode: Mutex::new(mode),
             check_started: AtomicBool::new(false),
             check_completed: AtomicBool::new(false),
@@ -314,6 +320,10 @@ impl UpdateBackend for MockBackend {
             g = guard;
         }
         g.outcome.clone()
+    }
+
+    fn handoff_replaces_in_place(&self) -> bool {
+        self.replaces_in_place
     }
 }
 
@@ -1211,6 +1221,46 @@ fn update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer() {
     });
 }
 
+fn in_place_post_replacement_relaunch_failure_disables_superseded_controller() {
+    let backend =
+        MockBackend::with_in_place(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))), true);
+    let (ui, _dir, exits) = new_editor_with_backend(backend.clone(), None);
+
+    ui.invoke_check_updates();
+    pump_until("Available banner for in-place handoff", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+    assert_eq!(backend.check_calls.load(Ordering::SeqCst), 1);
+
+    ui.invoke_install_update();
+    backend.wait_for_handoff_entered();
+    assert!(ui.get_update_installing());
+
+    // Post-replacement LaunchFailed: disk was already replaced on Unix!
+    backend.release_handoff(Err(UpdateError::LaunchFailed(
+        "spawn new binary failed".into(),
+    )));
+    pump_until("in-place RelaunchFailed banner", || {
+        ui.get_update_phase() == UpdatePhase::RelaunchFailed
+    });
+    assert_eq!(exits.load(Ordering::SeqCst), 0);
+    assert!(!ui.get_update_installing());
+    assert!(!ui.get_update_busy());
+
+    // Further manual checks and handoffs MUST be ignored in the superseded process.
+    ui.invoke_check_updates();
+    ui.invoke_install_update();
+    pump();
+    assert_eq!(backend.check_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(ui.get_update_phase(), UpdatePhase::RelaunchFailed);
+
+    // Editing is unfrozen so the user can still inspect/save before manually restarting.
+    ui.invoke_action(Command::TextBox);
+    assert!(ui.get_selection().active);
+    assert!(ui.get_dirty());
+}
+
 #[test]
 fn production_update_controller_hardening_guarantees() {
     i_slint_backend_testing::init_integration_test_with_system_time();
@@ -1225,4 +1275,5 @@ fn production_update_controller_hardening_guarantees() {
     replacement_boundary_aborts_and_unfreezes_when_presentation_appears_in_install_dir();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer();
+    in_place_post_replacement_relaunch_failure_disables_superseded_controller();
 }
