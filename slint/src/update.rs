@@ -13,15 +13,17 @@
 //! - Cooperative cancellation on dismiss or window shutdown
 
 use crate::{EditorWindow, UpdatePhase, ViewerWindow};
+pub use maktab_kit::update::InstallDirSafety;
 use maktab_kit::update::{
     AuthenticodePolicy, Gate, Lang, RECHECK_TICK, Recheck, StagedUpdate, StatusState,
     TransferCause, TransferError, UpdateConfig, UpdateError, Updater, awake, clock, decode_hex,
-    default_install_dir, random_sample, recover_interrupted_install, verifying_key_from_bytes,
+    default_install_dir, path_is_inside_dir, random_sample, recover_interrupted_install,
+    scan_install_dir_safety, verifying_key_from_bytes,
 };
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -222,178 +224,21 @@ pub fn managed_install_dir() -> Option<PathBuf> {
     default_install_dir("Shara2e7").ok()
 }
 
-/// Resolves relative paths, `.`/`..`, and symlinks along existing ancestors so
-/// containment checks remain accurate even for files that do not exist yet.
-pub fn normalize_path_for_comparison(path: &Path) -> PathBuf {
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else if let Ok(cwd) = std::env::current_dir() {
-        cwd.join(path)
-    } else {
-        path.to_path_buf()
-    };
-    if let Ok(canon) = std::fs::canonicalize(&abs) {
-        return canon;
-    }
-    let mut resolved = PathBuf::new();
-    for component in abs.components() {
-        match component {
-            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
-            Component::RootDir => resolved.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if resolved.exists()
-                    && let Ok(canon) = std::fs::canonicalize(&resolved)
-                {
-                    resolved = canon;
-                }
-                if matches!(
-                    resolved.components().next_back(),
-                    Some(Component::Normal(_))
-                ) {
-                    resolved.pop();
-                }
-            }
-            Component::Normal(part) => {
-                resolved.push(part);
-                if (resolved.exists() || std::fs::symlink_metadata(&resolved).is_ok())
-                    && let Ok(canon) = std::fs::canonicalize(&resolved)
-                {
-                    resolved = canon;
-                }
-            }
-        }
-    }
-    resolved
-}
-
-#[cfg(windows)]
-fn strip_windows_verbatim(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        raw.into_owned()
-    };
-    stripped.replace('/', "\\").to_ascii_lowercase()
-}
-
-fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else if let Ok(cwd) = std::env::current_dir() {
-        cwd.join(path)
-    } else {
-        path.to_path_buf()
-    };
-    let mut normalized = PathBuf::new();
-    for component in abs.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(
-                    normalized.components().next_back(),
-                    Some(Component::Normal(_))
-                ) {
-                    normalized.pop();
-                }
-            }
-            Component::Normal(part) => normalized.push(part),
-        }
-    }
-    normalized
-}
-
-fn normalized_path_is_within(norm_path: &Path, norm_dir: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        let path_s = strip_windows_verbatim(norm_path);
-        let dir_s = strip_windows_verbatim(norm_dir);
-        let dir_trimmed = dir_s.trim_end_matches('\\');
-        if path_s == dir_trimmed {
-            return true;
-        }
-        path_s
-            .strip_prefix(dir_trimmed)
-            .is_some_and(|rest| rest.starts_with('\\'))
-    }
-    #[cfg(not(windows))]
-    {
-        norm_path.starts_with(norm_dir)
-    }
-}
-
-/// Returns whether `path` resolves to `dir` itself or anywhere inside `dir`
-/// (handling relative paths, symlinks on existing ancestors, and Windows case
-/// insensitivity / verbatim prefixes).
+/// Returns whether `path` resolves to `dir` itself or anywhere inside `dir`,
+/// delegating directly to [`maktab_kit::update::path_is_inside_dir`].
 pub fn path_is_within_dir(path: &Path, dir: &Path) -> bool {
-    if path.as_os_str().is_empty() || dir.as_os_str().is_empty() {
-        return false;
-    }
-    let norm_path = normalize_path_for_comparison(path);
-    let norm_dir = normalize_path_for_comparison(dir);
-    normalized_path_is_within(&norm_path, &norm_dir)
+    path_is_inside_dir(path, dir)
 }
 
-/// Returns whether `path` resides inside the managed `install_dir`.
-///
-/// Validates ALL of:
-/// 1. The canonicalized / normalized destination target (if it exists or via ancestors),
-/// 2. The lexically normalized destination path (without following a leaf symlink), and
-/// 3. The canonicalized parent directory of the destination independently — so a
-///    symlink located inside `install_dir` (or a symlinked directory pointing to
-///    `install_dir`) whose target lives outside `install_dir` is still rejected
-///    before atomic rename replaces the symlink with a file inside `install_dir`.
+/// Returns whether `path` resides inside the managed `install_dir`,
+/// delegating directly to [`maktab_kit::update::path_is_inside_dir`].
 pub fn is_inside_install_dir(path: &Path, install_dir: &Path) -> bool {
-    if path.as_os_str().is_empty() || install_dir.as_os_str().is_empty() {
-        return false;
-    }
-    let norm_dir = normalize_path_for_comparison(install_dir);
-    let lex_dir = normalize_lexical_path(install_dir);
-
-    let norm_target = normalize_path_for_comparison(path);
-    if normalized_path_is_within(&norm_target, &norm_dir)
-        || normalized_path_is_within(&norm_target, &lex_dir)
-    {
-        return true;
-    }
-
-    let lex_path = normalize_lexical_path(path);
-    if normalized_path_is_within(&lex_path, &norm_dir)
-        || normalized_path_is_within(&lex_path, &lex_dir)
-    {
-        return true;
-    }
-
-    let abs_path = if path.is_absolute() {
-        path.to_path_buf()
-    } else if let Ok(cwd) = std::env::current_dir() {
-        cwd.join(path)
-    } else {
-        path.to_path_buf()
-    };
-    for parent in [abs_path.parent(), lex_path.parent()].into_iter().flatten() {
-        if parent.as_os_str().is_empty() {
-            continue;
-        }
-        let norm_parent = normalize_path_for_comparison(parent);
-        if normalized_path_is_within(&norm_parent, &norm_dir)
-            || normalized_path_is_within(&norm_parent, &lex_dir)
-        {
-            return true;
-        }
-    }
-
-    false
+    path_is_inside_dir(path, install_dir)
 }
 
 /// Returns whether `exe` resides inside `install_dir` (case-insensitive on Windows).
 pub fn is_installed_executable(exe: &Path, install_dir: &Path) -> bool {
-    path_is_within_dir(exe, install_dir)
+    path_is_inside_dir(exe, install_dir)
 }
 
 fn user_home_dir() -> Option<PathBuf> {
@@ -471,267 +316,57 @@ pub fn default_save_path(export: bool, install_dir: Option<&Path>) -> PathBuf {
     default_documents_dir(install_dir).join(filename)
 }
 
-fn is_presentation_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "pptx" | "ppt" | "odp" | "ppsx" | "pps" | "potx" | "otp"
-            )
-        })
-}
-
-/// Result of scanning the managed installation directory for user presentations.
-///
-/// Updates MUST only proceed when the scan returns [`InstallDirScan::Clean`];
-/// any discovered presentation files or incomplete/errored scan fails closed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InstallDirScan {
-    /// Directory was scanned completely and contains no presentation files.
-    Clean,
-    /// One or more user presentation files were found inside the directory.
-    ContainsPresentations(Vec<PathBuf>),
-    /// The directory scan could not complete (depth/entry cap, symlink/directory
-    /// error, or I/O error) and must fail closed.
-    Incomplete(String),
-}
-
-impl InstallDirScan {
-    /// Returns `true` only when the scan completed cleanly with zero presentations.
-    pub fn is_clean(&self) -> bool {
-        matches!(self, Self::Clean)
-    }
-}
-
-const INSTALL_DIR_SCAN_MAX_DEPTH: usize = 8;
-const INSTALL_DIR_SCAN_MAX_ENTRIES: usize = 4096;
-
 /// Prefix tagged on [`UpdateError::UnsafePath`] when handoff is aborted because
-/// the managed install directory contains user presentations or could not be
-/// verified clean.
+/// the managed install directory contains user files or could not be verified clean.
 pub const INSTALL_DIR_BLOCKED_PREFIX: &str = "install-dir-protected:";
 
-enum ScannedEntryKind {
-    Dir,
-    File,
-    Symlink,
-    Other,
-}
+/// Prefix emitted by [`maktab_kit::update::install_tar_gz_atomically`] when its
+/// post-rename safety scan rejects replacement and rolls back.
+const KIT_INSTALL_DIR_REFUSED_PREFIX: &str = "refusing to replace install directory ";
 
-struct ScannedEntry {
-    path: PathBuf,
-    kind: std::io::Result<ScannedEntryKind>,
-}
-
-fn scan_install_dir_with<F, I>(
-    dir: &Path,
-    max_depth: usize,
-    max_entries: usize,
-    mut read_entries: F,
-) -> InstallDirScan
-where
-    F: FnMut(&Path) -> std::io::Result<I>,
-    I: Iterator<Item = std::io::Result<ScannedEntry>>,
-{
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return InstallDirScan::Incomplete(format!(
-                    "install directory '{}' is a symlink and cannot be verified safely",
-                    dir.display()
-                ));
-            }
-            if !meta.is_dir() {
-                return InstallDirScan::Incomplete(format!(
-                    "install path '{}' is not a directory",
-                    dir.display()
-                ));
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return InstallDirScan::Clean;
-        }
-        Err(err) => {
-            return InstallDirScan::Incomplete(format!(
-                "failed to inspect install directory '{}': {err}",
-                dir.display()
-            ));
-        }
-    }
-
-    let mut found = Vec::new();
-    let mut stack = vec![(dir.to_path_buf(), 0usize)];
-    let mut visited = 0usize;
-
-    while let Some((current, depth)) = stack.pop() {
-        let entries = match read_entries(&current) {
-            Ok(entries) => entries,
-            Err(err) => {
-                return InstallDirScan::Incomplete(format!(
-                    "failed to read directory '{}': {err}",
-                    current.display()
-                ));
-            }
-        };
-        for entry_res in entries {
-            let entry = match entry_res {
-                Ok(entry) => entry,
-                Err(err) => {
-                    return InstallDirScan::Incomplete(format!(
-                        "failed to read directory entry in '{}': {err}",
-                        current.display()
-                    ));
-                }
-            };
-            visited += 1;
-            if visited > max_entries {
-                return InstallDirScan::Incomplete(format!(
-                    "install directory '{}' exceeds maximum scan entry limit ({max_entries})",
-                    dir.display()
-                ));
-            }
-            let kind = match entry.kind {
-                Ok(kind) => kind,
-                Err(err) => {
-                    return InstallDirScan::Incomplete(format!(
-                        "failed to inspect entry '{}': {err}",
-                        entry.path.display()
-                    ));
-                }
-            };
-            match kind {
-                ScannedEntryKind::Symlink => {
-                    if is_presentation_file(&entry.path) {
-                        found.push(entry.path);
-                    } else {
-                        let target_meta = match std::fs::metadata(&entry.path) {
-                            Ok(meta) => meta,
-                            Err(err) => {
-                                return InstallDirScan::Incomplete(format!(
-                                    "failed to inspect symlink '{}': {err}",
-                                    entry.path.display()
-                                ));
-                            }
-                        };
-                        if target_meta.is_dir() {
-                            return InstallDirScan::Incomplete(format!(
-                                "symlinked directory '{}' inside install directory cannot be verified safely",
-                                entry.path.display()
-                            ));
-                        }
-                        let canonical = match std::fs::canonicalize(&entry.path) {
-                            Ok(canonical) => canonical,
-                            Err(err) => {
-                                return InstallDirScan::Incomplete(format!(
-                                    "failed to resolve symlink '{}': {err}",
-                                    entry.path.display()
-                                ));
-                            }
-                        };
-                        if is_presentation_file(&canonical) {
-                            found.push(entry.path);
-                        }
-                    }
-                }
-                ScannedEntryKind::Dir => {
-                    if depth >= max_depth {
-                        return InstallDirScan::Incomplete(format!(
-                            "install directory nesting at '{}' exceeds maximum scan depth ({max_depth})",
-                            entry.path.display()
-                        ));
-                    }
-                    stack.push((entry.path, depth + 1));
-                }
-                ScannedEntryKind::File | ScannedEntryKind::Other => {
-                    if is_presentation_file(&entry.path) {
-                        found.push(entry.path);
-                    }
-                }
-            }
-        }
-    }
-
-    if found.is_empty() {
-        InstallDirScan::Clean
-    } else {
-        InstallDirScan::ContainsPresentations(found)
-    }
-}
-
-fn scan_install_dir_with_limits(
-    dir: &Path,
-    max_depth: usize,
-    max_entries: usize,
-) -> InstallDirScan {
-    scan_install_dir_with(dir, max_depth, max_entries, |current| {
-        let rd = std::fs::read_dir(current)?;
-        Ok(rd.map(|res| {
-            res.map(|entry| {
-                let path = entry.path();
-                let kind = entry.file_type().map(|ft| {
-                    if ft.is_symlink() {
-                        ScannedEntryKind::Symlink
-                    } else if ft.is_dir() {
-                        ScannedEntryKind::Dir
-                    } else if ft.is_file() {
-                        ScannedEntryKind::File
-                    } else {
-                        ScannedEntryKind::Other
-                    }
-                });
-                ScannedEntry { path, kind }
-            })
-        }))
-    })
-}
-
-/// Fail-closed scan of `dir` for user presentation files (`.pptx`, `.ppt`, `.odp`,
-/// etc.) that an in-place update would destroy.
+/// Fail-closed scan of `dir` for user documents, symlinks/reparse points,
+/// unreadable entries, or depth/entry caps that make in-place replacement unsafe.
 ///
-/// Never silently treats depth/entry caps, symlink/directory errors, or `read_dir`
-/// failures as clean — callers MUST block update handoff unless this returns
-/// [`InstallDirScan::Clean`].
-pub fn scan_install_dir(dir: &Path) -> InstallDirScan {
-    scan_install_dir_with_limits(
-        dir,
-        INSTALL_DIR_SCAN_MAX_DEPTH,
-        INSTALL_DIR_SCAN_MAX_ENTRIES,
-    )
+/// Delegates directly to [`maktab_kit::update::scan_install_dir_safety`]:
+/// callers MUST block update handoff unless this returns [`InstallDirSafety::Clean`].
+pub fn scan_install_dir(dir: &Path) -> InstallDirSafety {
+    scan_install_dir_safety(dir)
 }
 
-/// Scans `dir` for user presentation files, returning a fail-closed
-/// [`InstallDirScan`] outcome.
-pub fn find_presentations_in_dir(dir: &Path) -> InstallDirScan {
-    scan_install_dir(dir)
+/// Scans `dir` for user files or unsafe entries, delegating directly to
+/// [`maktab_kit::update::scan_install_dir_safety`].
+pub fn find_presentations_in_dir(dir: &Path) -> InstallDirSafety {
+    scan_install_dir_safety(dir)
 }
 
-/// Returns `true` unless `dir` is verified completely clean of user presentation
-/// files (fails closed on depth/entry caps, symlink errors, and I/O errors).
+/// Returns `true` unless `dir` is verified completely clean by
+/// [`maktab_kit::update::scan_install_dir_safety`] (fails closed on user files,
+/// all root and nested symlinks/reparse points, depth/entry caps, and I/O errors).
 pub fn has_presentations_in_dir(dir: &Path) -> bool {
-    !scan_install_dir(dir).is_clean()
+    !matches!(scan_install_dir_safety(dir), InstallDirSafety::Clean)
 }
 
 /// Fail-closed guard run immediately before any destructive platform installer
 /// handoff (`handoff_unix_archive` or `handoff_windows_in_app`).
 ///
-/// Returns `Ok(())` ONLY when [`scan_install_dir`] returns [`InstallDirScan::Clean`].
+/// Returns `Ok(())` ONLY when [`maktab_kit::update::scan_install_dir_safety`]
+/// returns [`InstallDirSafety::Clean`].
 pub fn ensure_install_dir_safe_for_handoff(install_dir: &Path) -> Result<(), UpdateError> {
-    match scan_install_dir(install_dir) {
-        InstallDirScan::Clean => Ok(()),
-        InstallDirScan::ContainsPresentations(files) => {
+    match scan_install_dir_safety(install_dir) {
+        InstallDirSafety::Clean => Ok(()),
+        InstallDirSafety::ContainsUserFiles(files) => {
             tracing::warn!(
                 install_dir = %install_dir.display(),
                 count = files.len(),
                 first = ?files.first(),
-                "aborting update handoff: presentation files exist inside managed install directory"
+                "aborting update handoff: user files exist inside managed install directory"
             );
             Err(UpdateError::UnsafePath(format!(
-                "{INSTALL_DIR_BLOCKED_PREFIX} presentation files exist inside managed install directory '{}'",
+                "{INSTALL_DIR_BLOCKED_PREFIX} user files exist inside managed install directory '{}'",
                 install_dir.display()
             )))
         }
-        InstallDirScan::Incomplete(reason) => {
+        InstallDirSafety::Incomplete(reason) => {
             tracing::warn!(
                 install_dir = %install_dir.display(),
                 reason = %reason,
@@ -745,9 +380,15 @@ pub fn ensure_install_dir_safe_for_handoff(install_dir: &Path) -> Result<(), Upd
 }
 
 /// Returns `true` if `error` represents an install-directory safety block from
-/// [`ensure_install_dir_safe_for_handoff`].
+/// [`ensure_install_dir_safe_for_handoff`] or from
+/// [`maktab_kit::update::install_tar_gz_atomically`]'s post-rename safety guard.
 pub fn is_install_dir_blocked_error(error: &UpdateError) -> bool {
-    matches!(error, UpdateError::UnsafePath(msg) if msg.starts_with(INSTALL_DIR_BLOCKED_PREFIX))
+    matches!(
+        error,
+        UpdateError::UnsafePath(msg)
+            if msg.starts_with(INSTALL_DIR_BLOCKED_PREFIX)
+                || msg.starts_with(KIT_INSTALL_DIR_REFUSED_PREFIX)
+    )
 }
 
 fn current_exe_is_installed(install_dir: &Path) -> bool {
@@ -1596,8 +1237,9 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             let open_in_install_dir = ui
                 .open_document_path()
                 .is_some_and(|p| is_inside_install_dir(&p, &install_dir));
-            let install_dir_scan = scan_install_dir(&install_dir);
-            let install_dir_blocked = open_in_install_dir || !install_dir_scan.is_clean();
+            let install_dir_scan = scan_install_dir_safety(&install_dir);
+            let install_dir_blocked =
+                open_in_install_dir || !matches!(install_dir_scan, InstallDirSafety::Clean);
 
             // Flush any pending inspector/number/text edits before checking clean state.
             let flushed = ui.flush_pending_edits();
@@ -1695,9 +1337,9 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                         let open_in_install_dir = ui
                             .open_document_path()
                             .is_some_and(|p| is_inside_install_dir(&p, &config.install_dir));
-                        let install_dir_scan = scan_install_dir(&config.install_dir);
-                        let install_dir_blocked =
-                            open_in_install_dir || !install_dir_scan.is_clean();
+                        let install_dir_scan = scan_install_dir_safety(&config.install_dir);
+                        let install_dir_blocked = open_in_install_dir
+                            || !matches!(install_dir_scan, InstallDirSafety::Clean);
                         if install_dir_blocked || ui.is_dirty() || ui.is_editing_active() {
                             tracing::warn!(
                                 version = %staged.version,
@@ -2376,14 +2018,14 @@ mod tests {
         }
 
         // Scanning install_dir detects .pptx / .odp / .ppt files.
-        assert_eq!(scan_install_dir(&install_dir), InstallDirScan::Clean);
+        assert_eq!(scan_install_dir(&install_dir), InstallDirSafety::Clean);
         assert!(!has_presentations_in_dir(&install_dir));
         let stray = sub_dir.join("legacy.pptx");
         std::fs::write(&stray, b"dummy").unwrap();
         assert!(has_presentations_in_dir(&install_dir));
         assert!(matches!(
             find_presentations_in_dir(&install_dir),
-            InstallDirScan::ContainsPresentations(files) if files.len() == 1
+            InstallDirSafety::ContainsUserFiles(files) if files.len() == 1
         ));
 
         // Model blocks handoff with bilingual install-dir notice.
@@ -2418,7 +2060,9 @@ mod tests {
     }
 
     #[test]
-    fn install_dir_scan_fails_closed_on_depth_cap_entry_cap_and_errors() {
+    fn install_dir_scan_fails_closed_on_depth_cap_non_dir_manifest_and_errors() {
+        use maktab_kit::update::{INSTALL_MANIFEST, MAX_INSTALL_SCAN_DEPTH};
+
         let root = std::env::temp_dir().join(format!(
             "shara2e7-install-scan-failclosed-{}",
             std::process::id()
@@ -2426,10 +2070,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
-        // (a) Presentation nested >8 levels deep hits depth cap -> Incomplete (blocked).
+        // (a) Nesting beyond MAX_INSTALL_SCAN_DEPTH fails closed as Incomplete.
         let deep_root = root.join("deep-install");
         let mut nested = deep_root.clone();
-        for level in 1..=9 {
+        for level in 1..=(MAX_INSTALL_SCAN_DEPTH + 1) {
             nested = nested.join(format!("d{level}"));
         }
         std::fs::create_dir_all(&nested).unwrap();
@@ -2437,69 +2081,41 @@ mod tests {
 
         let deep_scan = scan_install_dir(&deep_root);
         assert!(
-            matches!(deep_scan, InstallDirScan::Incomplete(_)),
+            matches!(deep_scan, InstallDirSafety::Incomplete(_)),
             "expected Incomplete when nesting exceeds depth cap, got {deep_scan:?}"
         );
-        assert!(!deep_scan.is_clean());
         assert!(has_presentations_in_dir(&deep_root));
-
-        // Entry cap hit -> Incomplete (blocked), never silently Clean.
-        let cap_root = root.join("cap-install");
-        std::fs::create_dir_all(&cap_root).unwrap();
-        for i in 0..5 {
-            std::fs::write(cap_root.join(format!("file-{i}.txt")), b"ok").unwrap();
-        }
-        let cap_scan = scan_install_dir_with_limits(&cap_root, 8, 4);
-        assert!(
-            matches!(cap_scan, InstallDirScan::Incomplete(_)),
-            "expected Incomplete when entry count exceeds cap, got {cap_scan:?}"
-        );
 
         // (b) Non-directory path fails closed.
         let regular_file = root.join("not-a-dir.txt");
         std::fs::write(&regular_file, b"hi").unwrap();
         let file_scan = scan_install_dir(&regular_file);
         assert!(
-            matches!(file_scan, InstallDirScan::Incomplete(_)),
+            matches!(file_scan, InstallDirSafety::Incomplete(_)),
             "expected Incomplete for non-directory install path, got {file_scan:?}"
         );
         assert!(has_presentations_in_dir(&regular_file));
 
-        // (c) read_dir error, ReadDir item error, and file_type error all fail closed.
-        let err_root = root.join("err-install");
-        std::fs::create_dir_all(&err_root).unwrap();
-
-        let read_dir_err = scan_install_dir_with(
-            &err_root,
-            8,
-            64,
-            |_| -> std::io::Result<std::iter::Empty<std::io::Result<ScannedEntry>>> {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "simulated read_dir failure",
-                ))
-            },
+        // (c) Malformed .maktab-manifest fails closed.
+        let bad_manifest_root = root.join("bad-manifest");
+        std::fs::create_dir_all(&bad_manifest_root).unwrap();
+        std::fs::write(
+            bad_manifest_root.join(INSTALL_MANIFEST),
+            b"corrupt-header\n",
+        )
+        .unwrap();
+        let manifest_scan = scan_install_dir(&bad_manifest_root);
+        assert!(
+            matches!(manifest_scan, InstallDirSafety::Incomplete(_)),
+            "expected Incomplete for malformed manifest, got {manifest_scan:?}"
         );
-        assert!(matches!(read_dir_err, InstallDirScan::Incomplete(_)));
+        assert!(has_presentations_in_dir(&bad_manifest_root));
 
-        let entry_err = scan_install_dir_with(&err_root, 8, 64, |_| {
-            Ok(std::iter::once(Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "simulated unreadable entry",
-            ))))
-        });
-        assert!(matches!(entry_err, InstallDirScan::Incomplete(_)));
-
-        let ft_err = scan_install_dir_with(&err_root, 8, 64, |dir| {
-            Ok(std::iter::once(Ok(ScannedEntry {
-                path: dir.join("unreadable"),
-                kind: Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "simulated file_type failure",
-                )),
-            })))
-        });
-        assert!(matches!(ft_err, InstallDirScan::Incomplete(_)));
+        // (d) Non-existent install_dir is Clean.
+        assert_eq!(
+            scan_install_dir(&root.join("does-not-exist")),
+            InstallDirSafety::Clean
+        );
 
         // On Unix (non-root), verify an actual chmod 0o000 subdirectory fails closed.
         #[cfg(unix)]
@@ -2512,7 +2128,7 @@ mod tests {
             if std::fs::read_dir(&locked).is_err() {
                 let perm_scan = scan_install_dir(&perm_root);
                 assert!(
-                    matches!(perm_scan, InstallDirScan::Incomplete(_)),
+                    matches!(perm_scan, InstallDirSafety::Incomplete(_)),
                     "unreadable subdir must fail closed, got {perm_scan:?}"
                 );
                 assert!(has_presentations_in_dir(&perm_root));
@@ -2524,7 +2140,147 @@ mod tests {
     }
 
     #[test]
+    fn install_dir_scan_rejects_root_and_resolvable_non_presentation_file_symlinks() {
+        let root = std::env::temp_dir().join(format!(
+            "shara2e7-install-scan-symlinks-{}",
+            std::process::id()
+        ));
+        let real_install = root.join("real-install");
+        let nested_dir = real_install.join("sub");
+        let outside_dir = root.join("outside");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        // A resolvable non-presentation file outside install_dir (non-document extension).
+        let outside_bin = outside_dir.join("helper.dat");
+        std::fs::write(&outside_bin, b"binary-helper").unwrap();
+        assert_eq!(scan_install_dir(&real_install), InstallDirSafety::Clean);
+
+        // 1. Root symlink: install_dir itself is a symlink pointing to a clean directory.
+        let symlinked_root = root.join("symlink-root");
+        #[cfg(unix)]
+        let root_link_res = std::os::unix::fs::symlink(&real_install, &symlinked_root);
+        #[cfg(windows)]
+        let root_link_res = std::os::windows::fs::symlink_dir(&real_install, &symlinked_root);
+
+        match root_link_res {
+            Ok(()) => {
+                let root_scan = scan_install_dir(&symlinked_root);
+                assert!(
+                    matches!(root_scan, InstallDirSafety::Incomplete(_)),
+                    "root symlink install_dir must fail closed with Incomplete, got {root_scan:?}"
+                );
+                assert!(has_presentations_in_dir(&symlinked_root));
+                let root_err = ensure_install_dir_safe_for_handoff(&symlinked_root)
+                    .expect_err("root symlink must abort handoff");
+                assert!(is_install_dir_blocked_error(&root_err));
+
+                // Trailing `.` segment must not dereference a symlinked root.
+                let trailing_dot_scan = scan_install_dir(&symlinked_root.join("."));
+                assert!(
+                    matches!(trailing_dot_scan, InstallDirSafety::Incomplete(_)),
+                    "root symlink with trailing `.` must fail closed, got {trailing_dot_scan:?}"
+                );
+            }
+            #[cfg(windows)]
+            Err(err)
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(1314) =>
+            {
+                // OS denied symlink creation privileges on this Windows host.
+            }
+            Err(err) => panic!("unexpected error creating root symlink in test: {err}"),
+        }
+
+        // 2. Resolvable non-presentation file symlink inside install_dir (both direct and nested).
+        let direct_file_link = real_install.join("helper-link.dat");
+        #[cfg(unix)]
+        let file_link_res = std::os::unix::fs::symlink(&outside_bin, &direct_file_link);
+        #[cfg(windows)]
+        let file_link_res = std::os::windows::fs::symlink_file(&outside_bin, &direct_file_link);
+
+        match file_link_res {
+            Ok(()) => {
+                let direct_scan = scan_install_dir(&real_install);
+                assert!(
+                    matches!(direct_scan, InstallDirSafety::Incomplete(_)),
+                    "resolvable non-presentation file symlink in install_dir must fail closed with Incomplete, got {direct_scan:?}"
+                );
+                assert!(has_presentations_in_dir(&real_install));
+                let direct_err = ensure_install_dir_safe_for_handoff(&real_install)
+                    .expect_err("resolvable non-presentation file symlink must abort handoff");
+                assert!(is_install_dir_blocked_error(&direct_err));
+                std::fs::remove_file(&direct_file_link).unwrap();
+                assert_eq!(scan_install_dir(&real_install), InstallDirSafety::Clean);
+
+                // Nested resolvable non-presentation file symlink inside subdirectory.
+                let nested_file_link = nested_dir.join("nested-helper.dat");
+                #[cfg(unix)]
+                let nested_res = std::os::unix::fs::symlink(&outside_bin, &nested_file_link);
+                #[cfg(windows)]
+                let nested_res =
+                    std::os::windows::fs::symlink_file(&outside_bin, &nested_file_link);
+                nested_res.expect("creating nested file symlink");
+                let nested_scan = scan_install_dir(&real_install);
+                assert!(
+                    matches!(nested_scan, InstallDirSafety::Incomplete(_)),
+                    "nested resolvable non-presentation file symlink must fail closed with Incomplete, got {nested_scan:?}"
+                );
+                assert!(has_presentations_in_dir(&real_install));
+                std::fs::remove_file(&nested_file_link).unwrap();
+
+                // Dangling/broken file symlink inside install_dir.
+                let dangling_link = nested_dir.join("dangling.dat");
+                let missing_target = outside_dir.join("missing.dat");
+                #[cfg(unix)]
+                let dangling_res = std::os::unix::fs::symlink(&missing_target, &dangling_link);
+                #[cfg(windows)]
+                let dangling_res =
+                    std::os::windows::fs::symlink_file(&missing_target, &dangling_link);
+                dangling_res.expect("creating dangling symlink");
+                let dangling_scan = scan_install_dir(&real_install);
+                assert!(
+                    matches!(dangling_scan, InstallDirSafety::Incomplete(_)),
+                    "dangling symlink in install_dir must fail closed with Incomplete, got {dangling_scan:?}"
+                );
+                std::fs::remove_file(&dangling_link).unwrap();
+
+                // Nested directory symlink inside install_dir pointing to clean dir outside.
+                let nested_dir_link = nested_dir.join("outside-link");
+                #[cfg(unix)]
+                let dir_link_res = std::os::unix::fs::symlink(&outside_dir, &nested_dir_link);
+                #[cfg(windows)]
+                let dir_link_res =
+                    std::os::windows::fs::symlink_dir(&outside_dir, &nested_dir_link);
+                dir_link_res.expect("creating nested dir symlink");
+                let dir_link_scan = scan_install_dir(&real_install);
+                assert!(
+                    matches!(dir_link_scan, InstallDirSafety::Incomplete(_)),
+                    "nested directory symlink in install_dir must fail closed with Incomplete, got {dir_link_scan:?}"
+                );
+                #[cfg(unix)]
+                std::fs::remove_file(&nested_dir_link).unwrap();
+                #[cfg(windows)]
+                std::fs::remove_dir(&nested_dir_link).unwrap();
+            }
+            #[cfg(windows)]
+            Err(err)
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(1314) =>
+            {
+                // OS denied symlink creation privileges on this Windows host.
+            }
+            Err(err) => panic!("unexpected error creating file symlink in test: {err}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn production_handoff_revalidates_install_dir_and_maps_blocked_cleanly() {
+        use maktab_kit::update::MAX_INSTALL_SCAN_DEPTH;
+
         let root = std::env::temp_dir().join(format!(
             "shara2e7-prod-handoff-guard-{}",
             std::process::id()
@@ -2585,10 +2341,30 @@ mod tests {
         assert_eq!(view_ar.phase, UpdatePhase::Blocked);
         assert!(view_ar.message.contains("مجلد تثبيت التطبيق"));
 
-        // Incomplete scan (>8 levels deep) also aborts ProductionUpdateBackend::handoff.
+        // Post-rename refusal from maktab_kit::update::install_tar_gz_atomically also maps cleanly
+        // to Blocked, while an ordinary staged-file UnsafePath remains Failed.
+        let kit_refusal = UpdateError::UnsafePath(
+            "refusing to replace install directory /opt/shara2e7: contains user or modified file /opt/shara2e7/deck.pptx"
+                .to_owned(),
+        );
+        assert!(is_install_dir_blocked_error(&kit_refusal));
+        assert!(!is_install_dir_blocked_error(&UpdateError::UnsafePath(
+            "/tmp/staging/Shara2e7.tar.gz".to_owned()
+        )));
+        model.set_lang(Lang::En);
+        assert!(matches!(
+            model.begin_handoff(false, false),
+            HandoffDecision::Proceed(_)
+        ));
+        model.handoff_failed(kit_refusal);
+        assert!(!model.is_installing());
+        assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
+        assert!(model.banner_view().message.contains("installation folder"));
+
+        // Incomplete scan (>MAX_INSTALL_SCAN_DEPTH levels deep) also aborts ProductionUpdateBackend::handoff.
         std::fs::remove_file(&deck).unwrap();
         let mut deep = install_dir.clone();
-        for level in 1..=9 {
+        for level in 1..=(MAX_INSTALL_SCAN_DEPTH + 1) {
             deep = deep.join(format!("d{level}"));
         }
         std::fs::create_dir_all(&deep).unwrap();
