@@ -1240,9 +1240,12 @@ fn in_place_post_replacement_relaunch_failure_disables_superseded_controller() {
     backend.release_handoff(Err(UpdateError::LaunchFailed(
         "spawn new binary failed".into(),
     )));
-    pump_until("in-place RelaunchFailed banner", || {
-        ui.get_update_phase() == UpdatePhase::RelaunchFailed
+    pump_until("in-place reopen notice", || {
+        ui.get_update_phase() == UpdatePhase::Latest
     });
+    assert!(
+        ui.get_update_message().contains("reopen") || ui.get_update_message().contains("أعد فتحه")
+    );
     assert_eq!(exits.load(Ordering::SeqCst), 0);
     assert!(!ui.get_update_installing());
     assert!(!ui.get_update_busy());
@@ -1253,7 +1256,9 @@ fn in_place_post_replacement_relaunch_failure_disables_superseded_controller() {
     pump();
     assert_eq!(backend.check_calls.load(Ordering::SeqCst), 1);
     assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(ui.get_update_phase(), UpdatePhase::RelaunchFailed);
+    assert_eq!(ui.get_update_phase(), UpdatePhase::Latest);
+    ui.invoke_dismiss_update();
+    assert_eq!(ui.get_update_phase(), UpdatePhase::Idle);
 
     // Editing is unfrozen so the user can still inspect/save before manually restarting.
     ui.invoke_action(Command::TextBox);

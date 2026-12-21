@@ -153,7 +153,12 @@ pub trait UpdateBackend: Send + Sync + 'static {
     }
 }
 
-struct ProductionUpdateBackend;
+#[derive(Default)]
+struct ProductionUpdateBackend {
+    /// The spawned `maktab-setup` that is waiting for this process to exit.
+    #[cfg(windows)]
+    active_setup: Mutex<Option<(String, std::process::Child)>>,
+}
 
 impl UpdateBackend for ProductionUpdateBackend {
     fn check_and_stage(
@@ -180,7 +185,7 @@ impl UpdateBackend for ProductionUpdateBackend {
         #[cfg(windows)]
         {
             let _ = relaunch_args;
-            run_platform_handoff(&updater, staged, lang)
+            self.handoff_windows(&updater, staged, lang)
         }
         #[cfg(not(windows))]
         {
@@ -570,10 +575,22 @@ impl UpdateModel {
                     }
                 }
             }
+            (StatusState::RelaunchFailed, _) if self.replaced_in_place => match self.lang {
+                Lang::En => "The update was installed, but Shara2e7 could not restart automatically. Close and reopen Shara2e7."
+                    .to_owned(),
+                Lang::Ar => "تم تثبيت التحديث، لكن تعذّر إعادة تشغيل شرائح تلقائيًا. أغلقه وأعد فتحه."
+                    .to_owned(),
+            },
             _ => self.config.format_status(&self.status, self.lang),
         };
+        // The superseded process can't retry, so show a dismiss-only notice.
+        let phase = if self.replaced_in_place && self.status == StatusState::RelaunchFailed {
+            UpdatePhase::Latest
+        } else {
+            status_to_phase(&self.status)
+        };
         BannerView {
-            phase: status_to_phase(&self.status),
+            phase,
             message,
             version,
             busy,
@@ -1516,19 +1533,64 @@ impl<W: UpdateHost> Drop for UpdateRuntime<W> {
     }
 }
 
+/// Starts the installer unless one is already waiting for this process to exit.
 #[cfg(windows)]
-fn run_platform_handoff(
-    updater: &Updater,
-    staged: &StagedUpdate,
-    lang: Lang,
+fn check_or_spawn_windows_setup(
+    slot: &mut Option<(String, std::process::Child)>,
+    version: &str,
+    spawn: impl FnOnce() -> Result<maktab_kit::update::WindowsHandoffResult, UpdateError>,
 ) -> Result<(), UpdateError> {
-    let result = updater.handoff_windows_in_app(staged, lang)?;
+    if let Some((active_version, child)) = slot.as_mut() {
+        match child.try_wait() {
+            Ok(None) if active_version == version => {
+                tracing::info!(version, "installer is already waiting for Shara2e7 to exit");
+                return Ok(());
+            }
+            Ok(None) => {
+                return Err(UpdateError::LaunchFailed(format!(
+                    "an installer for version {active_version} is already waiting for Shara2e7 to exit"
+                )));
+            }
+            Ok(Some(status)) => {
+                tracing::info!(version = %active_version, %status, "previous installer exited");
+                *slot = None;
+            }
+            // Keep the handle: the installer may still be running.
+            Err(err) => {
+                return Err(UpdateError::LaunchFailed(format!(
+                    "failed to inspect active installer process: {err}"
+                )));
+            }
+        }
+    }
+    let result = spawn()?;
     tracing::info!(
-        version = %staged.version,
+        version,
         ?result,
         "launched Windows maktab-setup installer for in-app self-update"
     );
+    if let maktab_kit::update::WindowsHandoffResult::Launched(child) = result {
+        *slot = Some((version.to_owned(), child));
+    }
     Ok(())
+}
+
+#[cfg(windows)]
+impl ProductionUpdateBackend {
+    fn handoff_windows(
+        &self,
+        updater: &Updater,
+        staged: &StagedUpdate,
+        lang: Lang,
+    ) -> Result<(), UpdateError> {
+        let mut slot = self
+            .active_setup
+            .lock()
+            .map_err(|_| UpdateError::LaunchFailed("active setup tracker poisoned".into()))?;
+        check_or_spawn_windows_setup(&mut slot, &staged.version, || {
+            updater.handoff_windows_in_app(staged, lang)
+        })
+    }
 }
 
 #[cfg(not(windows))]
@@ -1657,7 +1719,7 @@ fn attach_host<W: UpdateHost>(ui: &W) -> Option<Rc<UpdateHandle>> {
         tracing::warn!(error = %err, "failed to recover interrupted install backup");
     }
     let installed = current_exe_is_installed(&config.install_dir);
-    let backend: Arc<dyn UpdateBackend> = Arc::new(ProductionUpdateBackend);
+    let backend: Arc<dyn UpdateBackend> = Arc::new(ProductionUpdateBackend::default());
     let on_exit: ExitHook<W> = Arc::new(|ui: &W| {
         let _ = ui.hide();
         let _ = slint::quit_event_loop();
@@ -2415,7 +2477,7 @@ mod tests {
         // must abort with an install-dir blocked error BEFORE invoking platform handoff.
         let deck = install_dir.join("late.pptx");
         std::fs::write(&deck, b"pptx").unwrap();
-        let backend = ProductionUpdateBackend;
+        let backend = ProductionUpdateBackend::default();
         let err = backend
             .handoff(&cfg, &staged, Lang::En, &[])
             .expect_err("handoff must abort when presentation exists in install_dir");
@@ -2611,7 +2673,7 @@ mod tests {
         );
         cfg.authenticode_policy = AuthenticodePolicy::RequireValid;
         let staged = sample_staged("0.2.0");
-        let backend = ProductionUpdateBackend;
+        let backend = ProductionUpdateBackend::default();
 
         for ext in ["ppsx", "pps", "potx", "otp"] {
             assert_eq!(scan_install_dir(&install_dir), InstallDirSafety::Clean);
@@ -2650,11 +2712,78 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn windows_setup_tracker_never_spawns_duplicate_while_wait_pid_child_is_alive() {
+        use maktab_kit::update::WindowsHandoffResult;
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let spawn_waiting_child = || {
+            Command::new("findstr.exe")
+                .arg("^$")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .expect("failed to spawn silent waiting child process")
+        };
+
+        let mut slot = None;
+        let mut spawn_count = 0usize;
+
+        // First handoff spawns installer and stores Child handle.
+        check_or_spawn_windows_setup(&mut slot, "0.2.0", || {
+            spawn_count += 1;
+            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
+        })
+        .unwrap();
+        assert_eq!(spawn_count, 1);
+
+        // Retry while child is still alive reuses the waiting installer without spawning again.
+        check_or_spawn_windows_setup(&mut slot, "0.2.0", || {
+            spawn_count += 1;
+            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
+        })
+        .unwrap();
+        assert_eq!(
+            spawn_count, 1,
+            "still-running --wait-pid installer must never be spawned twice"
+        );
+
+        // Different version while original installer is still alive is rejected fail-closed.
+        let conflict = check_or_spawn_windows_setup(&mut slot, "0.3.0", || {
+            spawn_count += 1;
+            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
+        });
+        assert!(matches!(conflict, Err(UpdateError::LaunchFailed(_))));
+        assert_eq!(spawn_count, 1);
+
+        // Once the previous child exits, a new handoff spawns cleanly.
+        if let Some((_, child)) = slot.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        check_or_spawn_windows_setup(&mut slot, "0.2.0", || {
+            spawn_count += 1;
+            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
+        })
+        .unwrap();
+        assert_eq!(spawn_count, 2);
+
+        if let Some((_, mut child)) = slot.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    #[test]
     fn in_place_replacement_disables_superseded_unix_process_while_preserving_windows_retry() {
         use maktab_kit::update::{RECHECK_INTERVAL, RECHECK_JITTER};
 
         assert_eq!(
-            ProductionUpdateBackend.handoff_replaces_in_place(),
+            ProductionUpdateBackend::default().handoff_replaces_in_place(),
             cfg!(not(windows))
         );
 
@@ -2714,7 +2843,15 @@ mod tests {
         assert!(unix_relaunch_fail.is_replaced_in_place());
         assert!(unix_relaunch_fail.staged().is_none());
         let fail_view = unix_relaunch_fail.banner_view();
-        assert_eq!(fail_view.phase, UpdatePhase::RelaunchFailed);
+        assert_eq!(fail_view.phase, UpdatePhase::Latest);
+        assert!(fail_view.message.contains("Close and reopen Shara2e7"));
+        unix_relaunch_fail.set_lang(Lang::Ar);
+        assert!(
+            unix_relaunch_fail
+                .banner_view()
+                .message
+                .contains("أغلقه وأعد فتحه")
+        );
         assert!(!fail_view.busy);
         assert!(!fail_view.installing);
         assert_eq!(
