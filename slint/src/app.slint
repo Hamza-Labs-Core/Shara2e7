@@ -3,8 +3,8 @@
 // window behaviour and UI font come from Maktab-Kit; the slides, the
 // presenter and the editor are the app's own.
 import { Slides } from "viewer.slint";
-import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem, TooltipLayer, TooltipState, IconButton, AppIcons } from "@maktab-kit/kit.slint";
-export { Tokens, Accents, KitText, PaletteItem, TooltipState }
+import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem, TooltipLayer, TooltipState, IconButton, AppIcons, UpdateBanner, UpdatePhase } from "@maktab-kit/kit.slint";
+export { Tokens, Accents, KitText, PaletteItem, TooltipState, UpdatePhase }
 export { EditorWindow, Command, Selection, Paint, Geometry } from "editor.slint";
 
 export component Audience inherits Window {
@@ -57,8 +57,27 @@ export component ViewerWindow inherits Window {
     in property <int> displayed: -1;
     in property <int> count;
     in property <bool> presenting;
+    in-out property <bool> ui-rtl <=> Tokens.rtl;
     in-out property <bool> dark <=> Tokens.dark;
     in property <string> document-name: "شرائح";
+
+    // Signed in-app self-update banner state and callbacks.
+    in property <UpdatePhase> update-phase: UpdatePhase.idle;
+    in property <string> update-message;
+    in property <string> update-version;
+    in property <bool> update-busy;
+    in property <bool> update-installing: false;
+    out property <length> update-banner-height: update-banner.height;
+    out property <bool> update-banner-entry-has-focus: update-banner-entry.has-focus;
+    out property <bool> slides-has-focus: view.has-focus;
+    callback focus-update-banner();
+    public function enter-update-banner() { update-banner-entry.focus(); }
+    public function focus-slides() { view.focus(); }
+    callback check-updates();
+    callback install-update();
+    callback dismiss-update();
+    callback ui-rtl-changed(bool);
+    changed ui-rtl => { root.ui-rtl-changed(root.ui-rtl); }
 
     // Title bar wiring (see maktab_kit and chrome.rs).
     in property <[bool]> installed;
@@ -84,8 +103,15 @@ export component ViewerWindow inherits Window {
         { id: 7, ar: "تصغير العرض", en: "Zoom out", keys: "" },
         { id: 8, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 9, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
+        { id: 10, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
     function palette-run(id: int) {
+        if id == 10 {
+            root.check-updates();
+            if !root.update-installing { view.focus(); }
+            return;
+        }
+        if root.update-installing { return; }
         view.focus();
         if id == 0 { root.present(); }
         else if id == 1 { root.step(1); } else if id == 2 { root.step(-1); }
@@ -125,45 +151,100 @@ export component ViewerWindow inherits Window {
     }
     ChromeKeys {
         open-palette => { root.open-palette(); }
-        VerticalLayout {
-            titlebar := TitleBar {
-                app: 3;
-                document: root.document-name;
-                show-save: false;
-                show-language: false;
-                can-rename: false;
-                maximized: root.maximized;
-                installed: root.installed;
-                commands: root.palette;
-                maximize-hovered: root.maximize-hovered;
-                maximize-pressed: root.maximize-pressed;
-                chrome(action) => { root.chrome(action); }
-                toggle-theme => { root.dark = !root.dark; }
-                launch(i) => { root.launch(i); }
-                command(id) => { root.palette-run(id); }
-                filter(items, query) => { return root.filter-commands(items, query); }
+        FocusScope {
+            width: 100%;
+            height: 100%;
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+            capture-key-pressed(ev) => {
+                if !root.presenting && !root.update-installing && update-banner.shown
+                    && ((ev.text == Key.F6 && ev.modifiers.shift)
+                        || ((ev.modifiers.control || ev.modifiers.meta) && ev.modifiers.shift && (ev.text == "u" || ev.text == "U"))) {
+                    root.focus-update-banner();
+                    return accept;
+                }
+                reject
             }
-            view := Slides {
-                vertical-stretch: 1;
-                error: root.error;
-                slide-truncated: root.slide-truncated;
-                deck-truncated: root.deck-truncated;
-                boundary(last) => { root.boundary(last); }
-                about => { about.show(); }
-                frame: root.frame;
-                preview: root.preview;
-                notes: root.notes;
-                elapsed: root.elapsed;
-                current: root.current;
-                count: root.count;
-                presenting: root.presenting;
-                dark <=> root.dark;
-                navigate(i) => { root.navigate(i); }
-                step(d) => { root.step(d); }
-                present => { root.present(); }
-                hit(x, y) => { root.hit(x, y); }
-                thumbnail(i) => { return root.thumbnail(i); }
-                hidden(i) => { return root.hidden(i); }
+            VerticalLayout {
+                titlebar := TitleBar {
+                    app: 3;
+                    document: root.document-name;
+                    show-save: false;
+                    show-language: false;
+                    can-rename: false;
+                    maximized: root.maximized;
+                    installed: root.installed;
+                    commands: root.palette;
+                    maximize-hovered: root.maximize-hovered;
+                    maximize-pressed: root.maximize-pressed;
+                    chrome(action) => { root.chrome(action); }
+                    toggle-theme => { root.dark = !root.dark; }
+                    launch(i) => { root.launch(i); }
+                    command(id) => { root.palette-run(id); }
+                    filter(items, query) => { return root.filter-commands(items, query); }
+                }
+                // Not a Tab stop: Shift+F6 / Ctrl+Shift+U focuses it, and the next stop is
+                // the update banner's first actionable button.
+                update-banner-entry := FocusScope {
+                    height: 0px;
+                    focus-on-click: false;
+                    focus-on-tab-navigation: false;
+                }
+                banner-scope := FocusScope {
+                    height: update-banner.height;
+                    focus-on-click: false;
+                    focus-on-tab-navigation: false;
+                    capture-key-pressed(ev) => {
+                        if ev.text == Key.Escape {
+                            view.focus();
+                            return accept;
+                        }
+                        reject
+                    }
+                    update-banner := UpdateBanner {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        phase: root.update-phase;
+                        message: root.update-message;
+                        available-version: root.update-version;
+                        busy: root.update-busy;
+                        check-updates => {
+                            if root.update-phase == UpdatePhase.blocked {
+                                root.install-update();
+                            } else {
+                                root.check-updates();
+                            }
+                        }
+                        install-update => { root.install-update(); }
+                        dismiss => {
+                            root.dismiss-update();
+                            view.focus();
+                        }
+                    }
+                }
+                view := Slides {
+                    vertical-stretch: 1;
+                    error: root.error;
+                    slide-truncated: root.slide-truncated;
+                    deck-truncated: root.deck-truncated;
+                    boundary(last) => { root.boundary(last); }
+                    about => { about.show(); }
+                    frame: root.frame;
+                    preview: root.preview;
+                    notes: root.notes;
+                    elapsed: root.elapsed;
+                    current: root.current;
+                    count: root.count;
+                    presenting: root.presenting;
+                    dark <=> root.dark;
+                    navigate(i) => { root.navigate(i); }
+                    step(d) => { root.step(d); }
+                    present => { if !root.update-installing { root.present(); } }
+                    hit(x, y) => { root.hit(x, y); }
+                    thumbnail(i) => { return root.thumbnail(i); }
+                    hidden(i) => { return root.hidden(i); }
+                }
             }
         }
     }

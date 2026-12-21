@@ -2,10 +2,58 @@
 //! Wiring of the Maktab-Kit title bar in the editor and viewer windows. The
 //! behaviour itself (move, resize, maximize, close, suite switcher, command
 //! filter, Snap Layouts) lives in the kit; this only connects the callbacks.
+use crate::{EditorWindow, UpdatePhase, ViewerWindow};
 use maktab_kit::App;
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, SharedString, Timer};
+use std::time::Duration;
 
 /// This app in the Maktab suite.
 pub const APP: App = App::Shara2e7;
+
+/// Put keyboard focus on the editor's update banner's first actionable button
+/// without stealing presentation Tab navigation.
+pub fn focus_update_banner_editor(ui: &EditorWindow) {
+    if ui.get_update_phase() == UpdatePhase::Idle {
+        return;
+    }
+    ui.invoke_enter_update_banner();
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::ZERO, move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_update_banner_entry_has_focus() {
+            let tab: SharedString = Key::Tab.into();
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: tab.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: tab });
+        }
+    });
+}
+
+/// Put keyboard focus on the viewer's update banner's first actionable button
+/// without stealing slide navigation.
+pub fn focus_update_banner_viewer(ui: &ViewerWindow) {
+    if ui.get_update_phase() == UpdatePhase::Idle {
+        return;
+    }
+    ui.invoke_enter_update_banner();
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::ZERO, move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_update_banner_entry_has_focus() {
+            let tab: SharedString = Key::Tab.into();
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: tab.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: tab });
+        }
+    });
+}
 
 /// Wire a window's title bar to the kit. Both windows declare the same
 /// chrome properties and callbacks, so one macro serves them.

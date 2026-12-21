@@ -8,6 +8,7 @@ mod icons_tests;
 mod shots_tests;
 #[cfg(test)]
 mod titlebar_tests;
+pub mod update;
 pub use editor::{editor, import_deck};
 
 use anyhow::{Result, ensure};
@@ -108,6 +109,13 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     ensure!(!deck.is_empty(), "empty presentation");
     let ui = ViewerWindow::new()?;
     chrome::install!(&ui);
+    let weak_banner = ui.as_weak();
+    ui.on_focus_update_banner(move || {
+        if let Some(ui) = weak_banner.upgrade() {
+            chrome::focus_update_banner_viewer(&ui);
+        }
+    });
+    let updater = update::attach_viewer(&ui);
     let deck = Arc::new(deck);
     let (send, recv) = mpsc::channel();
     let latest = Arc::new(AtomicU64::new(0));
@@ -400,6 +408,9 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
             && ui.get_presenting()
         {
             ui.invoke_present();
+        }
+        if let Some(updater) = &updater {
+            updater.shutdown();
         }
         slint::CloseRequestResponse::HideWindow
     });

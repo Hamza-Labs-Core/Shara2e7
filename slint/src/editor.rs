@@ -538,10 +538,16 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         let Some(ui) = weak.upgrade() else {
             return false;
         };
+        if ui.get_update_installing() {
+            tracing::warn!("ignoring flush while update installation is in progress");
+            return false;
+        }
         let mut s = shared.borrow_mut();
         let Some(edit) = s.pending.take() else {
+            ui.set_pending_edit(false);
             return true;
         };
+        ui.set_pending_edit(false);
         ui.set_completed(s.ticket);
         drop(s);
         update(&ui, &shared, true, |s| s.apply(edit))
@@ -550,6 +556,13 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     let weak = ui.as_weak();
     ui.on_draft(move |field, text| {
         let Some(ui) = weak.upgrade() else { return 0 };
+        if ui.get_update_installing() {
+            tracing::warn!(
+                ?field,
+                "ignoring inspector draft while update installation is in progress"
+            );
+            return 0;
+        }
         let switching = matches!(shared.borrow().pending.as_ref().map(|edit| &edit.value),
             Some(EditValue::Number(previous, _)) if *previous != field);
         if switching {
@@ -558,6 +571,7 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         let mut s = shared.borrow_mut();
         s.ticket = s.ticket.wrapping_add(1).max(1);
         s.pending = Some(s.edit(EditValue::Number(field, text)));
+        ui.set_pending_edit(true);
         ui.set_dirty(true);
         ui.set_can_undo(true);
         s.ticket
@@ -565,10 +579,15 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     let shared = state.clone();
     let weak = ui.as_weak();
     ui.on_finish(move |ticket| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_update_installing() {
+            tracing::warn!("ignoring inspector finish while update installation is in progress");
+            return;
+        }
         let current = shared.borrow().ticket;
-        if current == ticket
-            && let Some(ui) = weak.upgrade()
-        {
+        if current == ticket {
             ui.invoke_flush();
         }
     });
@@ -578,7 +597,17 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
             let shared=state.clone();
             let weak=ui.as_weak();
             ui.$cb(move |$($arg),*|{
-                if let Some($window)=weak.upgrade() && !$window.get_presenting() && $window.invoke_flush() {
+                let Some($window)=weak.upgrade() else {
+                    return;
+                };
+                if $window.get_update_installing() {
+                    tracing::warn!(
+                        callback = stringify!($cb),
+                        "ignoring editor mutation while update installation is in progress"
+                    );
+                    return;
+                }
+                if !$window.get_presenting() && $window.invoke_flush() {
                     update(&$window,&shared,$render,|$s|$body);
                 }
             });
@@ -636,6 +665,10 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         let Some(ui) = weak.upgrade() else {
             return false;
         };
+        if ui.get_update_installing() {
+            tracing::warn!("ignoring save while update installation is in progress");
+            return false;
+        }
         if !ui.invoke_flush() {
             return false;
         }
@@ -661,10 +694,22 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     });
     preview::install(&ui, state)?;
     crate::chrome::install!(&ui);
+    let weak_banner = ui.as_weak();
+    ui.on_focus_update_banner(move || {
+        if let Some(ui) = weak_banner.upgrade() {
+            crate::chrome::focus_update_banner_editor(&ui);
+        }
+    });
+    let updater = crate::update::attach_editor(&ui);
     let weak = ui.as_weak();
+    let updater_close = updater.clone();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
             ui.invoke_end_show();
+            if ui.get_update_installing() {
+                tracing::warn!("ignoring close request while update installation is in progress");
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             if !ui.invoke_flush() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
@@ -673,11 +718,21 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
         }
+        if let Some(updater) = &updater_close {
+            updater.shutdown();
+        }
         slint::CloseRequestResponse::HideWindow
     });
     let weak = ui.as_weak();
     ui.on_discard(move || {
         if let Some(ui) = weak.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!("ignoring discard while update installation is in progress");
+                return;
+            }
+            if let Some(updater) = &updater {
+                updater.shutdown();
+            }
             let _ = ui.hide();
         }
     });
