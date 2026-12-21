@@ -234,6 +234,18 @@ fn editor_update_installing_freezes_mutations_and_unfreezes_cleanly() {
     ui.invoke_action(Command::TextBox);
     assert!(ui.get_selection().active);
     assert!(ui.get_dirty());
+
+    // CloseRequested while update_installing is true returns KeepWindowShown
+    // BEFORE invoke_end_show().
+    ui.invoke_present(false);
+    assert!(ui.get_presenting());
+    ui.set_update_installing(true);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_presenting());
+    assert!(!ui.get_confirm_close());
+    ui.set_update_installing(false);
+    ui.invoke_end_show();
+    assert!(!ui.get_presenting());
 }
 
 #[test]
@@ -370,4 +382,26 @@ fn viewer_window_wires_palette_and_update_banner_in_ltr_and_rtl() {
     let before_c = checks.get();
     click_label(&ui, &t.get_update_retry());
     assert_eq!(checks.get(), before_c + 1);
+
+    // Checking phase exposes accessible bilingual Cancel control wired to dismiss-update.
+    for (rtl, cancel_label) in [(false, "Cancel"), (true, "إلغاء")] {
+        ui.set_ui_rtl(rtl);
+        ui.set_update_phase(UpdatePhase::Checking);
+        ui.set_update_busy(true);
+        ui.set_update_installing(false);
+        let before_d = dismisses.get();
+        click_label(&ui, cancel_label);
+        assert_eq!(dismisses.get(), before_d + 1);
+    }
+
+    // Viewer navigation/hit/present callbacks are frozen while update_installing is true.
+    ui.set_update_installing(true);
+    let current = ui.get_current();
+    ui.invoke_navigate(1);
+    ui.invoke_step(1);
+    ui.invoke_boundary(true);
+    ui.invoke_present();
+    assert_eq!(ui.get_current(), current);
+    assert!(!ui.get_presenting());
+    ui.set_update_installing(false);
 }

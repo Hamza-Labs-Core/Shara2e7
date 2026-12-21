@@ -6,9 +6,10 @@ import { Strip, Tool, Separator, Caption, Field, NumberField, Memo, Swatches } f
 import {
     Tokens, TitleBar, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdateBanner, UpdatePhase,
+    UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
+import { UpdateBar } from "update-banner.slint";
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
@@ -44,6 +45,7 @@ export component EditorWindow inherits Window {
     in-out property <bool> flattened;
     in-out property <string> error;
     in property <string> document-name;
+    in-out property <string> document-path;
     in property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -81,7 +83,7 @@ export component EditorWindow inherits Window {
     in-out property <bool> pending-edit: false;
     out property <length> update-banner-height: update-banner.height;
     out property <length> workspace-y: keys.y;
-    out property <bool> update-banner-entry-has-focus: update-banner-entry.has-focus;
+    out property <bool> update-banner-has-focus: update-banner.has-action-focus;
     out property <bool> canvas-has-focus: keys.has-focus;
     out property <bool> editing-active:
         root.inline-open
@@ -95,7 +97,7 @@ export component EditorWindow inherits Window {
         || root.presenting
         || drag.moving;
     callback focus-update-banner();
-    public function enter-update-banner() { update-banner-entry.focus(); }
+    public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-canvas() { keys.focus(); }
     public function focus-notes() { notes-memo.focus-input(); }
     callback check-updates();
@@ -152,6 +154,7 @@ export component EditorWindow inherits Window {
     callback end-show();
     callback discard();
     callback save-to(string,bool) -> bool;
+    pure callback default-save-target(bool) -> string;
     pure callback thumbnail(int) -> image;
     pure callback hidden(int) -> bool;
 
@@ -194,7 +197,7 @@ export component EditorWindow inherits Window {
         if !flush() { return; }
         exporting = export-copy;
         writing = true;
-        target.text = export-copy ? "Export.pptx" : "Presentation.pptx";
+        target.text = root.default-save-target(export-copy);
         target.focus(); target.select-all();
     }
     function submit() {
@@ -329,13 +332,6 @@ export component EditorWindow inherits Window {
             command(id) => { root.palette-run(id); }
             filter(items, query) => { return root.filter-commands(items, query); }
         }
-        // Not a Tab stop: Shift+F6 / Ctrl+Shift+U focuses it, and the next stop is
-        // the update banner's first actionable button.
-        update-banner-entry := FocusScope {
-            x: 0px; y: 0px; width: 0px; height: 0px;
-            focus-on-click: false;
-            focus-on-tab-navigation: false;
-        }
         banner-scope := FocusScope {
             x: 0px;
             y: Tokens.titlebar-height;
@@ -345,12 +341,15 @@ export component EditorWindow inherits Window {
             focus-on-tab-navigation: false;
             capture-key-pressed(ev) => {
                 if ev.text == Key.Escape {
+                    if update-banner.can-cancel {
+                        root.dismiss-update();
+                    }
                     root.focus-canvas();
                     return accept;
                 }
                 reject
             }
-            update-banner := UpdateBanner {
+            update-banner := UpdateBar {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
@@ -358,6 +357,7 @@ export component EditorWindow inherits Window {
                 message: root.update-message;
                 available-version: root.update-version;
                 busy: root.update-busy;
+                installing: root.update-installing;
                 check-updates => {
                     if root.update-phase == UpdatePhase.blocked {
                         root.install-update();
@@ -422,9 +422,9 @@ export component EditorWindow inherits Window {
                 Rectangle { x: root.ui-rtl ? 0px : 47px; width: 1px; background: Tokens.border-stage; }
                 VerticalLayout {
                     padding-top: 10px; padding-bottom: 11px; padding-left: 7px; padding-right: 7px; spacing: 8px;
-                    IconButton { size: 32px; icon: AppIcons.sidebar; directional: true; text: root.ui-rtl ? "الشرائح" : "Slides"; checked: root.rail-open; clicked => { root.toggle-rail(); } }
-                    IconButton { size: 32px; icon: AppIcons.inspector; text: root.ui-rtl ? "خصائص" : "Inspector"; checked: root.inspector-open; clicked => { root.toggle-inspector(); } }
-                    IconButton { size: 32px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
+                    IconButton { size: 32px; icon: AppIcons.sidebar; directional: true; text: root.ui-rtl ? "الشرائح" : "Slides"; checked: root.rail-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-rail(); } } }
+                    IconButton { size: 32px; icon: AppIcons.inspector; text: root.ui-rtl ? "خصائص" : "Inspector"; checked: root.inspector-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-inspector(); } } }
+                    IconButton { size: 32px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
                     Rectangle { vertical-stretch: 1; }
                     Rectangle { height: 1px; Rectangle { width: 20px; background: Tokens.border-card; } }
                     IconButton { size: 32px; icon: AppIcons.export; text: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.update-installing; clicked => { root.save(true); } }
@@ -778,10 +778,10 @@ export component EditorWindow inherits Window {
                     StateIcon { state: StateKind.custom; icon: root.ui-rtl ? FormatIcons.paragraph-rtl : FormatIcons.paragraph-ltr; color: Tokens.ink-muted;
                         text: root.ui-rtl ? "الواجهة: العربية، من اليمين إلى اليسار" : "Interface: English, left to right"; }
                     Rectangle { horizontal-stretch: 1; }
-                    IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } }
-                    Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description;
-                        trigger => { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } }
-                    IconButton { icon: AppIcons.zoom-in; text: root.ui-rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.zoom = min(300, root.zoom + 25); } }
+                    IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } } }
+                    Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description; enabled: !root.update-installing;
+                        trigger => { if !root.update-installing { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } } }
+                    IconButton { icon: AppIcons.zoom-in; text: root.ui-rtl ? "تكبير العرض" : "Zoom in"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = min(300, root.zoom + 25); } } }
                 }
                 Rectangle { y: parent.height - 32px; height: 1px; background: Tokens.border-stage; }
             }

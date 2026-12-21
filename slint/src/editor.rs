@@ -58,6 +58,11 @@ fn rgba(c: Color) -> [u8; 4] {
     [c.red(), c.green(), c.blue(), c.alpha()]
 }
 
+enum SaveFailure {
+    InsideInstallDir,
+    Other,
+}
+
 impl State {
     fn edit(&self, value: EditValue) -> InspectorEdit {
         InspectorEdit {
@@ -457,15 +462,29 @@ impl State {
         self.deck.set_shape_paint(self.index, id, fill, stroke)
     }
 
-    fn save(&mut self, path: &Path, export: bool) -> Result<()> {
-        ensure!(
-            path.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
-            "expected .pptx"
-        );
+    fn save(
+        &mut self,
+        path: &Path,
+        export: bool,
+        install_dir: Option<&Path>,
+    ) -> std::result::Result<(), SaveFailure> {
+        if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
+            tracing::warn!(
+                path = %path.display(),
+                "refusing to save presentation inside managed installation directory"
+            );
+            return Err(SaveFailure::InsideInstallDir);
+        }
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
+        {
+            return Err(SaveFailure::Other);
+        }
         // A prior byte comparison cannot guard a subsequent rename. Publish
         // every editor output with the writer's atomic no-replace operation.
-        save_pptx_atomic(&self.deck, path, self.source.as_deref(), false)?;
+        save_pptx_atomic(&self.deck, path, self.source.as_deref(), false)
+            .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.deck.mark_clean();
         }
@@ -514,12 +533,42 @@ fn update(
 /// Open a standalone editor. The optional contributing input remains protected
 /// for the entire session, including after Save As.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
+    editor_internal(deck, source, None)
+}
+
+/// Open a standalone editor with an injected update backend and exit hook so
+/// integration tests exercise the single production updater and close handler.
+pub fn editor_with_updater(
+    deck: DeckSession,
+    source: Option<PathBuf>,
+    injection: crate::update::UpdateInjection,
+) -> Result<EditorWindow> {
+    editor_internal(deck, source, Some(injection))
+}
+
+fn editor_internal(
+    deck: DeckSession,
+    source: Option<PathBuf>,
+    injection: Option<crate::update::UpdateInjection>,
+) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());
     if let Some(path) = &source {
         ui.set_document_name(label(path));
+        ui.set_document_path(path.to_string_lossy().as_ref().into());
     }
+    let install_dir = injection
+        .as_ref()
+        .map(|inj| inj.config.install_dir.clone())
+        .or_else(crate::update::managed_install_dir);
+    let default_dir = install_dir.clone();
+    ui.on_default_save_target(move |export| {
+        crate::update::default_save_path(export, default_dir.as_deref())
+            .to_string_lossy()
+            .as_ref()
+            .into()
+    });
     let state = Rc::new(RefCell::new(State {
         deck,
         pending: None,
@@ -661,6 +710,7 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
     });
     let weak = ui.as_weak();
     let shared = state.clone();
+    let save_install_dir = install_dir;
     ui.on_save_to(move |path, export| {
         let Some(ui) = weak.upgrade() else {
             return false;
@@ -674,19 +724,34 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
         }
         let path = Path::new(path.as_str());
         let mut s = shared.borrow_mut();
-        if s.save(path, export).is_err() {
-            ui.set_error(
-                if ui.get_ui_rtl() {
-                    "تعذر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقق من الأذونات."
-                } else {
-                    "Save failed. Choose an unused .pptx path and check write access."
-                }
-                .into(),
-            );
-            return false;
+        match s.save(path, export, save_install_dir.as_deref()) {
+            Err(SaveFailure::InsideInstallDir) => {
+                ui.set_error(
+                    if ui.get_ui_rtl() {
+                        "لا يمكن الحفظ داخل مجلد تثبيت التطبيق لأنه يُستبدل عند التحديث. اختر مجلدًا آخر مثل المستندات."
+                    } else {
+                        "Cannot save inside the application installation folder because updates replace it. Choose another folder such as Documents."
+                    }
+                    .into(),
+                );
+                return false;
+            }
+            Err(SaveFailure::Other) => {
+                ui.set_error(
+                    if ui.get_ui_rtl() {
+                        "تعذر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقق من الأذونات."
+                    } else {
+                        "Save failed. Choose an unused .pptx path and check write access."
+                    }
+                    .into(),
+                );
+                return false;
+            }
+            Ok(()) => {}
         }
         if !export {
             ui.set_document_name(label(path));
+            ui.set_document_path(path.to_string_lossy().as_ref().into());
             ui.set_dirty(s.deck.is_dirty());
         }
         ui.set_error(SharedString::default());
@@ -700,16 +765,25 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
             crate::chrome::focus_update_banner_editor(&ui);
         }
     });
-    let updater = crate::update::attach_editor(&ui);
+    let updater = match injection {
+        Some(inj) => Some(crate::update::attach_editor_with_backend(
+            &ui,
+            inj.config,
+            inj.installed,
+            inj.backend,
+            inj.on_exit,
+        )),
+        None => crate::update::attach_editor(&ui),
+    };
     let weak = ui.as_weak();
     let updater_close = updater.clone();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
-            ui.invoke_end_show();
             if ui.get_update_installing() {
                 tracing::warn!("ignoring close request while update installation is in progress");
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
+            ui.invoke_end_show();
             if !ui.invoke_flush() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }

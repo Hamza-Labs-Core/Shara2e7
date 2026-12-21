@@ -9,7 +9,7 @@ mod shots_tests;
 #[cfg(test)]
 mod titlebar_tests;
 pub mod update;
-pub use editor::{editor, import_deck};
+pub use editor::{editor, editor_with_updater, import_deck};
 
 use anyhow::{Result, ensure};
 use shara2e7_core::{Deck, Slide};
@@ -106,6 +106,16 @@ fn raster(slide: &Slide, edge: u32, cancel: &dyn Fn() -> bool) -> Result<Buffer>
 }
 /// The host decides whether to open untrusted targets received through on_link.
 pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
+    viewer_internal(deck, None)
+}
+
+/// Open a viewer window with an injected update backend and exit hook so
+/// integration tests exercise the single production updater and close handler.
+pub fn viewer_with_updater(deck: Deck, injection: update::UpdateInjection) -> Result<ViewerWindow> {
+    viewer_internal(deck, Some(injection))
+}
+
+fn viewer_internal(deck: Deck, injection: Option<update::UpdateInjection>) -> Result<ViewerWindow> {
     ensure!(!deck.is_empty(), "empty presentation");
     let ui = ViewerWindow::new()?;
     chrome::install!(&ui);
@@ -115,7 +125,16 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
             chrome::focus_update_banner_viewer(&ui);
         }
     });
-    let updater = update::attach_viewer(&ui);
+    let updater = match injection {
+        Some(inj) => Some(update::attach_viewer_with_backend(
+            &ui,
+            inj.config,
+            inj.installed,
+            inj.backend,
+            inj.on_exit,
+        )),
+        None => update::attach_viewer(&ui),
+    };
     let deck = Arc::new(deck);
     let (send, recv) = mpsc::channel();
     let latest = Arc::new(AtomicU64::new(0));
@@ -287,6 +306,12 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let slides = deck.clone();
     ui.on_boundary(move |last| {
         if let Some(ui) = weak.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!(
+                    "ignoring viewer boundary navigation while update installation is in progress"
+                );
+                return;
+            }
             let (from, step) = if last { (ui.get_count(), -1) } else { (-1, 1) };
             if let Some(i) = next(&slides, from, step, true) {
                 ui.invoke_navigate(i)
@@ -297,6 +322,12 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let slides = deck.clone();
     ui.on_navigate(move |i| {
         if let Some(ui) = weak.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!(
+                    "ignoring viewer navigation while update installation is in progress"
+                );
+                return;
+            }
             if i < 0 || (i as usize) >= slides.len() {
                 return;
             }
@@ -335,16 +366,24 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let weak = ui.as_weak();
     let slides = deck.clone();
     ui.on_step(move |d| {
-        if let Some(ui) = weak.upgrade()
-            && let Some(i) = next(&slides, ui.get_current(), d, ui.get_presenting())
-        {
-            ui.invoke_navigate(i)
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!("ignoring viewer step while update installation is in progress");
+                return;
+            }
+            if let Some(i) = next(&slides, ui.get_current(), d, ui.get_presenting()) {
+                ui.invoke_navigate(i)
+            }
         }
     });
     let weak = ui.as_weak();
     let slides = deck.clone();
     ui.on_hit(move |x, y| {
         if let Some(ui) = weak.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!("ignoring viewer hit while update installation is in progress");
+                return;
+            }
             let displayed = ui.get_displayed();
             if displayed < 0 {
                 return;
@@ -404,10 +443,16 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     });
     let host = ui.as_weak();
     ui.window().on_close_requested(move || {
-        if let Some(ui) = host.upgrade()
-            && ui.get_presenting()
-        {
-            ui.invoke_present();
+        if let Some(ui) = host.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!(
+                    "ignoring viewer close request while update installation is in progress"
+                );
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            if ui.get_presenting() {
+                ui.invoke_present();
+            }
         }
         if let Some(updater) = &updater {
             updater.shutdown();
@@ -417,6 +462,10 @@ pub fn viewer(deck: Deck) -> Result<ViewerWindow> {
     let timer = Timer::default();
     ui.on_present(move || {
         if let Some(ui) = weak.upgrade() {
+            if ui.get_update_installing() {
+                tracing::warn!("ignoring viewer present while update installation is in progress");
+                return;
+            }
             let active = !ui.get_presenting();
             let mut i = ui.get_current();
             if active && (i < 0 || (i as usize) >= deck.len()) {

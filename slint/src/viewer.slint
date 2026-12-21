@@ -15,11 +15,13 @@ component Action inherits Rectangle {
     in property <string> label;
     in property <color> ink;
     in property <bool> primary;
+    in property <bool> enabled: true;
     callback trigger();
     height: 34px;
     width: max(34px, title.preferred-width + 24px);
     border-radius: 6px;
-    background: primary ? (area.has-hover ? Accent.hover : Accent.base) : area.has-hover ? Tokens.surface : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    background: primary ? (area.has-hover && root.enabled ? Accent.hover : Accent.base) : area.has-hover && root.enabled ? Tokens.surface : transparent;
     title := Text {
         text: root.label;
         color: root.primary ? #ffffff : root.ink;
@@ -27,10 +29,11 @@ component Action inherits Rectangle {
         vertical-alignment: center;
         font-size: 15px;
     }
-    area := TouchArea { clicked => { root.trigger(); } }
+    area := TouchArea { enabled: root.enabled; clicked => { if root.enabled { root.trigger(); } } }
     accessible-role: button;
     accessible-label: label;
-    accessible-action-default => { root.trigger(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.trigger(); } }
 }
 
 export component Slides inherits Rectangle {
@@ -41,6 +44,7 @@ export component Slides inherits Rectangle {
     in property <int> current;
     in property <int> count;
     in property <bool> presenting;
+    in property <bool> frozen: false;
     in-out property <bool> dark;
     callback navigate(int);
     callback step(int);
@@ -71,6 +75,7 @@ export component Slides inherits Rectangle {
     changed presenting => { fit(); keys.focus(); reveal(); }
     keys := FocusScope {
         key-pressed(event) => {
+            if root.frozen { return accept; }
             if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == Key.PageDown || event.text == " " || event.text == Key.Return || event.text == "n" || event.text == "N") { root.step(1); return accept; }
             if (event.text == Key.LeftArrow || event.text == Key.UpArrow || event.text == Key.PageUp || event.text == "P" || event.text == "p") { root.step(-1); return accept; }
             if (event.text == Key.Home) { root.boundary(false); return accept; }
@@ -82,20 +87,20 @@ export component Slides inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             height: 58px; padding: 12px; spacing: 6px;
-            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; trigger => { keys.focus(); root.present(); } }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.info; text: "حول شرائح"; clicked => { keys.focus(); root.about(); } } }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن"; clicked => { keys.focus(); root.dark = !root.dark; } } }
+            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; enabled: !root.frozen; trigger => { if !root.frozen { keys.focus(); root.present(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.info; text: "حول شرائح"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.about(); } } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.dark = !root.dark; } } } }
             Rectangle { horizontal-stretch: 1; }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: SlideIcons.fit; text: "ملاءمة الشريحة للنافذة"; clicked => { keys.focus(); root.fit(); } } }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-out; text: "تصغير العرض"; clicked => { keys.focus(); root.zoom-out(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: SlideIcons.fit; text: "ملاءمة الشريحة للنافذة"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.fit(); } } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-out; text: "تصغير العرض"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.zoom-out(); } } } }
             Text { text: round(root.zoom * 100) + "%"; color: root.ink; vertical-alignment: center; }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-in; text: "تكبير العرض"; clicked => { keys.focus(); root.zoom-in(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-in; text: "تكبير العرض"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.zoom-in(); } } } }
             Rectangle { horizontal-stretch: 1; }
             // The bar is laid out left to right, so the start-side arrow
             // (pointing left in Arabic) moves forward.
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; shortcut: "PageDown"; clicked => { keys.focus(); root.step(1); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; shortcut: "PageDown"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.step(1); } } } }
             Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; shortcut: "PageUp"; clicked => { keys.focus(); root.step(-1); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; shortcut: "PageUp"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.step(-1); } } } }
             Text { text: "شرائح"; font-weight: 700; font-size: 21px; color: root.ink; vertical-alignment: center; }
         }
         HorizontalLayout {
@@ -130,15 +135,17 @@ export component Slides inherits Rectangle {
                         y: (canvas.height - self.height) / 2 + root.pan-y;
                     }
                     TouchArea {
+                        enabled: !root.frozen;
                         property <length> origin-x;
                         property <length> origin-y;
                         pointer-event(e) => {
+                            if root.frozen { return; }
                             if (e.kind == PointerEventKind.down) { keys.focus(); self.origin-x = root.pan-x; self.origin-y = root.pan-y; }
                             if (e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x) < 4px && abs(self.mouse-y - self.pressed-y) < 4px) {
                                 root.hit((self.mouse-x - slide.x) / slide.width,(self.mouse-y - slide.y) / slide.height);
                             }
                         }
-                        moved => { if (self.pressed) { root.pan-x = self.origin-x + self.mouse-x - self.pressed-x; root.pan-y = self.origin-y + self.mouse-y - self.pressed-y; } }
+                        moved => { if (!root.frozen && self.pressed) { root.pan-x = self.origin-x + self.mouse-x - self.pressed-x; root.pan-y = self.origin-y + self.mouse-y - self.pressed-y; } }
                     }
                 }
                 VerticalLayout {
@@ -165,7 +172,7 @@ export component Slides inherits Rectangle {
                             Text { text: i + 1; color: root.ink; vertical-alignment: center; }
                             if root.hidden(i): VerticalLayout { alignment: center; StateIcon { state: StateKind.custom; icon: SlideIcons.hide; color: root.ink; text: "مخفية في العرض"; } }
                         }
-                        TouchArea { clicked => { keys.focus(); root.navigate(i); } }
+                        TouchArea { enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.navigate(i); } } }
                     }
                 }
             }

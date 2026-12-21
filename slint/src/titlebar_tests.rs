@@ -212,11 +212,18 @@ fn every_editor_title_bar_control_answers_the_pointer() {
         assert_eq!(ui.get_ui_rtl(), !rtl, "language pill, rtl={rtl}");
         ui.set_ui_rtl(rtl);
 
-        // Quick save opens the editor's own Save As dialog; Escape closes it.
+        // Quick save opens the editor's own Save As dialog with a safe absolute
+        // default path ending in Presentation.pptx; Escape closes it.
         let target = |ui: &EditorWindow| {
             ui.root_element()
                 .query_descendants()
-                .match_predicate(|e| e.accessible_value().as_deref() == Some("Presentation.pptx"))
+                .match_predicate(|e| {
+                    e.accessible_value().is_some_and(|v| {
+                        let p = std::path::Path::new(v.as_str());
+                        p.is_absolute()
+                            && p.file_name().and_then(|n| n.to_str()) == Some("Presentation.pptx")
+                    })
+                })
                 .find_first()
                 .is_some()
         };

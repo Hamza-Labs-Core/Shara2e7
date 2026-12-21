@@ -3,7 +3,8 @@
 // window behaviour and UI font come from Maktab-Kit; the slides, the
 // presenter and the editor are the app's own.
 import { Slides } from "viewer.slint";
-import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem, TooltipLayer, TooltipState, IconButton, AppIcons, UpdateBanner, UpdatePhase } from "@maktab-kit/kit.slint";
+import { UpdateBar } from "update-banner.slint";
+import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem, TooltipLayer, TooltipState, IconButton, AppIcons, UpdatePhase } from "@maktab-kit/kit.slint";
 export { Tokens, Accents, KitText, PaletteItem, TooltipState, UpdatePhase }
 export { EditorWindow, Command, Selection, Paint, Geometry } from "editor.slint";
 
@@ -60,6 +61,7 @@ export component ViewerWindow inherits Window {
     in-out property <bool> ui-rtl <=> Tokens.rtl;
     in-out property <bool> dark <=> Tokens.dark;
     in property <string> document-name: "شرائح";
+    in-out property <string> document-path;
 
     // Signed in-app self-update banner state and callbacks.
     in property <UpdatePhase> update-phase: UpdatePhase.idle;
@@ -68,10 +70,10 @@ export component ViewerWindow inherits Window {
     in property <bool> update-busy;
     in property <bool> update-installing: false;
     out property <length> update-banner-height: update-banner.height;
-    out property <bool> update-banner-entry-has-focus: update-banner-entry.has-focus;
+    out property <bool> update-banner-has-focus: update-banner.has-action-focus;
     out property <bool> slides-has-focus: view.has-focus;
     callback focus-update-banner();
-    public function enter-update-banner() { update-banner-entry.focus(); }
+    public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-slides() { view.focus(); }
     callback check-updates();
     callback install-update();
@@ -183,25 +185,21 @@ export component ViewerWindow inherits Window {
                     command(id) => { root.palette-run(id); }
                     filter(items, query) => { return root.filter-commands(items, query); }
                 }
-                // Not a Tab stop: Shift+F6 / Ctrl+Shift+U focuses it, and the next stop is
-                // the update banner's first actionable button.
-                update-banner-entry := FocusScope {
-                    height: 0px;
-                    focus-on-click: false;
-                    focus-on-tab-navigation: false;
-                }
                 banner-scope := FocusScope {
                     height: update-banner.height;
                     focus-on-click: false;
                     focus-on-tab-navigation: false;
                     capture-key-pressed(ev) => {
                         if ev.text == Key.Escape {
+                            if update-banner.can-cancel {
+                                root.dismiss-update();
+                            }
                             view.focus();
                             return accept;
                         }
                         reject
                     }
-                    update-banner := UpdateBanner {
+                    update-banner := UpdateBar {
                         x: 0px;
                         y: 0px;
                         width: parent.width;
@@ -209,6 +207,7 @@ export component ViewerWindow inherits Window {
                         message: root.update-message;
                         available-version: root.update-version;
                         busy: root.update-busy;
+                        installing: root.update-installing;
                         check-updates => {
                             if root.update-phase == UpdatePhase.blocked {
                                 root.install-update();
@@ -225,11 +224,12 @@ export component ViewerWindow inherits Window {
                 }
                 view := Slides {
                     vertical-stretch: 1;
+                    frozen: root.update-installing;
                     error: root.error;
                     slide-truncated: root.slide-truncated;
                     deck-truncated: root.deck-truncated;
-                    boundary(last) => { root.boundary(last); }
-                    about => { about.show(); }
+                    boundary(last) => { if !root.update-installing { root.boundary(last); } }
+                    about => { if !root.update-installing { about.show(); } }
                     frame: root.frame;
                     preview: root.preview;
                     notes: root.notes;
@@ -238,10 +238,10 @@ export component ViewerWindow inherits Window {
                     count: root.count;
                     presenting: root.presenting;
                     dark <=> root.dark;
-                    navigate(i) => { root.navigate(i); }
-                    step(d) => { root.step(d); }
+                    navigate(i) => { if !root.update-installing { root.navigate(i); } }
+                    step(d) => { if !root.update-installing { root.step(d); } }
                     present => { if !root.update-installing { root.present(); } }
-                    hit(x, y) => { root.hit(x, y); }
+                    hit(x, y) => { if !root.update-installing { root.hit(x, y); } }
                     thumbnail(i) => { return root.thumbnail(i); }
                     hidden(i) => { return root.hidden(i); }
                 }
