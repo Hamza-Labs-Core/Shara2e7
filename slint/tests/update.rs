@@ -405,3 +405,114 @@ fn viewer_window_wires_palette_and_update_banner_in_ltr_and_rtl() {
     assert!(!ui.get_presenting());
     ui.set_update_installing(false);
 }
+
+#[test]
+fn cancel_pointer_down_then_transition_to_available_never_triggers_install() {
+    i_slint_backend_testing::init_no_event_loop();
+
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    ui.invoke_focus_canvas();
+
+    let checks = Rc::new(Cell::new(0usize));
+    let installs = Rc::new(Cell::new(0usize));
+    let dismisses = Rc::new(Cell::new(0usize));
+
+    let c = checks.clone();
+    ui.on_check_updates(move || c.set(c.get() + 1));
+    let i = installs.clone();
+    ui.on_install_update(move || i.set(i.get() + 1));
+    let d = dismisses.clone();
+    ui.on_dismiss_update(move || d.set(d.get() + 1));
+
+    for (rtl, cancel_label) in [(false, "Cancel"), (true, "إلغاء")] {
+        ui.set_ui_rtl(rtl);
+        ui.set_update_phase(UpdatePhase::Checking);
+        ui.set_update_busy(true);
+        ui.set_update_installing(false);
+
+        let cancel_el = ElementHandle::find_by_accessible_label(&ui, cancel_label)
+            .find(|e| e.size().width > 0.)
+            .unwrap_or_else(|| panic!("no visible cancel button {cancel_label:?}"));
+        let (at, size) = (cancel_el.absolute_position(), cancel_el.size());
+        let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+
+        // Pointer down on Cancel...
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+
+        // ...check completes and transitions banner to Available before pointer-up!
+        ui.set_update_phase(UpdatePhase::Available);
+        ui.set_update_version("0.2.0".into());
+        ui.set_update_message("Shara2e7 0.2.0 is available.".into());
+        ui.set_update_busy(false);
+
+        let installs_before = installs.get();
+        let checks_before = checks.get();
+        let dismisses_before = dismisses.get();
+
+        // Pointer release at the same coordinates MUST NOT trigger Update now (or Retry).
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+
+        assert_eq!(
+            installs.get(),
+            installs_before,
+            "pointer-up after Checking->Available race must NEVER trigger install-update (rtl={rtl})"
+        );
+        assert_eq!(
+            checks.get(),
+            checks_before,
+            "pointer-up after Checking->Available race must NEVER trigger check-updates (rtl={rtl})"
+        );
+        assert_eq!(
+            dismisses.get(),
+            dismisses_before,
+            "hidden cancel button must not dismiss newly available update (rtl={rtl})"
+        );
+
+        // Fresh click on Update now still works normally.
+        let t = ui.global::<KitText>();
+        click_label(&ui, &t.get_update_now());
+        assert_eq!(installs.get(), installs_before + 1);
+    }
+
+    // Also verify Checking -> Failed transition between pointer-down on Cancel and pointer-up
+    // never dispatches retry (`check-updates`).
+    ui.set_ui_rtl(false);
+    ui.set_update_phase(UpdatePhase::Checking);
+    ui.set_update_busy(true);
+    let cancel_el = ElementHandle::find_by_accessible_label(&ui, "Cancel")
+        .find(|e| e.size().width > 0.)
+        .expect("visible Cancel button");
+    let (at, size) = (cancel_el.absolute_position(), cancel_el.size());
+    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    ui.set_update_phase(UpdatePhase::Failed);
+    ui.set_update_message("Update failed.".into());
+    ui.set_update_busy(false);
+    let checks_before = checks.get();
+    let installs_before = installs.get();
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    assert_eq!(checks.get(), checks_before);
+    assert_eq!(installs.get(), installs_before);
+}

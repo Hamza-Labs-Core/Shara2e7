@@ -35,8 +35,8 @@ use maktab_kit::update::{
 };
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::update::{
-    RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, is_inside_install_dir,
-    parse_release_public_key,
+    RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, ensure_install_dir_safe_for_handoff,
+    is_inside_install_dir, parse_release_public_key,
 };
 use shara2e7_slint::{
     Command, EditorWindow, Geometry, KitText, Paint, UpdatePhase, ViewerWindow,
@@ -791,6 +791,147 @@ fn post_handoff_revalidation_aborts_exit_if_presentation_mutated() {
     assert!(!ui.get_update_installing());
 }
 
+struct ReplacementBoundaryBackend {
+    gate: (Mutex<(bool, bool)>, Condvar),
+    replaced: AtomicBool,
+}
+
+impl ReplacementBoundaryBackend {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            gate: (Mutex::new((false, false)), Condvar::new()),
+            replaced: AtomicBool::new(false),
+        })
+    }
+
+    fn wait_entered(&self) {
+        let (lock, cvar) = &self.gate;
+        let mut g = lock.lock().unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        while !g.0 {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !rem.is_zero(),
+                "timed out waiting for boundary handoff to enter"
+            );
+            let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
+            g = guard;
+        }
+    }
+
+    fn release(&self) {
+        let (lock, cvar) = &self.gate;
+        let mut g = lock.lock().unwrap();
+        g.1 = true;
+        cvar.notify_all();
+    }
+}
+
+impl UpdateBackend for ReplacementBoundaryBackend {
+    fn check_and_stage(
+        &self,
+        _config: &UpdateConfig,
+        _asked: &AtomicBool,
+        _cancelled: &AtomicBool,
+    ) -> Result<Option<StagedUpdate>, TransferError> {
+        Ok(Some(sample_staged("0.2.0")))
+    }
+
+    fn handoff(
+        &self,
+        config: &UpdateConfig,
+        _staged: &StagedUpdate,
+        _lang: Lang,
+        _relaunch_args: &[&str],
+    ) -> Result<(), UpdateError> {
+        // Pause right before the destructive replacement boundary so the test can
+        // drop a presentation into `install_dir` deterministically.
+        {
+            let (lock, cvar) = &self.gate;
+            let mut g = lock.lock().unwrap();
+            g.0 = true;
+            cvar.notify_all();
+            let deadline = Instant::now() + PATIENCE;
+            while !g.1 {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                assert!(
+                    !rem.is_zero(),
+                    "timed out waiting for boundary handoff release"
+                );
+                let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
+                g = guard;
+            }
+        }
+        // Mirror `ProductionUpdateBackend::handoff`: fail-closed revalidation right
+        // before calling `handoff_unix_archive` / `handoff_windows_in_app`.
+        ensure_install_dir_safe_for_handoff(&config.install_dir)?;
+        self.replaced.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn replacement_boundary_aborts_and_unfreezes_when_presentation_appears_in_install_dir() {
+    let dir = TempDirGuard::new("boundary");
+    let config = test_config_in(dir.path());
+    let install_dir = config.install_dir.clone();
+    let backend = ReplacementBoundaryBackend::new();
+    let exits = Arc::new(AtomicUsize::new(0));
+    let exits_cb = exits.clone();
+
+    let ui = editor_with_updater(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+        UpdateInjection {
+            config,
+            installed: false,
+            backend: backend.clone(),
+            on_exit: Arc::new(move || {
+                exits_cb.fetch_add(1, Ordering::SeqCst);
+            }),
+        },
+    )
+    .unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    ui.invoke_focus_canvas();
+    pump();
+
+    ui.invoke_check_updates();
+    pump_until("Available banner before boundary test", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+
+    // Install dir is clean at click time -> handoff begins and freezes editing.
+    ui.invoke_install_update();
+    backend.wait_entered();
+    assert_eq!(ui.get_update_phase(), UpdatePhase::Closing);
+    assert!(ui.get_update_installing());
+
+    // A presentation appears inside install_dir right before destructive replacement runs!
+    std::fs::write(install_dir.join("appeared-late.pptx"), b"deck").unwrap();
+    backend.release();
+
+    pump_until("boundary abort transitions to Blocked", || {
+        ui.get_update_phase() == UpdatePhase::Blocked
+    });
+    assert!(
+        !backend.replaced.load(Ordering::SeqCst),
+        "destructive replacement must be aborted before executing"
+    );
+    assert_eq!(exits.load(Ordering::SeqCst), 0);
+    assert!(
+        !ui.get_update_installing(),
+        "editing must unfreeze cleanly when boundary revalidation blocks handoff"
+    );
+    assert!(ui.get_update_message().contains("installation folder"));
+
+    // Verify editing is truly unfrozen again.
+    ui.invoke_action(Command::TextBox);
+    assert!(ui.get_selection().active);
+    assert!(ui.get_dirty());
+}
+
 fn reachable_ui_cancel_and_dismissal_resurrection_race() {
     // 1. EditorWindow: Cancel active check via actual bilingual Cancel button (LTR & RTL)
     //    AND via real WindowEvent::CloseRequested.
@@ -1081,6 +1222,7 @@ fn production_update_controller_hardening_guarantees() {
     dirty_save_palette_check_stays_available_until_explicit_update_now();
     pending_inspector_draft_flushed_and_blocks_before_handoff();
     post_handoff_revalidation_aborts_exit_if_presentation_mutated();
+    replacement_boundary_aborts_and_unfreezes_when_presentation_appears_in_install_dir();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer();
 }

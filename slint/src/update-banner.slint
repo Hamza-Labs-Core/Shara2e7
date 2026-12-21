@@ -23,7 +23,7 @@ export component UpdateBar inherits Rectangle {
     out property <bool> shown: root.phase != UpdatePhase.idle;
     out property <bool> can-cancel: (root.phase == UpdatePhase.checking || root.phase == UpdatePhase.downloading)
         && !root.installing;
-    out property <bool> has-action-focus: action-btn.has-focus || dismiss-btn.has-focus;
+    out property <bool> has-action-focus: cancel-btn.has-focus || action-btn.has-focus || dismiss-btn.has-focus;
     out property <string> display-message: root.message != "" ? root.message
         : root.phase == UpdatePhase.checking ? KitText.update-checking
         : root.phase == UpdatePhase.downloading ? KitText.update-downloading
@@ -49,14 +49,16 @@ export component UpdateBar inherits Rectangle {
     property <bool> is-available: root.phase == UpdatePhase.available;
     property <bool> can-retry: root.phase == UpdatePhase.paused || root.phase == UpdatePhase.failed
         || root.phase == UpdatePhase.relaunch-failed || root.phase == UpdatePhase.blocked;
-    property <bool> has-primary-action: root.shown && (root.is-available || root.can-retry || root.can-cancel);
+    property <bool> has-primary-action: root.shown && (root.is-available || root.can-retry);
     property <bool> can-dismiss: root.shown && root.dismissible && !root.is-loading && !root.installing;
 
     public function focus-primary() {
         if !root.shown || root.installing {
             return;
         }
-        if root.has-primary-action {
+        if root.can-cancel {
+            cancel-btn.focus-button();
+        } else if root.has-primary-action {
             action-btn.focus-button();
         } else if root.can-dismiss {
             dismiss-btn.focus-button();
@@ -116,6 +118,33 @@ export component UpdateBar inherits Rectangle {
             overflow: elide;
         }
 
+        // Dedicated Cancel button kept separate from Update now / Retry so a
+        // phase transition between pointer-down on Cancel and pointer-up can
+        // never dispatch install-update or check-updates.
+        Rectangle {
+            visible: root.can-cancel;
+            clip: true;
+            width: root.can-cancel ? cancel-btn.width + 10px : 0px;
+            height: parent.height;
+            cancel-btn := IconLabelButton {
+                x: Tokens.rtl ? 0px : 10px;
+                y: (parent.height - self.height) / 2;
+                visible: root.can-cancel;
+                primary: false;
+                enabled: root.can-cancel;
+                icon: AppIcons.close;
+                label: root.can-cancel ? (Tokens.rtl ? "إلغاء" : "Cancel") : "";
+                tooltip: root.can-cancel
+                    ? (Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check")
+                    : "";
+                clicked => {
+                    if root.can-cancel {
+                        root.dismiss();
+                    }
+                }
+            }
+        }
+
         Rectangle {
             visible: root.has-primary-action;
             clip: true;
@@ -126,27 +155,21 @@ export component UpdateBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 visible: root.has-primary-action;
                 primary: root.is-available;
-                enabled: root.has-primary-action && (root.can-cancel || !root.busy);
-                icon: root.is-available ? AppIcons.import
-                    : root.can-retry ? EditIcons.refresh
-                    : AppIcons.close;
+                enabled: root.has-primary-action && !root.busy;
+                icon: root.is-available ? AppIcons.import : EditIcons.refresh;
                 label: root.is-available ? KitText.update-now
                     : root.can-retry ? (root.phase == UpdatePhase.paused ? KitText.check-for-updates : KitText.update-retry)
-                    : root.can-cancel ? (Tokens.rtl ? "إلغاء" : "Cancel")
                     : "";
                 tooltip: root.is-available ? (root.available-version != ""
                         ? (Tokens.rtl ? "تثبيت الإصدار " + root.available-version : "Install version " + root.available-version)
                         : KitText.update-now)
                     : root.can-retry ? KitText.check-for-updates
-                    : root.can-cancel ? (Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check")
                     : "";
                 clicked => {
                     if root.is-available {
                         root.install-update();
                     } else if root.can-retry {
                         root.check-updates();
-                    } else if root.can-cancel {
-                        root.dismiss();
                     }
                 }
             }

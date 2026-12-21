@@ -517,6 +517,40 @@ mod tests {
             .unwrap();
         assert!(ok_path.is_file());
 
+        // A symlink inside install_dir pointing to an outside file MUST still be rejected
+        // even with --force, so atomic rename never replaces the symlink with a file inside
+        // install_dir.
+        let link_in_install = install_dir.join("link-to-safe.pptx");
+        #[cfg(unix)]
+        let symlink_res = std::os::unix::fs::symlink(&ok_path, &link_in_install);
+        #[cfg(windows)]
+        let symlink_res = std::os::windows::fs::symlink_file(&ok_path, &link_in_install);
+        match symlink_res {
+            Ok(()) => {
+                assert!(
+                    run_cli_new_with_install_dir(
+                        &[
+                            OsString::from("--force"),
+                            link_in_install.as_os_str().to_os_string(),
+                        ],
+                        Some(&install_dir),
+                    )
+                    .is_err()
+                );
+                assert!(
+                    fs::symlink_metadata(&link_in_install)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            #[cfg(windows)]
+            Err(err)
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(1314) => {}
+            Err(err) => panic!("unexpected error creating symlink in CLI test: {err}"),
+        }
+
         let _ = fs::remove_dir_all(&root);
     }
 }
