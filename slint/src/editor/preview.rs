@@ -47,6 +47,62 @@ fn slide(deck: &DeckSession) -> Result<std::sync::Arc<shara2e7_core::Slide>> {
     deck.to_deck()?.slide(0).context("preview unavailable")
 }
 
+const NORMAL_EDGE: u32 = 1600;
+
+#[derive(Default)]
+struct PreviewTimers {
+    normal: slint::Timer,
+    sharp: slint::Timer,
+}
+
+impl PreviewTimers {
+    fn schedule(&self, edge: u32, request: impl Fn(u32) + Clone + 'static) {
+        // Every edit restarts both deadlines, including changes to zoom or DPI.
+        self.sharp.stop();
+        let quick = request.clone();
+        self.normal.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(35),
+            move || quick(NORMAL_EDGE),
+        );
+        if edge > NORMAL_EDGE {
+            self.sharp.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(150),
+                move || request(edge),
+            );
+        }
+    }
+}
+
+#[test]
+fn typing_burst_only_sharpens_the_final_revision() {
+    use i_slint_backend_testing::mock_elapsed_time;
+    i_slint_backend_testing::init_no_event_loop();
+    let timers = PreviewTimers::default();
+    let frames = Rc::new(RefCell::new(Vec::new()));
+    for revision in 1..=20 {
+        let output = frames.clone();
+        timers.schedule(3200, move |edge| output.borrow_mut().push((revision, edge)));
+        mock_elapsed_time(Duration::from_millis(50));
+    }
+    mock_elapsed_time(Duration::from_millis(99));
+    assert_eq!(
+        *frames.borrow(),
+        (1..=20).map(|i| (i, NORMAL_EDGE)).collect::<Vec<_>>()
+    );
+    mock_elapsed_time(Duration::from_millis(2));
+    assert_eq!(frames.borrow().last(), Some(&(20, 3200)));
+    assert_eq!(frames.borrow().len(), 21);
+
+    let output = frames.clone();
+    timers.schedule(NORMAL_EDGE, move |edge| {
+        output.borrow_mut().push((21, edge))
+    });
+    mock_elapsed_time(Duration::from_millis(200));
+    assert_eq!(frames.borrow()[21..], [(21, NORMAL_EDGE)]);
+}
+
 pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
     let thumbs = RefCell::new(HashMap::<u64, (EditableSlide, Image)>::new());
     let weak = ui.as_weak();
@@ -92,6 +148,8 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
                         }
                         match frame {
                             Ok(buf) => ui.set_frame(Image::from_rgba8_premultiplied(buf)),
+                            // A failed refinement must not erase a usable preview.
+                            Err(_) if edge > NORMAL_EDGE => (),
                             Err(_) => {
                                 ui.set_frame(Image::default());
                                 ui.set_error(
@@ -113,7 +171,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
         })?;
     let weak = ui.as_weak();
     let shared = state.clone();
-    let timer = slint::Timer::default();
+    let timers = PreviewTimers::default();
     let previous = Cell::new(None);
     ui.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -126,16 +184,12 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
         }
         let shared = shared.clone();
         let send = send.clone();
-        timer.start(
-            slint::TimerMode::SingleShot,
-            Duration::from_millis(35),
-            move || {
-                let s = shared.borrow();
-                if let Ok(deck) = s.deck.single_slide(s.index) {
-                    send((epoch, deck, edge));
-                }
-            },
-        );
+        timers.schedule(edge, move |edge| {
+            let s = shared.borrow();
+            if let Ok(deck) = s.deck.single_slide(s.index) {
+                send((epoch, deck, edge));
+            }
+        });
     });
     presenter(ui, state)
 }
