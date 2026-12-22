@@ -92,6 +92,9 @@ fn save_export_and_reopen_editable_objects() {
     ui.invoke_paint(Paint::Fill, blue);
     ui.invoke_paint(Paint::Stroke, blue);
     ui.invoke_text_changed("عرض".into());
+    ui.invoke_action(Command::Alexandria);
+    ui.invoke_action(Command::Bold);
+    assert_eq!(ui.get_selection().font_name, "Alexandria");
     ui.invoke_action(Command::Table);
     ui.invoke_text_changed("Cell".into());
     ui.invoke_notes_changed("First".into());
@@ -125,7 +128,7 @@ fn save_export_and_reopen_editable_objects() {
     assert!(!flattened && !session.can_undo());
     let elements = &session.slides()[0].elements;
     assert!(
-        matches!(&elements[0].kind,ElementKind::Shape {shape:ShapeKind::Diamond,fill:Some([38,134,235,255]),stroke:Some(_),paragraphs} if paragraphs[0].plain_text()=="عرض")
+        matches!(&elements[0].kind,ElementKind::Shape {shape:ShapeKind::Diamond,fill:Some([38,134,235,255]),stroke:Some(_),paragraphs} if paragraphs[0].plain_text()=="عرض" && paragraphs[0].runs[0].font == TextFont::Alexandria && paragraphs[0].runs[0].bold)
     );
     assert!(
         matches!(&elements[1].kind,ElementKind::Table {rows,..} if rows[0].cells[0].paragraphs[0].plain_text()=="Cell")

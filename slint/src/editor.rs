@@ -6,7 +6,7 @@ use shara2e7_core::{
     Box2, Deck,
     edit::{
         DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
-        TextAlign, TextParagraph,
+        TextAlign, TextFont, TextParagraph,
     },
     write::save_pptx_atomic,
 };
@@ -178,6 +178,7 @@ impl State {
                         TextAlign::Justify => 3,
                     };
                     if let Some(r) = p.runs.first() {
+                        s.font_name = r.font.name().unwrap_or_default().into();
                         s.bold = r.bold;
                         s.italic = r.italic;
                         s.underline = r.underline;
@@ -418,6 +419,8 @@ impl State {
                         _ => {
                             for run in &mut p.runs {
                                 match cmd {
+                                    Alexandria => run.font = TextFont::Alexandria,
+                                    Naskh => run.font = TextFont::Naskh,
                                     Bold => run.bold = !run.bold,
                                     Italic => run.italic = !run.italic,
                                     Underline => run.underline = !run.underline,
@@ -551,6 +554,7 @@ fn editor_internal(
     source: Option<PathBuf>,
     injection: Option<crate::update::UpdateInjection>,
 ) -> Result<EditorWindow> {
+    crate::document_fonts()?;
     let ui = EditorWindow::new()?;
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());

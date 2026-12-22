@@ -92,9 +92,28 @@ pub enum TextAlign {
     Justify,
 }
 
+/// Supported explicit document fonts. Inherited runs keep the theme default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TextFont {
+    #[default]
+    Inherited,
+    Naskh,
+    Alexandria,
+}
+impl TextFont {
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Inherited => None,
+            Self::Naskh => Some("Noto Naskh Arabic"),
+            Self::Alexandria => Some("Alexandria"),
+        }
+    }
+}
+
 /// A styled run of text inside a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
+    pub font: TextFont,
     pub text: String,
     pub bold: bool,
     pub italic: bool,
@@ -109,6 +128,7 @@ pub struct TextRun {
 impl TextRun {
     pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
         Self {
+            font: TextFont::Inherited,
             text: text.into(),
             bold: false,
             italic: false,
@@ -330,6 +350,7 @@ impl TextParagraph {
             a.bold == b.bold
                 && a.italic == b.italic
                 && a.underline == b.underline
+                && a.font == b.font
                 && a.font_size == b.font_size
                 && a.color == b.color
         };

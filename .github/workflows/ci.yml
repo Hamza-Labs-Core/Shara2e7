@@ -75,6 +75,22 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Compare release sizes with the pull request base
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          cargo tree --locked -d
+          cargo tree --locked -i nosos-text
+          after=$(stat -c %s target/release/shara2e7)
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          base="$RUNNER_TEMP/base"
+          mkdir -p "$base"
+          git archive "$BASE_SHA" | tar -x -C "$base"
+          cargo build --locked --release -j 2 --manifest-path "$base/Cargo.toml" --target-dir "$PWD/target" -p shara2e7
+          before=$(stat -c %s target/release/shara2e7)
+          echo "Linux release bytes before=$before after=$after delta=$((after-before))" | tee -a "$GITHUB_STEP_SUMMARY"
+
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30

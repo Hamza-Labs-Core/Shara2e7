@@ -6,7 +6,7 @@ use crate::edit::{
     EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH,
     MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, ShapeKind, SlideElement, TableCell, TableRow,
-    TextAlign, TextParagraph, TextRun,
+    TextAlign, TextFont, TextParagraph, TextRun,
 };
 
 fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
@@ -197,7 +197,23 @@ fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<
                         let mut pr = Vec::with_capacity(1 + defaults.len());
                         pr.push(r.child("rPr"));
                         pr.extend_from_slice(&defaults);
+                        let cs = first(&pr, "cs").a("typeface");
+                        let latin = first(&pr, "latin").a("typeface");
+                        let complex = rtl
+                            || r.child("t")
+                                .text()
+                                .unwrap_or_default()
+                                .chars()
+                                .any(|c| ('\u{600}'..='\u{8ff}').contains(&c));
+                        let family = if complex && !cs.is_empty() { cs } else { latin };
                         TextRun {
+                            font: if family.eq_ignore_ascii_case("Alexandria") {
+                                TextFont::Alexandria
+                            } else if family.eq_ignore_ascii_case("Noto Naskh Arabic") {
+                                TextFont::Naskh
+                            } else {
+                                TextFont::Inherited
+                            },
                             text: if r.tag() == "br" {
                                 "\n"
                             } else {
