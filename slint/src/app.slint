@@ -55,6 +55,8 @@ export component ViewerWindow inherits Window {
     callback display(image);
     callback cache(int, image);
     in property <string> elapsed;
+    in-out property <length> pan-x <=> view.pan-x;
+    in-out property <length> pan-y <=> view.pan-y;
     in-out property <float> zoom <=> view.zoom;
     in property <int> current;
     in property <int> displayed: -1;

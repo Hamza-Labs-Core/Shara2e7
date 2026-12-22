@@ -61,8 +61,8 @@ export component Slides inherits Rectangle {
     private property <color> panel: Tokens.panel;
     private property <color> surface: Tokens.canvas;
     in-out property <float> zoom: 1;
-    private property <length> pan-x;
-    private property <length> pan-y;
+    in-out property <length> pan-x;
+    in-out property <length> pan-y;
     background: panel;
     forward-focus: keys;
     out property <bool> has-focus: keys.has-focus;

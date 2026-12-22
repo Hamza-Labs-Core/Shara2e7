@@ -1034,7 +1034,8 @@ impl UpdateHost for ViewerWindow {
             self.get_current(),
             self.get_zoom(),
             self.get_dark(),
-            String::new(),
+            self.get_pan_x(),
+            self.get_pan_y(),
         ))
         .unwrap_or_default()
     }
@@ -1080,12 +1081,14 @@ impl UpdateHost for ViewerWindow {
 
 impl UpdateHost for EditorWindow {
     fn restart_view(&self) -> String {
-        serde_json::to_string(&(
-            self.get_current(),
-            self.get_zoom(),
-            self.get_dark(),
-            self.get_restart_selection().to_string(),
-        ))
+        serde_json::to_string(&(self.get_current(), self.get_zoom(), self.get_dark(), {
+            let selection = self.get_restart_selection();
+            if selection.len() > 3500 {
+                "[]".into()
+            } else {
+                selection.to_string()
+            }
+        }))
         .unwrap_or_default()
     }
     fn is_rtl(&self) -> bool {
@@ -1709,7 +1712,24 @@ fn attach_host_with_backend<W: UpdateHost>(
     }
 
     let c = shared.clone();
-    ui.on_check_updates_action(move || c.trigger_manual_check());
+
+    let weak = Rc::downgrade(&shared);
+    let watcher = shared.state.lock().ok().and_then(|state| {
+        maktab_kit::update::reopen::watch(state.model.config(), move || {
+            let rt = weak.upgrade()?;
+            let ui = rt.window.upgrade()?;
+            let state = rt.state.lock().ok()?;
+            if state.model.is_installing() {
+                return None;
+            }
+            drop(state);
+            Some((ui.open_document_path()?, ui.restart_view()))
+        })
+    });
+    ui.on_check_updates_action(move || {
+        let _keep_alive = &watcher;
+        c.trigger_manual_check()
+    });
     let c = shared.clone();
     ui.on_install_update_action(move || c.trigger_install());
     let c = shared.clone();
@@ -1796,10 +1816,13 @@ pub fn attach_viewer_with_backend(
 
 /// Restore through the same navigation callbacks as the slide strip.
 pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
-    if let Ok((slide, zoom, dark, _)) = serde_json::from_str::<(i32, f32, bool, String)>(data) {
+    if let Ok((slide, zoom, dark, x, y)) = serde_json::from_str::<(i32, f32, bool, f32, f32)>(data)
+    {
         ui.set_dark(dark);
         ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
         ui.set_zoom(zoom.clamp(0.25, 6.));
+        ui.set_pan_x(x.clamp(-1e6, 1e6));
+        ui.set_pan_y(y.clamp(-1e6, 1e6));
     }
 }
 pub fn resume_editor(ui: &EditorWindow, data: &str) {
@@ -1811,6 +1834,9 @@ pub fn resume_editor(ui: &EditorWindow, data: &str) {
         ui.invoke_resume_selection(selection.into());
         ui.set_zoom(zoom.clamp(25, 300));
     }
+}
+pub fn valid_restart_view(data: &str) -> bool {
+    editor_request(data) || serde_json::from_str::<(i32, f32, bool, f32, f32)>(data).is_ok()
 }
 pub fn editor_request(data: &str) -> bool {
     serde_json::from_str::<(i32, i32, bool, String)>(data)
@@ -1830,6 +1856,8 @@ fn reopen_after_update() {
     let first = open(&path);
     first.invoke_navigate(1);
     first.set_zoom(1.5);
+    first.set_pan_x(130.);
+    first.set_pan_y(-55.);
     first.set_dark(true);
     let dir = std::env::temp_dir()
         .canonicalize()
@@ -1858,6 +1886,7 @@ fn reopen_after_update() {
     resume_viewer(&next, &data);
     assert_eq!(next.get_current(), 1);
     assert_eq!(next.get_zoom(), 1.5);
+    assert_eq!((next.get_pan_x(), next.get_pan_y()), (130., -55.));
     assert!(next.get_dark());
 }
 

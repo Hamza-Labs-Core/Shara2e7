@@ -358,11 +358,14 @@ fn main() -> ExitCode {
 fn run(args: Vec<OsString>) -> Result<()> {
     shara2e7_slint::document_fonts()?;
     let empty = args.is_empty() || (args.len() == 1 && (args[0] == "edit" || args[0] == "--edit"));
-    let resume = maktab_kit::update::reopen::plain_start(
+    let (resume, failed) = maktab_kit::update::reopen::plain_start(
         &args,
         shara2e7_slint::update::default_update_config,
     );
     if let Some((path, data)) = resume {
+        if !shara2e7_slint::update::valid_restart_view(&data) {
+            return run_editor(&[], None, true);
+        }
         let args = vec![path.into_os_string()];
         let opened = if shara2e7_slint::update::editor_request(&data) {
             run_editor(&args, Some(&data), false)
@@ -372,7 +375,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
         return opened.or_else(|_| run_editor(&[], None, true));
     }
     if empty {
-        return run_editor(&[], None, false);
+        return run_editor(&[], None, failed);
     }
     if let Some(cmd) = args.first().and_then(|a| a.to_str()) {
         if matches!(cmd, "edit" | "--edit") {
