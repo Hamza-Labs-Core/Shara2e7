@@ -515,7 +515,7 @@ fn update(
     if result.is_err() {
         ui.set_error(
             if ui.get_ui_rtl() {
-                "تعذر تطبيق التعديل. تحقق من القيم وحدود الشريحة."
+                "تعذّر تطبيق التعديل. تحقّق من القيم وحدود الشريحة."
             } else {
                 "Could not apply edit. Check the values and slide limits."
             }
@@ -739,7 +739,7 @@ fn editor_internal(
             Err(SaveFailure::Other) => {
                 ui.set_error(
                     if ui.get_ui_rtl() {
-                        "تعذر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقق من الأذونات."
+                        "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقّق من الأذونات."
                     } else {
                         "Save failed. Choose an unused .pptx path and check write access."
                     }

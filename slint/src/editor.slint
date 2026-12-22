@@ -27,7 +27,7 @@ export struct Selection {
 }
 
 export component EditorWindow inherits Window {
-    title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + "  ·  Shara2e7";
+    title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + (ui-rtl ? " · شرائح" : " · Shara2e7");
     icon: @image-url("../../assets/logo.png");
     // The Maktab title bar from the kit replaces the system caption.
     no-frame: true;
@@ -238,11 +238,11 @@ export component EditorWindow inherits Window {
         { id: 27, ar: "تسطير", en: "Underline", keys: "" },
         { id: 28, ar: "تصغير الخط", en: "Smaller text", keys: "" },
         { id: 29, ar: "تكبير الخط", en: "Larger text", keys: "" },
-        { id: 30, ar: "اتجاه الفقرة من اليمين لليسار", en: "Paragraph right to left", keys: "" },
-        { id: 31, ar: "اتجاه الفقرة من اليسار لليمين", en: "Paragraph left to right", keys: "" },
-        { id: 32, ar: "محاذاة لليسار", en: "Align left", keys: "" },
+        { id: 30, ar: "اتجاه الفقرة من اليمين إلى اليسار", en: "Paragraph right to left", keys: "" },
+        { id: 31, ar: "اتجاه الفقرة من اليسار إلى اليمين", en: "Paragraph left to right", keys: "" },
+        { id: 32, ar: "محاذاة إلى اليسار", en: "Align left", keys: "" },
         { id: 33, ar: "توسيط", en: "Align center", keys: "" },
-        { id: 34, ar: "محاذاة لليمين", en: "Align right", keys: "" },
+        { id: 34, ar: "محاذاة إلى اليمين", en: "Align right", keys: "" },
         { id: 35, ar: "قائمة نقطية", en: "Bulleted list", keys: "" },
         { id: 36, ar: "إظهار لوحة الشرائح أو إخفاؤها", en: "Show or hide the slides pane", keys: "" },
         { id: 37, ar: "إظهار لوحة الخصائص أو إخفاؤها", en: "Show or hide the inspector", keys: "" },
@@ -779,7 +779,7 @@ export component EditorWindow inherits Window {
                 }
                 Strip {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
-                    Text { text: root.ui-rtl ? "شريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
+                    Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
                         font-size: 11.5px; color: Tokens.ink-body; }
                     StateIcon { state: StateKind.custom; icon: root.ui-rtl ? FormatIcons.paragraph-rtl : FormatIcons.paragraph-ltr; color: Tokens.ink-muted;
                         text: root.ui-rtl ? "الواجهة: العربية، من اليمين إلى اليسار" : "Interface: English, left to right"; }
@@ -817,7 +817,7 @@ export component EditorWindow inherits Window {
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.confirm-close ? (root.ui-rtl ? "تجاهل" : "Discard") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.writing = false; root.confirm-close = false; keys.focus(); } }
@@ -830,13 +830,13 @@ export component EditorWindow inherits Window {
                 background: root.error != "" ? Tokens.err-bg : Tokens.warn-bg;
                 Rectangle { y: parent.height - 1px; height: 1px; background: root.error != "" ? Tokens.err-border : Tokens.warn-border; }
                 Text {
-                    text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور. احفظ نسخة جديدة." : "Some slides opened as images. Save to a new file.");
+                    text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة. احفظ العرض في ملف جديد." : "Some slides opened as images, so individual elements can't be edited. Save to a new file.");
                     color: root.error != "" ? Tokens.err-ink : Tokens.warn-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
                     accessible-role: none;
                 }
                 StateIcon { x: root.ui-rtl ? parent.width - 28px : 12px; y: 9px;
                     state: root.error != "" ? StateKind.error : StateKind.warning;
-                    text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور. احفظ نسخة جديدة." : "Some slides opened as images. Save to a new file."); }
+                    text: root.error != "" ? root.error : (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة. احفظ العرض في ملف جديد." : "Some slides opened as images, so individual elements can't be edited. Save to a new file."); }
                 IconButton { x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
                     clicked => { if root.error != "" { root.error = ""; } else { root.flattened = false; } } }
             }
