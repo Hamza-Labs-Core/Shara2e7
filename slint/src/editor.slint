@@ -298,6 +298,7 @@ export component EditorWindow inherits Window {
         else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
     }
+    private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
         inline-open = false;
         root.body-focused = false;
@@ -306,9 +307,9 @@ export component EditorWindow inherits Window {
         root.geo-w-focused = false;
         root.geo-h-focused = false;
         root.geo-angle-focused = false;
-        if current * 130px + film.content-y < 0px { film.content-y = -current * 130px; }
-        if (current + 1) * 130px + film.content-y > film.height {
-            film.content-y = min(0px, film.height - (current + 1) * 130px);
+        if current * root.thumbnail-step + film.content-y < 0px { film.content-y = -current * root.thumbnail-step; }
+        if (current + 1) * root.thumbnail-step + film.content-y > film.height {
+            film.content-y = min(0px, film.height - (current + 1) * root.thumbnail-step);
         }
     }
 
@@ -500,7 +501,7 @@ export component EditorWindow inherits Window {
                         film := ListView {
                             x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
                             for i in root.count: Rectangle {
-                                height: min(112px, max(88px, film.height / 6 - 1px));
+                                height: root.thumbnail-step;
                                 property <bool> skipped: root.hidden(i);
                                 Rectangle {
                                     x: root.ui-rtl ? 6px : parent.width - self.width - 6px; y: 4px;
