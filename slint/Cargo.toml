@@ -6,6 +6,7 @@ version="0.1.7"
 license = "MPL-2.0"
 
 [dependencies]
+tempfile = "3"
 anyhow.workspace=true
 shara2e7-core={path="../core"}
 shara2e7-render={path="../render"}

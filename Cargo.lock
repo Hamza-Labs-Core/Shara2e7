@@ -4089,6 +4089,7 @@ dependencies = [
  "shara2e7-render",
  "slint",
  "slint-build",
+ "tempfile",
  "tracing",
 ]
 

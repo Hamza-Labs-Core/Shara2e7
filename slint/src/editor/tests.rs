@@ -137,6 +137,26 @@ fn save_export_and_reopen_editable_objects() {
     assert!(!ui.invoke_save_to(second, false));
     assert!(ui.get_dirty());
     assert_eq!(std::fs::read(&fresh).unwrap(), b"external edit");
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_save_warning().is_empty());
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"external edit");
+    ui.invoke_quick_save(true);
+    assert!(!ui.get_dirty());
+    assert_eq!(
+        shara2e7_core::open(&std::fs::read(&fresh).unwrap())
+            .unwrap()
+            .slide(0)
+            .unwrap()
+            .notes,
+        "Third"
+    );
+    ui.invoke_action(Command::Undo);
+    assert!(ui.get_dirty());
+    ui.invoke_action(Command::Redo);
+    assert!(!ui.get_dirty());
+    reopened.set_flattened(true);
+    reopened.invoke_quick_save(false);
+    assert!(!reopened.get_save_warning().is_empty());
     std::fs::remove_file(fresh).unwrap();
     std::fs::remove_file(path).unwrap();
 }
@@ -426,6 +446,28 @@ fn inspector_flushes_before_selection_navigation_and_history() {
     ui.invoke_hit(440., 40.);
     assert_eq!(ui.get_notes(), "Speaker");
     assert_eq!(ui.get_selection().w, 200.);
+}
+
+#[test]
+fn save_as_shortcuts() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    let chord = |keys: &[SharedString]| {
+        for text in keys {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        }
+        for text in keys.iter().rev() {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+        }
+    };
+    chord(&[Key::F12.into()]);
+    assert!(ui.get_writing());
+    chord(&[Key::Escape.into()]);
+    assert!(!ui.get_writing());
+    chord(&[Key::Control.into(), Key::Shift.into(), "S".into()]);
+    assert!(ui.get_writing());
 }
 
 #[test]

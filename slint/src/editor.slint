@@ -1,3 +1,4 @@
+import { Button as SaveChoice } from "std-widgets.slint";
 // SPDX-License-Identifier: MPL-2.0
 import { ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
@@ -160,7 +161,7 @@ export component EditorWindow inherits Window {
 
     private property <bool> grid;
     private property <int> zoom: 100;
-    private property <bool> writing;
+    out property <bool> writing;
     private property <bool> exporting;
     in-out property <bool> inline-open;
     private property <bool> body-focused;
@@ -206,7 +207,8 @@ export component EditorWindow inherits Window {
     }
     // Every entry is an existing command of the editor; nothing here is new.
     private property <[PaletteItem]> palette: [
-        { id: 0, ar: "حفظ باسم ‎.pptx", en: "Save as .pptx", keys: "Ctrl+S" },
+        { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
+        { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
@@ -266,7 +268,8 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing { return; }
-        if id == 0 { save(false); }
+        if id == 0 { root.quick-save(false); }
+        else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
@@ -325,7 +328,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: root.palette;
             chrome(action) => { root.chrome(action); }
-            save => { if !root.presenting && !root.modal && !root.update-installing { root.save(false); } }
+            save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             toggle-theme => { root.toggle-theme(); }
             toggle-language => { root.toggle-language(); }
             launch(i) => { root.launch(i); }
@@ -398,9 +401,10 @@ export component EditorWindow inherits Window {
                     root.focus-update-banner();
                     return accept;
                 }
+                if e.text == Key.F12 { root.save(false); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
-                if e.modifiers.control {
-                    if e.text == "s" || e.text == "S" { root.save(false); return accept; }
+                if e.modifiers.control || e.modifiers.meta {
+                    if e.text == "s" || e.text == "S" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
                 }
@@ -458,7 +462,7 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.update-installing; clicked => { if !root.update-installing { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.update-installing; clicked => { root.run(Command.table); } }
                     Rectangle { horizontal-stretch: 1; }
-                    // Save As is the title bar's quick-save button (Ctrl+S).
+                    // The title bar handles Ctrl+S.
                     IconButton { icon: AppIcons.export; text: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.update-installing; clicked => { root.save(true); } }
                     shapes := PopupWindow {
                         x: shape-button.x; y: 40px; width: 158px; height: 162px;
@@ -875,4 +879,69 @@ export component EditorWindow inherits Window {
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
     // The window's one tooltip bubble, above everything.
     TooltipLayer { width: 100%; height: 100%; }
+
+    in property <bool> can-replace;
+    in-out property <string> save-warning;
+    callback save-current(bool);
+    public function quick-save(confirmed: bool) {
+        if root.update-installing { return; }
+        if !root.can-replace { root.save(false); return; }
+        root.save-warning = "";
+        root.save-current(confirmed);
+        if root.save-warning != "" { copy-choice.focus(); }
+        else { keys.focus(); }
+    }
+    function end-warning() { root.save-warning = ""; keys.focus(); }
+    FocusScope {
+        visible: root.save-warning != "";
+        width: 100%; height: 100%;
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape { root.end-warning(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if e.modifiers.shift || e.text == Key.Backtab {
+                    if copy-choice.has-focus { cancel-choice.focus(); }
+                    else if cancel-choice.has-focus { replace-choice.focus(); }
+                    else { copy-choice.focus(); }
+                } else {
+                    if copy-choice.has-focus { replace-choice.focus(); }
+                    else if replace-choice.has-focus { cancel-choice.focus(); }
+                    else { copy-choice.focus(); }
+                }
+                return accept;
+            }
+            if e.text == Key.Return {
+                if replace-choice.has-focus { root.quick-save(true); }
+                else if cancel-choice.has-focus { root.end-warning(); }
+                else { root.end-warning(); root.save(false); }
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle { background: #0006; TouchArea {} }
+        Rectangle {
+            width: min(480px, parent.width); height: 212px;
+            x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+            background: Tokens.popover; border-radius: 10px;
+            Text { x: 18px; y: 12px; width: parent.width - 36px; height: 130px;
+                text: root.save-warning; wrap: word-wrap; color: Tokens.ink-body;
+                horizontal-alignment: root.ui-rtl ? right : left; accessible-role: text; accessible-label: self.text;
+            }
+            copy-choice := SaveChoice {
+                x: root.ui-rtl ? parent.width - self.width - 12px : 12px; y: 154px; width: (parent.width - 48px)/3; height: 42px;
+                text: root.ui-rtl ? "حفظ نسخة" : "Save a copy";
+                accessible-description: root.save-warning;
+                clicked => { root.end-warning(); root.save(false); }
+            }
+            replace-choice := SaveChoice {
+                x: (parent.width - self.width)/2; y: 154px; width: copy-choice.width; height: 42px;
+                text: root.ui-rtl ? "استبدال الملف" : "Replace";
+                clicked => { root.quick-save(true); }
+            }
+            cancel-choice := SaveChoice {
+                x: root.ui-rtl ? 12px : parent.width - self.width - 12px; y: 154px; width: copy-choice.width; height: 42px;
+                text: root.ui-rtl ? "إلغاء" : "Cancel";
+                clicked => { root.end-warning(); }
+            }
+        }
+    }
 }

@@ -312,14 +312,12 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
 fn run_editor(args: &[OsString]) -> Result<()> {
     ensure!(args.len() <= 1, "usage: shara2e7 edit [FILE]");
     let source = args.first().map(PathBuf::from);
-    let (session, flattened) = if let Some(path) = &source {
-        let deck = shara2e7_core::open(&read_bounded(path)?)?;
-        shara2e7_slint::import_deck(&deck)?
+    let ui = if let Some(path) = source {
+        let bytes = read_bounded(&path)?;
+        shara2e7_slint::open_editor(path, bytes)?
     } else {
-        (DeckSession::new_blank(SlideAspect::Widescreen16x9)?, false)
+        shara2e7_slint::editor(DeckSession::new_blank(SlideAspect::Widescreen16x9)?, None)?
     };
-    let ui = shara2e7_slint::editor(session, source)?;
-    ui.set_flattened(flattened);
     // The window outlives the terminal the app was started from.
     console::detach();
     ui.run()?;

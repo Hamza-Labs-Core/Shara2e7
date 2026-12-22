@@ -8,7 +8,7 @@ use shara2e7_core::{
         DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
         TextAlign, TextParagraph,
     },
-    write::save_pptx_atomic,
+    write::{write_bytes_atomic, write_pptx_bytes},
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -42,6 +42,8 @@ enum EditValue {
 }
 
 struct State {
+    document: crate::store::Document,
+    flattened: bool,
     pending: Option<InspectorEdit>,
     ticket: i32,
     deck: DeckSession,
@@ -481,11 +483,14 @@ impl State {
         {
             return Err(SaveFailure::Other);
         }
-        // A prior byte comparison cannot guard a subsequent rename. Publish
-        // every editor output with the writer's atomic no-replace operation.
-        save_pptx_atomic(&self.deck, path, self.source.as_deref(), false)
+
+        let bytes = write_pptx_bytes(&self.deck).map_err(|_| SaveFailure::Other)?;
+        shara2e7_core::open(&bytes).map_err(|_| SaveFailure::Other)?;
+        write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
+            self.document.saved(path.to_owned(), bytes);
+            self.source = Some(path.to_owned());
             self.deck.mark_clean();
         }
         Ok(())
@@ -530,10 +535,17 @@ fn update(
     result.is_ok()
 }
 
-/// Open a standalone editor. The optional contributing input remains protected
-/// for the entire session, including after Save As.
+/// Keep the exact bytes that were imported, including flattened slides.
+pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
+    let (deck, flat) = import_deck(&shara2e7_core::open(&bytes)?)?;
+    let document = crate::store::Document::from_input(&path, bytes);
+    editor_internal(deck, Some(path), document, flat, None)
+}
+
+/// Open a standalone editing session.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
-    editor_internal(deck, source, None)
+    let document = crate::store::Document::opened(source.as_deref());
+    editor_internal(deck, source, document, false, None)
 }
 
 /// Open a standalone editor with an injected update backend and exit hook so
@@ -543,15 +555,25 @@ pub fn editor_with_updater(
     source: Option<PathBuf>,
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
-    editor_internal(deck, source, Some(injection))
+    let document = crate::store::Document::opened(source.as_deref());
+    editor_internal(deck, source, document, false, Some(injection))
 }
 
 fn editor_internal(
     deck: DeckSession,
     source: Option<PathBuf>,
+    document: crate::store::Document,
+    flattened: bool,
     injection: Option<crate::update::UpdateInjection>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    ui.set_flattened(flattened);
+    ui.set_can_replace(
+        source
+            .as_ref()
+            .and_then(|p| p.extension())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
+    );
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());
     if let Some(path) = &source {
@@ -571,6 +593,8 @@ fn editor_internal(
     });
     let state = Rc::new(RefCell::new(State {
         deck,
+        document,
+        flattened,
         pending: None,
         ticket: 0,
         index: 0,
@@ -710,6 +734,54 @@ fn editor_internal(
     });
     let weak = ui.as_weak();
     let shared = state.clone();
+    let current_dir = install_dir.clone();
+    ui.on_save_current(move |confirmed| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_update_installing() || !ui.invoke_flush() {
+            return;
+        }
+        let mut s = shared.borrow_mut();
+        let Some(path) = s.source.clone() else {
+            return;
+        };
+        let rtl = ui.get_ui_rtl();
+        ui.set_error(crate::store::failure(rtl).into());
+        if current_dir
+            .as_deref()
+            .is_some_and(|dir| crate::update::is_inside_install_dir(&path, dir))
+        {
+            return;
+        }
+        let Ok(bytes) = write_pptx_bytes(&s.deck) else {
+            return;
+        };
+        let loss = if s.document.imported() && (s.flattened || ui.get_flattened()) {
+            if rtl {
+                "فُتحت بعض الشرائح كصور. سيستبدل الحفظ محتواها القابل للتحرير بصور."
+            } else {
+                "Some slides opened as pictures. Saving will replace their editable contents with pictures."
+            }
+        } else {
+            ""
+        };
+        let result = s.document.save(&path, bytes, loss, rtl, confirmed, |data| {
+            shara2e7_core::open(data).is_ok()
+        });
+        match result {
+            Ok(()) => {
+                s.deck.mark_clean();
+                ui.set_dirty(false);
+                ui.set_flattened(false);
+            }
+            Err(crate::store::Stop::Ask(msg)) => ui.set_save_warning(msg.into()),
+            Err(crate::store::Stop::Failed) => return,
+        }
+        ui.set_error(Default::default());
+    });
+    let weak = ui.as_weak();
+    let shared = state.clone();
     let save_install_dir = install_dir;
     ui.on_save_to(move |path, export| {
         let Some(ui) = weak.upgrade() else {
@@ -750,6 +822,8 @@ fn editor_internal(
             Ok(()) => {}
         }
         if !export {
+            ui.set_can_replace(true);
+            ui.set_flattened(false);
             ui.set_document_name(label(path));
             ui.set_document_path(path.to_string_lossy().as_ref().into());
             ui.set_dirty(s.deck.is_dirty());
