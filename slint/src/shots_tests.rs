@@ -150,16 +150,31 @@ fn shots() {
     ui.window().dispatch_event(WindowEvent::PointerExited);
     ui.hide().unwrap();
 
-    for (lang, filename, bytes) in [
+    // Each theme opens an authored deck. Changing chrome never recolors a slide.
+    for (lang, theme, filename, bytes) in [
         (
             "ar",
+            "dark",
             "مرافئ.pptx",
             include_bytes!("../../docs/مرافئ.pptx").as_slice(),
         ),
         (
             "en",
+            "dark",
             "Tideline.pptx",
             include_bytes!("../../docs/Tideline.pptx").as_slice(),
+        ),
+        (
+            "ar",
+            "light",
+            "مرافئ-light.pptx",
+            include_bytes!("../../docs/مرافئ-light.pptx").as_slice(),
+        ),
+        (
+            "en",
+            "light",
+            "Tideline-light.pptx",
+            include_bytes!("../../docs/Tideline-light.pptx").as_slice(),
         ),
     ] {
         let source = shara2e7_core::open(bytes).unwrap();
@@ -174,20 +189,17 @@ fn shots() {
         ui.set_inspector_open(false);
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
-        for (theme, dark) in [("dark", true), ("light", false)] {
-            ui.set_dark(dark);
-            ui.set_frame(image(&cover, 1600).unwrap());
-            save(&ui, &dir.join(format!("editor-{lang}-{theme}.png")));
-        }
+        ui.set_dark(theme == "dark");
+        ui.set_frame(image(&cover, 1600).unwrap());
+        save(&ui, &dir.join(format!("editor-{lang}-{theme}.png")));
         ui.hide().unwrap();
-        // Slide artwork is independent of the editor theme.
         for i in 0..slides.len() {
             let slide = slides.slide(i).unwrap();
             let png = shara2e7_render::render(&slide, 1280)
                 .unwrap()
                 .encode_png()
                 .unwrap();
-            std::fs::write(dir.join(format!("slide-{lang}-{}.png", i + 1)), png).unwrap();
+            std::fs::write(dir.join(format!("slide-{lang}-{theme}-{}.png", i + 1)), png).unwrap();
         }
     }
 
