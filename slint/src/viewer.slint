@@ -109,7 +109,7 @@ export component Slides inherits Rectangle {
                 if root.slide-truncated || root.deck-truncated: Rectangle {
                     height: 30px;
                     background: Tokens.warn-bg;
-                    StateIcon { x: parent.width - 28px; y: 7px; state: StateKind.warning; text: "تعذر عرض بعض المحتوى"; }
+                    StateIcon { x: parent.width - 28px; y: 7px; state: StateKind.warning; text: "تعذّر عرض بعض المحتوى"; }
                     Text {
                         x: 12px;
                         width: parent.width - 48px;
@@ -119,8 +119,8 @@ export component Slides inherits Rectangle {
                         vertical-alignment: center;
                         horizontal-alignment: center;
                         text: root.slide-truncated
-                            ? "تعذر عرض بعض المحتوى في هذه الشريحة · Some content could not be shown"
-                            : "تعذر عرض بعض المحتوى في هذا العرض · Some content could not be shown";
+                            ? "تعذّر عرض بعض المحتوى في هذه الشريحة · Some content could not be shown"
+                            : "تعذّر عرض بعض المحتوى في هذا العرض · Some content could not be shown";
                     }
                 }
                 canvas := Rectangle {

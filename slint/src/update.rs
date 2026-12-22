@@ -560,8 +560,8 @@ impl UpdateModel {
             );
         let message = match (&self.status, self.blocked_reason) {
             (StatusState::Checking, _) => match self.lang {
-                Lang::En => "Checking for and downloading updates...".to_owned(),
-                Lang::Ar => "جارٍ التحقق من وجود تحديثات وتنزيلها...".to_owned(),
+                Lang::En => "Checking for and downloading updates…".to_owned(),
+                Lang::Ar => "جارٍ التحقق من وجود تحديثات وتنزيلها…".to_owned(),
             },
             (StatusState::Blocked, Some(BlockedReason::InstallDirPresentations)) => {
                 match self.lang {
@@ -578,7 +578,7 @@ impl UpdateModel {
             (StatusState::RelaunchFailed, _) if self.replaced_in_place => match self.lang {
                 Lang::En => "The update was installed, but Shara2e7 could not restart automatically. Close and reopen Shara2e7."
                     .to_owned(),
-                Lang::Ar => "تم تثبيت التحديث، لكن تعذّر إعادة تشغيل شرائح تلقائيًا. أغلقه وأعد فتحه."
+                Lang::Ar => "ثُبّت التحديث، لكن تعذّرت إعادة تشغيل التطبيق تلقائيًا. أغلقه وأعد فتحه."
                     .to_owned(),
             },
             _ => self.config.format_status(&self.status, self.lang),
