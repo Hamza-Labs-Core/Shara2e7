@@ -875,7 +875,15 @@ fn append_paragraphs_xml(
                 r#"<a:r><a:rPr sz="{sz}"{b_attr}{i_attr}{u_attr}><a:solidFill>"#
             );
             append_srgb_clr(out, run.color);
-            out.push_str("</a:solidFill></a:rPr><a:t>");
+            out.push_str("</a:solidFill>");
+            if let Some(family) = run.font.name() {
+                *nodes = nodes.saturating_add(2);
+                let _ = write!(
+                    out,
+                    r#"<a:latin typeface="{family}"/><a:cs typeface="{family}"/>"#
+                );
+            }
+            out.push_str("</a:rPr><a:t>");
             append_xml_escaped(out, &run.text, *nodes)?;
             out.push_str("</a:t></a:r>");
             check_xml_budget(out, *nodes)?;
@@ -1099,6 +1107,7 @@ mod tests {
         let make_bulleted = |count: usize| TextParagraph {
             runs: (0..count)
                 .map(|_| crate::edit::TextRun {
+                    font: Default::default(),
                     text: "a".into(),
                     font_size: 12.0,
                     bold: false,

@@ -1150,6 +1150,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     // 7. P2 (r5): Appending a paragraph via Enter inherits bullet, alignment, bold, color, and font size.
     let styled_old = vec![TextParagraph {
         runs: vec![TextRun {
+            font: Default::default(),
             text: "عنوان".into(),
             bold: true,
             italic: false,

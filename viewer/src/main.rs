@@ -348,6 +348,7 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<OsString>) -> Result<()> {
+    shara2e7_slint::document_fonts()?;
     if args.is_empty() {
         return run_editor(&[]);
     }

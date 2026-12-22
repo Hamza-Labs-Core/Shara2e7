@@ -10,6 +10,15 @@ jobs:
       RUSTFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@v6
+      - name: Require one shared text package
+        shell: python
+        run: |
+          import tomllib
+          with open("Cargo.lock", "rb") as lock:
+              packages = tomllib.load(lock)["package"]
+          sources = [p.get("source", "local") for p in packages if p["name"] == "nosos-text"]
+          if len(sources) != 1:
+              raise SystemExit(f"Expected one nosos-text package, found {len(sources)}. Align the direct and Rosoom pins. {sources}")
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -63,6 +72,8 @@ jobs:
           path: |
             ${{ runner.temp }}/website/editor-??-dark.png
             ${{ runner.temp }}/website/editor-??-light.png
+            ${{ runner.temp }}/website/compact-*.png
+            ${{ runner.temp }}/website/slide-*.png
           if-no-files-found: error
       - if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@v4
