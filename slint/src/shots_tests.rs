@@ -171,6 +171,7 @@ fn shots() {
         let ui = editor(session, None).unwrap();
         ui.set_document_name(filename.into());
         ui.set_ui_rtl(lang == "ar");
+        ui.set_inspector_open(false);
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         for (theme, dark) in [("dark", true), ("light", false)] {
