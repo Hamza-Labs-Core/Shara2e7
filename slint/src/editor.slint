@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { Palette as WidgetPalette } from "std-widgets.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
@@ -39,6 +40,7 @@ export component EditorWindow inherits Window {
 
     in-out property <bool> ui-rtl <=> Tokens.rtl;
     in-out property <bool> dark <=> Tokens.dark;
+    changed dark => { WidgetPalette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
     in-out property <bool> rail-open: true;
     in-out property <bool> inspector-open: true;
     in-out property <bool> confirm-close;
@@ -557,7 +559,11 @@ export component EditorWindow inherits Window {
                             x: (parent.width - self.width) / 2 + stage.pan-x;
                             y: (parent.height - self.height) / 2 + stage.pan-y;
                             width: root.page-width * stage.unit; height: root.page-height * stage.unit;
-                            background: root.paper; border-width: 1px; border-color: Tokens.border-stage;
+                            background: root.paper; border-width: 1px;
+                            border-color: Tokens.dark ? Tokens.border-strong : Tokens.border-stage;
+                            drop-shadow-color: Tokens.dark ? #00000055 : transparent;
+                            drop-shadow-blur: Tokens.dark ? 10px : 0px;
+                            drop-shadow-offset-y: Tokens.dark ? 3px : 0px;
                             border-radius: 10px;
                             Rectangle {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;

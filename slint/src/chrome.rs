@@ -33,6 +33,7 @@ macro_rules! install {
         use maktab_kit::{commands, snap, suite, window};
         use slint::ComponentHandle;
         let ui = $ui;
+        ui.global::<$crate::Tokens>().set_document_chrome(true);
         ui.global::<$crate::Tokens>()
             .set_accent($crate::chrome::APP.accent());
         // The app opens in the light appearance, as before the kit.

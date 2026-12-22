@@ -57,15 +57,50 @@ fn shots() {
         threading: false,
     })))
     .unwrap();
-    let deck = DeckSession::new_with_layout(
+    let mut deck = DeckSession::new_with_layout(
         SlideAspect::Widescreen16x9,
         SlideLayoutKind::TitleAndContent,
         true,
     )
     .unwrap();
+    use shara2e7_core::edit::TextParagraph;
+    let elements = &deck.slides()[0].elements;
+    let (title, body) = (elements[0].id, elements[1].id);
+    deck.set_shape_paragraphs(
+        0,
+        title,
+        vec![TextParagraph::plain(
+            "مكتبة الواحة   |   Oasis Library",
+            32.,
+            true,
+        )],
+    )
+    .unwrap();
+    let lines = [
+        ("حصيلة الربع الأول", true),
+        ("First quarter in review", false),
+        ("ثماني ورش قراءة شارك فيها ٢٤٠ طالبًا", true),
+        ("240 students joined eight reading workshops.", false),
+        ("زيادة الإعارة بنسبة ٢٨٪ بين يناير ومارس", true),
+        ("Monthly loans grew 28% from January to March.", false),
+    ];
+    deck.set_shape_paragraphs(
+        0,
+        body,
+        lines
+            .into_iter()
+            .map(|(text, rtl)| TextParagraph::plain(text, 20., rtl))
+            .collect(),
+    )
+    .unwrap();
+    deck.set_slide_notes(
+        0,
+        "خدمة المكتبة المتنقلة تبدأ في أبريل. Mobile service begins in April.".into(),
+    )
+    .unwrap();
     let frame = image(&deck.to_deck().unwrap().slide(0).unwrap(), 1600).unwrap();
     let ui = editor(deck, None).unwrap();
-    ui.set_document_name("عرض_الربع_الثالث.pptx".into());
+    ui.set_document_name("Oasis-Library.pptx".into());
     ui.window().set_size(PhysicalSize::new(1440, 900));
     ui.show().unwrap();
     for (name, rtl, dark) in [
@@ -78,6 +113,31 @@ fn shots() {
         ui.set_dark(dark);
         ui.set_frame(frame.clone());
         save(&ui, &dir.join(format!("editor-{name}.png")));
+        if !dark {
+            let tokens = ui.global::<crate::Tokens>();
+            let actual = ui.window().take_snapshot().unwrap();
+            assert_eq!((actual.width(), actual.height()), (1440, 900));
+            tokens.set_document_chrome(false);
+            let baseline = ui.window().take_snapshot().unwrap();
+            assert!(actual.as_bytes() == baseline.as_bytes());
+            tokens.set_document_chrome(true);
+        }
+    }
+    // Use the actual editor export callbacks on the same open document.
+    {
+        let extension = "pptx";
+        let mut outputs = Vec::new();
+        for dark in [true, false] {
+            ui.set_dark(dark);
+            let path = dir.join(format!("proof-{}-{dark}.{extension}", std::process::id()));
+            assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), true));
+            outputs.push(std::fs::read(&path).unwrap());
+            std::fs::remove_file(path).unwrap();
+        }
+        assert!(
+            outputs[0] == outputs[1],
+            "{extension} changed with the theme"
+        );
     }
     if hover(&ui, &["Undo (Ctrl+Z)"]) {
         save(&ui, &dir.join("editor-en-light-tooltip.png"));

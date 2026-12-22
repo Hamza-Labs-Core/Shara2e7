@@ -50,6 +50,20 @@ jobs:
       - run: cargo test --release --locked -j 4
         env:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
+      - name: Render website samples at 1440x900
+        if: runner.os == 'Linux'
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+          SHARA2E7_SHOTS: ${{ runner.temp }}/website
+        run: cargo test --release --locked -j 2 -p shara2e7-slint --lib shots_tests::shots -- --ignored
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: shara2e7-website
+          path: |
+            ${{ runner.temp }}/website/editor-??-dark.png
+            ${{ runner.temp }}/website/editor-??-light.png
+          if-no-files-found: error
       - if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@v4
         with:
