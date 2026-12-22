@@ -154,6 +154,8 @@ export component EditorWindow inherits Window {
     callback paint(Paint,color);
     callback text-changed(string);
     callback notes-changed(string);
+    out property <int> preview-edge: round(1600 * clamp(1px / 1phx, 1, 2));
+    changed preview-edge => { root.refresh(); }
     callback refresh();
     callback present(bool);
     callback end-show();

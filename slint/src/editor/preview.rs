@@ -78,13 +78,13 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = latest::<(i32, DeckSession)>();
+    let (send, recv) = latest::<(i32, DeckSession, u32)>();
     let weak = ui.as_weak();
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
-            while let Some((epoch, deck)) = recv() {
-                let frame = slide(&deck).and_then(|page| crate::buffer(&page, 1600));
+            while let Some((epoch, deck, edge)) = recv() {
+                let frame = slide(&deck).and_then(|page| crate::buffer(&page, edge));
                 if weak
                     .upgrade_in_event_loop(move |ui| {
                         if ui.get_presenting() || ui.get_epoch() != epoch {
@@ -117,6 +117,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
     let previous = Cell::new(None);
     ui.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
+        let edge = ui.get_preview_edge() as u32;
         let epoch = ui.get_epoch().wrapping_add(1);
         ui.set_epoch(epoch);
         let id = shared.borrow().current().id;
@@ -131,7 +132,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
             move || {
                 let s = shared.borrow();
                 if let Ok(deck) = s.deck.single_slide(s.index) {
-                    send((epoch, deck));
+                    send((epoch, deck, edge));
                 }
             },
         );
