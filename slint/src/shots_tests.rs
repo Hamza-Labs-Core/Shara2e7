@@ -139,6 +139,7 @@ fn shots() {
             "{extension} changed with the theme"
         );
     }
+    ui.set_more_open(true);
     if hover(&ui, &["Undo (Ctrl+Z)"]) {
         save(&ui, &dir.join("editor-en-light-tooltip.png"));
     }
@@ -192,6 +193,8 @@ fn shots() {
         ui.set_dark(theme == "dark");
         ui.set_frame(image(&cover, 1600).unwrap());
         save(&ui, &dir.join(format!("editor-{lang}-{theme}.png")));
+        ui.window().set_size(PhysicalSize::new(1024, 700));
+        save(&ui, &dir.join(format!("compact-{lang}-{theme}.png")));
         ui.hide().unwrap();
         for i in 0..slides.len() {
             let slide = slides.slide(i).unwrap();

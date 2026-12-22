@@ -66,6 +66,7 @@ fn point_at(ui: &impl ComponentHandle, element: &ElementHandle) {
 #[test]
 fn editor_buttons_are_named_in_both_languages() {
     let ui = editor_window();
+    ui.set_more_open(true);
     ui.set_ui_rtl(false);
     wait(1);
     assert_named(
@@ -139,6 +140,7 @@ fn editor_buttons_are_named_in_both_languages() {
 #[test]
 fn editor_close_dialog_cancel_is_an_icon() {
     let ui = editor_window();
+    ui.set_more_open(true);
     ui.set_ui_rtl(false);
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     wait(1);
@@ -159,6 +161,7 @@ fn editor_close_dialog_cancel_is_an_icon() {
 #[test]
 fn editor_tooltip_follows_the_pointer() {
     let ui = editor_window();
+    ui.set_more_open(true);
     ui.set_ui_rtl(false);
     wait(1);
     let undo = shown(&ui, "Undo (Ctrl+Z)").remove(0);
@@ -210,4 +213,78 @@ fn viewer_buttons_are_icons_with_tooltips() {
     next.invoke_accessible_default_action();
     wait(1);
     assert_eq!(ui.get_current(), current + 1, "next slide");
+}
+
+// Original command IDs and labels, before the ribbon was split into two rows.
+// Both states must expose the same ordered actions to Ctrl+K.
+#[test]
+fn ribbon_preserves_quick_commands() {
+    use slint::Model;
+    let ui = editor_window();
+    ui.set_ui_rtl(false);
+    ui.set_dark(false);
+    let before = [
+        (0, "Save as .pptx"),
+        (1, "Export a .pptx copy"),
+        (2, "Present from the beginning"),
+        (3, "Present from the current slide"),
+        (4, "Undo"),
+        (5, "Redo"),
+        (6, "New slide: Blank"),
+        (7, "New slide: Title"),
+        (8, "New slide: Title + content"),
+        (9, "New slide: Two columns"),
+        (10, "Duplicate slide"),
+        (11, "Move slide up"),
+        (12, "Move slide down"),
+        (13, "Hide or show slide"),
+        (14, "Delete slide"),
+        (15, "Insert text box"),
+        (16, "Insert rectangle"),
+        (17, "Insert rounded rectangle"),
+        (18, "Insert ellipse"),
+        (19, "Insert diamond"),
+        (20, "Insert arrow"),
+        (21, "Insert table"),
+        (22, "Bring element to front"),
+        (23, "Send element to back"),
+        (24, "Delete element"),
+        (25, "Bold"),
+        (26, "Italic"),
+        (27, "Underline"),
+        (28, "Smaller text"),
+        (29, "Larger text"),
+        (30, "Paragraph right to left"),
+        (31, "Paragraph left to right"),
+        (32, "Align left"),
+        (33, "Align center"),
+        (34, "Align right"),
+        (35, "Bulleted list"),
+        (36, "Show or hide the slides pane"),
+        (37, "Show or hide the inspector"),
+        (38, "Show or hide the grid"),
+        (39, "Zoom in"),
+        (40, "Zoom out"),
+        (41, "Zoom to 100%"),
+        (42, "Switch dark and light appearance"),
+        (43, "التبديل إلى العربية"),
+        (44, "Next slide"),
+        (45, "Previous slide"),
+    ];
+    for expanded in [false, true] {
+        ui.set_more_open(expanded);
+        let model = ui.get_palette();
+        let after: Vec<_> = model
+            .iter()
+            .map(|item| (item.id, item.en.to_string()))
+            .collect();
+        for (id, label) in before {
+            assert!(
+                after.iter().any(|(key, text)| *key == id && text == label),
+                "{label}"
+            );
+        }
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after.last().unwrap().1, "Check for updates");
+    }
 }

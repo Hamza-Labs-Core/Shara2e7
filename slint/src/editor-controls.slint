@@ -49,6 +49,14 @@ export component Tool inherits Rectangle {
         font-size: root.size; font-weight: root.weight; font-italic: root.italic;
         horizontal-alignment: center; vertical-alignment: center;
     }
+    FocusScope {
+        enabled: root.enabled; focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.trigger(); return accept; }
+            return reject;
+        }
+        Rectangle { visible: parent.has-focus; border-color: Tokens.focus; border-width: 2px; border-radius: Tokens.radius; }
+    }
     area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.trigger(); } }
     if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: area.has-hover; }
     accessible-role: button;

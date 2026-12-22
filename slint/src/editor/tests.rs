@@ -72,12 +72,12 @@ fn canvas_and_inspector_share_selection_and_history() {
 #[test]
 fn chrome_is_independent_of_slide_history() {
     let ui = window();
-    assert!(ui.get_ui_rtl() && ui.get_rail_open() && ui.get_inspector_open());
+    assert!(ui.get_ui_rtl() && ui.get_rail_open() && !ui.get_inspector_open());
     ui.invoke_toggle_rail();
     ui.invoke_toggle_inspector();
     ui.invoke_toggle_theme();
     ui.invoke_toggle_language();
-    assert!(!ui.get_rail_open() && !ui.get_inspector_open());
+    assert!(!ui.get_rail_open() && ui.get_inspector_open());
     assert!(ui.get_dark() && !ui.get_ui_rtl());
     assert!(!ui.get_dirty());
 }
@@ -212,18 +212,18 @@ fn render_mirrored_workspace() {
             if dark { 0x1b } else { 0xff }
         );
     }
-    // At 1360 × 840 the RTL canvas is centered at (666, 447) with
-    // 780/960 scale. The 320 × 160 box turns into a 130 × 260 outline.
+    // At 1360 × 840 the RTL canvas is centered at (568, 419) with
+    // 886/960 scale. The 320 × 160 box turns into a 148 × 296 outline.
     let shot = ui.window().take_snapshot().unwrap();
     let accent = |x: usize, y: usize| {
         let offset = 4 * (y * 1360 + x);
         let c = &shot.as_bytes()[offset..offset + 3];
         c[0] > 200 && c[1] > 80 && c[1] < 170 && c[2] < 90
     };
-    assert!((725..738).any(|x| accent(x, 317)), "rotated corner handle");
-    assert!((728..734).any(|x| accent(x, 388)), "rotated edge");
+    assert!((636..649).any(|x| accent(x, 271)), "rotated corner handle");
+    assert!((639..645).any(|x| accent(x, 388)), "rotated edge");
     assert!(
-        !(531..542).any(|x| accent(x, 382)),
+        !(415..426).any(|x| accent(x, 345)),
         "stale unrotated handle"
     );
 }
@@ -235,14 +235,14 @@ fn pointer_drag_and_corner_resize_each_make_one_undo_step() {
         platform::{PointerEventButton, WindowEvent},
     };
     let ui = window();
-    // 1540 - 48 - 224 - 244 - 64 = 960. The slide is at 1:1 scale, below
+    // 1440 - 224 - 256 = 960. The slide is at 1:1 scale, below
     // the 40px title bar and the 46px toolbar.
-    ui.window().set_size(PhysicalSize::new(1540, 840));
+    ui.window().set_size(PhysicalSize::new(1440, 840));
     ui.invoke_action(Command::Rectangle);
     ui.invoke_bounds(100., 100., 200., 120.);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     let drag = |x: f32, y: f32, dx: f32, dy: f32| {
-        let start = LogicalPosition::new(276. + x, 177. + y);
+        let start = LogicalPosition::new(128. + x, 149. + y);
         let end = LogicalPosition::new(start.x + dx, start.y + dy);
         let button = PointerEventButton::Left;
         ui.window()
