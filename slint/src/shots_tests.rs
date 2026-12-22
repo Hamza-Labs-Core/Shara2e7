@@ -11,13 +11,14 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 use std::{path::Path, time::Duration};
 
-fn save(ui: &impl ComponentHandle, path: &Path) {
+fn save(ui: &impl ComponentHandle, path: &Path) -> (u32, u32) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     let shot = ui.window().take_snapshot().unwrap();
     let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
     pix.data_mut().copy_from_slice(shot.as_bytes());
     std::fs::write(path, pix.encode_png().unwrap()).unwrap();
     println!("{}", path.display());
+    (shot.width(), shot.height())
 }
 
 /// Rest the pointer on the first visible control with one of these accessible
@@ -192,17 +193,30 @@ fn shots() {
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         ui.set_dark(theme == "dark");
-        ui.set_frame(image(&cover, 1600).unwrap());
-        save(&ui, &dir.join(format!("editor-{lang}-{theme}.png")));
-        ui.window().set_size(PhysicalSize::new(1024, 700));
-        save(&ui, &dir.join(format!("compact-{lang}-{theme}.png")));
+        for (view, width, height, scale_factor) in [
+            ("editor", 1440., 900., 1.),
+            ("retina", 1440., 900., 2.),
+            ("compact", 1024., 700., 2.),
+        ] {
+            let size = slint::LogicalSize::new(width, height);
+            let physical = size.to_physical(scale_factor);
+            ui.window()
+                .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+            ui.window().set_size(physical);
+            ui.window().dispatch_event(WindowEvent::Resized { size });
+            assert_eq!(ui.get_preview_edge(), (1600. * scale_factor) as i32);
+            ui.set_frame(image(&cover, ui.get_preview_edge() as u32).unwrap());
+            assert_eq!(
+                save(&ui, &dir.join(format!("{view}-{lang}-{theme}.png"))),
+                (physical.width, physical.height)
+            );
+        }
         ui.hide().unwrap();
         for i in 0..slides.len() {
             let slide = slides.slide(i).unwrap();
-            let png = shara2e7_render::render(&slide, 1280)
-                .unwrap()
-                .encode_png()
-                .unwrap();
+            let rendered = shara2e7_render::render(&slide, 2560).unwrap();
+            assert_eq!((rendered.width(), rendered.height()), (2560, 1440));
+            let png = rendered.encode_png().unwrap();
             std::fs::write(dir.join(format!("slide-{lang}-{theme}-{}.png", i + 1)), png).unwrap();
         }
     }

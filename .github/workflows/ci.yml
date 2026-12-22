@@ -59,7 +59,7 @@ jobs:
       - run: cargo test --release --locked -j 4
         env:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
-      - name: Render website samples at 1440x900
+      - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:
           SLINT_EMIT_DEBUG_INFO: "1"
@@ -72,6 +72,7 @@ jobs:
           path: |
             ${{ runner.temp }}/website/editor-??-dark.png
             ${{ runner.temp }}/website/editor-??-light.png
+            ${{ runner.temp }}/website/retina-??-*.png
             ${{ runner.temp }}/website/compact-*.png
             ${{ runner.temp }}/website/slide-*.png
           if-no-files-found: error
