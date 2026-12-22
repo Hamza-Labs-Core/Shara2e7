@@ -2620,8 +2620,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.3"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.3#7061336e8d01918af5eafcc97dba7185e2abb9c7"
+version = "0.9.4"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=e4517a49b874d6dc1e04f48bccf615ffacedab08#e4517a49b874d6dc1e04f48bccf615ffacedab08"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -4085,6 +4085,7 @@ dependencies = [
  "anyhow",
  "i-slint-backend-testing",
  "maktab-kit",
+ "serde_json",
  "shara2e7-core",
  "shara2e7-render",
  "slint",

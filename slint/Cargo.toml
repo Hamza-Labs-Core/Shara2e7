@@ -6,6 +6,7 @@ version="0.1.9"
 license = "MPL-2.0"
 
 [dependencies]
+serde_json = "1"
 anyhow.workspace=true
 shara2e7-core={path="../core"}
 shara2e7-render={path="../render"}

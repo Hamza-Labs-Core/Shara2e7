@@ -309,7 +309,7 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
-fn run_editor(args: &[OsString]) -> Result<()> {
+fn run_editor(args: &[OsString], view: Option<&str>, failed: bool) -> Result<()> {
     ensure!(args.len() <= 1, "usage: shara2e7 edit [FILE]");
     let source = args.first().map(PathBuf::from);
     let (session, flattened) = if let Some(path) = &source {
@@ -320,6 +320,12 @@ fn run_editor(args: &[OsString]) -> Result<()> {
     };
     let ui = shara2e7_slint::editor(session, source)?;
     ui.set_flattened(flattened);
+    if let Some(data) = view {
+        shara2e7_slint::update::resume_editor(&ui, data)
+    }
+    if failed {
+        ui.set_error("Could not reopen the presentation after the update.".into())
+    }
     // The window outlives the terminal the app was started from.
     console::detach();
     ui.run()?;
@@ -351,12 +357,25 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<OsString>) -> Result<()> {
     shara2e7_slint::document_fonts()?;
-    if args.is_empty() {
-        return run_editor(&[]);
+    let empty = args.is_empty() || (args.len() == 1 && (args[0] == "edit" || args[0] == "--edit"));
+    let resume = shara2e7_slint::update::default_update_config()
+        .ok()
+        .and_then(|cfg| maktab_kit::update::reopen::startup(&cfg, !empty));
+    if let Some((path, data)) = resume {
+        let args = vec![path.into_os_string()];
+        let opened = if shara2e7_slint::update::editor_request(&data) {
+            run_editor(&args, Some(&data), false)
+        } else {
+            run_viewer(args, Some(&data))
+        };
+        return opened.or_else(|_| run_editor(&[], None, true));
+    }
+    if empty {
+        return run_editor(&[], None, false);
     }
     if let Some(cmd) = args.first().and_then(|a| a.to_str()) {
         if matches!(cmd, "edit" | "--edit") {
-            return run_editor(&args[1..]);
+            return run_editor(&args[1..], None, false);
         }
         if cmd == "new" {
             return run_cli_new(&args[1..]);
@@ -368,6 +387,9 @@ fn run(args: Vec<OsString>) -> Result<()> {
             return run_cli_info(&args[1..]);
         }
     }
+    run_viewer(args, None)
+}
+fn run_viewer(args: Vec<OsString>, view: Option<&str>) -> Result<()> {
     let mut iter = args.into_iter();
     let path = iter
         .next()
@@ -380,6 +402,9 @@ fn run(args: Vec<OsString>) -> Result<()> {
         ui.set_document_name(name.to_string_lossy().as_ref().into());
     }
     ui.set_document_path(path.to_string_lossy().as_ref().into());
+    if let Some(data) = view {
+        shara2e7_slint::update::resume_viewer(&ui, data)
+    }
     ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
     let timer = slint::Timer::default();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));

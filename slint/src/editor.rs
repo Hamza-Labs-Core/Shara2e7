@@ -128,6 +128,16 @@ impl State {
         }
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
+        let selected = self
+            .current()
+            .elements
+            .iter()
+            .position(|el| Some(el.id) == self.selected);
+        ui.set_restart_selection(
+            serde_json::to_string(&(selected, self.cell))
+                .unwrap_or_default()
+                .into(),
+        );
         ui.set_dirty(self.deck.is_dirty());
         ui.set_can_undo(self.deck.can_undo());
         ui.set_can_redo(self.deck.can_redo());
@@ -668,6 +678,24 @@ fn editor_internal(
     }
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl())
+    });
+    bind!(on_resume_selection, false, |s, _ui, data| {
+        if let Ok((Some(index), (r, c))) =
+            serde_json::from_str::<(Option<usize>, (usize, usize))>(data.as_str())
+            && let Some(el) = s.current().elements.get(index)
+        {
+            let cell = match &el.kind {
+                ElementKind::Table { rows, .. }
+                    if rows.get(r).and_then(|row| row.cells.get(c)).is_some() =>
+                {
+                    (r, c)
+                }
+                _ => (0, 0),
+            };
+            s.selected = Some(el.id);
+            s.cell = cell;
+        }
+        Ok(())
     });
     bind!(on_navigate, true, |s, ui, i| {
         ensure!((0..ui.get_count()).contains(&i), "slide index");

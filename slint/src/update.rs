@@ -1018,6 +1018,7 @@ trait UpdateHost: ComponentHandle + 'static {
     fn flush_pending_edits(&self) -> bool;
     fn is_dirty(&self) -> bool;
     fn is_editing_active(&self) -> bool;
+    fn restart_view(&self) -> String;
     fn open_document_path(&self) -> Option<PathBuf>;
     fn relaunch_args(&self, lang: Lang) -> Vec<&'static str>;
     fn apply_update_banner(&self, view: &BannerView);
@@ -1028,6 +1029,15 @@ trait UpdateHost: ComponentHandle + 'static {
 }
 
 impl UpdateHost for ViewerWindow {
+    fn restart_view(&self) -> String {
+        serde_json::to_string(&(
+            self.get_current(),
+            self.get_zoom(),
+            self.get_dark(),
+            String::new(),
+        ))
+        .unwrap_or_default()
+    }
     fn is_rtl(&self) -> bool {
         self.get_ui_rtl()
     }
@@ -1069,6 +1079,15 @@ impl UpdateHost for ViewerWindow {
 }
 
 impl UpdateHost for EditorWindow {
+    fn restart_view(&self) -> String {
+        serde_json::to_string(&(
+            self.get_current(),
+            self.get_zoom(),
+            self.get_dark(),
+            self.get_restart_selection().to_string(),
+        ))
+        .unwrap_or_default()
+    }
     fn is_rtl(&self) -> bool {
         self.get_ui_rtl()
     }
@@ -1413,6 +1432,9 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         };
         let backend = self.backend.clone();
         let replaces_in_place = backend.handoff_replaces_in_place();
+        let window = ui
+            .open_document_path()
+            .map(|path| (path, ui.restart_view()));
         let on_exit = self.on_exit.clone();
 
         std::thread::spawn(move || {
@@ -1425,14 +1447,17 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             if shutdown.load(Ordering::Acquire) {
                 return;
             }
-            let outcome = ensure_install_dir_safe_for_handoff(&config.install_dir)
-                .and_then(|()| backend.handoff(&config, &staged, lang, &relaunch_args));
+            let outcome = ensure_install_dir_safe_for_handoff(&config.install_dir).and_then(|()| {
+                maktab_kit::update::reopen::handoff(&config, &staged.version, window, || {
+                    backend.handoff(&config, &staged, lang, &relaunch_args)
+                })
+            });
             let _ = weak_win.upgrade_in_event_loop(move |ui| {
                 let Some(state_arc) = weak_state.upgrade() else {
                     return;
                 };
                 match outcome {
-                    Ok(()) => {
+                    Ok(pending) => {
                         let already_shutdown = state_arc
                             .lock()
                             .ok()
@@ -1481,6 +1506,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                             }
                             state.mark_shutdown();
                         }
+                        pending.accepted();
                         on_exit(&ui);
                     }
                     Err(err) => {
@@ -2911,4 +2937,71 @@ mod tests {
             ManualCheckAction::StartWorker
         );
     }
+}
+
+/// Restore through the same navigation callbacks as the slide strip.
+pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
+    if let Ok((slide, zoom, dark, _)) = serde_json::from_str::<(i32, f32, bool, String)>(data) {
+        ui.set_dark(dark);
+        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
+        ui.set_zoom(zoom.clamp(0.25, 6.));
+    }
+}
+pub fn resume_editor(ui: &EditorWindow, data: &str) {
+    if let Ok((slide, zoom, dark, selection)) =
+        serde_json::from_str::<(i32, i32, bool, String)>(data)
+    {
+        ui.set_dark(dark);
+        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
+        ui.invoke_resume_selection(selection.into());
+        ui.set_zoom(zoom.clamp(25, 300));
+    }
+}
+pub fn editor_request(data: &str) -> bool {
+    serde_json::from_str::<(i32, i32, bool, String)>(data)
+        .is_ok_and(|(_, _, _, selection)| !selection.is_empty())
+}
+
+#[test]
+fn reopen_after_update() {
+    use maktab_kit::update::reopen;
+    i_slint_backend_testing::init_no_event_loop();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/english.odp")
+        .canonicalize()
+        .unwrap();
+    let open =
+        |p: &Path| crate::viewer(shara2e7_core::open(&std::fs::read(p).unwrap()).unwrap()).unwrap();
+    let first = open(&path);
+    first.invoke_navigate(1);
+    first.set_zoom(1.5);
+    first.set_dark(true);
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("slides-restart-{}", std::process::id()));
+    let cfg = UpdateConfig::with_dirs(
+        "slides",
+        "slides",
+        "2",
+        "https://example.org",
+        [0; 32],
+        dir.join("bin"),
+        dir,
+    );
+    reopen::handoff(
+        &cfg,
+        "2",
+        Some((path.clone(), first.restart_view())),
+        || Ok(()),
+    )
+    .unwrap()
+    .accepted();
+    let (file, data) = reopen::startup(&cfg, false).unwrap();
+    assert_eq!(file, path);
+    let next = open(&file);
+    resume_viewer(&next, &data);
+    assert_eq!(next.get_current(), 1);
+    assert_eq!(next.get_zoom(), 1.5);
+    assert!(next.get_dark());
 }

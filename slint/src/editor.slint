@@ -164,7 +164,9 @@ export component EditorWindow inherits Window {
     pure callback hidden(int) -> bool;
 
     private property <bool> grid;
-    private property <int> zoom: 100;
+    in property <string> restart-selection;
+    callback resume-selection(string);
+    in-out property <int> zoom: 100;
     private property <bool> writing;
     private property <bool> exporting;
     in-out property <bool> inline-open;
