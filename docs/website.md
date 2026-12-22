@@ -1,0 +1,1 @@
+Tideline.pptx and مرافئ.pptx are original fictional quarterly reviews. All charts and illustrations use editable presentation shapes under MPL-2.0. The decks request Noto Sans and Noto Naskh Arabic (SIL OFL 1.1) and embed no fonts. CI exports the cover in both editor themes and each slide separately for detail views.

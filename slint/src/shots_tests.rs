@@ -112,7 +112,7 @@ fn shots() {
         ui.set_ui_rtl(rtl);
         ui.set_dark(dark);
         ui.set_frame(frame.clone());
-        save(&ui, &dir.join(format!("editor-{name}.png")));
+        save(&ui, &dir.join(format!("library-{name}.png")));
         if !dark {
             let tokens = ui.global::<crate::Tokens>();
             let actual = ui.window().take_snapshot().unwrap();
@@ -149,6 +149,46 @@ fn shots() {
     }
     ui.window().dispatch_event(WindowEvent::PointerExited);
     ui.hide().unwrap();
+
+    for (lang, filename, bytes) in [
+        (
+            "ar",
+            "مرافئ.pptx",
+            include_bytes!("../../docs/مرافئ.pptx").as_slice(),
+        ),
+        (
+            "en",
+            "Tideline.pptx",
+            include_bytes!("../../docs/Tideline.pptx").as_slice(),
+        ),
+    ] {
+        let source = shara2e7_core::open(bytes).unwrap();
+        let (session, flattened) = crate::import_deck(&source).unwrap();
+        assert!(!flattened);
+        let slides = session.to_deck().unwrap();
+        assert_eq!(slides.len(), 6);
+        let cover = slides.slide(0).unwrap();
+        let ui = editor(session, None).unwrap();
+        ui.set_document_name(filename.into());
+        ui.set_ui_rtl(lang == "ar");
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            ui.set_dark(dark);
+            ui.set_frame(image(&cover, 1600).unwrap());
+            save(&ui, &dir.join(format!("editor-{lang}-{theme}.png")));
+        }
+        ui.hide().unwrap();
+        // Slide artwork is independent of the editor theme.
+        for i in 0..slides.len() {
+            let slide = slides.slide(i).unwrap();
+            let png = shara2e7_render::render(&slide, 1280)
+                .unwrap()
+                .encode_png()
+                .unwrap();
+            std::fs::write(dir.join(format!("slide-{lang}-{}.png", i + 1)), png).unwrap();
+        }
+    }
 
     let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
     let ui = viewer(deck).unwrap();
