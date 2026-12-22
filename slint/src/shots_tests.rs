@@ -45,6 +45,7 @@ fn hover(ui: &impl ComponentHandle, labels: &[&str]) -> bool {
 #[test]
 #[ignore = "writes screenshots; needs its own process for the software renderer"]
 fn shots() {
+    crate::document_fonts().unwrap();
     use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
     let Some(dir) = std::env::var_os("SHARA2E7_SHOTS") else {
         return;

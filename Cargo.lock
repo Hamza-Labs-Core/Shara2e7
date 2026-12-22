@@ -2828,8 +2828,8 @@ dependencies = [
 
 [[package]]
 name = "nosos-text"
-version = "0.1.5"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?tag=v0.1.5#7c711e1824c8392f459d7e8879f23f80a1a4a063"
+version = "0.1.9"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=dd99505fecb474f29cdb7685ac7dfb56e2e451c0#dd99505fecb474f29cdb7685ac7dfb56e2e451c0"
 dependencies = [
  "fontdb",
  "hyphenation",
@@ -3742,8 +3742,8 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.4"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom?tag=v0.1.4#affa2548c06dd881ce5977968ce704fc357b66d2"
+version = "0.1.7"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=b9cbd6d7de8b90932977eb56d622368c66a1b7b8#b9cbd6d7de8b90932977eb56d622368c66a1b7b8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3759,8 +3759,8 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.4"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom?tag=v0.1.4#affa2548c06dd881ce5977968ce704fc357b66d2"
+version = "0.1.7"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=b9cbd6d7de8b90932977eb56d622368c66a1b7b8#b9cbd6d7de8b90932977eb56d622368c66a1b7b8"
 dependencies = [
  "anyhow",
  "nosos-text",

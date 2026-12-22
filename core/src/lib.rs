@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bounded presentation import. All geometry is in CSS pixels.
 use anyhow::{Context, Result, ensure};
-pub use nosos_text::FontRegistry;
+pub use nosos_text::{FontRegistry, register_alexandria};
 pub use rosoom_core::*;
 use roxmltree::{Document as Xml, Node};
 use std::{

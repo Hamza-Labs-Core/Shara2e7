@@ -16,14 +16,14 @@ import { UpdateBar } from "update-banner.slint";
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, table, front, back, remove-element,
-    bold, italic, underline, smaller, larger, rtl, ltr, left, center, right, bullet
+    bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet
 }
 export enum Geometry { left, top, width, height, angle }
 export enum Paint { background, ink, stroke, fill }
 export struct Selection {
     active: bool, shape: bool, writable: bool, cell: string,
     left: float, top: float, w: float, h: float, angle: float,
-    bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
+    font-name: string, bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
     size: float, ink: color, fill: color, stroke: color,
 }
 
@@ -257,6 +257,8 @@ export component EditorWindow inherits Window {
         { id: 43, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 44, ar: "الشريحة التالية", en: "Next slide", keys: "PgDn" },
         { id: 45, ar: "الشريحة السابقة", en: "Previous slide", keys: "PgUp" },
+        { id: 47, ar: "خط Alexandria", en: "Font Alexandria", keys: "" },
+        { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
     public function open-palette() { if !root.presenting && !root.modal { titlebar.open-palette(); } }
@@ -296,6 +298,8 @@ export component EditorWindow inherits Window {
         else if id == 41 { zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; keys.focus(); }
         else if id == 42 { toggle-theme(); keys.focus(); } else if id == 43 { toggle-language(); keys.focus(); }
         else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
+        else if id == 47 { run(Command.alexandria); }
+        else if id == 48 { run(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
     }
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
@@ -733,6 +737,21 @@ export component EditorWindow inherits Window {
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
+                                    if root.selection.shape: Tool {
+                                        width: 100%; ghost: true; enabled: !root.update-installing;
+                                        label: root.selection.font-name == "" ? (root.ui-rtl ? "الخط الافتراضي" : "Default font") : root.selection.font-name;
+                                        description: (root.ui-rtl ? "الخط " : "Font ") + self.label;
+                                        trigger => { families.show(); }
+                                        families := PopupWindow {
+                                            y: 30px; width: 208px; height: 68px;
+                                            Rectangle { background: Tokens.panel; border-width: 1px; border-color: Tokens.border-card; border-radius: 6px; }
+                                            VerticalLayout {
+                                                padding: 4px;
+                                                Tool { label: "Noto Naskh Arabic"; enabled: !root.update-installing; width: 200px; trigger => { families.close(); root.run(Command.naskh); } }
+                                                Tool { label: "Alexandria"; enabled: !root.update-installing; width: 200px; trigger => { families.close(); root.run(Command.alexandria); } }
+                                            }
+                                        }
+                                    }
                                     Memo { height: 76px; value <=> root.body; rtl: root.selection.rtl; enabled: !root.update-installing; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
                                     if root.selection.shape: Field {
                                         height: 30px;

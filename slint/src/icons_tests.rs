@@ -270,6 +270,8 @@ fn ribbon_preserves_quick_commands() {
         (43, "التبديل إلى العربية"),
         (44, "Next slide"),
         (45, "Previous slide"),
+        (47, "Font Alexandria"),
+        (48, "Font Noto Naskh Arabic"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

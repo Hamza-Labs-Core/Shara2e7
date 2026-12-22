@@ -30,6 +30,12 @@ use std::{
 // chrome as the `@maktab-kit` library.
 slint::include_modules!();
 
+/// Register the UI font before reading presentations or starting layout workers.
+pub fn document_fonts() -> anyhow::Result<()> {
+    shara2e7_core::register_alexandria(&ALEXANDRIA)
+        .map_err(|_| anyhow::anyhow!("invalid Alexandria font"))
+}
+
 pub fn image(slide: &Slide, edge: u32) -> Result<Image> {
     let buffer = buffer(slide, edge)?;
     Ok(Image::from_rgba8_premultiplied(buffer))
@@ -692,4 +698,18 @@ mod review {
         assert!(!clean.get_slide_truncated());
         assert!(!clean.get_deck_truncated());
     }
+}
+
+#[test]
+fn alexandria_has_one_backing_array() {
+    document_fonts().unwrap();
+    let binary = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    // Search for the complete face. Skip near-matches in unrelated resources.
+    let mut copies = 0;
+    for (i, &byte) in binary.iter().enumerate() {
+        if byte == ALEXANDRIA[0] && binary[i..].starts_with(&ALEXANDRIA) {
+            copies += 1;
+        }
+    }
+    assert_eq!(copies, 1);
 }
