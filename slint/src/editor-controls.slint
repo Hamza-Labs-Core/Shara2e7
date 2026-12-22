@@ -43,8 +43,8 @@ export component Tool inherits Rectangle {
         : area.has-hover ? (ghost ? Tokens.control : Tokens.surface) : ghost ? Tokens.surface : transparent;
     caption := Text {
         text: root.label;
-        color: root.primary ? (Tokens.dark ? #101418 : #ffffff)
-            : root.active ? (root.segment ? Tokens.ink : Tokens.accent)
+        color: root.primary ? #101418
+            : root.active ? Tokens.ink
             : root.quiet ? Tokens.ink-body : root.ghost ? Tokens.ink : Tokens.ink-secondary;
         font-size: root.size; font-weight: root.weight; font-italic: root.italic;
         horizontal-alignment: center; vertical-alignment: center;

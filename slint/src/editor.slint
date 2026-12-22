@@ -426,7 +426,7 @@ export component EditorWindow inherits Window {
                 Rectangle { height: root.ribbon-height; y: 0px; background: Tokens.surface; }
                 Strip {
                     y: 0px; height: 46px; inset: 14px; gap: 10px; distribute: true;
-                    IconLabelButton { icon: AppIcons.present; label: root.ui-rtl ? "بدء العرض" : "Present"; shortcut: "F5"; primary: true; size: 30px; enabled: !root.update-installing; clicked => { if !root.update-installing { root.present(false); } } }
+                    Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; description: self.label + " (F5)"; tip: self.description; primary: true; size: 14px; enabled: !root.update-installing; trigger => { if !root.update-installing { root.present(false); } } }
                     Tool { size: 14px; label: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.update-installing; trigger => { root.run(Command.blank); } }
                     Tool {
                         size: 14px; label: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.update-installing;
@@ -491,7 +491,7 @@ export component EditorWindow inherits Window {
                         width: 224px; visible: root.rail-open; background: Tokens.panel;
                         Rectangle { x: root.ui-rtl ? 0px : 223px; width: 1px; background: Tokens.border-stage; }
                         Text {
-                            x: 16px; width: parent.width - 32px; height: 50px;
+                            x: 16px; y: 0px; width: parent.width - 32px; height: 50px;
                             horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: center;
                             font-size: 15px; font-weight: 600; color: Tokens.ink-body;
                             text: (root.ui-rtl ? "الشرائح" : "Slides") + " (" + root.count + ")";
