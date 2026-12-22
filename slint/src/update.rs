@@ -1942,7 +1942,7 @@ mod tests {
         model.set_lang(Lang::Ar);
         assert_eq!(
             model.banner_view().message,
-            "الإصدار 0.2.0 من شرائح متاح الآن."
+            "الإصدار 0.2.0 من «شرائح» متاح الآن."
         );
         model.set_lang(Lang::En);
 
