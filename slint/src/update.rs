@@ -1452,6 +1452,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                     backend.handoff(&config, &staged, lang, &relaunch_args)
                 })
             });
+            let outcome = outcome.map(|pending| pending.after_launch(replaces_in_place));
             let _ = weak_win.upgrade_in_event_loop(move |ui| {
                 let Some(state_arc) = weak_state.upgrade() else {
                     return;
@@ -1623,18 +1624,16 @@ impl ProductionUpdateBackend {
 fn run_platform_handoff(
     updater: &Updater,
     staged: &StagedUpdate,
-    relaunch_args: &[&str],
+    _relaunch_args: &[&str],
 ) -> Result<(), UpdateError> {
     let installed_dir = updater.handoff_unix_archive(staged, Some(Path::new("shara2e7")))?;
     let exe = installed_dir.join("shara2e7");
     tracing::info!(
         version = %staged.version,
         exe = %exe.display(),
-        args = ?relaunch_args,
         "installed Unix update archive; launching updated executable"
     );
     std::process::Command::new(&exe)
-        .args(relaunch_args)
         .spawn()
         .map_err(|e| UpdateError::LaunchFailed(e.to_string()))?;
     Ok(())
