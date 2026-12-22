@@ -692,6 +692,8 @@ impl SlideElement {
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
+    /// A simple fade has no references to shapes, media or other slides.
+    pub fade: bool,
     pub id: u64,
     pub hidden: bool,
     pub background: [u8; 4],
@@ -761,9 +763,14 @@ pub struct DeckSession {
     redo: VecDeque<DeckSnapshot>,
     history_bytes: usize,
     importing: bool,
+    import_flattened: bool,
 }
 
 impl DeckSession {
+    /// Whether import converted some slides to pictures.
+    pub fn import_flattened(&self) -> bool {
+        self.import_flattened
+    }
     /// Project a single slide for the editor's canvas and thumbnail workers.
     /// The isolated session carries neither undo history nor unrelated media.
     pub fn single_slide(&self, index: usize) -> Result<Self> {
@@ -813,6 +820,7 @@ impl DeckSession {
                 _ => None,
             };
             if let Some(source) = native {
+                session.slides[i].fade = source.fade;
                 session.set_slide_background(i, source.background)?;
                 for el in source.elements {
                     let id = session.add_element(i, el.bounds, el.kind)?;
@@ -832,6 +840,7 @@ impl DeckSession {
             }
         }
         session.importing = false;
+        session.import_flattened = flattened;
         session.mark_clean();
         Ok((session, flattened))
     }
@@ -860,6 +869,7 @@ impl DeckSession {
             redo: VecDeque::new(),
             history_bytes: 0,
             importing: false,
+            import_flattened: false,
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);
@@ -1713,6 +1723,7 @@ impl DeckSession {
             }
         }
         EditableSlide {
+            fade: false,
             id: slide_id,
             hidden: false,
             background: [255, 255, 255, 255],

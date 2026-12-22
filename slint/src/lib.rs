@@ -6,7 +6,7 @@ mod editor;
 mod icons_tests;
 #[cfg(test)]
 mod shots_tests;
-mod store;
+use maktab_kit::store;
 #[cfg(test)]
 mod titlebar_tests;
 pub mod update;

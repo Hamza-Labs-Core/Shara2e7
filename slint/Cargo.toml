@@ -6,7 +6,6 @@ version="0.1.7"
 license = "MPL-2.0"
 
 [dependencies]
-tempfile = "3"
 anyhow.workspace=true
 shara2e7-core={path="../core"}
 shara2e7-render={path="../render"}
@@ -14,11 +13,12 @@ slint.workspace=true
 # The Maktab chrome shared by every suite app: title bar, tokens, window
 # behaviour, suite switcher, command field and Snap Layouts. Desktop only: the
 # wasm32 core and render crates never depend on it.
-maktab-kit={workspace=true,features=["winit","update"]}
+maktab-kit={workspace=true,features=["winit","update","save","ooxml"]}
 tracing.workspace=true
 
 [build-dependencies]
 slint-build="=1.19.1"
 
 [dev-dependencies]
+tempfile = "3"
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}

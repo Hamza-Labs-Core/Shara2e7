@@ -620,7 +620,11 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
         append_element_xml(&mut s, &mut nodes, shape_id, el, rid)?;
     }
 
-    s.push_str("</p:spTree></p:cSld></p:sld>");
+    s.push_str("</p:spTree></p:cSld>");
+    if slide.fade {
+        s.push_str("<p:transition><p:fade/></p:transition>");
+    }
+    s.push_str("</p:sld>");
     check_xml_budget(&s, nodes)?;
     Ok(s)
 }

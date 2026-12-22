@@ -459,7 +459,17 @@ impl PptxSource {
         if unsupported_tree(tree) || unsupported_tree(bg) {
             return Ok(None);
         }
+        // Only the self-contained fade can be carried across shape edits
+        // without copying timing, media or relationship IDs.
+        let transition = root.child("transition");
+        let fade = transition.child("fade");
         let mut slide = EditableSlide {
+            fade: transition.is_element()
+                && transition.attributes().len() == 0
+                && transition.children().filter(Node::is_element).count() == 1
+                && fade.is_element()
+                && fade.attributes().len() == 0
+                && !fade.children().any(|n| n.is_element()),
             id: 0,
             hidden: matches!(root.a("show"), "0" | "false"),
             notes: String::new(),

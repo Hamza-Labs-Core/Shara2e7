@@ -130,7 +130,9 @@ fn save_export_and_reopen_editable_objects() {
     assert!(
         matches!(&elements[1].kind,ElementKind::Table {rows,..} if rows[0].cells[0].paragraphs[0].plain_text()=="Cell")
     );
-    let reopened = editor(session, Some(path.clone())).unwrap();
+    let legacy = editor(session, Some(path.clone())).unwrap();
+    assert!(!legacy.get_can_replace());
+    let reopened = open_editor(path.clone(), std::fs::read(&path).unwrap()).unwrap();
     assert!(!reopened.invoke_save_to(target.clone(), false));
     std::fs::write(&fresh, b"external edit").unwrap();
     ui.invoke_notes_changed("Third".into());
@@ -580,5 +582,68 @@ fn kit_screenshots() {
             pix.encode_png().unwrap(),
         )
         .unwrap();
+    }
+}
+
+/// The optional directory adds external samples without redistributing them.
+#[test]
+fn save_corpus_round_trip_or_warning() {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs")];
+    if let Some(dir) = std::env::var_os("MAKTAB_SAVE_SAMPLES") {
+        dirs.push(dir.into());
+    }
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let src = entry.path();
+            let name = src.file_name().unwrap().to_str().unwrap();
+            if name.starts_with("out-") || !name.ends_with(".pptx") {
+                continue;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join(name);
+            let bytes = std::fs::read(&src).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let Ok(ui) = open_editor(path.clone(), bytes.clone()) else {
+                println!("refused {name}");
+                continue;
+            };
+            ui.set_ui_rtl(false);
+            ui.invoke_quick_save(false);
+            let warning = ui.get_save_warning();
+            let output = std::fs::read(&path).unwrap();
+            if warning.is_empty() {
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert!(
+                    maktab_kit::ooxml::Loss::inspect(&bytes, Some(&output))
+                        .warning(false)
+                        .is_empty(),
+                    "{name}"
+                );
+                println!("retained {name}");
+            } else {
+                assert_eq!(output, bytes, "{name}");
+                println!("warned {name}: {warning}");
+                if name == "animation-sound-embedded.pptx" {
+                    assert!(warning.contains("animations") && warning.contains("audio"));
+                }
+                ui.invoke_quick_save(true);
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+                if name == "fade.pptx" {
+                    let saved = shara2e7_core::open(&std::fs::read(&path).unwrap()).unwrap();
+                    assert!(
+                        import_deck(&saved)
+                            .unwrap()
+                            .0
+                            .slides()
+                            .iter()
+                            .any(|s| s.fade)
+                    );
+                }
+                ui.invoke_quick_save(false);
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+            }
+        }
     }
 }

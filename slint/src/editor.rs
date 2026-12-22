@@ -42,6 +42,7 @@ enum EditValue {
 }
 
 struct State {
+    inventory: maktab_kit::ooxml::Loss,
     document: crate::store::Document,
     flattened: bool,
     pending: Option<InspectorEdit>,
@@ -542,9 +543,9 @@ pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
     editor_internal(deck, Some(path), document, flat, None)
 }
 
-/// Open a standalone editing session.
+/// Without parser bytes, Save asks for a new path. Use open_editor for in-place saving.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
-    let document = crate::store::Document::opened(source.as_deref());
+    let document = crate::store::Document::default();
     editor_internal(deck, source, document, false, None)
 }
 
@@ -555,7 +556,7 @@ pub fn editor_with_updater(
     source: Option<PathBuf>,
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
-    let document = crate::store::Document::opened(source.as_deref());
+    let document = crate::store::Document::default();
     editor_internal(deck, source, document, false, Some(injection))
 }
 
@@ -567,12 +568,14 @@ fn editor_internal(
     injection: Option<crate::update::UpdateInjection>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    let flattened = flattened || deck.import_flattened();
     ui.set_flattened(flattened);
     ui.set_can_replace(
-        source
-            .as_ref()
-            .and_then(|p| p.extension())
-            .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
+        document.input().is_some()
+            && source
+                .as_ref()
+                .and_then(|p| p.extension())
+                .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
     );
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());
@@ -591,7 +594,14 @@ fn editor_internal(
             .as_ref()
             .into()
     });
+    let inventory = document
+        .input()
+        .map(|input| {
+            maktab_kit::ooxml::Loss::inspect(input, write_pptx_bytes(&deck).ok().as_deref())
+        })
+        .unwrap_or_default();
     let state = Rc::new(RefCell::new(State {
+        inventory,
         deck,
         document,
         flattened,
@@ -757,16 +767,19 @@ fn editor_internal(
         let Ok(bytes) = write_pptx_bytes(&s.deck) else {
             return;
         };
-        let loss = if s.document.imported() && (s.flattened || ui.get_flattened()) {
-            if rtl {
+        let mut loss = if s.document.imported() {
+            s.inventory.warning(rtl)
+        } else {
+            String::new()
+        };
+        if s.document.imported() && (s.flattened || ui.get_flattened()) {
+            loss.push_str(if rtl {
                 "فُتحت بعض الشرائح كصور. سيستبدل الحفظ محتواها القابل للتحرير بصور."
             } else {
                 "Some slides opened as pictures. Saving will replace their editable contents with pictures."
-            }
-        } else {
-            ""
-        };
-        let result = s.document.save(&path, bytes, loss, rtl, confirmed, |data| {
+            });
+        }
+        let result = s.document.save(&path, bytes, &loss, rtl, confirmed, |data| {
             shara2e7_core::open(data).is_ok()
         });
         match result {
@@ -774,6 +787,10 @@ fn editor_internal(
                 s.deck.mark_clean();
                 ui.set_dirty(false);
                 ui.set_flattened(false);
+            }
+            Err(crate::store::Stop::Copy(message)) => {
+                ui.set_copy_only(true);
+                ui.set_save_warning(message.into());
             }
             Err(crate::store::Stop::Ask(msg)) => ui.set_save_warning(msg.into()),
             Err(crate::store::Stop::Failed) => return,
