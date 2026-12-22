@@ -1795,6 +1795,73 @@ pub fn attach_viewer_with_backend(
     attach_host_with_backend(ui, config, installed, backend, exit_hook)
 }
 
+/// Restore through the same navigation callbacks as the slide strip.
+pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
+    if let Ok((slide, zoom, dark, _)) = serde_json::from_str::<(i32, f32, bool, String)>(data) {
+        ui.set_dark(dark);
+        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
+        ui.set_zoom(zoom.clamp(0.25, 6.));
+    }
+}
+pub fn resume_editor(ui: &EditorWindow, data: &str) {
+    if let Ok((slide, zoom, dark, selection)) =
+        serde_json::from_str::<(i32, i32, bool, String)>(data)
+    {
+        ui.set_dark(dark);
+        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
+        ui.invoke_resume_selection(selection.into());
+        ui.set_zoom(zoom.clamp(25, 300));
+    }
+}
+pub fn editor_request(data: &str) -> bool {
+    serde_json::from_str::<(i32, i32, bool, String)>(data)
+        .is_ok_and(|(_, _, _, selection)| !selection.is_empty())
+}
+
+#[test]
+fn reopen_after_update() {
+    use maktab_kit::update::reopen;
+    i_slint_backend_testing::init_no_event_loop();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/english.odp")
+        .canonicalize()
+        .unwrap();
+    let open =
+        |p: &Path| crate::viewer(shara2e7_core::open(&std::fs::read(p).unwrap()).unwrap()).unwrap();
+    let first = open(&path);
+    first.invoke_navigate(1);
+    first.set_zoom(1.5);
+    first.set_dark(true);
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("slides-restart-{}", std::process::id()));
+    let cfg = UpdateConfig::with_dirs(
+        "slides",
+        "slides",
+        "2",
+        "https://example.org",
+        [0; 32],
+        dir.join("bin"),
+        dir,
+    );
+    reopen::handoff(
+        &cfg,
+        "2",
+        Some((path.clone(), first.restart_view())),
+        || Ok(()),
+    )
+    .unwrap()
+    .accepted();
+    let (file, data) = reopen::startup(&cfg, false).unwrap();
+    assert_eq!(file, path);
+    let next = open(&file);
+    resume_viewer(&next, &data);
+    assert_eq!(next.get_current(), 1);
+    assert_eq!(next.get_zoom(), 1.5);
+    assert!(next.get_dark());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2937,71 +3004,4 @@ mod tests {
             ManualCheckAction::StartWorker
         );
     }
-}
-
-/// Restore through the same navigation callbacks as the slide strip.
-pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
-    if let Ok((slide, zoom, dark, _)) = serde_json::from_str::<(i32, f32, bool, String)>(data) {
-        ui.set_dark(dark);
-        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
-        ui.set_zoom(zoom.clamp(0.25, 6.));
-    }
-}
-pub fn resume_editor(ui: &EditorWindow, data: &str) {
-    if let Ok((slide, zoom, dark, selection)) =
-        serde_json::from_str::<(i32, i32, bool, String)>(data)
-    {
-        ui.set_dark(dark);
-        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
-        ui.invoke_resume_selection(selection.into());
-        ui.set_zoom(zoom.clamp(25, 300));
-    }
-}
-pub fn editor_request(data: &str) -> bool {
-    serde_json::from_str::<(i32, i32, bool, String)>(data)
-        .is_ok_and(|(_, _, _, selection)| !selection.is_empty())
-}
-
-#[test]
-fn reopen_after_update() {
-    use maktab_kit::update::reopen;
-    i_slint_backend_testing::init_no_event_loop();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/english.odp")
-        .canonicalize()
-        .unwrap();
-    let open =
-        |p: &Path| crate::viewer(shara2e7_core::open(&std::fs::read(p).unwrap()).unwrap()).unwrap();
-    let first = open(&path);
-    first.invoke_navigate(1);
-    first.set_zoom(1.5);
-    first.set_dark(true);
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("slides-restart-{}", std::process::id()));
-    let cfg = UpdateConfig::with_dirs(
-        "slides",
-        "slides",
-        "2",
-        "https://example.org",
-        [0; 32],
-        dir.join("bin"),
-        dir,
-    );
-    reopen::handoff(
-        &cfg,
-        "2",
-        Some((path.clone(), first.restart_view())),
-        || Ok(()),
-    )
-    .unwrap()
-    .accepted();
-    let (file, data) = reopen::startup(&cfg, false).unwrap();
-    assert_eq!(file, path);
-    let next = open(&file);
-    resume_viewer(&next, &data);
-    assert_eq!(next.get_current(), 1);
-    assert_eq!(next.get_zoom(), 1.5);
-    assert!(next.get_dark());
 }

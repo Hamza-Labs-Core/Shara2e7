@@ -483,7 +483,6 @@ impl State {
     ) -> std::result::Result<(), SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
             tracing::warn!(
-                path = %path.display(),
                 "refusing to save presentation inside managed installation directory"
             );
             return Err(SaveFailure::InsideInstallDir);
