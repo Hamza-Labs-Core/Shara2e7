@@ -147,7 +147,7 @@ fn editor_palette_and_update_banner_wire_check_install_and_dismiss() {
         ui.set_update_phase(UpdatePhase::Available);
         ui.set_update_version("0.2.0".into());
         ui.set_update_message(if rtl {
-            "الإصدار 0.2.0 من شرائح متاح الآن.".into()
+            "الإصدار 0.2.0 من «شرائح» متاح الآن.".into()
         } else {
             "Shara2e7 0.2.0 is available.".into()
         });

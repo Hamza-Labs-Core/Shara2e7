@@ -2,6 +2,7 @@
 // The windows of Shara2e7, compiled by build.rs. The title bar, tokens,
 // window behaviour and UI font come from Maktab-Kit; the slides, the
 // presenter and the editor are the app's own.
+import { Palette as WidgetPalette } from "std-widgets.slint";
 import { Slides } from "viewer.slint";
 import { UpdateBar } from "update-banner.slint";
 import { TitleBar, ChromeKeys, ResizeFrame, Tokens, Accents, KitText, PaletteItem, TooltipLayer, TooltipState, IconButton, AppIcons, UpdatePhase } from "@maktab-kit/kit.slint";
@@ -34,7 +35,7 @@ export component Audience inherits Window {
 }
 
 export component ViewerWindow inherits Window {
-    title: "شرائح  •  Shara2e7";
+    title: "شرائح · Shara2e7";
     // The Maktab title bar from the kit replaces the system caption.
     no-frame: true;
     background: Tokens.base;
@@ -60,6 +61,7 @@ export component ViewerWindow inherits Window {
     in property <bool> presenting;
     in-out property <bool> ui-rtl <=> Tokens.rtl;
     in-out property <bool> dark <=> Tokens.dark;
+    changed dark => { WidgetPalette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
     in property <string> document-name: "شرائح";
     in-out property <string> document-path;
 
@@ -223,6 +225,7 @@ export component ViewerWindow inherits Window {
                     }
                 }
                 view := Slides {
+                standalone: true;
                     vertical-stretch: 1;
                     frozen: root.update-installing;
                     error: root.error;

@@ -15,6 +15,7 @@ component Action inherits Rectangle {
     in property <string> label;
     in property <color> ink;
     in property <bool> primary;
+    in property <color> primary-ink: #ffffff;
     in property <bool> enabled: true;
     callback trigger();
     height: 34px;
@@ -24,7 +25,7 @@ component Action inherits Rectangle {
     background: primary ? (area.has-hover && root.enabled ? Accent.hover : Accent.base) : area.has-hover && root.enabled ? Tokens.surface : transparent;
     title := Text {
         text: root.label;
-        color: root.primary ? #ffffff : root.ink;
+        color: root.primary ? root.primary-ink : root.ink;
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 15px;
@@ -45,6 +46,7 @@ export component Slides inherits Rectangle {
     in property <int> count;
     in property <bool> presenting;
     in property <bool> frozen: false;
+    in property <bool> standalone;
     in-out property <bool> dark;
     callback navigate(int);
     callback step(int);
@@ -87,7 +89,7 @@ export component Slides inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             height: 58px; padding: 12px; spacing: 6px;
-            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; enabled: !root.frozen; trigger => { if !root.frozen { keys.focus(); root.present(); } } }
+            Action { label: root.presenting ? "إنهاء العرض" : "بدء العرض"; primary: true; primary-ink: root.standalone && Tokens.dark ? #101418 : #ffffff; enabled: !root.frozen; trigger => { if !root.frozen { keys.focus(); root.present(); } } }
             VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.info; text: "حول شرائح"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.about(); } } } }
             VerticalLayout { alignment: center; IconButton { size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.dark = !root.dark; } } } }
             Rectangle { horizontal-stretch: 1; }
@@ -109,7 +111,7 @@ export component Slides inherits Rectangle {
                 if root.slide-truncated || root.deck-truncated: Rectangle {
                     height: 30px;
                     background: Tokens.warn-bg;
-                    StateIcon { x: parent.width - 28px; y: 7px; state: StateKind.warning; text: "تعذر عرض بعض المحتوى"; }
+                    StateIcon { x: parent.width - 28px; y: 7px; state: StateKind.warning; text: "تعذّر عرض بعض المحتوى"; }
                     Text {
                         x: 12px;
                         width: parent.width - 48px;
@@ -119,14 +121,20 @@ export component Slides inherits Rectangle {
                         vertical-alignment: center;
                         horizontal-alignment: center;
                         text: root.slide-truncated
-                            ? "تعذر عرض بعض المحتوى في هذه الشريحة · Some content could not be shown"
-                            : "تعذر عرض بعض المحتوى في هذا العرض · Some content could not be shown";
+                            ? "تعذّر عرض بعض المحتوى في هذه الشريحة · Some content could not be shown"
+                            : "تعذّر عرض بعض المحتوى في هذا العرض · Some content could not be shown";
                     }
                 }
                 canvas := Rectangle {
                     if root.error != "": Text { text: root.error; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
                     clip: true; background: root.surface; vertical-stretch: 1;
                     property <float> ratio: max(1,root.frame.width) / max(1,root.frame.height);
+                    if root.standalone && Tokens.dark && !root.presenting && root.frame.width > 0: Rectangle {
+                        x: slide.x - 1px; y: slide.y - 1px;
+                        width: slide.width + 2px; height: slide.height + 2px;
+                        background: Tokens.border-strong;
+                        drop-shadow-color: #00000055; drop-shadow-blur: 10px; drop-shadow-offset-y: 3px;
+                    }
                     slide := Image {
                         source: root.frame; image-fit: fill;
                         width: max(1px,min(canvas.width - 48px,(canvas.height - 48px) * canvas.ratio)) * root.zoom;

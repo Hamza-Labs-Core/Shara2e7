@@ -96,7 +96,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
                                 ui.set_frame(Image::default());
                                 ui.set_error(
                                     if ui.get_ui_rtl() {
-                                        "تعذرت معاينة الشريحة"
+                                        "تعذّرت معاينة الشريحة"
                                     } else {
                                         "Unable to preview this slide"
                                     }
@@ -202,7 +202,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         {
             drop(guard);
             ui.invoke_end_show();
-            ui.set_error("تعذر العرض · Presentation failed".into());
+            ui.set_error("تعذّر العرض · Presentation failed".into());
         }
     });
     let host = ui.as_weak();
@@ -282,7 +282,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 ui.set_following(-1);
                 ui.set_error(
                     if ui.get_ui_rtl() {
-                        "تعذر العرض. تحقق من وجود شريحة ظاهرة."
+                        "تعذّر العرض. تحقّق من وجود شريحة ظاهرة."
                     } else {
                         "Presentation failed. Check that a slide is visible."
                     }
