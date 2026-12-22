@@ -42,6 +42,7 @@ enum EditValue {
 }
 
 struct State {
+    baseline: Vec<shara2e7_core::edit::EditableSlide>,
     inventory: maktab_kit::ooxml::Loss,
     document: crate::store::Document,
     flattened: bool,
@@ -67,6 +68,18 @@ enum SaveFailure {
 }
 
 impl State {
+    fn original_package(&self) -> Option<Vec<u8>> {
+        shara2e7_core::write::with_original_slides(
+            self.document.input()?,
+            &self.baseline,
+            &self.deck,
+        )
+    }
+    fn update_source(&mut self) {
+        self.document.keep_source();
+        self.baseline = self.deck.slides().to_vec();
+    }
+
     fn edit(&self, value: EditValue) -> InspectorEdit {
         InspectorEdit {
             index: self.index,
@@ -485,12 +498,20 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let bytes = write_pptx_bytes(&self.deck).map_err(|_| SaveFailure::Other)?;
+        let package = self.original_package();
+        let retained = package.is_some();
+        let bytes = match package {
+            Some(bytes) => bytes,
+            None => write_pptx_bytes(&self.deck).map_err(|_| SaveFailure::Other)?,
+        };
         shara2e7_core::open(&bytes).map_err(|_| SaveFailure::Other)?;
         write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.document.saved(path.to_owned(), bytes);
+            if retained {
+                self.update_source();
+            }
             self.source = Some(path.to_owned());
             self.deck.mark_clean();
         }
@@ -594,6 +615,7 @@ fn editor_internal(
             .as_ref()
             .into()
     });
+    let recovery = document.recovery_notice(ui.get_ui_rtl());
     let inventory = document
         .input()
         .map(|input| {
@@ -602,6 +624,7 @@ fn editor_internal(
         .unwrap_or_default();
     let state = Rc::new(RefCell::new(State {
         inventory,
+        baseline: deck.slides().to_vec(),
         deck,
         document,
         flattened,
@@ -764,15 +787,17 @@ fn editor_internal(
         {
             return;
         }
-        let Ok(bytes) = write_pptx_bytes(&s.deck) else {
+        let package=s.original_package();
+        let retained=package.is_some();
+        let Ok(bytes) = package.map_or_else(||write_pptx_bytes(&s.deck),Ok) else {
             return;
         };
-        let mut loss = if s.document.imported() {
+        let mut loss = if !retained && s.document.imported() {
             s.inventory.warning(rtl)
         } else {
             String::new()
         };
-        if s.document.imported() && (s.flattened || ui.get_flattened()) {
+        if !retained && s.document.imported() && (s.flattened || ui.get_flattened()) {
             loss.push_str(if rtl {
                 "فُتحت بعض الشرائح كصور. سيستبدل الحفظ محتواها القابل للتحرير بصور."
             } else {
@@ -784,9 +809,9 @@ fn editor_internal(
         });
         match result {
             Ok(()) => {
+                if retained {s.update_source();}else{ui.set_flattened(false);}
                 s.deck.mark_clean();
                 ui.set_dirty(false);
-                ui.set_flattened(false);
             }
             Err(crate::store::Stop::Copy(message)) => {
                 ui.set_copy_only(true);
@@ -902,5 +927,9 @@ fn editor_internal(
         }
     });
     ui.invoke_refresh();
+    if let Some(message) = recovery {
+        ui.set_copy_only(true);
+        ui.set_save_warning(message.into());
+    }
     Ok(ui)
 }

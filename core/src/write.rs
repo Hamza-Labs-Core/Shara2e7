@@ -17,6 +17,100 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+/// Carry original shapes, media, masters and relationships across a background
+/// edit. A flattened preview is never substituted for the source slide here.
+pub fn with_original_slides(
+    input: &[u8],
+    baseline: &[EditableSlide],
+    edited: &DeckSession,
+) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if baseline.len() != edited.slides().len() {
+        return None;
+    }
+    let deck = crate::open(input).ok()?;
+    let crate::DeckSource::Pptx(source) = &deck.inner.source else {
+        return None;
+    };
+    let mut changed = std::collections::HashMap::new();
+    for (index, (old, new)) in baseline.iter().zip(edited.slides()).enumerate() {
+        if old == new {
+            continue;
+        }
+        if old.id != new.id
+            || old.hidden != new.hidden
+            || old.notes != new.notes
+            || old.fade != new.fade
+            || old.elements != new.elements
+            || new.background[3] != 255
+        {
+            return None;
+        }
+        let part = source.slides.get(index)?.as_deref()?;
+        if source
+            .slides
+            .iter()
+            .filter(|p| p.as_deref() == Some(part))
+            .count()
+            != 1
+        {
+            return None;
+        }
+        changed.insert(part, new.background);
+    }
+    if changed.is_empty() {
+        return Some(input.to_vec());
+    }
+    let mut src = ZipArchive::new(Cursor::new(input)).ok()?;
+    let mut dst = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..src.len() {
+        let mut entry = src.by_index(index).ok()?;
+        let name = entry.name().ok()?.into_owned();
+        if name.starts_with("_xmlsignatures/") || name.ends_with("vbaProject.bin") {
+            return None;
+        }
+        if let Some([r, g, b, _]) = changed.remove(name.as_str()) {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).ok()?;
+            let doc = roxmltree::Document::parse(&xml).ok()?;
+            let common = doc
+                .root_element()
+                .children()
+                .find(|n| n.has_tag_name("cSld"))?;
+            let span = if let Some(bg) = common.children().find(|n| n.has_tag_name("bg")) {
+                // Do not silently consume an extension, image or style reference.
+                if bg.descendants().any(|n| {
+                    n.is_element()
+                        && (!matches!(
+                            n.tag_name().name(),
+                            "bg" | "bgPr" | "solidFill" | "srgbClr" | "effectLst"
+                        ) || n.attributes().any(|a| a.name() != "val"))
+                }) {
+                    return None;
+                }
+                bg.range()
+            } else {
+                let start = common.first_element_child()?.range().start;
+                start..start
+            };
+            let fill = format!(
+                r#"<p:bg xmlns:p="{NS_P}" xmlns:a="{NS_A}"><p:bgPr><a:solidFill><a:srgbClr val="{r:02X}{g:02X}{b:02X}"/></a:solidFill></p:bgPr></p:bg>"#
+            );
+            xml.replace_range(span, &fill);
+            dst.start_file(name, SimpleFileOptions::default()).ok()?;
+            dst.write_all(xml.as_bytes()).ok()?;
+        } else {
+            dst.raw_copy_file(entry).ok()?;
+        }
+    }
+    if !changed.is_empty() {
+        return None;
+    }
+    let bytes = dst.finish().ok()?.into_inner();
+    crate::open(&bytes).ok()?;
+    Some(bytes)
+}
+
 const EMU_PER_PX: f64 = 9525.0;
 const MAX_XML_PART_BYTES: usize = 6 * 1024 * 1024;
 const MAX_XML_NODES: usize = 95_000;
@@ -1077,5 +1171,41 @@ mod tests {
         let reloaded_ok = ts.to_deck().unwrap();
         let ok_slide0 = reloaded_ok.slide(0).unwrap();
         assert!(!ok_slide0.truncated);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preserve_slide_package_when_changing_background() {
+    use crate::edit::SlideAspect;
+    use std::io::Read;
+    let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let baseline = session.slides().to_vec();
+    let bytes = write_pptx_bytes(&session).unwrap();
+    let mut writer = ZipWriter::new_append(Cursor::new(bytes)).unwrap();
+    for name in ["ppt/charts/chart1.xml", "ppt/media/movie.mp4"] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"opaque payload").unwrap();
+    }
+    let original = writer.finish().unwrap().into_inner();
+    session.set_slide_background(0, [12, 34, 56, 255]).unwrap();
+    let saved = with_original_slides(&original, &baseline, &session).unwrap();
+    let mut before = ZipArchive::new(Cursor::new(original)).unwrap();
+    let mut after = ZipArchive::new(Cursor::new(saved)).unwrap();
+    assert_eq!(before.len(), after.len());
+    for i in 0..before.len() {
+        let mut part = before.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut a = vec![];
+        let mut b = vec![];
+        part.read_to_end(&mut a).unwrap();
+        after.by_name(&name).unwrap().read_to_end(&mut b).unwrap();
+        if name == "ppt/slides/slide1.xml" {
+            assert!(String::from_utf8(b).unwrap().contains("0C2238"));
+        } else {
+            assert_eq!(a, b, "{name}");
+        }
     }
 }
