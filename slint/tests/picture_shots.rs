@@ -84,7 +84,7 @@ fn picture_tools() {
             .into(),
         );
         let s = ui.get_selection();
-        for name in ["picture", "crop", "objects"] {
+        for name in ["picture", "crop", "objects", "find"] {
             if name == "objects" {
                 ui.set_cropping(false);
                 ui.invoke_bounds(80., 90., 380., 260.);
@@ -97,6 +97,18 @@ fn picture_tools() {
                 }
                 ui.invoke_sweep(0., 0., 960., 540., false);
                 ui.invoke_action(shara2e7_slint::Command::ObjectMiddle);
+            }
+            if name == "find" {
+                let (old, new) = if lang == "ar" {
+                    ("مرافئ", "موانئ")
+                } else {
+                    ("tide", "Harbour")
+                };
+                ui.invoke_navigate(0);
+                ui.set_find_text(old.into());
+                ui.set_replace_text(new.into());
+                ui.invoke_start_finding(true);
+                assert!(ui.get_found_count() > 0);
             }
             if name == "crop" {
                 ui.invoke_crop_to(s.left + 90., s.top + 60., s.w - 150., s.h - 100.);
