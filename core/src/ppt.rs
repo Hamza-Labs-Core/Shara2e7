@@ -2,6 +2,7 @@
 use super::*;
 use paint::{Theme, picture, shape};
 mod editable;
+mod headings;
 mod keep;
 pub(crate) use editable::Media;
 pub(crate) use keep::{layout, theme_of, theme_of_layout};
@@ -117,11 +118,7 @@ impl PptxSource {
             let mut theme = cache.themes[theme_path].clone();
 
             let tables = xml(&self.parts, &self.table_styles_path, &mut b)?;
-            let table_styles = tables
-                .descendants()
-                .filter(|n| n.tag() == "tblStyle")
-                .map(|n| (n.a("styleId"), n))
-                .collect::<HashMap<_, _>>();
+            let table_styles = table_styles(tables.root());
 
             let layers = [
                 master_doc.root_element(),
@@ -535,6 +532,75 @@ fn attr<'a>(nodes: &[N<'a>], name: &str) -> &'a str {
         .map(|n| n.a(name))
         .find(|v| !v.is_empty())
         .unwrap_or("")
+}
+
+/// A table style says "on" where text says "1".
+fn bold_by_style(look: N) -> bool {
+    matches!(look.a("b"), "on" | "1" | "true")
+}
+
+/// What the style of a table says about one of its cells.
+struct CellStyle<'a> {
+    /// The style is one of PowerPoint's own and is not in the file.
+    builtin: bool,
+    /// A heading of such a style that is known to be bold and white on the
+    /// accent colour.
+    header: bool,
+    /// The parts of the style for the cell, the closest first.
+    levels: Vec<N<'a>>,
+}
+
+impl<'a> CellStyle<'a> {
+    fn of(
+        styles: &HashMap<&'a str, N<'a>>,
+        tbl: N<'a>,
+        (i, j): (usize, usize),
+        (rows, columns): (usize, usize),
+    ) -> Self {
+        let tp = tbl.child("tblPr");
+        let id = tp.child("tableStyleId").text().unwrap_or("").trim();
+        let style = styles.get(id).copied().unwrap_or(tbl.document().root());
+        let builtin = !id.is_empty() && !style.is_element() && !id.starts_with("{2D5ABB26");
+        let header = builtin
+            && ((i == 0 && tp.yes("firstRow") && headings::white(id, true))
+                || (j == 0 && tp.yes("firstCol") && headings::white(id, false)));
+        let levels = [
+            (i == 0 && tp.yes("firstRow"), "firstRow"),
+            (i + 1 == rows && tp.yes("lastRow"), "lastRow"),
+            (j == 0 && tp.yes("firstCol"), "firstCol"),
+            (j + 1 == columns && tp.yes("lastCol"), "lastCol"),
+            (
+                tp.yes("bandRow"),
+                if (i + usize::from(tp.yes("firstRow"))) % 2 == 0 {
+                    "band1H"
+                } else {
+                    "band2H"
+                },
+            ),
+            (
+                tp.yes("bandCol"),
+                if j % 2 == 0 { "band1V" } else { "band2V" },
+            ),
+            (true, "wholeTbl"),
+        ]
+        .into_iter()
+        .filter(|(yes, _)| *yes)
+        .map(|(_, tag)| style.child(tag))
+        .collect();
+        Self {
+            builtin,
+            header,
+            levels,
+        }
+    }
+}
+
+/// The table styles of a file by their number.
+fn table_styles<'a>(root: N<'a>) -> HashMap<&'a str, N<'a>> {
+    root.descendants()
+        .filter(|n| n.tag() == "tblStyle")
+        .map(|n| (n.a("styleId"), n))
+        .collect()
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1184,7 +1250,7 @@ impl ContextP<'_> {
                 props.extend_from_slice(&defs);
                 let names = fonts::names(self.theme, &props);
                 let bold = match attr(&props, "b") {
-                    "" => header || font_ref.yes("b"),
+                    "" => header || bold_by_style(font_ref),
                     value => matches!(value, "1" | "true"),
                 };
                 let italic = matches!(attr(&props, "i"), "1" | "true");
@@ -1236,7 +1302,8 @@ impl ContextP<'_> {
                 cell.a("anchor")
             },
             budget,
-        )
+        )?;
+        Ok(())
     }
 
     fn table(
@@ -1263,12 +1330,6 @@ impl ContextP<'_> {
         );
         let tp = tbl.child("tblPr");
         let rtl = tp.yes("rtl");
-        let style_id = tp.child("tableStyleId").text().unwrap_or("").trim();
-        let style = self
-            .table_styles
-            .get(style_id)
-            .copied()
-            .unwrap_or(tbl.document().root());
         let mut y = b.y;
         for (i, row) in rows.iter().enumerate() {
             let mut x = b.x;
@@ -1290,35 +1351,11 @@ impl ContextP<'_> {
                     let x = if rtl { b.x + b.w - (x - b.x) - w } else { x };
                     let frame = Box2::new(x, y, w, h);
                     self.links(cell, frame, s, budget)?;
-                    let builtin = !style_id.is_empty()
-                        && !style.is_element()
-                        && !style_id.starts_with("{2D5ABB26");
-                    let builtin_header = builtin
-                        && ((i == 0 && tp.yes("firstRow")) || (j == 0 && tp.yes("firstCol")));
-                    let mut levels = vec![];
-                    for (yes, tag) in [
-                        (i == 0 && tp.yes("firstRow"), "firstRow"),
-                        (i + 1 == rows.len() && tp.yes("lastRow"), "lastRow"),
-                        (j == 0 && tp.yes("firstCol"), "firstCol"),
-                        (j + 1 == widths.len() && tp.yes("lastCol"), "lastCol"),
-                        (
-                            tp.yes("bandRow"),
-                            if (i + usize::from(tp.yes("firstRow"))) % 2 == 0 {
-                                "band1H"
-                            } else {
-                                "band2H"
-                            },
-                        ),
-                        (
-                            tp.yes("bandCol"),
-                            if j % 2 == 0 { "band1V" } else { "band2V" },
-                        ),
-                        (true, "wholeTbl"),
-                    ] {
-                        if yes {
-                            levels.push(style.child(tag))
-                        }
-                    }
+                    let CellStyle {
+                        builtin,
+                        header: builtin_header,
+                        levels,
+                    } = CellStyle::of(self.table_styles, tbl, (i, j), (rows.len(), widths.len()));
                     let pr = cell.child("tcPr");
                     if shape(
                         &mut s.page.items,

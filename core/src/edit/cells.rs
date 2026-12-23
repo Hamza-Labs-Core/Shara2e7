@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Text in the cells of a table: several cells in one step, where a cell is,
+//! and rows that grow with their text.
+use super::*;
+use crate::{
+    Budget, Slide,
+    fonts::{self, Script},
+    paint::{Pictures, Theme},
+    typography::{self, Paragraph},
+};
+
+/// New paragraphs for one cell: its row, its column and the text.
+pub type CellText = ((usize, usize), Vec<TextParagraph>);
+
+/// The room around the text of a cell in PowerPoint, both sides together.
+const MARGINS: (f32, f32) = (19.2, 9.6);
+
+impl ElementKind {
+    /// The cells from one corner to the other, each once: a merged one counts
+    /// for all of the places it covers. The box grows until no merged cell
+    /// reaches out of it, as in PowerPoint.
+    pub fn cells_between(&self, a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
+        let Self::Table { rows, .. } = self else {
+            return vec![];
+        };
+        let mut top = (a.0.min(b.0), a.1.min(b.1));
+        let mut end = (a.0.max(b.0), a.1.max(b.1));
+        loop {
+            let mut out = vec![];
+            let (mut first, mut last) = (top, end);
+            for row in top.0..=end.0 {
+                for col in top.1..=end.1 {
+                    let cell = self.cell(row, col);
+                    let known = rows.get(cell.0).is_some_and(|row| cell.1 < row.cells.len());
+                    if !known {
+                        continue;
+                    }
+                    if cell == (row, col) {
+                        out.push(cell);
+                    }
+                    let to = self.last_place(cell);
+                    first = (first.0.min(cell.0), first.1.min(cell.1));
+                    last = (last.0.max(to.0), last.1.max(to.1));
+                }
+            }
+            // All the first places of the merged cells are inside now.
+            if (first, last) == (top, end) {
+                return out;
+            }
+            (top, end) = (first, last);
+        }
+    }
+
+    /// The last row and column a cell reaches into.
+    fn last_place(&self, (row, col): (usize, usize)) -> (usize, usize) {
+        let Self::Table { rows, .. } = self else {
+            return (row, col);
+        };
+        let beside = rows[row].cells[col + 1..].iter();
+        let across = beside.take_while(|cell| cell.merged == Merged::Before);
+        (self.last_row(row, col), col + across.count())
+    }
+
+    /// Where a cell is, with what is merged into it, from the corner of the
+    /// table at the top left.
+    pub fn cell_box(&self, (row, col): (usize, usize)) -> Option<Box2> {
+        let Self::Table {
+            rows,
+            col_widths,
+            rtl,
+        } = self
+        else {
+            return None;
+        };
+        let cells = &rows.get(row)?.cells;
+        cells.get(col)?;
+        let (last, right) = self.last_place((row, col));
+        let across = 1 + right - col;
+        let before: f32 = col_widths.iter().take(col).sum();
+        let w: f32 = col_widths.iter().skip(col).take(across).sum();
+        let x = if *rtl {
+            col_widths.iter().sum::<f32>() - before - w
+        } else {
+            before
+        };
+        let y = rows[..row].iter().map(|row| row.height).sum();
+        let h = rows[row..=last].iter().map(|row| row.height).sum();
+        Some(Box2::new(x, y, w, h))
+    }
+
+    /// The last row a cell reaches into.
+    fn last_row(&self, row: usize, col: usize) -> usize {
+        let Self::Table { rows, .. } = self else {
+            return row;
+        };
+        let below = rows.iter().skip(row + 1);
+        let above = |row: &&TableRow| {
+            row.cells
+                .get(col)
+                .is_some_and(|c| c.merged == Merged::Above)
+        };
+        row + below.take_while(above).count()
+    }
+}
+
+impl DeckSession {
+    /// Give cells of a table other paragraphs, as one step. A row becomes
+    /// higher where its text needs it, as in PowerPoint.
+    pub fn set_table_cells(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        mut changes: Vec<CellText>,
+    ) -> Result<()> {
+        ensure!(slide_index < self.slides.len(), "slide index out of range");
+        let slide = &self.slides[slide_index];
+        let el = slide.element(id).context("element not found")?;
+        let ElementKind::Table { rows, .. } = &el.kind else {
+            bail!("element is not a table")
+        };
+        let mut was = (0usize, 0usize);
+        let mut now = (0usize, 0usize);
+        for ((row, col), paragraphs) in &changes {
+            let cell = rows
+                .get(*row)
+                .and_then(|row| row.cells.get(*col))
+                .context("table cell out of range")?;
+            ensure!(
+                cell.merged == Merged::No,
+                "the cell is merged into another one"
+            );
+            validate_paragraphs(paragraphs)?;
+            was.0 = was.0.saturating_add(cell.text_bytes());
+            was.1 = was.1.saturating_add(cell.glyph_count());
+            for p in paragraphs {
+                now.0 = now.0.saturating_add(p.text_bytes());
+                now.1 = now.1.saturating_add(p.glyph_count());
+            }
+        }
+        changes.retain(|((row, col), new)| rows[*row].cells[*col].paragraphs != *new);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let after =
+            |all: usize, was: usize, now: usize| all.saturating_sub(was).saturating_add(now);
+        ensure!(
+            after(slide.body_text_bytes(), was.0, now.0) <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        ensure!(
+            after(slide.body_glyph_count(), was.1, now.1) <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
+        );
+        ensure!(
+            after(self.total_text_bytes(), was.0, now.0) <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        let theme = fragment::theme_behind(slide);
+        let mut next = el.clone();
+        for (cell, paragraphs) in changes {
+            put(&mut next, cell, paragraphs, theme.as_ref());
+        }
+        self.push_undo();
+        *self.slides[slide_index].element_mut(id)? = next;
+        Ok(())
+    }
+}
+
+/// Put the text into the cell, and make its last row higher if the text needs
+/// more room than it did and than there is.
+fn put(
+    el: &mut SlideElement,
+    cell: (usize, usize),
+    new: Vec<TextParagraph>,
+    theme: Option<&Theme>,
+) {
+    let place = el.kind.cell_box(cell);
+    let last = el.kind.last_row(cell.0, cell.1);
+    let ElementKind::Table { rows, .. } = &mut el.kind else {
+        return;
+    };
+    let old = std::mem::replace(&mut rows[cell.0].cells[cell.1].paragraphs, new);
+    let Some(place) = place else { return };
+    let needs = |lines: &[TextParagraph]| height(lines, place.w - MARGINS.0, theme) + MARGINS.1;
+    let needed = needs(&rows[cell.0].cells[cell.1].paragraphs);
+    if needed <= place.h + 0.5 || needed <= needs(&old) {
+        return;
+    }
+    let more = needed - place.h;
+    let b = el.bounds;
+    let taller = Box2::new(b.x, b.y, b.w, b.h + more);
+    if validate_bounds(taller).is_ok() {
+        rows[last].height += more;
+        el.bounds = taller;
+    }
+}
+
+/// How high a text is when its lines are this wide.
+fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
+    let paragraphs = lines
+        .iter()
+        .map(|line| {
+            let px = |size: f32| size.clamp(4., 400.) * 4. / 3.;
+            let first = line.runs.first();
+            let mut p = Paragraph::new(px(first.map_or(18., |run| run.font_size)), line.rtl);
+            let black = [0, 0, 0, 255];
+            if line.bullet && !line.plain_text().trim().is_empty() {
+                p.push(
+                    "• ",
+                    fonts::resolve("Arial", false, false),
+                    p.size,
+                    black,
+                    0,
+                );
+                p.bullet_end = p.text.len();
+            }
+            for (i, run) in line.runs.iter().enumerate() {
+                for (range, script) in fonts::parts(&run.text, line.rtl) {
+                    let name = match (run.font.of(script), theme) {
+                        (None, Some(theme)) if script == Script::Complex => theme.minor.as_str(),
+                        (name, _) => name.unwrap_or_default(),
+                    };
+                    let font = fonts::resolve(name, run.bold, run.italic);
+                    p.push(
+                        &run.text[range],
+                        font,
+                        px(run.font_size),
+                        black,
+                        i as u32 + 1,
+                    );
+                }
+            }
+            p
+        })
+        .collect();
+    let mut pictures = Pictures::default();
+    let mut budget = Budget::for_slide(&mut pictures);
+    let area = Box2::new(0., 0., width.max(1.), 1.);
+    Slide::new(area.w, 1., false)
+        .and_then(|mut page| typography::layout(&mut page, area, paragraphs, 1, "t", &mut budget))
+        .unwrap_or(0.)
+}

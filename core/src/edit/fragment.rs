@@ -165,7 +165,7 @@ struct Look {
 }
 
 /// The theme of the slide a new text comes to.
-fn theme_behind(slide: &EditableSlide) -> Option<crate::paint::Theme> {
+pub(super) fn theme_behind(slide: &EditableSlide) -> Option<crate::paint::Theme> {
     if let Some(layout) = slide.layout.get() {
         return crate::ppt::theme_of_layout(layout.deck.parts()?, &layout.path).ok();
     }

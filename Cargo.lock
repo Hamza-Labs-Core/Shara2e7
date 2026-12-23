@@ -4156,6 +4156,8 @@ dependencies = [
  "slint-build",
  "tempfile",
  "tracing",
+ "unicode-bidi",
+ "unicode-segmentation",
  "url",
  "zip",
 ]

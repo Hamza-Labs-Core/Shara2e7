@@ -118,7 +118,7 @@ fn picture(id: u32, blip: &str, at: [i32; 4]) -> String {
     )
 }
 
-fn frame(id: u32, name: &str, at: [i32; 4], uri: &str, inside: &str) -> String {
+pub fn frame(id: u32, name: &str, at: [i32; 4], uri: &str, inside: &str) -> String {
     let [x, y, w, h] = at;
     format!(
         r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>{}</p:xfrm><a:graphic><a:graphicData uri="{uri}">{inside}</a:graphicData></a:graphic></p:graphicFrame>"#,
