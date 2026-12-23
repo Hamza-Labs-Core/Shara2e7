@@ -2,7 +2,7 @@
 //! Pictures of the picture tools, at twice the size, drawn by the software
 //! renderer without opening a window:
 //! `PICTURE_SHOTS=<folder> cargo test -p shara2e7-slint --test picture_shots -- --ignored`
-use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
 use shara2e7_slint::{EditorWindow, open_deck};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Global, LogicalSize};
@@ -33,6 +33,13 @@ fn settle(ui: &EditorWindow) {
         assert!(Instant::now() < end, "the window did not settle");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn click(ui: &EditorWindow, label: &str) {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.size().width > 0.)
+        .unwrap_or_else(|| panic!("no {label}"))
+        .invoke_accessible_default_action();
 }
 
 fn shoot(ui: &EditorWindow, dir: &Path, name: &str) {
@@ -194,7 +201,14 @@ fn text_format(dir: &Path, docs: &Path) {
             assert_eq!(format.invoke_apply("size".into(), "32".into()), "");
             ui.invoke_palette_run(spacing);
         }
-        find(&ui, name(lang, "تباعد الأحرف", "Letter spacing")).invoke_accessible_default_action();
+        click(
+            &ui,
+            if lang == "ar" {
+                "تباعد الأحرف"
+            } else {
+                "Letter spacing"
+            },
+        );
         shoot(&ui, dir, &format!("spacing-{lang}"));
         ui.hide().unwrap();
     }
