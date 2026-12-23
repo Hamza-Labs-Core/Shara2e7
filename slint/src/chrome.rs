@@ -36,10 +36,21 @@ macro_rules! install {
             }
         });
         ui.on_launch(|index| suite::launch($crate::chrome::APP, index));
-        ui.on_filter_commands(|items, query| {
-            commands::filter(&items, &query, |c: &$crate::PaletteItem| {
+        let weak = ui.as_weak();
+        ui.on_filter_commands(move |items, query| {
+            use slint::Model;
+            let found = commands::filter(&items, &query, |c: &$crate::PaletteItem| {
                 [c.ar.clone(), c.en.clone(), c.keys.clone()]
-            })
+            });
+            // The page is only ever dark in the dark appearance.
+            if weak.upgrade().is_some_and(|ui| ui.get_dark()) {
+                return found;
+            }
+            let rest: Vec<_> = found
+                .iter()
+                .filter(|c| c.id != $crate::dark::COMMAND)
+                .collect();
+            std::rc::Rc::new(slint::VecModel::from(rest)).into()
         });
         snap::install(
             ui,
