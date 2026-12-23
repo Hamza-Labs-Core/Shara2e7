@@ -305,7 +305,8 @@ pub struct Slide {
     pub jumps: Vec<(Box2, usize)>,
     pub truncated: bool,
     /// The lines of the paragraphs, as they were drawn.
-    lines: Vec<typography::TextLine>,
+    #[doc(hidden)]
+    pub lines: Vec<typography::TextLine>,
 }
 impl Slide {
     fn new(w: f32, h: f32, hidden: bool) -> Result<Self> {

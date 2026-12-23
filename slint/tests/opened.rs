@@ -64,6 +64,7 @@ fn slide(width: f32, truncated: bool) -> Slide {
         notes: "Notes".into(),
         paragraphs: vec![],
         jumps: vec![],
+        lines: vec![],
         truncated,
     }
 }
