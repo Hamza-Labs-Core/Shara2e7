@@ -73,6 +73,25 @@ impl Theme {
         }
         t
     }
+    /// A colour of the theme by its name.
+    pub fn scheme(&self, name: &str) -> Color {
+        let key = self
+            .map
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or(match name {
+                "tx1" => "dk1",
+                "bg1" => "lt1",
+                "tx2" => "dk2",
+                "bg2" => "lt2",
+                _ => name,
+            });
+        self.colors.get(key).copied().unwrap_or(if key == "lt1" {
+            [255; 4]
+        } else {
+            [0, 0, 0, 255]
+        })
+    }
     pub fn color(&self, n: N) -> Option<Color> {
         let base = n.children().find(|c| {
             matches!(
@@ -82,20 +101,7 @@ impl Theme {
         })?;
         let v = base.a("val");
         let c = match base.tag() {
-            "schemeClr" => {
-                let key = self.map.get(v).map(String::as_str).unwrap_or(match v {
-                    "tx1" => "dk1",
-                    "bg1" => "lt1",
-                    "tx2" => "dk2",
-                    "bg2" => "lt2",
-                    _ => v,
-                });
-                self.colors.get(key).copied().unwrap_or(if key == "lt1" {
-                    [255; 4]
-                } else {
-                    [0, 0, 0, 255]
-                })
-            }
+            "schemeClr" => self.scheme(v),
             "sysClr" => hex(base.a("lastClr")).unwrap_or(match v {
                 "window" | "btnHighlight" | "highlightText" | "menu" => [255; 4],
                 "highlight" => [0, 120, 215, 255],

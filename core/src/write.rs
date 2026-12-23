@@ -2,8 +2,13 @@
 //! Deterministic OOXML `.pptx` serializer with schema compliance, reader-budget validation,
 //! strict XML escaping, and atomic exclusive-creation saving.
 
-use crate::edit::{
-    DeckSession, EditableSlide, ElementKind, ShapeKind, SlideElement, TextAlign, TextParagraph,
+use crate::{
+    Parts,
+    edit::{
+        Crop, DeckSession, EditableSlide, ElementKind, ShapeKind, SlideElement, TextAlign,
+        TextParagraph, TextRun,
+    },
+    keep::{NS_A, NS_P, NS_R, assemble, escape},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::bail;
@@ -14,6 +19,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 /// Say on the slide's own element whether the show skips it.
@@ -47,6 +53,10 @@ pub fn with_original_slides(
     };
     let mut changed = std::collections::HashMap::new();
     for (index, (old, new)) in baseline.iter().zip(edited.slides()).enumerate() {
+        // Text that lost its link still compares equal.
+        if !crate::keep::same_texts(old, new) {
+            return None;
+        }
         if old == new {
             continue;
         }
@@ -143,28 +153,42 @@ const MAX_SAFE_RATIO: u64 = 180;
 
 const NS_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const NS_P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
-const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 const REL_OFFICE_DOC: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-const REL_SLIDE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
 const REL_LAYOUT: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
 const REL_MASTER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster";
 const REL_THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
-const REL_NOTES: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide";
-const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const REL_TABLE_STYLES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles";
 
 /// Serialize a `DeckSession` to deterministic, reader-compatible `.pptx` archive bytes.
+/// A presentation that was opened from a file keeps the rest of that file.
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
-    let candidate = build_pptx_archive(session, CompressionMethod::Deflated)?;
+    pack(session, &assemble(session)?)
+}
+
+/// The presentation for the clipboard: without the properties of the file,
+/// which are nobody else's business. Also tells what does not come along when
+/// the slides at `away` are not in it.
+pub(crate) fn write_fragment(
+    session: &DeckSession,
+    away: &crate::keep::Places,
+) -> Result<(Vec<u8>, Vec<crate::keep::Lost>)> {
+    let (mut parts, lost) = crate::keep::build(session, away)?;
+    parts.retain(|path, _| !path.starts_with("docProps/") && !path.starts_with("customXml/"));
+    let rels = build_rels_xml(&[("rId1", REL_OFFICE_DOC, "ppt/presentation.xml")]);
+    parts.insert("_rels/.rels".into(), rels.into_bytes().into());
+    Ok((pack(session, &parts)?, lost))
+}
+
+fn pack(session: &DeckSession, parts: &Parts) -> Result<Vec<u8>> {
+    let opened = session.origin.as_ref();
+    check_parts(parts, opened.and_then(crate::Deck::parts))?;
+    let candidate = zip_parts(parts, CompressionMethod::Deflated)?;
     let mut needs_store = false;
     {
         let mut archive = ZipArchive::new(Cursor::new(&candidate))
@@ -181,7 +205,7 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
         }
     }
     let final_bytes = if needs_store {
-        build_pptx_archive(session, CompressionMethod::Stored)?
+        zip_parts(parts, CompressionMethod::Stored)?
     } else {
         candidate
     };
@@ -192,225 +216,115 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     // Validate full materialized reload compatibility (glyphs, layout work, and image pixels).
     let reopened =
         crate::open(&final_bytes).context("serialized presentation failed reader validation")?;
+    // What could not be drawn when it was opened can't be drawn now either.
+    let partial = opened.is_some_and(crate::Deck::any_truncated);
     for idx in 0..reopened.len() {
         let slide = reopened
             .slide(idx)
             .context("serialized slide failed reader materialization")?;
         ensure!(
-            !slide.truncated,
+            partial || !slide.truncated,
             "serialized slide exceeds reader rendering budgets"
         );
     }
     Ok(final_bytes)
 }
 
-fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Result<Vec<u8>> {
+/// Check the limits of the reader for all parts that are not as they were.
+fn check_parts(parts: &Parts, opened: Option<&Parts>) -> Result<()> {
+    ensure!(
+        parts.len() <= MAX_ARCHIVE_ENTRIES,
+        "archive entry count exceeds reader limit"
+    );
+    let size: usize = parts.values().map(|bytes| bytes.len()).sum();
+    ensure!(
+        size <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+        "archive expanded size exceeds 64 MiB reader limit"
+    );
+    for (path, bytes) in parts {
+        let same = opened
+            .and_then(|opened| opened.get(path))
+            .is_some_and(|known| Arc::ptr_eq(known, bytes));
+        if same || !(path.ends_with(".xml") || path.ends_with(".rels")) {
+            continue;
+        }
+        ensure!(
+            bytes.len() <= MAX_XML_PART_BYTES,
+            "XML part exceeds 6 MiB reader limit"
+        );
+        roxmltree::Document::parse_with_options(
+            std::str::from_utf8(bytes).context("invalid UTF-8 XML part")?,
+            roxmltree::ParsingOptions {
+                allow_dtd: false,
+                nodes_limit: 100_000,
+                ..Default::default()
+            },
+        )
+        .with_context(|| format!("invalid XML part {path}"))?;
+    }
+    Ok(())
+}
+
+fn zip_parts(parts: &Parts, method: CompressionMethod) -> Result<Vec<u8>> {
     let opts = SimpleFileOptions::default()
         .compression_method(method)
         .last_modified_time(zip::DateTime::default());
     let mut zip = ZipWriter::new(Cursor::new(Vec::with_capacity(16 * 1024)));
-    let mut entries = 0usize;
-    let mut total_uncompressed = 0usize;
-
-    let mut write_part = |z: &mut ZipWriter<Cursor<Vec<u8>>>,
-                          path: &str,
-                          bytes: &[u8],
-                          is_xml: bool|
-     -> Result<()> {
-        if is_xml {
-            ensure!(
-                bytes.len() <= MAX_XML_PART_BYTES,
-                "XML part exceeds 6 MiB reader limit"
-            );
-            let xml_str = std::str::from_utf8(bytes).context("invalid UTF-8 XML part")?;
-            roxmltree::Document::parse_with_options(
-                xml_str,
-                roxmltree::ParsingOptions {
-                    allow_dtd: false,
-                    nodes_limit: 100_000,
-                    ..Default::default()
-                },
-            )
-            .context("XML part exceeds reader 100k node cap")?;
-        }
-        entries += 1;
-        ensure!(
-            entries <= MAX_ARCHIVE_ENTRIES,
-            "archive entry count exceeds reader limit"
-        );
-        total_uncompressed = total_uncompressed.saturating_add(bytes.len());
-        ensure!(
-            total_uncompressed <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
-            "archive expanded size exceeds 64 MiB reader limit"
-        );
-        z.start_file(path, opts)?;
-        z.write_all(bytes)?;
-        Ok(())
-    };
-
-    write_part(
-        &mut zip,
-        "[Content_Types].xml",
-        build_content_types(session.slides()).as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "_rels/.rels",
-        build_rels_xml(&[("rId1".into(), REL_OFFICE_DOC, "ppt/presentation.xml".into())])
-            .as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "ppt/presentation.xml",
-        build_presentation_xml(session.width(), session.height(), session.slide_count()).as_bytes(),
-        true,
-    )?;
-
-    let mut pres_rels: Vec<(String, &str, String)> = vec![(
-        "rId1".into(),
-        REL_MASTER,
-        "slideMasters/slideMaster1.xml".into(),
-    )];
-    for i in 1..=session.slide_count() {
-        pres_rels.push((
-            format!("rId{}", i + 1),
-            REL_SLIDE,
-            format!("slides/slide{i}.xml"),
-        ));
+    let mut paths: Vec<_> = parts.keys().collect();
+    // The two parts that say what the others are come first.
+    paths.sort_by_key(|path| match path.as_str() {
+        "[Content_Types].xml" => (0, path.as_str()),
+        "_rels/.rels" => (1, path.as_str()),
+        _ => (2, path.as_str()),
+    });
+    for path in paths {
+        zip.start_file(path.as_str(), opts)?;
+        zip.write_all(&parts[path])?;
     }
-    pres_rels.push((
-        format!("rId{}", session.slide_count() + 2),
-        REL_TABLE_STYLES,
-        "tableStyles.xml".into(),
-    ));
-    write_part(
-        &mut zip,
-        "ppt/_rels/presentation.xml.rels",
-        build_rels_xml(&pres_rels).as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "ppt/slideMasters/slideMaster1.xml",
-        build_master_xml().as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "ppt/slideMasters/_rels/slideMaster1.xml.rels",
-        build_rels_xml(&[
-            (
-                "rId1".into(),
-                REL_LAYOUT,
-                "../slideLayouts/slideLayout1.xml".into(),
-            ),
-            ("rId2".into(), REL_THEME, "../theme/theme1.xml".into()),
-        ])
-        .as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "ppt/slideLayouts/slideLayout1.xml",
-        build_layout_xml().as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-        build_rels_xml(&[(
-            "rId1".into(),
-            REL_MASTER,
-            "../slideMasters/slideMaster1.xml".into(),
-        )])
-        .as_bytes(),
-        true,
-    )?;
-    write_part(
-        &mut zip,
-        "ppt/theme/theme1.xml",
-        build_theme_xml().as_bytes(),
-        true,
-    )?;
-    let tbl_styles = format!(
+    Ok(zip.finish()?.into_inner())
+}
+
+/// A presentation of this app before it has slides.
+pub(crate) fn blank_parts(width: f32, height: f32) -> Parts {
+    let styles = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
     );
-    write_part(&mut zip, "ppt/tableStyles.xml", tbl_styles.as_bytes(), true)?;
-
-    // Single deterministic streaming pass over slides, notes, rels, and media.
-    let mut next_img = 1usize;
-    let mut stored: Vec<(&std::sync::Arc<[u8]>, String)> = Vec::new();
-    for (idx, slide) in session.slides().iter().enumerate() {
-        let num = idx + 1;
-        let mut slide_rels: Vec<(String, &str, String)> = vec![(
-            "rId1".into(),
-            REL_LAYOUT,
-            "../slideLayouts/slideLayout1.xml".into(),
-        )];
-        let mut next_rid = 2usize;
-
-        if !slide.notes.is_empty() {
-            let rid = format!("rId{next_rid}");
-            next_rid += 1;
-            slide_rels.push((
-                rid,
-                REL_NOTES,
-                format!("../notesSlides/notesSlide{num}.xml"),
-            ));
-            let notes_xml = build_notes_xml(&slide.notes)?;
-            write_part(
-                &mut zip,
-                &format!("ppt/notesSlides/notesSlide{num}.xml"),
-                notes_xml.as_bytes(),
-                true,
-            )?;
-        }
-
-        let mut img_rids: Vec<(usize, String)> = Vec::new();
-        for (el_idx, el) in slide.elements.iter().enumerate() {
-            if let ElementKind::Image { format, bytes, .. } = &el.kind {
-                // A picture used again is stored once.
-                let known = stored
-                    .iter()
-                    .find(|(kept, _)| std::sync::Arc::ptr_eq(kept, bytes))
-                    .map(|(_, name)| name.clone());
-                let filename = match known {
-                    Some(name) => name,
-                    None => {
-                        let name = format!("image{next_img}.{}", format.extension());
-                        next_img += 1;
-                        write_part(&mut zip, &format!("ppt/media/{name}"), bytes, false)?;
-                        stored.push((bytes, name.clone()));
-                        name
-                    }
-                };
-                let rid = format!("rId{next_rid}");
-                next_rid += 1;
-                slide_rels.push((rid.clone(), REL_IMAGE, format!("../media/{filename}")));
-                img_rids.push((el_idx, rid));
-            }
-        }
-
-        let slide_xml = build_slide_xml(slide, &img_rids)?;
-        let rels_xml = build_rels_xml(&slide_rels);
-        write_part(
-            &mut zip,
-            &format!("ppt/slides/slide{num}.xml"),
-            slide_xml.as_bytes(),
-            true,
-        )?;
-        write_part(
-            &mut zip,
-            &format!("ppt/slides/_rels/slide{num}.xml.rels"),
-            rels_xml.as_bytes(),
-            true,
-        )?;
-    }
-
-    let cursor = zip.finish()?;
-    Ok(cursor.into_inner())
+    [
+        ("[Content_Types].xml", build_content_types()),
+        (
+            "_rels/.rels",
+            build_rels_xml(&[("rId1", REL_OFFICE_DOC, "ppt/presentation.xml")]),
+        ),
+        (
+            "ppt/presentation.xml",
+            build_presentation_xml(width, height),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            build_rels_xml(&[
+                ("rId1", REL_MASTER, "slideMasters/slideMaster1.xml"),
+                ("rId2", REL_TABLE_STYLES, "tableStyles.xml"),
+            ]),
+        ),
+        ("ppt/slideMasters/slideMaster1.xml", build_master_xml()),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+            build_rels_xml(&[
+                ("rId1", REL_LAYOUT, "../slideLayouts/slideLayout1.xml"),
+                ("rId2", REL_THEME, "../theme/theme1.xml"),
+            ]),
+        ),
+        ("ppt/slideLayouts/slideLayout1.xml", build_layout_xml()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            build_rels_xml(&[("rId1", REL_MASTER, "../slideMasters/slideMaster1.xml")]),
+        ),
+        ("ppt/theme/theme1.xml", build_theme_xml()),
+        ("ppt/tableStyles.xml", styles),
+    ]
+    .into_iter()
+    .map(|(path, xml)| (path.to_owned(), xml.into_bytes().into()))
+    .collect()
 }
 
 /// Atomically write raw bytes to `target` using exclusive temporary-file creation (`create_new`),
@@ -547,11 +461,11 @@ pub fn same_file_identity(a: &Path, b: &Path) -> bool {
     false
 }
 
-fn px_to_emu(px: f32) -> i64 {
+pub(crate) fn px_to_emu(px: f32) -> i64 {
     (px as f64 * EMU_PER_PX).round() as i64
 }
 
-fn append_srgb_clr(out: &mut String, c: [u8; 4]) {
+pub(crate) fn append_srgb_clr(out: &mut String, c: [u8; 4]) {
     let hex = format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
     if c[3] == 255 {
         let _ = write!(out, r#"<a:srgbClr val="{hex}"/>"#);
@@ -564,74 +478,31 @@ fn append_srgb_clr(out: &mut String, c: [u8; 4]) {
     }
 }
 
-fn xml_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\t' | '\n' | '\r' => out.push(ch),
-            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn build_rels_xml(entries: &[(String, &str, String)]) -> String {
+fn build_rels_xml(entries: &[(&str, &str, &str)]) -> String {
     let mut s =
         format!(r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{NS_REL}">"#);
     for (id, kind, target) in entries {
         let _ = write!(
             s,
-            r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#,
-            xml_escape(id),
-            xml_escape(kind),
-            xml_escape(target)
+            r#"<Relationship Id="{id}" Type="{kind}" Target="{target}"/>"#
         );
     }
     s.push_str("</Relationships>");
     s
 }
 
-fn build_content_types(slides: &[EditableSlide]) -> String {
-    let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="{NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#
-    );
-    for (idx, slide) in slides.iter().enumerate() {
-        let n = idx + 1;
-        let _ = write!(
-            s,
-            r#"<Override PartName="/ppt/slides/slide{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>"#
-        );
-        if !slide.notes.is_empty() {
-            let _ = write!(
-                s,
-                r#"<Override PartName="/ppt/notesSlides/notesSlide{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>"#
-            );
-        }
-    }
-    s.push_str("</Types>");
-    s
+fn build_content_types() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="{NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/></Types>"#
+    )
 }
 
-fn build_presentation_xml(width: f32, height: f32, slide_count: usize) -> String {
+fn build_presentation_xml(width: f32, height: f32) -> String {
     let cx = px_to_emu(width);
     let cy = px_to_emu(height);
-    let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>"#
-    );
-    for i in 1..=slide_count {
-        let _ = write!(s, r#"<p:sldId id="{}" r:id="rId{}"/>"#, 255 + i, i + 1);
-    }
-    let _ = write!(
-        s,
-        r#"</p:sldIdLst><p:sldSz cx="{cx}" cy="{cy}"/><p:notesSz cx="{cy}" cy="{cx}"/></p:presentation>"#
-    );
-    s
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst/><p:sldSz cx="{cx}" cy="{cy}"/><p:notesSz cx="{cy}" cy="{cx}"/></p:presentation>"#
+    )
 }
 
 fn build_master_xml() -> String {
@@ -646,7 +517,7 @@ fn build_layout_xml() -> String {
     )
 }
 
-fn build_theme_xml() -> String {
+pub(crate) fn build_theme_xml() -> String {
     // ECMA-376 DrawingML compliant: majorFont/minorFont include latin/ea/cs, and each style list
     // in fmtScheme contains the schema-required minimum of 3 entries.
     format!(
@@ -654,11 +525,12 @@ fn build_theme_xml() -> String {
     )
 }
 
-/// Whether a master, layout or theme is the one this writer puts in each file.
+/// Whether a master, layout or theme, also of the notes, is the one this writer puts in each file.
 pub(crate) fn is_own_design(part: &[u8]) -> bool {
     [build_master_xml(), build_layout_xml(), build_theme_xml()]
         .iter()
         .any(|own| own.as_bytes() == part)
+        || crate::keep::is_own_notes_master(part)
 }
 
 fn check_xml_budget(out: &str, nodes: usize) -> Result<()> {
@@ -670,45 +542,7 @@ fn check_xml_budget(out: &str, nodes: usize) -> Result<()> {
     Ok(())
 }
 
-fn append_xml_escaped(out: &mut String, input: &str, nodes: usize) -> Result<()> {
-    check_xml_budget(out, nodes)?;
-    for ch in input.chars() {
-        let piece: &str = match ch {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            '\'' => "&apos;",
-            '\t' | '\n' | '\r' => {
-                let len = ch.len_utf8();
-                ensure!(
-                    out.len().saturating_add(len) <= MAX_XML_PART_BYTES,
-                    "XML part exceeds 6 MiB reader limit"
-                );
-                out.push(ch);
-                continue;
-            }
-            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => continue,
-            c => {
-                let len = c.len_utf8();
-                ensure!(
-                    out.len().saturating_add(len) <= MAX_XML_PART_BYTES,
-                    "XML part exceeds 6 MiB reader limit"
-                );
-                out.push(c);
-                continue;
-            }
-        };
-        ensure!(
-            out.len().saturating_add(piece.len()) <= MAX_XML_PART_BYTES,
-            "XML part exceeds 6 MiB reader limit"
-        );
-        out.push_str(piece);
-    }
-    Ok(())
-}
-
-fn build_notes_xml(notes: &str) -> Result<String> {
+pub(crate) fn build_notes_xml(notes: &str) -> Result<String> {
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><p:notes xmlns:a="{NS_A}" xmlns:p="{NS_P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>"#
     );
@@ -716,7 +550,7 @@ fn build_notes_xml(notes: &str) -> Result<String> {
     for line in notes.split('\n') {
         nodes = nodes.saturating_add(4);
         s.push_str("<a:p><a:r><a:t>");
-        append_xml_escaped(&mut s, line, nodes)?;
+        s.push_str(&escape(line));
         s.push_str("</a:t></a:r></a:p>");
         check_xml_budget(&s, nodes)?;
     }
@@ -725,81 +559,7 @@ fn build_notes_xml(notes: &str) -> Result<String> {
     Ok(s)
 }
 
-fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Result<String> {
-    ensure!(
-        slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
-        "slide text exceeds reader typography work budget"
-    );
-    ensure!(
-        slide.body_glyph_count() <= crate::edit::MAX_SLIDE_GLYPHS,
-        "slide text exceeds reader glyph budget"
-    );
-    let show_attr = if slide.hidden { r#" show="0""# } else { "" };
-    let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show_attr}><p:cSld><p:bg><p:bgPr><a:solidFill>"#
-    );
-    append_srgb_clr(&mut s, slide.background);
-    s.push_str(
-        r#"</a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
-    );
-    let mut nodes = 16usize;
-
-    let mut open: &[u64] = &[];
-    let mut group_id = slide.elements.len() + 2;
-    for (el_idx, el) in slide.elements.iter().enumerate() {
-        let shape_id = el_idx + 2;
-        let shared = open
-            .iter()
-            .zip(&el.groups)
-            .take_while(|(a, b)| a == b)
-            .count();
-        for _ in shared..open.len() {
-            s.push_str("</p:grpSp>");
-        }
-        for depth in shared..el.groups.len() {
-            let around = &el.groups[..=depth];
-            let members = slide.elements[el_idx..]
-                .iter()
-                .take_while(|el| el.groups.starts_with(around));
-            nodes = nodes.saturating_add(10);
-            append_group_xml(&mut s, group_id, members);
-            group_id += 1;
-        }
-        open = &el.groups;
-        let rid = img_rids
-            .iter()
-            .find(|(idx, _)| *idx == el_idx)
-            .map(|(_, r)| r.as_str());
-        append_element_xml(&mut s, &mut nodes, shape_id, el, rid)?;
-    }
-
-    for _ in open {
-        s.push_str("</p:grpSp>");
-    }
-    s.push_str("</p:spTree></p:cSld>");
-    if slide.fade {
-        s.push_str("<p:transition><p:fade/></p:transition>");
-    }
-    s.push_str("</p:sld>");
-    check_xml_budget(&s, nodes)?;
-    Ok(s)
-}
-
-/// Objects in a group keep the coordinates of the slide.
-fn append_group_xml<'a>(
-    out: &mut String,
-    id: usize,
-    members: impl Iterator<Item = &'a SlideElement>,
-) {
-    let b = crate::edit::frame_of(members).unwrap_or(rosoom_core::Box2::new(0., 0., 1., 1.));
-    let [x, y, cx, cy] = [b.x, b.y, b.w, b.h].map(px_to_emu);
-    let _ = write!(
-        out,
-        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{cx}" cy="{cy}"/></a:xfrm></p:grpSpPr>"#
-    );
-}
-
-fn append_element_xml(
+pub(crate) fn append_element_xml(
     out: &mut String,
     nodes: &mut usize,
     shape_id: usize,
@@ -810,6 +570,7 @@ fn append_element_xml(
     let y = px_to_emu(el.bounds.y);
     let cx = px_to_emu(el.bounds.w);
     let cy = px_to_emu(el.bounds.h);
+    check_xml_budget(out, *nodes)?;
     let rot_attr = if el.rotation_deg.abs() > 1e-3 {
         format!(r#" rot="{}""#, (el.rotation_deg * 60000.0).round() as i64)
     } else {
@@ -825,7 +586,7 @@ fn append_element_xml(
         } => {
             *nodes = nodes.saturating_add(24);
             let prst = match shape {
-                ShapeKind::TextBox | ShapeKind::Rect => "rect",
+                ShapeKind::TextBox | ShapeKind::Rect | ShapeKind::Other => "rect",
                 ShapeKind::RoundRect => "roundRect",
                 ShapeKind::Ellipse => "ellipse",
                 ShapeKind::Diamond => "diamond",
@@ -913,39 +674,98 @@ fn append_element_xml(
                     out,
                     r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
                 );
-                append_xml_escaped(out, alt, *nodes)?;
+                out.push_str(&escape(alt));
                 let locks = if *lock_ratio {
                     r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>"#
                 } else {
                     "<p:cNvPicPr/>"
                 };
-                let mut cuts = String::new();
-                if !crop.is_none() {
-                    cuts.push_str("<a:srcRect");
-                    for (side, cut) in [
-                        ("l", crop.left),
-                        ("t", crop.top),
-                        ("r", crop.right),
-                        ("b", crop.bottom),
-                    ] {
-                        let cut = (cut * 100_000.).round() as i32;
-                        if cut != 0 {
-                            let _ = write!(cuts, r#" {side}="{cut}""#);
-                        }
-                    }
-                    cuts.push_str("/>");
-                }
+                let cuts = if crop.is_none() {
+                    String::new()
+                } else {
+                    crop_xml(crop)
+                };
                 let _ = write!(
                     out,
                     r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/>{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
                 );
             }
         }
+        ElementKind::Kept { .. } => anyhow::bail!("an object without its file"),
     }
     check_xml_budget(out, *nodes)
 }
 
-fn append_paragraphs_xml(
+pub(crate) fn crop_xml(crop: &Crop) -> String {
+    let mut xml = String::from("<a:srcRect");
+    for (side, cut) in [
+        ("l", crop.left),
+        ("t", crop.top),
+        ("r", crop.right),
+        ("b", crop.bottom),
+    ] {
+        let cut = (cut * 100_000.).round() as i32;
+        if cut != 0 {
+            let _ = write!(xml, r#" {side}="{cut}""#);
+        }
+    }
+    xml.push_str("/>");
+    xml
+}
+
+/// Whether the paragraph can have its line breaks written out, which makes
+/// more pieces of it than it has runs.
+pub(crate) fn breaks_fit(p: &TextParagraph) -> bool {
+    let pieces = p
+        .runs
+        .iter()
+        .map(|run| 2 * run.text.matches('\n').count() + 1);
+    pieces.sum::<usize>() <= crate::edit::MAX_RUNS_PER_PARAGRAPH
+}
+
+/// The look of a run, as an element with this name.
+pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
+    let sz = (run.font_size.clamp(4.0, 400.0) * 100.0).round() as u32;
+    let mut out = format!(r#"<a:{tag} sz="{sz}""#);
+    for (on, mark) in [
+        (run.bold, r#" b="1""#),
+        (run.italic, r#" i="1""#),
+        (run.underline, r#" u="sng""#),
+    ] {
+        if on {
+            out.push_str(mark);
+        }
+    }
+    out.push_str("><a:solidFill>");
+    append_srgb_clr(&mut out, run.color);
+    out.push_str("</a:solidFill>");
+    if let Some(family) = run.font.name() {
+        let _ = write!(
+            out,
+            r#"<a:latin typeface="{family}"/><a:cs typeface="{family}"/>"#
+        );
+    }
+    let _ = write!(out, "</a:{tag}>");
+    out
+}
+
+/// A run with `style`, its `rPr`. With `breaks`, lines end with real breaks.
+pub(crate) fn append_run_xml(out: &mut String, run: &TextRun, style: &str, breaks: bool) {
+    if !breaks || !run.text.contains('\n') {
+        let _ = write!(out, "<a:r>{style}<a:t>{}</a:t></a:r>", escape(&run.text));
+        return;
+    }
+    for (i, line) in run.text.split('\n').enumerate() {
+        if i > 0 {
+            let _ = write!(out, "<a:br>{style}</a:br>");
+        }
+        if !line.is_empty() {
+            let _ = write!(out, "<a:r>{style}<a:t>{}</a:t></a:r>", escape(line));
+        }
+    }
+}
+
+pub(crate) fn append_paragraphs_xml(
     out: &mut String,
     nodes: &mut usize,
     paragraphs: &[TextParagraph],
@@ -966,28 +786,10 @@ fn append_paragraphs_xml(
             out.push_str("<a:buNone/>");
         }
         out.push_str("</a:pPr>");
+        let breaks = breaks_fit(p);
         for run in &p.runs {
-            *nodes = nodes.saturating_add(7);
-            let sz = (run.font_size.clamp(4.0, 400.0) * 100.0).round() as u32;
-            let b_attr = if run.bold { r#" b="1""# } else { "" };
-            let i_attr = if run.italic { r#" i="1""# } else { "" };
-            let u_attr = if run.underline { r#" u="sng""# } else { "" };
-            let _ = write!(
-                out,
-                r#"<a:r><a:rPr sz="{sz}"{b_attr}{i_attr}{u_attr}><a:solidFill>"#
-            );
-            append_srgb_clr(out, run.color);
-            out.push_str("</a:solidFill>");
-            if let Some(family) = run.font.name() {
-                *nodes = nodes.saturating_add(2);
-                let _ = write!(
-                    out,
-                    r#"<a:latin typeface="{family}"/><a:cs typeface="{family}"/>"#
-                );
-            }
-            out.push_str("</a:rPr><a:t>");
-            append_xml_escaped(out, &run.text, *nodes)?;
-            out.push_str("</a:t></a:r>");
+            *nodes = nodes.saturating_add(9);
+            append_run_xml(out, run, &run_style(run, "rPr"), breaks);
             check_xml_budget(out, *nodes)?;
         }
         out.push_str("</a:p>");
@@ -1007,7 +809,6 @@ mod tests {
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
     use crate::edit::{SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
-    use std::sync::Arc;
 
     fn tiny_png() -> Vec<u8> {
         let mut buf = Vec::new();
@@ -1050,6 +851,7 @@ mod tests {
                 rtl: true,
                 col_widths: vec![210.0, 210.0],
                 rows: vec![TableRow {
+                    origin: Default::default(),
                     height: 45.0,
                     cells: vec![
                         TableCell::text("البند", true),
@@ -1213,8 +1015,10 @@ mod tests {
         // Bulleted paragraph enforces 255-run cap (256 runs rejected; 255 + bullet reloads cleanly).
         let mut rs = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
         let make_bulleted = |count: usize| TextParagraph {
+            origin: Default::default(),
             runs: (0..count)
                 .map(|_| crate::edit::TextRun {
+                    origin: Default::default(),
                     font: Default::default(),
                     text: "a".into(),
                     font_size: 12.0,

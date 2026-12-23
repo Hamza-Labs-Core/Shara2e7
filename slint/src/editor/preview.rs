@@ -205,7 +205,7 @@ pub(super) fn install(
         let img = s
             .deck
             .single_slide(idx as usize)
-            .and_then(|one| Page::Edited(one).slide())
+            .and_then(|one| Page::Edited(Box::new(one)).slide())
             .and_then(|page| pane_picture(&page, dark))
             .map(Image::from_rgba8_premultiplied)
             .unwrap_or_default();

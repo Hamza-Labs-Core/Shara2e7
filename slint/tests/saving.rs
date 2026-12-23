@@ -10,7 +10,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
 use std::{
     cell::RefCell,
-    io::{Cursor, Read},
+    io::{Cursor, Read, Write},
     path::Path,
     rc::Rc,
     time::{Duration, Instant},
@@ -62,9 +62,35 @@ fn files(dir: &Path) -> usize {
     std::fs::read_dir(dir).unwrap().count()
 }
 
+/// The same presentation with a name in it that PowerPoint does not use. The
+/// editor can't put such a file together again.
+fn unusual() -> Vec<u8> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(DECK)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(vec![]));
+    for i in 0..zip.len() {
+        let mut part = zip.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut data = vec![];
+        part.read_to_end(&mut data).unwrap();
+        if name == "ppt/presentation.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            let new = xml
+                .replace("<p:", "<deck:")
+                .replace("</p:", "</deck:")
+                .replace("xmlns:p=", "xmlns:deck=");
+            assert_ne!(xml, new);
+            data = new.into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
 /// Every part is the original byte for byte. Only the first slide says, once,
 /// whether the show skips it.
-fn only_visibility_differs(saved: &[u8], show: &str) {
+fn only_visibility_differs(original: &[u8], saved: &[u8], show: &str) {
     let parts = |bytes: &[u8]| {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
         (0..zip.len())
@@ -77,7 +103,7 @@ fn only_visibility_differs(saved: &[u8], show: &str) {
             })
             .collect::<Vec<_>>()
     };
-    let (before, after) = (parts(DECK), parts(saved));
+    let (before, after) = (parts(original), parts(saved));
     assert_eq!(before.len(), after.len());
     let attribute = format!(r#" show="{show}""#);
     for ((name, old), (saved_name, new)) in before.iter().zip(&after) {
@@ -114,14 +140,14 @@ fn an_edit_the_file_can_keep_is_saved_without_a_question() {
     assert!(!ui.get_dirty());
     let saved = std::fs::read(&path).unwrap();
     assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
-    only_visibility_differs(&saved, "0");
+    only_visibility_differs(DECK, &saved, "0");
     // The same window saves again over its own file.
     ui.invoke_action(Command::Visibility);
     ctrl_s(&ui);
     assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
     let saved = std::fs::read(&path).unwrap();
     assert!(!shara2e7_core::open(&saved).unwrap().is_hidden(0));
-    only_visibility_differs(&saved, "1");
+    only_visibility_differs(DECK, &saved, "1");
     assert_eq!(files(dir.path()), 1, "nothing is left beside the file");
     ui.hide().unwrap();
 }
@@ -166,12 +192,40 @@ fn a_file_changed_elsewhere_is_never_overwritten_silently() {
     ui.hide().unwrap();
 }
 
+/// An edit is saved into the open file, and the rest of the file stays.
+fn an_edited_file_keeps_its_design_without_a_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let theme = |bytes: Vec<u8>| {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut data = vec![];
+        let mut part = zip.by_name("ppt/theme/theme1.xml").unwrap();
+        part.read_to_end(&mut data).unwrap();
+        data
+    };
+    for notes in ["new", "newer"] {
+        ui.invoke_notes_changed(notes.into());
+        ctrl_s(&ui);
+        assert_eq!(ui.get_save_warning(), "");
+        assert!(!ui.get_dirty(), "{}", ui.get_error());
+        let saved = std::fs::read(&path).unwrap();
+        let deck = shara2e7_core::open(&saved).unwrap();
+        assert_eq!(deck.slide(0).unwrap().notes, notes);
+        assert!(theme(saved) == theme(DECK.to_vec()));
+    }
+    ui.hide().unwrap();
+}
+
 /// The question names what goes, once. A save that keeps the file as it was
 /// asks nothing, and does not count as an answer.
 fn what_a_save_loses_is_named_before_it_is_lost() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Tideline.pptx");
-    std::fs::write(&path, DECK).unwrap();
+    let original = unusual();
+    std::fs::write(&path, &original).unwrap();
     let ui = open(&path);
     settled(&ui);
     let save_as = |ui: &EditorWindow| press(ui, Key::F12);
@@ -180,7 +234,7 @@ fn what_a_save_loses_is_named_before_it_is_lost() {
     assert!(ui.get_writing() && ui.get_losing().is_empty());
     let kept = dir.path().join("kept.pptx");
     assert!(ui.invoke_save_to(kept.to_str().unwrap().into(), false));
-    only_visibility_differs(&std::fs::read(&kept).unwrap(), "0");
+    only_visibility_differs(&original, &std::fs::read(&kept).unwrap(), "0");
     press(&ui, Key::Escape);
 
     ui.invoke_notes_changed("new".into());
@@ -339,10 +393,8 @@ fn pictures_survive_a_save_to_the_open_file() {
     assert!(ui.invoke_flush());
     ui.invoke_describe("The harbour at dawn".into());
     ctrl_s(&ui);
-    // The deck has a theme, so the question comes first.
-    assert!(ui.get_save_warning().starts_with("Replacing the file"));
-    press(&ui, Key::Tab);
-    press(&ui, Key::Return);
+    // The rest of the file stays, so there is nothing to ask.
+    assert_eq!(ui.get_save_warning(), "");
     assert!(!ui.get_dirty(), "{}", ui.get_error());
     let crop = Crop {
         left: 0.25,
@@ -376,6 +428,7 @@ fn ctrl_s_writes_the_open_file() {
     i_slint_backend_testing::init_integration_test_with_system_time();
     an_edit_the_file_can_keep_is_saved_without_a_question();
     a_file_changed_elsewhere_is_never_overwritten_silently();
+    an_edited_file_keeps_its_design_without_a_question();
     what_a_save_loses_is_named_before_it_is_lost();
     an_interrupted_save_is_offered_once();
     saving_for_an_update_writes_the_open_file();
