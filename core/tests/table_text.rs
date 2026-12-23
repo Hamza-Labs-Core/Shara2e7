@@ -181,7 +181,7 @@ fn a_heading_of_another_style_is_other_text() {
     let grid = "{5940675A-B579-460E-94D1-54222C63F5DA}";
     let light = "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}";
     let nobody = "{00000000-1111-2222-3333-444444444444}";
-    let medium_1 = "{793d81cf-94f2-401a-ba57-92f5a7b2d0c5}";
+    let medium_1 = "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}";
     for (style, row, column) in [
         (MEDIUM, true, true),
         (medium_1, true, false),
