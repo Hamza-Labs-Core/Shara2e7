@@ -40,6 +40,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     let after = |path: &str, xml: &str| p().swap(path, END, &format!("</p:cSld>{xml}</p:sld>"));
     let steps = r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst/></p:cTn></p:par></p:tnLst></p:timing>"#;
 
+    check(
+        "a cropped picture",
+        p().swap(
+            S2,
+            "<a:stretch>",
+            r#"<a:srcRect l="10000" b="25000"/><a:stretch>"#,
+        ),
+        &[],
+    );
     check("animation", after(S3, steps), &[(Animations, &[3])]);
     check(
         "an empty root step",

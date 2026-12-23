@@ -9,6 +9,9 @@ use std::collections::{HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod picture;
+pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
+
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
 /// Maximum elements permitted on a single slide.
@@ -19,15 +22,19 @@ pub const MAX_UNDO_STEPS: usize = 100;
 pub const MAX_UNDO_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum raw bytes for a single embedded image (8 MiB).
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum total embedded media bytes across the entire deck (16 MiB).
-pub const MAX_DECK_MEDIA_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum total embedded media bytes across the entire deck (24 MiB, inside
+/// the reader's 32 MiB file limit).
+pub const MAX_DECK_MEDIA_BYTES: usize = 24 * 1024 * 1024;
+/// Maximum image bytes held by the deck and its undo history together (96 MiB),
+/// so that a full deck can still undo a replaced picture.
+pub const MAX_RETAINED_MEDIA_BYTES: usize = 4 * MAX_DECK_MEDIA_BYTES;
 /// Maximum speaker notes bytes per slide (64 KiB; safely under the 6 MiB XML part limit).
 pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
 /// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
 pub const MAX_SLIDE_BODY_TEXT_BYTES: usize = 64 * 1024;
 /// Maximum Unicode scalar glyphs per slide (safely under reader's 32,768 glyph budget).
 pub const MAX_SLIDE_GLYPHS: usize = 30_000;
-/// Maximum aggregate decoded image pixels per slide (matches reader's 33,554,432 pixel budget).
+/// Maximum aggregate drawn image pixels per slide (matches reader's 33,554,432 pixel budget).
 pub const MAX_SLIDE_IMAGE_PIXELS: u64 = 33_554_432;
 /// Maximum aggregate text bytes across all slides, notes, shapes, and tables (4 MiB).
 pub const MAX_DECK_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -611,6 +618,30 @@ impl TableRow {
 pub enum ImageFormat {
     Png,
     Jpeg,
+    Gif,
+    Bmp,
+}
+
+impl ImageFormat {
+    /// Recognize an encoding PowerPoint and the slide renderer both read.
+    pub(crate) fn of(bytes: &[u8]) -> Option<Self> {
+        match image::guess_format(bytes).ok()? {
+            image::ImageFormat::Png => Some(Self::Png),
+            image::ImageFormat::Jpeg => Some(Self::Jpeg),
+            image::ImageFormat::Gif => Some(Self::Gif),
+            image::ImageFormat::Bmp => Some(Self::Bmp),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Gif => "gif",
+            Self::Bmp => "bmp",
+        }
+    }
 }
 
 /// Content variants for a slide element.
@@ -632,6 +663,10 @@ pub enum ElementKind {
         /// Shared immutable image payload so undo snapshots never duplicate media buffers.
         bytes: Arc<[u8]>,
         alt: String,
+        /// The parts cut away; `bounds` is the frame of what stays visible.
+        crop: Crop,
+        /// Resizing by a corner keeps the proportions.
+        lock_ratio: bool,
     },
 }
 
@@ -838,6 +873,7 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
+            let room = (remaining, remaining_text);
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => {
                     src.editable(i, &mut remaining, &mut remaining_text)?
@@ -845,15 +881,25 @@ impl DeckSession {
                 _ => None,
             };
             session.slides[i].origin = Some(i);
-            pictures.push(native.is_none());
-            if let Some(source) = native {
+            let paper = session.slides[i].background;
+            let mut place = |source: EditableSlide| -> Result<()> {
                 session.slides[i].fade = source.fade;
                 session.set_slide_background(i, source.background)?;
                 for el in source.elements {
                     let id = session.add_element(i, el.bounds, el.kind)?;
                     session.slides[i].element_mut(id)?.rotation_deg = el.rotation_deg;
                 }
-            } else {
+                Ok(())
+            };
+            // More than the editor holds on one slide makes a picture of this
+            // slide only.
+            let placed = native.is_some_and(|source| place(source).is_ok());
+            pictures.push(!placed);
+            if !placed {
+                session.slides[i].elements.clear();
+                session.slides[i].background = paper;
+                session.slides[i].fade = false;
+                (remaining, remaining_text) = room;
                 session.add_element(
                     i,
                     slide.canvas(),
@@ -861,6 +907,8 @@ impl DeckSession {
                         format: ImageFormat::Png,
                         bytes: raster(&slide)?.into(),
                         alt: String::new(),
+                        crop: Crop::default(),
+                        lock_ratio: true,
                     },
                 )?;
             }
@@ -1170,7 +1218,14 @@ impl DeckSession {
         validate_bounds(bounds)?;
         match &kind {
             ElementKind::Shape { paragraphs, .. } => validate_paragraphs(paragraphs)?,
-            ElementKind::Image { bytes, format, alt } => {
+            ElementKind::Image {
+                bytes,
+                format,
+                alt,
+                crop,
+                ..
+            } => {
+                ensure!(crop.valid(), "nothing left of the picture");
                 ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
                 let new_pixels = validate_image_payload(*format, bytes)?;
                 ensure!(
@@ -1890,7 +1945,7 @@ impl DeckSession {
             }
         }
         while self.history_bytes > MAX_UNDO_BYTES
-            || self.retained_media_bytes() > MAX_DECK_MEDIA_BYTES
+            || self.retained_media_bytes() > MAX_RETAINED_MEDIA_BYTES
         {
             if let Some(evicted) = self.redo.pop_front() {
                 self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
@@ -1955,11 +2010,7 @@ fn slide_image_pixels(slide: &EditableSlide) -> Result<u64> {
     let mut total = 0u64;
     for el in &slide.elements {
         if let ElementKind::Image { bytes, .. } = &el.kind {
-            let reader = image::ImageReader::new(Cursor::new(bytes.as_ref()))
-                .with_guessed_format()
-                .context("inspect slide image dimensions")?;
-            let (w, h) = reader.into_dimensions()?;
-            total = total.saturating_add(u64::from(w).saturating_mul(u64::from(h)));
+            total = total.saturating_add(picture::image_pixels(bytes)?);
         }
     }
     Ok(total)
@@ -1974,6 +2025,8 @@ fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<u64> {
     let expected = match format {
         ImageFormat::Png => image::ImageFormat::Png,
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        ImageFormat::Bmp => image::ImageFormat::Bmp,
     };
     ensure!(reader.format() == Some(expected), "image format mismatch");
     let mut limits = image::Limits::default();
@@ -1993,7 +2046,7 @@ fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<u64> {
         "decoded image exceeds 64 MiB allocation limit"
     );
     let _decoded = image::DynamicImage::from_decoder(decoder).context("corrupt image payload")?;
-    Ok(pixels)
+    Ok(picture::drawn_pixels(w, h))
 }
 
 #[cfg(test)]
@@ -2225,6 +2278,8 @@ mod tests {
                     format: ImageFormat::Png,
                     bytes: Arc::from(b"\x89PNG\r\n\x1a\nnot-valid-chunks".as_slice()),
                     alt: String::new(),
+                    crop: Crop::default(),
+                    lock_ratio: true,
                 },
             )
             .is_err()

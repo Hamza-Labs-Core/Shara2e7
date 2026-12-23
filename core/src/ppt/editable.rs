@@ -3,7 +3,7 @@
 //! Use the viewer raster for artwork that cannot be expressed by DeckSession.
 use super::*;
 use crate::edit::{
-    EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
+    Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH,
     MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, ShapeKind, SlideElement, TableCell, TableRow,
     TextAlign, TextFont, TextParagraph, TextRun,
@@ -11,6 +11,16 @@ use crate::edit::{
 
 fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
     theme.color(node.child("solidFill"))
+}
+
+fn crop_of(cut: N) -> Crop {
+    let side = |k| cut.num(k, 0.) / 100_000.;
+    Crop {
+        left: side("l"),
+        top: side("t"),
+        right: side("r"),
+        bottom: side("b"),
+    }
 }
 
 fn unsupported(n: N, theme: &Theme) -> bool {
@@ -61,11 +71,10 @@ fn unsupported(n: N, theme: &Theme) -> bool {
                 || n.child("style").is_element()
         }
         "blipFill" => n.parent().is_none_or(|p| p.tag() != "pic"),
-        "custGeom" | "gradFill" | "pattFill" | "grpFill" | "srcRect" | "tile" | "oleObj"
-        | "chart" | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "duotone"
-        | "prstDash" | "custDash" | "headEnd" | "tailEnd" | "highlight" | "scene3d" | "sp3d" => {
-            true
-        }
+        "srcRect" => !crop_of(n).valid(),
+        "custGeom" | "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart"
+        | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "duotone" | "prstDash"
+        | "custDash" | "headEnd" | "tailEnd" | "highlight" | "scene3d" | "sp3d" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -574,17 +583,15 @@ impl PptxSource {
                     }
                     let key = rel.ids.get(id).context("missing picture")?;
                     let bytes = self.parts.get(key).context("missing media")?;
-                    if !bytes.starts_with(b"\x89PNG") && !bytes.starts_with(&[255, 216]) {
+                    let Some(format) = ImageFormat::of(bytes) else {
                         return Ok(None);
-                    }
+                    };
                     ElementKind::Image {
-                        format: if bytes.starts_with(b"\x89PNG") {
-                            ImageFormat::Png
-                        } else {
-                            ImageFormat::Jpeg
-                        },
+                        format,
                         bytes: bytes.as_slice().into(),
                         alt: n.find("cNvPr").a("descr").into(),
+                        crop: crop_of(n.child("blipFill").child("srcRect")),
+                        lock_ratio: n.find("picLocks").yes("noChangeAspect"),
                     }
                 }
                 _ => return Ok(None),

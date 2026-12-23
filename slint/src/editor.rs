@@ -18,6 +18,7 @@ use std::{
 };
 
 mod opened;
+mod pictures;
 mod preview;
 mod saving;
 #[cfg(test)]
@@ -98,6 +99,22 @@ impl State {
                 let el = self.element()?;
                 let id = el.id;
                 let mut b = el.bounds;
+                if matches!(
+                    field,
+                    Geometry::CropLeft
+                        | Geometry::CropTop
+                        | Geometry::CropRight
+                        | Geometry::CropBottom
+                ) {
+                    return self.crop_side(field, value);
+                }
+                let locked = matches!(
+                    el.kind,
+                    ElementKind::Image {
+                        lock_ratio: true,
+                        ..
+                    }
+                );
                 match field {
                     Geometry::Left if value != b.x => {
                         return self.deck.move_element(edit.index, id, value - b.x, 0.);
@@ -107,9 +124,20 @@ impl State {
                         return self.deck.move_element(edit.index, id, 0., value - b.y);
                     }
                     Geometry::Top => return Ok(()),
-                    Geometry::Width => b.w = value,
-                    Geometry::Height => b.h = value,
+                    Geometry::Width => {
+                        if locked {
+                            b.h *= value / b.w;
+                        }
+                        b.w = value;
+                    }
+                    Geometry::Height => {
+                        if locked {
+                            b.w *= value / b.h;
+                        }
+                        b.h = value;
+                    }
                     Geometry::Angle => return self.deck.rotate_element(edit.index, id, value),
+                    _ => bail!("not a side of the frame"),
                 }
                 if b == el.bounds {
                     return Ok(());
@@ -150,6 +178,7 @@ impl State {
         ui.set_notes(self.current().notes.as_str().into());
         let mut s = Selection::default();
         let mut text = String::new();
+        let mut description = "";
         if let Ok(el) = self.element() {
             let b = el.bounds;
             s.active = true;
@@ -173,7 +202,21 @@ impl State {
                         .and_then(|row| row.cells.get(c))
                         .map(|cell| &cell.paragraphs)
                 }
-                _ => None,
+                ElementKind::Image {
+                    alt,
+                    bytes,
+                    crop,
+                    lock_ratio,
+                    ..
+                } => {
+                    s.picture = true;
+                    s.locked = *lock_ratio;
+                    s.picture_key = format!("{:p}", bytes.as_ptr()).into();
+                    (s.crop_left, s.crop_top) = (crop.left, crop.top);
+                    (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
+                    description = alt;
+                    None
+                }
             };
             if let Some(lines) = lines {
                 s.writable = true;
@@ -203,6 +246,7 @@ impl State {
             }
         }
         ui.set_body(text.into());
+        ui.set_description(description.into());
         ui.set_selection(s);
     }
 
@@ -407,6 +451,7 @@ impl State {
             TextBox | Rectangle | Rounded | Ellipse | Diamond | Arrow | Table => {
                 self.insert(cmd, rtl)?
             }
+            Forward | Backward | LockRatio | ResetCrop => self.picture_action(cmd)?,
             Front | Back | RemoveElement => {
                 let id = self.element()?.id;
                 match cmd {
@@ -565,13 +610,30 @@ fn update(
 pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
     let (deck, _) = import_deck(&shara2e7_core::open(&bytes)?)?;
     let document = crate::store::Document::from_input(&path, bytes);
-    editor_internal(deck, Some(path), document, None, None)
+    editor_internal(deck, Some(path), document, None, None, None)
 }
 
 /// Without parser bytes, Save asks for a new path. Use
 /// [`open_file`] to save in place.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
-    editor_internal(deck, source, Default::default(), None, None)
+    editor_internal(deck, source, Default::default(), None, None, None)
+}
+
+/// Open a standalone editor that pastes from the given clipboard instead of
+/// the one of the computer.
+pub fn editor_with_clipboard(
+    deck: DeckSession,
+    source: Option<PathBuf>,
+    clipboard: Box<dyn crate::clipboard::Clipboard>,
+) -> Result<EditorWindow> {
+    editor_internal(
+        deck,
+        source,
+        Default::default(),
+        None,
+        None,
+        Some(clipboard),
+    )
 }
 
 /// Open a presentation in the editor window. Its slides show at once and
@@ -595,7 +657,14 @@ pub fn editor_with_updater(
     source: Option<PathBuf>,
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
-    editor_internal(deck, source, Default::default(), Some(injection), None)
+    editor_internal(
+        deck,
+        source,
+        Default::default(),
+        Some(injection),
+        None,
+        None,
+    )
 }
 
 /// [`open_deck`] of a `document`, with an injected update backend and exit hook.
@@ -610,7 +679,7 @@ pub(crate) fn open_deck_with(
     let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
     // The window opens in the shape of the first slide.
     deck.slide(0).context("missing slide")?;
-    editor_internal(session, source, document, injection, Some(deck))
+    editor_internal(session, source, document, injection, Some(deck), None)
 }
 
 fn editor_internal(
@@ -619,6 +688,7 @@ fn editor_internal(
     document: crate::store::Document,
     injection: Option<crate::update::UpdateInjection>,
     original: Option<Deck>,
+    clipboard: Option<Box<dyn crate::clipboard::Clipboard>>,
 ) -> Result<EditorWindow> {
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
@@ -852,6 +922,11 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
+    pictures::install(
+        &ui,
+        &state,
+        clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default()),
+    );
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     crate::dark::install(&ui);

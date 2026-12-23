@@ -483,8 +483,8 @@ impl Scan<'_> {
             | "ext" | "prstGeom" | "avLst" | "solidFill" | "ln" | "txBody" | "bodyPr" | "p"
             | "pPr" | "r" | "t" | "buNone" | "buChar" | "graphic" | "graphicData" | "tbl"
             | "tblPr" | "tblGrid" | "gridCol" | "tr" | "tc" | "tcPr" | "blipFill" | "blip"
-            | "stretch" | "fillRect" | "effectLst" | "noAutofit" | "AlternateContent"
-            | "Choice" | "Fallback" => {}
+            | "srcRect" | "stretch" | "fillRect" | "effectLst" | "noAutofit"
+            | "AlternateContent" | "Choice" | "Fallback" => {}
             "noFill" if matches!(parent, "spPr" | "ln") => {}
             // The whole slide's own frame, always the same.
             "grpSpPr" if parent == "spTree" => return,
@@ -872,6 +872,7 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("tcPr", "anchor") => return (value != "t").then_some(TableStyles),
         ("tcPr", _) => return Some(TableStyles),
         ("blip", "embed" | "cstate" | "link") => true,
+        ("srcRect", "l" | "t" | "r" | "b") => true,
         ("blipFill", "dpi" | "rotWithShape") => true,
         _ => false,
     };
