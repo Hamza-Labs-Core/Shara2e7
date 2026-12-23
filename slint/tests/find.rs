@@ -34,6 +34,7 @@ fn window() -> EditorWindow {
             .unwrap();
     }
     deck.set_slide_notes(1, "High tide".into()).unwrap();
+    deck.mark_clean();
     let ui = editor(deck, None).unwrap();
     ui.set_ui_rtl(false);
     ui.show().unwrap();

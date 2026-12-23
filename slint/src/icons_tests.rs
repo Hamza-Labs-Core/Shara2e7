@@ -256,6 +256,8 @@ fn ribbon_preserves_quick_commands() {
         (53, "Bring element forward"),
         (54, "Send element backward"),
         (55, "Paste"),
+        (72, "Find"),
+        (73, "Find and replace"),
         (56, "Copy"),
         (57, "Cut"),
         (58, "Paste in this slide's design"),
