@@ -307,6 +307,7 @@ fn slides_travel_with_notes_and_pictures_once() {
     let media = (0..zip.len())
         .filter(|i| {
             zip.name_for_index(*i)
+                .and_then(Result::ok)
                 .is_some_and(|name| name.starts_with("ppt/media/"))
         })
         .count();
