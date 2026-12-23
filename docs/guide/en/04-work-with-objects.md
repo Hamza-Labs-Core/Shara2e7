@@ -90,7 +90,7 @@ In a table, choose what to format. The chosen cells have a frame.
 
 - Click a cell, or press <kbd>Alt</kbd> and an arrow key to go to the cell beside it.
 - Hold <kbd>Shift</kbd> and click another cell to choose all the cells from one to the other.
-- Click **Whole row**, **Whole column** or **Whole table** in the inspector. **This cell** goes back to one cell.
+- Click **Whole row**, **Whole column** or **Whole table** in the inspector. **This cell** goes back to one cell. When a merged cell reaches out of the choice, the cells beside it are chosen too. The frame shows all of them.
 
 A row becomes higher when its text needs more room. When a table is selected together with other objects, all of its text is formatted.
 

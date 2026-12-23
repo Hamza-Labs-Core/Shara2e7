@@ -2,6 +2,7 @@
 use super::*;
 use paint::{Theme, picture, shape};
 mod editable;
+mod headings;
 mod keep;
 pub(crate) use editable::Media;
 pub(crate) use keep::{layout, theme_of, theme_of_layout};
@@ -542,7 +543,8 @@ fn bold_by_style(look: N) -> bool {
 struct CellStyle<'a> {
     /// The style is one of PowerPoint's own and is not in the file.
     builtin: bool,
-    /// A heading of such a style: bold and white on the accent colour.
+    /// A heading of such a style that is known to be bold and white on the
+    /// accent colour.
     header: bool,
     /// The parts of the style for the cell, the closest first.
     levels: Vec<N<'a>>,
@@ -559,7 +561,9 @@ impl<'a> CellStyle<'a> {
         let id = tp.child("tableStyleId").text().unwrap_or("").trim();
         let style = styles.get(id).copied().unwrap_or(tbl.document().root());
         let builtin = !id.is_empty() && !style.is_element() && !id.starts_with("{2D5ABB26");
-        let header = builtin && ((i == 0 && tp.yes("firstRow")) || (j == 0 && tp.yes("firstCol")));
+        let header = builtin
+            && ((i == 0 && tp.yes("firstRow") && headings::white(id, true))
+                || (j == 0 && tp.yes("firstCol") && headings::white(id, false)));
         let levels = [
             (i == 0 && tp.yes("firstRow"), "firstRow"),
             (i + 1 == rows && tp.yes("lastRow"), "lastRow"),

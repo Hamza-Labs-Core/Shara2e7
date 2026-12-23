@@ -3,7 +3,7 @@
 //! and the cells nobody touched stay as they are in the file.
 use samples::{Page, Parts, deck, frame, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{DeckSession, ElementKind, SlideAspect, TextParagraph, TextRun},
+    edit::{DeckSession, Design, ElementKind, SlideAspect, TextParagraph, TextRun},
     open,
     write::write_pptx_bytes,
 };
@@ -175,6 +175,47 @@ fn a_heading_shows_the_look_of_its_style_and_can_lose_it() {
     }
 }
 
+/// White letters are read only from a style that is known to have them.
+#[test]
+fn a_heading_of_another_style_is_other_text() {
+    let grid = "{5940675A-B579-460E-94D1-54222C63F5DA}";
+    let light = "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}";
+    let nobody = "{00000000-1111-2222-3333-444444444444}";
+    let medium_1 = "{793d81cf-94f2-401a-ba57-92f5a7b2d0c5}";
+    for (style, row, column) in [
+        (MEDIUM, true, true),
+        (medium_1, true, false),
+        (grid, false, false),
+        (light, false, false),
+        (nobody, false, false),
+    ] {
+        let mut parts = file(false);
+        let slide = text(&parts, SLIDE)
+            .replace(MEDIUM, style)
+            .replace("firstRow=", r#"firstCol="1" firstRow="#);
+        parts.insert(SLIDE.into(), slide.into_bytes());
+        let s = read(&parts);
+        for (cell, white) in [((0, 1), row), ((2, 0), column), ((2, 1), false)] {
+            let run = run(&s, cell);
+            let color = if white { [255; 4] } else { [0, 0, 0, 255] };
+            assert_eq!((run.bold, run.color), (white, color), "{style} {cell:?}");
+        }
+        // A copy says how it looks, and must not turn white by a guess.
+        let id = s.slides()[0].elements[0].id;
+        let html = s.copy_elements(0, &[id]).unwrap().html;
+        let mut to = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        to.paste(0, &html, Design::Keep).unwrap();
+        let saved = save(&format!("table-pasted-{row}-{column}.pptx"), &to);
+        let pasted = read(&saved);
+        let last = pasted.slides()[0].elements.last().unwrap();
+        let ElementKind::Table { rows, .. } = &last.kind else {
+            panic!("{:?}", last.kind)
+        };
+        let heading = &rows[0].cells[1].paragraphs[0].runs[0];
+        assert_eq!(heading.color == [255; 4], row, "{style}");
+    }
+}
+
 #[test]
 fn a_row_grows_with_its_text() {
     let mut s = read(&file(false));
@@ -212,7 +253,11 @@ fn an_empty_cell_and_a_merged_one() {
     change(&mut s, ((2, 2), (2, 2)), |run| run.bold = true);
     // Both places of the merged cell are one cell.
     assert_eq!(table(&s).cells_between((1, 0), (1, 1)), [(1, 0)]);
-    assert_eq!(table(&s).cells_between((2, 2), (0, 1)).len(), 6);
+    // One that reaches out of the box takes the box along.
+    assert_eq!(table(&s).cells_between((2, 2), (0, 1)).len(), 8);
+    let column = [(0, 0), (0, 1), (1, 0), (2, 0), (2, 1)];
+    assert_eq!(table(&s).cells_between((0, 1), (2, 1)), column);
+    assert_eq!(table(&s).cells_between((0, 2), (2, 2)).len(), 3);
     change(&mut s, ((1, 1), (1, 1)), |run| run.underline = true);
     let saved = save("table-empty-merged.pptx", &s);
     let xml = text(&saved, SLIDE);
