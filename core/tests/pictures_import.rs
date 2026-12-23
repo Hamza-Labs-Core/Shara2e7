@@ -47,7 +47,15 @@ fn a_slide_of_cropped_photos_does_not_lock_the_presentation() {
     image::RgbImage::new(4, 4)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    let (session, flat) = DeckSession::import(&deck, |_| Ok(png.get_ref().clone()))
+    let (mut session, flat) =
+        DeckSession::import(&deck, |_| panic!("became a picture")).expect("opens for editing");
+    assert!(!flat);
+    assert_eq!(session.slides()[0].elements.len(), 11);
+    assert!(session.losses().is_empty());
+    session.set_slide_notes(0, "new".into()).unwrap();
+    write_pptx_bytes(&session).expect("saves");
+    // A file that can't be put together again.
+    let (session, flat) = DeckSession::import_apart(&deck, |_| Ok(png.get_ref().clone()))
         .expect("the presentation opens for editing");
     assert!(flat);
     // Only the flat picture is on the slide, and a save says so.

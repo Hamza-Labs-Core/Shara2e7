@@ -47,6 +47,7 @@ fn deck() -> (DeckSession, u64, u64) {
         .add_element(0, Box2::new(60., 60., 600., 160.), text_box(lines))
         .unwrap();
     let rows = vec![TableRow {
+        origin: Default::default(),
         height: 50.,
         cells: vec![
             TableCell::text("tide", false),

@@ -3,9 +3,15 @@
 //! inside of HTML, so another window reads them with the same checks as a
 //! file, and other apps get the text.
 use super::{arrange::frame_of, *};
-use crate::loss::{Found, LossKind};
+use crate::{
+    keep::{Lost, Places},
+    loss::{Found, LossKind},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::fmt::Write as _;
+use std::{
+    fmt::Write as _,
+    hash::{BuildHasher as _, RandomState},
+};
 
 /// What pasted objects and slides look like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +41,41 @@ pub struct Copied {
 /// The most a paste reads: a full presentation in base64, and its text.
 const MAX_FRAGMENT_BYTES: usize = 48 * 1024 * 1024;
 const MARK: &str = "data-shara2e7=\"";
+/// What does not come along, as "0-10,2-4": the place of the slide, and the
+/// number of the kind.
+const MISSED: &str = "data-shara2e7-missed=\"";
+/// What was copied, as it is in this session. The clipboard has a copy for
+/// other windows, which leaves behind what belongs to the presentation.
+pub(super) struct Clip {
+    hasher: RandomState,
+    mark: u64,
+    slides: Vec<EditableSlide>,
+    groups: Groups,
+    missed: Missed,
+}
+
+/// What did not come along, by the place of the slide.
+type Missed = Vec<(usize, LossKind)>;
+
+fn missed_of(lost: &[Lost]) -> Missed {
+    let lost = lost
+        .iter()
+        .filter_map(|lost| Some((lost.slide?, lost.kind)));
+    lost.collect()
+}
+
+fn read_missed(tag: &str) -> Missed {
+    let Some((_, list)) = tag.split_once(MISSED) else {
+        return vec![];
+    };
+    let list = list.split('"').next().unwrap_or("");
+    list.split(',')
+        .filter_map(|item| {
+            let (slide, kind) = item.split_once('-')?;
+            Some((slide.parse().ok()?, LossKind::from_code(kind.parse().ok()?)))
+        })
+        .collect()
+}
 
 fn escape(out: &mut String, text: &str) {
     for c in text.chars() {
@@ -71,7 +112,13 @@ fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
                     lines.push((*rtl, cells.join("\t")));
                 }
             }
-            ElementKind::Image { alt, .. } => lines.push((false, alt.clone())),
+            ElementKind::Image { alt: name, .. }
+            | ElementKind::Kept {
+                name,
+                hidden: false,
+                ..
+            } => lines.push((false, name.clone())),
+            ElementKind::Kept { .. } => {}
         }
     }
     lines.retain(|(_, line)| !line.trim().is_empty());
@@ -200,7 +247,7 @@ impl Look {
                         write(&mut cell.paragraphs, ink);
                     }
                 }
-                ElementKind::Image { .. } => {}
+                ElementKind::Image { .. } | ElementKind::Kept { .. } => {}
             }
         }
     }
@@ -222,56 +269,45 @@ impl DeckSession {
             text.push_str(&line);
             text.push('\n');
         }
-        deck.slides = slides;
-        let package = STANDARD.encode(crate::write::write_pptx_bytes(&deck)?);
-        text.truncate(text.trim_end().len());
-        Ok(Copied {
-            html: format!(r#"<div {MARK}{kind}:{package}">{html}</div>"#),
-            text,
-        })
-    }
-
-    /// Where copied slides come from and what a save of each would lose, so
-    /// that the copies can still say it: `token:origin-kind-kind,origin`.
-    fn provenance(&self, slides: &[EditableSlide]) -> String {
-        let mut out = format!("{:x}:", self.token);
+        deck.slides = slides.clone();
+        deck.origin = self.origin.clone();
+        deck.group_origins = self.group_origins.clone();
+        let (package, lost) = crate::write::write_fragment(&deck, &crate::keep::places(self))?;
+        let value = format!("{kind}:{}", STANDARD.encode(package));
+        let mut missed = missed_of(&lost);
         for (i, slide) in slides.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            let Some(origin) = slide.origin else {
-                continue;
-            };
-            let _ = write!(out, "{origin}");
-            for (kind, _) in self.losses.iter().filter(|(_, o)| *o == Some(origin)) {
-                let _ = write!(out, "-{}", kind.code());
-            }
+            missed.extend(slide.missed.iter().map(|(kind, _)| (i, *kind)));
         }
-        out
-    }
-
-    /// The origins of pasted slides here, and the losses that come with them.
-    fn origins(&self, token: &str, list: &str) -> Result<(Vec<Option<usize>>, Vec<Found>)> {
-        let own = token == format!("{:x}", self.token);
-        let mut origins = vec![];
-        let mut losses = vec![];
-        for slide in list.split(',').take(MAX_EDIT_SLIDES) {
-            let mut numbers = slide.split('-').filter(|n| !n.is_empty());
-            let Some(origin) = numbers.next() else {
-                origins.push(None);
-                continue;
-            };
-            let mut origin: usize = origin.parse().context("damaged clipboard")?;
-            if !own {
-                origin = self.next_origin + origins.len();
-                for code in numbers.take(64) {
-                    let code = code.parse().context("damaged clipboard")?;
-                    losses.push((LossKind::from_code(code), Some(origin)));
-                }
-            }
-            origins.push(Some(origin));
+        // Here, what a save loses is known by the slide of the opened file.
+        let mut told = missed.clone();
+        for (i, slide) in slides.iter().enumerate() {
+            let opened = |(_, from): &&Found| from.is_some() && *from == slide.opened;
+            let losses = self.losses.iter().filter(opened);
+            told.extend(losses.map(|(kind, _)| (i, *kind)));
         }
-        Ok((origins, losses))
+        told.sort_unstable();
+        told.dedup();
+        let told: Vec<_> = told
+            .into_iter()
+            .map(|(slide, kind)| format!("{slide}-{}", kind.code()))
+            .collect();
+        let told = if told.is_empty() {
+            String::new()
+        } else {
+            format!(r#" {MISSED}{}""#, told.join(","))
+        };
+        text.truncate(text.trim_end().len());
+        let html = format!(r#"<div {MARK}{value}"{told}>{html}</div>"#);
+        let hasher = RandomState::new();
+        let clip = Clip {
+            mark: hasher.hash_one(&value),
+            hasher,
+            slides,
+            groups: self.group_origins.clone(),
+            missed,
+        };
+        *self.clip.lock().unwrap_or_else(|e| e.into_inner()) = Some(clip);
+        Ok(Copied { html, text })
     }
 
     /// Copy objects of a slide, with their groups.
@@ -281,11 +317,15 @@ impl DeckSession {
         let copy = EditableSlide {
             fade: false,
             id: 0,
-            origin: None,
+            opened: None,
             hidden: false,
             background: slide.background,
             notes: String::new(),
             elements: slide.lift(ids),
+            // Titles and lists take their place and look from the slide.
+            origin: slide.origin.clone(),
+            layout: slide.layout.clone(),
+            missed: vec![],
         };
         self.carry(vec![copy], "objects")
     }
@@ -297,8 +337,7 @@ impl DeckSession {
             .iter()
             .map(|i| self.slide(*i).cloned().context("slide index out of range"))
             .collect::<Result<Vec<_>>>()?;
-        let kind = format!("slides:{}", self.provenance(&copies));
-        self.carry(copies, &kind)
+        self.carry(copies, "slides")
     }
 
     /// Whether HTML from the clipboard holds objects or slides of this app.
@@ -313,56 +352,265 @@ impl DeckSession {
         ensure!(html.len() <= MAX_FRAGMENT_BYTES, "too much to paste");
         let start = html.find(MARK).context("nothing to paste")? + MARK.len();
         let value = &html[start..];
-        let value = &value[..value.find('"').context("damaged clipboard")?];
-        let (kind, package) = value.rsplit_once(':').context("damaged clipboard")?;
-        let mut kind = kind.splitn(3, ':');
-        let (kind, token, list) = (
-            kind.next().unwrap_or_default(),
-            kind.next().unwrap_or_default(),
-            kind.next().unwrap_or_default(),
-        );
+        let end = value.find('"').context("damaged clipboard")?;
+        let (value, tag) = value.split_at(end);
+        let tag = tag.split('>').next().unwrap_or("");
+        let (kind, package) = value.split_once(':').context("damaged clipboard")?;
+        let objects = kind == "objects";
+        let own = self.own_clip(value);
+        if let Some((mut slides, groups, _)) = own.clone()
+            && self.fits(&slides, index, design, objects)
+        {
+            if objects && design == Design::Keep {
+                let same = self.same_look(&slides[0], index);
+                for el in &mut slides[0].elements {
+                    el.keep_look |= !same;
+                }
+            }
+            return self.arrive(index, kind, slides, &groups, (0., 0.));
+        }
         let bytes = STANDARD.decode(package).context("damaged clipboard")?;
-        let deck = crate::open(&bytes)?;
+        let deck = crate::open_beside(&bytes, self.origin.as_ref())?;
         let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
-        self.share_pictures(&mut source.slides);
-        let look = (design == Design::Target).then(|| Look::of(self, index));
-        for slide in &mut source.slides {
-            if let Some(look) = &look {
-                look.dress(&mut slide.elements);
-                slide.background = look.background;
+        let by = (
+            (self.width - source.width) / 2.,
+            (self.height - source.height) / 2.,
+        );
+        let (own, mut missed) = match own {
+            Some((slides, _, missed)) => (Some(slides), missed),
+            None => (None, read_missed(tag)),
+        };
+        match design {
+            Design::Keep => self.keep_design(&mut source.slides, index)?,
+            Design::Target => {
+                let (dressed, lost) = self.take_design(source, index, objects)?;
+                source = dressed;
+                missed.extend(missed_of(&lost));
             }
         }
+        if objects {
+            // Animations and comments were not copied with them.
+            missed.retain(|(_, kind)| matches!(kind, LossKind::Links | LossKind::Fields));
+        }
+        // Beside the slide it was copied from, a copy has no remarks of its own.
+        let here = crate::keep::places(self);
+        missed.retain(|(i, kind)| {
+            let from = own.as_ref().and_then(|own| own.get(*i)?.origin.get());
+            let stays = from.is_some_and(|o| here.contains(&(o.deck.key(), o.path.clone())));
+            *kind != LossKind::Comments || !stays
+        });
+        missed.extend(self.replaced(own.as_deref().filter(|_| !objects).unwrap_or(&[])));
+        missed.sort_unstable();
+        missed.dedup();
+        for (i, kind) in missed {
+            let number = self.alloc_id();
+            if let Some(slide) = source.slides.get_mut(i) {
+                slide.missed.push((kind, number));
+            }
+        }
+        // Their numbers are those of the copy.
+        for (i, slide) in source.slides.iter_mut().enumerate() {
+            slide.opened = own.as_ref().and_then(|own| own.get(i)?.opened);
+        }
+        self.share_pictures(&mut source.slides);
+        self.arrive(index, kind, source.slides, &source.group_origins, by)
+    }
+
+    /// The slides and objects behind some copied HTML, when it is from here.
+    fn own_clip(&self, value: &str) -> Option<(Vec<EditableSlide>, Groups, Missed)> {
+        let clip = self.clip.lock().unwrap_or_else(|e| e.into_inner());
+        let clip = clip.as_ref()?;
+        (clip.hasher.hash_one(value) == clip.mark).then(|| {
+            (
+                clip.slides.clone(),
+                clip.groups.clone(),
+                clip.missed.clone(),
+            )
+        })
+    }
+
+    /// Whether what was copied here already has the design it is to have.
+    fn fits(&self, slides: &[EditableSlide], index: usize, design: Design, objects: bool) -> bool {
+        let here = self.slides[index].layout.get();
+        design == Design::Keep
+            || slides.iter().all(|slide| {
+                let (Some(from), Some(to)) = (slide.layout.get(), here) else {
+                    return false;
+                };
+                // This app writes colours out, so its slides are dressed.
+                !crate::keep::generated(from)
+                    && !crate::keep::generated(to)
+                    && if objects {
+                        self.same_look(slide, index)
+                    } else {
+                        crate::keep::same_master(from, to)
+                    }
+            })
+    }
+
+    /// What led to slides that were cut, and does not lead to the ones that
+    /// come in their place in another design.
+    fn replaced(&self, slides: &[EditableSlide]) -> Missed {
+        let here: Places = crate::keep::places(self);
+        let base = self.origin.as_ref().map(crate::Deck::key);
+        let slides = slides.iter().enumerate();
+        slides
+            .filter_map(|(i, slide)| Some((i, slide.origin.get()?)))
+            .filter(|(_, o)| base == Some(o.deck.key()))
+            .filter(|(_, o)| !here.contains(&(o.deck.key(), o.path.clone())))
+            .flat_map(|(i, o)| {
+                let kinds = crate::keep::leading_to(self, &o.path);
+                kinds.into_iter().map(move |kind| (i, kind))
+            })
+            .collect()
+    }
+
+    fn arrive(
+        &mut self,
+        index: usize,
+        kind: &str,
+        mut slides: Vec<EditableSlide>,
+        groups: &Groups,
+        (dx, dy): (f32, f32),
+    ) -> Result<Arrived> {
         match kind {
             "objects" => {
-                let elements = source.slides.swap_remove(0).elements;
+                let EditableSlide {
+                    mut elements,
+                    missed,
+                    ..
+                } = slides.swap_remove(0);
                 ensure!(!elements.is_empty(), "nothing to paste");
-                Ok(Arrived::Objects(self.insert_elements(index, elements)?))
+                self.renumber(&mut elements, groups);
+                self.together(|s| {
+                    let ids = s.insert_elements(index, elements)?;
+                    s.slides[index].missed.extend(missed);
+                    Ok(Arrived::Objects(ids))
+                })
             }
             "slides" => {
-                let count = source.slides.len();
-                let (dx, dy) = (
-                    (self.width - source.width) / 2.,
-                    (self.height - source.height) / 2.,
-                );
-                let (origins, losses) = self.origins(token, list)?;
-                let arrived = self.together(|s| {
-                    for (i, slide) in source.slides.into_iter().enumerate() {
+                let count = slides.len();
+                for slide in &mut slides {
+                    self.renumber(&mut slide.elements, groups);
+                }
+                self.together(|s| {
+                    for (i, slide) in slides.into_iter().enumerate() {
                         let at = s.add_slide(Some(index + i), SlideLayoutKind::Blank, false)?;
                         s.set_slide_background(at, slide.background)?;
                         s.set_slide_notes(at, slide.notes)?;
                         s.set_slide_hidden(at, slide.hidden)?;
-                        s.place_elements(at, slide.elements, dx, dy)?;
-                        s.slides[at].origin = origins.get(i).copied().flatten();
                         s.slides[at].fade = slide.fade;
+                        s.slides[at].opened = slide.opened;
+                        s.slides[at].missed = slide.missed;
+                        s.slides[at].origin = slide.origin;
+                        s.slides[at].layout = slide.layout;
+                        s.place_elements(at, slide.elements, dx, dy)?;
                     }
                     Ok(Arrived::Slides(index + 1, count))
-                })?;
-                self.next_origin = self.next_origin.saturating_add(count);
-                self.losses.extend(losses);
-                Ok(arrived)
+                })
             }
             _ => bail!("damaged clipboard"),
         }
+    }
+
+    /// The presentations slides of this one come from.
+    fn decks(&self) -> Vec<crate::Deck> {
+        let mut decks: Vec<crate::Deck> = self.origin.iter().cloned().collect();
+        for layout in self.slides.iter().filter_map(|slide| slide.layout.get()) {
+            if !decks.iter().any(|deck| deck.key() == layout.deck.key()) {
+                decks.push(layout.deck.clone());
+            }
+        }
+        decks
+    }
+
+    /// Slides that already have a design of this presentation do not bring
+    /// it again.
+    fn share_layouts(&self, slides: &mut [EditableSlide]) -> Result<()> {
+        let decks = self.decks();
+        let mut known: HashMap<String, Origin<Layout>> = HashMap::new();
+        for slide in slides {
+            let Some(layout) = slide.layout.get() else {
+                continue;
+            };
+            let same = match known.get(&layout.path) {
+                Some(same) => same.clone(),
+                None => {
+                    let same = match crate::keep::known_layout(&decks, layout)? {
+                        Some(same) => Origin::of(same),
+                        None if self.origin.is_none() && crate::keep::generated(layout) => {
+                            Origin::default()
+                        }
+                        None => slide.layout.clone(),
+                    };
+                    known.insert(layout.path.clone(), same.clone());
+                    same
+                }
+            };
+            slide.layout = same;
+        }
+        Ok(())
+    }
+
+    /// Whether the objects of a slide look the same on slide `index`.
+    fn same_look(&self, slide: &EditableSlide, index: usize) -> bool {
+        match (slide.layout.get(), self.slides[index].layout.get()) {
+            (Some(from), Some(to)) => {
+                crate::keep::same_design((&from.deck, &from.path), (&to.deck, &to.path))
+            }
+            (Some(from), None) => crate::keep::generated(from),
+            (None, _) => true,
+        }
+    }
+
+    fn keep_design(&self, slides: &mut [EditableSlide], index: usize) -> Result<()> {
+        for slide in &mut *slides {
+            let same = self.same_look(slide, index);
+            for el in &mut slide.elements {
+                el.keep_look = !same;
+            }
+        }
+        self.share_layouts(slides)
+    }
+
+    /// Put slides or objects into the design of slide `index`: they are read
+    /// again as they look there. Also tells what does not come along.
+    fn take_design(
+        &self,
+        mut source: Self,
+        index: usize,
+        objects: bool,
+    ) -> Result<(Self, Vec<Lost>)> {
+        let here = &self.slides[index];
+        let plain = |slide: &EditableSlide| slide.layout.get().is_none_or(crate::keep::generated);
+        // This app writes colours out, so its slides are dressed by hand.
+        let by_hand = plain(here) || source.slides.iter().any(plain);
+        for slide in &mut source.slides {
+            slide.layout = match (here.layout.get(), slide.layout.get()) {
+                (Some(to), Some(from)) if !objects => {
+                    crate::keep::similar_layout(&to.deck, &from.deck, &from.path)?
+                        .map(Origin::of)
+                        .unwrap_or_default()
+                }
+                _ => here.layout.clone(),
+            };
+            if objects {
+                slide.origin = Origin::default();
+            }
+        }
+        source.origin = self.origin.clone();
+        let (parts, lost) = crate::keep::build(&source, &Places::new())?;
+        let deck = crate::from_parts(parts)?;
+        let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
+        if by_hand {
+            let look = Look::of(self, index);
+            for slide in &mut source.slides {
+                look.dress(&mut slide.elements);
+                slide.background = look.background;
+            }
+        }
+        self.share_layouts(&mut source.slides)?;
+        Ok((source, lost))
     }
 
     /// Pictures the deck already has are not stored twice.
@@ -430,16 +678,24 @@ impl DeckSession {
         dy: f32,
     ) -> Result<Vec<u64>> {
         self.renew_groups(&mut elements);
+        // Older ones stay older: that tells the one of the file from a copy.
+        let mut by_age: Vec<usize> = (0..elements.len()).collect();
+        by_age.sort_by_key(|i| elements[*i].id);
         let mut ids = vec![];
         for el in elements {
             let b = el.bounds;
             let bounds = Box2::new(b.x + dx, b.y + dy, b.w, b.h);
-            let id = self.add_element(index, bounds, el.kind)?;
-            let new = self.slides[index].element_mut(id)?;
-            new.rotation_deg = el.rotation_deg;
-            new.groups = el.groups;
-            ids.push(id);
+            ids.push(self.add(index, SlideElement { bounds, ..el })?);
         }
-        Ok(ids)
+        let mut placed = ids.clone();
+        for (i, id) in by_age.into_iter().zip(ids) {
+            placed[i] = id;
+        }
+        let elements = &mut self.slides[index].elements;
+        let first = elements.len() - placed.len();
+        for (el, id) in elements[first..].iter_mut().zip(&placed) {
+            el.id = *id;
+        }
+        Ok(placed)
     }
 }

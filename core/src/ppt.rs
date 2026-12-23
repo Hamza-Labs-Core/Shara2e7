@@ -3,7 +3,9 @@ use super::*;
 use nosos_text::Font;
 use paint::{Theme, picture, shape};
 mod editable;
+mod keep;
 pub(crate) use editable::Media;
+pub(crate) use keep::{layout, theme_of};
 
 pub(super) struct PptxSource {
     parts: Parts,
@@ -15,9 +17,13 @@ pub(super) struct PptxSource {
 }
 
 impl PptxSource {
-    /// What a save leaves out, given which slides are held as pictures.
-    pub(super) fn losses(&self, pictures: &[bool]) -> Vec<loss::Found> {
-        loss::scan(&self.parts, &self.slides, pictures)
+    pub(super) fn parts(&self) -> &Parts {
+        &self.parts
+    }
+
+    /// What a save leaves out, given how each slide is held.
+    pub(super) fn losses(&self, held: &[loss::Held]) -> Vec<loss::Found> {
+        loss::scan(&self.parts, &self.slides, held)
     }
 
     pub(super) fn cache_key(&self, index: usize) -> Option<String> {
@@ -1418,13 +1424,14 @@ mod budget_tests {
     #[test]
     fn cache_parse_errors() {
         let mut parts = Parts::new();
-        parts.insert("ppt/presentation.xml".into(), br#"<presentation><sldIdLst><sldId id="s"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#.to_vec());
+        parts.insert("ppt/presentation.xml".into(), br#"<presentation><sldIdLst><sldId id="s"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#.to_vec().into());
         parts.insert(
             "ppt/_rels/presentation.xml.rels".into(),
             br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
-                .to_vec(),
+                .to_vec()
+                .into(),
         );
-        parts.insert("ppt/slides/a.xml".into(), b"<broken>".to_vec());
+        parts.insert("ppt/slides/a.xml".into(), b"<broken>".to_vec().into());
         let deck = open_deck(parts).unwrap();
         assert!(deck.any_truncated());
         deck.reset_font_cache();
@@ -1449,18 +1456,21 @@ mod budget_tests {
             format!(
                 r#"<presentation><sldIdLst>{ids}</sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#
             )
-            .into_bytes(),
+            .into_bytes()
+            .into(),
         );
         parts.insert(
             "ppt/_rels/presentation.xml.rels".into(),
             br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
-                .to_vec(),
+                .to_vec()
+                .into(),
         );
         parts.insert(
             "ppt/slides/a.xml".into(),
             r#"<sld><cSld><spTree><sp><spPr><xfrm><ext cx="9525000" cy="952500"/></xfrm></spPr><txBody><p><r><t>مرحبا</t></r></p></txBody></sp></spTree></cSld></sld>"#
                 .as_bytes()
-                .to_vec(),
+                .to_vec()
+                .into(),
         );
         let deck = open_deck(parts).unwrap();
         assert_eq!(deck.len(), 500);

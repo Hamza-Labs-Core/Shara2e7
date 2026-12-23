@@ -60,12 +60,20 @@ fn a_save_that_loses_content_asks_first() {
     assert_eq!(ui.get_losing(), "");
     ui.hide().unwrap();
 
+    // A PowerPoint file keeps what it has.
     let deck = shara2e7_core::open(include_bytes!("../../docs/Tideline.pptx")).unwrap();
     let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
     let ui = window(session);
     save(&ui);
+    assert_eq!(ui.get_losing(), "");
+    ui.hide().unwrap();
+
+    let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
+    let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
+    let ui = window(session);
+    save(&ui);
     let text = ui.get_losing();
-    assert!(text.contains("Theme, slide masters and layouts"), "{text}");
+    assert!(text.contains("become pictures"), "{text}");
     assert!(labelled(&ui, "Save a copy") && labelled(&ui, "Cancel"));
     // The slide below takes no keys while the question is open.
     press(&ui, Key::PageDown);

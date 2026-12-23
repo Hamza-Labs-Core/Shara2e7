@@ -29,6 +29,8 @@ export enum Geometry { left, top, width, height, angle, crop-left, crop-top, cro
 /// Found text on the slide.
 export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
 export enum Paint { background, ink, stroke, fill }
+/// What an object is that this editor has no tools for.
+export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
 export struct Selection {
     active: bool, shape: bool, writable: bool, cell: string,
     left: float, top: float, w: float, h: float, angle: float,
@@ -39,6 +41,8 @@ export struct Selection {
     several: bool, objects: int, grouped: bool, groupable: bool,
     picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
+    // Something kept as it was opened: what it is, and its name in the file.
+    kept: Kept, kept-name: string,
 }
 
 /// The lines that pull the dragged objects, and how far.
@@ -113,6 +117,14 @@ export component EditorWindow inherits Window {
     in-out property <string> body;
     /// What a screen reader says about the selected picture.
     in-out property <string> description;
+    property <string> kept-kind: selection.kept == Kept.chart ? (ui-rtl ? "مخطط بياني" : "Chart")
+        : selection.kept == Kept.diagram ? (ui-rtl ? "رسم تخطيطي" : "Diagram")
+        : selection.kept == Kept.media ? (ui-rtl ? "صوت أو فيديو" : "Sound or video")
+        : selection.kept == Kept.connector ? (ui-rtl ? "خط أو رابط بين العناصر" : "Line or connector")
+        : selection.kept == Kept.picture ? (ui-rtl ? "صورة" : "Picture")
+        : selection.kept == Kept.group ? (ui-rtl ? "مجموعة" : "Group")
+        : selection.kept == Kept.ink ? (ui-rtl ? "رسم بالقلم" : "Ink")
+        : selection.kept == Kept.object ? (ui-rtl ? "عنصر" : "Object") : "";
     /// The handles cut the selected picture instead of resizing it.
     in-out property <bool> cropping;
     /// A file is held over the window.
@@ -1300,6 +1312,20 @@ export component EditorWindow inherits Window {
                                     Caption { text: root.ui-rtl ? "الوصف" : "Description"; }
                                     Memo { height: 76px; value <=> root.description; name: root.ui-rtl ? "وصف الصورة" : "Picture description"; enabled: !root.locked;
                                         focus-changed(f) => { root.body-focused = f; } edited(t) => { root.describe(t); } }
+                                }
+                                if root.selection.kept != Kept.none: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.kept-kind; }
+                                    if root.selection.kept-name != "": Text {
+                                        text: root.selection.kept-name; color: Tokens.ink; font-size: 12.5px; wrap: word-wrap;
+                                        horizontal-alignment: root.ui-rtl ? right : left;
+                                    }
+                                    Text {
+                                        text: root.ui-rtl ? "يمكنك نقله وتغيير حجمه ونسخه وحذفه. تبقى محتوياته في الملف كما هي."
+                                            : "You can move, resize, copy and delete it. What is in it stays in the file as it was.";
+                                        color: Tokens.ink-body; font-size: 12px; wrap: word-wrap;
+                                        horizontal-alignment: root.ui-rtl ? right : left;
+                                    }
                                 }
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;

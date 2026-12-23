@@ -57,6 +57,7 @@ impl Package {
                 rtl: true,
                 col_widths: vec![200., 200.],
                 rows: vec![TableRow {
+                    origin: Default::default(),
                     height: 80.,
                     cells: vec![
                         TableCell::text("المدينة", true),
@@ -164,5 +165,12 @@ impl Package {
 
     pub fn import(&self) -> DeckSession {
         DeckSession::import(&self.open(), |_| Ok(png())).unwrap().0
+    }
+
+    /// Import it like a file that can't be put together again.
+    pub fn import_apart(&self) -> DeckSession {
+        DeckSession::import_apart(&self.open(), |_| Ok(png()))
+            .unwrap()
+            .0
     }
 }
