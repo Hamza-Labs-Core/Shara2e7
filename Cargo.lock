@@ -4102,7 +4102,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.28"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4115,7 +4115,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.28"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4133,7 +4133,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.28"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4143,7 +4143,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.28"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "arboard",
