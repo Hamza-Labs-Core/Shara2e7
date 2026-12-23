@@ -44,7 +44,7 @@ jobs:
           if grep -E '^nosos-text .*bundled-fonts|^usvg .*(system-fonts|memmap-fonts)|^fontdb .*\b(fs|memmap|memmap2)\b' <<< "$features"; then
             exit 1
           fi
-      - run: cargo test -p shara2e7-core -p shara2e7-render --no-default-features --locked
+      - run: cargo test -p shara2e7-core -p shara2e7-render --no-default-features --locked --no-fail-fast
         env:
           # Image and cancellation tests enforce deadlines on optimized code.
           CARGO_PROFILE_TEST_OPT_LEVEL: 2
@@ -65,7 +65,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
       - run: cargo fmt --all --check
       - run: cargo build --release --locked -j 4
-      - run: cargo test --release --locked -j 4
+      - run: cargo test --release --locked -j 4 --no-fail-fast
         env:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
           PPTX_OUT: ${{ runner.temp }}/saved

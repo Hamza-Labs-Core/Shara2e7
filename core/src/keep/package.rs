@@ -331,14 +331,25 @@ impl<'a> Package<'a> {
     }
 
     /// A name like that of `path` that is not taken: slide3.xml, slide4.xml.
+    /// Its number is not taken by a file of another type either.
     pub(super) fn free(&self, path: &str) -> String {
         let (dir, file) = path.rsplit_once('/').map_or(("", path), |(d, f)| (d, f));
         let (stem, extension) = file.rsplit_once('.').unwrap_or((file, "bin"));
         let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
         let slash = if dir.is_empty() { "" } else { "/" };
+        let start = format!("{dir}{slash}{stem}");
+        let taken: HashSet<usize> = self
+            .parts
+            .keys()
+            .chain(&self.live)
+            .filter_map(|name| {
+                let (n, _) = name.strip_prefix(&start)?.split_once('.')?;
+                n.parse().ok()
+            })
+            .collect();
         (1..)
-            .map(|n| format!("{dir}{slash}{stem}{n}.{extension}"))
-            .find(|name| !self.parts.contains_key(name) && !self.live.contains(name))
+            .find(|n| !taken.contains(n))
+            .map(|n| format!("{start}{n}.{extension}"))
             .unwrap_or_default()
     }
 
