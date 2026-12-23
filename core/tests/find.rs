@@ -137,7 +137,7 @@ fn replacing_all_is_one_step() {
     let after = s.slides().to_vec();
     assert!(s.undo());
     assert_eq!(s.slides(), before);
-    assert!(!s.can_undo() || s.is_dirty() == s.can_undo());
+    assert!(!s.is_dirty());
     assert!(s.redo());
     assert_eq!(s.slides(), after);
 

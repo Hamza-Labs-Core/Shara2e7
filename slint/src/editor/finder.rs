@@ -118,7 +118,7 @@ impl State {
         }
     }
 
-    fn step(&mut self, by: isize) {
+    fn seek(&mut self, by: isize) {
         self.look();
         let Some(finder) = &self.finder else { return };
         let count = finder.found.len();
@@ -171,7 +171,7 @@ impl State {
         };
         // The first press shows what will be replaced.
         let Some(at) = finder.at.filter(|at| finder.found[*at].slide == self.index) else {
-            self.step(1);
+            self.seek(1);
             return Ok(());
         };
         let place = finder.found[at].clone();
@@ -282,7 +282,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         Ok(())
     });
     bind!(on_find_step, |s, ui, by| {
-        s.step(by as isize);
+        s.seek(by as isize);
         Ok(())
     });
     bind!(on_replace_one, |s, ui, with| s.replace(&with));

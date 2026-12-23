@@ -63,6 +63,10 @@ fn lines_mut(slide: &mut EditableSlide, spot: Spot) -> Option<&mut Vec<TextParag
 /// Put text in place of a part of a paragraph. It looks like the first letter
 /// of what it replaces, and the runs around it stay as they are.
 fn swap(paragraph: &mut TextParagraph, range: &Range<usize>, with: &str) {
+    // The same text again would only lose the look of its later letters.
+    if paragraph.plain_text().get(range.clone()) == Some(with) {
+        return;
+    }
     let mut from = 0;
     let mut with = Some(with);
     for run in &mut paragraph.runs {
