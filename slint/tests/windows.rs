@@ -331,10 +331,28 @@ impl App {
         opened.sort();
         opened
     }
+
+    /// Everything known about the windows, for a test that failed.
+    fn report(&mut self) {
+        for (name, child) in &mut self.windows {
+            let log = lines(&self.root.join(format!("{name}.log")));
+            eprintln!("{name}: exit {:?}, said {log:#?}", child.try_wait());
+        }
+        let staging = self.root.join("staging");
+        for folder in [staging.clone(), staging.join("reopen")] {
+            let files = fs::read_dir(&folder)
+                .map(|files| files.flatten().map(|f| f.file_name()).collect::<Vec<_>>());
+            eprintln!("{}: {files:?}", folder.display());
+        }
+        eprintln!("opened: {:?}", self.opened());
+    }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.report();
+        }
         for (_, child) in &mut self.windows {
             let _ = child.kill();
             let _ = child.wait();
