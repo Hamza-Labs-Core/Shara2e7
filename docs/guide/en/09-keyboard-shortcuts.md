@@ -37,6 +37,8 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl+F</kbd> | Find |
 | <kbd>Ctrl+H</kbd> | Find and replace |
 | <kbd>F3</kbd>, <kbd>Shift+F3</kbd> | Next place, previous place |
+| <kbd>Ctrl+N</kbd> | New presentation, in its own window |
+| <kbd>Ctrl+O</kbd> | Open presentations |
 | <kbd>Ctrl+S</kbd> | Save |
 | <kbd>Ctrl+Shift+S</kbd>, <kbd>F12</kbd> | Save as |
 | <kbd>Enter</kbd> | Confirm the save box |

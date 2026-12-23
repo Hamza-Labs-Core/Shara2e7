@@ -283,8 +283,18 @@ fn a_presentation_that_did_not_come_back_is_named() {
     let shows = |text: &str| {
         ElementHandle::find_by_accessible_label(&ui, text).any(|e| e.size().width > 0.)
     };
+    ui.set_unread_document("locked.pptx".into());
     ui.set_lost_document("plan.pptx".into());
     ui.set_lost_windows(true);
+    ui.set_ui_rtl(true);
+    assert!(shows(
+        "تعذّر فتح «locked.pptx». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من 32 MB."
+    ));
+    ui.set_ui_rtl(false);
+    assert!(shows(
+        "Could not open “locked.pptx”. The file may be missing, damaged, protected by a password or larger than 32 MB."
+    ));
+    click_label(&ui, "Dismiss");
     ui.set_ui_rtl(true);
     assert!(shows(
         "تعذّر فتح «plan.pptx» الذي كان مفتوحًا قبل التحديث. تحقّق من وجود الملف في مكانه."

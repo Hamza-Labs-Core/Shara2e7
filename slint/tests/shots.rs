@@ -7,7 +7,7 @@ use shara2e7_core::edit::{
     DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextAlign, TextParagraph,
 };
 use shara2e7_core::{Box2, Deck};
-use shara2e7_slint::{EditorWindow, editor, open_deck};
+use shara2e7_slint::{EditorWindow, RecentFiles, editor, launch, open_deck};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalSize};
 use std::{
@@ -131,6 +131,70 @@ fn plain(rtl: bool) -> Deck {
     deck.to_deck().unwrap()
 }
 
+/// Six files in two folders, the first one pinned.
+fn recent_files(ui: &EditorWindow, arabic: bool) {
+    let (names, folders) = if arabic {
+        (
+            [
+                "خطة موسم القراءة.pptx",
+                "ميزانية المكتبات.pptx",
+                "تقرير الربع الثالث.pptx",
+                "خطة الورش.pptx",
+                "افتتاح الفرع الجديد.odp",
+                "دليل المتطوعين.pptx",
+            ],
+            ["المكتبات", "التقارير"],
+        )
+    } else {
+        (
+            [
+                "Reading season plan.pptx",
+                "Library budget.pptx",
+                "Third quarter report.pptx",
+                "Workshop plan.pptx",
+                "New branch opening.odp",
+                "Volunteer guide.pptx",
+            ],
+            ["Libraries", "Reports"],
+        )
+    };
+    launch::remember_files(ui, None, None);
+    let rows: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| shara2e7_slint::RecentFile {
+            name: (*name).into(),
+            folder: format!("/home/me/{}", folders[i % 2]).into(),
+            pinned: i == 0,
+        })
+        .collect();
+    let recent = ui.global::<RecentFiles>();
+    // Opening the menu reads the list again: it stays as it is here.
+    recent.on_refresh(|| {});
+    recent.set_files(std::rc::Rc::new(slint::VecModel::from(rows.clone())).into());
+    recent.on_commands(move |base, query, first| {
+        let found = (first..).zip(&rows).filter(|(_, row)| {
+            maktab_kit::commands::matches(&query, &[row.name.as_str(), row.folder.as_str()])
+        });
+        let files = found.map(|(id, row)| {
+            let text = maktab_kit::recent::Row {
+                name: row.name.to_string(),
+                folder: row.folder.to_string(),
+                pinned: row.pinned,
+            }
+            .line();
+            shara2e7_slint::PaletteItem {
+                id,
+                ar: format!("فتح {text}").into(),
+                en: format!("Open {text}").into(),
+                keys: "".into(),
+            }
+        });
+        let all: Vec<_> = slint::Model::iter(&base).chain(files).collect();
+        std::rc::Rc::new(slint::VecModel::from(all)).into()
+    });
+}
+
 #[test]
 #[ignore = "writes screenshots; needs its own process for the software renderer"]
 fn starts() {
@@ -165,7 +229,39 @@ fn starts() {
             ),
             ("white", true, open_deck(plain(lang == "ar"), None).unwrap()),
             ("tools", true, open_deck(plain(lang == "ar"), None).unwrap()),
-            ("start", true, editor(blank, None).unwrap()),
+            ("start", true, editor(blank.clone(), None).unwrap()),
+            (
+                "file-menu",
+                true,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            (
+                "file-menu",
+                false,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            (
+                "recent-search",
+                true,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            (
+                "recent-search",
+                false,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            ("unread-file", true, editor(blank.clone(), None).unwrap()),
+            ("unread-file", false, editor(blank, None).unwrap()),
+            (
+                "missing-file",
+                true,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            (
+                "missing-file",
+                false,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
             (
                 "file",
                 true,
@@ -212,6 +308,14 @@ fn starts() {
             ui.window().dispatch_event(WindowEvent::Resized { size });
             ui.show().unwrap();
             settle(&ui);
+            if name == "unread-file" {
+                let file = if lang == "ar" {
+                    "ميزانية المكتبات.pptx"
+                } else {
+                    "Library budget.pptx"
+                };
+                ui.set_unread_document(file.into());
+            }
             if name == "question" {
                 // An update waits for the user to save.
                 ui.invoke_action(shara2e7_slint::Command::TextBox);
@@ -226,6 +330,34 @@ fn starts() {
                     }
                     .into(),
                 );
+            }
+            if matches!(name, "file-menu" | "recent-search" | "missing-file") {
+                recent_files(&ui, lang == "ar");
+                match name {
+                    "file-menu" => {
+                        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                            &ui,
+                            if lang == "ar" { "ملف" } else { "File" },
+                        )
+                        .next()
+                        .unwrap()
+                        .invoke_accessible_default_action()
+                    }
+                    "recent-search" => {
+                        ui.invoke_open_palette();
+                        let text: slint::SharedString =
+                            if lang == "ar" { "خطة" } else { "plan" }.into();
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyReleased { text });
+                    }
+                    _ => {
+                        let files = ui.global::<RecentFiles>().get_files();
+                        let gone = slint::Model::row_data(&files, 1).unwrap();
+                        ui.global::<RecentFiles>().set_missing(gone.name);
+                    }
+                }
             }
             settle(&ui);
             if name == "tools" {

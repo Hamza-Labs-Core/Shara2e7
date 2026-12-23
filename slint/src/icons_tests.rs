@@ -200,6 +200,8 @@ fn ribbon_preserves_quick_commands() {
     ui.set_ui_rtl(false);
     ui.set_dark(false);
     let before = [
+        (102, "New presentation"),
+        (103, "Open a presentation"),
         (0, "Save"),
         (101, "Save as"),
         (1, "Export a .pptx copy"),
@@ -291,5 +293,10 @@ fn ribbon_preserves_quick_commands() {
         }
         assert_eq!(after.len(), before.len() + 1);
         assert_eq!(after.last().unwrap().1, "Check for updates");
+        // Each command has an id of its own, below those of the recent files.
+        let recent = ui.global::<crate::RecentFiles>().get_first_command();
+        let ids: std::collections::BTreeSet<_> = after.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids.len(), after.len(), "an id is used twice");
+        assert!(ids.iter().all(|id| (0..recent).contains(id)));
     }
 }
