@@ -85,7 +85,8 @@ export component EditorWindow inherits Window {
         : root.flattened ? (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة. احفظ العرض في ملف جديد." : "Some slides opened as images, so individual elements can't be edited. Save to a new file.")
         : "";
     callback imported();
-    callback thumbnail-ready(int, image);
+    /// The slide, whether it is on the dark page, and its picture.
+    callback thumbnail-ready(int, bool, image);
     in property <int> thumbnail-epoch;
     in property <string> version;
     in-out property <bool> about-open;
@@ -181,8 +182,10 @@ export component EditorWindow inherits Window {
     /// The user wants white pages in the dark appearance too.
     in-out property <bool> white-page;
     /// The current slide on the dark page; empty when it has a background of
-    /// its own, or in white. Only the canvas shows it. `frame` stays real.
+    /// its own, or in white. `frame` stays real.
     in property <image> night-frame;
+    /// The current slide as the canvas and the slides pane show it.
+    out property <image> shown-frame: root.night-frame.width > 0 && !root.presenting ? root.night-frame : root.frame;
     in property <color> dark-paper;
     out property <bool> page-dark: root.dark && !root.white-page;
     changed page-dark => { root.page-view-changed(); }
@@ -795,7 +798,7 @@ export component EditorWindow inherits Window {
                                     background: thumb-tap.has-hover ? Tokens.control : Tokens.surface;
                                     Image {
                                         x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
-                                        source: i == root.current && root.frame.width > 0 ? root.frame : root.thumbnail(i);
+                                        source: i == root.current && root.frame.width > 0 ? root.shown-frame : root.thumbnail(i);
                                         image-fit: contain; opacity: skipped ? 0.42 : 1;
                                     }
                                     Rectangle {
@@ -868,7 +871,7 @@ export component EditorWindow inherits Window {
                             Rectangle {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                                 clip: true; border-radius: 9px;
-                                Image { source: root.night-frame.width > 0 && !root.presenting ? root.night-frame : root.frame; image-fit: fill; width: 100%; height: 100%; }
+                                Image { source: root.shown-frame; image-fit: fill; width: 100%; height: 100%; }
                             }
                             if root.grid: Rectangle {
                                 for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }
