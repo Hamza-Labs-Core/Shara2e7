@@ -117,12 +117,17 @@ fn shots() {
         save(&ui, &dir.join(format!("library-{name}.png")));
         if !dark {
             let tokens = ui.global::<crate::Tokens>();
+            // Document windows have readable colours of their own for the app's
+            // accent. With the Kit's accent, nothing at all may differ.
+            let accent = tokens.get_accent();
+            tokens.set_accent(slint::Color::from_rgb_u8(0x6d, 0x8e, 0xf0));
             let actual = ui.window().take_snapshot().unwrap();
             assert_eq!((actual.width(), actual.height()), (1440, 900));
             tokens.set_document_chrome(false);
             let baseline = ui.window().take_snapshot().unwrap();
             assert!(actual.as_bytes() == baseline.as_bytes());
             tokens.set_document_chrome(true);
+            tokens.set_accent(accent);
         }
     }
     // Use the actual editor export callbacks on the same open document.
