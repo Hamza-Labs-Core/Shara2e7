@@ -968,7 +968,15 @@ impl ContextP<'_> {
             let size = |r: N| {
                 (r.num("sz", number(attr(&defs, "sz"), 1800.)) * scale / 75.).clamp(1., 512.)
             };
-            let default_size = size(para.child("r").child("rPr"));
+            // A line without text is as high as what is typed into it.
+            let blank = !para
+                .children()
+                .any(|r| matches!(r.tag(), "r" | "fld" | "br"));
+            let default_size = size(if blank {
+                para.child("endParaRPr")
+            } else {
+                para.child("r").child("rPr")
+            });
             let mut p = Paragraph::new(default_size, matches!(attr(&attrs, "rtl"), "1" | "true"));
             p.level = level;
             let mar_l = attr(&attrs, "marL");
@@ -1180,6 +1188,11 @@ impl ContextP<'_> {
                     value => matches!(value, "1" | "true"),
                 };
                 let italic = matches!(attr(&props, "i"), "1" | "true");
+                let marks = typography::Marks {
+                    underline: !matches!(attr(&props, "u"), "" | "none"),
+                    strike: editable::struck(&props),
+                    highlight: editable::highlight(self.theme, &props),
+                };
                 let text = if run.tag() == "br" {
                     "\n"
                 } else {
@@ -1194,13 +1207,20 @@ impl ContextP<'_> {
                     };
                 }
                 for (range, script) in parts {
+                    let name = match names.of(script) {
+                        None if script == fonts::Script::Complex => {
+                            fonts::arabic_of(self.theme, &props)
+                        }
+                        name => name.unwrap_or_default(),
+                    };
                     p.push(
                         &text[range],
-                        fonts::resolve(names.of(script).unwrap_or_default(), bold, italic),
+                        fonts::resolve(name, bold, italic),
                         size(r),
                         self.theme.color(r.child("solidFill")).unwrap_or(color),
                         i as u32 + 1,
                     );
+                    p.mark(marks);
                 }
             }
             paras.push(p);

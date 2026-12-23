@@ -151,6 +151,11 @@ pub struct TextRun {
     pub italic: bool,
     /// Emitted in OOXML `<a:rPr u="sng"/>` for PowerPoint/Impress fidelity.
     pub underline: bool,
+    /// One line through the letters. A double one is read as this, and stays
+    /// double while nobody changes it.
+    pub strike: bool,
+    /// The colour behind the letters.
+    pub highlight: Option<[u8; 4]>,
     /// Font size in typographic points (e.g. `18.0`, `36.0`).
     pub font_size: f32,
     /// RGBA color bytes (including alpha channel).
@@ -166,6 +171,8 @@ impl TextRun {
             bold: false,
             italic: false,
             underline: false,
+            strike: false,
+            highlight: None,
             font_size: font_size.clamp(4.0, 400.0),
             color: [28, 32, 38, 255],
         }
@@ -386,6 +393,8 @@ impl TextParagraph {
             a.bold == b.bold
                 && a.italic == b.italic
                 && a.underline == b.underline
+                && a.strike == b.strike
+                && a.highlight == b.highlight
                 && a.font == b.font
                 && a.font_size == b.font_size
                 && a.color == b.color

@@ -3,11 +3,18 @@ import { Tokens } from "@maktab-kit/kit.slint";
 
 /// Shortcuts belong to a key, not to the letter it types.
 export global Letters {
+    /// Where Home (0), End (1), or Cmd with the left (2) or the right (3) arrow
+    /// brings the caret of a text. -1: where the text field goes by itself.
+    pure callback line-edge(string, int, int) -> int;
+    line-edge(text, at, key) => { return -1; }
+
     /// The Latin letter on the key that typed `text`, as a small letter. On an
     /// Arabic keyboard the C key types ؤ, for example. Two signs that a Latin
     /// keyboard has on other keys count only in the Arabic window.
     public pure function key(text: string) -> string {
         return text == "ش" ? "a" : text == "ؤ" ? "c" : text == "ي" ? "d" : text == "ب" ? "f"
+            : text == "لا" ? "b" : text == "ث" ? "e" : text == "ه" ? "i" : text == "ت" ? "j"
+            : text == "م" ? "l" : text == "ق" ? "r"
             : text == "ل" || text == "لأ" ? "g" : text == "ا" || text == "أ" ? "h"
             : text == "ى" || text == "آ" ? "n" : text == "خ" || text == "×" ? "o"
             : text == "س" || text == "ٍ" ? "s" : text == "ع" || text == "‘" ? "u"

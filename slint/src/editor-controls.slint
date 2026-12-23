@@ -1,6 +1,49 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ScrollView } from "std-widgets.slint";
 import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
+import { Letters } from "letters.slint";
+
+/// Where people write. The shortcuts of the slide stay out of it, and those of
+/// a text work with an Arabic keyboard too.
+export component Typing inherits TextInput {
+    /// The text is on the slide: shortcuts that format it go on to there.
+    in property <bool> formats;
+    callback pressed(KeyEvent) -> EventResult;
+    selection-foreground-color: white;
+    key-pressed(e) => {
+        edge = e.modifiers.alt || e.modifiers.meta ? -1
+            : e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
+                : e.text == Key.LeftArrow ? 2 : e.text == Key.RightArrow ? 3 : -1)
+            : e.text == Key.Home ? 0 : e.text == Key.End ? 1 : -1;
+        if edge >= 0 {
+            edge = Letters.line-edge(self.text, self.cursor-position-byte-offset, edge);
+            if edge >= 0 {
+                self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
+                return accept;
+            }
+        }
+        if e.modifiers.control && !e.modifiers.alt {
+            letter = Letters.key(e.text);
+            if e.modifiers.shift {
+                if letter == "v" && !self.read-only { self.paste(); }
+                return letter == "v" || letter == "c" || letter == "x" || letter == "a"
+                    || letter == "d" || letter == "g" ? accept : reject;
+            }
+            if letter == "a" { self.select-all(); return accept; }
+            if letter == "c" { self.copy(); return accept; }
+            if letter == "x" { if !self.read-only { self.cut(); } return accept; }
+            if letter == "v" { if !self.read-only { self.paste(); } return accept; }
+            if letter == "d" || letter == "g" { return accept; }
+            if letter == "b" || letter == "i" || letter == "u" || letter == "l"
+                || letter == "e" || letter == "r" || letter == "j" {
+                return root.formats ? reject : accept;
+            }
+        }
+        return root.pressed(e);
+    }
+    private property <string> letter;
+    private property <int> edge;
+}
 
 export component Strip inherits Rectangle {
     in property <length> gap: 4px;
@@ -117,7 +160,7 @@ export component NumberField inherits Field {
         if ticket != 0 { finish(ticket); ticket = 0; }
         reset();
     }
-    input := TextInput { selection-foreground-color: white;
+    input := Typing {
         x: root.label == "" ? 10px : 30px; width: parent.width - self.x - (root.unit == "" ? 8px : 30px); height: 100%;
         font-size: 12px; color: Tokens.ink; vertical-alignment: center;
         enabled: root.enabled;
@@ -142,6 +185,8 @@ export component Memo inherits Field {
     in property <string> name;
     in property <bool> rtl: Tokens.rtl;
     in property <bool> enabled: true;
+    /// The text is on the slide, and so is its format.
+    in property <bool> formats;
     /// Not editable, but still text to read, select and copy.
     in property <bool> reading;
     out property <bool> has-focus: input.has-focus;
@@ -156,7 +201,8 @@ export component Memo inherits Field {
         x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
         content-width: self.visible-width;
         content-height: max(self.visible-height,input.preferred-height);
-        input := TextInput { selection-foreground-color: white;
+        input := Typing {
+            formats: root.formats;
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
             accessible-label: root.name;
@@ -180,12 +226,24 @@ export component Swatches inherits Strip {
     in property <color> chosen;
     in property <bool> clearable;
     in property <bool> enabled: true;
+    /// The colours of a marker pen.
+    in property <bool> marker;
+    /// The colour is one of the row.
+    out property <bool> listed: chosen == colours[0] || chosen == colours[1] || chosen == colours[2] || chosen == colours[3]
+        || chosen == colours[4] || chosen == colours[5] || chosen == colours[6];
     callback picked(color);
     height: 26px; gap: 6px;
-    private property <[string]> names: Tokens.rtl
+    private property <[color]> colours: root.marker
+        ? [#ffff00, #00ff00, #00ffff, #ff00ff, #ff9900, #ff0000, #d3d3d3, #00000000]
+        : [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000];
+    private property <[string]> names: root.marker
+        ? (Tokens.rtl
+            ? ["أصفر", "أخضر فاتح", "فيروزي", "وردي", "برتقالي", "أحمر", "رمادي", "بلا تمييز"]
+            : ["Yellow", "Bright green", "Turquoise", "Pink", "Orange", "Red", "Grey", "No highlight"])
+        : Tokens.rtl
         ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا لون"]
         : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No colour"];
-    for c[i] in [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
+    for c[i] in root.colours: Rectangle {
         width: 20px; height: 20px; border-radius: 10px;
         visible: root.clearable || c != #00000000;
         opacity: root.enabled ? 1 : 0.4;

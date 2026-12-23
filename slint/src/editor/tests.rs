@@ -94,7 +94,7 @@ fn save_export_and_reopen_editable_objects() {
     ui.invoke_text_changed("عرض".into());
     ui.invoke_action(Command::Alexandria);
     ui.invoke_action(Command::Bold);
-    assert_eq!(ui.get_selection().font_name, "Alexandria");
+    assert_eq!(ui.get_selection().latin_font, "Alexandria");
     ui.invoke_action(Command::Table);
     ui.invoke_text_changed("Cell".into());
     ui.invoke_notes_changed("First".into());

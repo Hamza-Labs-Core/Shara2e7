@@ -173,6 +173,35 @@ fn theme_behind(slide: &EditableSlide) -> Option<crate::paint::Theme> {
     crate::ppt::theme_of(origin.deck.parts()?, &origin.path).ok()
 }
 
+/// The theme of a presentation that is made here.
+const OWN_COLORS: [[u8; 4]; 10] = [
+    [0xff, 0xff, 0xff, 255],
+    [0x1c, 0x20, 0x26, 255],
+    [0xf1, 0xf5, 0xf9, 255],
+    [0x33, 0x41, 0x55, 255],
+    [0x25, 0x63, 0xeb, 255],
+    [0x05, 0x96, 0x69, 255],
+    [0xd9, 0x77, 0x06, 255],
+    [0xdc, 0x26, 0x26, 255],
+    [0x7c, 0x3a, 0xed, 255],
+    [0x08, 0x91, 0xb2, 255],
+];
+
+impl DeckSession {
+    /// The colours of the theme of a slide, as PowerPoint shows them: two for
+    /// backgrounds, each followed by one for text, and six others.
+    pub fn theme_colors(&self, index: usize) -> [[u8; 4]; 10] {
+        let Some(theme) = self.slide(index).and_then(theme_behind) else {
+            return OWN_COLORS;
+        };
+        [
+            "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5",
+            "accent6",
+        ]
+        .map(|name| theme.scheme(name))
+    }
+}
+
 impl Look {
     fn of(deck: &DeckSession, index: usize) -> Self {
         let slide = &deck.slides[index];

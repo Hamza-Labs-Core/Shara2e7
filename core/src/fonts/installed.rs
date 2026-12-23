@@ -95,6 +95,20 @@ fn fonts() -> Option<&'static Database> {
     FONTS.get()
 }
 
+/// The families, by the names that files have for them.
+pub fn names() -> Vec<String> {
+    let faces = fonts().into_iter().flat_map(Database::faces);
+    let mut names: Vec<_> = faces
+        .filter_map(|face| Some(face.families.first()?.0.as_str()))
+        // Fonts of the system itself, and those for vertical text.
+        .filter(|name| !name.is_empty() && !name.starts_with(['.', '@']))
+        .filter(|name| name.len() <= super::MAX_NAME)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names.into_iter().map(Into::into).collect()
+}
+
 /// This computer does not have the font. One that is here but can't be drawn
 /// is not missing.
 pub fn lacks(name: &str) -> bool {
