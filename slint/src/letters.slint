@@ -7,6 +7,11 @@ export global Letters {
     /// brings the caret of a text. -1: where the text field goes by itself.
     pure callback line-edge(string, int, int) -> int;
     line-edge(text, at, key) => { return -1; }
+    /// Where the left or the right arrow brings the caret of a text: from, the
+    /// other end of the selection, to the right, by a word, and with Shift.
+    /// -1: where the text field goes by itself.
+    pure callback step(string, int, int, bool, bool, bool) -> int;
+    step(text, at, anchor, right, word, keep) => { return -1; }
 
     /// The Latin letter on the key that typed `text`, as a small letter. On an
     /// Arabic keyboard the C key types ؤ, for example. Two signs that a Latin
