@@ -820,6 +820,7 @@ fn editor_internal(
     });
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
+    crate::dark::install(&ui);
     let weak_banner = ui.as_weak();
     ui.on_focus_update_banner(move || {
         if let Some(ui) = weak_banner.upgrade() {

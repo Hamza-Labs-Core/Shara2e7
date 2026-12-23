@@ -94,6 +94,26 @@ export component EditorWindow inherits Window {
     in-out property <string> notes;
     in-out property <string> body;
     in property <image> frame;
+
+    /// The user wants white pages in the dark appearance too.
+    in-out property <bool> white-page;
+    /// The current slide on the dark page; empty when it has a background of
+    /// its own, or in white. Only the canvas shows it. `frame` stays real.
+    in property <image> night-frame;
+    in property <color> dark-paper;
+    out property <bool> page-dark: root.dark && !root.white-page;
+    changed page-dark => { root.page-view-changed(); }
+    callback page-view-changed();
+    callback page-chosen(bool);
+    private property <string> page-action: root.page-dark ? (root.ui-rtl ? "صفحة بيضاء" : "White page") : (root.ui-rtl ? "صفحة داكنة" : "Dark page");
+    // A slide that is not drawn yet does not flash white.
+    private property <bool> night-shown: root.page-dark
+        && (root.night-frame.width > 0 || (root.frame.width == 0 && root.paper == #ffffff));
+    public function toggle-page() {
+        if !root.dark { return; }
+        root.white-page = !root.white-page;
+        root.page-chosen(root.white-page);
+    }
     in property <int> epoch;
 
     // Title bar wiring (see maktab_kit and chrome.rs).
@@ -321,6 +341,7 @@ export component EditorWindow inherits Window {
         { id: 45, ar: "الشريحة السابقة", en: "Previous slide", keys: "PgUp" },
         { id: 47, ar: "خط Alexandria", en: "Font Alexandria", keys: "" },
         { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
+        { id: 50, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
@@ -362,6 +383,7 @@ export component EditorWindow inherits Window {
         else if id == 42 { toggle-theme(); keys.focus(); } else if id == 43 { toggle-language(); keys.focus(); }
         else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
         else if id == 49 { root.about-open = true; keys.focus(); }
+        else if id == 50 { toggle-page(); keys.focus(); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
@@ -480,6 +502,7 @@ export component EditorWindow inherits Window {
                 }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control {
+                    if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
                     if e.text == "s" || e.text == "S" { root.save(false); return accept; }
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
@@ -532,6 +555,7 @@ export component EditorWindow inherits Window {
                             }
                     }
                     Tool { size: 14px; active: root.more-open; label: root.ui-rtl ? "المزيد" : "More"; trigger => { root.more-open = !root.more-open; } }
+                    if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: root.page-dark; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: abs(root.page-width / max(1, root.page-height) - 1.77778) < 0.01 ? "16:9" : abs(root.page-width / max(1,root.page-height) - 1.33333) < 0.01 ? "4:3" : ""; color: Tokens.ink-body; font-size: 14px; }
                     IconLabelButton { icon: AppIcons.export; label: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
@@ -650,7 +674,7 @@ export component EditorWindow inherits Window {
                             x: (parent.width - self.width) / 2 + root.pan-x * stage.unit;
                             y: (parent.height - self.height) / 2 + root.pan-y * stage.unit;
                             width: root.page-width * stage.unit; height: root.page-height * stage.unit;
-                            background: root.paper; border-width: 1px;
+                            background: root.night-shown ? root.dark-paper : root.paper; border-width: 1px;
                             border-color: Tokens.dark ? Tokens.border-strong : Tokens.border-stage;
                             drop-shadow-color: Tokens.dark ? #00000055 : #15254028;
                             drop-shadow-blur: 20px;
@@ -659,7 +683,7 @@ export component EditorWindow inherits Window {
                             Rectangle {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                                 clip: true; border-radius: 9px;
-                                Image { source: root.frame; image-fit: fill; width: 100%; height: 100%; }
+                                Image { source: root.night-frame.width > 0 && !root.presenting ? root.night-frame : root.frame; image-fit: fill; width: 100%; height: 100%; }
                             }
                             if root.grid: Rectangle {
                                 for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }

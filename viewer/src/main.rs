@@ -355,6 +355,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
+            shara2e7_slint::dark::remember_page(&ui);
             ui.run()?;
             Ok(())
         }
