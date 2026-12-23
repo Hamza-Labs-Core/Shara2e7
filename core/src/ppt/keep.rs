@@ -42,6 +42,12 @@ pub(crate) fn theme_of(parts: &Parts, slide: &str) -> Result<Theme> {
     layout_theme(parts, &layout, slide.root_element())
 }
 
+/// The same for a layout.
+pub(crate) fn theme_of_layout(parts: &Parts, layout: &str) -> Result<Theme> {
+    let doc = root(parts, layout)?;
+    layout_theme(parts, layout, doc.root_element())
+}
+
 fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
     let master = lead(parts, layout, "slideMaster").unwrap_or_default();
     let theme = lead(parts, &master, "theme").unwrap_or_default();
@@ -91,7 +97,7 @@ fn paint(theme: &Theme, pr: N) -> Option<Option<[u8; 4]>> {
 pub(crate) fn layout(deck: &Deck, path: &str) -> Result<Layout> {
     let parts = deck.parts().context("not a PowerPoint presentation")?;
     let doc = root(parts, path)?;
-    let theme = layout_theme(parts, path, doc.root_element())?;
+    let theme = theme_of_layout(parts, path)?;
     let master = lead(parts, path, "slideMaster").unwrap_or_default();
     let master = root(parts, &master)?;
     let bg = [&doc, &master]

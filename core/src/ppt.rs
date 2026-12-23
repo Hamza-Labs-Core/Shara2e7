@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use nosos_text::Font;
 use paint::{Theme, picture, shape};
 mod editable;
 mod keep;
 pub(crate) use editable::Media;
-pub(crate) use keep::{layout, theme_of};
+pub(crate) use keep::{layout, theme_of, theme_of_layout};
 
 pub(super) struct PptxSource {
     parts: Parts,
@@ -523,7 +522,7 @@ fn ph(n: N) -> N {
         .map(|x| x.find("ph"))
         .unwrap_or(n.document().root())
 }
-fn first<'a>(nodes: &[N<'a>], name: &str) -> N<'a> {
+pub(crate) fn first<'a>(nodes: &[N<'a>], name: &str) -> N<'a> {
     nodes
         .iter()
         .map(|n| n.child(name))
@@ -1151,64 +1150,58 @@ impl ContextP<'_> {
                     .clamp(1., 512.);
                 p.push(
                     &label,
-                    Font::resolve(
-                        if family.is_empty() { "Arial" } else { family },
+                    fonts::resolve(
+                        if family.is_empty() {
+                            "Arial"
+                        } else {
+                            self.theme.typeface(family)
+                        },
                         false,
                         false,
                     ),
                     bullet_size,
                     bullet_color,
+                    0,
                 );
                 p.bullet_end = label.len();
             }
-            for run in para
+            let runs: Vec<_> = para
                 .children()
                 .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))
-            {
+                .collect();
+            for (i, run) in runs.iter().enumerate() {
                 ensure!(p.spans.len() < 256, "span limit");
                 let r = run.child("rPr");
                 let mut props = vec![r];
                 props.extend_from_slice(&defs);
-                let cs = first(&props, "cs").a("typeface");
-                let complex = p.rtl
-                    || run
-                        .child("t")
-                        .text()
-                        .unwrap_or("")
-                        .chars()
-                        .any(|c| ('\u{600}'..='\u{8ff}').contains(&c));
-                let name = if complex && !cs.is_empty() {
-                    cs
-                } else {
-                    first(&props, "latin").a("typeface")
+                let names = fonts::names(self.theme, &props);
+                let bold = match attr(&props, "b") {
+                    "" => header || font_ref.yes("b"),
+                    value => matches!(value, "1" | "true"),
                 };
-                ensure!(name.len() < 256, "font name");
-                let name = match name {
-                    "+mj-cs" => &self.theme.major_cs,
-                    "+mn-cs" => &self.theme.minor_cs,
-                    "+mj-lt" => &self.theme.major,
-                    "+mn-lt" | "" => &self.theme.minor,
-                    _ => name,
-                };
-                let font = Font::resolve(
-                    name,
-                    match attr(&props, "b") {
-                        "" => header || font_ref.yes("b"),
-                        value => matches!(value, "1" | "true"),
-                    },
-                    matches!(attr(&props, "i"), "1" | "true"),
-                );
+                let italic = matches!(attr(&props, "i"), "1" | "true");
                 let text = if run.tag() == "br" {
                     "\n"
                 } else {
                     run.child("t").text().unwrap_or("")
                 };
-                p.push(
-                    text,
-                    font,
-                    size(r),
-                    self.theme.color(r.child("solidFill")).unwrap_or(color),
-                );
+                let mut parts = fonts::parts(text, p.rtl);
+                // The runs still to come need their room too.
+                if p.spans.len() + parts.len() + runs.len() - i > 256 {
+                    parts = match parts.first() {
+                        Some((_, script)) => vec![(0..text.len(), *script)],
+                        None => vec![],
+                    };
+                }
+                for (range, script) in parts {
+                    p.push(
+                        &text[range],
+                        fonts::resolve(names.of(script).unwrap_or_default(), bold, italic),
+                        size(r),
+                        self.theme.color(r.child("solidFill")).unwrap_or(color),
+                        i as u32 + 1,
+                    );
+                }
             }
             paras.push(p);
         }

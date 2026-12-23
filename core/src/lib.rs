@@ -14,6 +14,7 @@ use std::{
 };
 pub mod edit;
 pub mod find;
+mod fonts;
 mod keep;
 pub mod loss;
 mod odp;
@@ -21,6 +22,10 @@ mod paint;
 mod ppt;
 mod typography;
 pub mod write;
+#[cfg(not(target_arch = "wasm32"))]
+pub use fonts::{
+    fonts_are_read, use_fonts_of, use_installed_fonts, wait_for_fonts, when_fonts_are_read,
+};
 pub use typography::Paragraph;
 
 #[derive(Clone)]
@@ -161,6 +166,22 @@ struct DeckCache {
     odp_masters: BoundedMap<String, Arc<Slide>>,
     themes: HashMap<String, paint::Theme>,
     failed_parts: HashSet<String>,
+    /// Drawn with the fonts of this computer.
+    installed: bool,
+}
+
+impl DeckCache {
+    /// Slides drawn before the fonts of this computer were read are drawn
+    /// again.
+    fn look_at_fonts(&mut self) {
+        let installed = fonts::installed_fonts();
+        if self.installed != installed {
+            self.installed = installed;
+            self.slides = SlideCache::default();
+            self.ppt_artwork.entries.clear();
+            self.odp_masters.entries.clear();
+        }
+    }
 }
 
 impl Default for DeckCache {
@@ -172,6 +193,7 @@ impl Default for DeckCache {
             odp_masters: BoundedMap::new(64),
             themes: HashMap::new(),
             failed_parts: HashSet::new(),
+            installed: false,
         }
     }
 }
@@ -265,6 +287,7 @@ impl Deck {
             DeckSource::Pptx(src) => {
                 let key = src.cache_key(index)?;
                 let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+                cache.look_at_fonts();
                 cache.slides.get(&key)
             }
             DeckSource::Odp(src) => {
@@ -272,6 +295,7 @@ impl Deck {
                     return None;
                 }
                 let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+                cache.look_at_fonts();
                 cache.slides.get(&index.to_string())
             }
         }
@@ -283,6 +307,7 @@ impl Deck {
             return None;
         }
         let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+        cache.look_at_fonts();
         let slide = match &self.inner.source {
             DeckSource::Static(slides) => return slides.get(index).cloned(),
             DeckSource::Pptx(src) => {

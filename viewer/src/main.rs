@@ -414,6 +414,10 @@ fn start(
         }
     };
     let file = source.map(PathBuf::from);
+    shara2e7_core::use_installed_fonts();
+    if picture.is_some() {
+        shara2e7_core::wait_for_fonts();
+    }
     Ok(Start::Window {
         ui: shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?,
         file,
