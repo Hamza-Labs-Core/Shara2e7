@@ -137,6 +137,8 @@ export component Memo inherits Field {
     callback edited(string);
     callback focus-changed(bool);
     public function focus-input() { if root.enabled { input.focus(); } }
+    /// Select a part of the text and bring it into view.
+    public function mark(from: int, to: int) { input.set-selection-offsets(from, to); }
     opacity: root.enabled || root.reading ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     view := ScrollView {

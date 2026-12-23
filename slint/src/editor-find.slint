@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MPL-2.0
+import { Tokens, IconButton, AppIcons } from "@maktab-kit/kit.slint";
+import { Strip, Tool, Field } from "editor-controls.slint";
+import { SlideIcons } from "icons.slint";
+
+component Line inherits Field {
+    in-out property <string> value <=> input.text;
+    in property <string> name;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback entered(bool);
+    public function start() { input.focus(); input.select-all(); }
+    height: 30px;
+    border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
+    Text {
+        x: 10px; width: parent.width - 20px; visible: input.text == "";
+        text: root.name; color: Tokens.ink-muted; font-size: 13px;
+        horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+        accessible-role: none;
+    }
+    input := TextInput {
+        x: 10px; width: parent.width - 20px; height: 100%;
+        color: Tokens.ink; font-size: 13px; vertical-alignment: center;
+        horizontal-alignment: Tokens.rtl ? right : left;
+        accessible-label: root.name;
+        enabled: root.enabled;
+        edited => { root.edited(self.text); }
+        key-pressed(e) => {
+            if e.text == Key.Return { root.entered(e.modifiers.shift); return accept; }
+            return reject;
+        }
+    }
+}
+
+/// Find and replace, above the slide so that it never covers what it finds.
+export component FindBar inherits Rectangle {
+    in-out property <string> query;
+    in-out property <string> with;
+    in-out property <bool> match-case;
+    in-out property <bool> whole-words;
+    in-out property <bool> exact;
+    in-out property <bool> replacing;
+    in property <bool> enabled: true;
+    in property <int> count;
+    in property <int> at;
+    in property <bool> in-notes;
+    /// How many places were just replaced; -1: none yet.
+    in property <int> replaced: -1;
+    out property <bool> has-focus: looking.has-focus || putting.has-focus;
+    out property <string> status: root.replaced >= 0 ? (Tokens.rtl ? "عدد ما استُبدل: " + root.replaced : root.replaced + " replaced")
+        : root.query == "" ? ""
+        : root.count == 0 ? (Tokens.rtl ? "لا نتائج" : "No results")
+        : (root.at == 0 ? (Tokens.rtl ? "النتائج: " + root.count : root.count + " found")
+            : root.at + (Tokens.rtl ? " من " : " of ") + root.count)
+            + (root.in-notes ? (Tokens.rtl ? "، في الملاحظات" : ", in the notes") : "");
+    callback search();
+    callback step(int);
+    callback replace();
+    callback replace-all();
+    callback close();
+    public function start() { looking.start(); }
+    changed replacing => { if !root.replacing { putting.has-focus = false; } }
+
+    height: root.replacing ? 84px : 46px;
+    background: Tokens.card;
+    clip: true;
+    private property <length> field-width: clamp(root.width - 330px, 120px, 340px);
+    TouchArea {}
+    Strip {
+        y: 4px; height: 38px; inset: 14px; gap: 6px; distribute: true;
+        looking := Line {
+            width: root.field-width;
+            name: Tokens.rtl ? "بحث" : "Find";
+            value <=> root.query;
+            enabled: root.enabled;
+            edited => { root.search(); }
+            entered(back) => { root.step(back ? -1 : 1); }
+        }
+        IconButton { icon: SlideIcons.match-case; text: Tokens.rtl ? "مطابقة حالة الأحرف" : "Match case"; checkable: true; checked <=> root.match-case; enabled: root.enabled; clicked => { root.search(); } }
+        IconButton { icon: SlideIcons.whole-words; text: Tokens.rtl ? "كلمات كاملة فقط" : "Whole words only"; checkable: true; checked <=> root.whole-words; enabled: root.enabled; clicked => { root.search(); } }
+        IconButton { icon: SlideIcons.exact; text: Tokens.rtl ? "مطابقة الهمزات والتشكيل" : "Match Arabic marks and letter forms"; checkable: true; checked <=> root.exact; enabled: root.enabled; clicked => { root.search(); } }
+        IconButton { icon: SlideIcons.up; text: Tokens.rtl ? "السابق" : "Previous"; shortcut: "Shift+F3"; enabled: root.enabled && root.count > 0; clicked => { root.step(-1); } }
+        IconButton { icon: SlideIcons.down; text: Tokens.rtl ? "التالي" : "Next"; shortcut: "F3"; enabled: root.enabled && root.count > 0; clicked => { root.step(1); } }
+        Text {
+            text: root.status; color: Tokens.ink-body; font-size: 13px;
+            horizontal-stretch: 1; min-width: 0px; overflow: elide;
+            horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+            accessible-role: text;
+            accessible-label: root.status;
+            accessible-live-region: polite;
+        }
+        IconButton { icon: SlideIcons.replace; text: Tokens.rtl ? "استبدال" : "Replace"; shortcut: "Ctrl+H"; checkable: true; checked <=> root.replacing; enabled: root.enabled; }
+        IconButton { icon: AppIcons.close; text: Tokens.rtl ? "إغلاق البحث" : "Close find"; shortcut: "Esc"; clicked => { root.close(); } }
+    }
+    if root.replacing: Strip {
+        y: 42px; height: 38px; inset: 14px; gap: 6px;
+        put := Line {
+            width: root.field-width;
+            name: Tokens.rtl ? "استبدال بـ" : "Replace with";
+            value <=> root.with;
+            enabled: root.enabled;
+            changed has-focus => { putting.has-focus = self.has-focus; }
+            entered(back) => { root.replace(); }
+        }
+        Tool { ghost: true; label: Tokens.rtl ? "استبدال" : "Replace"; enabled: root.enabled && root.count > 0; trigger => { root.replace(); } }
+        Tool { ghost: true; label: Tokens.rtl ? "استبدال الكل" : "Replace all"; enabled: root.enabled && root.count > 0; trigger => { root.replace-all(); } }
+    }
+    putting := Rectangle { property <bool> has-focus; width: 0px; height: 0px; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.border-stage; }
+}

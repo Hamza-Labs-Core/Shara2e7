@@ -11,6 +11,7 @@ import {
     UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
+import { FindBar } from "editor-find.slint";
 import { UpdateBar } from "update-banner.slint";
 
 export enum Command {
@@ -22,6 +23,8 @@ export enum Command {
     object-top, object-middle, object-bottom, spread-across, spread-down
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
+/// Found text on the slide.
+export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
 export enum Paint { background, ink, stroke, fill }
 export struct Selection {
     active: bool, shape: bool, writable: bool, cell: string,
@@ -161,6 +164,40 @@ export component EditorWindow inherits Window {
     in property <image> frame;
     in property <int> epoch;
 
+    /// Find and replace, and its marks on the slide.
+    in-out property <bool> finding;
+    in-out property <bool> find-replacing;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in-out property <bool> find-case;
+    in-out property <bool> find-words;
+    in-out property <bool> find-exact;
+    in property <[FoundMark]> marks;
+    in property <int> found-count;
+    in property <int> found-at;
+    in property <bool> found-in-notes;
+    in property <int> replaced: -1;
+    out property <string> find-status: find-bar.status;
+    callback find(string);
+    callback find-step(int);
+    callback replace-one(string);
+    callback replace-all(string);
+    callback find-end();
+    public function mark-notes(from: int, to: int) { notes-memo.mark(from, to); }
+    public function start-finding(replacing: bool) {
+        if root.update-installing || root.modal || root.presenting { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        root.inline-open = false; root.cropping = false;
+        root.finding = true;
+        root.find-replacing = replacing;
+        find-bar.start();
+        root.find(root.find-text);
+    }
+    public function end-finding() { root.finding = false; root.find-end(); keys.focus(); }
+    function find-again(by: int) {
+        if root.finding { root.find-step(by); } else { root.start-finding(false); }
+    }
+
     // Title bar wiring (see maktab_kit and chrome.rs).
     in property <[bool]> installed;
     in-out property <bool> maximize-hovered;
@@ -191,6 +228,7 @@ export component EditorWindow inherits Window {
         || notes-memo.has-focus
         || target.has-focus
         || root.body-focused
+        || find-bar.has-focus
         || root.geo-focused
         || root.pending-edit
         || root.cropping
@@ -396,6 +434,8 @@ export component EditorWindow inherits Window {
         { id: 69, ar: "مسافات أفقية متساوية", en: "Equal gaps across", keys: "" },
         { id: 70, ar: "مسافات رأسية متساوية", en: "Equal gaps down", keys: "" },
         { id: 71, ar: "المحاذاة إلى الشريحة أو إلى العناصر", en: "Align to the slide or to each other", keys: "" },
+        { id: 72, ar: "بحث", en: "Find", keys: "Ctrl+F" },
+        { id: 73, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
@@ -449,6 +489,7 @@ export component EditorWindow inherits Window {
         else if id == 67 { run(Command.object-middle); } else if id == 68 { run(Command.object-bottom); }
         else if id == 69 { run(Command.spread-across); } else if id == 70 { run(Command.spread-down); }
         else if id == 71 { root.align-to-slide = !root.align-to-slide; keys.focus(); }
+        else if id == 72 { start-finding(false); } else if id == 73 { start-finding(true); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
@@ -573,7 +614,13 @@ export component EditorWindow inherits Window {
                     if e.text == "s" || e.text == "S" { root.save(false); return accept; }
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
+                    if !e.modifiers.alt && !e.modifiers.shift {
+                        if e.text == "f" || e.text == "F" { root.start-finding(false); return accept; }
+                        if e.text == "h" || e.text == "H" { root.start-finding(true); return accept; }
+                    }
                 }
+                if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
+                if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
                 return reject;
             }
@@ -654,6 +701,7 @@ export component EditorWindow inherits Window {
                     Tool { size: 14px; active: root.more-open; label: root.ui-rtl ? "المزيد" : "More"; trigger => { root.more-open = !root.more-open; } }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: abs(root.page-width / max(1, root.page-height) - 1.77778) < 0.01 ? "16:9" : abs(root.page-width / max(1,root.page-height) - 1.33333) < 0.01 ? "4:3" : ""; color: Tokens.ink-body; font-size: 14px; }
+                    IconButton { icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.locked; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
                     IconLabelButton { icon: AppIcons.export; label: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
                 }
                 Strip {
@@ -774,8 +822,22 @@ export component EditorWindow inherits Window {
                             notes-memo := Memo { height: 40px; horizontal-stretch: 1; value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing; edited(t) => { root.notes-changed(t); } }
                         }
                     }
+                    find-bar := FindBar {
+                        visible: root.finding;
+                        x: stage.x; width: stage.width; y: root.notice != "" ? 34px : 0px;
+                        query <=> root.find-text; with <=> root.replace-text;
+                        match-case <=> root.find-case; whole-words <=> root.find-words; exact <=> root.find-exact;
+                        replacing <=> root.find-replacing;
+                        enabled: !root.locked && root.finding;
+                        count: root.found-count; at: root.found-at; in-notes: root.found-in-notes; replaced: root.replaced;
+                        search => { root.find(self.query); }
+                        step(by) => { root.find-step(by); }
+                        replace => { root.replace-one(self.with); }
+                        replace-all => { root.replace-all(self.with); }
+                        close => { root.end-finding(); }
+                    }
                     stage := Rectangle {
-                        y: 0px; height: parent.height - 56px;
+                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: parent.height - 56px - self.y;
                         x: root.ui-rtl ? root.inspector-width : root.slides-width;
                         width: parent.width - root.inspector-width - root.slides-width;
                         clip: true;
@@ -796,6 +858,13 @@ export component EditorWindow inherits Window {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                                 clip: true; border-radius: 9px;
                                 Image { source: root.frame; image-fit: fill; width: 100%; height: 100%; }
+                            }
+                            for mark in root.marks: Rectangle {
+                                x: mark.left * stage.unit; y: mark.top * stage.unit;
+                                width: mark.w * stage.unit; height: mark.h * stage.unit;
+                                border-radius: 2px;
+                                background: Tokens.accent.transparentize(mark.current ? 0.55 : 0.75);
+                                border-color: Tokens.accent; border-width: mark.current ? 2px : 0px;
                             }
                             if root.grid: Rectangle {
                                 for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }

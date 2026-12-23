@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Find and replace in the text and the notes of all slides.
+use super::{
+    DeckSession, EditableSlide, ElementKind, MAX_DECK_TEXT_BYTES, MAX_SLIDE_BODY_TEXT_BYTES,
+    MAX_SLIDE_GLYPHS, MAX_SLIDE_NOTES_BYTES, TextParagraph, validate_paragraphs,
+};
+use crate::find::{Find, Needle};
+use anyhow::{Context, Result, ensure};
+use std::ops::Range;
+
+/// Where on a slide some text is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Spot {
+    /// In an object, by its id.
+    Shape(u64),
+    /// In a table: its id, row and column.
+    Cell(u64, usize, usize),
+    Notes,
+}
+
+/// Text that was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub slide: usize,
+    pub spot: Spot,
+    /// The paragraph of the object; notes are one text.
+    pub paragraph: usize,
+    pub range: Range<usize>,
+}
+
+fn lines(slide: &EditableSlide) -> impl Iterator<Item = (Spot, &[TextParagraph])> {
+    slide.elements.iter().flat_map(|el| {
+        let one = match &el.kind {
+            ElementKind::Shape { paragraphs, .. } => Some((Spot::Shape(el.id), &paragraphs[..])),
+            _ => None,
+        };
+        let rows = match &el.kind {
+            ElementKind::Table { rows, .. } => &rows[..],
+            _ => &[],
+        };
+        let cells = rows.iter().enumerate().flat_map(|(r, row)| {
+            let cells = row.cells.iter().enumerate();
+            cells.map(move |(c, cell)| (Spot::Cell(el.id, r, c), &cell.paragraphs[..]))
+        });
+        one.into_iter().chain(cells)
+    })
+}
+
+fn lines_mut(slide: &mut EditableSlide, spot: Spot) -> Option<&mut Vec<TextParagraph>> {
+    let (Spot::Shape(id) | Spot::Cell(id, ..)) = spot else {
+        return None;
+    };
+    let el = slide.elements.iter_mut().find(|el| el.id == id)?;
+    match (&mut el.kind, spot) {
+        (ElementKind::Shape { paragraphs, .. }, Spot::Shape(_)) => Some(paragraphs),
+        (ElementKind::Table { rows, .. }, Spot::Cell(_, r, c)) => {
+            Some(&mut rows.get_mut(r)?.cells.get_mut(c)?.paragraphs)
+        }
+        _ => None,
+    }
+}
+
+/// Put text in place of a part of a paragraph. It looks like the first letter
+/// of what it replaces, and the runs around it stay as they are.
+fn swap(paragraph: &mut TextParagraph, range: &Range<usize>, with: &str) {
+    let mut from = 0;
+    let mut with = Some(with);
+    for run in &mut paragraph.runs {
+        let end = from + run.text.len();
+        if from < range.end && range.start < end {
+            let part = range.start.max(from) - from..range.end.min(end) - from;
+            run.text.replace_range(part, with.take().unwrap_or(""));
+        }
+        from = end;
+    }
+    if paragraph.runs.iter().any(|run| !run.text.is_empty()) {
+        paragraph.runs.retain(|run| !run.text.is_empty());
+    } else {
+        paragraph.runs.truncate(1);
+    }
+}
+
+/// What is typed in one line goes into one paragraph.
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n', '\u{b}'], " ")
+}
+
+impl DeckSession {
+    /// Changes with every edit, and comes back with undo.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// All places of some text, slide by slide; on each slide first the
+    /// objects from back to front, then the notes.
+    pub fn find(&self, find: &Find) -> Vec<Found> {
+        let Some(needle) = Needle::new(find) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for (index, slide) in self.slides.iter().enumerate() {
+            let mut add = |spot, paragraph, text: &str| {
+                out.extend(needle.places(text).into_iter().map(|range| Found {
+                    slide: index,
+                    spot,
+                    paragraph,
+                    range,
+                }));
+            };
+            for (spot, paragraphs) in lines(slide) {
+                for (i, p) in paragraphs.iter().enumerate() {
+                    add(spot, i, &p.plain_text());
+                }
+            }
+            add(Spot::Notes, 0, &slide.notes);
+        }
+        out
+    }
+
+    /// The paragraph, or the notes, something was found in.
+    pub fn text_around(&self, found: &Found) -> Option<String> {
+        let slide = self.slide(found.slide)?;
+        if found.spot == Spot::Notes {
+            return Some(slide.notes.clone());
+        }
+        let (_, paragraphs) = lines(slide).find(|(spot, _)| *spot == found.spot)?;
+        Some(paragraphs.get(found.paragraph)?.plain_text())
+    }
+
+    /// Replace one place. It has to be found there still.
+    pub fn replace(&mut self, find: &Find, found: &Found, with: &str) -> Result<()> {
+        let needle = Needle::new(find).context("nothing to find")?;
+        let text = self.text_around(found).context("text not found")?;
+        ensure!(
+            needle.places(&text).contains(&found.range),
+            "text not found"
+        );
+        self.put(std::slice::from_ref(found), &one_line(with))
+    }
+
+    /// Replace all places as one step, and say how many there were.
+    pub fn replace_all(&mut self, find: &Find, with: &str) -> Result<usize> {
+        let found = self.find(find);
+        self.put(&found, &one_line(with))?;
+        Ok(found.len())
+    }
+
+    fn put(&mut self, found: &[Found], with: &str) -> Result<()> {
+        self.together(|s| {
+            for on_slide in found.chunk_by(|a, b| a.slide == b.slide) {
+                let index = on_slide[0].slide;
+                let slide = s.slides.get_mut(index).context("invalid slide")?;
+                for at in on_slide.chunk_by(|a, b| (a.spot, a.paragraph) == (b.spot, b.paragraph)) {
+                    let Found {
+                        spot, paragraph, ..
+                    } = at[0];
+                    if spot == Spot::Notes {
+                        let mut notes = String::with_capacity(slide.notes.len());
+                        let mut from = 0;
+                        for one in at {
+                            notes.push_str(&slide.notes[from..one.range.start]);
+                            notes.push_str(with);
+                            from = one.range.end;
+                        }
+                        notes.push_str(&slide.notes[from..]);
+                        ensure!(
+                            notes.len() <= MAX_SLIDE_NOTES_BYTES,
+                            "speaker notes size limit"
+                        );
+                        slide.notes = notes;
+                        continue;
+                    }
+                    let paragraphs = lines_mut(slide, spot).context("text not found")?;
+                    let p = paragraphs.get_mut(paragraph).context("text not found")?;
+                    // From the end, so that the places before stay right.
+                    for one in at.iter().rev() {
+                        swap(p, &one.range, with);
+                    }
+                }
+                for (_, paragraphs) in lines(slide) {
+                    validate_paragraphs(paragraphs)?;
+                }
+                ensure!(
+                    slide.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,
+                    "slide text budget exceeded"
+                );
+                ensure!(
+                    slide.body_glyph_count() <= MAX_SLIDE_GLYPHS,
+                    "slide glyph budget exceeded"
+                );
+            }
+            ensure!(
+                s.total_text_bytes() <= MAX_DECK_TEXT_BYTES,
+                "deck text budget exceeded"
+            );
+            Ok(())
+        })
+    }
+}
