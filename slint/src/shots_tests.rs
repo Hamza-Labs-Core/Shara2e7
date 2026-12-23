@@ -117,12 +117,17 @@ fn shots() {
         save(&ui, &dir.join(format!("library-{name}.png")));
         if !dark {
             let tokens = ui.global::<crate::Tokens>();
+            // Document windows have readable colours of their own for the app's
+            // accent. With the Kit's accent, nothing at all may differ.
+            let accent = tokens.get_accent();
+            tokens.set_accent(slint::Color::from_rgb_u8(0x6d, 0x8e, 0xf0));
             let actual = ui.window().take_snapshot().unwrap();
             assert_eq!((actual.width(), actual.height()), (1440, 900));
             tokens.set_document_chrome(false);
             let baseline = ui.window().take_snapshot().unwrap();
             assert!(actual.as_bytes() == baseline.as_bytes());
             tokens.set_document_chrome(true);
+            tokens.set_accent(accent);
         }
     }
     // Use the actual editor export callbacks on the same open document.
@@ -211,6 +216,38 @@ fn shots() {
                 (physical.width, physical.height)
             );
         }
+        // The two questions of a save, over the deck.
+        let size = slint::LogicalSize::new(1200., 760.);
+        ui.window().set_size(size.to_physical(2.));
+        ui.window().dispatch_event(WindowEvent::Resized { size });
+        ui.set_save_warning(
+            if lang == "ar" {
+                "سيؤدي استبدال الملف إلى فقدان ما يلي منه:\n• تصبح الشريحة 3 صورة، فلا يمكن بعدها تعديل نصها وعناصرها\n• الحركات: الشريحتان 1 و3\n• النسق والشرائح الرئيسية والتخطيطات"
+            } else {
+                "Replacing the file will remove this from it:\n• Slide 3 becomes a picture, so its text and objects can no longer be edited\n• Animations: slides 1 and 3\n• Theme, slide masters and layouts"
+            }
+            .into(),
+        );
+        ui.invoke_focus_canvas();
+        save(
+            &ui,
+            &dir.join(format!("save-replace-{lang}-{theme}-2x.png")),
+        );
+        ui.set_save_warning("".into());
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(filename);
+        maktab_kit::store::simulate_interrupted(&path, b"now", b"before").unwrap();
+        let document = maktab_kit::store::Document::from_input(&path, b"now".to_vec());
+        let found = document.take_recovery(lang == "ar").unwrap();
+        ui.invoke_offer_recovered(found.message(lang == "ar").into());
+        save(
+            &ui,
+            &dir.join(format!("save-recovered-{lang}-{theme}-2x.png")),
+        );
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        assert!(ui.get_save_warning().is_empty());
         ui.hide().unwrap();
         for i in 0..slides.len() {
             let slide = slides.slide(i).unwrap();

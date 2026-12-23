@@ -200,7 +200,8 @@ fn ribbon_preserves_quick_commands() {
     ui.set_ui_rtl(false);
     ui.set_dark(false);
     let before = [
-        (0, "Save as .pptx"),
+        (0, "Save"),
+        (101, "Save as"),
         (1, "Export a .pptx copy"),
         (2, "Present from the beginning"),
         (3, "Present from the current slide"),
