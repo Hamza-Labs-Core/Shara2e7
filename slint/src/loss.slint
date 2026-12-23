@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MPL-2.0
+// Asked before a save that leaves out part of the opened file.
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "@maktab-kit/kit.slint";
+import { Tool, Strip } from "editor-controls.slint";
+
+export component LossDialog inherits FocusScope {
+    /// What would be lost, one kind a line.
+    in property <string> text;
+    callback copy();
+    callback dismissed();
+    private property <string> heading: Tokens.rtl ? "لن يحتفظ الملف الجديد بكل محتوى هذا العرض"
+        : "The new file will not keep everything in this presentation";
+    private property <string> advice: Tokens.rtl ? "يبقى الملف الأصلي كما هو. احتفظ به إذا كنت تحتاج إلى ما يلي:"
+        : "The original file stays as it is. Keep it if you need any of this:";
+    init => { save.take-focus(); }
+    // The keyboard stays inside while the question is open.
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { root.dismissed(); return accept; }
+        if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.LeftArrow || e.text == Key.RightArrow {
+            if save.focused { cancel.take-focus(); } else { save.take-focus(); }
+            return accept;
+        }
+        if e.text == Key.DownArrow { list.content-y = max(min(0px, list.visible-height - list.content-height), list.content-y - 40px); return accept; }
+        if e.text == Key.UpArrow { list.content-y = min(0px, list.content-y + 40px); return accept; }
+        if e.text == Key.Return || e.text == " " { return reject; }
+        return accept;
+    }
+    Rectangle {
+        background: Tokens.scrim;
+        TouchArea {}
+    }
+    Rectangle {
+        width: min(540px, root.width - 32px);
+        height: min(message.preferred-height + 158px, root.height - 32px);
+        background: Tokens.popover;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Tokens.border-strong;
+        accessible-role: groupbox;
+        accessible-label: root.heading;
+        VerticalLayout {
+            padding: 20px; spacing: 10px;
+            Text {
+                text: root.heading;
+                color: Tokens.ink; font-size: 15px; font-weight: 600; wrap: word-wrap;
+                horizontal-alignment: Tokens.rtl ? right : left;
+            }
+            Text {
+                text: root.advice;
+                color: Tokens.ink-body; font-size: 13px; wrap: word-wrap;
+                horizontal-alignment: Tokens.rtl ? right : left;
+            }
+            list := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: message.preferred-height;
+                message := Text {
+                    width: list.visible-width;
+                    text: root.text;
+                    color: Tokens.ink; font-size: 13px; wrap: word-wrap;
+                    horizontal-alignment: Tokens.rtl ? right : left;
+                }
+            }
+            Strip {
+                height: 30px; gap: 8px;
+                save := Tool {
+                    primary: true;
+                    label: Tokens.rtl ? "حفظ نسخة" : "Save a copy";
+                    details: root.heading + ". " + root.advice + "\n" + root.text;
+                    trigger => { root.copy(); }
+                }
+                cancel := Tool {
+                    ghost: true;
+                    label: Tokens.rtl ? "إلغاء" : "Cancel";
+                    trigger => { root.dismissed(); }
+                }
+            }
+        }
+    }
+}
