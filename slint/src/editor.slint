@@ -1035,6 +1035,7 @@ export component EditorWindow inherits Window {
         if root.read-only { root.read-only-notice = true; return; }
         if !root.can-replace { root.save(false); return; }
         root.save-warning = "";
+        root.recovery = false;
         root.copy-only = false;
         root.save-current(confirmed);
         if root.save-warning != "" { save-dialog.take-focus(); }

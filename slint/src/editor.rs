@@ -879,6 +879,8 @@ fn editor_internal(
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
             if ui.get_dirty() {
+                ui.set_save_warning(SharedString::new());
+                ui.invoke_focus_canvas();
                 ui.set_confirm_close(true);
                 return slint::CloseRequestResponse::KeepWindowShown;
             }

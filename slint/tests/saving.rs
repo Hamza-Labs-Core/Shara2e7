@@ -112,6 +112,12 @@ fn a_file_changed_elsewhere_is_never_overwritten_silently() {
     assert!(ui.get_writing() && ui.get_save_warning().is_empty());
     press(&ui, Key::Escape);
     assert_eq!(std::fs::read(&path).unwrap(), b"another program");
+    // Closing takes the place of the question.
+    ctrl_s(&ui);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close() && ui.get_save_warning().is_empty());
+    press(&ui, Key::Escape);
+    assert!(!ui.get_confirm_close());
     // The second one replaces the file.
     ctrl_s(&ui);
     press(&ui, Key::Tab);
