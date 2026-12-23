@@ -249,6 +249,8 @@ fn ribbon_preserves_quick_commands() {
         (47, "Font Alexandria"),
         (48, "Font Noto Naskh Arabic"),
         (50, "White page"),
+        (52, "Print…"),
+        (53, "Save as PDF…"),
         (49, "About Shara2e7"),
     ];
     for expanded in [false, true] {
