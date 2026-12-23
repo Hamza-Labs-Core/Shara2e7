@@ -292,6 +292,7 @@ fn space_advance(style: Style) -> f32 {
         })
 }
 
+/// Lay out and draw a text. Tells how high it is in its last column.
 pub fn layout(
     s: &mut Slide,
     b: Box2,
@@ -299,10 +300,10 @@ pub fn layout(
     cols: usize,
     anchor: &str,
     budget: &mut Budget,
-) -> Result<()> {
+) -> Result<f32> {
     let width = b.w / cols as f32;
     if width < 1. || b.h <= 0. {
-        return Ok(());
+        return Ok(0.);
     }
     let mut lines: Vec<PlacedLine> = vec![];
     let mut h = 0.;
@@ -641,5 +642,5 @@ pub fn layout(
         s.page.items.extend(strokes);
     }
     s.paragraphs.extend(paras);
-    Ok(())
+    Ok(h)
 }

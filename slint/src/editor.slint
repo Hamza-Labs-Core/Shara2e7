@@ -33,7 +33,11 @@ export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
 export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
 export struct Selection {
-    active: bool, shape: bool, writable: bool, cell: string,
+    active: bool, shape: bool, writable: bool,
+    // A table, and its chosen cells: which, how many, whether they are one
+    // cell, a row, a column or all of it (0 to 3), and their box in it.
+    table: bool, cell: string, cells: int, cells-are: int,
+    cells-left: float, cells-top: float, cells-w: float, cells-h: float,
     left: float, top: float, w: float, h: float, angle: float,
     latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool, alignment: int,
     // Transparent for none.
@@ -151,6 +155,10 @@ export component EditorWindow inherits Window {
     /// Paste, in the design of this slide or with its own.
     callback paste(bool);
     callback hit-also(float, float);
+    /// Format one cell, its row, its column or the whole table (0 to 3).
+    callback choose-cells(int);
+    /// Go to the cell beside, above or below.
+    callback step-cell(int, int);
     callback settle(float, float);
     callback sweep(float, float, float, float, bool);
     callback select-all();
@@ -411,11 +419,11 @@ export component EditorWindow inherits Window {
     private property <string> colour-message;
     /// The list of fonts that is open: 1 for Latin letters, 2 for Arabic.
     out property <int> fonts-open;
-    private property <bool> formattable: !root.locked && root.selection.shape;
+    private property <bool> formattable: !root.locked && (root.selection.shape || root.selection.table);
     changed formattable => { if !root.formattable { root.fonts-open = 0; } }
     function choose-colour(target: string) {
         if root.locked { root.read-only-notice = root.read-only; return; }
-        if target != "background" && !root.selection.shape { return; }
+        if target != "background" && !root.selection.shape && !(root.selection.table && (target == "ink" || target == "highlight")) { return; }
         keys.focus(); inline-open = false;
         TextFormat.prepare();
         root.colour-message = "";
@@ -453,6 +461,10 @@ export component EditorWindow inherits Window {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }
         keys.focus(); inline-open = false; action(cmd);
+    }
+    function pick-cells(which: int) {
+        if root.locked { root.read-only-notice = root.read-only; return; }
+        keys.focus(); root.choose-cells(which);
     }
     /// The same from the keyboard, which stays where people write.
     function run-here(cmd: Command) {
@@ -592,6 +604,9 @@ export component EditorWindow inherits Window {
         { id: 81, ar: "لون خلفية آخر", en: "More background colors", keys: "" },
         { id: 82, ar: "اختيار الخط اللاتيني", en: "Choose the Latin font", keys: "" },
         { id: 83, ar: "اختيار الخط العربي", en: "Choose the Arabic font", keys: "" },
+        { id: 84, ar: "اختيار الصف كله من الجدول", en: "Choose the whole row of the table", keys: "" },
+        { id: 85, ar: "اختيار العمود كله من الجدول", en: "Choose the whole column of the table", keys: "" },
+        { id: 86, ar: "اختيار كل خلايا الجدول", en: "Choose all cells of the table", keys: "" },
         { id: 74, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
@@ -681,6 +696,7 @@ export component EditorWindow inherits Window {
         else if id == 79 { choose-colour("fill"); } else if id == 80 { choose-colour("stroke"); }
         else if id == 81 { choose-colour("background"); }
         else if id == 82 { choose-font(1); } else if id == 83 { choose-font(2); }
+        else if id >= 84 && id <= 86 { pick-cells(id - 83); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
@@ -849,6 +865,14 @@ export component EditorWindow inherits Window {
                 // With the keyboard on the slide, Tab goes from object to
                 // object and leaves after the last. Arrows move the object,
                 // or the picture behind its crop frame.
+                // With Alt, arrows go from cell to cell of a table.
+                if keys.has-focus && e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta
+                    && root.selection.table && !root.selection.several {
+                    if e.text == Key.LeftArrow { root.step-cell(-1, 0); return accept; }
+                    if e.text == Key.RightArrow { root.step-cell(1, 0); return accept; }
+                    if e.text == Key.UpArrow { root.step-cell(0, -1); return accept; }
+                    if e.text == Key.DownArrow { root.step-cell(0, 1); return accept; }
+                }
                 if keys.has-focus && !e.modifiers.alt && !e.modifiers.meta {
                     if !e.modifiers.control && (e.text == Key.Tab || e.text == Key.Backtab) {
                         root.cropping = false;
@@ -915,18 +939,18 @@ export component EditorWindow inherits Window {
                     IconButton { icon: EditIcons.undo; directional: true; text: root.ui-rtl ? "تراجع" : "Undo"; enabled: !root.locked && root.can-undo; clicked => { root.run(Command.undo); } }
                     IconButton { icon: EditIcons.redo; directional: true; text: root.ui-rtl ? "إعادة" : "Redo"; enabled: !root.locked && root.can-redo; clicked => { root.run(Command.redo); } }
                     Separator {}
-                    IconButton { icon: SlideIcons.font-smaller; text: root.ui-rtl ? "تصغير الخط" : "Smaller text"; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.smaller); } }
+                    IconButton { icon: SlideIcons.font-smaller; text: root.ui-rtl ? "تصغير الخط" : "Smaller text"; enabled: root.formattable; clicked => { root.run(Command.smaller); } }
                     SizeField { value: root.selection.size; enabled: root.formattable; accepted(text) => { root.error = TextFormat.apply("size", text); if root.error == "" { keys.focus(); } } }
-                    IconButton { icon: SlideIcons.font-larger; text: root.ui-rtl ? "تكبير الخط" : "Larger text"; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.larger); } }
+                    IconButton { icon: SlideIcons.font-larger; text: root.ui-rtl ? "تكبير الخط" : "Larger text"; enabled: root.formattable; clicked => { root.run(Command.larger); } }
                     Separator {}
-                    IconButton { icon: FormatIcons.bold; text: root.ui-rtl ? "غامق" : "Bold"; checked: root.selection.bold; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.bold); } }
-                    IconButton { icon: FormatIcons.italic; text: root.ui-rtl ? "مائل" : "Italic"; checked: root.selection.italic; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.italic); } }
-                    IconButton { icon: FormatIcons.underline; text: root.ui-rtl ? "تسطير" : "Underline"; checked: root.selection.underline; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.underline); } }
-                    IconButton { icon: FormatIcons.strikethrough; text: root.ui-rtl ? "يتوسطه خط" : "Strikethrough"; checked: root.selection.strike; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.strikethrough); } }
-                    IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.bullet); } }
+                    IconButton { icon: FormatIcons.bold; text: root.ui-rtl ? "غامق" : "Bold"; checked: root.selection.bold; enabled: root.formattable; clicked => { root.run(Command.bold); } }
+                    IconButton { icon: FormatIcons.italic; text: root.ui-rtl ? "مائل" : "Italic"; checked: root.selection.italic; enabled: root.formattable; clicked => { root.run(Command.italic); } }
+                    IconButton { icon: FormatIcons.underline; text: root.ui-rtl ? "تسطير" : "Underline"; checked: root.selection.underline; enabled: root.formattable; clicked => { root.run(Command.underline); } }
+                    IconButton { icon: FormatIcons.strikethrough; text: root.ui-rtl ? "يتوسطه خط" : "Strikethrough"; checked: root.selection.strike; enabled: root.formattable; clicked => { root.run(Command.strikethrough); } }
+                    IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.run(Command.bullet); } }
                     Separator {}
-                    IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.rtl); } }
-                    IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: root.selection.shape && !root.selection.rtl; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.ltr); } }
+                    IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.run(Command.rtl); } }
+                    IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: (root.selection.shape || root.selection.table) && !root.selection.rtl; enabled: root.formattable; clicked => { root.run(Command.ltr); } }
                     Separator {}
                     IconButton { icon: InsertIcons.text-box; text: root.ui-rtl ? "مربع نص" : "Text box"; enabled: !root.locked; clicked => { root.run(Command.text-box); } }
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
@@ -1260,6 +1284,12 @@ export component EditorWindow inherits Window {
                                 width: 8px; height: 8px; background: root.cropping ? Tokens.accent : white;
                                 border-width: 1px; border-color: Tokens.accent;
                             }
+                            // The cells that are formatted.
+                            if root.selection.cells > 0 && root.selection.angle == 0 && !drag.dragged: Rectangle {
+                                x: root.selection.cells-left * stage.unit; y: root.selection.cells-top * stage.unit;
+                                width: root.selection.cells-w * stage.unit; height: root.selection.cells-h * stage.unit;
+                                border-width: 2px; border-color: Tokens.accent; background: Tokens.accent.transparentize(0.88);
+                            }
                             Rectangle {
                                 visible: root.inline-open; clip: true; background: Tokens.panel;
                                 x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
@@ -1431,21 +1461,35 @@ export component EditorWindow inherits Window {
                                 }
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;
-                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
-                                    if root.selection.shape: FontPicker {
+                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.selection.cells > 1 ? (root.ui-rtl ? "الخلايا " : "Cells ") : (root.ui-rtl ? "خلية " : "Cell ")) + root.selection.cell; }
+                                    if root.selection.table: Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.one-cell; checked: root.selection.cells-are == 0; enabled: !root.locked;
+                                                text: root.ui-rtl ? "هذه الخلية" : "This cell"; clicked => { root.pick-cells(0); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-row; checked: root.selection.cells-are == 1; enabled: !root.locked;
+                                                text: root.ui-rtl ? "الصف كله" : "Whole row"; clicked => { root.pick-cells(1); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-column; checked: root.selection.cells-are == 2; enabled: !root.locked;
+                                                text: root.ui-rtl ? "العمود كله" : "Whole column"; clicked => { root.pick-cells(2); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-table; checked: root.selection.cells-are == 3; enabled: !root.locked;
+                                                text: root.ui-rtl ? "الجدول كله" : "Whole table"; clicked => { root.pick-cells(3); } }
+                                        }
+                                    }
+                                    FontPicker {
                                         name: root.ui-rtl ? "الخط اللاتيني" : "Latin font"; value: root.selection.latin-font; enabled: !root.locked;
                                         open: root.fonts-open == 1;
                                         toggled => { root.fonts-open = self.open ? 0 : 1; }
                                         chosen(name) => { root.set-font("latin", name); }
                                     }
-                                    if root.selection.shape: FontPicker {
+                                    FontPicker {
                                         name: root.ui-rtl ? "الخط العربي" : "Arabic font"; value: root.selection.arabic-font; enabled: !root.locked;
                                         open: root.fonts-open == 2;
                                         toggled => { root.fonts-open = self.open ? 0 : 2; }
                                         chosen(name) => { root.set-font("arabic", name); }
                                     }
-                                    Memo { height: 76px; formats: true; value <=> root.body; rtl: root.selection.rtl; enabled: !root.locked; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
-                                    if root.selection.shape: Field {
+                                    Memo { height: 76px; formats: true; value <=> root.body; rtl: root.selection.rtl; enabled: !root.locked && root.selection.cells < 2; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
+                                    Field {
                                         height: 30px;
                                         Strip {
                                             inset: 3px; gap: 0px;
@@ -1455,7 +1499,7 @@ export component EditorWindow inherits Window {
                                                 text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; clicked => { root.run(Command.ltr); } }
                                         }
                                     }
-                                    if root.selection.shape: Field {
+                                    Field {
                                         height: 30px;
                                         Strip {
                                             inset: 3px; gap: 0px;
@@ -1471,7 +1515,7 @@ export component EditorWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.selection.shape: VerticalLayout {
+                                if root.selection.shape || root.selection.table: VerticalLayout {
                                     spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
                                     ColourCaption { title: root.ui-rtl ? "لون النص" : "Ink"; button: root.ui-rtl ? "لون نص آخر" : "More text colors"; enabled: !root.locked;
                                         colour: root.selection.ink; listed: inks.listed; more => { root.choose-colour("ink"); } }
@@ -1479,12 +1523,15 @@ export component EditorWindow inherits Window {
                                     ColourCaption { title: root.ui-rtl ? "تمييز النص" : "Highlight"; button: root.ui-rtl ? "لون تمييز آخر" : "More highlight colors"; enabled: !root.locked;
                                         colour: root.selection.highlight; listed: highlights.listed; more => { root.choose-colour("highlight"); } }
                                     highlights := Swatches { marker: true; clearable: true; chosen: root.selection.highlight; enabled: !root.locked; picked(c) => { root.paint(Paint.highlight, c); } }
-                                    ColourCaption { title: root.ui-rtl ? "التعبئة" : "Fill"; button: root.ui-rtl ? "لون تعبئة آخر" : "More fill colors"; enabled: !root.locked;
-                                        colour: root.selection.fill; listed: fills.listed; more => { root.choose-colour("fill"); } }
-                                    fills := Swatches { clearable: true; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
-                                    ColourCaption { title: root.ui-rtl ? "الحدود" : "Stroke"; button: root.ui-rtl ? "لون حدود آخر" : "More outline colors"; enabled: !root.locked;
-                                        colour: root.selection.stroke; listed: strokes.listed; more => { root.choose-colour("stroke"); } }
-                                    strokes := Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
+                                    if root.selection.shape: VerticalLayout {
+                                        spacing: 7px;
+                                        ColourCaption { title: root.ui-rtl ? "التعبئة" : "Fill"; button: root.ui-rtl ? "لون تعبئة آخر" : "More fill colors"; enabled: !root.locked;
+                                            colour: root.selection.fill; listed: fills.listed; more => { root.choose-colour("fill"); } }
+                                        fills := Swatches { clearable: true; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
+                                        ColourCaption { title: root.ui-rtl ? "الحدود" : "Stroke"; button: root.ui-rtl ? "لون حدود آخر" : "More outline colors"; enabled: !root.locked;
+                                            colour: root.selection.stroke; listed: strokes.listed; more => { root.choose-colour("stroke"); } }
+                                        strokes := Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
+                                    }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
                                 VerticalLayout {
