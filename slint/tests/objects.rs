@@ -344,3 +344,46 @@ fn the_controls_have_names_in_both_languages() {
         }
     }
 }
+
+#[test]
+fn part_of_a_group_and_an_object_outside_choose_the_whole_group() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    drag(&ui, 80., 80., 340., 100.);
+    ctrl(&ui, "g");
+    click(&ui, 900., 500.);
+    click(&ui, 150., 130.);
+    click(&ui, 150., 130.);
+    assert_eq!(ui.get_selection().w, 100., "the object in the group");
+    shift_click(&ui, 650., 130.);
+    let s = ui.get_selection();
+    assert_eq!((s.objects, s.left, s.w), (2, 100., 600.));
+    ui.invoke_action(Command::RemoveElement);
+    ctrl(&ui, "a");
+    assert!(!ui.get_selection().active, "nothing is left");
+}
+
+#[test]
+fn shortcuts_work_on_an_arabic_keyboard() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    ctrl(&ui, "ش");
+    assert_eq!(ui.get_selection().objects, 3);
+    ctrl(&ui, "ل");
+    assert!(ui.get_selection().grouped);
+    ctrl(&ui, "ئ");
+    assert_eq!(ui.get_selection().objects, 3);
+    ctrl(&ui, "غ");
+    ctrl(&ui, "ش");
+    assert!(ui.get_selection().grouped);
+    ctrl(&ui, "ء");
+    ctrl(&ui, "ش");
+    assert!(!ui.get_selection().active);
+    ctrl(&ui, "ر");
+    assert!(ui.get_selection().grouped);
+    ctrl(&ui, "ؤ");
+    ctrl(&ui, "ر");
+    ctrl(&ui, "ي");
+    ctrl(&ui, "ش");
+    assert_eq!(ui.get_selection().objects, 3, "pasted and duplicated");
+}

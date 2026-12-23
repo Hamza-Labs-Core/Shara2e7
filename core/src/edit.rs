@@ -34,6 +34,9 @@ pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum total embedded media bytes across the entire deck (24 MiB, inside
 /// the reader's 32 MiB file limit).
 pub const MAX_DECK_MEDIA_BYTES: usize = 24 * 1024 * 1024;
+/// Maximum image bytes held by the deck and its undo history together (96 MiB),
+/// so that a full deck can still undo a replaced picture.
+pub const MAX_RETAINED_MEDIA_BYTES: usize = 4 * MAX_DECK_MEDIA_BYTES;
 /// Maximum speaker notes bytes per slide (64 KiB; safely under the 6 MiB XML part limit).
 pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
 /// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
@@ -830,6 +833,10 @@ pub struct DeckSession {
     importing: bool,
     /// What the opened file holds and a save leaves out.
     losses: Vec<crate::loss::Found>,
+    /// Tells slides copied from this session from others.
+    token: u64,
+    /// The next number for a pasted slide that lost something elsewhere.
+    next_origin: usize,
 }
 
 impl DeckSession {
@@ -875,13 +882,14 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
+            let room = (remaining, remaining_text);
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
             };
             session.slides[i].origin = Some(i);
-            pictures.push(native.is_none());
-            if let Some(source) = native {
+            let paper = session.slides[i].background;
+            let mut place = |source: EditableSlide| -> Result<()> {
                 session.set_slide_background(i, source.background)?;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
@@ -891,7 +899,16 @@ impl DeckSession {
                     new.rotation_deg = el.rotation_deg;
                     new.groups = el.groups;
                 }
-            } else {
+                Ok(())
+            };
+            // More than the editor holds on one slide makes a picture of this
+            // slide only.
+            let placed = native.is_some_and(|source| place(source).is_ok());
+            pictures.push(!placed);
+            if !placed {
+                session.slides[i].elements.clear();
+                session.slides[i].background = paper;
+                (remaining, remaining_text) = room;
                 session.add_element(
                     i,
                     slide.canvas(),
@@ -906,6 +923,7 @@ impl DeckSession {
             }
         }
         session.importing = false;
+        session.next_origin = deck.len();
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&pictures),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
@@ -975,6 +993,13 @@ impl DeckSession {
             history_bytes: 0,
             importing: false,
             losses: vec![],
+            token: {
+                use std::hash::{BuildHasher, Hasher};
+                std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish()
+            },
+            next_origin: 0,
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);
@@ -1893,7 +1918,7 @@ impl DeckSession {
             }
         }
         while self.history_bytes > MAX_UNDO_BYTES
-            || self.retained_media_bytes() > MAX_DECK_MEDIA_BYTES
+            || self.retained_media_bytes() > MAX_RETAINED_MEDIA_BYTES
         {
             if let Some(evicted) = self.redo.pop_front() {
                 self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);

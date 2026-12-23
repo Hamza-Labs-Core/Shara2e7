@@ -107,6 +107,7 @@ impl State {
                     .copied()
                     .collect::<Vec<_>>(),
             );
+            chosen = self.current().whole(&chosen);
         }
         self.choose(chosen);
     }
@@ -154,6 +155,7 @@ impl State {
                 );
             }
         }
+        let chosen = slide.whole(&chosen);
         self.choose(chosen);
     }
 

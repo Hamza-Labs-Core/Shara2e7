@@ -4,7 +4,7 @@ import { Palette as WidgetPalette } from "std-widgets.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
-import { Strip, Tool, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
+import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
@@ -12,6 +12,7 @@ import {
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
+import { Letters } from "letters.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 
@@ -672,19 +673,19 @@ export component EditorWindow inherits Window {
                     return reject;
                 }
                 if update-banner.shown && ((e.text == Key.F6 && e.modifiers.shift)
-                    || ((e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && (e.text == "u" || e.text == "U"))) {
+                    || ((e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && Letters.key(e.text) == "u")) {
                     root.focus-update-banner();
                     return accept;
                 }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
-                    if e.text == "s" || e.text == "S" { root.save(false); return accept; }
-                    if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                    if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
+                    if Letters.key(e.text) == "s" { root.save(false); return accept; }
+                    if Letters.key(e.text) == "z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
+                    if Letters.key(e.text) == "y" { root.run(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
-                        if e.text == "f" || e.text == "F" || e.text == "ب" { root.start-finding(false); return accept; }
-                        if e.text == "h" || e.text == "H" || e.text == "ا" { root.start-finding(true); return accept; }
+                        if Letters.key(e.text) == "f" { root.start-finding(false); return accept; }
+                        if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
                     }
                 }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
@@ -696,15 +697,15 @@ export component EditorWindow inherits Window {
                 if root.update-installing || root.modal { return reject; }
                 if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
                 if e.modifiers.control && !e.modifiers.alt {
-                    if e.text == "v" || e.text == "V" { root.paste-in(e.modifiers.shift); return accept; }
-                    if e.text == "c" || e.text == "C" { root.copy-out(false); return accept; }
-                    if e.text == "x" || e.text == "X" { root.copy-out(true); return accept; }
-                    if e.text == "d" || e.text == "D" { root.run(root.selection.active ? Command.duplicate-element : Command.duplicate); return accept; }
-                    if e.text == "g" || e.text == "G" {
+                    if Letters.key(e.text) == "v" { root.paste-in(e.modifiers.shift); return accept; }
+                    if Letters.key(e.text) == "c" { root.copy-out(false); return accept; }
+                    if Letters.key(e.text) == "x" { root.copy-out(true); return accept; }
+                    if Letters.key(e.text) == "d" { root.run(root.selection.active ? Command.duplicate-element : Command.duplicate); return accept; }
+                    if Letters.key(e.text) == "g" {
                         if (e.modifiers.shift ? root.selection.grouped : root.selection.groupable) { root.run(e.modifiers.shift ? Command.ungroup : Command.group); }
                         return accept;
                     }
-                    if e.text == "a" || e.text == "A" { root.cropping = false; root.select-all(); return accept; }
+                    if Letters.key(e.text) == "a" { root.cropping = false; root.select-all(); return accept; }
                 }
                 // With the keyboard on the slide, Tab goes from object to
                 // object and leaves after the last. Arrows move the object,
@@ -1188,7 +1189,7 @@ export component EditorWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: 6px;
                                         Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
-                                        NumberField { label: "°"; value: root.selection.angle; completed: root.completed; enabled: !root.locked;
+                                        NumberField { unit: "°"; name: root.ui-rtl ? "الدوران" : "Rotation"; value: root.selection.angle; completed: root.completed; enabled: !root.locked;
                                             focus-changed(f) => { root.geo-angle-focused = f; }
                                             draft(t) => { return root.draft(Geometry.angle, t); }
                                             finish(id) => { root.finish(id); } }
@@ -1241,7 +1242,7 @@ export component EditorWindow inherits Window {
                                         HorizontalLayout {
                                             spacing: 6px;
                                             Caption { text: root.ui-rtl ? "اليسار" : "Left"; width: 80px; }
-                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص اليسار" : "Crop left"); value: root.selection.crop-left * 100; completed: root.completed; enabled: !root.locked;
+                                            NumberField { unit: "%"; name: (root.ui-rtl ? "اقتصاص اليسار" : "Crop left"); value: root.selection.crop-left * 100; completed: root.completed; enabled: !root.locked;
                                                 focus-changed(f) => { root.crop-focused = f; }
                                                 draft(t) => { return root.draft(Geometry.crop-left, t); }
                                                 finish(id) => { root.finish(id); } }
@@ -1249,7 +1250,7 @@ export component EditorWindow inherits Window {
                                         HorizontalLayout {
                                             spacing: 6px;
                                             Caption { text: root.ui-rtl ? "الأعلى" : "Top"; width: 80px; }
-                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص الأعلى" : "Crop top"); value: root.selection.crop-top * 100; completed: root.completed; enabled: !root.locked;
+                                            NumberField { unit: "%"; name: (root.ui-rtl ? "اقتصاص الأعلى" : "Crop top"); value: root.selection.crop-top * 100; completed: root.completed; enabled: !root.locked;
                                                 focus-changed(f) => { root.crop-focused = f; }
                                                 draft(t) => { return root.draft(Geometry.crop-top, t); }
                                                 finish(id) => { root.finish(id); } }
@@ -1257,7 +1258,7 @@ export component EditorWindow inherits Window {
                                         HorizontalLayout {
                                             spacing: 6px;
                                             Caption { text: root.ui-rtl ? "اليمين" : "Right"; width: 80px; }
-                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص اليمين" : "Crop right"); value: root.selection.crop-right * 100; completed: root.completed; enabled: !root.locked;
+                                            NumberField { unit: "%"; name: (root.ui-rtl ? "اقتصاص اليمين" : "Crop right"); value: root.selection.crop-right * 100; completed: root.completed; enabled: !root.locked;
                                                 focus-changed(f) => { root.crop-focused = f; }
                                                 draft(t) => { return root.draft(Geometry.crop-right, t); }
                                                 finish(id) => { root.finish(id); } }
@@ -1265,7 +1266,7 @@ export component EditorWindow inherits Window {
                                         HorizontalLayout {
                                             spacing: 6px;
                                             Caption { text: root.ui-rtl ? "الأسفل" : "Bottom"; width: 80px; }
-                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص الأسفل" : "Crop bottom"); value: root.selection.crop-bottom * 100; completed: root.completed; enabled: !root.locked;
+                                            NumberField { unit: "%"; name: (root.ui-rtl ? "اقتصاص الأسفل" : "Crop bottom"); value: root.selection.crop-bottom * 100; completed: root.completed; enabled: !root.locked;
                                                 focus-changed(f) => { root.crop-focused = f; }
                                                 draft(t) => { return root.draft(Geometry.crop-bottom, t); }
                                                 finish(id) => { root.finish(id); } }
@@ -1340,11 +1341,13 @@ export component EditorWindow inherits Window {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                     Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
                         font-size: 13px; color: Tokens.ink-body; }
+                    if root.selection.several: Dot {}
                     if root.selection.several: Text {
                         text: root.selection.objects == 1 ? (root.ui-rtl ? "مجموعة محددة" : "Group selected")
                             : root.ui-rtl ? "العناصر المحددة: " + root.selection.objects : root.selection.objects + " objects selected";
                         font-size: 13px; color: Tokens.ink-body;
                     }
+                    Dot {}
                     Text { text: root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "يجري تجهيز العرض للتعديل…" : "Preparing for editing…")
                         : root.read-only ? (root.ui-rtl ? "للقراءة فقط" : "Read only") : root.ui-rtl ? "وضع التحرير RTL" : "Editing LTR"; font-size: 13px; color: Tokens.ink-body; }
                     StateIcon { state: StateKind.custom; icon: root.ui-rtl ? FormatIcons.paragraph-rtl : FormatIcons.paragraph-ltr; color: Tokens.ink-muted;
