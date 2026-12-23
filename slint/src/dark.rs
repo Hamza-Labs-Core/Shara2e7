@@ -319,30 +319,40 @@ pub fn remember_page(ui: &EditorWindow, folder: Option<&Path>) {
     remember_in(ui, file);
 }
 
+fn number(text: &[u8]) -> Option<i32> {
+    std::str::from_utf8(text).ok()?.trim().parse().ok()
+}
+
 /// The number that `file` holds, if it holds one.
 fn kept(file: &Path) -> Option<i32> {
-    std::fs::read_to_string(file).ok()?.trim().parse().ok()
+    number(&std::fs::read(file).ok()?)
 }
 
 /// Whole or not at all: a full disk leaves what was there.
-fn keep(file: &Path, choice: i32) -> anyhow::Result<()> {
+fn keep(file: &Path, choice: i32, replace: bool) -> anyhow::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    write_bytes_atomic(choice.to_string().as_bytes(), file, None, true)
+    write_bytes_atomic(choice.to_string().as_bytes(), file, None, replace)
 }
 
 /// Move the choice from its old place to `file`, and say which one to use: the
-/// old one as long as the new one cannot be written. Otherwise nothing stays
-/// in the old place: it would come back after the user deleted the data of the
-/// app.
+/// old one as long as it cannot be moved. Otherwise nothing stays in the old
+/// place: it would come back after the user deleted the data of the app.
 fn take_over(old: PathBuf, file: PathBuf) -> PathBuf {
-    if !old.exists() {
-        return file;
-    }
-    if kept(&file).is_none()
-        && let Some(choice) = kept(&old)
-        && let Err(error) = keep(&file, choice)
+    let choice = match std::fs::read(&old) {
+        Ok(text) => number(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return file,
+        // Busy for a moment: it stays for the next start.
+        Err(_) => return if kept(&file).is_some() { file } else { old },
+    };
+    // Half a file from an earlier version is replaced. A whole one never is,
+    // not even one that another window writes right now.
+    let now = std::fs::read(&file).ok().map(|text| number(&text));
+    if !matches!(now, Some(Some(_)))
+        && let Some(choice) = choice
+        && let Err(error) = keep(&file, choice, now.is_some())
+        && kept(&file).is_none()
     {
         tracing::warn!(%error, "could not move the page colour");
         return old;
@@ -356,7 +366,7 @@ fn take_over(old: PathBuf, file: PathBuf) -> PathBuf {
 fn remember_in(ui: &EditorWindow, file: PathBuf) {
     ui.set_white_page(kept(&file).is_some_and(|n| n < 0));
     ui.on_page_chosen(move |white| {
-        if let Err(error) = keep(&file, if white { -1 } else { 1 }) {
+        if let Err(error) = keep(&file, if white { -1 } else { 1 }, true) {
             tracing::warn!(%error, "could not remember the page colour");
         }
     });
@@ -498,8 +508,45 @@ mod tests {
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, "1").unwrap();
         std::fs::write(&file, "").unwrap();
-        assert_eq!(take_over(old, file.clone()), file);
+        assert_eq!(take_over(old.clone(), file.clone()), file);
         assert_eq!(kept(&file), Some(1));
+        // Windows that start together all end on the new file.
+        for _ in 0..20 {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+            std::fs::write(&old, "-1").unwrap();
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|threads| {
+                for _ in 0..4 {
+                    threads.spawn(|| {
+                        start.wait();
+                        assert_eq!(take_over(old.clone(), file.clone()), file);
+                        assert_eq!(kept(&file), Some(-1));
+                    });
+                }
+            });
+            assert!(!old.exists());
+        }
+        // Another program holds the old file for a moment.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+            std::fs::write(&old, "1").unwrap();
+            // Readable by nobody, but free to delete.
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(4)
+                .open(&old)
+                .unwrap();
+            assert_eq!(take_over(old.clone(), file.clone()), file);
+            assert!(old.exists(), "it was not read");
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!(take_over(old.clone(), file.clone()), old);
+            drop(held);
+            assert_eq!(take_over(old.clone(), file.clone()), file);
+            assert_eq!(kept(&file), Some(1));
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
