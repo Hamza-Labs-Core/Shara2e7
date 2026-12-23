@@ -22,6 +22,9 @@ export component Typing inherits TextInput {
                 return accept;
             }
         }
+        // The case of the letters. While something is searched for, the key
+        // goes to the place before and does not come here.
+        if e.text == Key.F3 { return root.formats ? reject : accept; }
         if (e.text == Key.LeftArrow || e.text == Key.RightArrow) && !e.modifiers.meta
             && !(Platform.os == OperatingSystemType.macos ? e.modifiers.control : e.modifiers.alt) {
             edge = Letters.step(self.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset,
@@ -33,6 +36,7 @@ export component Typing inherits TextInput {
         }
         if e.modifiers.control && !e.modifiers.alt {
             letter = Letters.key(e.text);
+            if letter == "=" || letter == "+" { return root.formats ? reject : accept; }
             if e.modifiers.shift {
                 if letter == "v" && !self.read-only { self.paste(); }
                 return letter == "v" || letter == "c" || letter == "x" || letter == "a"

@@ -177,6 +177,17 @@ pub(super) fn struck(props: &[N]) -> bool {
     matches!(attr(props, "strike"), "sngStrike" | "dblStrike")
 }
 
+/// How far text with these properties is above or below its line, in
+/// thousandths of a percent of its size.
+pub(super) fn baseline(props: &[N]) -> i32 {
+    let value = attr(props, "baseline");
+    let part = match value.strip_suffix('%') {
+        Some(percent) => number(percent, 0.) * 1000.,
+        None => number(value, 0.),
+    };
+    part.round().clamp(-100_000., 100_000.) as i32
+}
+
 /// The colour behind text with these properties.
 pub(super) fn highlight(theme: &Theme, props: &[N]) -> Option<[u8; 4]> {
     theme.color(first(props, "highlight"))
@@ -388,6 +399,7 @@ pub(super) fn paragraphs(
                 italic: matches!(attr(&end, "i"), "1" | "true"),
                 underline: attr(&end, "u") == "sng",
                 strike: struck(&end),
+                baseline: baseline(&end),
                 highlight: highlight(theme, &end),
                 font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
                 color: end
@@ -427,6 +439,7 @@ pub(super) fn paragraphs(
                             italic: matches!(attr(&pr, "i"), "1" | "true"),
                             underline: attr(&pr, "u") == "sng",
                             strike: struck(&pr),
+                            baseline: baseline(&pr),
                             highlight: highlight(theme, &pr),
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
                             color: pr

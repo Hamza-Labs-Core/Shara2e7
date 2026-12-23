@@ -3,7 +3,7 @@
 //! and saved, and the parts of a text that nobody touched stay as they are.
 use samples::{Page, Parts, deck, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    Box2,
+    Box2, Item, PresetPathFill,
     edit::{
         Arrived, DeckSession, Design, ElementKind, ShapeKind, SlideAspect, TextParagraph, TextRun,
     },
@@ -65,6 +65,24 @@ fn runs(s: &DeckSession, element: usize) -> Vec<TextRun> {
         ElementKind::Shape { paragraphs, .. } => paragraphs[0].runs.clone(),
         other => panic!("{other:?}"),
     }
+}
+
+/// The box of the letters of each run on the first slide, as they are drawn.
+/// The font of the tests has only an I.
+fn letters(s: &DeckSession) -> Vec<[f32; 4]> {
+    let slide = s.to_deck().unwrap().slide(0).unwrap();
+    slide
+        .page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Shape(shape) if shape.role == PresetPathFill::None => {
+                let at = shape.path.bounds();
+                Some([at.left(), at.top(), at.right(), at.bottom()])
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn change(s: &mut DeckSession, edit: impl Fn(&mut TextRun)) {
@@ -134,6 +152,63 @@ fn an_edit_writes_only_the_marks_it_changes() {
         !xml.contains("highlight") && !xml.contains("sngStrike"),
         "{xml}"
     );
+}
+
+/// Text above and below the line: the exact height of the file stays, only a
+/// change is written, and the letters are drawn smaller and higher or lower.
+#[test]
+fn raised_and_lowered_text() {
+    let line = r#"<a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="33000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="-25000"/><a:t>I</a:t></a:r></a:p>"#;
+    let open = |line: &str| {
+        let page = Page {
+            name: "raised",
+            objects: shape(2, [60, 60, 600, 300], "", line),
+            ..Default::default()
+        };
+        read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]))
+    };
+    let mut s = open(line);
+    let heights = |s: &DeckSession| runs(s, 0).iter().map(|r| r.baseline).collect::<Vec<_>>();
+    assert_eq!(heights(&s), [0, 33_000, -25_000]);
+
+    let letters = letters(&s);
+    let [plain, high, low] = &letters[..] else {
+        panic!("{letters:?}")
+    };
+    let height = |[_, top, _, bottom]: &[f32; 4]| bottom - top;
+    assert!(high[3] < plain[3] - 5. && height(high) < height(plain) * 0.8);
+    assert!(low[3] > plain[3] + 5. && height(low) < height(plain) * 0.8);
+    assert!(plain[2] <= high[0] && high[2] <= low[0]);
+
+    change(&mut s, |run| run.italic = true);
+    let xml = text(&save("raised-italic.pptx", &s), SLIDE).to_owned();
+    assert!(
+        xml.contains(r#"baseline="33000""#) && xml.contains(r#"baseline="-25000""#),
+        "{xml}"
+    );
+    assert_eq!(xml.matches("baseline=").count(), 2, "{xml}");
+    change(&mut s, |run| run.baseline = 30_000);
+    let saved = save("raised-all.pptx", &s);
+    assert_eq!(
+        text(&saved, SLIDE).matches(r#"baseline="30000""#).count(),
+        3
+    );
+    assert_eq!(heights(&read(&saved)), [30_000; 3]);
+    change(&mut s, |run| run.baseline = 0);
+    assert_eq!(heights(&read(&save("raised-none.pptx", &s))), [0; 3]);
+
+    // Some files have percents. They stay as they are.
+    let mut s = open(&line.replace("-25000", "-25%"));
+    assert_eq!(heights(&s), [0, 33_000, -25_000]);
+    change(&mut s, |run| run.italic = true);
+    let xml = text(&unzip(&write_pptx_bytes(&s).unwrap()), SLIDE).to_owned();
+    assert!(xml.contains(r#"baseline="-25%""#), "{xml}");
+
+    // In a file that is built again.
+    let mut s = Package::plain().import_apart();
+    change(&mut s, |run| run.baseline = -25_000);
+    let saved = save("raised-apart.pptx", &s);
+    assert_eq!(runs(&read(&saved), 0)[0].baseline, -25_000);
 }
 
 /// A file that can't be put together again is written from its objects.
