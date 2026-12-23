@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MPL-2.0
+import { Tokens } from "@maktab-kit/kit.slint";
+
+/// Shortcuts belong to a key, not to the letter it types.
+export global Letters {
+    /// The Latin letter on the key that typed `text`, as a small letter. On an
+    /// Arabic keyboard the C key types ؤ, for example. Two signs that a Latin
+    /// keyboard has on other keys count only in the Arabic window.
+    public pure function key(text: string) -> string {
+        return text == "ش" ? "a" : text == "ؤ" ? "c" : text == "ي" ? "d" : text == "ب" ? "f"
+            : text == "ل" || text == "لأ" ? "g" : text == "ا" || text == "أ" ? "h"
+            : text == "ح" ? "p" : text == "س" || text == "ٍ" ? "s" : text == "ع" || text == "‘" ? "u"
+            : text == "ر" || (Tokens.rtl && text == "{") ? "v" : text == "ء" ? "x"
+            : text == "غ" || text == "إ" ? "y" : text == "ئ" || (Tokens.rtl && text == "~") ? "z"
+            : text.to-lowercase();
+    }
+}

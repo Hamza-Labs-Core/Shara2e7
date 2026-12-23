@@ -277,7 +277,7 @@ export component TitleBar inherits Rectangle {
                 mouse-cursor: root.can-rename ? text : default;
                 clicked => { root.start-rename(); }
             }
-            if root.editing: title-input := TextInput {
+            if root.editing: title-input := TextInput { selection-foreground-color: white;
                 x: 6px;
                 width: parent.width - 12px;
                 init => { self.text = root.document; self.select-all(); self.focus(); }
@@ -560,7 +560,7 @@ export component TitleBar inherits Rectangle {
                             Rectangle {
                                 width: parent.width - 23px;
                                 height: 30px;
-                                input := TextInput {
+                                input := TextInput { selection-foreground-color: white;
                                     init => { self.focus(); }
                                     text <=> root.query;
                                     edited => {

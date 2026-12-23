@@ -69,6 +69,7 @@ jobs:
         env:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
           SHARA2E7_PRINT_OUT: ${{ runner.temp }}/print
+          PPTX_OUT: ${{ runner.temp }}/saved
       # Text, order, fonts and page size as other programs read them.
       - name: Read the PDFs with Poppler and PDFium
         if: runner.os == 'Linux'
@@ -95,6 +96,26 @@ jobs:
           name: print
           path: ${{ runner.temp }}/print
           if-no-files-found: error
+      - name: Copy a slide from window to window over the clipboard of the machine
+        shell: bash
+        env:
+          SHARA2E7_TEST_SYSTEM_CLIPBOARD: "1"
+        run: |
+          run=""
+          if [ "$RUNNER_OS" = Linux ]; then
+            command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
+            run="xvfb-run -a"
+          fi
+          $run cargo test --release --locked -j 4 -p shara2e7-slint --lib system_clipboard -- --ignored
+      - name: Check saved presentations with the Open XML SDK
+        if: runner.os == 'Linux'
+        run: dotnet run --project packaging/validate -- "$RUNNER_TEMP/saved"
+      - name: Draw the picture tools at 2x
+        if: runner.os == 'Linux'
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+          PICTURE_SHOTS: ${{ runner.temp }}/editor
+        run: cargo test --release --locked -j 2 -p shara2e7-slint --test picture_shots -- --ignored
       - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:

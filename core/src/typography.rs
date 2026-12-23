@@ -6,7 +6,7 @@ use nosos_text::{
 };
 /// A line as it was shaped: `byte` of a glyph is its place in `text`.
 #[derive(Debug)]
-pub struct TextLine {
+pub struct ShapedLine {
     pub text: String,
     pub glyphs: Vec<nosos_text::Glyph>,
 }
@@ -17,7 +17,7 @@ pub struct TextLine {
 pub struct TextRun {
     /// [`outline_key`] of the path of the shape.
     pub outline: u64,
-    pub line: Arc<TextLine>,
+    pub line: Arc<ShapedLine>,
     pub glyphs: std::ops::Range<usize>,
     /// Where the line starts, on its baseline.
     pub x: f32,
@@ -129,13 +129,57 @@ impl OutlineBuilder for Pen<'_> {
     }
 }
 
+/// A line of a paragraph where it was drawn.
+#[derive(Debug, Clone)]
+pub struct TextLine {
+    /// Its paragraph on the slide, and where the text starts in it after the
+    /// bullet or number.
+    pub paragraph: usize,
+    pub start: usize,
+    x: f32,
+    top: f32,
+    height: f32,
+    line: nosos_text::Line,
+    turned: Transform,
+}
+impl TextLine {
+    /// Where a part of the text is on the slide. Turned text gets the upright
+    /// box around it.
+    pub fn areas(&self, part: std::ops::Range<usize>) -> impl Iterator<Item = Box2> {
+        self.line.selection(part).into_iter().filter_map(|x| {
+            let area = usvg::tiny_skia_path::Rect::from_ltrb(
+                self.x + x.start,
+                self.top,
+                self.x + x.end,
+                self.top + self.height,
+            )?;
+            let area = area.transform(self.turned)?;
+            Some(Box2::new(
+                area.left(),
+                area.top(),
+                area.width(),
+                area.height(),
+            ))
+        })
+    }
+
+    pub fn turn(&mut self, by: Transform) {
+        self.turned = self.turned.post_concat(by);
+    }
+
+    pub fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.line.carets.len() * std::mem::size_of::<nosos_text::Caret>()
+    }
+}
+
 struct PlacedLine {
+    /// Where the text starts in its paragraph; none for a bullet.
+    start: Option<usize>,
     para: usize,
     x: f32,
     y: f32,
     span_offset: usize,
-    /// Where the text the line was laid out from starts in its paragraph.
-    from: usize,
     line: nosos_text::Line,
 }
 
@@ -180,7 +224,6 @@ pub fn layout(
         // RTL paragraph.
         let mut bullet_shaped: Option<(nosos_text::Line, f32, f32)> = None;
         let mut body_span_offset = 0usize;
-        let mut body_from = 0usize;
         let (body_text, body_spans): (&str, Vec<Span>) = if p.bullet_end > 0
             && p.bullet_end <= text.len()
             && text.is_char_boundary(p.bullet_end)
@@ -236,7 +279,6 @@ pub fn layout(
                 }
             }
             let rest = &text[p.bullet_end..];
-            body_from = p.bullet_end;
             let rest_spans = p
                 .spans
                 .iter()
@@ -312,7 +354,7 @@ pub fn layout(
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
-                    from: 0,
+                    start: None,
                     line: b_line,
                 });
                 h += advance;
@@ -416,7 +458,7 @@ pub fn layout(
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
-                    from: 0,
+                    start: None,
                     line: b_line,
                 });
             }
@@ -425,7 +467,7 @@ pub fn layout(
                 x,
                 y: h + ascent,
                 span_offset: body_span_offset,
-                from: body_from,
+                start: Some(text.len() - body_text.len()),
                 line,
             });
             h += advance;
@@ -443,21 +485,34 @@ pub fn layout(
                 _ => 0.,
             }
     };
-    for placed in lines {
+    for mut placed in lines {
         let paragraph = &paras[placed.para];
-        let range = placed.line.range;
+        let range = placed.line.range.clone();
+        let from = placed.start.unwrap_or(0);
         let text = paragraph
             .text
-            .get(placed.from + range.start..placed.from + range.end)
+            .get(from + range.start..from + range.end)
             .unwrap_or_default();
-        let mut glyphs = placed.line.glyphs;
+        let mut glyphs = std::mem::take(&mut placed.line.glyphs);
         for g in &mut glyphs {
             g.byte = g.byte.wrapping_sub(range.start).min(text.len());
         }
-        let line = Arc::new(TextLine {
+        let line = Arc::new(ShapedLine {
             text: text.into(),
             glyphs,
         });
+        if let Some(start) = placed.start {
+            let (ascent, descent) = (placed.line.metrics.ascent, placed.line.metrics.descent);
+            s.lines.push(TextLine {
+                paragraph: s.paragraphs.len() + placed.para,
+                start,
+                x: placed.x,
+                top: b.y + dy + placed.y - ascent,
+                height: ascent + descent,
+                line: placed.line,
+                turned: Transform::identity(),
+            });
+        }
         let mut end = 0;
         for run in line.glyphs.chunk_by(|a, b| a.span == b.span) {
             let start = end;
@@ -478,7 +533,7 @@ pub fn layout(
             }
             if let Some(path) = pb.finish() {
                 let color_idx = placed.span_offset + span.unwrap_or(0);
-                s.lines.push(TextRun {
+                s.runs.push(TextRun {
                     outline: outline_key(&path),
                     line: line.clone(),
                     glyphs: start..end,
@@ -515,7 +570,7 @@ pub struct PlainLine {
 pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) {
     let mut out = vec![];
     let mut whole = true;
-    let empty = Arc::new(TextLine {
+    let empty = Arc::new(ShapedLine {
         text: String::new(),
         glyphs: vec![],
     });
@@ -559,7 +614,7 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
             let run = TextRun {
                 outline: 0,
                 glyphs: 0..glyphs.len(),
-                line: Arc::new(TextLine {
+                line: Arc::new(ShapedLine {
                     text: text.into(),
                     glyphs,
                 }),

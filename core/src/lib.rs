@@ -13,6 +13,7 @@ use std::{
     },
 };
 pub mod edit;
+pub mod find;
 pub mod loss;
 mod odp;
 mod paint;
@@ -20,7 +21,9 @@ mod ppt;
 mod typography;
 pub mod write;
 pub use nosos_text::Glyph;
-pub use typography::{Paragraph, PlainLine, TextLine, TextRun, outline_key, plain_lines};
+pub use typography::{
+    Paragraph, PlainLine, ShapedLine, TextLine, TextRun, outline_key, plain_lines,
+};
 
 #[derive(Clone)]
 pub struct Deck {
@@ -304,9 +307,12 @@ pub struct Slide {
     pub hidden: bool,
     pub paragraphs: Vec<Paragraph>,
     /// The text behind the outlines on the page.
-    pub lines: Vec<TextRun>,
+    pub runs: Vec<TextRun>,
     pub jumps: Vec<(Box2, usize)>,
     pub truncated: bool,
+    /// The lines of the paragraphs, as they were drawn.
+    #[doc(hidden)]
+    pub lines: Vec<typography::TextLine>,
 }
 impl Slide {
     fn new(w: f32, h: f32, hidden: bool) -> Result<Self> {
@@ -319,16 +325,23 @@ impl Slide {
             hidden,
             notes: String::new(),
             paragraphs: vec![],
-            lines: vec![],
+            runs: vec![],
             jumps: vec![],
+            lines: vec![],
             truncated: false,
         })
     }
     fn append_layer(&mut self, layer: &Slide) {
         self.page.items.extend_from_slice(&layer.page.items);
         self.page.links.extend_from_slice(&layer.page.links);
+        let first = self.paragraphs.len();
+        self.lines
+            .extend(layer.lines.iter().cloned().map(|mut line| {
+                line.paragraph += first;
+                line
+            }));
         self.paragraphs.extend_from_slice(&layer.paragraphs);
-        self.lines.extend_from_slice(&layer.lines);
+        self.runs.extend_from_slice(&layer.runs);
         self.jumps.extend_from_slice(&layer.jumps);
         self.truncated |= layer.truncated;
     }
@@ -386,12 +399,13 @@ impl<'a> Budget<'a> {
         }
         s.notes.len()
             + s.jumps.len() * 32
+            + s.lines.iter().map(|line| line.bytes()).sum::<usize>()
             + weight(&s.page.items)
             + s.paragraphs
                 .iter()
                 .map(|p| p.text.len() + p.spans.len() * 64 + 256)
                 .sum::<usize>()
-            + s.lines
+            + s.runs
                 .iter()
                 .map(|r| (r.glyphs.len() + 1) * size_of::<Glyph>() + r.line.text.len() + 64)
                 .sum::<usize>()
@@ -408,8 +422,9 @@ impl<'a> Budget<'a> {
             s.page.items = vec![];
             s.page.links = vec![];
             s.paragraphs = vec![];
-            s.lines = vec![];
+            s.runs = vec![];
             s.jumps = vec![];
+            s.lines = vec![];
             s.truncated = true;
         }
     }

@@ -80,7 +80,7 @@ pub fn draw_slide(
     let mut walker = Walker {
         on: surface,
         cancel,
-        runs: slide.lines.iter().map(|r| (r.outline, r)).collect(),
+        runs: slide.runs.iter().map(|r| (r.outline, r)).collect(),
         partial: slide.truncated,
     };
     walker.items(&slide.page.items, 0)?;

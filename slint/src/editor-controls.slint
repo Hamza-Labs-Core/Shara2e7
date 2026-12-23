@@ -85,8 +85,15 @@ export component Field inherits Rectangle {
     background: Tokens.surface; border-color: Tokens.border-card;
 }
 
+/// Between two parts of the status bar.
+export component Dot inherits Text { text: "·"; font-size: 13px; color: Tokens.ink-muted; accessible-role: none; }
+
 export component NumberField inherits Field {
     in property <string> label;
+    /// Behind the number, like % and °.
+    in property <string> unit;
+    /// What a screen reader calls the field.
+    in property <string> name: label;
     in property <float> value;
     in property <int> completed;
     in property <bool> enabled: true;
@@ -99,6 +106,7 @@ export component NumberField inherits Field {
     opacity: root.enabled ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     Text { x: 8px; width: 22px; text: root.label; color: Tokens.ink-muted; font-size: 11px; vertical-alignment: center; }
+    Text { x: parent.width - 30px; width: 22px; text: root.unit; color: Tokens.ink-muted; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; accessible-role: none; }
     function reset() { input.text = "" + (round(root.value * 10) / 10); }
     changed value => { if ticket == 0 { reset(); } }
     changed completed => {
@@ -109,11 +117,12 @@ export component NumberField inherits Field {
         if ticket != 0 { finish(ticket); ticket = 0; }
         reset();
     }
-    input := TextInput {
-        x: 30px; width: parent.width - 38px; height: 100%;
+    input := TextInput { selection-foreground-color: white;
+        x: root.label == "" ? 10px : 30px; width: parent.width - self.x - (root.unit == "" ? 8px : 30px); height: 100%;
         font-size: 12px; color: Tokens.ink; vertical-alignment: center;
         enabled: root.enabled;
         read-only: !root.enabled;
+        accessible-label: root.name;
         text: "" + (round(root.value * 10) / 10);
         edited => {
             if !root.enabled { root.reset(); return; }
@@ -129,6 +138,8 @@ export component NumberField inherits Field {
 
 export component Memo inherits Field {
     in-out property <string> value <=> input.text;
+    /// What a screen reader calls the field.
+    in property <string> name;
     in property <bool> rtl: Tokens.rtl;
     in property <bool> enabled: true;
     /// Not editable, but still text to read, select and copy.
@@ -137,15 +148,18 @@ export component Memo inherits Field {
     callback edited(string);
     callback focus-changed(bool);
     public function focus-input() { if root.enabled { input.focus(); } }
+    /// Select a part of the text and bring it into view.
+    public function mark(from: int, to: int) { input.set-selection-offsets(from, to); }
     opacity: root.enabled || root.reading ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     view := ScrollView {
         x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
         content-width: self.visible-width;
         content-height: max(self.visible-height,input.preferred-height);
-        input := TextInput {
+        input := TextInput { selection-foreground-color: white;
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
+            accessible-label: root.name;
             enabled: root.enabled || root.reading;
             read-only: !root.enabled;
             single-line: false; wrap: word-wrap;

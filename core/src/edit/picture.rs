@@ -1,0 +1,713 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Pictures on slides: reading a picture file, placing it, cropping it and
+//! replacing it. A crop never touches the file, so it can always be undone.
+use super::*;
+use image::{DynamicImage, ImageEncoder, metadata::Orientation};
+
+/// Largest picture file that is read before it is made smaller.
+pub const MAX_PICTURE_FILE_BYTES: usize = 64 * 1024 * 1024;
+/// A picture as wide as a widescreen slide at 220 pixels per inch, the size
+/// PowerPoint keeps by default.
+const LONG_EDGE: u32 = 2933;
+const KEEP_BYTES: usize = 4 * 1024 * 1024;
+/// The smallest visible part of a cropped picture, in CSS pixels.
+const MIN_VISIBLE: f32 = 1.;
+
+/// Why a picture cannot be used. The window turns it into a sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureError {
+    /// Not a picture, or a format that is not read.
+    Unsupported,
+    Damaged,
+    TooLarge,
+    /// The slide holds as many picture pixels as can be drawn.
+    SlideFull,
+    /// The presentation holds as many bytes of pictures as can be saved.
+    DeckFull,
+}
+
+impl std::fmt::Display for PictureError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unsupported => "unsupported picture format",
+            Self::Damaged => "damaged picture",
+            Self::TooLarge => "picture too large",
+            Self::SlideFull => "slide aggregate image pixel budget exceeded",
+            Self::DeckFull => "deck media budget exceeded",
+        })
+    }
+}
+impl std::error::Error for PictureError {}
+
+/// The part cut from each side, as a fraction of the whole picture. A negative
+/// value from a file leaves an empty margin on that side.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Crop {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Crop {
+    pub fn is_none(self) -> bool {
+        self == Self::default()
+    }
+
+    pub(crate) fn valid(self) -> bool {
+        let edges = [self.left, self.top, self.right, self.bottom];
+        edges.iter().all(|e| (-8.0..1.0).contains(e))
+            && self.left + self.right <= 0.999
+            && self.top + self.bottom <= 0.999
+    }
+
+    /// The size of the whole picture whose visible part has this size.
+    pub fn whole(self, w: f32, h: f32) -> (f32, f32) {
+        (
+            w / (1. - self.left - self.right),
+            h / (1. - self.top - self.bottom),
+        )
+    }
+}
+
+/// A picture that is ready to go on a slide.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub format: ImageFormat,
+    pub bytes: Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Picture {
+    /// Read a picture file. It is kept byte for byte when a slide can hold it;
+    /// a larger one is made smaller, one stored on its side is turned, and a
+    /// format PowerPoint does not read is converted.
+    pub fn read(bytes: &[u8]) -> std::result::Result<Self, PictureError> {
+        use PictureError::*;
+        if bytes.len() > MAX_PICTURE_FILE_BYTES {
+            return Err(TooLarge);
+        }
+        let mut reader = image::ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|_| Damaged)?;
+        let source = reader.format().ok_or(Unsupported)?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(32_768);
+        limits.max_image_height = Some(32_768);
+        limits.max_alloc = Some(512 * 1024 * 1024);
+        reader.limits(limits);
+        let sort = |error: image::ImageError| match error {
+            image::ImageError::Unsupported(_) => Unsupported,
+            image::ImageError::Limits(_) => TooLarge,
+            _ => Damaged,
+        };
+        let mut decoder = reader.into_decoder().map_err(sort)?;
+        let (width, height) = decoder.dimensions();
+        if width == 0 || height == 0 {
+            return Err(Damaged);
+        }
+        if u64::from(width) * u64::from(height) > 120_000_000 {
+            return Err(TooLarge);
+        }
+        let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let mut img = DynamicImage::from_decoder(decoder).map_err(sort)?;
+        let kept = match source {
+            image::ImageFormat::Png => Some(ImageFormat::Png),
+            image::ImageFormat::Jpeg => Some(ImageFormat::Jpeg),
+            image::ImageFormat::Gif => Some(ImageFormat::Gif),
+            image::ImageFormat::Bmp => Some(ImageFormat::Bmp),
+            _ => None,
+        };
+        if let Some(format) = kept
+            && turn == Orientation::NoTransforms
+            && width.max(height) <= LONG_EDGE
+            && bytes.len() <= KEEP_BYTES
+        {
+            return Ok(Self {
+                format,
+                bytes: bytes.into(),
+                width,
+                height,
+            });
+        }
+        if width.max(height) > LONG_EDGE {
+            img = img.thumbnail(LONG_EDGE, LONG_EDGE);
+        }
+        img.apply_orientation(turn);
+        Self::encode(img, source == image::ImageFormat::Jpeg)
+    }
+
+    /// A picture of plain pixels, as the clipboard gives it.
+    pub fn from_rgba(
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    ) -> std::result::Result<Self, PictureError> {
+        let (w, h) = (
+            u32::try_from(width).map_err(|_| PictureError::TooLarge)?,
+            u32::try_from(height).map_err(|_| PictureError::TooLarge)?,
+        );
+        if w == 0 || h == 0 {
+            return Err(PictureError::Damaged);
+        }
+        let mut img: DynamicImage = image::RgbaImage::from_raw(w, h, rgba)
+            .ok_or(PictureError::Damaged)?
+            .into();
+        if w.max(h) > LONG_EDGE {
+            img = img.thumbnail(LONG_EDGE, LONG_EDGE);
+        }
+        Self::encode(img, false)
+    }
+
+    /// Lossless where it stays small enough, except for photos.
+    fn encode(mut img: DynamicImage, photo: bool) -> std::result::Result<Self, PictureError> {
+        let clear = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p[3] != 255);
+        loop {
+            let (width, height) = (img.width(), img.height());
+            for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+                if (format == ImageFormat::Png && photo && !clear)
+                    || (format == ImageFormat::Jpeg && clear)
+                {
+                    continue;
+                }
+                let mut out = Vec::new();
+                let written = if format == ImageFormat::Jpeg {
+                    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).write_image(
+                        &img.to_rgb8(),
+                        width,
+                        height,
+                        image::ExtendedColorType::Rgb8,
+                    )
+                } else if clear {
+                    image::codecs::png::PngEncoder::new(&mut out).write_image(
+                        &img.to_rgba8(),
+                        width,
+                        height,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                } else {
+                    image::codecs::png::PngEncoder::new(&mut out).write_image(
+                        &img.to_rgb8(),
+                        width,
+                        height,
+                        image::ExtendedColorType::Rgb8,
+                    )
+                };
+                written.map_err(|_| PictureError::Damaged)?;
+                if out.len() <= KEEP_BYTES {
+                    return Ok(Self {
+                        format,
+                        bytes: out.into(),
+                        width,
+                        height,
+                    });
+                }
+            }
+            let edge = width.max(height) * 7 / 10;
+            if edge < 256 {
+                return Err(PictureError::TooLarge);
+            }
+            img = img.thumbnail(edge, edge);
+        }
+    }
+
+    /// The size on a slide: a picture pixel is a slide pixel, made smaller to
+    /// fit the given room but never larger.
+    fn fit(&self, w: f32, h: f32, grow: bool) -> (f32, f32) {
+        let (pw, ph) = (self.width as f32, self.height as f32);
+        let scale = (w / pw).min(h / ph);
+        let scale = if grow { scale } else { scale.min(1.) };
+        ((pw * scale).max(1.), (ph * scale).max(1.))
+    }
+}
+
+impl DeckSession {
+    /// Put a picture in the middle of a slide, selected by the returned ID.
+    pub fn insert_picture(&mut self, slide_index: usize, picture: Picture) -> Result<u64> {
+        let slide = self
+            .slide(slide_index)
+            .context("slide index out of range")?;
+        self.room_for(slide_index, &picture, None)?;
+        let (w, h) = picture.fit(self.width * 0.75, self.height * 0.75, false);
+        let step = (slide.elements.len() % 7) as f32 * self.width.min(self.height) * 0.025;
+        let bounds = Box2::new(
+            (self.width - w) / 2. + step,
+            (self.height - h) / 2. + step,
+            w,
+            h,
+        );
+        self.add_element(
+            slide_index,
+            bounds,
+            ElementKind::Image {
+                format: picture.format,
+                bytes: picture.bytes,
+                alt: String::new(),
+                crop: Crop::default(),
+                lock_ratio: true,
+            },
+        )
+    }
+
+    /// Show another picture in the same place. The new one keeps its own
+    /// proportions inside the old frame. The old crop and description, which
+    /// were about the old picture, go.
+    pub fn replace_picture(&mut self, slide_index: usize, id: u64, picture: Picture) -> Result<()> {
+        let (el, ..) = self.picture(slide_index, id)?;
+        let old = el.bounds;
+        self.room_for(slide_index, &picture, Some(id))?;
+        let _ = validate_image_payload(picture.format, &picture.bytes)?;
+        let (w, h) = picture.fit(old.w, old.h, true);
+        let (cx, cy) = old.center();
+        let bounds = Box2::new(cx - w / 2., cy - h / 2., w, h);
+        validate_bounds(bounds)?;
+        self.push_undo();
+        let el = self.slides[slide_index].element_mut(id)?;
+        el.bounds = bounds;
+        if let ElementKind::Image {
+            format,
+            bytes,
+            alt,
+            crop,
+            ..
+        } = &mut el.kind
+        {
+            *format = picture.format;
+            *bytes = picture.bytes;
+            alt.clear();
+            *crop = Crop::default();
+        }
+        self.trim_history();
+        Ok(())
+    }
+
+    /// Crop to the frame `next`, given like a resize of the picture: the
+    /// picture itself stays where it is. The frame ends at the picture's edge.
+    pub fn crop_picture(&mut self, slide_index: usize, id: u64, next: Box2) -> Result<()> {
+        validate_bounds(next)?;
+        let (el, crop) = self.picture(slide_index, id)?;
+        let b = el.bounds;
+        let (fw, fh) = crop.whole(b.w, b.h);
+        let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
+        let (dx, dy) = (
+            next.center().0 - b.center().0,
+            next.center().1 - b.center().1,
+        );
+        let x = crop.left * fw + b.w / 2. + dx * cos + dy * sin - next.w / 2.;
+        let y = crop.top * fh + b.h / 2. + dy * cos - dx * sin - next.h / 2.;
+        self.set_picture_crop(
+            slide_index,
+            id,
+            Crop {
+                left: (x / fw).max(crop.left.min(0.)),
+                top: (y / fh).max(crop.top.min(0.)),
+                right: (1. - (x + next.w) / fw).max(crop.right.min(0.)),
+                bottom: (1. - (y + next.h) / fh).max(crop.bottom.min(0.)),
+            },
+        )
+    }
+
+    /// Set the four cuts. What stays visible keeps its size and its place.
+    pub fn set_picture_crop(&mut self, slide_index: usize, id: u64, next: Crop) -> Result<()> {
+        let (el, crop) = self.picture(slide_index, id)?;
+        ensure!(next.valid(), "nothing left of the picture");
+        if next == crop {
+            return Ok(());
+        }
+        let b = el.bounds;
+        let (fw, fh) = crop.whole(b.w, b.h);
+        let (w, h) = (
+            fw * (1. - next.left - next.right),
+            fh * (1. - next.top - next.bottom),
+        );
+        ensure!(
+            w >= MIN_VISIBLE && h >= MIN_VISIBLE,
+            "nothing left of the picture"
+        );
+        // The middle of the visible part moves along the picture's own axes.
+        let mx = fw * (next.left - crop.left) + (w - b.w) / 2.;
+        let my = fh * (next.top - crop.top) + (h - b.h) / 2.;
+        let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
+        let (cx, cy) = b.center();
+        let bounds = Box2::new(
+            cx + mx * cos - my * sin - w / 2.,
+            cy + mx * sin + my * cos - h / 2.,
+            w,
+            h,
+        );
+        validate_bounds(bounds)?;
+        self.push_undo();
+        let el = self.slides[slide_index].element_mut(id)?;
+        el.bounds = bounds;
+        if let ElementKind::Image { crop, .. } = &mut el.kind {
+            *crop = next;
+        }
+        Ok(())
+    }
+
+    /// Move the picture behind its frame, as far as it still fills it.
+    pub fn pan_picture(&mut self, slide_index: usize, id: u64, dx: f32, dy: f32) -> Result<()> {
+        ensure!(dx.is_finite() && dy.is_finite(), "invalid translation");
+        let (el, mut crop) = self.picture(slide_index, id)?;
+        let (fw, fh) = crop.whole(el.bounds.w, el.bounds.h);
+        let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
+        let shift = |by: f32, before: f32, after: f32| {
+            by.clamp(after.min(0.) - after, before - before.min(0.))
+        };
+        let x = shift((dx * cos + dy * sin) / fw, crop.left, crop.right);
+        let y = shift((dy * cos - dx * sin) / fh, crop.top, crop.bottom);
+        if x == 0. && y == 0. {
+            return Ok(());
+        }
+        crop.left -= x;
+        crop.right += x;
+        crop.top -= y;
+        crop.bottom += y;
+        self.push_undo();
+        if let ElementKind::Image { crop: old, .. } =
+            &mut self.slides[slide_index].element_mut(id)?.kind
+        {
+            *old = crop;
+        }
+        Ok(())
+    }
+
+    /// The description a screen reader reads out for the picture.
+    pub fn set_picture_alt(&mut self, slide_index: usize, id: u64, text: String) -> Result<()> {
+        ensure!(text.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
+        self.picture(slide_index, id)?;
+        let slide = &self.slides[slide_index];
+        let ElementKind::Image { alt, .. } = &slide.element(id).context("element not found")?.kind
+        else {
+            bail!("element is not a picture");
+        };
+        if *alt == text {
+            return Ok(());
+        }
+        let grown = |total: usize| total.saturating_sub(alt.len()).saturating_add(text.len());
+        ensure!(
+            grown(slide.body_text_bytes()) <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        ensure!(
+            grown(self.total_text_bytes()) <= MAX_DECK_TEXT_BYTES,
+            "deck text budget exceeded"
+        );
+        self.push_undo();
+        if let ElementKind::Image { alt, .. } = &mut self.slides[slide_index].element_mut(id)?.kind
+        {
+            *alt = text;
+        }
+        Ok(())
+    }
+
+    /// Whether resizing by a corner keeps the picture's proportions.
+    pub fn set_picture_lock(&mut self, slide_index: usize, id: u64, locked: bool) -> Result<()> {
+        self.picture(slide_index, id)?;
+        self.push_undo();
+        if let ElementKind::Image { lock_ratio, .. } =
+            &mut self.slides[slide_index].element_mut(id)?.kind
+        {
+            *lock_ratio = locked;
+        }
+        Ok(())
+    }
+
+    /// Move an element one step to the front or to the back.
+    pub fn restack(&mut self, slide_index: usize, id: u64, forward: bool) -> Result<()> {
+        let to = if forward {
+            Stack::Forward
+        } else {
+            Stack::Backward
+        };
+        self.stack_elements(slide_index, &[id], to)
+    }
+
+    fn picture(&self, slide_index: usize, id: u64) -> Result<(&SlideElement, Crop)> {
+        let el = self
+            .slide(slide_index)
+            .and_then(|s| s.element(id))
+            .context("element not found")?;
+        match el.kind {
+            ElementKind::Image { crop, .. } => Ok((el, crop)),
+            _ => bail!("element is not a picture"),
+        }
+    }
+
+    /// Whether the slide and the deck can hold one more picture, or this one
+    /// in place of the picture `instead`.
+    fn room_for(&self, slide_index: usize, picture: &Picture, instead: Option<u64>) -> Result<()> {
+        let slide = &self.slides[slide_index];
+        let old = instead
+            .and_then(|id| slide.element(id))
+            .and_then(|el| match &el.kind {
+                ElementKind::Image { bytes, .. } => Some(bytes.clone()),
+                _ => None,
+            });
+        let mut media = self.total_media_bytes() + picture.bytes.len();
+        let mut pixels = slide_image_pixels(slide)? + drawn_pixels(picture.width, picture.height);
+        if let Some(old) = old {
+            let uses = self
+                .slides
+                .iter()
+                .flat_map(slide_media)
+                .filter(|bytes| Arc::ptr_eq(bytes, &old))
+                .count();
+            if uses == 1 {
+                media -= old.len();
+            }
+            pixels = pixels.saturating_sub(image_pixels(&old)?);
+        }
+        ensure!(media <= MAX_DECK_MEDIA_BYTES, PictureError::DeckFull);
+        ensure!(pixels <= MAX_SLIDE_IMAGE_PIXELS, PictureError::SlideFull);
+        Ok(())
+    }
+}
+
+/// The pixels a picture costs when it is drawn. The renderer never keeps more
+/// than three mebipixels of one picture.
+pub(super) fn drawn_pixels(w: u32, h: u32) -> u64 {
+    (u64::from(w) * u64::from(h)).min(3 * 1024 * 1024)
+}
+
+pub(super) fn image_pixels(bytes: &[u8]) -> Result<u64> {
+    let (w, h) = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .context("inspect slide image dimensions")?
+        .into_dimensions()?;
+    Ok(drawn_pixels(w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo(w: u32, h: u32, format: image::ImageFormat) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8])
+        });
+        let mut out = Cursor::new(vec![]);
+        img.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    fn deck() -> DeckSession {
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap()
+    }
+
+    fn cut(s: &DeckSession, id: u64) -> (Box2, Crop) {
+        let (el, crop) = s.picture(0, id).unwrap();
+        (el.bounds, crop)
+    }
+
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.01, "{a} is not {b}");
+    }
+
+    #[test]
+    fn picture_files_are_kept_and_large_ones_are_made_smaller() {
+        for (format, kept) in [
+            (image::ImageFormat::Png, ImageFormat::Png),
+            (image::ImageFormat::Jpeg, ImageFormat::Jpeg),
+            (image::ImageFormat::Gif, ImageFormat::Gif),
+            (image::ImageFormat::Bmp, ImageFormat::Bmp),
+        ] {
+            let bytes = photo(60, 40, format);
+            let picture = Picture::read(&bytes).unwrap();
+            assert_eq!(picture.format, kept);
+            assert_eq!(picture.bytes.as_ref(), bytes.as_slice());
+            assert_eq!((picture.width, picture.height), (60, 40));
+        }
+        let large = Picture::read(&photo(4000, 1000, image::ImageFormat::Jpeg)).unwrap();
+        assert_eq!((large.width, large.height), (2933, 733));
+        assert_eq!(large.format, ImageFormat::Jpeg);
+        assert!(large.bytes.len() <= KEEP_BYTES);
+        assert_eq!(
+            Picture::read(b"%PDF-1.7 not a picture"),
+            Err(PictureError::Unsupported)
+        );
+        let mut short = photo(60, 40, image::ImageFormat::Png);
+        short.truncate(short.len() / 2);
+        assert_eq!(Picture::read(&short), Err(PictureError::Damaged));
+        assert_eq!(Picture::read(b""), Err(PictureError::Unsupported));
+    }
+
+    #[test]
+    fn a_photo_stored_on_its_side_stands_up() {
+        // Orientation 6: turn a quarter clockwise. The marker goes after SOI.
+        let mut bytes = photo(60, 40, image::ImageFormat::Jpeg);
+        let exif = [
+            0xff, 0xe1, 0, 34, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0,
+            0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        bytes.splice(2..2, exif);
+        let picture = Picture::read(&bytes).unwrap();
+        assert_eq!((picture.width, picture.height), (40, 60));
+    }
+
+    #[test]
+    fn a_picture_is_placed_whole_and_only_made_smaller() {
+        let mut s = deck();
+        let small = Picture::read(&photo(100, 50, image::ImageFormat::Png)).unwrap();
+        let id = s.insert_picture(0, small).unwrap();
+        assert_eq!(cut(&s, id).0, Box2::new(430., 245., 100., 50.));
+        let tall = Picture::read(&photo(900, 1800, image::ImageFormat::Png)).unwrap();
+        let id = s.insert_picture(0, tall).unwrap();
+        let b = cut(&s, id).0;
+        near(b.h, 405.);
+        near(b.w, 202.5);
+        assert!(s.undo() && s.undo());
+        assert!(s.slides()[0].elements.is_empty());
+    }
+
+    #[test]
+    fn cropping_leaves_the_picture_in_place_at_any_angle() {
+        for angle in [0., 90., 30.] {
+            let mut s = deck();
+            let id = s
+                .insert_picture(
+                    0,
+                    Picture::read(&photo(200, 100, image::ImageFormat::Png)).unwrap(),
+                )
+                .unwrap();
+            s.rotate_element(0, id, angle).unwrap();
+            let (before, _) = cut(&s, id);
+            let corner = |b: Box2, crop: Crop| {
+                // Where the whole picture's top left corner is on the slide.
+                let (fw, fh) = crop.whole(b.w, b.h);
+                let (x, y) = (-b.w / 2. - crop.left * fw, -b.h / 2. - crop.top * fh);
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let (cx, cy) = b.center();
+                (cx + x * cos - y * sin, cy + x * sin + y * cos)
+            };
+            let at = corner(before, Crop::default());
+            s.set_picture_crop(
+                0,
+                id,
+                Crop {
+                    left: 0.25,
+                    top: 0.1,
+                    right: 0.,
+                    bottom: 0.4,
+                },
+            )
+            .unwrap();
+            let (b, crop) = cut(&s, id);
+            near(b.w, 150.);
+            near(b.h, 50.);
+            let now = corner(b, crop);
+            near(now.0, at.0);
+            near(now.1, at.1);
+            // The frame cannot leave the picture.
+            let (cx, cy) = b.center();
+            s.crop_picture(0, id, Box2::new(cx - 400., cy - 400., 800., 800.))
+                .unwrap();
+            let (b, crop) = cut(&s, id);
+            near(b.w, 200.);
+            near(b.h, 100.);
+            assert!(crop.left.abs() < 1e-3 && crop.bottom.abs() < 1e-3);
+            near(b.x, before.x);
+            near(b.y, before.y);
+        }
+    }
+
+    #[test]
+    fn the_picture_moves_behind_its_frame_only_as_far_as_it_fills_it() {
+        let mut s = deck();
+        let id = s
+            .insert_picture(
+                0,
+                Picture::read(&photo(200, 100, image::ImageFormat::Png)).unwrap(),
+            )
+            .unwrap();
+        s.pan_picture(0, id, 30., 30.).unwrap();
+        assert!(cut(&s, id).1.is_none(), "an uncropped picture has no slack");
+        s.set_picture_crop(
+            0,
+            id,
+            Crop {
+                left: 0.25,
+                right: 0.25,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let frame = cut(&s, id).0;
+        s.pan_picture(0, id, 20., 0.).unwrap();
+        let (b, crop) = cut(&s, id);
+        assert_eq!(b, frame);
+        near(crop.left, 0.15);
+        near(crop.right, 0.35);
+        s.pan_picture(0, id, -900., 0.).unwrap();
+        let crop = cut(&s, id).1;
+        near(crop.left, 0.5);
+        near(crop.right, 0.);
+        assert!(
+            s.set_picture_crop(
+                0,
+                id,
+                Crop {
+                    left: 0.6,
+                    right: 0.6,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn replacing_keeps_the_middle_the_angle_and_the_order() {
+        let mut s = deck();
+        let wide = Picture::read(&photo(200, 100, image::ImageFormat::Png)).unwrap();
+        let id = s.insert_picture(0, wide.clone()).unwrap();
+        s.insert_picture(0, wide).unwrap();
+        s.set_picture_alt(0, id, "Harbour".into()).unwrap();
+        s.rotate_element(0, id, 20.).unwrap();
+        let before = cut(&s, id).0;
+        let square = Picture::read(&photo(50, 50, image::ImageFormat::Jpeg)).unwrap();
+        s.replace_picture(0, id, square).unwrap();
+        let el = &s.slides()[0].elements[0];
+        assert_eq!((el.id, el.rotation_deg), (id, 20.));
+        assert_eq!((el.bounds.w, el.bounds.h), (100., 100.));
+        near(el.bounds.center().0, before.center().0);
+        assert!(matches!(&el.kind, ElementKind::Image { alt, format, .. }
+            if alt.is_empty() && *format == ImageFormat::Jpeg));
+        s.undo();
+        assert!(
+            matches!(&s.slides()[0].elements[0].kind, ElementKind::Image { alt, .. }
+            if alt == "Harbour")
+        );
+    }
+
+    #[test]
+    fn one_step_forward_and_back() {
+        let mut s = deck();
+        let p = Picture::read(&photo(20, 20, image::ImageFormat::Png)).unwrap();
+        let ids: Vec<u64> = (0..3)
+            .map(|_| s.insert_picture(0, p.clone()).unwrap())
+            .collect();
+        let order =
+            |s: &DeckSession| -> Vec<u64> { s.slides()[0].elements.iter().map(|e| e.id).collect() };
+        s.restack(0, ids[0], true).unwrap();
+        assert_eq!(order(&s), [ids[1], ids[0], ids[2]]);
+        s.restack(0, ids[1], false).unwrap();
+        assert_eq!(order(&s), [ids[1], ids[0], ids[2]], "already at the back");
+        s.undo();
+        assert_eq!(order(&s), ids);
+    }
+
+    #[test]
+    fn a_full_slide_says_so() {
+        let mut s = deck();
+        let p = Picture::read(&photo(2048, 2048, image::ImageFormat::Jpeg)).unwrap();
+        let error = (0..20)
+            .find_map(|_| s.insert_picture(0, p.clone()).err())
+            .unwrap();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(PictureError::SlideFull | PictureError::DeckFull)
+        ));
+    }
+}

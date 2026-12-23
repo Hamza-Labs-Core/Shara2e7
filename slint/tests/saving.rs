@@ -3,9 +3,9 @@
 //! asks before anything is lost, and offers what an interrupted save left.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use maktab_kit::store;
-use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_core::edit::{Crop, DeckSession, ElementKind, SlideAspect};
 use shara2e7_core::write::write_pptx_bytes;
-use shara2e7_slint::{Command, EditorWindow, open_file};
+use shara2e7_slint::{Command, EditorWindow, Geometry, import_deck, open_file};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
 use std::{
@@ -309,6 +309,67 @@ fn saving_for_an_update_writes_the_open_file() {
     ui.hide().unwrap();
 }
 
+/// The bytes, crop and description of the top picture of the first slide.
+fn top_picture(file: &Path) -> (Vec<u8>, Crop, String) {
+    let deck = shara2e7_core::open(&std::fs::read(file).unwrap()).unwrap();
+    let (session, _) = import_deck(&deck).unwrap();
+    match &session.slides()[0].elements.last().unwrap().kind {
+        ElementKind::Image {
+            bytes, crop, alt, ..
+        } => (bytes.to_vec(), *crop, alt.clone()),
+        other => panic!("no picture on top: {other:?}"),
+    }
+}
+
+/// A picture that was added, cropped and described is in the open file after
+/// Ctrl+S, and stays there when a later save changes the file in place.
+fn pictures_survive_a_save_to_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let source = dir.path().join("photo.png");
+    image::RgbImage::from_fn(200, 100, |x, y| image::Rgb([x as u8, y as u8, 90]))
+        .save(&source)
+        .unwrap();
+    let photo = std::fs::read(&source).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.invoke_use_picture(source.to_str().unwrap().into(), false));
+    ui.invoke_draft(Geometry::CropLeft, "25".into());
+    assert!(ui.invoke_flush());
+    ui.invoke_describe("The harbour at dawn".into());
+    ctrl_s(&ui);
+    // The deck has a theme, so the question comes first.
+    assert!(ui.get_save_warning().starts_with("Replacing the file"));
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    let crop = Crop {
+        left: 0.25,
+        ..Crop::default()
+    };
+    let expected = (photo, crop, "The harbour at dawn".to_owned());
+    assert_eq!(top_picture(&path), expected);
+    // The same window saves the next change of the picture too.
+    ui.invoke_describe("The harbour".into());
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    let expected = (expected.0, expected.1, "The harbour".to_owned());
+    assert_eq!(top_picture(&path), expected);
+    ui.hide().unwrap();
+
+    let ui = open(&path);
+    settled(&ui);
+    ui.invoke_action(Command::Visibility);
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty());
+    let saved = std::fs::read(&path).unwrap();
+    assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
+    assert_eq!(top_picture(&path), expected);
+    ui.hide().unwrap();
+}
+
 // The event loop of the testing backend belongs to the process: one test.
 #[test]
 fn ctrl_s_writes_the_open_file() {
@@ -318,4 +379,5 @@ fn ctrl_s_writes_the_open_file() {
     what_a_save_loses_is_named_before_it_is_lost();
     an_interrupted_save_is_offered_once();
     saving_for_an_update_writes_the_open_file();
+    pictures_survive_a_save_to_the_open_file();
 }

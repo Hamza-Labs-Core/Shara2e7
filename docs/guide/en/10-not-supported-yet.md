@@ -17,13 +17,12 @@ These things do not work in this version of Shara2e7.
 
 ## Objects
 
-- **Inserting a picture.**
-- **Copying and pasting an object, or selecting more than one.**
+- **A table in a group.**
 - **Adding or deleting rows and columns of a table.**
 
 ## Text
 
-- **Find and Replace.** There is no search in the presentation.
+- **Finding text on a slide that opened as a picture.** The search finds only its notes.
 - **Formatting a part of the text.** Bold, the colour and the other text settings apply to all the text of an object.
 - **Formatting text in a table.**
 

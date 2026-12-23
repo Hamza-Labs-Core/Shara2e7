@@ -3,8 +3,7 @@
 //! strict XML escaping, and atomic exclusive-creation saving.
 
 use crate::edit::{
-    DeckSession, EditableSlide, ElementKind, ImageFormat, ShapeKind, SlideElement, TextAlign,
-    TextParagraph,
+    DeckSession, EditableSlide, ElementKind, ShapeKind, SlideElement, TextAlign, TextParagraph,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::bail;
@@ -342,6 +341,7 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
 
     // Single deterministic streaming pass over slides, notes, rels, and media.
     let mut next_img = 1usize;
+    let mut stored: Vec<(&std::sync::Arc<[u8]>, String)> = Vec::new();
     for (idx, slide) in session.slides().iter().enumerate() {
         let num = idx + 1;
         let mut slide_rels: Vec<(String, &str, String)> = vec![(
@@ -371,17 +371,25 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
         let mut img_rids: Vec<(usize, String)> = Vec::new();
         for (el_idx, el) in slide.elements.iter().enumerate() {
             if let ElementKind::Image { format, bytes, .. } = &el.kind {
-                let ext = match format {
-                    ImageFormat::Png => "png",
-                    ImageFormat::Jpeg => "jpg",
+                // A picture used again is stored once.
+                let known = stored
+                    .iter()
+                    .find(|(kept, _)| std::sync::Arc::ptr_eq(kept, bytes))
+                    .map(|(_, name)| name.clone());
+                let filename = match known {
+                    Some(name) => name,
+                    None => {
+                        let name = format!("image{next_img}.{}", format.extension());
+                        next_img += 1;
+                        write_part(&mut zip, &format!("ppt/media/{name}"), bytes, false)?;
+                        stored.push((bytes, name.clone()));
+                        name
+                    }
                 };
-                let filename = format!("image{next_img}.{ext}");
-                next_img += 1;
                 let rid = format!("rId{next_rid}");
                 next_rid += 1;
                 slide_rels.push((rid.clone(), REL_IMAGE, format!("../media/{filename}")));
                 img_rids.push((el_idx, rid));
-                write_part(&mut zip, &format!("ppt/media/{filename}"), bytes, false)?;
             }
         }
 
@@ -591,7 +599,7 @@ fn build_rels_xml(entries: &[(String, &str, String)]) -> String {
 
 fn build_content_types(slides: &[EditableSlide]) -> String {
     let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="{NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="{NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#
     );
     for (idx, slide) in slides.iter().enumerate() {
         let n = idx + 1;
@@ -736,8 +744,28 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
     );
     let mut nodes = 16usize;
 
+    let mut open: &[u64] = &[];
+    let mut group_id = slide.elements.len() + 2;
     for (el_idx, el) in slide.elements.iter().enumerate() {
         let shape_id = el_idx + 2;
+        let shared = open
+            .iter()
+            .zip(&el.groups)
+            .take_while(|(a, b)| a == b)
+            .count();
+        for _ in shared..open.len() {
+            s.push_str("</p:grpSp>");
+        }
+        for depth in shared..el.groups.len() {
+            let around = &el.groups[..=depth];
+            let members = slide.elements[el_idx..]
+                .iter()
+                .take_while(|el| el.groups.starts_with(around));
+            nodes = nodes.saturating_add(10);
+            append_group_xml(&mut s, group_id, members);
+            group_id += 1;
+        }
+        open = &el.groups;
         let rid = img_rids
             .iter()
             .find(|(idx, _)| *idx == el_idx)
@@ -745,6 +773,9 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
         append_element_xml(&mut s, &mut nodes, shape_id, el, rid)?;
     }
 
+    for _ in open {
+        s.push_str("</p:grpSp>");
+    }
     s.push_str("</p:spTree></p:cSld>");
     if slide.fade {
         s.push_str("<p:transition><p:fade/></p:transition>");
@@ -752,6 +783,20 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
     s.push_str("</p:sld>");
     check_xml_budget(&s, nodes)?;
     Ok(s)
+}
+
+/// Objects in a group keep the coordinates of the slide.
+fn append_group_xml<'a>(
+    out: &mut String,
+    id: usize,
+    members: impl Iterator<Item = &'a SlideElement>,
+) {
+    let b = crate::edit::frame_of(members).unwrap_or(rosoom_core::Box2::new(0., 0., 1., 1.));
+    let [x, y, cx, cy] = [b.x, b.y, b.w, b.h].map(px_to_emu);
+    let _ = write!(
+        out,
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{cx}" cy="{cy}"/></a:xfrm></p:grpSpPr>"#
+    );
 }
 
 fn append_element_xml(
@@ -856,7 +901,12 @@ fn append_element_xml(
             }
             out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         }
-        ElementKind::Image { alt, .. } => {
+        ElementKind::Image {
+            alt,
+            crop,
+            lock_ratio,
+            ..
+        } => {
             if let Some(rid) = img_rid {
                 *nodes = nodes.saturating_add(18);
                 let _ = write!(
@@ -864,9 +914,30 @@ fn append_element_xml(
                     r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
                 );
                 append_xml_escaped(out, alt, *nodes)?;
+                let locks = if *lock_ratio {
+                    r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>"#
+                } else {
+                    "<p:cNvPicPr/>"
+                };
+                let mut cuts = String::new();
+                if !crop.is_none() {
+                    cuts.push_str("<a:srcRect");
+                    for (side, cut) in [
+                        ("l", crop.left),
+                        ("t", crop.top),
+                        ("r", crop.right),
+                        ("b", crop.bottom),
+                    ] {
+                        let cut = (cut * 100_000.).round() as i32;
+                        if cut != 0 {
+                            let _ = write!(cuts, r#" {side}="{cut}""#);
+                        }
+                    }
+                    cuts.push_str("/>");
+                }
                 let _ = write!(
                     out,
-                    r#""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+                    r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/>{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
                 );
             }
         }
@@ -932,7 +1003,7 @@ mod common;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::SlideAspect;
+    use crate::edit::{ImageFormat, SlideAspect};
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
     use crate::edit::{SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
@@ -995,6 +1066,8 @@ mod tests {
                 format: ImageFormat::Png,
                 bytes: Arc::from(tiny_png()),
                 alt: "Sample PNG".into(),
+                crop: Default::default(),
+                lock_ratio: true,
             },
         )
         .unwrap();
@@ -1104,6 +1177,8 @@ mod tests {
                 format: ImageFormat::Png,
                 bytes: Arc::from(bad_png),
                 alt: "corrupt".into(),
+                crop: Default::default(),
+                lock_ratio: true,
             },
         );
         assert!(bad_res.is_err());
@@ -1111,7 +1186,7 @@ mod tests {
         // 3. Notes with 40,000 newlines are rejected before producing >100k XML nodes.
         assert!(ms.set_slide_notes(0, "\n".repeat(40_000)).is_err());
 
-        // 4. Retained unique image payloads across history stay bounded within MAX_DECK_MEDIA_BYTES.
+        // 4. Retained unique image payloads across history stay bounded within MAX_RETAINED_MEDIA_BYTES.
         let png_bytes = tiny_png();
         let id = ms
             .add_element(
@@ -1121,11 +1196,13 @@ mod tests {
                     format: ImageFormat::Png,
                     bytes: Arc::from(png_bytes.clone()),
                     alt: "ok".into(),
+                    crop: Default::default(),
+                    lock_ratio: true,
                 },
             )
             .unwrap();
         ms.delete_element(0, id).unwrap();
-        assert!(ms.retained_media_bytes() <= crate::edit::MAX_DECK_MEDIA_BYTES);
+        assert!(ms.retained_media_bytes() <= crate::edit::MAX_RETAINED_MEDIA_BYTES);
     }
 
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
