@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Signed in-app self-update controller for Shara2e7, built on `maktab_kit::update`.
 //!
-//! Connects both `EditorWindow` and `ViewerWindow` to:
+//! Connects `EditorWindow` to:
 //! - Manual "Check for updates" from the command palette and banner retry button
 //! - Quiet background scheduled checks (~5s after startup, then respecting
 //!   `maktab_kit::update::schedule`), silent on up-to-date or offline
@@ -12,7 +12,7 @@
 //!   handoff failure
 //! - Cooperative cancellation on dismiss or window shutdown
 
-use crate::{EditorWindow, UpdatePhase, ViewerWindow};
+use crate::{EditorWindow, UpdatePhase};
 pub use maktab_kit::update::InstallDirSafety;
 use maktab_kit::update::{
     AuthenticodePolicy, Gate, Lang, RECHECK_TICK, Recheck, StagedUpdate, StatusState,
@@ -96,7 +96,7 @@ enum BlockedReason {
 }
 
 /// Pure UI projection applied to `UpdateBanner` and the installation freeze
-/// guard on `EditorWindow` / `ViewerWindow`.
+/// guard on `EditorWindow`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BannerView {
     pub phase: UpdatePhase,
@@ -230,7 +230,7 @@ pub fn build_update_config(
 }
 
 /// Configuration for injecting a custom [`UpdateBackend`] and exit hook
-/// directly into the production [`EditorWindow`] / [`ViewerWindow`] constructors
+/// directly into the production [`EditorWindow`] constructor
 /// (used by integration tests so only one updater lifecycle is attached).
 pub struct UpdateInjection {
     pub config: UpdateConfig,
@@ -1014,47 +1014,6 @@ trait UpdateHost: ComponentHandle + 'static {
     fn on_ui_rtl_changed_action(&self, f: impl FnMut(bool) + 'static);
 }
 
-impl UpdateHost for ViewerWindow {
-    fn is_rtl(&self) -> bool {
-        self.get_ui_rtl()
-    }
-    fn flush_pending_edits(&self) -> bool {
-        true
-    }
-    fn is_dirty(&self) -> bool {
-        false
-    }
-    fn is_editing_active(&self) -> bool {
-        self.get_presenting()
-    }
-    fn open_document_path(&self) -> Option<PathBuf> {
-        let p = self.get_document_path();
-        (!p.is_empty()).then(|| PathBuf::from(p.as_str()))
-    }
-    fn relaunch_args(&self, _lang: Lang) -> Vec<&'static str> {
-        Vec::new()
-    }
-    fn apply_update_banner(&self, view: &BannerView) {
-        self.set_update_phase(view.phase);
-        self.set_update_message(view.message.as_str().into());
-        self.set_update_version(view.version.as_str().into());
-        self.set_update_busy(view.busy);
-        self.set_update_installing(view.installing);
-    }
-    fn on_check_updates_action(&self, f: impl FnMut() + 'static) {
-        self.on_check_updates(f);
-    }
-    fn on_install_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_install_update(f);
-    }
-    fn on_dismiss_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_dismiss_update(f);
-    }
-    fn on_ui_rtl_changed_action(&self, f: impl FnMut(bool) + 'static) {
-        self.on_ui_rtl_changed(f);
-    }
-}
-
 impl UpdateHost for EditorWindow {
     fn is_rtl(&self) -> bool {
         self.get_ui_rtl()
@@ -1726,11 +1685,6 @@ fn attach_host<W: UpdateHost>(ui: &W) -> Option<Rc<UpdateHandle>> {
     ))
 }
 
-/// Attaches the signed in-app updater to a [`ViewerWindow`].
-pub(crate) fn attach_viewer(ui: &ViewerWindow) -> Option<Rc<UpdateHandle>> {
-    attach_host(ui)
-}
-
 /// Attaches the signed in-app updater to an [`EditorWindow`].
 pub(crate) fn attach_editor(ui: &EditorWindow) -> Option<Rc<UpdateHandle>> {
     attach_host(ui)
@@ -1746,21 +1700,6 @@ pub fn attach_editor_with_backend(
     on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
 ) -> Rc<UpdateHandle> {
     let exit_hook: ExitHook<EditorWindow> = Arc::new(move |_ui| {
-        on_exit();
-    });
-    attach_host_with_backend(ui, config, installed, backend, exit_hook)
-}
-
-/// Attaches the real production update controller to a [`ViewerWindow`] with
-/// an injectable [`UpdateBackend`] and exit hook (for integration tests).
-pub fn attach_viewer_with_backend(
-    ui: &ViewerWindow,
-    config: UpdateConfig,
-    installed: bool,
-    backend: Arc<dyn UpdateBackend>,
-    on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
-) -> Rc<UpdateHandle> {
-    let exit_hook: ExitHook<ViewerWindow> = Arc::new(move |_ui| {
         on_exit();
     });
     attach_host_with_backend(ui, config, installed, backend, exit_hook)

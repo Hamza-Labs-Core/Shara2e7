@@ -6,13 +6,17 @@ use anyhow::{Context, Result, bail, ensure};
 use maktab_kit::console;
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
 use shara2e7_core::write::{same_file_identity, save_pptx_atomic};
+use shara2e7_slint::EditorWindow;
 use slint::ComponentHandle;
 use std::{
+    cell::RefCell,
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
+    rc::Rc,
+    time::{Duration, Instant},
 };
 
 /// The name of the app, for the title of a message box.
@@ -309,21 +313,13 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
-fn run_editor(args: &[OsString]) -> Result<()> {
-    ensure!(args.len() <= 1, "usage: shara2e7 edit [FILE]");
-    let source = args.first().map(PathBuf::from);
-    let (session, flattened) = if let Some(path) = &source {
-        let deck = shara2e7_core::open(&read_bounded(path)?)?;
-        shara2e7_slint::import_deck(&deck)?
-    } else {
-        (DeckSession::new_blank(SlideAspect::Widescreen16x9)?, false)
+/// The one window of the app: the editor, on a file or on a blank deck.
+fn open_window(source: Option<PathBuf>) -> Result<EditorWindow> {
+    let Some(path) = source else {
+        return shara2e7_slint::editor(DeckSession::new_blank(SlideAspect::Widescreen16x9)?, None);
     };
-    let ui = shara2e7_slint::editor(session, source)?;
-    ui.set_flattened(flattened);
-    // The window outlives the terminal the app was started from.
-    console::detach();
-    ui.run()?;
-    Ok(())
+    let deck = shara2e7_core::open(&read_bounded(&path)?)?;
+    shara2e7_slint::open_deck(deck, Some(path))
 }
 
 fn main() -> ExitCode {
@@ -349,78 +345,103 @@ fn main() -> ExitCode {
     }
 }
 
+/// What the arguments ask for, once the terminal commands are done.
+enum Start {
+    Done,
+    Window {
+        ui: EditorWindow,
+        picture: Option<PathBuf>,
+    },
+}
+
 fn run(args: Vec<OsString>) -> Result<()> {
+    match start(&args)? {
+        Start::Done => Ok(()),
+        Start::Window { ui, picture: None } => {
+            // The window outlives the terminal the app was started from. A
+            // snapshot is a command of the terminal, and stays with it.
+            console::detach();
+            ui.run()?;
+            Ok(())
+        }
+        Start::Window {
+            ui,
+            picture: Some(path),
+        } => run_snapshot(&ui, path),
+    }
+}
+
+fn start(args: &[OsString]) -> Result<Start> {
     shara2e7_slint::document_fonts()?;
-    if args.is_empty() {
-        return run_editor(&[]);
-    }
-    if let Some(cmd) = args.first().and_then(|a| a.to_str()) {
-        if matches!(cmd, "edit" | "--edit") {
-            return run_editor(&args[1..]);
+    let rest = args.get(1..).unwrap_or_default();
+    let (source, picture) = match args.first().and_then(|a| a.to_str()) {
+        Some("new") => return run_cli_new(rest).map(|()| Start::Done),
+        Some("extract-notes") => return run_cli_extract_notes(rest).map(|()| Start::Done),
+        Some("info") => return run_cli_info(rest).map(|()| Start::Done),
+        Some("edit" | "--edit") => {
+            ensure!(rest.len() <= 1, "usage: shara2e7 edit [FILE]");
+            (rest.first(), None)
         }
-        if cmd == "new" {
-            return run_cli_new(&args[1..]);
+        _ => {
+            // Two presentations dropped on the icon also arrive as two
+            // arguments: only a .png is ever written.
+            ensure!(
+                rest.len() <= 1
+                    && rest.iter().all(|p| {
+                        Path::new(p)
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                    }),
+                "usage: shara2e7 [FILE [snapshot.png]]"
+            );
+            (args.first(), rest.first())
         }
-        if cmd == "extract-notes" {
-            return run_cli_extract_notes(&args[1..]);
-        }
-        if cmd == "info" {
-            return run_cli_info(&args[1..]);
-        }
-    }
-    let mut iter = args.into_iter();
-    let path = iter
-        .next()
-        .map(PathBuf::from)
-        .context("usage: shara2e7 FILE [snapshot.png]")?;
-    let data = read_bounded(&path)?;
-    let deck = shara2e7_core::open(&data)?;
-    let ui = shara2e7_slint::viewer(deck)?;
-    if let Some(name) = path.file_name() {
-        ui.set_document_name(name.to_string_lossy().as_ref().into());
-    }
-    ui.set_document_path(path.to_string_lossy().as_ref().into());
-    ui.on_link(|url| eprintln!("Link (not opened): {url:?}"));
+    };
+    Ok(Start::Window {
+        ui: open_window(source.map(PathBuf::from))?,
+        picture: picture.map(PathBuf::from),
+    })
+}
+
+/// The slides are drawn and the import has ended, one way or the other.
+fn settled(ui: &EditorWindow) -> bool {
+    ui.get_frame().size().width > 0
+        && (!ui.get_read_only() || ui.get_read_only_reason() != 0)
+        && (0..ui.get_count().min(5)).all(|i| ui.invoke_thumbnail(i).size().width > 0)
+}
+
+fn run_snapshot(ui: &EditorWindow, path: PathBuf) -> Result<()> {
     let timer = slint::Timer::default();
-    let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
-    let picture = iter.next();
-    if picture.is_none() {
-        // The window outlives the terminal the app was started from. A
-        // snapshot is a command of the terminal, and stays with it.
-        console::detach();
-    }
-    if let Some(path) = picture {
-        let weak = ui.as_weak();
-        let output = result.clone();
-        let started = std::time::Instant::now();
-        timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(100),
-            move || {
-                let Some(ui) = weak.upgrade() else { return };
-                let ready = ui.get_frame().size().width > 0
-                    && (0..ui.get_count().min(5)).all(|i| ui.invoke_thumbnail(i).size().width > 0);
-                if !ready && ui.get_error().is_empty() && started.elapsed().as_secs() < 30 {
-                    return;
-                }
-                *output.borrow_mut() = if ready {
-                    snapshot(&ui, &path)
-                } else {
-                    Err(anyhow::anyhow!("snapshot unavailable: {}", ui.get_error()))
-                };
-                let _ = ui.hide();
-            },
-        );
-    }
+    let result = Rc::new(RefCell::new(Ok(())));
+    let weak = ui.as_weak();
+    let output = result.clone();
+    let started = Instant::now();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let ready = settled(&ui);
+            if !ready && ui.get_error().is_empty() && started.elapsed().as_secs() < 30 {
+                return;
+            }
+            *output.borrow_mut() = if ready {
+                snapshot(&ui, &path)
+            } else {
+                Err(anyhow::anyhow!("snapshot unavailable: {}", ui.get_error()))
+            };
+            let _ = ui.hide();
+        },
+    );
     ui.run()?;
     timer.stop();
-    result.replace(Ok(()))?;
-    Ok(())
+    result.replace(Ok(()))
 }
-fn snapshot(ui: &shara2e7_slint::ViewerWindow, path: &std::ffi::OsStr) -> Result<()> {
+
+fn snapshot(ui: &EditorWindow, path: &Path) -> Result<()> {
     let shot = ui.window().take_snapshot()?;
     image::save_buffer(
-        std::path::Path::new(path),
+        path,
         shot.as_bytes(),
         shot.width(),
         shot.height(),
@@ -553,5 +574,61 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The window of a start of the app, as the shortcut, a double-click or
+    /// an old `edit` shortcut starts it.
+    fn window(args: &[&std::ffi::OsStr]) -> EditorWindow {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        match start(&args).unwrap() {
+            Start::Window { ui, picture } => {
+                assert!(picture.is_none());
+                ui
+            }
+            Start::Done => panic!("no window"),
+        }
+    }
+
+    #[test]
+    fn the_shortcut_opens_the_editor_on_a_blank_presentation() {
+        i_slint_backend_testing::init_no_event_loop();
+        for args in [&[][..], &["edit".as_ref()], &["--edit".as_ref()]] {
+            let ui = window(args);
+            assert!(ui.get_document_name().is_empty());
+            assert_eq!(ui.get_count(), 1);
+            assert!(!ui.get_read_only() && !ui.get_dirty());
+        }
+    }
+
+    #[test]
+    fn an_opened_file_opens_the_editor_on_it() {
+        i_slint_backend_testing::init_no_event_loop();
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        for (name, slides) in [("Tideline.pptx", 6), ("arabic.odp", 3)] {
+            let file = docs.join(name);
+            for args in [
+                &[file.as_os_str()][..],
+                &["edit".as_ref(), file.as_os_str()],
+            ] {
+                let ui = window(args);
+                assert_eq!(ui.get_document_name(), name);
+                assert_eq!(ui.get_document_path(), file.to_string_lossy().as_ref());
+                assert_eq!(ui.get_count(), slides);
+                assert!(!ui.get_dirty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_argument_is_never_a_presentation_to_overwrite() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let deck = docs.join("english.odp").into_os_string();
+        let other = docs.join("arabic.odp").into_os_string();
+        assert!(start(&[deck.clone(), other]).is_err());
+        i_slint_backend_testing::init_no_event_loop();
+        let Start::Window { picture, .. } = start(&[deck, "shot.png".into()]).unwrap() else {
+            panic!("no window")
+        };
+        assert_eq!(picture.unwrap(), Path::new("shot.png"));
     }
 }

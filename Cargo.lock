@@ -4043,9 +4043,10 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
+ "i-slint-backend-testing",
  "image",
  "maktab-kit",
  "shara2e7-core",
@@ -4055,7 +4056,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "image",
@@ -4070,7 +4071,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4080,7 +4081,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4090,6 +4091,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tracing",
+ "url",
 ]
 
 [[package]]

@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MPL-2.0
+//! A presentation shown as it was opened. The window appears on the original
+//! slides at once; the editable session is built on a worker and takes over
+//! when it is ready. A presentation the editing model cannot hold stays open
+//! for reading, and the window says why.
+use super::*;
+use shara2e7_core::{Slide, edit::EditableSlide};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+
+/// The presentation as it was opened. `slides` holds each slide as it was
+/// imported, and is empty until the editable session is ready.
+pub(super) struct Original {
+    pub deck: Deck,
+    slides: Vec<EditableSlide>,
+}
+
+impl Original {
+    pub fn new(deck: Deck) -> Self {
+        Self {
+            deck,
+            slides: vec![],
+        }
+    }
+}
+
+/// What to draw for one slide of the window.
+pub(super) enum Page {
+    Original(Deck, usize),
+    Edited(DeckSession),
+}
+
+impl Page {
+    pub fn slide(&self) -> Result<Arc<Slide>> {
+        match self {
+            Page::Original(deck, index) => deck.slide(*index),
+            Page::Edited(deck) => deck.to_deck()?.slide(0),
+        }
+        .context("preview unavailable")
+    }
+}
+
+/// Where a click on a slide leads.
+pub(super) enum Target {
+    Slide(usize),
+    Link(String),
+}
+
+/// Stops the import when the window closes.
+pub(super) struct Stop(Arc<AtomicBool>);
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl State {
+    /// Shown as opened, without an editable session.
+    pub fn reading(&self) -> bool {
+        self.original.as_ref().is_some_and(|o| o.slides.is_empty())
+    }
+
+    pub fn count(&self) -> usize {
+        match &self.original {
+            Some(o) if o.slides.is_empty() => o.deck.len(),
+            _ => self.deck.slide_count(),
+        }
+    }
+
+    pub fn is_hidden(&self, index: usize) -> bool {
+        match &self.original {
+            Some(o) if o.slides.is_empty() => o.deck.is_hidden(index),
+            _ => self.deck.slide(index).is_some_and(|s| s.hidden),
+        }
+    }
+
+    /// The opened slide that `index` still shows unchanged.
+    pub fn unchanged(&self, index: usize) -> Option<usize> {
+        let original = self.original.as_ref()?;
+        if original.slides.is_empty() {
+            return (index < original.deck.len()).then_some(index);
+        }
+        let now = self.deck.slide(index)?;
+        original.slides.iter().position(|was| {
+            was.id == now.id && was.background == now.background && was.elements == now.elements
+        })
+    }
+
+    /// The opened slide to draw in place of `index`: while reading, and for a
+    /// slide the editor holds as one picture, which is sharper from its source.
+    pub fn drawn_from_original(&self, index: usize) -> Option<(Deck, usize)> {
+        let at = self.unchanged(index)?;
+        let original = self.original.as_ref()?;
+        let whole = Box2::new(0., 0., self.deck.width(), self.deck.height());
+        let picture = |s: &EditableSlide| {
+            matches!(s.elements.as_slice(), [el]
+                if el.bounds == whole && el.rotation_deg == 0.
+                    && matches!(el.kind, ElementKind::Image { .. }))
+        };
+        original
+            .slides
+            .get(at)
+            .is_none_or(picture)
+            .then(|| (original.deck.clone(), at))
+    }
+
+    pub fn page(&self, index: usize) -> Result<Page> {
+        Ok(match self.drawn_from_original(index) {
+            Some((deck, at)) => Page::Original(deck, at),
+            None => Page::Edited(self.deck.single_slide(index)?),
+        })
+    }
+
+    /// The link under a point of the current slide, in fractions of its size.
+    pub fn target(&self, x: f32, y: f32) -> Option<Target> {
+        let original = self.original.as_ref()?;
+        let slide = original.deck.cached_slide(self.unchanged(self.index)?)?;
+        let (x, y) = (x * slide.page.width, y * slide.page.height);
+        if let Some((_, to)) = slide.jumps.iter().rev().find(|(r, _)| r.contains(x, y)) {
+            let Some(was) = original.slides.get(*to) else {
+                return (original.slides.is_empty() && *to < original.deck.len())
+                    .then_some(Target::Slide(*to));
+            };
+            let slides = self.deck.slides();
+            return slides
+                .iter()
+                .position(|s| s.id == was.id)
+                .map(Target::Slide);
+        }
+        slide.page.hit(x, y).map(|url| Target::Link(url.into()))
+    }
+
+    pub(super) fn sync_reading(&mut self, ui: &EditorWindow) {
+        self.index = self.index.min(self.count() - 1);
+        let Some(original) = &self.original else {
+            return;
+        };
+        ui.set_count(original.deck.len() as i32);
+        ui.set_current(self.index as i32);
+        ui.set_dirty(false);
+        ui.set_can_undo(false);
+        ui.set_can_redo(false);
+        ui.set_slide_hidden(original.deck.is_hidden(self.index));
+        ui.set_paper(Color::from_rgb_u8(255, 255, 255));
+        ui.set_body(SharedString::default());
+        ui.set_selection(Selection::default());
+        // A slide that was not drawn yet brings its notes with its picture.
+        let slide = original.deck.cached_slide(self.index);
+        ui.set_notes(
+            slide
+                .as_ref()
+                .map(|s| s.notes.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
+        if let Some(slide) = slide {
+            ui.set_page_width(slide.page.width);
+            ui.set_page_height(slide.page.height);
+        }
+    }
+}
+
+/// Build the editable session on a worker, once the first slide is drawn and
+/// the returned sender says so.
+pub(super) fn import(
+    ui: &EditorWindow,
+    state: &SharedState,
+    deck: Deck,
+) -> Result<mpsc::Sender<()>> {
+    let (drawn, wait) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    state.borrow_mut().importing = Some(Stop(stop.clone()));
+    // Err(true): part of the file could not be read.
+    type Imported = std::result::Result<(DeckSession, bool), bool>;
+    let slot: Arc<Mutex<Option<Imported>>> = Default::default();
+
+    let done = slot.clone();
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_imported(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(result) = done.lock().unwrap().take() else {
+            return;
+        };
+        let mut s = shared.borrow_mut();
+        s.importing = None;
+        match result {
+            Ok((session, flattened)) => {
+                if let Some(original) = &mut s.original {
+                    original.slides = session.slides().to_vec();
+                }
+                ui.set_page_width(session.width());
+                ui.set_page_height(session.height());
+                s.deck = session;
+                s.adopted = true;
+                s.sync(&ui);
+                drop(s);
+                ui.set_read_only(false);
+                ui.set_flattened(flattened);
+                if !ui.get_presenting() {
+                    ui.invoke_refresh();
+                }
+            }
+            Err(partial) => {
+                ui.set_read_only_reason(if partial { 1 } else { 2 });
+                ui.set_read_only_notice(true);
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    std::thread::Builder::new()
+        .name("editor import".into())
+        .spawn(move || {
+            if wait.recv().is_err() {
+                return;
+            }
+            let result = DeckSession::import(&deck, |slide| {
+                ensure!(!stop.load(Ordering::Relaxed), "closed");
+                Ok(shara2e7_render::render(slide, IMPORT_EDGE)?.encode_png()?)
+            });
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            *slot.lock().unwrap() = Some(result.map_err(|error| {
+                tracing::info!(%error, "presentation opened for reading only");
+                deck.any_truncated()
+            }));
+            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_imported());
+        })?;
+    Ok(drawn)
+}
+
+/// The address to open for a link, or `None` when only a web or mail address
+/// may leave the app. Parsing also spells other scripts out in ASCII, so the
+/// confirmation shows where the link really goes.
+pub(super) fn address(link: &str) -> Option<String> {
+    let url = url::Url::parse(link.trim()).ok()?;
+    let web = matches!(url.scheme(), "http" | "https") && url.has_host();
+    (web || url.scheme() == "mailto").then(|| url.into())
+}
+
+/// Hand a confirmed address to the default browser or mail program.
+pub(super) fn open_link(link: &str) {
+    let Some(address) = address(link) else { return };
+    let (program, args): (&str, &[&str]) = if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    if let Err(error) = std::process::Command::new(program)
+        .args(args)
+        .arg(&address)
+        .spawn()
+    {
+        tracing::warn!(%error, "could not open the link");
+    }
+}
