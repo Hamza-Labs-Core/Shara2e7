@@ -716,6 +716,8 @@ pub struct EditableSlide {
     /// A simple fade has no references to shapes, media or other slides.
     pub fade: bool,
     pub id: u64,
+    /// The slide of the opened file this one came from, also as a copy.
+    pub origin: Option<usize>,
     pub hidden: bool,
     pub background: [u8; 4],
     pub notes: String,
@@ -785,6 +787,8 @@ pub struct DeckSession {
     history_bytes: usize,
     importing: bool,
     import_flattened: bool,
+    /// What the opened file holds and a save leaves out.
+    losses: Vec<crate::loss::Found>,
 }
 
 impl DeckSession {
@@ -804,17 +808,6 @@ impl DeckSession {
         Ok(copy)
     }
 
-    /// The same presentation holding these slides, without undo history.
-    pub fn with_slides(&self, slides: Vec<EditableSlide>) -> Self {
-        Self {
-            slides,
-            undo: VecDeque::new(),
-            redo: VecDeque::new(),
-            history_bytes: 0,
-            ..self.clone()
-        }
-    }
-
     /// Import supported DrawingML objects, preserving complex slides as rendered
     /// pictures. The host supplies the rasterizer so core stays renderer-free.
     pub fn import(
@@ -826,7 +819,7 @@ impl DeckSession {
             width: first.page.width,
             height: first.page.height,
         })?;
-        let mut flattened = false;
+        let mut pictures = vec![];
         let mut remaining = MAX_DECK_MEDIA_BYTES;
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
@@ -851,6 +844,8 @@ impl DeckSession {
                 }
                 _ => None,
             };
+            session.slides[i].origin = Some(i);
+            pictures.push(native.is_none());
             if let Some(source) = native {
                 session.slides[i].fade = source.fade;
                 session.set_slide_background(i, source.background)?;
@@ -859,7 +854,6 @@ impl DeckSession {
                     session.slides[i].element_mut(id)?.rotation_deg = el.rotation_deg;
                 }
             } else {
-                flattened = true;
                 session.add_element(
                     i,
                     slide.canvas(),
@@ -872,9 +866,49 @@ impl DeckSession {
             }
         }
         session.importing = false;
-        session.import_flattened = flattened;
+        session.import_flattened = pictures.contains(&true);
+        session.losses = match &deck.inner.source {
+            crate::DeckSource::Pptx(src) => src.losses(&pictures),
+            crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
+            crate::DeckSource::Static(_) => vec![],
+        };
         session.mark_clean();
-        Ok((session, flattened))
+        Ok((session, pictures.contains(&true)))
+    }
+
+    /// What a save would leave out of the opened file, with the slides as
+    /// they are numbered now. A deleted slide takes its losses with it.
+    pub fn losses(&self) -> Vec<crate::loss::Loss> {
+        let mut out: Vec<crate::loss::Loss> = vec![];
+        for &(kind, origin) in &self.losses {
+            let mut slides = vec![];
+            if origin.is_some() {
+                let here = self.slides.iter().enumerate();
+                slides.extend(here.filter(|(_, s)| s.origin == origin).map(|(i, _)| i + 1));
+                if slides.is_empty() {
+                    continue;
+                }
+            }
+            match out
+                .iter_mut()
+                .find(|l| l.kind == kind && l.slides.is_empty() == slides.is_empty())
+            {
+                Some(loss) => loss.slides.extend(slides),
+                None => out.push(crate::loss::Loss { kind, slides }),
+            }
+        }
+        for loss in &mut out {
+            loss.slides.sort_unstable();
+        }
+        out
+    }
+
+    /// The document is now a file without this content, so the next save has
+    /// nothing more to say about it. A deleted slide that undo brings back does.
+    pub fn accept_losses(&mut self) {
+        let slides = &self.slides;
+        self.losses
+            .retain(|(_, origin)| origin.is_some() && !slides.iter().any(|s| s.origin == *origin));
     }
 
     /// Create a new single-slide blank deck with the given aspect ratio.
@@ -902,6 +936,7 @@ impl DeckSession {
             history_bytes: 0,
             importing: false,
             import_flattened: false,
+            losses: vec![],
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);
@@ -1757,6 +1792,7 @@ impl DeckSession {
         EditableSlide {
             fade: false,
             id: slide_id,
+            origin: None,
             hidden: false,
             background: [255, 255, 255, 255],
             notes: String::new(),

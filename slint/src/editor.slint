@@ -12,6 +12,7 @@ import {
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { UpdateBar } from "update-banner.slint";
+import { LossDialog } from "loss.slint";
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
@@ -153,6 +154,7 @@ export component EditorWindow inherits Window {
             root.inline-open = false;
             root.writing = false;
             root.confirm-close = false;
+            root.losing = "";
             root.body-focused = false;
             root.geo-x-focused = false;
             root.geo-y-focused = false;
@@ -206,7 +208,11 @@ export component EditorWindow inherits Window {
         root.geo-x-focused || root.geo-y-focused || root.geo-w-focused
         || root.geo-h-focused || root.geo-angle-focused;
     private property <bool> asking: about-open || link != "";
-    private property <bool> modal: writing || confirm-close || asking || save-warning != "";
+    /// What a save leaves out of the opened file, one kind a line.
+    pure callback save-losses(bool) -> string;
+    /// Shown before the file name is asked for. Empty when nothing is lost.
+    out property <string> losing;
+    private property <bool> modal: writing || confirm-close || asking || losing != "" || save-warning != "";
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -236,8 +242,13 @@ export component EditorWindow inherits Window {
         if root.read-only { root.read-only-notice = true; return; }
         if !flush() { return; }
         exporting = export-copy;
+        root.losing = root.save-losses(root.ui-rtl);
+        if root.losing == "" { root.ask-name(); }
+    }
+    function ask-name() {
+        root.losing = "";
         writing = true;
-        target.text = root.default-save-target(export-copy);
+        target.text = root.default-save-target(exporting);
         target.focus(); target.select-all();
     }
     function submit() {
@@ -443,7 +454,7 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if root.modal {
-                    if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
+                    if e.text == Key.Escape { root.writing = false; root.confirm-close = false; root.losing = ""; keys.focus(); return accept; }
                     return reject;
                 }
                 if update-banner.shown && ((e.text == Key.F6 && e.modifiers.shift)
@@ -920,6 +931,12 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
+            if root.losing != "": LossDialog {
+                y: 0px; height: parent.height;
+                text: root.losing;
+                copy => { root.ask-name(); }
+                dismissed => { root.losing = ""; keys.focus(); }
+            }
             if root.notice != "": Rectangle {
                 // Beside the slides pane, on a solid ground: both tints are translucent.
                 x: root.ui-rtl ? 0px : root.slides-width; y: main.y + root.ribbon-height; height: 34px; width: main.width - root.slides-width;
@@ -1055,7 +1072,12 @@ export component EditorWindow inherits Window {
         visible: root.save-warning != "";
         question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
         text: root.save-warning;
-        copy => { root.end-warning(); root.save(false); }
+        copy => {
+            root.end-warning();
+            // The other question has named what a new file loses.
+            if root.copy-only { root.save(false); }
+            else if !root.update-installing { root.exporting = false; root.ask-name(); }
+        }
         replace => { root.quick-save(true); }
         open-recovered => { root.end-warning(); root.answer-recovered(true); }
         delete-recovered => { root.end-warning(); root.answer-recovered(false); }

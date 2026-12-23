@@ -217,9 +217,9 @@ fn shots() {
         ui.window().dispatch_event(WindowEvent::Resized { size });
         ui.set_save_warning(
             if lang == "ar" {
-                "قد تفقد عند الحفظ الحركات، ملفات الصوت."
+                "سيؤدي استبدال الملف إلى فقدان ما يلي منه:\n• تصبح الشريحة 3 صورة، فلا يمكن بعدها تعديل نصها وعناصرها\n• الحركات: الشريحتان 1 و3\n• النسق والشرائح الرئيسية والتخطيطات"
             } else {
-                "Saving may remove animations, audio."
+                "Replacing the file will remove this from it:\n• Slide 3 becomes a picture, so its text and objects can no longer be edited\n• Animations: slides 1 and 3\n• Theme, slide masters and layouts"
             }
             .into(),
         );

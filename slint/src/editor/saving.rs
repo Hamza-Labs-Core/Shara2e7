@@ -16,14 +16,16 @@ impl State {
                 .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
     }
 
+    /// The opened file with only the edited places changed.
+    fn kept(&self) -> Option<Vec<u8>> {
+        let input = self.document.input()?;
+        with_original_slides(input, &self.baseline, &self.deck)
+    }
+
     /// The file to write, and whether it is the opened one with only the
     /// edited places changed.
     pub fn packed(&self) -> Result<(Vec<u8>, bool)> {
-        let kept = self
-            .document
-            .input()
-            .and_then(|input| with_original_slides(input, &self.baseline, &self.deck));
-        Ok(match kept {
+        Ok(match self.kept() {
             Some(bytes) => (bytes, true),
             None => (write_pptx_bytes(&self.deck)?, false),
         })
@@ -43,25 +45,10 @@ impl State {
         self.recovered.as_ref().map(|found| found.message(rtl))
     }
 
-    /// What the file loses when it is written again from the slides. It
-    /// compares the slides as they were opened, so an edit is no loss.
-    fn lost(&self, flattened: bool, rtl: bool) -> String {
-        let Some(input) = self.document.input() else {
-            return String::new();
-        };
-        let rebuilt = write_pptx_bytes(&self.deck.with_slides(self.baseline.clone())).ok();
-        let mut text = maktab_kit::ooxml::Loss::inspect(input, rebuilt.as_deref()).warning(rtl);
-        if flattened {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(if rtl {
-                "فُتحت بعض الشرائح كصور، وسيحفظها الملف صورًا لا يمكن تعديل عناصرها."
-            } else {
-                "Some slides opened as pictures. The file will keep them as pictures, without their editable contents."
-            });
-        }
-        text
+    /// What the file loses when it is written again from the slides, one kind
+    /// a line.
+    fn losses(&self, rtl: bool) -> String {
+        shara2e7_core::loss::message(&self.deck.losses(), self.deck.slide_count(), rtl)
     }
 }
 
@@ -87,11 +74,17 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(crate::store::failure(rtl).into());
             return;
         };
-        let loss = if kept {
-            String::new()
-        } else {
-            s.lost(s.deck.import_flattened() || ui.get_flattened(), rtl)
-        };
+        let mut loss = if kept { String::new() } else { s.losses(rtl) };
+        if !loss.is_empty() {
+            loss.insert_str(
+                0,
+                if rtl {
+                    "سيؤدي استبدال الملف إلى فقدان ما يلي منه:\n"
+                } else {
+                    "Replacing the file will remove this from it:\n"
+                },
+            );
+        }
         let count = s.deck.slide_count();
         let result = s
             .document
@@ -103,6 +96,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
                 if kept {
                     s.update_source();
                 } else {
+                    s.deck.accept_losses();
                     ui.set_flattened(false);
                 }
                 s.deck.mark_clean();
@@ -119,6 +113,15 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             }
         }
         ui.set_error(Default::default());
+    });
+    let shared = state.clone();
+    ui.on_save_losses(move |rtl| {
+        let s = shared.borrow();
+        let losses = s.losses(rtl);
+        if losses.is_empty() || s.kept().is_some() {
+            return Default::default();
+        }
+        losses.into()
     });
     let weak = ui.as_weak();
     let shared = state.clone();

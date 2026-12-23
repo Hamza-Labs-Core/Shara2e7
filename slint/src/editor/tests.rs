@@ -159,12 +159,11 @@ fn save_export_and_reopen_editable_objects() {
     assert!(ui.get_dirty());
     ui.invoke_action(Command::Redo);
     assert!(!ui.get_dirty());
-    // An unchanged source can be copied exactly. Force a rebuild so a
-    // flattened slide would actually replace editable content.
+    // The app wrote this file, so writing it again loses nothing.
     reopened.invoke_notes_changed("Changed notes".into());
-    reopened.set_flattened(true);
     reopened.invoke_quick_save(false);
-    assert!(!reopened.get_save_warning().is_empty());
+    assert_eq!(reopened.get_save_warning(), "");
+    assert!(!reopened.get_dirty());
     std::fs::remove_file(fresh).unwrap();
     std::fs::remove_file(path).unwrap();
 }
@@ -631,7 +630,7 @@ fn save_corpus_round_trip_or_warning() {
                 assert_eq!(output, bytes, "{name}");
                 println!("warned {name}: {warning}");
                 if name == "animation-sound-embedded.pptx" {
-                    assert!(warning.contains("animations") && warning.contains("audio"));
+                    assert!(warning.contains("Animations") && warning.contains("Sounds"));
                 }
                 ui.invoke_quick_save(true);
                 assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
@@ -653,14 +652,8 @@ fn save_corpus_round_trip_or_warning() {
             // Reopen the writer's output as a new document and make a real edit.
             let second = open_editor(path.clone(), std::fs::read(&path).unwrap()).unwrap();
             let source = std::fs::read(&path).unwrap();
-            let (session, flat) = import_deck(&shara2e7_core::open(&source).unwrap()).unwrap();
-            let native = !flat
-                && maktab_kit::ooxml::Loss::inspect(
-                    &source,
-                    Some(&write_pptx_bytes(&session).unwrap()),
-                )
-                .warning(false)
-                .is_empty();
+            let (session, _) = import_deck(&shara2e7_core::open(&source).unwrap()).unwrap();
+            let native = session.losses().is_empty();
             second.invoke_action(Command::TextBox);
             assert!(second.get_dirty(), "{name}");
             second.invoke_quick_save(false);

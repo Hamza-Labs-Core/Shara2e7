@@ -160,6 +160,53 @@ fn a_file_changed_elsewhere_is_never_overwritten_silently() {
     ui.hide().unwrap();
 }
 
+/// The question names what goes, once. A save that keeps the file as it was
+/// asks nothing, and does not count as an answer.
+fn what_a_save_loses_is_named_before_it_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let save_as = |ui: &EditorWindow| press(ui, Key::F12);
+    ui.invoke_action(Command::Visibility);
+    save_as(&ui);
+    assert!(ui.get_writing() && ui.get_losing().is_empty());
+    let kept = dir.path().join("kept.pptx");
+    assert!(ui.invoke_save_to(kept.to_str().unwrap().into(), false));
+    only_visibility_differs(&std::fs::read(&kept).unwrap(), "0");
+    press(&ui, Key::Escape);
+
+    ui.invoke_notes_changed("new".into());
+    let before = std::fs::read(&kept).unwrap();
+    ctrl_s(&ui);
+    let question = ui.get_save_warning();
+    assert!(question.starts_with("Replacing the file"), "{question}");
+    assert!(question.contains("Theme, slide masters"), "{question}");
+    assert_eq!(std::fs::read(&kept).unwrap(), before);
+    // The first answer goes straight to the name.
+    press(&ui, Key::Return);
+    assert!(ui.get_writing() && ui.get_losing().is_empty());
+    press(&ui, Key::Escape);
+    // Save as asks by itself.
+    save_as(&ui);
+    assert!(!ui.get_writing() && ui.get_losing().contains("Theme, slide masters"));
+    press(&ui, Key::Escape);
+    assert!(ui.get_dirty());
+    ctrl_s(&ui);
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert!(!ui.get_dirty() && ui.get_save_warning().is_empty());
+    let saved = shara2e7_core::open(&std::fs::read(&kept).unwrap()).unwrap();
+    assert_eq!(saved.slide(0).unwrap().notes, "new");
+    // Nothing is left to lose.
+    ui.invoke_notes_changed("newer".into());
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty());
+    ui.hide().unwrap();
+}
+
 fn an_interrupted_save_is_offered_once() {
     let deck = |notes: &str| {
         let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
@@ -214,5 +261,6 @@ fn ctrl_s_writes_the_open_file() {
     i_slint_backend_testing::init_integration_test_with_system_time();
     an_edit_the_file_can_keep_is_saved_without_a_question();
     a_file_changed_elsewhere_is_never_overwritten_silently();
+    what_a_save_loses_is_named_before_it_is_lost();
     an_interrupted_save_is_offered_once();
 }

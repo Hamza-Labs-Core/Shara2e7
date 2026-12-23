@@ -14,6 +14,11 @@ pub(super) struct PptxSource {
 }
 
 impl PptxSource {
+    /// What a save leaves out, given which slides are held as pictures.
+    pub(super) fn losses(&self, pictures: &[bool]) -> Vec<loss::Found> {
+        loss::scan(&self.parts, &self.slides, pictures)
+    }
+
     pub(super) fn cache_key(&self, index: usize) -> Option<String> {
         let path = self.slides.get(index)?;
         Some(path.clone().unwrap_or_else(|| format!("#missing-{index}")))

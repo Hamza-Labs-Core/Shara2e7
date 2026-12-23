@@ -512,6 +512,8 @@ impl State {
             self.document.saved(path.to_owned(), bytes);
             if retained {
                 self.update_source();
+            } else {
+                self.deck.accept_losses();
             }
             self.source = Some(path.to_owned());
             self.deck.mark_clean();
