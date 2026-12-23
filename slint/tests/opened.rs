@@ -144,7 +144,7 @@ fn slides_held_as_pictures_are_drawn_from_the_file() {
     assert!(ui.invoke_thumbnail(ui.get_current()).size().width > 0);
 }
 
-fn the_dark_page_is_only_on_the_canvas() {
+fn the_dark_page_is_only_in_the_editor() {
     use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     deck.add_slide(None, SlideLayoutKind::Title, false).unwrap();
@@ -166,22 +166,35 @@ fn the_dark_page_is_only_on_the_canvas() {
         assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), true));
         std::fs::read(path).unwrap()
     };
+    // The slides pane: the colour of a thumbnail once it is drawn.
+    let pane = |i: i32| {
+        let picture = ui.invoke_thumbnail(i);
+        (picture.size().width > 0).then(|| corner(picture))
+    };
+    let blue = [20, 40, 80];
+    until("white thumbnails", || {
+        [pane(0), pane(1), pane(2)] == [Some(white), Some(white), Some(blue)]
+    });
     let light = export("light.pptx");
     assert_eq!(night(&ui), 0);
 
     ui.set_dark(true);
     until("the dark page", || night(&ui) == 1600);
     assert_eq!(corner(ui.get_night_frame()), graphite);
-    // What the slides pane and the show use stays the slide itself.
+    // The current slide in the slides pane, and the others.
+    assert_eq!(corner(ui.get_shown_frame()), graphite);
+    until("dark thumbnails", || {
+        [pane(0), pane(1), pane(2)] == [Some(graphite), Some(graphite), Some(blue)]
+    });
+    // The slide itself keeps its colours, for the show and the file.
     assert_eq!(corner(ui.get_frame()), white);
-    until("a thumbnail", || ui.invoke_thumbnail(0).size().width > 0);
-    assert_eq!(corner(ui.invoke_thumbnail(0)), white);
     assert!(export("dark.pptx") == light, "the file changed");
     ui.invoke_present(true);
     assert!(ui.get_presenting(), "{}", ui.get_error());
     assert_eq!((night(&ui), corner(ui.get_frame())), (0, white));
     assert_eq!(ui.get_frame().size().width, 2048);
     assert_eq!(corner(ui.get_preview()), white);
+    assert_eq!(corner(ui.get_shown_frame()), white);
     ui.invoke_end_show();
     until("the dark page again", || night(&ui) == 1600);
 
@@ -205,11 +218,16 @@ fn the_dark_page_is_only_on_the_canvas() {
         night(&ui) == 0 && ui.get_frame().size().width == 1600
     });
     assert!(labelled(&ui, "Dark page") && !ui.get_dirty());
+    assert_eq!(corner(ui.get_shown_frame()), white);
+    until("white thumbnails again", || {
+        [pane(0), pane(1), pane(2)] == [Some(white), Some(white), Some(blue)]
+    });
     let button = ElementHandle::find_by_accessible_label(&ui, "Dark page")
         .next()
         .unwrap();
     button.invoke_accessible_default_action();
     until("the dark page by the button", || night(&ui) == 1600);
+    until("a dark thumbnail", || pane(1) == Some(graphite));
 
     // A slide with a background of its own keeps it.
     ui.invoke_navigate(2);
@@ -221,6 +239,16 @@ fn the_dark_page_is_only_on_the_canvas() {
     ui.set_dark(false);
     until("the light appearance", || night(&ui) == 0);
     assert!(!labelled(&ui, "White page") && !labelled(&ui, "Dark page"));
+    until("light thumbnails", || pane(0) == Some(white));
+
+    // An edited slide is drawn anew, and follows the page as well.
+    ui.set_dark(true);
+    ui.invoke_action(Command::Rectangle);
+    assert!(ui.get_dirty());
+    ui.invoke_navigate(0);
+    assert_eq!(pane(1), Some(graphite));
+    ui.invoke_toggle_page();
+    assert_eq!(pane(1), Some(white));
     ui.hide().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -472,7 +500,7 @@ fn a_file_opens_in_the_editor() {
     shara2e7_slint::document_fonts().unwrap();
     an_unchanged_file_opens_becomes_editable_and_closes_silently();
     slides_held_as_pictures_are_drawn_from_the_file();
-    the_dark_page_is_only_on_the_canvas();
+    the_dark_page_is_only_in_the_editor();
     what_the_editor_cannot_hold_opens_for_reading_and_says_why();
     a_link_opens_only_after_a_confirmation();
     a_link_works_after_the_other_slides_were_drawn();
