@@ -4,18 +4,18 @@ import { Palette as WidgetPalette } from "std-widgets.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
-import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
+import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches, Typing } from "editor-controls.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase, MailIcons, PrintState, PrintPanel,
-    SaveDialog, SaveQuestion,
+    UpdatePhase, MailIcons, PrintState, PrintPanel, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
 import { Letters } from "letters.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
+import { TextFormat, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
@@ -23,19 +23,25 @@ export enum Command {
     bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
-    object-top, object-middle, object-bottom, spread-across, spread-down
+    object-top, object-middle, object-bottom, spread-across, spread-down,
+    justify, strikethrough
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
 /// Found text on the slide.
 export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
-export enum Paint { background, ink, stroke, fill }
+export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
 export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
 export struct Selection {
-    active: bool, shape: bool, writable: bool, cell: string,
+    active: bool, shape: bool, writable: bool,
+    // A table, and its chosen cells: which, how many, whether they are one
+    // cell, a row, a column or all of it (0 to 3), and their box in it.
+    table: bool, cell: string, cells: int, cells-are: int,
+    cells-left: float, cells-top: float, cells-w: float, cells-h: float,
     left: float, top: float, w: float, h: float, angle: float,
-    font-name: string, bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
-    size: float, ink: color, fill: color, stroke: color,
+    latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool, alignment: int,
+    // Transparent for none.
+    size: float, ink: color, highlight: color, fill: color, stroke: color,
     // A picture, and the parts cut from it as fractions of the whole.
     // Several objects: their box, how many, and what can be done with them.
     several: bool, objects: int, grouped: bool, groupable: bool,
@@ -79,9 +85,12 @@ export component EditorWindow inherits Window {
     private property <bool> locked: root.update-installing || root.read-only;
     /// The name of a presentation that did not come back after an update.
     in-out property <string> lost-document;
+    /// The name of the file this window was opened for, when it is unreadable.
+    in-out property <string> unread-document;
     /// Some windows of an update could not be opened again.
     in-out property <bool> lost-windows;
     private property <string> notice: root.error != "" ? root.error
+        : root.unread-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.unread-document + "». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من 32 MB." : "Could not open “" + root.unread-document + "”. The file may be missing, damaged, protected by a password or larger than 32 MB.")
         : root.lost-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.lost-document + "» الذي كان مفتوحًا قبل التحديث. تحقّق من وجود الملف في مكانه." : "Could not open “" + root.lost-document + "”, which was open before the update. Check that the file is still in its place.")
         : root.lost-windows ? (root.ui-rtl ? "تعذّرت إعادة فتح بعض العروض التي كانت مفتوحة قبل التحديث. افتحها من مجلداتها." : "Some presentations that were open before the update could not be reopened. Open them from their folders.")
         : root.read-only-notice && root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "ما زال العرض قيد التحميل. حاول مرة أخرى بعد لحظات." : "The presentation is still loading. Try again in a moment.")
@@ -146,6 +155,10 @@ export component EditorWindow inherits Window {
     /// Paste, in the design of this slide or with its own.
     callback paste(bool);
     callback hit-also(float, float);
+    /// Format one cell, its row, its column or the whole table (0 to 3).
+    callback choose-cells(int);
+    /// Go to the cell beside, above or below.
+    callback step-cell(int, int);
     callback settle(float, float);
     callback sweep(float, float, float, float, bool);
     callback select-all();
@@ -298,9 +311,13 @@ export component EditorWindow inherits Window {
     }
     public function close-dialogs() {
         root.link = ""; root.about-open = false; root.writing = false;
-        root.confirm-close = false; root.inline-open = false; root.losing = "";
+        root.confirm-close = false; root.inline-open = false; root.losing = ""; root.colouring = "";
         // The offer of a recovered version is made once: it waits for its answer.
         if !root.recovery { root.save-warning = ""; }
+    }
+    /// Write the text of the selected object on the slide.
+    public function write-here() {
+        if !root.locked && root.selection.shape && root.selection.writable { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
     }
     public function focus-notes() { notes-memo.focus-input(); }
     callback check-updates();
@@ -330,6 +347,8 @@ export component EditorWindow inherits Window {
             root.writing = false;
             root.confirm-close = false;
             root.losing = "";
+            root.colouring = "";
+            root.fonts-open = 0;
             root.body-focused = false;
             root.geo-x-focused = false;
             root.geo-y-focused = false;
@@ -393,7 +412,32 @@ export component EditorWindow inherits Window {
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && losing == "" && save-warning == "";
-    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || PrintState.open;
+    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
+    /// "background". Empty while it is closed.
+    out property <string> colouring;
+    private property <string> colour-message;
+    /// The list of fonts that is open: 1 for Latin letters, 2 for Arabic.
+    out property <int> fonts-open;
+    private property <bool> formattable: !root.locked && (root.selection.shape || root.selection.table);
+    changed formattable => { if !root.formattable { root.fonts-open = 0; } }
+    function choose-colour(target: string) {
+        if root.locked { root.read-only-notice = root.read-only; return; }
+        if target != "background" && !root.selection.shape && !(root.selection.table && (target == "ink" || target == "highlight")) { return; }
+        keys.focus(); inline-open = false;
+        TextFormat.prepare();
+        root.colour-message = "";
+        root.colouring = target;
+    }
+    function choose-font(which: int) {
+        if !root.formattable { root.read-only-notice = root.read-only; return; }
+        root.inspector-open = true;
+        root.fonts-open = which;
+    }
+    function set-font(kind: string, name: string) {
+        root.error = TextFormat.apply(kind, name);
+        if root.error == "" { root.fonts-open = 0; keys.focus(); }
+    }
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -418,6 +462,19 @@ export component EditorWindow inherits Window {
         if root.read-only { root.read-only-notice = true; return; }
         keys.focus(); inline-open = false; action(cmd);
     }
+    function pick-cells(which: int) {
+        if root.locked { root.read-only-notice = root.read-only; return; }
+        keys.focus(); root.choose-cells(which);
+    }
+    /// The same from the keyboard, which stays where people write.
+    function run-here(cmd: Command) {
+        if keys.has-focus || root.locked { root.run(cmd); return; }
+        root.action(cmd);
+        if root.inline-open && !root.selection.shape { root.inline-open = false; keys.focus(); }
+    }
+    // Not in the entries themselves: a screen reader's press ends together
+    // with the menu, and the command would get lost.
+    function choose(cmd: Command) { layouts.close(); shapes.close(); root.run(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }
@@ -442,17 +499,43 @@ export component EditorWindow inherits Window {
     }
     function ask-name() {
         root.losing = "";
+        root.agreed = root.save-losses(root.ui-rtl);
+        if root.ask-place(exporting) { keys.focus(); return; }
+        root.ask-typed-place();
+    }
+    /// The path box, on a computer without the system's own window.
+    public function ask-typed-place() {
         writing = true;
         target.text = root.default-save-target(exporting);
         target.focus(); target.select-all();
     }
+    /// The answer of the system's window: where to save, or nothing.
+    public function place-chosen(path: string, export-copy: bool) {
+        keys.focus();
+        if path == "" || !flush() { return; }
+        // The presentation can change while that window is open.
+        root.losing = root.save-losses(root.ui-rtl);
+        if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
+        root.losing = "";
+        if root.save-over(path, export-copy) && !export-copy {
+            root.saved-as(path);
+            if root.update-asking { root.update-answer(true); }
+        }
+    }
+    // The list of losses the user has seen.
+    private property <string> agreed;
     function submit() {
         if root.update-installing { return; }
+        if picking == 3 {
+            if root.open-typed(target.text) { cancel-dialog(); }
+            return;
+        }
         if picking != 0 {
             if use-picture(target.text, picking == 2) { cancel-dialog(); }
             return;
         }
         if save-to(target.text, exporting) {
+            if !exporting { root.saved-as(target.text); }
             writing = false; keys.focus();
             if root.update-asking && !exporting { root.update-answer(true); }
         }
@@ -461,10 +544,23 @@ export component EditorWindow inherits Window {
     // question about the update.
     function cancel-dialog() {
         if root.save-question { root.update-answer(false); }
-        root.writing = false; root.confirm-close = false; root.losing = ""; root.picking = 0; keys.focus();
+        root.writing = false; root.confirm-close = false; root.losing = ""; root.picking = 0; root.colouring = ""; keys.focus();
     }
+    /// The File menu. The recent files follow it. New and Open also work
+    /// while the presentation is open for reading only.
+    private property <[FileCommand]> file-commands: [
+        { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N", enabled: true },
+        { id: 103, ar: "فتح…", en: "Open…", keys: "Ctrl+O", enabled: true },
+        { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S", enabled: !root.locked },
+        { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S", enabled: !root.locked },
+        { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
+        { id: 75, ar: "طباعة…", en: "Print…", keys: "Ctrl+P", enabled: true },
+        { id: 76, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
+    ];
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
+        { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
+        { id: 103, ar: "فتح عرض تقديمي", en: "Open a presentation", keys: "Ctrl+O" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
@@ -493,16 +589,16 @@ export component EditorWindow inherits Window {
         { id: 22, ar: "إحضار العنصر للأمام", en: "Bring element to front", keys: "" },
         { id: 23, ar: "إرسال العنصر للخلف", en: "Send element to back", keys: "" },
         { id: 24, ar: "حذف العنصر", en: "Delete element", keys: "Del" },
-        { id: 25, ar: "غامق", en: "Bold", keys: "" },
-        { id: 26, ar: "مائل", en: "Italic", keys: "" },
-        { id: 27, ar: "تسطير", en: "Underline", keys: "" },
+        { id: 25, ar: "غامق", en: "Bold", keys: "Ctrl+B" },
+        { id: 26, ar: "مائل", en: "Italic", keys: "Ctrl+I" },
+        { id: 27, ar: "تسطير", en: "Underline", keys: "Ctrl+U" },
         { id: 28, ar: "تصغير الخط", en: "Smaller text", keys: "" },
         { id: 29, ar: "تكبير الخط", en: "Larger text", keys: "" },
         { id: 30, ar: "اتجاه الفقرة من اليمين إلى اليسار", en: "Paragraph right to left", keys: "" },
         { id: 31, ar: "اتجاه الفقرة من اليسار إلى اليمين", en: "Paragraph left to right", keys: "" },
-        { id: 32, ar: "محاذاة إلى اليسار", en: "Align left", keys: "" },
-        { id: 33, ar: "توسيط", en: "Align center", keys: "" },
-        { id: 34, ar: "محاذاة إلى اليمين", en: "Align right", keys: "" },
+        { id: 32, ar: "محاذاة إلى اليسار", en: "Align left", keys: "Ctrl+L" },
+        { id: 33, ar: "توسيط", en: "Align center", keys: "Ctrl+E" },
+        { id: 34, ar: "محاذاة إلى اليمين", en: "Align right", keys: "Ctrl+R" },
         { id: 35, ar: "قائمة نقطية", en: "Bulleted list", keys: "" },
         { id: 36, ar: "إظهار لوحة الشرائح أو إخفاؤها", en: "Show or hide the slides pane", keys: "" },
         { id: 37, ar: "إظهار لوحة الخصائص أو إخفاؤها", en: "Show or hide the inspector", keys: "" },
@@ -516,6 +612,18 @@ export component EditorWindow inherits Window {
         { id: 45, ar: "الشريحة السابقة", en: "Previous slide", keys: "PgUp" },
         { id: 47, ar: "خط Alexandria", en: "Font Alexandria", keys: "" },
         { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
+        { id: 75, ar: "ضبط", en: "Justify", keys: "Ctrl+J" },
+        { id: 76, ar: "يتوسطه خط", en: "Strikethrough", keys: "" },
+        { id: 77, ar: "لون نص آخر", en: "More text colors", keys: "" },
+        { id: 78, ar: "لون تمييز آخر", en: "More highlight colors", keys: "" },
+        { id: 79, ar: "لون تعبئة آخر", en: "More fill colors", keys: "" },
+        { id: 80, ar: "لون حدود آخر", en: "More outline colors", keys: "" },
+        { id: 81, ar: "لون خلفية آخر", en: "More background colors", keys: "" },
+        { id: 82, ar: "اختيار الخط اللاتيني", en: "Choose the Latin font", keys: "" },
+        { id: 83, ar: "اختيار الخط العربي", en: "Choose the Arabic font", keys: "" },
+        { id: 84, ar: "اختيار الصف كله من الجدول", en: "Choose the whole row of the table", keys: "" },
+        { id: 85, ar: "اختيار العمود كله من الجدول", en: "Choose the whole column of the table", keys: "" },
+        { id: 86, ar: "اختيار كل خلايا الجدول", en: "Choose all cells of the table", keys: "" },
         { id: 74, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
@@ -549,14 +657,16 @@ export component EditorWindow inherits Window {
         zoom = max(25, min(300, zoom + step));
         if step <= 0 { root.pan-x = 0; root.pan-y = 0; }
     }
-    function palette-run(id: int) {
+    public function palette-run(id: int) {
         if id == 46 {
             root.check-updates();
             if !root.update-installing { keys.focus(); }
             return;
         }
-        if root.update-installing { return; }
-        if id == 0 { root.quick-save(false); }
+        if root.update-installing || root.modal { return; }
+        if id == 102 { root.new-window(); }
+        else if id == 103 { root.open-files(); }
+        else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
         else if id == 75 || id == 76 { root.request-print(id == 76); }
@@ -599,6 +709,12 @@ export component EditorWindow inherits Window {
         else if id == 72 { start-finding(false); } else if id == 73 { start-finding(true); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 74 { toggle-page(); keys.focus(); }
+        else if id == 75 { run(Command.justify); } else if id == 76 { run(Command.strikethrough); }
+        else if id == 77 { choose-colour("ink"); } else if id == 78 { choose-colour("highlight"); }
+        else if id == 79 { choose-colour("fill"); } else if id == 80 { choose-colour("stroke"); }
+        else if id == 81 { choose-colour("background"); }
+        else if id == 82 { choose-font(1); } else if id == 83 { choose-font(2); }
+        else if id >= 84 && id <= 86 { pick-cells(id - 83); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
@@ -625,6 +741,8 @@ export component EditorWindow inherits Window {
         titlebar := TitleBar {
             x: 0px; y: 0px; width: parent.width;
             app: 3;
+            asking: root.modal;
+            show-file: !root.update-installing;
             show-save: !root.locked;
             show-language: true;
             can-rename: false;
@@ -636,6 +754,8 @@ export component EditorWindow inherits Window {
             maximized: root.maximized;
             installed: root.installed;
             commands: PrintState.open ? [] : root.palette;
+            file-commands: root.file-commands;
+            file-menu-closed => { keys.focus(); }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             toggle-theme => { root.toggle-theme(); }
@@ -723,10 +843,12 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
+                    if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
+                    if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if Letters.key(e.text) == "p" { root.request-print(false); return accept; }
-                    if Letters.key(e.text) == "z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                    if Letters.key(e.text) == "y" { root.run(Command.redo); return accept; }
+                    if Letters.key(e.text) == "z" { root.run-here(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
+                    if Letters.key(e.text) == "y" { root.run-here(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
                         if Letters.key(e.text) == "f" { root.start-finding(false); return accept; }
                         if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
@@ -734,7 +856,7 @@ export component EditorWindow inherits Window {
                 }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
                 if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
-                if e.text == Key.Escape { root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
+                if e.text == Key.Escape { root.fonts-open = 0; root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
                 return reject;
             }
             key-pressed(e) => {
@@ -750,10 +872,27 @@ export component EditorWindow inherits Window {
                         return accept;
                     }
                     if Letters.key(e.text) == "a" { root.cropping = false; root.select-all(); return accept; }
+                    if root.formattable && !e.modifiers.shift {
+                        if Letters.key(e.text) == "b" { root.run-here(Command.bold); return accept; }
+                        if Letters.key(e.text) == "i" { root.run-here(Command.italic); return accept; }
+                        if Letters.key(e.text) == "u" { root.run-here(Command.underline); return accept; }
+                        if Letters.key(e.text) == "l" { root.run-here(Command.left); return accept; }
+                        if Letters.key(e.text) == "e" { root.run-here(Command.center); return accept; }
+                        if Letters.key(e.text) == "r" { root.run-here(Command.right); return accept; }
+                        if Letters.key(e.text) == "j" { root.run-here(Command.justify); return accept; }
+                    }
                 }
                 // With the keyboard on the slide, Tab goes from object to
                 // object and leaves after the last. Arrows move the object,
                 // or the picture behind its crop frame.
+                // With Alt, arrows go from cell to cell of a table.
+                if keys.has-focus && e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta
+                    && root.selection.table && !root.selection.several {
+                    if e.text == Key.LeftArrow { root.step-cell(-1, 0); return accept; }
+                    if e.text == Key.RightArrow { root.step-cell(1, 0); return accept; }
+                    if e.text == Key.UpArrow { root.step-cell(0, -1); return accept; }
+                    if e.text == Key.DownArrow { root.step-cell(0, 1); return accept; }
+                }
                 if keys.has-focus && !e.modifiers.alt && !e.modifiers.meta {
                     if !e.modifiers.control && (e.text == Key.Tab || e.text == Key.Backtab) {
                         root.cropping = false;
@@ -804,10 +943,10 @@ export component EditorWindow inherits Window {
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         VerticalLayout {
                             padding: 6px;
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { root.choose(Command.title-content); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { root.choose(Command.columns); } }
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
@@ -821,17 +960,18 @@ export component EditorWindow inherits Window {
                     IconButton { icon: EditIcons.undo; directional: true; text: root.ui-rtl ? "تراجع" : "Undo"; enabled: !root.locked && root.can-undo; clicked => { root.run(Command.undo); } }
                     IconButton { icon: EditIcons.redo; directional: true; text: root.ui-rtl ? "إعادة" : "Redo"; enabled: !root.locked && root.can-redo; clicked => { root.run(Command.redo); } }
                     Separator {}
-                    IconButton { icon: SlideIcons.font-smaller; text: root.ui-rtl ? "تصغير الخط" : "Smaller text"; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.smaller); } }
-                    Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Tokens.ink-body; font-size: 12px; width: 40px; horizontal-alignment: center; }
-                    IconButton { icon: SlideIcons.font-larger; text: root.ui-rtl ? "تكبير الخط" : "Larger text"; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.larger); } }
+                    IconButton { icon: SlideIcons.font-smaller; text: root.ui-rtl ? "تصغير الخط" : "Smaller text"; enabled: root.formattable; clicked => { root.run(Command.smaller); } }
+                    SizeField { value: root.selection.size; enabled: root.formattable; accepted(text) => { root.error = TextFormat.apply("size", text); if root.error == "" { keys.focus(); } } }
+                    IconButton { icon: SlideIcons.font-larger; text: root.ui-rtl ? "تكبير الخط" : "Larger text"; enabled: root.formattable; clicked => { root.run(Command.larger); } }
                     Separator {}
-                    IconButton { icon: FormatIcons.bold; text: root.ui-rtl ? "غامق" : "Bold"; checked: root.selection.bold; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.bold); } }
-                    IconButton { icon: FormatIcons.italic; text: root.ui-rtl ? "مائل" : "Italic"; checked: root.selection.italic; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.italic); } }
-                    IconButton { icon: FormatIcons.underline; text: root.ui-rtl ? "تسطير" : "Underline"; checked: root.selection.underline; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.underline); } }
-                    IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.bullet); } }
+                    IconButton { icon: FormatIcons.bold; text: root.ui-rtl ? "غامق" : "Bold"; checked: root.selection.bold; enabled: root.formattable; clicked => { root.run(Command.bold); } }
+                    IconButton { icon: FormatIcons.italic; text: root.ui-rtl ? "مائل" : "Italic"; checked: root.selection.italic; enabled: root.formattable; clicked => { root.run(Command.italic); } }
+                    IconButton { icon: FormatIcons.underline; text: root.ui-rtl ? "تسطير" : "Underline"; checked: root.selection.underline; enabled: root.formattable; clicked => { root.run(Command.underline); } }
+                    IconButton { icon: FormatIcons.strikethrough; text: root.ui-rtl ? "يتوسطه خط" : "Strikethrough"; checked: root.selection.strike; enabled: root.formattable; clicked => { root.run(Command.strikethrough); } }
+                    IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.run(Command.bullet); } }
                     Separator {}
-                    IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.rtl); } }
-                    IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: root.selection.shape && !root.selection.rtl; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.ltr); } }
+                    IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.run(Command.rtl); } }
+                    IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: (root.selection.shape || root.selection.table) && !root.selection.rtl; enabled: root.formattable; clicked => { root.run(Command.ltr); } }
                     Separator {}
                     IconButton { icon: InsertIcons.text-box; text: root.ui-rtl ? "مربع نص" : "Text box"; enabled: !root.locked; clicked => { root.run(Command.text-box); } }
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
@@ -842,11 +982,11 @@ export component EditorWindow inherits Window {
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         VerticalLayout {
                             padding: 6px;
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { shapes.close(); root.run(Command.rectangle); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { shapes.close(); root.run(Command.rounded); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { shapes.close(); root.run(Command.ellipse); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { shapes.close(); root.run(Command.diamond); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { shapes.close(); root.run(Command.arrow); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { root.choose(Command.rectangle); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { root.choose(Command.rounded); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { root.choose(Command.ellipse); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { root.choose(Command.diamond); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { root.choose(Command.arrow); } }
                         }
                     }
                 }
@@ -1091,8 +1231,7 @@ export component EditorWindow inherits Window {
                             double-clicked => {
                                 // Into the group first.
                                 if root.selection.several { root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
-                                if !root.locked && root.selection.shape && root.selection.writable { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
-                                else if !root.locked && root.selection.picture { root.crop(); }
+                                if root.selection.picture { if !root.locked { root.crop(); } } else { root.write-here(); }
                             }
                         }
                         // While cropping, the parts cut away show faintly. The
@@ -1166,10 +1305,17 @@ export component EditorWindow inherits Window {
                                 width: 8px; height: 8px; background: root.cropping ? Tokens.accent : white;
                                 border-width: 1px; border-color: Tokens.accent;
                             }
+                            // The cells that are formatted.
+                            if root.selection.cells > 0 && root.selection.angle == 0 && !drag.dragged: Rectangle {
+                                x: root.selection.cells-left * stage.unit; y: root.selection.cells-top * stage.unit;
+                                width: root.selection.cells-w * stage.unit; height: root.selection.cells-h * stage.unit;
+                                border-width: 2px; border-color: Tokens.accent; background: Tokens.accent.transparentize(0.88);
+                            }
                             Rectangle {
                                 visible: root.inline-open; clip: true; background: Tokens.panel;
                                 x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
-                                inline-input := TextInput { selection-foreground-color: white;
+                                inline-input := Typing {
+                                    formats: true;
                                     width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
                                     enabled: !root.update-installing;
                                     read-only: root.update-installing;
@@ -1336,24 +1482,35 @@ export component EditorWindow inherits Window {
                                 }
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;
-                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
-                                    if root.selection.shape: Tool {
-                                        width: 100%; ghost: true; enabled: !root.update-installing;
-                                        label: root.selection.font-name == "" ? (root.ui-rtl ? "الخط الافتراضي" : "Default font") : root.selection.font-name;
-                                        description: (root.ui-rtl ? "الخط " : "Font ") + self.label;
-                                        trigger => { families.show(); }
-                                        families := PopupWindow {
-                                            y: 30px; width: 208px; height: 68px;
-                                            Rectangle { background: Tokens.panel; border-width: 1px; border-color: Tokens.border-card; border-radius: 6px; }
-                                            VerticalLayout {
-                                                padding: 4px;
-                                                Tool { label: "Noto Naskh Arabic"; enabled: !root.locked; width: 200px; trigger => { families.close(); root.run(Command.naskh); } }
-                                                Tool { label: "Alexandria"; enabled: !root.locked; width: 200px; trigger => { families.close(); root.run(Command.alexandria); } }
-                                            }
+                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.selection.cells > 1 ? (root.ui-rtl ? "الخلايا " : "Cells ") : (root.ui-rtl ? "خلية " : "Cell ")) + root.selection.cell; }
+                                    if root.selection.table: Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.one-cell; checked: root.selection.cells-are == 0; enabled: !root.locked;
+                                                text: root.ui-rtl ? "هذه الخلية" : "This cell"; clicked => { root.pick-cells(0); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-row; checked: root.selection.cells-are == 1; enabled: !root.locked;
+                                                text: root.ui-rtl ? "الصف كله" : "Whole row"; clicked => { root.pick-cells(1); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-column; checked: root.selection.cells-are == 2; enabled: !root.locked;
+                                                text: root.ui-rtl ? "العمود كله" : "Whole column"; clicked => { root.pick-cells(2); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-table; checked: root.selection.cells-are == 3; enabled: !root.locked;
+                                                text: root.ui-rtl ? "الجدول كله" : "Whole table"; clicked => { root.pick-cells(3); } }
                                         }
                                     }
-                                    Memo { height: 76px; value <=> root.body; rtl: root.selection.rtl; enabled: !root.locked; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
-                                    if root.selection.shape: Field {
+                                    FontPicker {
+                                        name: root.ui-rtl ? "الخط اللاتيني" : "Latin font"; value: root.selection.latin-font; enabled: !root.locked;
+                                        open: root.fonts-open == 1;
+                                        toggled => { root.fonts-open = self.open ? 0 : 1; }
+                                        chosen(name) => { root.set-font("latin", name); }
+                                    }
+                                    FontPicker {
+                                        name: root.ui-rtl ? "الخط العربي" : "Arabic font"; value: root.selection.arabic-font; enabled: !root.locked;
+                                        open: root.fonts-open == 2;
+                                        toggled => { root.fonts-open = self.open ? 0 : 2; }
+                                        chosen(name) => { root.set-font("arabic", name); }
+                                    }
+                                    Memo { height: 76px; formats: true; value <=> root.body; rtl: root.selection.rtl; enabled: !root.locked && root.selection.cells < 2; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
+                                    Field {
                                         height: 30px;
                                         Strip {
                                             inset: 3px; gap: 0px;
@@ -1363,34 +1520,46 @@ export component EditorWindow inherits Window {
                                                 text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; clicked => { root.run(Command.ltr); } }
                                         }
                                     }
-                                    if root.selection.shape: Field {
+                                    Field {
                                         height: 30px;
                                         Strip {
                                             inset: 3px; gap: 0px;
                                             // Right and left are the box's sides, whatever the language.
-                                            IconButton { width: (parent.width - 6px) / 3; height: 24px; icon: { path: FormatIcons.align-end.path }; checked: root.selection.alignment == 2; enabled: !root.locked;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: { path: FormatIcons.align-end.path }; checked: root.selection.alignment == 2; enabled: !root.locked;
                                                 text: root.ui-rtl ? "محاذاة إلى اليمين" : "Align right"; clicked => { root.run(Command.right); } }
-                                            IconButton { width: (parent.width - 6px) / 3; height: 24px; icon: FormatIcons.align-center; checked: root.selection.alignment == 1; enabled: !root.locked;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: FormatIcons.align-center; checked: root.selection.alignment == 1; enabled: !root.locked;
                                                 text: root.ui-rtl ? "توسيط" : "Align center"; clicked => { root.run(Command.center); } }
-                                            IconButton { width: (parent.width - 6px) / 3; height: 24px; icon: { path: FormatIcons.align-start.path }; checked: root.selection.alignment == 0; enabled: !root.locked;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: { path: FormatIcons.align-start.path }; checked: root.selection.alignment == 0; enabled: !root.locked;
                                                 text: root.ui-rtl ? "محاذاة إلى اليسار" : "Align left"; clicked => { root.run(Command.left); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: FormatIcons.justify; checked: root.selection.alignment == 3; enabled: !root.locked;
+                                                text: root.ui-rtl ? "ضبط" : "Justify"; clicked => { root.run(Command.justify); } }
                                         }
                                     }
                                 }
-                                if root.selection.shape: VerticalLayout {
+                                if root.selection.shape || root.selection.table: VerticalLayout {
                                     spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
-                                    Caption { text: root.ui-rtl ? "لون النص" : "Ink"; }
-                                    Swatches { chosen: root.selection.ink; enabled: !root.locked; picked(c) => { root.paint(Paint.ink, c); } }
-                                    Caption { text: root.ui-rtl ? "التعبئة" : "Fill"; }
-                                    Swatches { clearable: true; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
-                                    Caption { text: root.ui-rtl ? "الحدود" : "Stroke"; }
-                                    Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
+                                    ColourCaption { title: root.ui-rtl ? "لون النص" : "Ink"; button: root.ui-rtl ? "لون نص آخر" : "More text colors"; enabled: !root.locked;
+                                        colour: root.selection.ink; listed: inks.listed; more => { root.choose-colour("ink"); } }
+                                    inks := Swatches { chosen: root.selection.ink; enabled: !root.locked; picked(c) => { root.paint(Paint.ink, c); } }
+                                    ColourCaption { title: root.ui-rtl ? "تمييز النص" : "Highlight"; button: root.ui-rtl ? "لون تمييز آخر" : "More highlight colors"; enabled: !root.locked;
+                                        colour: root.selection.highlight; listed: highlights.listed; more => { root.choose-colour("highlight"); } }
+                                    highlights := Swatches { marker: true; clearable: true; chosen: root.selection.highlight; enabled: !root.locked; picked(c) => { root.paint(Paint.highlight, c); } }
+                                    if root.selection.shape: VerticalLayout {
+                                        spacing: 7px;
+                                        ColourCaption { title: root.ui-rtl ? "التعبئة" : "Fill"; button: root.ui-rtl ? "لون تعبئة آخر" : "More fill colors"; enabled: !root.locked;
+                                            colour: root.selection.fill; listed: fills.listed; more => { root.choose-colour("fill"); } }
+                                        fills := Swatches { clearable: true; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
+                                        ColourCaption { title: root.ui-rtl ? "الحدود" : "Stroke"; button: root.ui-rtl ? "لون حدود آخر" : "More outline colors"; enabled: !root.locked;
+                                            colour: root.selection.stroke; listed: strokes.listed; more => { root.choose-colour("stroke"); } }
+                                        strokes := Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
+                                    }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
                                 VerticalLayout {
                                     padding: 14px; spacing: 10px;
-                                    Caption { text: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; }
-                                    Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
+                                    ColourCaption { title: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; button: root.ui-rtl ? "لون خلفية آخر" : "More background colors"; enabled: !root.locked;
+                                        colour: root.paper; listed: papers.listed; more => { root.choose-colour("background"); } }
+                                    papers := Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
                                 }
                             }
                         }
@@ -1436,6 +1605,7 @@ export component EditorWindow inherits Window {
                         Text {
                             text: root.save-question ? (root.ui-rtl ? "هل تحفظ العرض قبل التحديث؟" : "Save the presentation before the update?")
                                 : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
+                                : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
@@ -1447,7 +1617,7 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := TextInput { selection-foreground-color: white; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := Typing { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
                             if root.save-question: Text {
                                 width: 100%; height: 100%;
@@ -1461,7 +1631,7 @@ export component EditorWindow inherits Window {
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { if root.save-question { root.quick-save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
@@ -1476,6 +1646,25 @@ export component EditorWindow inherits Window {
                 text: root.losing;
                 copy => { root.ask-name(); }
                 dismissed => { root.losing = ""; keys.focus(); }
+            }
+            if root.colouring != "": ColourDialog {
+                y: 0px; height: parent.height;
+                title: root.colouring == "ink" ? (root.ui-rtl ? "لون النص" : "Text color")
+                    : root.colouring == "highlight" ? (root.ui-rtl ? "لون تمييز النص" : "Highlight color")
+                    : root.colouring == "fill" ? (root.ui-rtl ? "لون التعبئة" : "Fill color")
+                    : root.colouring == "stroke" ? (root.ui-rtl ? "لون الحدود" : "Outline color")
+                    : (root.ui-rtl ? "لون خلفية الشريحة" : "Slide background color");
+                colour: root.colouring == "ink" ? root.selection.ink
+                    : root.colouring == "highlight" ? (root.selection.highlight.alpha > 0 ? root.selection.highlight : #ffff00)
+                    : root.colouring == "fill" ? (root.selection.fill.alpha > 0 ? root.selection.fill : TextFormat.theme[4])
+                    : root.colouring == "stroke" ? (root.selection.stroke.alpha > 0 ? root.selection.stroke : TextFormat.theme[4])
+                    : root.paper;
+                message: root.colour-message;
+                apply(code) => {
+                    root.colour-message = TextFormat.apply(root.colouring, code);
+                    if root.colour-message == "" { root.cancel-dialog(); }
+                }
+                cancel => { root.cancel-dialog(); }
             }
             if root.notice != "": Rectangle {
                 // Beside the slides pane, on a solid ground: both tints are translucent.
@@ -1492,7 +1681,7 @@ export component EditorWindow inherits Window {
                     state: root.error != "" ? StateKind.error : StateKind.warning;
                     text: root.notice; }
                 IconButton { x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
-                    clicked => { if root.error != "" { root.error = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else if root.flattened { root.flattened = false; } else { root.missing-fonts = []; } } }
+                    clicked => { if root.error != "" { root.error = ""; } else if root.unread-document != "" { root.unread-document = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else if root.flattened { root.flattened = false; } else { root.missing-fonts = []; } } }
             }
             if root.presenting: Rectangle {
                 y: 0px; height: parent.height;
@@ -1577,6 +1766,10 @@ export component EditorWindow inherits Window {
         width: parent.width;
         height: parent.height - self.y;
     }
+    if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
+        width: 100%; height: 100%;
+        answered => { keys.focus(); }
+    }
     // A frameless window keeps OS resizing through these edge strips.
     if !root.maximized: Rectangle { border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px; }
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
@@ -1593,6 +1786,38 @@ export component EditorWindow inherits Window {
     callback answer-recovered(bool);
     /// Open a file in a window of its own. False when it could not start.
     callback open-file(string) -> bool;
+    /// Start a window on a new presentation. False when it could not start.
+    callback new-presentation() -> bool;
+    function new-window() {
+        if root.update-installing || root.modal || root.presenting { return; }
+        if !root.new-presentation() { root.window-failed(); }
+        keys.focus();
+    }
+    public function window-failed() {
+        root.error = root.ui-rtl ? "تعذّر فتح نافذة أخرى. أغلق بعض البرامج ثم حاول مرة أخرى."
+            : "Could not open another window. Close some programs and try again.";
+    }
+    /// Ask for presentations with the system's own window.
+    callback ask-files();
+    /// Open the path the user typed, on a computer without such a window.
+    /// False, with the reason shown, when no file is there.
+    callback open-typed(string) -> bool;
+    /// Ask where to save, or where to put a copy, with the system's own
+    /// window. False when there is none: the path is typed.
+    callback ask-place(bool) -> bool;
+    /// Save like `save-to`, over a file that is there if need be.
+    callback save-over(string, bool) -> bool;
+    /// The open file has a new name.
+    callback saved-as(string);
+    function open-files() {
+        if root.update-installing || root.modal || root.presenting { return; }
+        root.ask-files();
+    }
+    public function ask-typed() {
+        if root.update-installing || root.modal || root.presenting { return; }
+        root.picking = 3;
+        root.ask-path();
+    }
     public function quick-save(confirmed: bool) {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }

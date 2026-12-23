@@ -18,6 +18,7 @@ impl State {
         self.chosen = ids;
         self.held = false;
         self.cell = (0, 0);
+        self.cells = None;
     }
 
     /// Forget objects and slides that are gone, after an undo for example.
@@ -89,6 +90,7 @@ impl State {
         }
         if self.selected.is_some() {
             self.cell = cell;
+            self.cells = None;
         }
     }
 
@@ -97,9 +99,12 @@ impl State {
         if self.reading() {
             return;
         }
-        let Some((id, _)) = self.under(x, y) else {
+        let Some((id, cell)) = self.under(x, y) else {
             return;
         };
+        if self.reach_cell(id, cell) {
+            return;
+        }
         // Objects inside of a group are not chosen with ones outside of it.
         let unit = self.current().unit(id, &self.chosen);
         let mut chosen = std::mem::take(&mut self.chosen);
@@ -216,19 +221,17 @@ impl State {
             )
         });
         let first = chosen().find_map(|el| match &el.kind {
-            ElementKind::Shape {
-                paragraphs,
-                fill,
-                stroke,
-                ..
-            } => Some((paragraphs, fill, stroke)),
+            ElementKind::Shape { fill, stroke, .. } => Some((fill, stroke)),
             _ => None,
         });
-        if let Some((paragraphs, fill, stroke)) = first {
+        s.table = chosen().any(|el| matches!(el.kind, ElementKind::Table { .. }));
+        if let Some(lines) = self.first_text() {
+            text_style(lines, s);
+        }
+        if let Some((fill, stroke)) = first {
             s.shape = true;
             s.fill = fill.map(color).unwrap_or_default();
             s.stroke = stroke.map(|(c, _)| color(c)).unwrap_or_default();
-            text_style(paragraphs, s);
         }
     }
 
@@ -454,6 +457,12 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
     }
     bind!(on_hit_also, |s, x, y| {
         s.hit_also(x, y);
+    });
+    bind!(on_choose_cells, |s, which| {
+        s.choose_cells(which);
+    });
+    bind!(on_step_cell, |s, across, down| {
+        s.step_cell(across, down);
     });
     bind!(on_settle, |s, x, y| {
         s.settle(x, y);

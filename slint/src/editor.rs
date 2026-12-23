@@ -20,14 +20,18 @@ use std::{
     rc::Rc,
 };
 
+mod cells;
 mod finder;
 mod fonts;
+mod format;
 mod objects;
 mod opened;
 mod pictures;
 mod preview;
 pub mod print;
 mod saving;
+mod typing;
+pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
 
@@ -70,7 +74,10 @@ struct State {
     held: bool,
     /// Slides chosen together with the one on show.
     marks: Vec<u64>,
+    /// The cell of a table that text is typed into.
     cell: (usize, usize),
+    /// The cells that are formatted together, when they are more than it.
+    cells: Option<cells::Range>,
     finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -98,10 +105,14 @@ fn text_style(lines: &[TextParagraph], s: &mut Selection) {
         TextAlign::Justify => 3,
     };
     if let Some(r) = p.runs.first() {
-        s.font_name = r.font.shown(&r.text, p.rtl).unwrap_or_default().into();
+        let latin = r.font.latin.as_deref().unwrap_or_default();
+        s.latin_font = latin.into();
+        s.arabic_font = r.font.arabic.as_deref().unwrap_or_default().into();
         s.bold = r.bold;
         s.italic = r.italic;
         s.underline = r.underline;
+        s.strike = r.strike;
+        s.highlight = r.highlight.map(color).unwrap_or_default();
         s.ink = color(r.color);
         s.size = r.font_size;
     }
@@ -267,7 +278,7 @@ impl State {
                 }
                 ElementKind::Table { rows, .. } => {
                     let (r, c) = self.cell;
-                    s.cell = format!("{} × {}", r + 1, c + 1).into();
+                    self.describe_cells(el, &mut s);
                     rows.get(r)
                         .and_then(|row| row.cells.get(c))
                         .map(|cell| &cell.paragraphs)
@@ -384,7 +395,8 @@ impl State {
         Ok(())
     }
 
-    /// Change the text of every chosen shape, as one step.
+    /// Change the text of every chosen shape, and of the chosen cells of a
+    /// table, as one step.
     fn paragraphs(&mut self, rtl: bool, change: impl Fn(&mut Vec<TextParagraph>)) -> Result<()> {
         let index = self.index;
         let slide = self.current();
@@ -403,11 +415,15 @@ impl State {
                 changes.push((el.id, lines));
             }
         }
-        ensure!(!changes.is_empty(), "expected shape");
+        let tables = self.changed_cells(change);
+        ensure!(!changes.is_empty() || !tables.is_empty(), "expected text");
         self.deck.together(|deck| {
-            changes
+            for (id, lines) in changes {
+                deck.set_shape_paragraphs(index, id, lines)?;
+            }
+            tables
                 .into_iter()
-                .try_for_each(|(id, lines)| deck.set_shape_paragraphs(index, id, lines))
+                .try_for_each(|(id, cells)| deck.set_table_cells(index, id, cells))
         })
     }
 
@@ -494,16 +510,7 @@ impl State {
             _ => {
                 // All the text gets the opposite of what the controls show.
                 let mut now = Selection::default();
-                let first = self
-                    .current()
-                    .elements
-                    .iter()
-                    .filter(|el| self.chosen.contains(&el.id))
-                    .find_map(|el| match &el.kind {
-                        ElementKind::Shape { paragraphs, .. } => Some(paragraphs),
-                        _ => None,
-                    });
-                text_style(first.context("expected shape")?, &mut now);
+                text_style(self.first_text().context("expected text")?, &mut now);
                 self.paragraphs(rtl, |lines| {
                     for p in lines {
                         match cmd {
@@ -518,6 +525,7 @@ impl State {
                             Left => p.align = TextAlign::Left,
                             Center => p.align = TextAlign::Center,
                             Right => p.align = TextAlign::Right,
+                            Justify => p.align = TextAlign::Justify,
                             Bullet => p.bullet = !now.bullet,
                             _ => {
                                 for run in &mut p.runs {
@@ -527,6 +535,7 @@ impl State {
                                         Bold => run.bold = !now.bold,
                                         Italic => run.italic = !now.italic,
                                         Underline => run.underline = !now.underline,
+                                        Strikethrough => run.strike = !now.strike,
                                         Larger => run.font_size = (run.font_size + 2.).min(400.),
                                         Smaller => run.font_size = (run.font_size - 2.).max(4.),
                                         _ => {}
@@ -546,16 +555,17 @@ impl State {
         if kind == Paint::Background {
             return self.deck.set_slide_background(self.index, value);
         }
-        if kind == Paint::Ink {
+        let next = (c.alpha() != 0).then_some(value);
+        if matches!(kind, Paint::Ink | Paint::Highlight) {
             return self.paragraphs(false, |lines| {
-                for p in lines {
-                    for r in &mut p.runs {
-                        r.color = value;
+                for r in lines.iter_mut().flat_map(|p| &mut p.runs) {
+                    match kind {
+                        Paint::Ink => r.color = value,
+                        _ => r.highlight = next,
                     }
                 }
             });
         }
-        let next = (c.alpha() != 0).then_some(value);
         let index = self.index;
         let slide = self.current();
         let changes: Vec<_> = slide
@@ -585,6 +595,7 @@ impl State {
         &mut self,
         path: &Path,
         export: bool,
+        replace: bool,
         install_dir: Option<&Path>,
     ) -> std::result::Result<(), SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
@@ -605,7 +616,7 @@ impl State {
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }
-        write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
+        write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.document.saved(path.to_owned(), bytes);
@@ -829,6 +840,7 @@ fn editor_internal(
         held: false,
         marks: vec![],
         cell: (0, 0),
+        cells: None,
         finder: None,
         source,
         original: original.clone().map(opened::Original::new),
@@ -988,7 +1000,7 @@ fn editor_internal(
     let weak = ui.as_weak();
     let shared = state.clone();
     let save_install_dir = install_dir;
-    ui.on_save_to(move |path, export| {
+    let save_to = Rc::new(move |path: SharedString, export: bool, replace: bool| {
         let Some(ui) = weak.upgrade() else {
             return false;
         };
@@ -1005,20 +1017,13 @@ fn editor_internal(
         }
         let path = Path::new(path.as_str());
         let mut s = shared.borrow_mut();
-        match s.save(path, export, save_install_dir.as_deref()) {
+        match s.save(path, export, replace, save_install_dir.as_deref()) {
             Err(SaveFailure::InsideInstallDir) => {
                 ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
                 return false;
             }
             Err(SaveFailure::Other) => {
-                ui.set_error(
-                    if ui.get_ui_rtl() {
-                        "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقّق من الأذونات."
-                    } else {
-                        "Save failed. Choose an unused .pptx path and check write access."
-                    }
-                    .into(),
-                );
+                ui.set_error(saving::not_saved(replace, ui.get_ui_rtl()).into());
                 return false;
             }
             Ok(()) => {}
@@ -1033,7 +1038,13 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
+    let save = save_to.clone();
+    ui.on_save_to(move |path, export| save(path, export, false));
+    // The system's own window has asked before replacing a file.
+    ui.on_save_over(move |path, export| save_to(path, export, true));
     finder::install(&ui, &state);
+    format::install(&ui, &state);
+    typing::install(&ui);
     pictures::install(&ui, &state);
     objects::install(
         &ui,
@@ -1056,6 +1067,7 @@ fn editor_internal(
             inj.installed,
             inj.backend,
             inj.on_exit,
+            inj.choosing,
         )),
         None => crate::update::attach_editor(&ui),
     };

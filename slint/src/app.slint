@@ -2,8 +2,10 @@
 // The windows of Shara2e7, compiled by build.rs. The title bar, tokens,
 // window behaviour and UI font come from Maktab-Kit; the slides, the
 // presenter and the editor are the app's own.
-import { Tokens, Accents, KitText, PaletteItem, TooltipState, UpdatePhase, PrintState, PrintRow, PrintRowKind } from "@maktab-kit/kit.slint";
-export { Tokens, Accents, KitText, PaletteItem, TooltipState, UpdatePhase, PrintState, PrintRow, PrintRowKind }
+import { Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase, PrintState, PrintRow, PrintRowKind } from "@maktab-kit/kit.slint";
+export { Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase, PrintState, PrintRow, PrintRowKind }
+export { TextFormat, TypedColour } from "text-format.slint";
+export { Letters } from "letters.slint";
 export { EditorWindow, Command, Selection, Kept, Snap, Paint, Geometry, FoundMark } from "editor.slint";
 
 export component Audience inherits Window {

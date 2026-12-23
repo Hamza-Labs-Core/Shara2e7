@@ -230,11 +230,15 @@ impl Marks {
                 } => self.walk(items, tr.pre_concat(*transform)),
                 Item::Shape(shape) if is_text(shape) => {
                     let b = shape.path.bounds();
+                    // A highlight ends where its text does: look inside, not
+                    // at the page beside it.
+                    let edge = 2. / self.after.scale;
+                    let (dx, dy) = (edge.min(b.width() / 2.), edge.min(b.height() / 2.));
                     let points: Vec<_> = (0..27)
                         .map(|i| {
                             place(
-                                b.left() + b.width() * (i % 9) as f32 / 8.,
-                                b.top() + b.height() * (i / 9) as f32 / 2.,
+                                b.left() + dx + (b.width() - 2. * dx) * (i % 9) as f32 / 8.,
+                                b.top() + dy + (b.height() - 2. * dy) * (i / 9) as f32 / 2.,
                             )
                         })
                         .collect();
@@ -440,6 +444,34 @@ mod tests {
         assert_eq!(Ground::of(&night).unwrap().at((500., 80.)), rgb(orange));
         assert!(inks(&night).contains(&WHITE));
         assert!(!inks(&night).contains(&[0; 3]));
+    }
+
+    #[test]
+    fn highlighted_text_and_its_lines_keep_one_colour() {
+        crate::document_fonts().unwrap();
+        for (words, rtl) in [
+            ("High tide at مرافئ", false),
+            ("المدّ العالي في Tideline", true),
+        ] {
+            let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+            let mut text = TextParagraph::plain(words, 42.5, rtl);
+            let run = &mut text.runs[0];
+            run.color = [0x0e, 0x5a, 0x6b, 255];
+            run.highlight = Some([0xff, 0xe2, 0x7a, 255]);
+            (run.underline, run.strike) = (true, true);
+            let kind = ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![text],
+            };
+            deck.add_element(0, Box2::new(100., 180., 700., 120.), kind)
+                .unwrap();
+            let night = page(&deck.to_deck().unwrap().slide(0).unwrap()).unwrap();
+            let inks = inks(&night);
+            assert!(inks.len() >= 6, "{inks:?}");
+            assert!(inks.iter().all(|c| *c == [0x0e, 0x5a, 0x6b]), "{inks:?}");
+        }
     }
 
     #[test]

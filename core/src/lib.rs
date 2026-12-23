@@ -22,6 +22,7 @@ mod paint;
 mod ppt;
 mod typography;
 pub mod write;
+pub use fonts::font_names;
 #[cfg(not(target_arch = "wasm32"))]
 pub use fonts::{
     fonts_are_read, use_fonts_of, use_installed_fonts, wait_for_fonts, when_fonts_are_read,

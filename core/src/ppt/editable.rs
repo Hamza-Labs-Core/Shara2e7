@@ -172,6 +172,16 @@ fn collect<'a>(
     true
 }
 
+/// Whether a line goes through text with these properties.
+pub(super) fn struck(props: &[N]) -> bool {
+    matches!(attr(props, "strike"), "sngStrike" | "dblStrike")
+}
+
+/// The colour behind text with these properties.
+pub(super) fn highlight(theme: &Theme, props: &[N]) -> Option<[u8; 4]> {
+    theme.color(first(props, "highlight"))
+}
+
 fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
     theme.color(node.child("solidFill"))
 }
@@ -188,7 +198,7 @@ pub(super) fn crop_of(cut: N) -> Crop {
 
 fn unsupported(n: N, theme: &Theme) -> bool {
     match n.tag() {
-        "solidFill" => {
+        "solidFill" | "highlight" => {
             theme.color(n).is_none()
                 || n.children().filter(Node::is_element).any(|base| {
                     base.children().filter(Node::is_element).count() > 64
@@ -237,7 +247,7 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         "srcRect" => !crop_of(n).valid(),
         "custGeom" | "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart"
         | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "duotone" | "prstDash"
-        | "custDash" | "headEnd" | "tailEnd" | "highlight" | "scene3d" | "sp3d" => true,
+        | "custDash" | "headEnd" | "tailEnd" | "scene3d" | "sp3d" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -349,9 +359,13 @@ pub(super) fn paragraphs(
     theme: &Theme,
     [body, layout, master]: [N; 3],
     tx_style: N,
-    ink: Option<[u8; 4]>,
+    (ink, bold): (Option<[u8; 4]>, bool),
     from: Option<usize>,
 ) -> Vec<TextParagraph> {
+    let heavy = |props: &[N]| match attr(props, "b") {
+        "" => bold,
+        value => matches!(value, "1" | "true"),
+    };
     let origin = |n: N| match from {
         Some(from) => Source::new(n.range().start - from),
         None => Source::default(),
@@ -370,9 +384,11 @@ pub(super) fn paragraphs(
                 origin: origin(p),
                 font: fonts::names(theme, &end),
                 text: String::new(),
-                bold: matches!(attr(&end, "b"), "1" | "true"),
+                bold: heavy(&end),
                 italic: matches!(attr(&end, "i"), "1" | "true"),
                 underline: attr(&end, "u") == "sng",
+                strike: struck(&end),
+                highlight: highlight(theme, &end),
                 font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
                 color: end
                     .into_iter()
@@ -407,9 +423,11 @@ pub(super) fn paragraphs(
                                 r.child("t").text().unwrap_or_default()
                             }
                             .to_owned(),
-                            bold: matches!(attr(&pr, "b"), "1" | "true"),
+                            bold: heavy(&pr),
                             italic: matches!(attr(&pr, "i"), "1" | "true"),
                             underline: attr(&pr, "u") == "sng",
+                            strike: struck(&pr),
+                            highlight: highlight(theme, &pr),
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
                             color: pr
                                 .into_iter()
@@ -420,7 +438,7 @@ pub(super) fn paragraphs(
                     })
                     .collect(),
             };
-            if paragraph.runs.is_empty() && from.is_some() {
+            if paragraph.runs.is_empty() && (from.is_some() || p.child("endParaRPr").is_element()) {
                 paragraph.runs.push(empty);
             }
             paragraph
@@ -428,10 +446,31 @@ pub(super) fn paragraphs(
         .collect()
 }
 
-pub(super) fn table(theme: &Theme, tbl: N, from: Option<usize>) -> ElementKind {
+/// The text of the cells looks as the `styles` of the file say, if they are
+/// given: a table that is built again has no style.
+pub(super) fn table<'a>(
+    theme: &Theme,
+    tbl: N<'a>,
+    from: Option<usize>,
+    styles: Option<&HashMap<&'a str, N<'a>>>,
+) -> ElementKind {
     let origin = |n: N| match from {
         Some(from) => Source::new(n.range().start - from),
         None => Source::default(),
+    };
+    let count = |parent: N, tag: &str| parent.children().filter(|n| n.tag() == tag).count();
+    let size = (count(tbl, "tr"), count(tbl.child("tblGrid"), "gridCol"));
+    let look = |cell: (usize, usize)| {
+        let Some(styles) = styles else {
+            return (None, false);
+        };
+        let style = CellStyle::of(styles, tbl, cell, size);
+        let text = first(&style.levels, "tcTxStyle");
+        let ink = theme.color(text).or_else(|| paint_of(theme, text));
+        (
+            ink.or(style.header.then_some([255; 4])),
+            style.header || bold_by_style(text),
+        )
     };
     ElementKind::Table {
         rtl: tbl.child("tblPr").yes("rtl"),
@@ -444,13 +483,15 @@ pub(super) fn table(theme: &Theme, tbl: N, from: Option<usize>) -> ElementKind {
         rows: tbl
             .children()
             .filter(|n| n.tag() == "tr")
-            .map(|row| TableRow {
+            .enumerate()
+            .map(|(i, row)| TableRow {
                 origin: origin(row),
                 height: row.px("h"),
                 cells: row
                     .children()
                     .filter(|n| n.tag() == "tc")
-                    .map(|cell| TableCell {
+                    .enumerate()
+                    .map(|(j, cell)| TableCell {
                         merged: if cell.yes("hMerge") {
                             Merged::Before
                         } else if cell.yes("vMerge") {
@@ -467,7 +508,7 @@ pub(super) fn table(theme: &Theme, tbl: N, from: Option<usize>) -> ElementKind {
                                 cell.document().root(),
                             ],
                             cell.document().root(),
-                            None,
+                            look((i, j)),
                             from,
                         ),
                     })
@@ -764,12 +805,14 @@ impl PptxSource {
                             theme,
                             chain.map(|n| n.child("txBody")),
                             tx_style,
-                            None,
+                            (None, false),
                             None,
                         ),
                     }
                 }
-                "graphicFrame" if n.find("tbl").is_element() => table(theme, n.find("tbl"), None),
+                "graphicFrame" if n.find("tbl").is_element() => {
+                    table(theme, n.find("tbl"), None, None)
+                }
                 "pic" => {
                     if has_inherited_styling(chain[1]) || has_inherited_styling(chain[2]) {
                         return Ok(None);

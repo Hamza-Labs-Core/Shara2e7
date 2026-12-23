@@ -347,6 +347,8 @@ pub(super) fn install(
     ui.on_fonts_read(move || {
         let Some(ui) = weak.upgrade() else { return };
         fonts::look(&ui, &shared.borrow().deck);
+        let format = ui.global::<crate::TextFormat>();
+        format.set_revision(format.get_revision().wrapping_add(1));
         ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
         if ui.get_presenting() {
             ui.invoke_show_step(0, false);

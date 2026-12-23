@@ -101,7 +101,9 @@ impl TextFont {
     pub(crate) fn of(&self, script: Script) -> Option<&str> {
         match script {
             Script::Latin => self.latin.as_deref(),
-            Script::Complex => self.arabic.as_deref().or(self.latin.as_deref()),
+            // Never the Latin one: Arabic letters without a font of their own
+            // have that of the theme, whatever is chosen for the others.
+            Script::Complex => self.arabic.as_deref(),
             Script::Asian => self.asian.as_deref().or(self.latin.as_deref()),
         }
     }
@@ -136,6 +138,14 @@ pub(crate) fn names(theme: &Theme, props: &[N]) -> TextFont {
         latin: name("latin", &theme.minor),
         arabic: name("cs", &theme.minor_cs),
         asian: name("ea", &theme.minor_ea),
+    }
+}
+
+/// The font of the theme for Arabic letters that have none.
+pub(crate) fn arabic_of<'a>(theme: &'a Theme, props: &[N]) -> &'a str {
+    match first(props, "cs").a("typeface") {
+        "+mj-cs" => &theme.major,
+        _ => &theme.minor,
     }
 }
 
@@ -252,6 +262,17 @@ pub fn wait_for_fonts() {
 }
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wait_for_fonts() {}
+
+/// The fonts a person can choose, in the order of their names: those the app
+/// brings, and those of this computer once they are read.
+pub fn font_names() -> Vec<String> {
+    let mut names: Vec<String> = ["Alexandria", "Noto Naskh Arabic"].map(String::from).into();
+    #[cfg(not(target_arch = "wasm32"))]
+    names.extend(installed::names());
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
 
 /// Whether slides are drawn with the fonts of this computer now.
 pub(crate) fn installed_fonts() -> bool {

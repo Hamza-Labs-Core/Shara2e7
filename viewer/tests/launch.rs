@@ -71,11 +71,12 @@ fn an_error_reaches_standard_error_and_ends_the_app() {
     let usage = run(["info"]);
     assert!(!usage.status.success());
     assert!(String::from_utf8_lossy(&usage.stderr).contains("usage: shara2e7 info"));
-    // Starts of the window: with standard error redirected there is no
+    // A picture of a file that is not there. Without the picture, a window
+    // opens and names the file. With standard error redirected there is no
     // message box to wait on.
     let missing = std::env::temp_dir().join(format!("shara2e7-none-{}.pptx", std::process::id()));
     let _ = std::fs::remove_file(&missing);
-    let failed = run([missing.as_os_str()]);
+    let failed = run([missing.as_os_str(), OsStr::new("shot.png")]);
     assert!(!failed.status.success());
     assert!(!failed.stderr.is_empty());
     let editor = run(["edit", "a.pptx", "b.pptx"]);

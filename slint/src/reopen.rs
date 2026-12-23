@@ -4,7 +4,8 @@
 //! `maktab_kit::update::reopen` keeps one record for each window an update
 //! closed: its file, and the view written by [`view`].
 use crate::{
-    EditorWindow, editor, editor::open_deck_with, editor_with_updater, update::UpdateInjection,
+    EditorWindow, editor, editor::open_deck_with, editor_with_updater, launch,
+    update::UpdateInjection,
 };
 use anyhow::Result;
 use maktab_kit::{
@@ -21,33 +22,47 @@ use std::{
 };
 
 /// The window of a start of the app with `args`: on `file`, on a presentation
-/// an update closed, or on a blank one. Only a start without arguments brings
+/// an update closed, or on a blank one, with the look that [`launch::look`]
+/// finds in the arguments. Only a start without arguments brings
 /// presentations back; the Kit starts the app again for each further one.
+///
+/// A file that cannot be read gives a blank window that says so: whoever
+/// opened it from the desktop or from another window sees no terminal. The
+/// window then has no document path.
 pub fn start_window(
     args: &[OsString],
     file: Option<PathBuf>,
     config: impl FnOnce() -> Result<UpdateConfig, UpdateError>,
     updates: Option<UpdateInjection>,
 ) -> Result<EditorWindow> {
+    // A picture of a file is a command of the terminal, not a window.
+    let picture = file
+        .as_ref()
+        .is_some_and(|file| args.last().is_none_or(|last| last != file.as_os_str()));
     let (closed, failed) = match (&file, args) {
-        // The file opens now: it does not come back a second time. A picture
-        // of it is not a window.
-        (Some(file), [.., last]) if last == file.as_os_str() => {
-            reopen::plain_start(&[file], config)
-        }
+        // The file opens now: it does not come back a second time.
+        (Some(file), _) if !picture => reopen::plain_start(&[file], config),
         (None, []) => reopen::plain_start(args, config),
         _ => (None, false),
     };
     let ui = match file {
-        Some(file) => open(&file, updates)?,
+        // Read it before the window takes `updates`.
+        Some(file) => match read(&file) {
+            Ok((deck, document)) => open_deck_with(deck, Some(file), document, updates)?,
+            Err(error) if picture => return Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "could not read the presentation");
+                let ui = blank(updates)?;
+                ui.set_unread_document(name(&file));
+                ui
+            }
+        },
         None => bring_back(closed, failed, updates)?,
     };
-    // Another file gets another window, as when it is opened on the desktop.
-    ui.on_open_file(|path| {
-        std::env::current_exe()
-            .and_then(|app| std::process::Command::new(app).arg(path.as_str()).spawn())
-            .is_ok()
-    });
+    if let (Some(look), _) = launch::look(args) {
+        look.apply(&ui);
+    }
+    launch::install(&ui);
     Ok(ui)
 }
 
@@ -72,8 +87,7 @@ fn bring_back(
             tracing::warn!(%error, "a presentation did not come back after the update");
             let ui = blank(updates)?;
             restore_look(&ui, &view);
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            ui.set_lost_document(name.to_string_lossy().as_ref().into());
+            ui.set_lost_document(name(&path));
             ui
         }
     };
@@ -89,9 +103,9 @@ fn blank(updates: Option<UpdateInjection>) -> Result<EditorWindow> {
     }
 }
 
-fn open(path: &Path, updates: Option<UpdateInjection>) -> Result<EditorWindow> {
-    let (deck, document) = read(path)?;
-    open_deck_with(deck, Some(path.into()), document, updates)
+fn name(path: &Path) -> slint::SharedString {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().as_ref().into()
 }
 
 /// The presentation, and the bytes that Ctrl+S compares with the file.
