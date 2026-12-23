@@ -80,8 +80,8 @@ pub enum HandoffDecision {
     /// An inline text, inspector, notes, drag, presenting, or modal dialog edit
     /// is currently active; handoff is refused safely.
     BlockedEditing,
-    /// The currently open presentation or existing presentation files reside
-    /// inside the managed installation directory, which updates replace.
+    /// The active presentation is inside the installation folder, or
+    /// the folder itself is not a safe update destination.
     BlockedInstallDirPresentations,
     /// A check or install handoff is already in progress.
     Busy,
@@ -371,37 +371,24 @@ pub fn has_presentations_in_dir(dir: &Path) -> bool {
     !matches!(scan_install_dir_safety(dir), InstallDirSafety::Clean)
 }
 
-/// Fail-closed guard run immediately before any destructive platform installer
-/// handoff (`handoff_unix_archive` or `handoff_windows_in_app`).
-///
-/// Returns `Ok(())` ONLY when [`maktab_kit::update::scan_install_dir_safety`]
-/// returns [`InstallDirSafety::Clean`].
-pub fn ensure_install_dir_safe_for_handoff(install_dir: &Path) -> Result<(), UpdateError> {
-    match scan_install_dir_safety(install_dir) {
-        InstallDirSafety::Clean => Ok(()),
-        InstallDirSafety::ContainsUserFiles(files) => {
-            tracing::warn!(
-                install_dir = %install_dir.display(),
-                count = files.len(),
-                first = ?files.first(),
-                "aborting update handoff: user files exist inside managed install directory"
-            );
-            Err(UpdateError::UnsafePath(format!(
-                "{INSTALL_DIR_BLOCKED_PREFIX} user files exist inside managed install directory '{}'",
-                install_dir.display()
-            )))
-        }
-        InstallDirSafety::Incomplete(reason) => {
-            tracing::warn!(
-                install_dir = %install_dir.display(),
-                reason = %reason,
-                "aborting update handoff: install directory scan incomplete (fail-closed)"
-            );
-            Err(UpdateError::UnsafePath(format!(
-                "{INSTALL_DIR_BLOCKED_PREFIX} incomplete install directory scan: {reason}"
-            )))
-        }
+// Setup carries unowned entries over without following nested links.
+fn unsafe_install_root(dir: &std::path::Path) -> bool {
+    use maktab_kit::update::owned_tree::{is_symlink_or_reparse, normalize_root_path};
+    match std::fs::symlink_metadata(normalize_root_path(dir)) {
+        Ok(meta) => !meta.is_dir() || is_symlink_or_reparse(&meta),
+        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
     }
+}
+
+/// Setup handles the contents. Never hand it a linked installation root.
+pub fn ensure_install_dir_safe_for_handoff(install_dir: &Path) -> Result<(), UpdateError> {
+    if unsafe_install_root(install_dir) {
+        return Err(UpdateError::UnsafePath(format!(
+            "{INSTALL_DIR_BLOCKED_PREFIX} invalid installation folder: {}",
+            install_dir.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Returns `true` if `error` represents an install-directory safety block from
@@ -1144,7 +1131,25 @@ struct UpdateState {
 impl UpdateState {
     fn sync_ui<W: UpdateHost>(&mut self, ui: &W) {
         self.model.set_lang(Lang::from_rtl(ui.is_rtl()));
-        ui.apply_update_banner(&self.model.banner_view());
+        let mut view = self.model.banner_view();
+        if self.model.blocked_reason == Some(BlockedReason::InstallDirPresentations) {
+            let root = &self.model.config().install_dir;
+            let path = ui
+                .open_document_path()
+                .filter(|p| is_inside_install_dir(p, root));
+            let name = path
+                .as_deref()
+                .unwrap_or(root)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            view.message = if ui.is_rtl() {
+                format!("أغلق «{name}» في مجلد تثبيت التطبيق ثم أعد المحاولة.")
+            } else {
+                format!("Close “{name}” in the installation folder, then try again.")
+            };
+        }
+        ui.apply_update_banner(&view);
     }
 
     fn cancel_active_check(&mut self) {
@@ -1361,15 +1366,11 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 tracing::debug!("update install handoff ignored: no staged update");
                 return;
             }
-            // Check whether the open presentation or existing files reside inside
-            // the managed installation directory (which updates replace and delete).
             let install_dir = state.model.config().install_dir.clone();
             let open_in_install_dir = ui
                 .open_document_path()
                 .is_some_and(|p| is_inside_install_dir(&p, &install_dir));
-            let install_dir_scan = scan_install_dir_safety(&install_dir);
-            let install_dir_blocked =
-                open_in_install_dir || !matches!(install_dir_scan, InstallDirSafety::Clean);
+            let install_dir_blocked = open_in_install_dir || unsafe_install_root(&install_dir);
 
             // Flush any pending inspector/number/text edits before checking clean state.
             let flushed = ui.flush_pending_edits();
@@ -1390,7 +1391,6 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 HandoffDecision::BlockedInstallDirPresentations => {
                     tracing::warn!(
                         open_in_install_dir,
-                        install_dir_scan = ?install_dir_scan,
                         install_dir = %install_dir.display(),
                         "update install handoff blocked: install directory not verified clean"
                     );
@@ -1475,14 +1475,11 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                         let open_in_install_dir = ui
                             .open_document_path()
                             .is_some_and(|p| is_inside_install_dir(&p, &config.install_dir));
-                        let install_dir_scan = scan_install_dir_safety(&config.install_dir);
-                        let install_dir_blocked = open_in_install_dir
-                            || !matches!(install_dir_scan, InstallDirSafety::Clean);
+                        let install_dir_blocked = open_in_install_dir || unsafe_install_root(&config.install_dir);
                         if install_dir_blocked || ui.is_dirty() || ui.is_editing_active() {
                             tracing::warn!(
                                 version = %staged.version,
                                 install_dir_blocked,
-                                install_dir_scan = ?install_dir_scan,
                                 dirty = ui.is_dirty(),
                                 editing_active = ui.is_editing_active(),
                                 replaces_in_place,
@@ -2501,9 +2498,7 @@ mod tests {
                     "resolvable non-presentation file symlink in install_dir must fail closed with Incomplete, got {direct_scan:?}"
                 );
                 assert!(has_presentations_in_dir(&real_install));
-                let direct_err = ensure_install_dir_safe_for_handoff(&real_install)
-                    .expect_err("resolvable non-presentation file symlink must abort handoff");
-                assert!(is_install_dir_blocked_error(&direct_err));
+                ensure_install_dir_safe_for_handoff(&real_install).unwrap();
                 std::fs::remove_file(&direct_file_link).unwrap();
                 assert_eq!(scan_install_dir(&real_install), InstallDirSafety::Clean);
 
@@ -2597,18 +2592,22 @@ mod tests {
         cfg.authenticode_policy = AuthenticodePolicy::RequireValid;
         let staged = sample_staged("0.2.0");
 
-        // Place a presentation inside install_dir -> ProductionUpdateBackend::handoff
-        // must abort with an install-dir blocked error BEFORE invoking platform handoff.
+        use maktab_kit::update::owned_tree::{DEFAULT_MAX_MANIFEST_BYTES, write_manifest};
+        std::fs::create_dir_all(&install_dir).unwrap();
+        std::fs::write(install_dir.join("Shara2e7.exe"), b"bin").unwrap();
+        std::fs::write(install_dir.join("Shara2e7.ico"), b"icon").unwrap();
+        std::fs::write(install_dir.join("uninstall.exe"), b"uninst").unwrap();
+        write_manifest(&install_dir, DEFAULT_MAX_MANIFEST_BYTES).unwrap();
+        ensure_install_dir_safe_for_handoff(&install_dir).unwrap();
         let deck = install_dir.join("late.pptx");
         std::fs::write(&deck, b"pptx").unwrap();
-        let backend = ProductionUpdateBackend::default();
-        let err = backend
-            .handoff(&cfg, &staged, Lang::En, &[])
-            .expect_err("handoff must abort when presentation exists in install_dir");
-        assert!(
-            is_install_dir_blocked_error(&err),
-            "expected install-dir blocked error, got {err:?}"
-        );
+        ensure_install_dir_safe_for_handoff(&install_dir).unwrap();
+        std::fs::write(install_dir.join("Shara2e7.exe"), b"modified").unwrap();
+        ensure_install_dir_safe_for_handoff(&install_dir).unwrap();
+        let invalid_root = root.join("file");
+        std::fs::write(&invalid_root, b"file").unwrap();
+        let err = ensure_install_dir_safe_for_handoff(&invalid_root).unwrap_err();
+        assert!(is_install_dir_blocked_error(&err));
 
         // UpdateModel maps the blocked handoff error back to Blocked + unfreezes editing.
         let mut model = UpdateModel::new(cfg.clone(), true, Lang::En);
@@ -2668,20 +2667,14 @@ mod tests {
         assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
         assert!(model.banner_view().message.contains("installation folder"));
 
-        // Incomplete scan (>MAX_INSTALL_SCAN_DEPTH levels deep) also aborts ProductionUpdateBackend::handoff.
+        // Setup moves an unrelated deep subtree as one entry.
         std::fs::remove_file(&deck).unwrap();
         let mut deep = install_dir.clone();
         for level in 1..=(MAX_INSTALL_SCAN_DEPTH + 1) {
             deep = deep.join(format!("d{level}"));
         }
         std::fs::create_dir_all(&deep).unwrap();
-        let deep_err = backend
-            .handoff(&cfg, &staged, Lang::En, &[])
-            .expect_err("handoff must abort on incomplete install-dir scan");
-        assert!(
-            is_install_dir_blocked_error(&deep_err),
-            "expected install-dir blocked error for incomplete scan, got {deep_err:?}"
-        );
+        ensure_install_dir_safe_for_handoff(&install_dir).unwrap();
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2774,30 +2767,14 @@ mod tests {
     }
 
     #[test]
-    fn install_dir_scan_and_production_handoff_protect_ppsx_pps_potx_and_otp() {
+    fn scan_identifies_presentations_for_setup_to_preserve() {
         let root = std::env::temp_dir().join(format!(
             "shara2e7-v092-presentation-exts-{}",
             std::process::id()
         ));
         let install_dir = root.join("install");
-        let staging_dir = root.join("staging");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&install_dir).unwrap();
-        std::fs::create_dir_all(&staging_dir).unwrap();
-
-        let key = parse_release_public_key(RELEASE_PUB_HEX).unwrap();
-        let mut cfg = UpdateConfig::with_dirs(
-            "Shara2e7",
-            "شرائح",
-            "0.1.6",
-            "https://github.com/Hamza-Labs-Core/Shara2e7/releases/latest/download/release.json",
-            key,
-            install_dir.clone(),
-            staging_dir,
-        );
-        cfg.authenticode_policy = AuthenticodePolicy::RequireValid;
-        let staged = sample_staged("0.2.0");
-        let backend = ProductionUpdateBackend::default();
 
         for ext in ["ppsx", "pps", "potx", "otp"] {
             assert_eq!(scan_install_dir(&install_dir), InstallDirSafety::Clean);
@@ -2819,14 +2796,7 @@ mod tests {
                 "has_presentations_in_dir must flag .{ext}"
             );
 
-            let err = match backend.handoff(&cfg, &staged, Lang::En, &[]) {
-                Ok(()) => panic!("ProductionUpdateBackend::handoff must abort for .{ext}"),
-                Err(err) => err,
-            };
-            assert!(
-                is_install_dir_blocked_error(&err),
-                "expected install-dir blocked error for .{ext}, got {err:?}"
-            );
+            ensure_install_dir_safe_for_handoff(&install_dir).unwrap();
 
             std::fs::remove_file(&file).unwrap();
             assert_eq!(scan_install_dir(&install_dir), InstallDirSafety::Clean);
