@@ -79,6 +79,10 @@ mod system {
     /// What `GetPixel` gives outside of the screen.
     const NONE: u32 = 0xffff_ffff;
 
+    /// Reads this one pixel and keeps nothing else of the screen. The two calls
+    /// count in the same pixels on every screen, as the window is aware of the
+    /// scale of each, and to the left of the main one these are below 0. The
+    /// pointer is never held.
     pub fn point() -> ScreenPoint {
         let mut process = 0;
         // SAFETY: the window can be null or gone, and then the call leaves

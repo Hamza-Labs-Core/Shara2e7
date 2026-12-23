@@ -424,6 +424,11 @@ export component ColourDialog inherits FocusScope {
         if TextFormat.screen-follows: TouchArea {
             x: pipette.x; y: pipette.y; width: pipette.width; height: pipette.height;
             pointer-event(ev) => {
+                // The other button, or the system, ends the drag.
+                if ev.kind == PointerEventKind.cancel || (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                    if root.pointing { root.stop(); }
+                    return;
+                }
                 if ev.button != PointerEventButton.left { return; }
                 if ev.kind == PointerEventKind.down { root.look(); }
                 if ev.kind == PointerEventKind.up && root.pointing
@@ -448,9 +453,13 @@ export component ColourDialog inherits FocusScope {
         Tool { x: Tokens.rtl ? 136px : 94px; y: 428px; width: 110px; ghost: true; label: Tokens.rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel(); } }
         ok := Tool { x: Tokens.rtl ? 20px : 210px; y: 428px; width: 110px; primary: true; label: Tokens.rtl ? "تطبيق" : "Apply"; trigger => { root.confirm(); } }
     }
-    // While the pointer is followed, a click in the window takes the colour.
+    // While the pointer is followed, a click in the window takes the colour,
+    // and one with the right button goes back.
     if root.pointing && TextFormat.screen-follows: TouchArea {
         mouse-cursor: crosshair;
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right { root.stop(); }
+        }
         clicked => { root.follow(); root.pointing = false; }
     }
 }

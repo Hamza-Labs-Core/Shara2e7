@@ -6,7 +6,7 @@ use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{Command, EditorWindow, Paint, ScreenPoint, TextFormat, editor};
 use slint::{
     Color, ComponentHandle, Global, LogicalSize, Model, SharedString,
-    platform::{Key, WindowEvent},
+    platform::{Key, PointerEventButton, WindowEvent},
 };
 
 fn press(ui: &EditorWindow, keys: &[SharedString]) {
@@ -210,6 +210,56 @@ fn a_colour_below_the_pointer() {
     seen(1, green);
     find(&ui, "Apply").invoke_accessible_default_action();
     assert_eq!(ui.get_selection().ink, red);
+
+    // A click takes it too, and one with the right button goes back.
+    let mouse = |event: WindowEvent| ui.window().dispatch_event(event);
+    let click = |button| {
+        let position = slint::LogicalPosition::new(40., 700.);
+        mouse(WindowEvent::PointerMoved { position });
+        mouse(WindowEvent::PointerPressed { position, button });
+        mouse(WindowEvent::PointerReleased { position, button });
+        mock_elapsed_time(std::time::Duration::from_millis(1));
+    };
+    for (button, taken) in [
+        (PointerEventButton::Left, green),
+        (PointerEventButton::Right, red),
+    ] {
+        look();
+        seen(1, green);
+        click(button);
+        assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+        find(&ui, "Apply").invoke_accessible_default_action();
+        assert_eq!(ui.get_selection().ink, taken);
+        ui.invoke_paint(Paint::Ink, red);
+    }
+
+    // In one go: press the button, drag to the colour and let go. When another
+    // app comes to the front on the way, nothing is taken.
+    for (state, taken) in [(1, green), (2, red)] {
+        ui.invoke_palette_run(77);
+        let button = find(&ui, FROM_SCREEN);
+        let (at, size) = (button.absolute_position(), button.size());
+        let from = slint::LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+        let left = PointerEventButton::Left;
+        mouse(WindowEvent::PointerMoved { position: from });
+        mouse(WindowEvent::PointerPressed {
+            position: from,
+            button: left,
+        });
+        assert!(hint());
+        // Out of the window, to a screen on the left.
+        let position = slint::LogicalPosition::new(-500., 300.);
+        mouse(WindowEvent::PointerMoved { position });
+        seen(state, green);
+        mouse(WindowEvent::PointerReleased {
+            position,
+            button: left,
+        });
+        assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+        find(&ui, "Apply").invoke_accessible_default_action();
+        assert_eq!(ui.get_selection().ink, taken);
+        ui.invoke_paint(Paint::Ink, red);
+    }
 
     // Another app in front ends it, and a screen that can't be read says so.
     let refused = "The system does not let Shara2e7 read the screen.";
