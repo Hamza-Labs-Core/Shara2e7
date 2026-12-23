@@ -30,7 +30,7 @@ pub(crate) fn install(ui: &EditorWindow) {
     format.set_screen_follows(cfg!(windows));
     format.on_screen_point(system::point);
     let weak = ui.as_weak();
-    format.on_screen_pick(move || {
+    format.on_screen_pick(move |request| {
         let weak = weak.clone();
         system::pick(move |picked| {
             // The window can be closed by now.
@@ -41,6 +41,7 @@ pub(crate) fn install(ui: &EditorWindow) {
                     format.set_screen_colour(colour);
                 }
                 format.set_screen_refused(picked == Picked::Refused);
+                format.set_screen_answer(request);
                 format.set_screen_answers(format.get_screen_answers().wrapping_add(1));
             });
         });

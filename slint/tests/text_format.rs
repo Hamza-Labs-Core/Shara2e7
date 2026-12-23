@@ -172,7 +172,7 @@ const FROM_SCREEN: &str = "Pick a color from the screen";
 /// opens, as in the app, where the window is drawn in between.
 fn apply(ui: &EditorWindow) {
     find(ui, "Apply").invoke_accessible_default_action();
-    assert!(!shown(ui, "Apply"));
+    assert!(!shown(ui, FROM_SCREEN));
 }
 
 /// As on Windows: the dialog shows what is below the pointer.
@@ -208,10 +208,14 @@ fn a_colour_below_the_pointer() {
     apply(&ui);
     assert_eq!(ui.get_selection().ink, was);
 
-    // Enter takes the colour, and the pointer is not followed any more.
+    // Enter takes the colour that is there now, and the pointer is not
+    // followed any more.
     look();
     seen(1, green);
-    seen(1, red);
+    *screen.borrow_mut() = ScreenPoint {
+        state: 1,
+        colour: red,
+    };
     press(&ui, &[Key::Return.into()]);
     assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
     seen(1, green);
@@ -288,8 +292,10 @@ fn a_colour_from_the_tool_of_the_system() {
     let asked = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = asked.clone();
     format.set_screen_follows(false);
-    format.on_screen_pick(move || count.set(count.get() + 1));
-    let answer = |colour: Option<Color>, refused| {
+    format.on_screen_pick(move |request| count.set(request));
+    let wait = || mock_elapsed_time(std::time::Duration::from_millis(200));
+    let answer = |request, colour: Option<Color>, refused| {
+        format.set_screen_answer(request);
         format.set_screen_taken(colour.is_some());
         if let Some(colour) = colour {
             format.set_screen_colour(colour);
@@ -302,23 +308,41 @@ fn a_colour_from_the_tool_of_the_system() {
     let waits = || shown(&ui, "Click a color on the screen.");
     ui.invoke_palette_run(77);
     find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    // The window is drawn without its shade first.
+    assert!(waits() && asked.get() == 0);
+    wait();
     assert!(waits() && asked.get() == 1);
-    answer(Some(red), false);
+    answer(1, Some(red), false);
     assert!(!waits());
     apply(&ui);
     assert_eq!(ui.get_selection().ink, red);
 
     ui.invoke_palette_run(77);
     find(&ui, FROM_SCREEN).invoke_accessible_default_action();
-    answer(None, true);
+    wait();
+    answer(2, None, true);
     assert!(shown(
         &ui,
         "The system does not let Shara2e7 read the screen."
     ));
     // An answer that comes after Escape changes nothing.
     find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    wait();
     press(&ui, &[Key::Escape.into()]);
-    answer(Some(Color::from_rgb_u8(1, 2, 3)), false);
+    let late = Color::from_rgb_u8(1, 2, 3);
+    answer(3, Some(late), false);
+    // Nor when the next request waits for its own.
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    answer(3, Some(late), false);
+    wait();
+    answer(3, Some(late), false);
+    assert!(waits() && asked.get() == 4);
+    press(&ui, &[Key::Escape.into()]);
+    // One that is cancelled at once is not made.
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    press(&ui, &[Key::Escape.into()]);
+    wait();
+    assert_eq!(asked.get(), 4);
     apply(&ui);
     assert_eq!(ui.get_selection().ink, red);
 }

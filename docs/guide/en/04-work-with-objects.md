@@ -118,7 +118,7 @@ For any other colour, click the palette button beside the heading. The box that 
 - sixty other colours,
 - a field and a strip to mix a colour, with the mouse or the arrow keys,
 - a box for a code such as `#1D4ED8`,
-- **Pick a color from the screen**, the button beside the code. On Windows, point at any colour on the screen and press <kbd>Enter</kbd>, or press the button, drag to the colour and let go. On macOS and Linux, click the colour with the tool that the system shows. <kbd>Esc</kbd> or a right click goes back to the colour from before.
+- **Pick a color from the screen**, the button beside the code. On Windows, point at any colour on the screen and press <kbd>Enter</kbd>, or press the button, drag to the colour and let go. <kbd>Esc</kbd> or a right click goes back to the colour from before. On macOS and Linux, click the colour with the tool that the system shows, or press <kbd>Esc</kbd> to go back. Linux needs a desktop portal for this, as GNOME and KDE have.
 
 Click **Apply** to use the colour. A transparent fill, outline or text stays as transparent as it was. A theme colour is used as it is now: it does not change when the theme changes later.
 

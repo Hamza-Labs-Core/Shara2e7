@@ -18,9 +18,12 @@ export global TextFormat {
     /// for that.
     in property <bool> screen-follows;
     callback screen-point() -> ScreenPoint;
-    /// Show the tool of the system. Its answer is counted, and it is a new
-    /// colour, or none because the user or the system does not want to.
-    callback screen-pick();
+    /// Show the tool of the system. Its answer has the number of the request
+    /// and is counted. It is a new colour, or none because the user or the
+    /// system does not want to.
+    callback screen-pick(int);
+    in-out property <int> screen-asked;
+    in property <int> screen-answer;
     in-out property <int> screen-answers;
     /// The dialog looks for a colour on the screen now.
     in-out property <bool> looking;
@@ -230,7 +233,8 @@ export component ColourDialog inherits FocusScope {
     private property <color> before;
     private property <int> answers: TextFormat.screen-answers;
     changed answers => {
-        if !root.pointing { return; }
+        // Not one to a request that was cancelled.
+        if !root.pointing || root.waiting || TextFormat.screen-answer != TextFormat.screen-asked { return; }
         root.pointing = false;
         root.refused = TextFormat.screen-refused;
         if TextFormat.screen-taken { root.cell = -1; root.show(TextFormat.screen-colour); }
@@ -240,7 +244,18 @@ export component ColourDialog inherits FocusScope {
         root.refused = false;
         root.before = root.chosen;
         root.pointing = true;
-        if !TextFormat.screen-follows { TextFormat.screen-pick(); }
+        root.waiting = !TextFormat.screen-follows;
+    }
+    /// The tool of the system comes when the window is drawn as it is without
+    /// the dialog: not dimmed, and the slide in its own colours.
+    private property <bool> waiting;
+    Timer {
+        interval: 150ms; running: root.pointing && root.waiting;
+        triggered => {
+            root.waiting = false;
+            TextFormat.screen-asked += 1;
+            TextFormat.screen-pick(TextFormat.screen-asked);
+        }
     }
     function follow() {
         root.below = TextFormat.screen-point();
@@ -297,7 +312,7 @@ export component ColourDialog inherits FocusScope {
     capture-key-pressed(e) => {
         if root.pointing {
             if e.text == Key.Escape { root.stop(); }
-            else if TextFormat.screen-follows && !e.repeat && (e.text == Key.Return || e.text == " ") { root.pointing = false; }
+            else if TextFormat.screen-follows && !e.repeat && (e.text == Key.Return || e.text == " ") { root.follow(); root.pointing = false; }
             return accept;
         }
         if e.text == Key.Escape { root.cancel(); return accept; }
@@ -307,7 +322,7 @@ export component ColourDialog inherits FocusScope {
         return reject;
     }
     Rectangle {
-        background: Tokens.scrim;
+        background: root.pointing ? transparent : Tokens.scrim;
         TouchArea { scroll-event(ev) => { accept } }
     }
     Rectangle {
