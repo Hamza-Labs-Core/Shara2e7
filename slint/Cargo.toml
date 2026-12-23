@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-slint"
 edition="2024"
-version="0.1.13"
+version="0.1.14"
 license = "MPL-2.0"
 
 [dependencies]
@@ -23,3 +23,5 @@ slint-build="=1.19.1"
 
 [dev-dependencies]
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}
+# Packs the long deck of tests/opened.rs, as the importer reads it.
+zip={version="9.9.0",default-features=false}
