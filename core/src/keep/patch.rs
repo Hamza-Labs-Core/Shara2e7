@@ -168,9 +168,11 @@ impl<'a> Patch<'a> {
     /// This part of the text, with the changes made to it.
     pub(crate) fn finish(mut self, range: Range<usize>) -> String {
         for (_, tag, content) in std::mem::take(&mut self.filled) {
-            let name = &self.text[tag.name];
-            self.edits
-                .push((tag.close - 1..tag.close + 1, format!(">{content}</{name}>")));
+            // It may have got another name.
+            let renamed = self.edits.iter().find(|(range, _)| *range == tag.name);
+            let name = renamed.map_or(&self.text[tag.name], |(_, name)| name);
+            let closed = format!(">{content}</{name}>");
+            self.edits.push((tag.close - 1..tag.close + 1, closed));
         }
         // At one place, new text comes before what is replaced there. Changes
         // inside of a part that is replaced as a whole are dropped.
@@ -228,6 +230,13 @@ mod tests {
                 p.rename(n.child("c"), "q");
             }),
             "<a  x='1'\n y=\"a>b\"><!-- c --><b k=\"v\"><d/><e/></b><q>ت</q ><z/></a>"
+        );
+        assert_eq!(
+            change("<a><b/></a>", |p, n| {
+                p.append(n.child("b"), "<d/>");
+                p.rename(n.child("b"), "q");
+            }),
+            "<a><q><d/></q></a>"
         );
         assert_eq!(
             change(xml, |p, n| {

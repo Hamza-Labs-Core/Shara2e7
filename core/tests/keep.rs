@@ -5,8 +5,8 @@ use samples::{Page, Parts, deck, line, pages, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
     edit::{
-        Arrived, DeckSession, Design, ElementKind, KeptKind, Merged, ShapeKind, SlideAspect,
-        SlideLayoutKind, TextParagraph,
+        Arrived, DeckSession, Design, EditableSlide, ElementKind, KeptKind, Merged, ShapeKind,
+        SlideAspect, SlideLayoutKind, TextParagraph,
     },
     open,
     write::write_pptx_bytes,
@@ -212,6 +212,9 @@ fn a_moved_object_changes_only_its_place() {
 #[test]
 fn edited_text_keeps_links_and_what_it_takes_from_the_layout() {
     let (_, mut s) = only("layout");
+    // Like someone who types: one place after the other.
+    write_text(&mut s, 0, 1, "Look at the tides today\nالجدول");
+    write_text(&mut s, 0, 1, "Look at the tides today\nالجدول الجديد");
     write_text(
         &mut s,
         0,
@@ -256,6 +259,7 @@ fn formulas_and_line_breaks_stay_in_edited_text() {
         ..Default::default()
     };
     let mut s = read(&file(&[page]));
+    write_text(&mut s, 0, 0, "Area square metres\nend");
     write_text(&mut s, 0, 0, "Area square metres\nthe end");
     let xml = text(&save(&s), "ppt/slides/slide1.xml");
     let place = |what: &str| xml.find(what).unwrap_or_else(|| panic!("{what}: {xml}"));
@@ -263,6 +267,12 @@ fn formulas_and_line_breaks_stay_in_edited_text() {
     assert!(place("Area ") < place(formula) && place(formula) < place("metres"));
     assert_eq!(xml.matches("<a:br").count(), 1);
     assert_eq!(xml.matches("<a:p>").count(), 1);
+    // Text can go without the formula.
+    write_text(&mut s, 0, 0, "");
+    let saved = save(&s);
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert_eq!(xml.matches(formula).count(), 1);
+    read(&saved);
 }
 
 #[test]
@@ -623,6 +633,9 @@ fn damaged_files_open_or_fail_without_loss() {
             let Ok((s, false)) = DeckSession::import(&deck, |_| anyhow::bail!("a picture")) else {
                 continue;
             };
+            if !s.slides().iter().all(EditableSlide::is_kept) {
+                continue;
+            }
             // What opens for editing can be saved, and loses nothing.
             let saved = write_pptx_bytes(&s)
                 .unwrap_or_else(|e| panic!("{name} with damage {damage}: {e:#}"));

@@ -84,7 +84,18 @@ struct Writer<'a, 'p> {
     names: HashMap<Option<String>, String>,
     copies: Copies,
     themes: HashMap<(usize, String), Rc<crate::paint::Theme>>,
+    adopted: usize,
+    /// The new numbers of adopted objects: which object, when, and its number.
+    renumbered: HashMap<Joint, Vec<(usize, String)>>,
+    /// What adopted connectors are tied to, and when they were adopted.
+    ties: Vec<(Joint, usize)>,
 }
+
+/// An object of a slide of a presentation, by its number there.
+type Joint = (usize, String, String);
+
+/// Stands for the number of an object a connector is tied to.
+const TIE: &str = "#tie";
 
 /// An object, or a group of them, ready to be written.
 struct Piece {
@@ -125,6 +136,9 @@ pub(super) fn write<'a>(
         names: HashMap::new(),
         copies: Copies::new(),
         themes: HashMap::new(),
+        adopted: 0,
+        renumbered: HashMap::new(),
+        ties: vec![],
     };
     if let Some(o) = origin {
         writer.copies.insert(o.path.clone(), path.to_owned());
@@ -180,13 +194,14 @@ pub(super) fn write<'a>(
         }
         None => (None, writer.new_slide(slide)?),
     };
+    let xml = writer.tie(xml);
     writer.notes(slide, path, in_place)?;
-    let changed = raw.as_ref() != Some(&xml);
-    let xml = if changed || !dead.is_empty() {
+    let xml = if raw.as_ref() != Some(&xml) || !dead.is_empty() {
         clean(&xml, &dead)?
     } else {
         xml
     };
+    let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
         // Pictures and charts of deleted objects leave the file.
@@ -228,7 +243,10 @@ fn clean(xml: &str, dead: &HashSet<String>) -> Result<String> {
     let mut patch = Patch::new(xml);
     for n in root.descendants() {
         let lost = rel_ids(n).any(|(_, id)| dead.contains(id));
-        if lost && matches!(n.tag(), "hlinkClick" | "hlinkHover" | "hlinkMouseOver") {
+        let link = matches!(n.tag(), "hlinkClick" | "hlinkHover" | "hlinkMouseOver");
+        // A connector lets go of objects that did not come along.
+        let loose = matches!(n.tag(), "stCxn" | "endCxn") && plain(n, "id").starts_with(TIE);
+        if lost && link || loose {
             patch.remove(n);
         }
     }
@@ -277,6 +295,18 @@ fn clean(xml: &str, dead: &HashSet<String>) -> Result<String> {
 }
 
 impl<'a> Writer<'a, '_> {
+    /// Tie connectors to the copies that came with them: of several copies of
+    /// an object, the one that came nearest to the connector.
+    fn tie(&self, mut xml: String) -> String {
+        for (i, (to, when)) in self.ties.iter().enumerate() {
+            let copies = self.renumbered.get(to).into_iter().flatten();
+            if let Some((_, id)) = copies.min_by_key(|(at, _)| at.abs_diff(*when)) {
+                xml = xml.replace(&format!("{TIE}{i}#"), id);
+            }
+        }
+        xml
+    }
+
     fn relate(&mut self, what: &str, part: String) -> String {
         let known = self
             .rels
@@ -632,15 +662,23 @@ impl<'a> Writer<'a, '_> {
         }
         for n in object.descendants() {
             match n.tag() {
-                // A connector lets go of objects that did not come along.
-                "stCxn" | "endCxn" => match ids.get(plain(n, "id")) {
-                    Some(id) => patch.attr(n, "id", Some(id)),
-                    None => patch.remove(n),
-                },
+                "stCxn" | "endCxn" => {
+                    let tie = format!("{TIE}{}#", self.ties.len());
+                    patch.attr(n, "id", Some(&tie));
+                    let to = (deck.key(), path.to_owned(), plain(n, "id").to_owned());
+                    self.ties.push((to, self.adopted));
+                }
                 "ph" => patch.remove(n),
                 _ => {}
             }
         }
+        for (old, new) in ids {
+            self.renumbered
+                .entry((deck.key(), path.to_owned(), old.to_owned()))
+                .or_default()
+                .push((self.adopted, new));
+        }
+        self.adopted += 1;
 
         let rels = relations(deck.parts().context("no parts")?, path)?;
         for n in object.descendants() {

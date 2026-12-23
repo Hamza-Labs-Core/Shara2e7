@@ -138,7 +138,6 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
 /// Paragraphs and runs of an object, by where they start in it.
 struct Texts<'a> {
     text: &'a str,
-    base: usize,
     nodes: HashMap<u32, N<'a>>,
     paragraphs: HashMap<u32, &'a TextParagraph>,
     runs: HashMap<u32, &'a TextRun>,
@@ -166,7 +165,6 @@ impl<'a> Texts<'a> {
         };
         Self {
             text,
-            base,
             nodes,
             runs: old
                 .iter()
@@ -219,14 +217,25 @@ impl<'a> Texts<'a> {
 
     fn write(&self, paragraphs: &[TextParagraph]) -> Result<String> {
         let mut out = String::new();
-        for p in paragraphs {
+        // The last paragraph with something of an old one gets the rest of it.
+        let mut last = HashMap::new();
+        for (i, p) in paragraphs.iter().enumerate() {
+            for parent in self.sources(p) {
+                last.insert(parent.range().start, i);
+            }
+        }
+        for (i, p) in paragraphs.iter().enumerate() {
             match self.kept(p) {
                 Some((n, old)) if self.same(std::slice::from_ref(p), std::slice::from_ref(old)) => {
                     // Its formulas are in it.
                     self.others(&mut String::new(), n, usize::MAX);
                     out.push_str(self.raw(n));
                 }
-                Some((n, old)) => self.paragraph(&mut out, p, n, old),
+                Some((n, old)) => {
+                    let mut rest = self.sources(p);
+                    rest.retain(|parent| last[&parent.range().start] == i);
+                    self.paragraph(&mut out, p, n, old, &rest);
+                }
                 None => append_paragraphs_xml(&mut out, &mut 0, std::slice::from_ref(p))?,
             }
         }
@@ -236,7 +245,28 @@ impl<'a> Texts<'a> {
         Ok(out)
     }
 
-    fn paragraph(&self, out: &mut String, p: &TextParagraph, n: N<'a>, old: &TextParagraph) {
+    /// The old paragraphs a new one has parts of.
+    fn sources(&self, p: &TextParagraph) -> Vec<N<'a>> {
+        let node = |at: u32| self.nodes.get(&at).copied();
+        let runs = p.runs.iter().filter_map(|r| r.origin.at()).filter_map(node);
+        let mut out: Vec<N<'a>> = vec![];
+        for n in p.origin.at().and_then(node).into_iter().chain(runs) {
+            let n = if n.tag() == "p" { Some(n) } else { n.parent() };
+            if let Some(n) = n.filter(|n| !out.contains(n)) {
+                out.push(n);
+            }
+        }
+        out
+    }
+
+    fn paragraph(
+        &self,
+        out: &mut String,
+        p: &TextParagraph,
+        n: N<'a>,
+        old: &TextParagraph,
+        rest: &[N<'a>],
+    ) {
         out.push_str("<a:p>");
         let align = match p.align {
             TextAlign::Left => "l",
@@ -287,29 +317,17 @@ impl<'a> Texts<'a> {
             }
         }
         let breaks = crate::write::breaks_fit(p);
-        let mut around = vec![];
         for run in &p.runs {
             let from = run.origin.at().and_then(|at| self.nodes.get(&at));
             if let Some(from) = from.filter(|n| n.tag() != "p")
                 && let Some(parent) = from.parent()
             {
                 self.others(out, parent, from.range().start);
-                if !around.contains(&parent) {
-                    around.push(parent);
-                }
             }
             self.run(out, run, breaks);
         }
-        // Those after the last text, unless a part of it follows in another
-        // paragraph.
-        for parent in around {
-            let last = self.last_run(parent);
-            if last.is_none_or(|last| p.runs.iter().any(|r| r.origin.at() == Some(last))) {
-                self.others(out, parent, usize::MAX);
-            }
-        }
-        if p.runs.iter().all(|r| r.text.is_empty()) {
-            self.others(out, n, usize::MAX);
+        for parent in rest {
+            self.others(out, *parent, usize::MAX);
         }
         let end = n.child("endParaRPr");
         if end.is_element() {
@@ -333,12 +351,6 @@ impl<'a> Texts<'a> {
         }
         let style = self.style(run, n, old);
         crate::write::append_run_xml(out, run, &style, breaks);
-    }
-
-    fn last_run(&self, paragraph: N) -> Option<u32> {
-        let mut runs = paragraph.children().rev();
-        let last = runs.find(|n| matches!(n.tag(), "r" | "fld" | "br"))?;
-        Some((last.range().start - self.base) as u32)
     }
 
     /// The `rPr` of a run: what it had, with what was edited.

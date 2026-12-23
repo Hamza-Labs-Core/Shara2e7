@@ -400,6 +400,7 @@ impl TextParagraph {
             }
             if let Some(last) = runs.last_mut()
                 && same_style(last, &run)
+                && last.origin.at() == run.origin.at()
             {
                 last.text.push_str(&run.text);
             } else {
@@ -989,6 +990,21 @@ impl DeckSession {
         deck: &crate::Deck,
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
     ) -> Result<(Self, bool)> {
+        if crate::keep::usable(deck) {
+            let opened = Self::read(deck, &raster, true)?;
+            // What opens like this can be saved again.
+            if crate::keep::assemble(&opened.0).is_ok() {
+                return Ok(opened);
+            }
+        }
+        Self::read(deck, &raster, false)
+    }
+
+    fn read(
+        deck: &crate::Deck,
+        raster: &impl Fn(&crate::Slide) -> Result<Vec<u8>>,
+        keeps: bool,
+    ) -> Result<(Self, bool)> {
         let first = deck.slide(0).context("empty presentation")?;
         let mut session = Self::new_blank(SlideAspect::Custom {
             width: first.page.width,
@@ -999,7 +1015,6 @@ impl DeckSession {
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
         ensure!(deck.len() <= MAX_EDIT_SLIDES, "incomplete presentation");
-        let keeps = crate::keep::usable(deck);
         for i in 0..deck.len() {
             let slide = deck.slide(i).context("missing slide")?;
             let kept = match &deck.inner.source {
