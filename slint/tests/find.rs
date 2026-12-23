@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Find and replace in the window, by keyboard.
+use shara2e7_core::{
+    Box2,
+    edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextParagraph},
+};
+use shara2e7_slint::{Command, EditorWindow, Geometry, editor};
+use slint::{
+    ComponentHandle, PhysicalSize, SharedString,
+    platform::{Key, WindowEvent},
+};
+
+fn window() -> EditorWindow {
+    // A thread has one backend for all its windows.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    for (i, text) in ["Tide one", "أحمد والمد", "tide two, tide three"]
+        .into_iter()
+        .enumerate()
+    {
+        if i > 0 {
+            deck.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+        }
+        let kind = ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: None,
+            paragraphs: vec![TextParagraph::plain(text, 24., i == 1)],
+        };
+        deck.add_element(i, Box2::new(60., 60., 500., 80.), kind)
+            .unwrap();
+    }
+    deck.set_slide_notes(1, "High tide".into()).unwrap();
+    deck.mark_clean();
+    let ui = editor(deck, None).unwrap();
+    ui.set_ui_rtl(false);
+    ui.show().unwrap();
+    ui.window().set_size(PhysicalSize::new(1440, 840));
+    ui.invoke_focus_canvas();
+    ui
+}
+
+fn press(ui: &EditorWindow, keys: &[SharedString]) {
+    for text in keys {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    }
+    for text in keys.iter().rev() {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+    }
+}
+
+fn write(ui: &EditorWindow, text: &str) {
+    for c in text.chars() {
+        press(ui, &[c.to_string().into()]);
+    }
+}
+
+#[test]
+fn typing_goes_to_the_slide_and_enter_goes_on() {
+    let ui = window();
+    assert!(!ui.get_finding());
+    press(&ui, &[Key::Control.into(), "f".into()]);
+    assert!(ui.get_finding() && !ui.get_find_replacing());
+    write(&ui, "tide");
+    assert_eq!(ui.get_find_text(), "tide");
+    assert_eq!(ui.get_found_count(), 4);
+    assert_eq!((ui.get_current(), ui.get_found_at()), (0, 1));
+    assert!(ui.get_selection().active);
+    assert_eq!(ui.get_find_status(), "1 of 4");
+
+    press(&ui, &[Key::Return.into()]);
+    // In the notes nothing is selected on the slide.
+    assert_eq!((ui.get_current(), ui.get_found_at()), (1, 2));
+    assert!(ui.get_found_in_notes() && !ui.get_selection().active);
+    assert_eq!(ui.get_find_status(), "2 of 4, in the notes");
+    press(&ui, &[Key::Return.into()]);
+    press(&ui, &[Key::F3.into()]);
+    assert_eq!((ui.get_current(), ui.get_found_at()), (2, 4));
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!((ui.get_current(), ui.get_found_at()), (0, 1));
+    press(&ui, &[Key::Shift.into(), Key::Return.into()]);
+    assert_eq!((ui.get_current(), ui.get_found_at()), (2, 4));
+
+    // From another slide it goes on there.
+    ui.invoke_navigate(1);
+    press(&ui, &[Key::F3.into()]);
+    assert_eq!((ui.get_current(), ui.get_found_at()), (1, 2));
+
+    ui.set_find_case(true);
+    ui.invoke_find("Tide".into());
+    assert_eq!(ui.get_found_count(), 1);
+    ui.invoke_find("whale".into());
+    assert_eq!((ui.get_found_count(), ui.get_found_at()), (0, 0));
+    ui.set_find_text("whale".into());
+    assert_eq!(ui.get_find_status(), "No results");
+    ui.set_ui_rtl(true);
+    assert_eq!(ui.get_find_status(), "لا نتائج");
+
+    press(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_finding() && ui.get_canvas_has_focus());
+    assert_eq!(ui.get_found_count(), 0);
+}
+
+#[test]
+fn replace_shows_the_place_first_and_all_is_one_step() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "h".into()]);
+    assert!(ui.get_find_replacing());
+    ui.set_find_exact(false);
+    ui.set_find_text("احمد".into());
+    ui.invoke_find("احمد".into());
+    assert_eq!((ui.get_current(), ui.get_found_count()), (1, 1));
+    ui.invoke_replace_one("سالم".into());
+    assert_eq!(ui.get_body(), "سالم والمد");
+    assert_eq!(ui.get_found_count(), 0);
+
+    ui.invoke_navigate(0);
+    ui.invoke_find("tide".into());
+    ui.invoke_navigate(2);
+    // The place is on another slide: this only shows the next one here.
+    ui.invoke_replace_one("tide pool".into());
+    assert_eq!((ui.get_current(), ui.get_found_at()), (2, 3));
+    assert_eq!(ui.get_body(), "tide two, tide three");
+    ui.invoke_replace_one("tide pool".into());
+    assert_eq!(ui.get_body(), "tide pool two, tide three");
+    // On to the next, not into the new text again.
+    assert_eq!(ui.get_found_at(), 4);
+
+    ui.invoke_replace_all("wave".into());
+    assert_eq!((ui.get_replaced(), ui.get_found_count()), (4, 0));
+    assert_eq!(ui.get_find_status(), "4 replaced");
+    assert_eq!(ui.get_body(), "wave pool two, wave three");
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_body(), "tide pool two, tide three");
+    assert_eq!(ui.get_found_count(), 4);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_dirty());
+    press(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_finding());
+}
+
+#[test]
+fn a_long_search_is_not_cut() {
+    let ui = window();
+    let long = format!("{}end", "word ".repeat(60));
+    ui.invoke_notes_changed(long.as_str().into());
+    press(&ui, &[Key::Control.into(), "h".into()]);
+    ui.invoke_find(long.as_str().into());
+    assert_eq!(ui.get_found_count(), 1);
+    ui.invoke_replace_all("short".into());
+    assert_eq!(ui.get_notes(), "short");
+    // Text that only starts the same is something else.
+    ui.invoke_notes_changed(format!("{}other", "word ".repeat(60)).into());
+    ui.invoke_find(long.as_str().into());
+    assert_eq!(ui.get_found_count(), 0);
+}
+
+#[test]
+fn a_failed_edit_does_not_leave_the_old_search() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "h".into()]);
+    ui.set_find_text("tide".into());
+    ui.invoke_find("tide".into());
+    assert_eq!(ui.get_found_count(), 4);
+    ui.invoke_draft(Geometry::Width, "wide".into());
+    ui.set_find_text("three".into());
+    ui.invoke_find("three".into());
+    assert_eq!(ui.get_found_count(), 0);
+    ui.invoke_replace_all("gone".into());
+    assert_eq!(ui.get_body(), "Tide one");
+    // Enter looks for what the box says now.
+    ui.invoke_find_step(1);
+    assert_eq!((ui.get_found_count(), ui.get_current()), (1, 2));
+}
+
+#[test]
+fn the_keys_work_on_an_arabic_keyboard() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "ب".into()]);
+    assert!(ui.get_finding() && !ui.get_find_replacing());
+    press(&ui, &[Key::Escape.into()]);
+    press(&ui, &[Key::Control.into(), "ا".into()]);
+    assert!(ui.get_finding() && ui.get_find_replacing());
+}

@@ -13,6 +13,7 @@ use std::{
     },
 };
 pub mod edit;
+pub mod find;
 pub mod loss;
 mod odp;
 mod paint;
@@ -304,6 +305,9 @@ pub struct Slide {
     pub paragraphs: Vec<Paragraph>,
     pub jumps: Vec<(Box2, usize)>,
     pub truncated: bool,
+    /// The lines of the paragraphs, as they were drawn.
+    #[doc(hidden)]
+    pub lines: Vec<typography::TextLine>,
 }
 impl Slide {
     fn new(w: f32, h: f32, hidden: bool) -> Result<Self> {
@@ -317,12 +321,19 @@ impl Slide {
             notes: String::new(),
             paragraphs: vec![],
             jumps: vec![],
+            lines: vec![],
             truncated: false,
         })
     }
     fn append_layer(&mut self, layer: &Slide) {
         self.page.items.extend_from_slice(&layer.page.items);
         self.page.links.extend_from_slice(&layer.page.links);
+        let first = self.paragraphs.len();
+        self.lines
+            .extend(layer.lines.iter().cloned().map(|mut line| {
+                line.paragraph += first;
+                line
+            }));
         self.paragraphs.extend_from_slice(&layer.paragraphs);
         self.jumps.extend_from_slice(&layer.jumps);
         self.truncated |= layer.truncated;
@@ -381,6 +392,7 @@ impl<'a> Budget<'a> {
         }
         s.notes.len()
             + s.jumps.len() * 32
+            + s.lines.iter().map(|line| line.bytes()).sum::<usize>()
             + weight(&s.page.items)
             + s.paragraphs
                 .iter()
@@ -400,6 +412,7 @@ impl<'a> Budget<'a> {
             s.page.links = vec![];
             s.paragraphs = vec![];
             s.jumps = vec![];
+            s.lines = vec![];
             s.truncated = true;
         }
     }

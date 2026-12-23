@@ -92,7 +92,53 @@ impl OutlineBuilder for Pen<'_> {
     }
 }
 
+/// A line of a paragraph where it was drawn.
+#[derive(Debug, Clone)]
+pub struct TextLine {
+    /// Its paragraph on the slide, and where the text starts in it after the
+    /// bullet or number.
+    pub paragraph: usize,
+    pub start: usize,
+    x: f32,
+    top: f32,
+    height: f32,
+    line: nosos_text::Line,
+    turned: Transform,
+}
+impl TextLine {
+    /// Where a part of the text is on the slide. Turned text gets the upright
+    /// box around it.
+    pub fn areas(&self, part: std::ops::Range<usize>) -> impl Iterator<Item = Box2> {
+        self.line.selection(part).into_iter().filter_map(|x| {
+            let area = usvg::tiny_skia_path::Rect::from_ltrb(
+                self.x + x.start,
+                self.top,
+                self.x + x.end,
+                self.top + self.height,
+            )?;
+            let area = area.transform(self.turned)?;
+            Some(Box2::new(
+                area.left(),
+                area.top(),
+                area.width(),
+                area.height(),
+            ))
+        })
+    }
+
+    pub fn turn(&mut self, by: Transform) {
+        self.turned = self.turned.post_concat(by);
+    }
+
+    pub fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.line.carets.len() * std::mem::size_of::<nosos_text::Caret>()
+    }
+}
+
 struct PlacedLine {
+    /// Where the text starts in its paragraph; none for a bullet.
+    start: Option<usize>,
     para: usize,
     x: f32,
     y: f32,
@@ -271,6 +317,7 @@ pub fn layout(
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
+                    start: None,
                     line: b_line,
                 });
                 h += advance;
@@ -374,6 +421,7 @@ pub fn layout(
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
+                    start: None,
                     line: b_line,
                 });
             }
@@ -382,6 +430,7 @@ pub fn layout(
                 x,
                 y: h + ascent,
                 span_offset: body_span_offset,
+                start: Some(text.len() - body_text.len()),
                 line,
             });
             h += advance;
@@ -399,8 +448,21 @@ pub fn layout(
                 _ => 0.,
             }
     };
-    for placed in lines {
-        let mut glyphs = placed.line.glyphs.into_iter().peekable();
+    for mut placed in lines {
+        let glyphs = std::mem::take(&mut placed.line.glyphs);
+        if let Some(start) = placed.start {
+            let (ascent, descent) = (placed.line.metrics.ascent, placed.line.metrics.descent);
+            s.lines.push(TextLine {
+                paragraph: s.paragraphs.len() + placed.para,
+                start,
+                x: placed.x,
+                top: b.y + dy + placed.y - ascent,
+                height: ascent + descent,
+                line: placed.line,
+                turned: Transform::identity(),
+            });
+        }
+        let mut glyphs = glyphs.into_iter().peekable();
         while let Some(first) = glyphs.peek() {
             let span = first.span;
             let mut pb = PathBuilder::new();

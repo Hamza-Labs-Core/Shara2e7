@@ -35,6 +35,8 @@ To work on several objects, drag a box around them, hold **Shift** while you cli
 
 From the keyboard, **Tab** goes from object to object on the slide, and the arrows move the selected one by 8 pixels, or by 1 with **Ctrl**.
 
+**Ctrl+F** finds text on all slides and in the notes, and **Ctrl+H** replaces it. **Enter** or **F3** goes to the next place, with **Shift** to the one before, and **Esc** closes the bar. Arabic is found without its vowel signs, tatweel and kinds of alef, unless you choose exact letters. **Replace all** is one undo step.
+
 **Ctrl+S** saves the open presentation. New presentations and other formats open **Save as**. Use **Ctrl+Shift+S** or **F12** to choose a new `.pptx` path. The new version is written beside the file, read back and only then put in its place. Changing a slide's background or hiding it leaves everything else in the file as it was. Other edits write the slides again: when that would lose something, such as animations, comments or a theme, a dialog lists each kind with its slides, and says which slides become pictures. You can save a copy, replace the file or cancel. The same dialog asks when another program changed the file. If a save was cut short, the next time you open the file the app offers the other version once. **Save as** and **Export** never replace a file: enter an unused name. Relative paths use the launch directory. **Export** leaves the saved revision unchanged.
 
 **Save as** and **Export** show the same list before they ask for a name, when the new file would leave something out.
