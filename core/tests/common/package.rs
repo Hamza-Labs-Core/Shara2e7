@@ -57,6 +57,7 @@ impl Package {
                 rtl: true,
                 col_widths: vec![200., 200.],
                 rows: vec![TableRow {
+                    origin: Default::default(),
                     height: 80.,
                     cells: vec![
                         TableCell::text("المدينة", true),
