@@ -11,7 +11,7 @@
 //!    handoff, and failed handoff recovery in BOTH `EditorWindow` and `ViewerWindow`
 //! 3. Safe default Save As / Export paths, rejecting Save/Export inside the managed
 //!    install dir (bilingual error, deck stays dirty), and blocking update handoff when
-//!    the open presentation or existing `.pptx` files reside inside the install dir
+//!    the open presentation is inside the install dir while allowing closed files
 //! 4. Dirty presentation -> save -> palette "Check for updates" restoring `Available`
 //!    (never auto-installing/exiting) until explicit "Update now"
 //! 5. Pending inspector draft flushed before handoff and safely blocking if dirty
@@ -632,7 +632,7 @@ fn install_dir_save_rejection_and_handoff_protection() {
     assert!(ui.invoke_save_to(safe_save.to_string_lossy().as_ref().into(), false));
     assert!(!ui.get_dirty());
 
-    // 3. Stage update, then place an existing legacy .pptx inside install_dir -> handoff blocked!
+    // A personal file is safe to carry over. The open document is still protected.
     ui.invoke_check_updates();
     pump_until("Available for install-dir guard", || {
         ui.get_update_phase() == UpdatePhase::Available
@@ -640,22 +640,6 @@ fn install_dir_save_rejection_and_handoff_protection() {
     let legacy_file = install_dir.join("legacy-deck.pptx");
     std::fs::write(&legacy_file, b"legacy").unwrap();
 
-    ui.invoke_install_update();
-    pump();
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-    assert!(ui.get_update_message().contains("installation folder"));
-    assert!(!ui.get_update_installing());
-    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-
-    // Switching to Arabic updates the blocked notice to Arabic.
-    ui.set_ui_rtl(true);
-    pump();
-    assert!(ui.get_update_message().contains("مجلد تثبيت التطبيق"));
-    ui.set_ui_rtl(false);
-    pump();
-
-    // Remove the stray file -> handoff is still blocked if open document_path points into install_dir.
-    std::fs::remove_file(&legacy_file).unwrap();
     ui.set_document_path(
         install_dir
             .join("open.pptx")
@@ -667,13 +651,14 @@ fn install_dir_save_rejection_and_handoff_protection() {
     pump();
     assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
     assert!(ui.get_update_message().contains("installation folder"));
+    assert!(ui.get_update_message().contains("open.pptx"));
     assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
 
-    // Once open document is outside install_dir and install_dir has no presentations, handoff succeeds!
+    // Leave the unrelated legacy presentation in place.
     ui.set_document_path(safe_save.to_string_lossy().as_ref().into());
     backend.release_handoff(Ok(()));
     ui.invoke_install_update();
-    pump_until("handoff proceeds after clearing install_dir", || {
+    pump_until("handoff proceeds with a personal file", || {
         exits.load(Ordering::SeqCst) == 1
     });
 
@@ -880,7 +865,7 @@ impl UpdateBackend for ReplacementBoundaryBackend {
     }
 }
 
-fn replacement_boundary_aborts_and_unfreezes_when_presentation_appears_in_install_dir() {
+fn replacement_boundary_allows_a_late_presentation() {
     let dir = TempDirGuard::new("boundary");
     let config = test_config_in(dir.path());
     let install_dir = config.install_dir.clone();
@@ -922,24 +907,12 @@ fn replacement_boundary_aborts_and_unfreezes_when_presentation_appears_in_instal
     std::fs::write(install_dir.join("appeared-late.pptx"), b"deck").unwrap();
     backend.release();
 
-    pump_until("boundary abort transitions to Blocked", || {
-        ui.get_update_phase() == UpdatePhase::Blocked
-    });
-    assert!(
-        !backend.replaced.load(Ordering::SeqCst),
-        "destructive replacement must be aborted before executing"
+    pump_until("handoff completes", || exits.load(Ordering::SeqCst) == 1);
+    assert!(backend.replaced.load(Ordering::SeqCst));
+    assert_eq!(
+        std::fs::read(install_dir.join("appeared-late.pptx")).unwrap(),
+        b"deck"
     );
-    assert_eq!(exits.load(Ordering::SeqCst), 0);
-    assert!(
-        !ui.get_update_installing(),
-        "editing must unfreeze cleanly when boundary revalidation blocks handoff"
-    );
-    assert!(ui.get_update_message().contains("installation folder"));
-
-    // Verify editing is truly unfrozen again.
-    ui.invoke_action(Command::TextBox);
-    assert!(ui.get_selection().active);
-    assert!(ui.get_dirty());
 }
 
 fn reachable_ui_cancel_and_dismissal_resurrection_race() {
@@ -1277,7 +1250,7 @@ fn production_update_controller_hardening_guarantees() {
     dirty_save_palette_check_stays_available_until_explicit_update_now();
     pending_inspector_draft_flushed_and_blocks_before_handoff();
     post_handoff_revalidation_aborts_exit_if_presentation_mutated();
-    replacement_boundary_aborts_and_unfreezes_when_presentation_appears_in_install_dir();
+    replacement_boundary_allows_a_late_presentation();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer();
     in_place_post_replacement_relaunch_failure_disables_superseded_controller();
