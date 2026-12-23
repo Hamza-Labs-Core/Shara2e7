@@ -191,7 +191,6 @@ fn picture_tools() {
     shara2e7_slint::document_fonts().unwrap();
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
     kept(Path::new(&dir), &docs);
-    text_format(Path::new(&dir), &docs);
     for (lang, file) in [("ar", "مرافئ.pptx"), ("en", "Tideline.pptx")] {
         let source = docs.join(file);
         let deck = shara2e7_core::open(&std::fs::read(&source).unwrap()).unwrap();
@@ -253,4 +252,8 @@ fn picture_tools() {
         std::fs::remove_file(picture).unwrap();
         ui.hide().unwrap();
     }
+    // Last: from here on, slides use the fonts of the computer.
+    shara2e7_core::use_installed_fonts();
+    shara2e7_core::wait_for_fonts();
+    text_format(Path::new(&dir), &docs);
 }

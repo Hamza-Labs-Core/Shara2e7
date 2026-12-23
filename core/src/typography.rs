@@ -239,26 +239,42 @@ impl PlacedLine {
             .collect()
     }
 
-    /// The lines under the text and through it.
+    /// The lines under the text and through it. Letters of several fonts, such
+    /// as Latin and Arabic ones, share a line without a step in it.
     fn strokes(&self, p: &Paragraph, y: f32) -> Vec<Item> {
-        let mut out = vec![];
-        for (marks, color, style, x) in self.marked(p) {
+        let marked: Vec<_> = self.marked(p).collect();
+        let (mut under, mut thick) = (0_f32, 0_f32);
+        for (_, _, style, _) in marked.iter().filter(|(marks, ..)| marks.underline) {
             let metrics = style.font.metrics(style.size);
-            let thick = metrics.underline_thickness.max(style.size / 40.);
-            let mut line = |middle: f32| {
+            thick = thick.max(metrics.underline_thickness.max(style.size / 40.));
+            // Some fonts have it on the feet of the letters.
+            under = under.max(metrics.underline.max(style.size * 0.1));
+        }
+        let through = |size: f32| {
+            marked
+                .iter()
+                .filter(|(marks, _, style, _)| marks.strike && style.size == size)
+                .filter_map(|(_, _, style, _)| {
+                    let face = style.font.try_face()?;
+                    let at = f32::from(face.strikeout_metrics()?.position);
+                    Some(at * size / f32::from(face.units_per_em()))
+                })
+                .fold(0., f32::max)
+        };
+        let mut out = vec![];
+        for (marks, color, style, x) in &marked {
+            let mut line = |middle: f32, thick: f32| {
                 let area = [x.start, middle - thick / 2., x.end, middle + thick / 2.];
-                out.extend(block(PresetPathFill::None, color, area));
+                out.extend(block(PresetPathFill::None, *color, area));
             };
             if marks.underline {
-                line(y + metrics.underline);
+                line(y + under, thick);
             }
             if marks.strike {
-                let through = style.font.try_face().and_then(|face| {
-                    let at = face.strikeout_metrics()?.position;
-                    Some(f32::from(at) * style.size / f32::from(face.units_per_em()))
-                });
                 // Some fonts have a zero there, which is no place for it.
-                line(y - through.filter(|up| *up > 0.).unwrap_or(style.size * 0.28));
+                let up = through(style.size);
+                let up = if up > 0. { up } else { style.size * 0.28 };
+                line(y - up, style.size / 20.);
             }
         }
         out
