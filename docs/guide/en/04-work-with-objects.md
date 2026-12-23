@@ -19,7 +19,7 @@ PNG, JPEG, GIF, BMP and WebP files work. A very large picture is made smaller: o
 
 ## Select an object
 
-Click it. A frame with handles shows which object is selected. The inspector then shows its position, text and colours. Open the inspector with **Inspector** in the status bar.
+Click it. A frame with handles shows which object is selected. The inspector then shows its position, text and colors. Open the inspector with **Inspector** in the status bar.
 
 From the keyboard, press <kbd>Tab</kbd> to go from object to object, and <kbd>Shift+Tab</kbd> to go back.
 
@@ -32,7 +32,7 @@ To select several objects:
 ## Copy, cut and paste
 
 - Press <kbd>Ctrl+C</kbd> to copy the selected objects, <kbd>Ctrl+X</kbd> to cut them, and <kbd>Ctrl+V</kbd> to paste them. This also works between two Shara2e7 windows.
-- Press <kbd>Ctrl+Shift+V</kbd> to paste with the colours and font of the current slide.
+- Press <kbd>Ctrl+Shift+V</kbd> to paste with the colors and font of the current slide.
 - Press <kbd>Ctrl+D</kbd> to duplicate the selected objects.
 
 With no object selected, these keys work on the slide. Text you copied in another app becomes a text box.
@@ -55,7 +55,7 @@ Select two or more objects and press <kbd>Ctrl+G</kbd>, or click **Group** in th
 
 ## Align objects
 
-Select the objects. In the inspector, click a button to line up their sides or centres, or to make the gaps between them equal. The objects line up with each other, or with the slide when **Align to the slide** is on.
+Select the objects. In the inspector, click a button to line up their sides or centers, or to make the gaps between them equal. The objects line up with each other, or with the slide when **Align to the slide** is on.
 
 ## Stack objects
 
@@ -103,23 +103,23 @@ A row becomes higher when its text needs more room. When a table is selected tog
 - Click **Align right**, **Align center**, **Align left** or **Justify**. Justified text fills the whole width of its lines.
 - Click **Bulleted list** to turn bullets on or off.
 
-## Colours
+## Colors
 
-In the inspector, click a colour:
+In the inspector, click a color:
 
-- **Ink** changes the colour of the text.
-- **Highlight** is the colour behind the text. Click **No highlight** to remove it.
-- **Fill** and **Stroke** change the inside and the outline of a shape. Click **No colour** to remove them.
+- **Ink** changes the color of the text.
+- **Highlight** is the color behind the text. Click **No highlight** to remove it.
+- **Fill** and **Stroke** change the inside and the outline of a shape. Click **No color** to remove them.
 - **Slide background** changes the background of the slide.
 
-For any other colour, click the palette button beside the heading. The box that opens has:
+For any other color, click the palette button beside the heading. The box that opens has:
 
-- the ten colours of the theme of this slide, in the first row,
-- sixty other colours,
-- a field and a strip to mix a colour, with the mouse or the arrow keys,
+- the ten colors of the theme of this slide, in the first row,
+- sixty other colors,
+- a field and a strip to mix a color, with the mouse or the arrow keys,
 - a box for a code such as `#1D4ED8`.
 
-Click **Apply** to use the colour. A transparent fill, outline or text stays as transparent as it was. A theme colour is used as it is now: it does not change when the theme changes later.
+Click **Apply** to use the color. A transparent fill, outline or text stays as transparent as it was. A theme color is used as it is now: it does not change when the theme changes later.
 
 ## If an edit is not made
 
