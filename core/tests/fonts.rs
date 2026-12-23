@@ -11,7 +11,11 @@ use shara2e7_core::{
 #[cfg(not(feature = "bundled-fonts"))]
 mod common;
 #[allow(dead_code)]
+#[path = "common/package.rs"]
+mod package;
+#[allow(dead_code)]
 mod samples;
+use package::Package;
 
 const SLIDE: &str = "ppt/slides/slide1.xml";
 const OWN: &str = r#"<a:latin typeface="Quay &amp; Pier"/><a:ea typeface="MS Mincho"/><a:cs typeface="Traditional Arabic"/>"#;
@@ -110,14 +114,25 @@ fn every_script_has_the_font_the_file_names() {
     assert!(s.missing_fonts().is_empty());
 }
 
+/// A file that can't be put together again is written from its objects.
 #[test]
 fn a_file_built_again_has_the_same_fonts() {
-    let deck = open(&zip_up(&file())).unwrap();
-    let (s, _) = DeckSession::import_apart(&deck, |_| panic!("a picture")).unwrap();
-    assert_eq!(fonts(&s, 0), expected());
-    let saved = save("fonts-apart.pptx", &s);
-    assert!(text(&saved, SLIDE).contains(OWN));
-    assert_eq!(fonts(&read(&saved), 0), expected());
+    let package = Package::plain()
+        .swap(
+            SLIDE,
+            "</a:solidFill></a:rPr>",
+            &format!("</a:solidFill>{OWN}</a:rPr>"),
+        )
+        .swap(
+            "ppt/theme/theme1.xml",
+            r#"<a:minorFont><a:latin typeface="DejaVu Sans"/>"#,
+            r#"<a:minorFont><a:latin typeface="Palatino Linotype"/>"#,
+        );
+    let saved = save("fonts-apart.pptx", &package.import_apart());
+    let xml = text(&saved, SLIDE);
+    assert!(xml.contains(OWN), "{xml}");
+    // The theme is not written, so the text has to name its font.
+    assert!(xml.contains(r#"<a:latin typeface="Palatino Linotype"/>"#));
 }
 
 #[test]
@@ -170,9 +185,15 @@ fn fonts_travel_with_their_text() {
             all.position(|el| el.id == ids[0]).unwrap()
         };
         let place = at(&to);
-        assert_eq!(fonts(&to, place)[0], expected()[0], "{name}");
+        // With the design of the slide it comes to, text has the font of that
+        // slide, and an empty one names none.
+        let own = match design {
+            Design::Keep => expected()[0].clone(),
+            Design::Target => TextFont::default(),
+        };
+        assert_eq!(fonts(&to, place)[0], own, "{name}");
         let saved = read(&save(&format!("fonts-pasted-{name}.pptx"), &to));
-        assert_eq!(fonts(&saved, place)[0], expected()[0], "{name}");
+        assert_eq!(fonts(&saved, place)[0], own, "{name}");
         if design == Design::Keep {
             let heading = &fonts(&saved, place)[2];
             assert_eq!(heading.latin.as_deref(), Some("Georgia"));
