@@ -4,7 +4,8 @@
 //! `maktab_kit::update::reopen` keeps one record for each window an update
 //! closed: its file, and the view written by [`view`].
 use crate::{
-    EditorWindow, editor, editor::open_deck_with, editor_with_updater, update::UpdateInjection,
+    EditorWindow, editor, editor::open_deck_with, editor_with_updater, launch,
+    update::UpdateInjection,
 };
 use anyhow::Result;
 use maktab_kit::{
@@ -21,7 +22,8 @@ use std::{
 };
 
 /// The window of a start of the app with `args`: on `file`, on a presentation
-/// an update closed, or on a blank one. Only a start without arguments brings
+/// an update closed, or on a blank one, with the look that [`launch::look`]
+/// finds in the arguments. Only a start without arguments brings
 /// presentations back; the Kit starts the app again for each further one.
 pub fn start_window(
     args: &[OsString],
@@ -42,12 +44,10 @@ pub fn start_window(
         Some(file) => open(&file, updates)?,
         None => bring_back(closed, failed, updates)?,
     };
-    // Another file gets another window, as when it is opened on the desktop.
-    ui.on_open_file(|path| {
-        std::env::current_exe()
-            .and_then(|app| std::process::Command::new(app).arg(path.as_str()).spawn())
-            .is_ok()
-    });
+    if let (Some(look), _) = launch::look(args) {
+        look.apply(&ui);
+    }
+    launch::install(&ui);
     Ok(ui)
 }
 

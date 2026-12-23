@@ -30,6 +30,7 @@
 | <kbd>Ctrl+Z</kbd> | تراجع |
 | <kbd>Ctrl+Y</kbd>، <kbd>Ctrl+Shift+Z</kbd> | إعادة |
 | <kbd>Ctrl+V</kbd> | لصق صورة |
+| <kbd>Ctrl+N</kbd> | عرض تقديمي جديد في نافذة مستقلة |
 | <kbd>Ctrl+S</kbd> | حفظ |
 | <kbd>Ctrl+Shift+S</kbd>، <kbd>F12</kbd> | حفظ باسم |
 | <kbd>Enter</kbd> | تأكيد مربع الحفظ |

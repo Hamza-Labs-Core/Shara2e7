@@ -8,11 +8,14 @@ use maktab_kit::update::{
     peers::{Handoff, Initiator, Progress, Stopped},
 };
 use shara2e7_slint::{
-    Command as Edit, EditorWindow, UpdatePhase,
+    Command as Edit, EditorWindow, UpdatePhase, launch,
     reopen::start_window,
     update::{RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, parse_release_public_key},
 };
-use slint::ComponentHandle;
+use slint::{
+    ComponentHandle, SharedString,
+    platform::{Key, WindowEvent},
+};
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
@@ -43,7 +46,8 @@ fn main() {
         None => {
             every_window_comes_back_once_and_any_cancel_keeps_them_all();
             nothing_closes_while_the_records_cannot_be_written();
-            println!("windows: 2 passed");
+            another_window_takes_over_the_look_and_leaves_this_one_alone();
+            println!("windows: 3 passed");
         }
     }
 }
@@ -147,8 +151,26 @@ fn window(root: &Path) {
             }
         }),
     };
-    let file = args.first().map(PathBuf::from);
+    let (look, rest) = launch::look(&args);
+    let file = rest.first().map(PathBuf::from);
     let ui = start_window(&args, file, || Ok(config(root, &version)), Some(updates)).unwrap();
+    if look.is_some() {
+        // Another window of the test started this one.
+        let mut line = format!(
+            "{}|{}|rtl={}|dark={}|dirty={}",
+            ui.get_document_name(),
+            ui.get_count(),
+            ui.get_ui_rtl(),
+            ui.get_dark(),
+            ui.get_dirty()
+        );
+        if !ui.get_read_only() {
+            ui.invoke_action(Edit::TextBox);
+            line += &format!("|text rtl={}", ui.get_selection().rtl);
+        }
+        append(&root.join("opened"), &line);
+        return;
+    }
     if name == "start" {
         let line = format!(
             "{}|{}|{}|{}|{}|{}",
@@ -230,6 +252,31 @@ fn act(ui: &EditorWindow, root: &Path, name: &str, checked: &Cell<bool>) {
             assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), false));
             ui.invoke_update_answer(true);
         }
+    }
+    if told("new") {
+        ui.invoke_focus_canvas();
+        let control = SharedString::from(Key::Control);
+        let press = |text: SharedString| {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+        };
+        let release = |text: SharedString| {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        // The same key on an Arabic keyboard.
+        let letter = if ui.get_ui_rtl() { "ى" } else { "n" };
+        press(control.clone());
+        press(letter.into());
+        release(letter.into());
+        release(control);
+    }
+    if told("open") {
+        let path = root.join("B.pptx");
+        assert!(ui.invoke_open_file(path.to_string_lossy().as_ref().into()));
+    }
+    if told("arabic") {
+        ui.set_ui_rtl(true);
+        ui.set_dark(true);
     }
     if told("close") {
         slint::quit_event_loop().unwrap();
@@ -479,4 +526,36 @@ fn nothing_closes_while_the_records_cannot_be_written() {
     until("both to end", || app.running().is_empty());
     assert_eq!(app.log("A").last().unwrap(), "closed for the update");
     assert_eq!(lines(&app.root.join("replaced")).len(), 1);
+}
+
+fn another_window_takes_over_the_look_and_leaves_this_one_alone() {
+    let mut app = App::new("another");
+    app.start("C", "0.1.0", None);
+    app.until("C", "dirty=true");
+    let told = |app: &App, order: &str, starts: usize| {
+        app.order(order);
+        until("another window", || app.opened().len() == starts);
+    };
+    told(&app, "C.new", 1);
+    assert_eq!(
+        app.opened(),
+        ["|1|rtl=false|dark=false|dirty=false|text rtl=false"]
+    );
+    app.order("C.arabic");
+    until("the other language", || !app.root.join("C.arabic").exists());
+    told(&app, "C.new", 2);
+    told(&app, "C.open", 3);
+    assert_eq!(
+        app.opened(),
+        [
+            "B.pptx|6|rtl=true|dark=true|dirty=false",
+            "|1|rtl=false|dark=false|dirty=false|text rtl=false",
+            "|1|rtl=true|dark=true|dirty=false|text rtl=true",
+        ]
+    );
+    // The first window still holds its unsaved work.
+    assert_eq!(app.running(), ["C"]);
+    assert_eq!(app.log("C").len(), 1);
+    app.order("C.close");
+    until("the window to end", || app.running().is_empty());
 }

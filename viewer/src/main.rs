@@ -371,6 +371,15 @@ fn start(
     updates: impl FnOnce() -> Result<UpdateConfig, UpdateError>,
 ) -> Result<Start> {
     shara2e7_slint::document_fonts()?;
+    // Another window of the app started this one.
+    if let (Some(_), rest) = shara2e7_slint::launch::look(args) {
+        ensure!(rest.len() <= 1, "usage: shara2e7 [FILE]");
+        let file = rest.first().map(PathBuf::from);
+        return Ok(Start::Window {
+            ui: shara2e7_slint::reopen::start_window(args, file, updates, None)?,
+            picture: None,
+        });
+    }
     let rest = args.get(1..).unwrap_or_default();
     let (source, picture) = match args.first().and_then(|a| a.to_str()) {
         Some("new") => return run_cli_new(rest).map(|()| Start::Done),
@@ -618,6 +627,23 @@ mod tests {
                 assert_eq!(ui.get_document_path(), file.to_string_lossy().as_ref());
                 assert_eq!(ui.get_count(), slides);
                 assert!(!ui.get_dirty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_opened_from_another_takes_over_its_look() {
+        i_slint_backend_testing::init_no_event_loop();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Tideline.pptx");
+        for (look, rtl, dark) in [("en-dark", false, true), ("ar-light", true, false)] {
+            let look = OsString::from(format!("--window={look}"));
+            let blank = window(&[&look]);
+            assert!(blank.get_document_name().is_empty() && !blank.get_dirty());
+            assert_eq!(blank.get_count(), 1);
+            let opened = window(&[&look, file.as_os_str()]);
+            assert_eq!(opened.get_document_name(), "Tideline.pptx");
+            for ui in [blank, opened] {
+                assert_eq!((ui.get_ui_rtl(), ui.get_dark()), (rtl, dark));
             }
         }
     }

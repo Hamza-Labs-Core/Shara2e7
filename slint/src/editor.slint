@@ -363,7 +363,9 @@ export component EditorWindow inherits Window {
         root.writing = false; root.confirm-close = false; root.losing = ""; root.picking = 0; keys.focus();
     }
     // Every entry is an existing command of the editor; nothing here is new.
+    // The first four are the File menu.
     out property <[PaletteItem]> palette: [
+        { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
@@ -435,7 +437,8 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing { return; }
-        if id == 0 { root.quick-save(false); }
+        if id == 102 { root.new-window(); }
+        else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
@@ -493,6 +496,7 @@ export component EditorWindow inherits Window {
         titlebar := TitleBar {
             x: 0px; y: 0px; width: parent.width;
             app: 3;
+            show-file: !root.update-installing;
             show-save: !root.locked;
             show-language: true;
             can-rename: false;
@@ -591,6 +595,7 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
+                    if !e.modifiers.shift && !e.modifiers.alt && (e.text == "n" || e.text == "N" || e.text == "ى") { root.new-window(); return accept; }
                     if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
@@ -1303,6 +1308,16 @@ export component EditorWindow inherits Window {
     callback answer-recovered(bool);
     /// Open a file in a window of its own. False when it could not start.
     callback open-file(string) -> bool;
+    /// Start a window on a new presentation. False when it could not start.
+    callback new-presentation() -> bool;
+    function new-window() {
+        if root.update-installing || root.modal || root.presenting { return; }
+        if !root.new-presentation() {
+            root.error = root.ui-rtl ? "تعذّر فتح نافذة أخرى. أغلق بعض البرامج ثم حاول مرة أخرى."
+                : "Could not open another window. Close some programs and try again.";
+        }
+        keys.focus();
+    }
     public function quick-save(confirmed: bool) {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }

@@ -109,6 +109,8 @@ export component TitleBar inherits Rectangle {
     in property <bool> unsaved;
     /// Show the quick-save button (only for apps that save documents).
     in property <bool> show-save;
+    /// Show the File menu, also while nothing can be saved.
+    in property <bool> show-file;
     /// Show the language button (only for apps that switch Arabic and English).
     in property <bool> show-language;
     /// Let the user rename the document by clicking its title.
@@ -222,17 +224,17 @@ export component TitleBar inherits Rectangle {
             }
         }
         Rectangle { width: 1px; height: 16px; background: Tokens.border-card; }
-        if root.show-save: Button {
-            enabled: root.commands.length > 2;
+        if root.show-file: Button {
+            enabled: root.commands.length > 3;
             width: 28px; label: Tokens.rtl ? "ملف" : "File";
             trigger => { file-menu.show(); }
             Icon { x: 6px; y: 6px; width: 16px; height: 16px; icon: SlideIcons.file; color: Tokens.ink; }
             file-menu := PopupWindow {
-                y: 30px; width: 198px; height: 116px;
+                y: 30px; width: 198px; height: 152px;
                 Rectangle { background: Tokens.panel; border-color: Tokens.border-card; border-width: 1px; }
                 VerticalLayout {
                     padding: 4px;
-                    for id in [0,1,2]: Button {
+                    for id in [0,1,2,3]: Button {
                         height: 36px; width: 190px;
                         label: Tokens.rtl ? root.commands[id].ar : root.commands[id].en;
                         trigger => { file-menu.close(); root.command(root.commands[id].id); }
@@ -249,7 +251,7 @@ export component TitleBar inherits Rectangle {
         title := Rectangle {
             visible: root.document != "" || root.editing;
             width: self.visible ? min(title-text.preferred-width + 12px,
-                max(40px, start.width - switcher.width - (root.show-save ? 104px : 30px) - badge.width)) : 0px;
+                max(40px, start.width - switcher.width - 30px - (root.show-file ? 37px : 0px) - (root.show-save ? 37px : 0px) - badge.width)) : 0px;
             height: 24px;
             border-radius: 4px;
             border-width: 1px;

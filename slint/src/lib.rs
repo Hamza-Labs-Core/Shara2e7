@@ -7,6 +7,7 @@ pub mod dark;
 mod editor;
 #[cfg(test)]
 mod icons_tests;
+pub mod launch;
 mod picker;
 pub mod reopen;
 #[cfg(test)]
