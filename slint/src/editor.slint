@@ -1123,7 +1123,7 @@ export component EditorWindow inherits Window {
                             Rectangle {
                                 visible: root.inline-open; clip: true; background: Tokens.panel;
                                 x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
-                                inline-input := TextInput {
+                                inline-input := TextInput { selection-foreground-color: white;
                                     width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
                                     enabled: !root.update-installing;
                                     read-only: root.update-installing;
@@ -1385,7 +1385,7 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := TextInput { selection-foreground-color: white; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
                             if root.save-question: Text {
                                 width: 100%; height: 100%;
