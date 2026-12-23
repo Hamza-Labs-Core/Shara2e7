@@ -11,7 +11,7 @@ use shara2e7_core::{
         DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
         TextAlign, TextFont, TextParagraph,
     },
-    write::save_pptx_atomic,
+    write::write_bytes_atomic,
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -23,6 +23,7 @@ use std::{
 mod opened;
 mod preview;
 pub mod print;
+mod saving;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +52,9 @@ enum EditValue {
 }
 
 struct State {
+    baseline: Vec<shara2e7_core::edit::EditableSlide>,
+    document: crate::store::Document,
+    recovered: Option<crate::store::Recovered>,
     pending: Option<InspectorEdit>,
     ticket: i32,
     deck: DeckSession,
@@ -503,13 +507,22 @@ impl State {
         {
             return Err(SaveFailure::Other);
         }
-        // A prior byte comparison cannot guard a subsequent rename. Publish
-        // every editor output with the writer's atomic no-replace operation.
-        save_pptx_atomic(&self.deck, path, self.source.as_deref(), false)
+
+        let (bytes, retained) = self.packed().map_err(|_| SaveFailure::Other)?;
+        if !self.reads_back(&bytes) {
+            return Err(SaveFailure::Other);
+        }
+        write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
+            self.document.saved(path.to_owned(), bytes);
+            if retained {
+                self.update_source();
+            } else {
+                self.deck.accept_losses();
+            }
+            self.source = Some(path.to_owned());
             self.deck.mark_clean();
-            self.deck.accept_losses();
         }
         Ok(())
     }
@@ -553,17 +566,32 @@ fn update(
     result.is_ok()
 }
 
-/// Open a standalone editor. The optional contributing input remains protected
-/// for the entire session, including after Save As.
+/// Open a file with its editable session ready. Saving compares the file on
+/// disk with these bytes.
+pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
+    let (deck, _) = import_deck(&shara2e7_core::open(&bytes)?)?;
+    let document = crate::store::Document::from_input(&path, bytes);
+    editor_internal(deck, Some(path), document, None, None)
+}
+
+/// Without parser bytes, Save asks for a new path. Use
+/// [`open_file`] to save in place.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
-    editor_internal(deck, source, None, None)
+    editor_internal(deck, source, Default::default(), None, None)
 }
 
 /// Open a presentation in the editor window. Its slides show at once and
 /// become editable when the import ends. A presentation the editor cannot
 /// hold stays open for reading, and the window says why.
 pub fn open_deck(deck: Deck, source: Option<PathBuf>) -> Result<EditorWindow> {
-    open_deck_with(deck, source, None)
+    open_deck_with(deck, source, Default::default(), None)
+}
+
+/// Open the bytes of a file like [`open_deck`], with Ctrl+S saving in place.
+pub fn open_file(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
+    let deck = shara2e7_core::open(&bytes)?;
+    let document = crate::store::Document::from_input(&path, bytes);
+    open_deck_with(deck, Some(path), document, None)
 }
 
 /// Open a standalone editor with an injected update backend and exit hook so
@@ -573,7 +601,7 @@ pub fn editor_with_updater(
     source: Option<PathBuf>,
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
-    editor_internal(deck, source, Some(injection), None)
+    editor_internal(deck, source, Default::default(), Some(injection), None)
 }
 
 /// The print window, over the slides as they are at that moment.
@@ -622,10 +650,11 @@ fn wire_print(ui: &EditorWindow, state: &SharedState, install_dir: Option<PathBu
     });
 }
 
-/// [`open_deck`], with an injected update backend and exit hook.
+/// [`open_deck`] of a `document`, with an injected update backend and exit hook.
 pub(crate) fn open_deck_with(
     deck: Deck,
     source: Option<PathBuf>,
+    document: crate::store::Document,
     injection: Option<crate::update::UpdateInjection>,
 ) -> Result<EditorWindow> {
     ensure!(!deck.is_empty(), "empty presentation");
@@ -633,17 +662,19 @@ pub(crate) fn open_deck_with(
     let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
     // The window opens in the shape of the first slide.
     deck.slide(0).context("missing slide")?;
-    editor_internal(session, source, injection, Some(deck))
+    editor_internal(session, source, document, injection, Some(deck))
 }
 
 fn editor_internal(
     deck: DeckSession,
     source: Option<PathBuf>,
+    document: crate::store::Document,
     injection: Option<crate::update::UpdateInjection>,
     original: Option<Deck>,
 ) -> Result<EditorWindow> {
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
+    ui.set_flattened(deck.import_flattened());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_read_only(original.is_some());
     ui.on_open_link(|link| opened::open_link(&link));
@@ -664,8 +695,12 @@ fn editor_internal(
             .as_ref()
             .into()
     });
+    let recovered = document.take_recovery(ui.get_ui_rtl());
     let state = Rc::new(RefCell::new(State {
+        baseline: deck.slides().to_vec(),
         deck,
+        document,
+        recovered,
         pending: None,
         ticket: 0,
         index: 0,
@@ -676,6 +711,8 @@ fn editor_internal(
         importing: None,
         adopted: false,
     }));
+    let offer = state.borrow().recovery_offer(ui.get_ui_rtl());
+    ui.set_can_replace(state.borrow().replaceable());
     state.borrow_mut().sync(&ui);
     let drawn = original
         .map(|deck| opened::import(&ui, &state, deck))
@@ -818,11 +855,7 @@ fn editor_internal(
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         shared.borrow().is_hidden(i as usize)
     });
-    let shared = state.clone();
-    ui.on_save_losses(move |rtl| {
-        let deck = &shared.borrow().deck;
-        shara2e7_core::loss::message(&deck.losses(), deck.slide_count(), rtl).into()
-    });
+    saving::install(&ui, &state, install_dir.clone());
     wire_print(&ui, &state, install_dir.clone());
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -846,14 +879,7 @@ fn editor_internal(
         let mut s = shared.borrow_mut();
         match s.save(path, export, save_install_dir.as_deref()) {
             Err(SaveFailure::InsideInstallDir) => {
-                ui.set_error(
-                    if ui.get_ui_rtl() {
-                        "لا يمكن الحفظ داخل مجلد تثبيت التطبيق لأنه يُستبدل عند التحديث. اختر مجلدًا آخر مثل المستندات."
-                    } else {
-                        "Cannot save inside the application installation folder because updates replace it. Choose another folder such as Documents."
-                    }
-                    .into(),
-                );
+                ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
                 return false;
             }
             Err(SaveFailure::Other) => {
@@ -870,6 +896,8 @@ fn editor_internal(
             Ok(()) => {}
         }
         if !export {
+            ui.set_can_replace(true);
+            ui.set_flattened(s.document.imported() && ui.get_flattened());
             ui.set_document_name(label(path));
             ui.set_document_path(path.to_string_lossy().as_ref().into());
             ui.set_dirty(s.deck.is_dirty());
@@ -918,6 +946,8 @@ fn editor_internal(
                 if print.get_open() {
                     print.invoke_close();
                 }
+                ui.set_save_warning(SharedString::new());
+                ui.invoke_focus_canvas();
                 ui.set_confirm_close(true);
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
@@ -941,5 +971,6 @@ fn editor_internal(
         }
     });
     ui.invoke_refresh();
+    saving::offer(&ui, offer);
     Ok(ui)
 }

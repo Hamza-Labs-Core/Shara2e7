@@ -476,6 +476,7 @@ impl PptxSource {
             return Ok(None);
         }
         let mut slide = EditableSlide {
+            fade: crate::loss::plain_fade(root.child("transition")),
             id: 0,
             origin: Some(index),
             hidden: matches!(root.a("show"), "0" | "false"),

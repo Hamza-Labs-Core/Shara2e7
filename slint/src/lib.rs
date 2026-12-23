@@ -9,10 +9,15 @@ mod icons_tests;
 pub mod reopen;
 #[cfg(test)]
 mod shots_tests;
+use maktab_kit::store;
+/// Put back a file that an interrupted save left without its name.
+pub use maktab_kit::store::restore_missing;
 #[cfg(test)]
 mod titlebar_tests;
 pub mod update;
-pub use editor::{editor, editor_with_updater, import_deck, open_deck, print};
+pub use editor::{
+    editor, editor_with_updater, import_deck, open_deck, open_editor, open_file, print,
+};
 
 use anyhow::Result;
 use shara2e7_core::{Deck, Slide};
