@@ -94,8 +94,10 @@ fn a_slide_number_stays_a_field_when_its_look_changes() {
     lines[0].runs[0].bold = true;
     s.set_shape_paragraphs(0, id, lines.clone()).unwrap();
     let xml = text(&publish("field.pptx", &s), SLIDE);
-    let bold = r#"type="slidenum"><a:rPr lang="en-US" b="1"/><a:t>1</a:t></a:fld>"#;
-    assert!(xml.contains(bold), "{xml}");
+    let field = xml.split(r#"type="slidenum">"#).nth(1).unwrap();
+    let field = field.split("</a:fld>").next().unwrap();
+    assert!(field.contains(r#"b="1""#), "{xml}");
+    assert!(field.ends_with("<a:t>1</a:t>"), "{xml}");
     assert_eq!(named(&s), []);
 
     // Another text is no slide number, and that is said.
@@ -198,20 +200,45 @@ fn a_slide_that_is_cut_and_pasted_keeps_its_links_and_comments() {
     assert_eq!(remarks.count(), 1);
     assert_eq!(named(&s), []);
 
-    // In the design of another slide it is a new slide, and that is said.
+    // In the design of its own file, it is still the same slide.
     let mut s = read(&parts);
     let html = s.copy_slides(&[0]).unwrap().html;
     s.delete_slide(0).unwrap();
     s.paste(0, &html, Design::Target).unwrap();
+    assert!(has(&save(&s), "Check the tides"));
+    assert_eq!(named(&s), []);
+}
+
+#[test]
+fn a_slide_that_is_cut_and_pasted_in_another_design_says_what_is_gone() {
+    let parts = discussed();
+    let mut s = read(&parts);
+    // The second slide comes from a presentation in other colours.
+    let mut other = file(&pages()[1..3]);
+    let theme = "ppt/theme/theme1.xml";
+    let colours = text(&other, theme).replace("AA3366", "33AA66");
+    assert_ne!(other[theme], colours.as_bytes());
+    other.insert(theme.into(), colours.into());
+    let html = read(&other).copy_slides(&[0]).unwrap().html;
+    s.paste(0, &html, Design::Keep).unwrap();
+    assert_eq!(named(&s), []);
+
+    let html = s.copy_slides(&[0]).unwrap().html;
+    s.delete_slide(0).unwrap();
+    s.paste(0, &html, Design::Target).unwrap();
     let saved = publish("cut-slide-dressed.pptx", &s);
-    assert!(has(&saved, "hlinksldjump") || named(&s).iter().any(|l| l.0 == LossKind::Links));
     assert!(!has(&saved, "Check the tides"));
-    let kinds: Vec<_> = named(&s).into_iter().map(|loss| loss.0).collect();
-    for kind in [LossKind::Comments, LossKind::CustomShows] {
-        assert!(kinds.contains(&kind), "{kinds:?}");
-    }
+    let lost = [LossKind::Comments, LossKind::Links, LossKind::CustomShows];
+    assert_eq!(named(&s), lost.map(|kind| (kind, vec![2])));
     s.accept_losses();
     assert_eq!(named(&s), []);
+    s.undo();
+    s.undo();
+
+    // With the slide still there, so is its remark.
+    s.paste(1, &html, Design::Target).unwrap();
+    assert!(has(&save(&s), "Check the tides"));
+    assert_eq!(named(&s), [(LossKind::Links, vec![3])]);
     while s.undo() {}
     assert_eq!(save(&s), parts);
 }
