@@ -153,6 +153,9 @@ impl State {
                 ) {
                     return self.crop_side(field, value);
                 }
+                if matches!(field, Geometry::RowHeight | Geometry::ColumnWidth) {
+                    return self.size_cells(field, value);
+                }
                 let locked = matches!(
                     el.kind,
                     ElementKind::Image {
@@ -239,6 +242,7 @@ impl State {
         }
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
+        self.prune_cells();
         self.look();
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
@@ -498,6 +502,8 @@ impl State {
                 self.insert(cmd, rtl)?
             }
             LockRatio | ResetCrop => self.picture_action(cmd)?,
+            RowAbove | RowBelow | ColumnLeft | ColumnRight | DeleteRows | DeleteColumns
+            | EqualRows | EqualColumns => self.table_action(cmd)?,
             Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
             | ObjectBottom | SpreadAcross | SpreadDown => self.arrange(cmd, on_slide)?,

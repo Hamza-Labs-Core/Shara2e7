@@ -3,12 +3,12 @@
 //! tools for stay objects that can be moved and deleted, and each knows the
 //! XML it came from.
 use super::{
-    editable::{Placement, crop_of, paragraphs, resolve_placeholder, table},
+    editable::{Placement, cell_look, crop_of, paragraphs, resolve_placeholder, table},
     *,
 };
 use crate::{
     edit::{
-        EditableSlide, ElementKind, KeptKind, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
+        EditableSlide, ElementKind, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
         ShapeKind, SlideElement, valid_paragraphs,
     },
@@ -59,6 +59,52 @@ fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
         [master.root_element(), layout.root_element(), slide],
     );
     Ok(theme)
+}
+
+/// How the texts of cells look at two places each, a place being the row and
+/// the column, and how many of them the table has: the style of a table gives
+/// a heading, for example, its own look. The cells go by where they start in
+/// the table. None where both looks are the same.
+pub(crate) fn restyled(
+    was: &ElementOrigin,
+    asked: &[(u32, [((usize, usize), (usize, usize)); 2])],
+) -> Result<Vec<Option<Looks>>> {
+    let mut out = vec![None; asked.len()];
+    let Some(parts) = was.deck.parts().filter(|_| !asked.is_empty()) else {
+        return Ok(out);
+    };
+    let doc = parse(parts, &was.path)?;
+    let object = doc
+        .descendants()
+        .find(|n| n.is_element() && n.range() == was.range)
+        .context("the object is not in its file")?;
+    let tbl = object.find("tbl");
+    let base = was.range.start;
+    let theme = theme_of(parts, &was.path)?;
+    let path = lead(parts, crate::keep::PRESENTATION, "tableStyles").unwrap_or_default();
+    let styles = root(parts, &path)?;
+    let styles = table_styles(styles.root());
+    let cells: HashMap<usize, N> = tbl
+        .children()
+        .filter(|n| n.tag() == "tr")
+        .flat_map(|row| row.children())
+        .filter(|n| n.tag() == "tc")
+        .map(|n| (n.range().start - base, n))
+        .collect();
+    for ((at, places), out) in asked.iter().zip(&mut out) {
+        let Some(cell) = cells.get(&(*at as usize)) else {
+            continue;
+        };
+        let looks = places.map(|(place, size)| cell_look(&theme, &styles, tbl, place, size));
+        if looks[0] != looks[1] {
+            let none = doc.root();
+            let body = cell.child("txBody");
+            *out = Some(
+                looks.map(|look| paragraphs(&theme, [body, none, none], none, look, Some(base))),
+            );
+        }
+    }
+    Ok(out)
 }
 
 /// The colour of a background: its own, the first of a gradient, or none for

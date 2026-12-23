@@ -24,9 +24,10 @@ export enum Command {
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
     object-top, object-middle, object-bottom, spread-across, spread-down,
-    justify, strikethrough
+    justify, strikethrough,
+    row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns
 }
-export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
+export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom, row-height, column-width }
 /// Found text on the slide.
 export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
 export enum Paint { background, ink, stroke, fill, highlight }
@@ -38,6 +39,8 @@ export struct Selection {
     // cell, a row, a column or all of it (0 to 3), and their box in it.
     table: bool, cell: string, cells: int, cells-are: int,
     cells-left: float, cells-top: float, cells-w: float, cells-h: float,
+    // Of the first chosen row and column.
+    row-height: float, column-width: float,
     left: float, top: float, w: float, h: float, angle: float,
     latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool, alignment: int,
     // Transparent for none.
@@ -336,6 +339,7 @@ export component EditorWindow inherits Window {
         if !root.selection.writable && !root.selection.picture {
             root.body-focused = false;
         }
+        if !root.selection.table { root.table-focused = false; }
         if !root.selection.picture {
             root.crop-focused = false;
             root.cropping = false;
@@ -403,9 +407,10 @@ export component EditorWindow inherits Window {
     private property <bool> geo-h-focused;
     private property <bool> geo-angle-focused;
     private property <bool> crop-focused;
+    private property <bool> table-focused;
     private property <bool> geo-focused:
         root.geo-x-focused || root.geo-y-focused || root.geo-w-focused
-        || root.geo-h-focused || root.geo-angle-focused || root.crop-focused;
+        || root.geo-h-focused || root.geo-angle-focused || root.crop-focused || root.table-focused;
     private property <bool> asking: about-open || link != "";
     /// What a save leaves out of the opened file, one kind a line.
     pure callback save-losses(bool) -> string;
@@ -607,6 +612,14 @@ export component EditorWindow inherits Window {
         { id: 84, ar: "اختيار الصف كله من الجدول", en: "Choose the whole row of the table", keys: "" },
         { id: 85, ar: "اختيار العمود كله من الجدول", en: "Choose the whole column of the table", keys: "" },
         { id: 86, ar: "اختيار كل خلايا الجدول", en: "Choose all cells of the table", keys: "" },
+        { id: 104, ar: "إضافة صف في الجدول فوق الخلية المختارة", en: "Insert row above in the table", keys: "" },
+        { id: 105, ar: "إضافة صف في الجدول تحت الخلية المختارة", en: "Insert row below in the table", keys: "" },
+        { id: 106, ar: "إضافة عمود في الجدول يسار الخلية المختارة", en: "Insert column left in the table", keys: "" },
+        { id: 107, ar: "إضافة عمود في الجدول يمين الخلية المختارة", en: "Insert column right in the table", keys: "" },
+        { id: 108, ar: "حذف الصف من الجدول", en: "Delete row in the table", keys: "" },
+        { id: 109, ar: "حذف العمود من الجدول", en: "Delete column in the table", keys: "" },
+        { id: 110, ar: "صفوف الجدول بارتفاع واحد", en: "Equal row heights in the table", keys: "" },
+        { id: 111, ar: "أعمدة الجدول بعرض واحد", en: "Equal column widths in the table", keys: "" },
         { id: 74, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
@@ -697,6 +710,14 @@ export component EditorWindow inherits Window {
         else if id == 81 { choose-colour("background"); }
         else if id == 82 { choose-font(1); } else if id == 83 { choose-font(2); }
         else if id >= 84 && id <= 86 { pick-cells(id - 83); }
+        else if id == 104 { run(Command.row-above); }
+        else if id == 105 { run(Command.row-below); }
+        else if id == 106 { run(Command.column-left); }
+        else if id == 107 { run(Command.column-right); }
+        else if id == 108 { run(Command.delete-rows); }
+        else if id == 109 { run(Command.delete-columns); }
+        else if id == 110 { run(Command.equal-rows); }
+        else if id == 111 { run(Command.equal-columns); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
@@ -1476,6 +1497,50 @@ export component EditorWindow inherits Window {
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.whole-table; checked: root.selection.cells-are == 3; enabled: !root.locked;
                                                 text: root.ui-rtl ? "الجدول كله" : "Whole table"; clicked => { root.pick-cells(3); } }
                                         }
+                                    }
+                                    if root.selection.table && !root.selection.several: Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.row-above; enabled: !root.locked;
+                                                text: root.ui-rtl ? "إضافة صف أعلاه" : "Insert row above"; clicked => { root.run(Command.row-above); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.row-below; enabled: !root.locked;
+                                                text: root.ui-rtl ? "إضافة صف أسفله" : "Insert row below"; clicked => { root.run(Command.row-below); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.column-left; enabled: !root.locked;
+                                                text: root.ui-rtl ? "إضافة عمود إلى اليسار" : "Insert column left"; clicked => { root.run(Command.column-left); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.column-right; enabled: !root.locked;
+                                                text: root.ui-rtl ? "إضافة عمود إلى اليمين" : "Insert column right"; clicked => { root.run(Command.column-right); } }
+                                        }
+                                    }
+                                    if root.selection.table && !root.selection.several: Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.delete-rows; enabled: !root.locked;
+                                                text: root.ui-rtl ? "حذف الصف" : "Delete row"; clicked => { root.run(Command.delete-rows); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.delete-columns; enabled: !root.locked;
+                                                text: root.ui-rtl ? "حذف العمود" : "Delete column"; clicked => { root.run(Command.delete-columns); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.equal-rows; enabled: !root.locked;
+                                                text: root.ui-rtl ? "صفوف بارتفاع واحد" : "Equal row heights"; clicked => { root.run(Command.equal-rows); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.equal-columns; enabled: !root.locked;
+                                                text: root.ui-rtl ? "أعمدة بعرض واحد" : "Equal column widths"; clicked => { root.run(Command.equal-columns); } }
+                                        }
+                                    }
+                                    if root.selection.table && !root.selection.several: HorizontalLayout {
+                                        spacing: 6px;
+                                        Caption { text: root.ui-rtl ? "ارتفاع الصف" : "Row height"; width: 80px; }
+                                        NumberField { name: root.ui-rtl ? "ارتفاع الصف" : "Row height"; value: root.selection.row-height; completed: root.completed; enabled: !root.locked;
+                                            focus-changed(f) => { root.table-focused = f; }
+                                            draft(t) => { return root.draft(Geometry.row-height, t); }
+                                            finish(id) => { root.finish(id); } }
+                                    }
+                                    if root.selection.table && !root.selection.several: HorizontalLayout {
+                                        spacing: 6px;
+                                        Caption { text: root.ui-rtl ? "عرض العمود" : "Column width"; width: 80px; }
+                                        NumberField { name: root.ui-rtl ? "عرض العمود" : "Column width"; value: root.selection.column-width; completed: root.completed; enabled: !root.locked;
+                                            focus-changed(f) => { root.table-focused = f; }
+                                            draft(t) => { return root.draft(Geometry.column-width, t); }
+                                            finish(id) => { root.finish(id); } }
                                     }
                                     FontPicker {
                                         name: root.ui-rtl ? "الخط اللاتيني" : "Latin font"; value: root.selection.latin-font; enabled: !root.locked;

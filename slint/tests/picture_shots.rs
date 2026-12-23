@@ -232,6 +232,22 @@ fn table_text(dir: &Path, docs: &Path) {
         ui.invoke_choose_cells(2);
         ui.invoke_action(Command::Center);
         shoot(&ui, dir, &format!("table-{lang}"));
+        // A row and a column more, and equal widths.
+        hit(1, 0);
+        ui.invoke_action(Command::RowBelow);
+        ui.invoke_text_changed(
+            if lang == "ar" {
+                "دمياط"
+            } else {
+                "Damietta"
+            }
+            .into(),
+        );
+        ui.invoke_action(Command::ColumnRight);
+        ui.invoke_action(Command::EqualColumns);
+        ui.invoke_choose_cells(2);
+        assert_eq!(ui.get_error(), "");
+        shoot(&ui, dir, &format!("table-rows-{lang}"));
         ui.hide().unwrap();
     }
 }

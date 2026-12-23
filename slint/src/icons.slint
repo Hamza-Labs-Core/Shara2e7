@@ -64,6 +64,15 @@ export global SlideIcons {
     out property <IconShape> whole-row: { path: "M3 7 H17 V13 H3 Z M7.67 7 V13 M12.33 7 V13 M3 3.5 H17 M3 16.5 H17" };
     out property <IconShape> whole-column: { path: "M7 3 H13 V17 H7 Z M7 7.67 H13 M7 12.33 H13 M3.5 3 V17 M16.5 3 V17" };
     out property <IconShape> whole-table: { path: "M3 4 H17 V16 H3 Z M3 8 H17 M3 12 H17 M7.67 4 V16 M12.33 4 V16" };
+    /// More rows and columns of a table, fewer, and equal ones.
+    out property <IconShape> row-above: { path: "M3 10 H17 V17 H3 Z M10 10 V17 M10 2 V7 M7.5 4.5 H12.5" };
+    out property <IconShape> row-below: { path: "M3 3 H17 V10 H3 Z M10 3 V10 M10 13 V18 M7.5 15.5 H12.5" };
+    out property <IconShape> column-left: { path: "M10 3 H17 V17 H10 Z M10 10 H17 M2 10 H7 M4.5 7.5 V12.5" };
+    out property <IconShape> column-right: { path: "M3 3 H10 V17 H3 Z M3 10 H10 M13 10 H18 M15.5 7.5 V12.5" };
+    out property <IconShape> delete-rows: { path: "M3 3 H17 M3 17 H17 M3 6.5 H17 V13.5 H3 Z M8.5 8.5 L11.5 11.5 M11.5 8.5 L8.5 11.5" };
+    out property <IconShape> delete-columns: { path: "M3 3 V17 M17 3 V17 M6.5 3 H13.5 V17 H6.5 Z M8.5 8.5 L11.5 11.5 M11.5 8.5 L8.5 11.5" };
+    out property <IconShape> equal-rows: { path: "M3 3 H17 V17 H3 Z M3 10 H17 M10 4.8 V8.2 M10 11.8 V15.2" };
+    out property <IconShape> equal-columns: { path: "M3 3 H17 V17 H3 Z M10 3 V17 M4.8 10 H8.2 M11.8 10 H15.2" };
     /// Fit the slide to the window.
     out property <IconShape> fit: { path: "M3 7 V3 H7 M13 3 H17 V7 M17 13 V17 H13 M7 17 H3 V13" };
 }

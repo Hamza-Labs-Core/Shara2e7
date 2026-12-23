@@ -446,6 +446,23 @@ pub(super) fn paragraphs(
         .collect()
 }
 
+/// The colour and the weight the style of a table gives the text of a cell.
+pub(super) fn cell_look<'a>(
+    theme: &Theme,
+    styles: &HashMap<&'a str, N<'a>>,
+    tbl: N<'a>,
+    cell: (usize, usize),
+    size: (usize, usize),
+) -> (Option<[u8; 4]>, bool) {
+    let style = CellStyle::of(styles, tbl, cell, size);
+    let text = first(&style.levels, "tcTxStyle");
+    let ink = theme.color(text).or_else(|| paint_of(theme, text));
+    (
+        ink.or(style.header.then_some([255; 4])),
+        style.header || bold_by_style(text),
+    )
+}
+
 /// The text of the cells looks as the `styles` of the file say, if they are
 /// given: a table that is built again has no style.
 pub(super) fn table<'a>(
@@ -461,16 +478,9 @@ pub(super) fn table<'a>(
     let count = |parent: N, tag: &str| parent.children().filter(|n| n.tag() == tag).count();
     let size = (count(tbl, "tr"), count(tbl.child("tblGrid"), "gridCol"));
     let look = |cell: (usize, usize)| {
-        let Some(styles) = styles else {
-            return (None, false);
-        };
-        let style = CellStyle::of(styles, tbl, cell, size);
-        let text = first(&style.levels, "tcTxStyle");
-        let ink = theme.color(text).or_else(|| paint_of(theme, text));
-        (
-            ink.or(style.header.then_some([255; 4])),
-            style.header || bold_by_style(text),
-        )
+        styles.map_or((None, false), |styles| {
+            cell_look(theme, styles, tbl, cell, size)
+        })
     };
     ElementKind::Table {
         rtl: tbl.child("tblPr").yes("rtl"),
@@ -492,6 +502,8 @@ pub(super) fn table<'a>(
                     .filter(|n| n.tag() == "tc")
                     .enumerate()
                     .map(|(j, cell)| TableCell {
+                        origin: origin(cell),
+                        like: Source::default(),
                         merged: if cell.yes("hMerge") {
                             Merged::Before
                         } else if cell.yes("vMerge") {

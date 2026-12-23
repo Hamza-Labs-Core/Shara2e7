@@ -13,7 +13,7 @@ use crate::{
 pub type CellText = ((usize, usize), Vec<TextParagraph>);
 
 /// The room around the text of a cell in PowerPoint, both sides together.
-const MARGINS: (f32, f32) = (19.2, 9.6);
+pub(super) const MARGINS: (f32, f32) = (19.2, 9.6);
 
 impl ElementKind {
     /// The cells from one corner to the other, each once: a merged one counts
@@ -52,7 +52,7 @@ impl ElementKind {
     }
 
     /// The last row and column a cell reaches into.
-    fn last_place(&self, (row, col): (usize, usize)) -> (usize, usize) {
+    pub(super) fn last_place(&self, (row, col): (usize, usize)) -> (usize, usize) {
         let Self::Table { rows, .. } = self else {
             return (row, col);
         };
@@ -196,7 +196,7 @@ fn put(
 }
 
 /// How high a text is when its lines are this wide.
-fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
+pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
     let paragraphs = lines
         .iter()
         .map(|line| {

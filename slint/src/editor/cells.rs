@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The cells of a table: which ones are chosen, and their text.
 use super::*;
-use shara2e7_core::edit::CellText;
+use shara2e7_core::edit::{CellText, TableEdit};
 
 /// Two corners of the chosen cells, each a row and a column.
 pub(super) type Range = [(usize, usize); 2];
@@ -36,6 +36,8 @@ impl State {
         let name = |(r, c): (usize, usize)| format!("{} × {}", r + 1, c + 1);
         let picked = self.picked(el);
         s.table = true;
+        s.row_height = rows.get(self.cell.0).map_or(0., |row| row.height);
+        s.column_width = col_widths.get(self.cell.1).copied().unwrap_or(0.);
         s.cells = picked.len() as i32;
         s.cell = match (picked.first(), picked.last()) {
             (Some(first), Some(last)) if first != last => {
@@ -177,5 +179,108 @@ impl State {
         };
         self.cell = next;
         self.cells = None;
+    }
+}
+
+/// Rows and columns: more of them, fewer, and their sizes.
+impl State {
+    /// The first and the last place of what is chosen in the table.
+    fn reach(&self, el: &SlideElement) -> Range {
+        let [from, to] = self.cells.unwrap_or([self.cell; 2]);
+        let (top, end) = el.kind.reach(from, to);
+        [top, end]
+    }
+
+    pub(super) fn table_action(&mut self, cmd: Command) -> Result<()> {
+        let el = self.element()?;
+        let id = el.id;
+        let ElementKind::Table {
+            rtl,
+            rows,
+            col_widths,
+        } = &el.kind
+        else {
+            bail!("expected table")
+        };
+        let (rtl, height, width) = (*rtl, rows.len(), col_widths.len());
+        let [top, end] = self.reach(el);
+        let down = top.0..end.0 + 1;
+        let across = top.1..end.1 + 1;
+        // The columns of an Arabic table go from the right to the left.
+        let before = (cmd == Command::ColumnLeft) != rtl;
+        // As many new ones as are chosen, in front of or behind them.
+        let edit = match cmd {
+            Command::RowAbove => TableEdit::AddRows {
+                at: top.0,
+                count: down.len(),
+                like: top.0,
+            },
+            Command::RowBelow => TableEdit::AddRows {
+                at: end.0 + 1,
+                count: down.len(),
+                like: end.0,
+            },
+            Command::ColumnLeft | Command::ColumnRight => TableEdit::AddColumns {
+                at: if before { top.1 } else { end.1 + 1 },
+                count: across.len(),
+                like: if before { top.1 } else { end.1 },
+            },
+            // A table without cells is none.
+            Command::DeleteRows if down.len() == height => {
+                return self.arrange(Command::RemoveElement, false);
+            }
+            Command::DeleteColumns if across.len() == width => {
+                return self.arrange(Command::RemoveElement, false);
+            }
+            Command::DeleteRows => TableEdit::DeleteRows(down),
+            Command::DeleteColumns => TableEdit::DeleteColumns(across),
+            // One alone is equal to itself: all of them are meant.
+            Command::EqualRows if down.len() == 1 => TableEdit::RowHeight(0..height, None),
+            Command::EqualRows => TableEdit::RowHeight(down, None),
+            Command::EqualColumns if across.len() == 1 => TableEdit::ColumnWidth(0..width, None),
+            Command::EqualColumns => TableEdit::ColumnWidth(across, None),
+            _ => bail!("nothing to do with a table"),
+        };
+        self.deck.edit_table(self.index, id, edit.clone())?;
+        // The new ones are chosen, so that they can be filled in.
+        let corners = match edit {
+            TableEdit::AddRows { at, count, .. } => [(at, top.1), (at + count - 1, end.1)],
+            TableEdit::AddColumns { at, count, .. } => [(top.0, at), (end.0, at + count - 1)],
+            TableEdit::DeleteRows(_) | TableEdit::DeleteColumns(_) => [top; 2],
+            _ => return Ok(()),
+        };
+        self.cell = corners[0];
+        self.cells = (corners[0] != corners[1]).then_some(corners);
+        Ok(())
+    }
+
+    /// The height of the chosen rows, or the width of the chosen columns.
+    pub(super) fn size_cells(&mut self, field: Geometry, value: f32) -> Result<()> {
+        ensure!(value > 0., "expected a size");
+        let el = self.element()?;
+        let (id, [top, end]) = (el.id, self.reach(el));
+        let edit = if field == Geometry::RowHeight {
+            TableEdit::RowHeight(top.0..end.0 + 1, Some(value))
+        } else {
+            TableEdit::ColumnWidth(top.1..end.1 + 1, Some(value))
+        };
+        self.deck.edit_table(self.index, id, edit)
+    }
+
+    /// The chosen cells can be gone, for example after undo.
+    pub(super) fn prune_cells(&mut self) {
+        let Ok(el) = self.element() else { return };
+        let ElementKind::Table {
+            rows, col_widths, ..
+        } = &el.kind
+        else {
+            return;
+        };
+        let last = (rows.len().max(1) - 1, col_widths.len().max(1) - 1);
+        let inside = |at: (usize, usize)| (at.0.min(last.0), at.1.min(last.1));
+        let (row, col) = inside(self.cell);
+        let cell = el.kind.cell(row, col);
+        let cells = self.cells.map(|corners| corners.map(inside));
+        (self.cell, self.cells) = (cell, cells.filter(|[from, to]| from != to));
     }
 }
