@@ -12,7 +12,6 @@ use maktab_kit::print::{
 };
 use shara2e7_core::{Box2, Color, Path as Shape, Slide, TextRun, Transform, plain_lines};
 use shara2e7_render::{Ink, Pen, Surface, draw_slide};
-use slint::ComponentHandle;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
