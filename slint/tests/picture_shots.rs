@@ -42,6 +42,14 @@ fn click(ui: &EditorWindow, label: &str) {
         .invoke_accessible_default_action();
 }
 
+fn escape(ui: &EditorWindow) {
+    let text: slint::SharedString = slint::platform::Key::Escape.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 fn shoot(ui: &EditorWindow, dir: &Path, name: &str) {
     for dark in [true, false] {
         ui.set_dark(dark);
@@ -178,7 +186,9 @@ fn text_format(dir: &Path, docs: &Path) {
         shoot(&ui, dir, &format!("font-list-{lang}"));
         ui.invoke_palette_run(77);
         shoot(&ui, dir, &format!("colour-{lang}"));
-        // Text above the line beside text on it.
+        // Text above the line beside text on it, without the dialog.
+        escape(&ui);
+        assert_eq!(ui.get_colouring(), "");
         ui.invoke_action(Command::Blank);
         for (text, x, raised) in [("120 km", 100., false), ("2", 262., true)] {
             ui.invoke_action(Command::TextBox);
