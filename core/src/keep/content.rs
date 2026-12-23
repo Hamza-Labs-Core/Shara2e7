@@ -7,6 +7,7 @@ use super::{
 use crate::{
     Box2, Element, N,
     edit::{ElementKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
+    loss::LossKind,
     write::{append_paragraphs_xml, append_srgb_clr, px_to_emu},
 };
 use anyhow::{Context, Result};
@@ -152,6 +153,8 @@ struct Texts<'a> {
     placed: RefCell<HashSet<usize>>,
     /// How many texts were a field, like the slide number, and are not now.
     fixed: Cell<usize>,
+    /// How many links went with text that other text took the place of.
+    unlinked: Cell<usize>,
     spell: bool,
 }
 
@@ -186,6 +189,7 @@ impl<'a> Texts<'a> {
                 .collect(),
             placed: RefCell::default(),
             fixed: Cell::new(0),
+            unlinked: Cell::new(0),
             spell,
         }
     }
@@ -254,10 +258,55 @@ impl<'a> Texts<'a> {
                 }
             }
         }
+        self.replaced(paragraphs);
         if out.is_empty() {
             out.push_str("<a:p/>");
         }
         Ok(out)
+    }
+
+    /// Count the fields and links that are gone because other text is in their
+    /// place. Where text was only taken out, they went on purpose.
+    fn replaced(&self, paragraphs: &[TextParagraph]) {
+        let runs = paragraphs.iter().flat_map(|p| &p.runs);
+        let here: HashSet<u32> = runs
+            .filter(|run| !run.text.is_empty())
+            .filter_map(|run| run.origin.at())
+            .collect();
+        let link = |at: &u32| {
+            let pr = self.nodes.get(at)?.child("rPr");
+            super::package::rel_ids(pr.child("hlinkClick")).next()
+        };
+        let mut gone = HashSet::new();
+        for p in paragraphs {
+            let Some((_, old)) = self.kept(p) else {
+                continue;
+            };
+            let was = old.plain_text();
+            let mut was = was.chars();
+            if p.plain_text().chars().all(|c| was.any(|old| old == c)) {
+                continue;
+            }
+            for run in old.runs.iter().filter(|run| !run.text.is_empty()) {
+                let Some(at) = run.origin.at().filter(|at| !here.contains(at)) else {
+                    continue;
+                };
+                if !gone.insert(at) {
+                    continue;
+                }
+                if self.nodes.get(&at).is_some_and(|n| n.tag() == "fld") {
+                    self.fixed.set(self.fixed.get() + 1);
+                }
+                // The rest of its words can still have the link.
+                if let Some((_, id)) = link(&at)
+                    && !here
+                        .iter()
+                        .any(|at| link(at).is_some_and(|(_, other)| other == id))
+                {
+                    self.unlinked.set(self.unlinked.get() + 1);
+                }
+            }
+        }
     }
 
     /// The old paragraphs a new one has parts of.
@@ -510,14 +559,15 @@ fn repaint(patch: &mut Patch, holder: N, paint: &str, later: &[&str]) {
     }
 }
 
-/// The XML of an object with its edits, and how many fields became plain text.
+/// The XML of an object with its edits, and how many fields and links its text
+/// has lost to other text.
 pub(super) fn write(
     text: &str,
     object: N,
     was: &ElementOrigin,
     el: &SlideElement,
     spell: Spell,
-) -> Result<(String, usize)> {
+) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
     if spell.free {
         for n in object.descendants() {
@@ -662,7 +712,11 @@ pub(super) fn write(
         }
         _ => {}
     }
-    Ok((patch.finish(object.range()), texts.fixed.get()))
+    let lost = [
+        (LossKind::Fields, texts.fixed.get()),
+        (LossKind::Links, texts.unlinked.get()),
+    ];
+    Ok((patch.finish(object.range()), lost))
 }
 
 fn line(patch: &mut Patch, pr: N, stroke: Option<([u8; 4], f32)>, later: &[&str]) {

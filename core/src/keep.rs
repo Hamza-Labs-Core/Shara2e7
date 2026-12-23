@@ -131,8 +131,9 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
         let paths: HashSet<&str> = sources().map(|(_, path)| path).collect();
         base.and_then(Deck::parts).is_some_and(|parts| {
             let mut slides = paths.into_iter().filter_map(|path| parts.get(path));
-            // Animations are for certain objects, and fields for their text.
-            slides.any(|part| mentions(part, b"spTgt") || mentions(part, b":fld"))
+            // Animations are for certain objects, fields and links for text.
+            let marks: [&[u8]; 3] = [b"spTgt", b":fld", b"hlinkClick"];
+            slides.any(|part| marks.iter().any(|mark| mentions(part, mark)))
         })
     };
     let range = || {

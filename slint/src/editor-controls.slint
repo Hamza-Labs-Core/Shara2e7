@@ -117,7 +117,7 @@ export component NumberField inherits Field {
         if ticket != 0 { finish(ticket); ticket = 0; }
         reset();
     }
-    input := TextInput {
+    input := TextInput { selection-foreground-color: white;
         x: root.label == "" ? 10px : 30px; width: parent.width - self.x - (root.unit == "" ? 8px : 30px); height: 100%;
         font-size: 12px; color: Tokens.ink; vertical-alignment: center;
         enabled: root.enabled;
@@ -148,13 +148,15 @@ export component Memo inherits Field {
     callback edited(string);
     callback focus-changed(bool);
     public function focus-input() { if root.enabled { input.focus(); } }
+    /// Select a part of the text and bring it into view.
+    public function mark(from: int, to: int) { input.set-selection-offsets(from, to); }
     opacity: root.enabled || root.reading ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     view := ScrollView {
         x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
         content-width: self.visible-width;
         content-height: max(self.visible-height,input.preferred-height);
-        input := TextInput {
+        input := TextInput { selection-foreground-color: white;
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
             accessible-label: root.name;

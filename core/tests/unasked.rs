@@ -4,6 +4,7 @@
 use samples::{Page, Parts, deck, pages, shape, text, unzip, zip_up};
 use shara2e7_core::{
     edit::{DeckSession, Design, ElementKind, SlideAspect, Stack},
+    find::Find,
     loss::LossKind,
     open,
     write::write_pptx_bytes,
@@ -114,6 +115,85 @@ fn a_slide_number_stays_a_field_when_its_look_changes() {
     assert_eq!(named(&s), []);
     while s.undo() {}
     assert_eq!(save(&s), parts);
+}
+
+fn find(text: &str) -> Find {
+    Find {
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn replaced_text_changes_nothing_else() {
+    let parts = file(&pages());
+    let mut s = read(&parts);
+    let (cover, table) = (text(&parts, SLIDE), "ppt/slides/slide5.xml");
+    // One is in a link, one in a cell with borders, one in the notes.
+    let changes = [
+        ("tides", "waves"),
+        ("April", "May"),
+        ("Welcome", "Good morning"),
+    ];
+    let mut expected = parts.clone();
+    for (from, to) in changes {
+        assert!(s.replace_all(&find(from), to).unwrap() > 0, "{from}");
+        for (path, part) in &mut expected {
+            if path.starts_with("ppt/slides/slide") || path.starts_with("ppt/notesSlides/notes") {
+                let xml = String::from_utf8(part.clone()).unwrap();
+                *part = xml.replace(from, to).into_bytes();
+            }
+        }
+    }
+    assert_eq!(named(&s), []);
+    let saved = publish("replaced-text.pptx", &s);
+    assert!(text(&saved, SLIDE) != cover && text(&saved, table).contains("May"));
+    for path in [SLIDE, table] {
+        assert_eq!(text(&saved, path), text(&expected, path));
+    }
+    let notes = |parts: &Parts| -> Vec<String> {
+        let paths = parts.keys().filter(|p| p.starts_with("ppt/notesSlides/n"));
+        paths.map(|path| text(parts, path)).collect()
+    };
+    assert!(notes(&saved).iter().any(|xml| xml.contains("Good morning")));
+    while s.undo() {}
+    assert_eq!(save(&s), parts);
+}
+
+#[test]
+fn a_link_or_field_lost_to_a_replacement_is_named() {
+    let mut s = read(&file(&pages()));
+    // Only a part of the words with the link: the rest keeps it.
+    s.replace_all(&find("See the"), "Read the").unwrap();
+    assert_eq!(named(&s), []);
+    s.undo();
+    s.replace_all(&find("See the tides"), "Read the news")
+        .unwrap();
+    assert_eq!(named(&s), [(LossKind::Links, vec![1])]);
+    let saved = publish("replaced-link.pptx", &s);
+    assert!(text(&saved, SLIDE).contains("Read the news"));
+    s.undo();
+    // Taken out, it is gone on purpose.
+    s.replace_all(&find("See the tides"), "").unwrap();
+    assert_eq!(named(&s), []);
+
+    let body = r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Page </a:t></a:r><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US"/><a:t>1</a:t></a:fld></a:p>"#;
+    let mut s = read(&file(&[Page {
+        name: "number",
+        objects: shape(2, [60, 60, 100, 40], "", body),
+        ..Default::default()
+    }]));
+    s.replace_all(&find("page"), "Slide").unwrap();
+    assert_eq!(named(&s), []);
+    assert!(text(&publish("replaced-field.pptx", &s), SLIDE).contains(r#"type="slidenum""#));
+    s.replace_all(&find("slide 1"), "Sheet 1").unwrap();
+    assert_eq!(named(&s), [(LossKind::Fields, vec![1])]);
+    assert!(!text(&save(&s), SLIDE).contains("a:fld"));
+    s.undo();
+    s.replace_all(&find("1"), "one").unwrap();
+    assert_eq!(named(&s), [(LossKind::Fields, vec![1])]);
+    s.undo();
+    assert_eq!(named(&s), []);
 }
 
 /// The sample with a remark on its first slide, and a show of that slide.

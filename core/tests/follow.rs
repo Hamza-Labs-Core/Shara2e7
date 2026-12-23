@@ -206,6 +206,21 @@ fn steps_follow_their_paragraphs() {
 }
 
 #[test]
+fn replaced_words_keep_their_steps() {
+    let mut s = kept(&by_paragraph());
+    let find = |text: &str| shara2e7_core::find::Find {
+        text: text.into(),
+        ..Default::default()
+    };
+    s.replace_all(&find("Ferries"), "Boats and ferries")
+        .unwrap();
+    s.replace_all(&find("الميناء"), "المرفأ").unwrap();
+    assert_eq!(s.losses(), []);
+    let saved = save("replaced-words.pptx", &s);
+    assert_eq!(steps(&saved, SLIDE), [(0, 0), (1, 1), (2, 2), (3, 3)]);
+}
+
+#[test]
 fn a_step_for_several_paragraphs_keeps_those_that_stay() {
     let parts = animated(&[paragraph(0, 2), paragraph(3, 3)]);
     let mut s = kept(&parts);

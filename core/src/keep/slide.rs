@@ -602,10 +602,10 @@ impl<'a> Writer<'a, '_> {
             free: own && detached,
         };
         let object = content::at(doc.root(), &origin.range)?;
-        let (mut xml, fixed) = content::write(text, object, origin, el, spell)?;
-        if fixed > 0 {
-            let what = format!("fields {} {fixed}", el.id);
-            self.package.lose(LossKind::Fields, what);
+        let (mut xml, lost) = content::write(text, object, origin, el, spell)?;
+        for (kind, count) in lost.into_iter().filter(|(_, count)| *count > 0) {
+            let what = format!("text {} {count}", el.id);
+            self.package.lose(kind, what);
         }
         if own {
             self.used.insert(origin.range.start);

@@ -17,6 +17,7 @@ use std::{
     rc::Rc,
 };
 
+mod finder;
 mod fonts;
 mod objects;
 mod opened;
@@ -64,6 +65,7 @@ struct State {
     /// Slides chosen together with the one on show.
     marks: Vec<u64>,
     cell: (usize, usize),
+    finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
     importing: Option<opened::Stop>,
@@ -226,6 +228,7 @@ impl State {
         }
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
+        self.look();
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
         ui.set_dirty(self.deck.is_dirty());
@@ -306,6 +309,7 @@ impl State {
         ui.set_body(text.into());
         ui.set_description(description.into());
         ui.set_selection(s);
+        self.sync_finder(ui);
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
@@ -773,6 +777,7 @@ fn editor_internal(
         held: false,
         marks: vec![],
         cell: (0, 0),
+        finder: None,
         source,
         original: original.clone().map(opened::Original::new),
         importing: None,
@@ -975,6 +980,7 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
+    finder::install(&ui, &state);
     pictures::install(&ui, &state);
     objects::install(
         &ui,

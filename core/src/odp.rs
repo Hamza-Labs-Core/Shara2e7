@@ -155,6 +155,8 @@ impl OdpSource {
         if result.is_err() {
             s.truncated = true;
         }
+        // Only the pages of editable presentations are searched.
+        s.lines.clear();
         budget.finalize(&mut s);
         s
     }

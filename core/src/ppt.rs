@@ -37,6 +37,7 @@ impl PptxSource {
             hidden: false,
             paragraphs: vec![],
             jumps: vec![],
+            lines: vec![],
             truncated: true,
         });
         let Some(Some(path)) = self.slides.get(index) else {
@@ -660,6 +661,7 @@ impl ContextP<'_> {
             let start = s.page.items.len();
             let link_start = s.page.links.len();
             let jump_start = s.jumps.len();
+            let line_start = s.lines.len();
             let mut text_start = None;
             let (cx, cy) = b.center();
             let mut tr = Transform::from_rotate_at(xf.num("rot", 0.) / 60000., cx, cy);
@@ -837,6 +839,15 @@ impl ContextP<'_> {
                 && parent.sx * parent.sy - parent.kx * parent.ky < 0.
             {
                 group(s, mid, Transform::from_row(-1., 0., 0., 1., 2. * cx, 0.));
+            }
+            // Text in mirrored shapes is not mirrored itself, so its lines are
+            // not where the shape is taken.
+            let mirrored = |tr: Transform| tr.sx * tr.sy - tr.kx * tr.ky < 0.;
+            if mirrored(tr) || mirrored(parent) {
+                s.lines.truncate(line_start);
+            }
+            for line in &mut s.lines[line_start..] {
+                line.turn(tr);
             }
             if !tr.is_identity() {
                 if let Some(mid) = text_start.filter(|_| xf.yes("flipH") || xf.yes("flipV")) {

@@ -12,10 +12,12 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 mod arrange;
+mod find;
 mod fragment;
 mod picture;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
+pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 
