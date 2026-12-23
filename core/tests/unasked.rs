@@ -181,6 +181,7 @@ fn has(parts: &Parts, what: &str) -> bool {
 fn a_slide_that_is_cut_and_pasted_keeps_its_links_and_comments() {
     let parts = discussed();
     let mut s = read(&parts);
+    assert!(save(&s) == parts, "an unedited file is saved as it was");
     let html = s.copy_slides(&[0]).unwrap().html;
     s.delete_slide(0).unwrap();
     s.paste(0, &html, Design::Keep).unwrap();
@@ -240,7 +241,7 @@ fn a_slide_that_is_cut_and_pasted_in_another_design_says_what_is_gone() {
     assert!(has(&save(&s), "Check the tides"));
     assert_eq!(named(&s), [(LossKind::Links, vec![3])]);
     while s.undo() {}
-    assert_eq!(save(&s), parts);
+    assert!(save(&s) == parts);
 }
 
 #[test]

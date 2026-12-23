@@ -336,7 +336,9 @@ impl<'a> Package<'a> {
     }
 
     pub(super) fn set_relations(&mut self, path: &str, rels: &[Rel]) -> Result<()> {
-        if relations(&self.parts, path)? == rels {
+        // Their order says nothing, so the file keeps its own.
+        let old = relations(&self.parts, path)?;
+        if old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)) {
             return Ok(());
         }
         let xml = rels_xml(path, rels);
