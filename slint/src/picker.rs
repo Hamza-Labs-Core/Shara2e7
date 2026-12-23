@@ -6,6 +6,7 @@ pub(crate) enum Choice {
     File(PathBuf),
     Cancelled,
     /// This system has no dialog to show; the user types the path instead.
+    #[cfg_attr(windows, allow(dead_code))]
     Unavailable,
 }
 
