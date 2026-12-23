@@ -189,6 +189,13 @@ fn a_row_grows_with_its_text() {
     assert!(now[2] > 80. && now[2] < 200., "{now:?}");
     let bounds = s.slides()[0].elements[0].bounds;
     assert!((bounds.h - box_was.h - (now[2] - was[2])).abs() < 0.01);
+    // Arabic letters without a font of their own count too.
+    let mut arabic = read(&file(false));
+    change(&mut arabic, ((0, 1), (0, 1)), |run| {
+        run.font.arabic = None;
+        run.font_size = 60.;
+    });
+    assert!(heights(&arabic)[0] > 80.);
     // Smaller text leaves the row, and undo brings the old one back.
     change(&mut s, ((2, 0), (2, 0)), |run| run.font_size = 12.);
     assert_eq!(heights(&s), now);

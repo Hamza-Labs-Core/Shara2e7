@@ -29,7 +29,11 @@ fn click(ui: &EditorWindow, label: &str) {
 
 /// A new table of three rows and three columns, with its first cell chosen.
 fn window(rtl: bool) -> EditorWindow {
-    i_slint_backend_testing::init_no_event_loop();
+    // A thread has one backend for all its windows.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
     let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let ui = editor(deck, None).unwrap();
     ui.set_ui_rtl(rtl);

@@ -194,9 +194,7 @@ fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
             for (i, run) in line.runs.iter().enumerate() {
                 for (range, script) in fonts::parts(&run.text, line.rtl) {
                     let name = match (run.font.of(script), theme) {
-                        (None, Some(theme)) if script == Script::Complex => {
-                            fonts::arabic_of(theme, &[])
-                        }
+                        (None, Some(theme)) if script == Script::Complex => theme.minor.as_str(),
                         (name, _) => name.unwrap_or_default(),
                     };
                     let font = fonts::resolve(name, run.bold, run.italic);
