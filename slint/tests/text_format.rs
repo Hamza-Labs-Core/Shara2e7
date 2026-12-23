@@ -168,6 +168,13 @@ fn any_colour_for_the_text_and_behind_it() {
 
 const FROM_SCREEN: &str = "Pick a color from the screen";
 
+/// Close the colour dialog with its colour. It is gone before the next one
+/// opens, as in the app, where the window is drawn in between.
+fn apply(ui: &EditorWindow) {
+    find(ui, "Apply").invoke_accessible_default_action();
+    assert!(!shown(ui, "Apply"));
+}
+
 /// As on Windows: the dialog shows what is below the pointer.
 #[test]
 fn a_colour_below_the_pointer() {
@@ -198,7 +205,7 @@ fn a_colour_below_the_pointer() {
     seen(1, red);
     press(&ui, &[Key::Escape.into()]);
     assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
-    find(&ui, "Apply").invoke_accessible_default_action();
+    apply(&ui);
     assert_eq!(ui.get_selection().ink, was);
 
     // Enter takes the colour, and the pointer is not followed any more.
@@ -208,7 +215,7 @@ fn a_colour_below_the_pointer() {
     press(&ui, &[Key::Return.into()]);
     assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
     seen(1, green);
-    find(&ui, "Apply").invoke_accessible_default_action();
+    apply(&ui);
     assert_eq!(ui.get_selection().ink, red);
 
     // A click takes it too, and one with the right button goes back.
@@ -228,7 +235,7 @@ fn a_colour_below_the_pointer() {
         seen(1, green);
         click(button);
         assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
-        find(&ui, "Apply").invoke_accessible_default_action();
+        apply(&ui);
         assert_eq!(ui.get_selection().ink, taken);
         ui.invoke_paint(Paint::Ink, red);
     }
@@ -256,7 +263,7 @@ fn a_colour_below_the_pointer() {
             button: left,
         });
         assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
-        find(&ui, "Apply").invoke_accessible_default_action();
+        apply(&ui);
         assert_eq!(ui.get_selection().ink, taken);
         ui.invoke_paint(Paint::Ink, red);
     }
@@ -268,7 +275,7 @@ fn a_colour_below_the_pointer() {
         seen(1, green);
         seen(state, green);
         assert_eq!((hint(), shown(&ui, refused)), (false, says));
-        find(&ui, "Apply").invoke_accessible_default_action();
+        apply(&ui);
         assert_eq!(ui.get_selection().ink, red);
     }
 }
@@ -298,7 +305,7 @@ fn a_colour_from_the_tool_of_the_system() {
     assert!(waits() && asked.get() == 1);
     answer(Some(red), false);
     assert!(!waits());
-    find(&ui, "Apply").invoke_accessible_default_action();
+    apply(&ui);
     assert_eq!(ui.get_selection().ink, red);
 
     ui.invoke_palette_run(77);
@@ -312,7 +319,7 @@ fn a_colour_from_the_tool_of_the_system() {
     find(&ui, FROM_SCREEN).invoke_accessible_default_action();
     press(&ui, &[Key::Escape.into()]);
     answer(Some(Color::from_rgb_u8(1, 2, 3)), false);
-    find(&ui, "Apply").invoke_accessible_default_action();
+    apply(&ui);
     assert_eq!(ui.get_selection().ink, red);
 }
 
