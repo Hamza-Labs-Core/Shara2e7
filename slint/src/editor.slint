@@ -918,12 +918,30 @@ export component EditorWindow inherits Window {
                         }
                         // While cropping, the parts cut away show faintly. The
                         // software renderer cannot turn them with the picture.
-                        if root.cropping && root.selection.angle == 0: Image {
-                            source: root.whole-picture(root.selection.picture-key);
-                            image-fit: fill; opacity: 0.45;
+                        // They are drawn around the kept part only, so that it
+                        // stays as sharp as it is on the slide.
+                        if root.cropping && root.selection.angle == 0: whole := Rectangle {
                             x: slide.x + (root.selection.left - root.selection.crop-left * drag.whole-w + (drag.resizing ? 0 : drag.dx)) * stage.unit;
                             y: slide.y + (root.selection.top - root.selection.crop-top * drag.whole-h + (drag.resizing ? 0 : drag.dy)) * stage.unit;
                             width: drag.whole-w * stage.unit; height: drag.whole-h * stage.unit;
+                            property <length> from-x: clamp(outline.x - self.x, 0px, self.width);
+                            property <length> from-y: clamp(outline.y - self.y, 0px, self.height);
+                            property <length> to-x: clamp(outline.x + outline.width - self.x, self.from-x, self.width);
+                            property <length> to-y: clamp(outline.y + outline.height - self.y, self.from-y, self.height);
+                            property <image> picture: root.whole-picture(root.selection.picture-key);
+                            for side in 4: Rectangle {
+                                clip: true;
+                                x: side == 3 ? whole.to-x : 0px;
+                                y: side == 0 ? 0px : side == 1 ? whole.to-y : whole.from-y;
+                                width: side < 2 ? whole.width : side == 2 ? whole.from-x : whole.width - whole.to-x;
+                                height: side == 0 ? whole.from-y : side == 1 ? whole.height - whole.to-y : whole.to-y - whole.from-y;
+                                Image {
+                                    source: whole.picture;
+                                    image-fit: fill; opacity: 0.45;
+                                    x: -parent.x; y: -parent.y;
+                                    width: whole.width; height: whole.height;
+                                }
+                            }
                         }
                         if root.dropping: Rectangle {
                             x: slide.x - 4px; y: slide.y - 4px; width: slide.width + 8px; height: slide.height + 8px;
