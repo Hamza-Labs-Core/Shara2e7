@@ -11,7 +11,7 @@ The new object is placed in the middle of the slide and is selected. A text box 
 
 ## Select an object
 
-Click it. A frame with handles shows which object is selected. The inspector then shows its position, text and colours. Open the inspector with **Inspector** in the status bar.
+Click it. You can select one object at a time. A frame with handles shows which object is selected. The inspector then shows its position, text and colours. Open the inspector with **Inspector** in the status bar.
 
 ## Move and resize
 
@@ -29,21 +29,21 @@ Click **Bring to front** or **Send to back** to put the selected object above or
 
 ## Delete an object
 
-Click **Delete element** in the inspector, or press <kbd>Delete</kbd>.
+Select it, then click **Delete element** in the inspector or press <kbd>Delete</kbd>.
 
 ## Write text
 
 - Double-click a text box or a shape to type on the slide. Press <kbd>Esc</kbd> to finish.
 - Or select the object and type in the box under **Text** in the inspector.
-- For a table, click a cell first. The inspector then shows **Cell R × C**, and you type there.
+- For a table, click a cell first. The inspector shows its row and column, such as **Cell 1 × 2**, and you type there. You cannot add or delete rows and columns.
 
 Press <kbd>Enter</kbd> in the text for a new paragraph.
 
 ## Format text
 
-Select the object first.
+Select a text box or a shape first. Text in a table cannot be formatted.
 
-- **Bold**, **Italic** and **Underline** are in the **More** row.
+- **Bold**, **Italic** and **Underline** are in the **More** row. They apply to all the text of the object.
 - Click **Larger text** or **Smaller text** to change the size by 2 pt. The size shows between them.
 - Click the font name under **Text** in the inspector, then choose **Noto Naskh Arabic** or **Alexandria**.
 - Click **Text right to left** or **Text left to right** for the direction.

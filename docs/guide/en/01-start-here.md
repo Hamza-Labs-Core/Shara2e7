@@ -1,6 +1,6 @@
 # Start here
 
-Shara2e7 is the presentation app of the Maktab suite. It opens PowerPoint (`.pptx`) and OpenDocument (`.odp`) presentations. You read them, edit them, and show them to an audience.
+Shara2e7 is the presentation app of the Maktab suite. It opens PowerPoint (`.pptx`) and OpenDocument (`.odp`) presentations, and saves new `.pptx` files. Before you edit an important file, read [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Start the app
 
@@ -8,11 +8,11 @@ Shara2e7 is the presentation app of the Maktab suite. It opens PowerPoint (`.ppt
 - Double-click a `.pptx` or `.odp` file that opens with Shara2e7.
 - From a terminal: `shara2e7 deck.pptx`.
 
-Shara2e7 opens in Arabic. To work in English, click **عربي** in the title bar.
+Shara2e7 always opens in Arabic. To work in English, click **عربي** in the title bar.
 
 ## The window
 
-- **Title bar.** The app button **Shara2e7 · Switch Maktab apps**, **File**, **Save**, the name of the file, the saved state, the command field **Search or run a command…**, **Appearance**, the language button, and **Minimize**, **Maximize**, **Close**.
+- **Title bar.** The app button, which lists the Maktab apps, **File**, **Save**, the name of the file, the saved state, the command field **Search or run a command…**, **Appearance**, the language button, and **Minimize**, **Maximize**, **Close**.
 - **Toolbar.** **Present**, **New slide**, **New slide layout**, **More** and **Export**.
 - **Slides pane.** The slides as numbered thumbnails, with buttons to duplicate, move, hide and delete a slide.
 - **The slide.** You select and change objects here.
@@ -30,7 +30,7 @@ Hold the pointer over an icon button to see its name.
 
 ## Go from slide to slide
 
-With nothing selected, press <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>N</kbd> or <kbd>Page Down</kbd> for the next slide. Press <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>P</kbd> or <kbd>Page Up</kbd> for the one before. <kbd>Home</kbd> and <kbd>End</kbd> go to the first and the last slide.
+With nothing selected, press <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>N</kbd> or <kbd>Page Down</kbd> for the next slide. Press <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>P</kbd> or <kbd>Page Up</kbd> for the one before. <kbd>Page Down</kbd> and <kbd>Page Up</kbd> work with an object selected too. <kbd>Home</kbd> and <kbd>End</kbd> go to the first and the last slide.
 
 ## Where to go next
 

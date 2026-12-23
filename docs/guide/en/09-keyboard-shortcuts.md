@@ -1,12 +1,16 @@
 # Keyboard shortcuts
 
+On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
+
 ## Slides
 
 | Keys | Action |
 | --- | --- |
-| <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>N</kbd>, <kbd>Page Down</kbd> | Next slide, with nothing selected |
-| <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>P</kbd>, <kbd>Page Up</kbd> | Previous slide, with nothing selected |
-| <kbd>Home</kbd>, <kbd>End</kbd> | First slide, last slide |
+| <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>N</kbd> | Next slide, with nothing selected |
+| <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>P</kbd> | Previous slide, with nothing selected |
+| <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Next slide, previous slide |
+| <kbd>Home</kbd>, <kbd>End</kbd> | First slide, last slide, with nothing selected |
+| <kbd>Ctrl</kbd> + click | Follow a link on a slide you have not changed |
 | <kbd>Delete</kbd> | Delete the selected object |
 | <kbd>Esc</kbd> | Finish typing on the slide, or close a dialog |
 
@@ -31,8 +35,9 @@
 | --- | --- |
 | <kbd>F5</kbd> | Present from the beginning |
 | <kbd>Shift+F5</kbd> | Present from the current slide |
-| <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Page Down</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>N</kbd> | Next slide |
-| <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>Page Up</kbd>, <kbd>P</kbd> | Previous slide |
+| <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Page Down</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd> | Next slide |
+| <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>Page Up</kbd> | Previous slide |
+| <kbd>N</kbd>, <kbd>P</kbd> | Next slide, previous slide, in the audience window |
 | <kbd>Home</kbd>, <kbd>End</kbd> | First slide, last slide |
 | <kbd>Esc</kbd>, <kbd>F5</kbd> | End the show |
 

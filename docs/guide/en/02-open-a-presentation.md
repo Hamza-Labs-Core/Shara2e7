@@ -20,13 +20,22 @@ Some presentations stay open for reading only. A line says why:
 - **Part of this presentation could not be read, so it is open for reading only.**
 - **The editor does not support the size or contents of this presentation, so it is open for reading only.**
 
-In these, you can read, show the slides and follow links. You cannot edit or save.
+In such a presentation, you can read, show the slides and follow links. You cannot edit or save.
 
 ## Slides that open as pictures
 
-An OpenDocument slide, or a PowerPoint slide with content the editor does not hold, opens as one picture. A line says **Some slides opened as images, so individual elements can't be edited. Save to a new file.** Click **Dismiss** to close the line.
+Every OpenDocument slide opens as one picture. So does a PowerPoint slide with content the editor does not hold, such as a chart, a video, a link, a group of shapes, a gradient or a cropped picture. A line says **Some slides opened as images, so individual elements can't be edited. Save to a new file.** Click **Dismiss** to close the line.
 
 You can still write the speaker notes of such a slide, and place new objects on top of its picture.
+
+**When you save, such a slide stays a picture in the new file.** Its text and objects cannot be edited in any program, and its links do not work. Keep the original file.
+
+## Follow a link
+
+- While you edit, hold <kbd>Ctrl</kbd> and click the link. This works on a slide you have not changed since you opened the file.
+- In a presentation that is open for reading only, click the link.
+
+A web or mail link opens only after you check the address and click **Open in browser**. A link to another slide goes to that slide.
 
 ## If the file does not open
 
