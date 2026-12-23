@@ -117,7 +117,8 @@ impl State {
     /// The link under a point of the current slide, in fractions of its size.
     pub fn target(&self, x: f32, y: f32) -> Option<Target> {
         let original = self.original.as_ref()?;
-        let slide = original.deck.cached_slide(self.unchanged(self.index)?)?;
+        // Not only from the cache: drawing thumbnails pushes this slide out.
+        let slide = original.deck.slide(self.unchanged(self.index)?)?;
         let (x, y) = (x * slide.page.width, y * slide.page.height);
         if let Some((_, to)) = slide.jumps.iter().rev().find(|(r, _)| r.contains(x, y)) {
             let Some(was) = original.slides.get(*to) else {
@@ -199,6 +200,8 @@ pub(super) fn import(
                 s.sync(&ui);
                 drop(s);
                 ui.set_read_only(false);
+                // "Still loading" is over.
+                ui.set_read_only_notice(false);
                 ui.set_flattened(flattened);
                 if !ui.get_presenting() {
                     ui.invoke_refresh();
@@ -240,7 +243,56 @@ pub(super) fn import(
 pub(super) fn address(link: &str) -> Option<String> {
     let url = url::Url::parse(link.trim()).ok()?;
     let web = matches!(url.scheme(), "http" | "https") && url.has_host();
-    (web || url.scheme() == "mailto").then(|| url.into())
+    if url.scheme() == "mailto" {
+        return Some(plain(url.as_str()));
+    }
+    web.then(|| url.into())
+}
+
+/// Percent-encode what the parser leaves in a mail address but an address
+/// never holds as such, like quotes and spaces: the mail program could read
+/// them as the end of the address and the start of another argument.
+fn plain(address: &str) -> String {
+    let mut out = String::with_capacity(address.len());
+    for byte in address.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_mail_address_is_one_plain_argument() {
+    for (link, expected) in [
+        (
+            r#"mailto:x@y.z" /a "C:\secret.txt"#,
+            "mailto:x@y.z%22%20/a%20%22C:%5Csecret.txt",
+        ),
+        (
+            "mailto:x@y.z?subject=a\" /a \"b",
+            "mailto:x@y.z?subject=a%22%20/a%20%22b",
+        ),
+        ("mailto:x@y.z\u{1}\u{7f}", "mailto:x@y.z%01%7F"),
+        // Ordinary links stay as they are.
+        ("mailto:info@example.test", "mailto:info@example.test"),
+        (
+            "mailto:a@example.test,b@example.test?cc=c@example.test&subject=Hello%20there",
+            "mailto:a@example.test,b@example.test?cc=c@example.test&subject=Hello%20there",
+        ),
+        (
+            "mailto:info@example.test?subject=مرحبا بكم",
+            "mailto:info@example.test?subject=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7%20%D8%A8%D9%83%D9%85",
+        ),
+    ] {
+        assert_eq!(address(link).as_deref(), Some(expected), "{link}");
+    }
+    // Line breaks never reach the mail program.
+    let broken = address("mailto:x@y.z\r\n?subject=a\tb").unwrap();
+    assert!(broken.bytes().all(|b| b.is_ascii_graphic()), "{broken}");
+    assert_eq!(address("file:///secret"), None);
 }
 
 /// Hand a confirmed address to the default browser or mail program.

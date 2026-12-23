@@ -57,6 +57,7 @@ export component EditorWindow inherits Window {
     in-out property <bool> read-only-notice;
     private property <bool> locked: root.update-installing || root.read-only;
     private property <string> notice: root.error != "" ? root.error
+        : root.read-only-notice && root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "ما زال العرض قيد التحميل. حاول مرة أخرى بعد لحظات." : "The presentation is still loading. Try again in a moment.")
         : root.read-only-notice && root.read-only-reason == 1 ? (root.ui-rtl ? "تعذّرت قراءة جزء من محتوى هذا العرض، لذلك فُتح للقراءة فقط." : "Part of this presentation could not be read, so it is open for reading only.")
         : root.read-only-notice && root.read-only-reason == 2 ? (root.ui-rtl ? "لا يدعم المحرّر حجم هذا العرض أو محتواه، لذلك فُتح للقراءة فقط." : "The editor does not support the size or contents of this presentation, so it is open for reading only.")
         : root.flattened ? (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة. احفظ العرض في ملف جديد." : "Some slides opened as images, so individual elements can't be edited. Save to a new file.")
@@ -461,7 +462,8 @@ export component EditorWindow inherits Window {
                 if e.text == Key.PageDown && root.current + 1 < root.count { root.navigate(root.current + 1); return accept; }
                 if e.text == Key.PageUp && root.current > 0 { root.navigate(root.current - 1); return accept; }
                 // With nothing selected, the reading keys turn the slides.
-                if root.selection.active || e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+                // Read-only notes pass on the keys they do not use.
+                if notes-memo.has-focus || root.selection.active || e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
                 if e.text == Key.Home { root.navigate(0); return accept; }
                 if e.text == Key.End { root.navigate(root.count - 1); return accept; }
                 if e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == Key.Return || e.text == " " || e.text == "n" || e.text == "N" {
