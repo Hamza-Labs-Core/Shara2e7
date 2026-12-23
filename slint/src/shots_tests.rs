@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Screenshots of the editor and the viewer, drawn by the software renderer
+//! Screenshots of the editor, drawn by the software renderer
 //! without opening a window. Run alone:
 //! `SHARA2E7_SHOTS=<folder> cargo test -p shara2e7-slint shots -- --ignored`
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
-use crate::{editor, image, viewer};
+use crate::{editor, image};
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
 use slint::platform::WindowEvent;
@@ -220,17 +220,4 @@ fn shots() {
             std::fs::write(dir.join(format!("slide-{lang}-{theme}-{}.png", i + 1)), png).unwrap();
         }
     }
-
-    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-    let ui = viewer(deck).unwrap();
-    ui.window().set_size(PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    for (name, dark) in [("ar-dark", true), ("ar-light", false)] {
-        ui.set_dark(dark);
-        save(&ui, &dir.join(format!("viewer-{name}.png")));
-    }
-    if hover(&ui, &["تكبير العرض"]) {
-        save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
-    }
-    ui.hide().unwrap();
 }

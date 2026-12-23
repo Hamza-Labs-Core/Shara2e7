@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-//! End-to-end integration tests driving the REAL production `EditorWindow` and
-//! `ViewerWindow` constructors (`editor_with_updater` / `viewer_with_updater`)
-//! with ONE injected `UpdateBackend` + exit hook per window through a real Slint
+//! End-to-end integration tests driving the REAL production `EditorWindow`
+//! constructor (`editor_with_updater`) with ONE injected `UpdateBackend` + exit hook per window through a real Slint
 //! event loop.
 //!
 //! Exercises:
 //! 1. Delayed handoff freezing ALL presentation/slide/shape/notes/toolbar/grid/zoom/
-//!    viewer-navigation/palette/a11y mutations and rejecting palette "Check for updates"
+//!    navigation/palette/a11y mutations and rejecting palette "Check for updates"
 //! 2. Real `WindowEvent::CloseRequested` during active checks, delayed successful
-//!    handoff, and failed handoff recovery in BOTH `EditorWindow` and `ViewerWindow`
+//!    handoff, and failed handoff recovery
 //! 3. Safe default Save As / Export paths, rejecting Save/Export inside the managed
 //!    install dir (bilingual error, deck stays dirty), and blocking update handoff when
 //!    the open presentation is inside the install dir while allowing closed files
@@ -17,10 +16,10 @@
 //! 5. Pending inspector draft flushed before handoff and safely blocking if dirty
 //! 6. UI-thread revalidation right before exit aborting exit if mutated
 //! 7. Reachable bilingual UI Cancel control (`Cancel` / `إلغاء` button and `Escape`)
-//!    during active checks (and forbidden during install) in BOTH windows
+//!    during active checks (and forbidden during install)
 //! 8. Deterministic dismissal-vs-completion race: queued successful check completion
 //!    cannot resurrect the banner after dismissal
-//! 9. Direct banner focus for BOTH `Shift+F6` and `Ctrl+Shift+U` in BOTH windows while
+//! 9. Direct banner focus for BOTH `Shift+F6` and `Ctrl+Shift+U` while
 //!    modifiers remain held across an event-loop pump, plus activation & focus restore
 
 use std::path::{Path, PathBuf};
@@ -39,8 +38,7 @@ use shara2e7_slint::update::{
     is_inside_install_dir, parse_release_public_key,
 };
 use shara2e7_slint::{
-    Command, EditorWindow, Geometry, KitText, Paint, UpdatePhase, ViewerWindow,
-    editor_with_updater, viewer_with_updater,
+    Command, EditorWindow, Geometry, KitText, Paint, UpdatePhase, editor_with_updater,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{Color, ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -356,34 +354,6 @@ fn new_editor_with_backend(
     (ui, dir, exits)
 }
 
-fn new_viewer_with_backend(
-    backend: Arc<MockBackend>,
-) -> (ViewerWindow, TempDirGuard, Arc<AtomicUsize>) {
-    let dir = TempDirGuard::new("viewer");
-    let config = test_config_in(dir.path());
-    let exits = Arc::new(AtomicUsize::new(0));
-    let exits_cb = exits.clone();
-    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-    let ui = viewer_with_updater(
-        deck,
-        UpdateInjection {
-            config,
-            installed: false,
-            backend,
-            on_exit: Arc::new(move || {
-                exits_cb.fetch_add(1, Ordering::SeqCst);
-            }),
-        },
-    )
-    .unwrap();
-    ui.set_ui_rtl(false);
-    ui.window().set_size(LogicalSize::new(1120., 740.));
-    ui.show().unwrap();
-    ui.invoke_focus_slides();
-    pump();
-    (ui, dir, exits)
-}
-
 fn run_palette_check_for_updates(ui: &EditorWindow) {
     let t = ui.global::<KitText>();
     click_label(ui, &t.get_command_field_label());
@@ -506,94 +476,6 @@ fn editor_handoff_failure_unfreezes_and_restores_close_handling() {
     assert!(ui.window().is_visible());
 }
 
-fn viewer_close_requests_and_interaction_freeze_across_update_lifecycle() {
-    // 1. Real CloseRequested during active check cancels the single production updater.
-    let cancel_backend = MockBackend::new(CheckMode::WaitForCancel);
-    let (ui_cancel, _dir1, _exits1) = new_viewer_with_backend(cancel_backend.clone());
-    ui_cancel.invoke_check_updates();
-    wait_until("viewer worker started", || {
-        cancel_backend.check_started.load(Ordering::Acquire)
-    });
-    ui_cancel
-        .window()
-        .dispatch_event(WindowEvent::CloseRequested);
-    wait_until("viewer CloseRequested cancelled worker", || {
-        cancel_backend.check_observed_cancel.load(Ordering::Acquire)
-    });
-
-    // 2. Real CloseRequested during delayed successful handoff keeps viewer open until exit.
-    let ok_backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (ui_ok, _dir2, exits_ok) = new_viewer_with_backend(ok_backend.clone());
-    ui_ok.invoke_check_updates();
-    pump_until("viewer Available", || {
-        ui_ok.get_update_phase() == UpdatePhase::Available
-    });
-    ui_ok.invoke_install_update();
-    ok_backend.wait_for_handoff_entered();
-    assert!(ui_ok.get_update_installing());
-    assert!(!has_visible_label(&ui_ok, "Cancel"));
-
-    // Navigation/hit/present callbacks and keys are frozen while installing.
-    let before_slide = ui_ok.get_current();
-    ui_ok.invoke_navigate(1);
-    ui_ok.invoke_step(1);
-    ui_ok.invoke_boundary(true);
-    ui_ok.invoke_hit(0.5, 0.5);
-    ui_ok.invoke_present();
-    press_key(ui_ok.window(), Key::RightArrow);
-    assert_eq!(ui_ok.get_current(), before_slide);
-    assert!(!ui_ok.get_presenting());
-
-    // CloseRequested MUST NOT hide the window or shut down the updater during install.
-    ui_ok.window().dispatch_event(WindowEvent::CloseRequested);
-    pump();
-    assert!(ui_ok.window().is_visible());
-    assert!(ui_ok.get_update_installing());
-    assert_eq!(exits_ok.load(Ordering::SeqCst), 0);
-
-    ok_backend.release_handoff(Ok(()));
-    pump_until("viewer exit hook fired", || {
-        exits_ok.load(Ordering::SeqCst) == 1
-    });
-
-    // 3. Failed handoff in ViewerWindow unfreezes navigation and restores normal close handling.
-    let fail_backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (ui_fail, _dir3, exits_fail) = new_viewer_with_backend(fail_backend.clone());
-    ui_fail.invoke_check_updates();
-    pump_until("viewer Available for fail", || {
-        ui_fail.get_update_phase() == UpdatePhase::Available
-    });
-    ui_fail.invoke_install_update();
-    fail_backend.wait_for_handoff_entered();
-
-    ui_fail.window().dispatch_event(WindowEvent::CloseRequested);
-    pump();
-    assert!(ui_fail.window().is_visible());
-
-    fail_backend.release_handoff(Err(UpdateError::LaunchFailed("viewer spawn failed".into())));
-    pump_until("viewer RelaunchFailed", || {
-        ui_fail.get_update_phase() == UpdatePhase::RelaunchFailed
-    });
-    assert_eq!(exits_fail.load(Ordering::SeqCst), 0);
-    assert!(!ui_fail.get_update_installing());
-
-    // Navigation works again after unfreeze.
-    ui_fail.invoke_navigate(1);
-    assert_eq!(ui_fail.get_current(), 1);
-
-    // Subsequent CloseRequested now hides window cleanly and shuts down the updater.
-    fail_backend.set_check_mode(CheckMode::WaitForCancel);
-    ui_fail.invoke_check_updates();
-    wait_until("viewer post-recovery worker started", || {
-        fail_backend.check_started.load(Ordering::Acquire)
-    });
-    ui_fail.window().dispatch_event(WindowEvent::CloseRequested);
-    wait_until(
-        "viewer post-recovery CloseRequested shuts down updater",
-        || fail_backend.check_observed_cancel.load(Ordering::Acquire),
-    );
-}
-
 fn install_dir_save_rejection_and_handoff_protection() {
     let backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
     let (ui, dir, exits) = new_editor_with_backend(backend.clone(), None);
@@ -661,28 +543,6 @@ fn install_dir_save_rejection_and_handoff_protection() {
     pump_until("handoff proceeds with a personal file", || {
         exits.load(Ordering::SeqCst) == 1
     });
-
-    // 4. ViewerWindow also blocks handoff when open document resides inside install_dir.
-    let v_backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (v_ui, v_dir, v_exits) = new_viewer_with_backend(v_backend.clone());
-    let v_install_dir = v_dir.path().join("install");
-    v_ui.set_document_path(
-        v_install_dir
-            .join("opened-in-viewer.odp")
-            .to_string_lossy()
-            .as_ref()
-            .into(),
-    );
-    v_ui.invoke_check_updates();
-    pump_until("viewer Available for install-dir guard", || {
-        v_ui.get_update_phase() == UpdatePhase::Available
-    });
-    v_ui.invoke_install_update();
-    pump();
-    assert_eq!(v_ui.get_update_phase(), UpdatePhase::Blocked);
-    assert!(v_ui.get_update_message().contains("installation folder"));
-    assert_eq!(v_backend.handoff_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(v_exits.load(Ordering::SeqCst), 0);
 }
 
 fn dirty_save_palette_check_stays_available_until_explicit_update_now() {
@@ -1000,35 +860,9 @@ fn reachable_ui_cancel_and_dismissal_resurrection_race() {
     wait_until("editor CloseRequested cancelled worker", || {
         backend.check_observed_cancel.load(Ordering::Acquire)
     });
-
-    // 4. ViewerWindow: Cancel active check via Escape after focusing banner via Shift+F6.
-    let v_backend = MockBackend::new(CheckMode::WaitForCancel);
-    let (v_ui, _v_dir, _v_exits) = new_viewer_with_backend(v_backend.clone());
-    v_ui.invoke_check_updates();
-    wait_until("viewer cancel worker started", || {
-        v_backend.check_started.load(Ordering::Acquire)
-    });
-    assert!(has_visible_label(&v_ui, "Cancel"));
-    let shift: SharedString = Key::Shift.into();
-    v_ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: shift.clone(),
-    });
-    press_key(v_ui.window(), Key::F6);
-    // Keep Shift held across pump to verify direct focus works on Cancel too!
-    pump();
-    assert!(v_ui.get_update_banner_has_focus());
-    v_ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text: shift });
-    press_key(v_ui.window(), Key::Escape);
-    wait_until("viewer Escape cancelled active check", || {
-        v_backend.check_observed_cancel.load(Ordering::Acquire)
-    });
-    pump();
-    assert_eq!(v_ui.get_update_phase(), UpdatePhase::Idle);
-    assert!(v_ui.get_slides_has_focus());
 }
 
-fn update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer() {
+fn update_banner_shortcuts_immune_to_held_modifiers_in_editor() {
     // --- EditorWindow: Shift+F6 and Ctrl+Shift+U with modifiers HELD across pump() ---
     let e_backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
     let (ui, _dir, exits) = new_editor_with_backend(e_backend.clone(), None);
@@ -1110,88 +944,6 @@ fn update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer() {
     pump_until("editor Return activated Update now", || {
         exits.load(Ordering::SeqCst) == 1
     });
-
-    // --- ViewerWindow: Shift+F6 and Ctrl+Shift+U with modifiers HELD across pump() ---
-    let v_backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (v_ui, _v_dir, v_exits) = new_viewer_with_backend(v_backend.clone());
-    v_ui.invoke_check_updates();
-    pump_until("viewer Available", || {
-        v_ui.get_update_phase() == UpdatePhase::Available
-    });
-    v_ui.invoke_focus_slides();
-    assert!(v_ui.get_slides_has_focus());
-
-    // Shift+F6 while Shift remains held across pump().
-    v_ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: shift.clone(),
-    });
-    press_key(v_ui.window(), Key::F6);
-    pump();
-    assert!(
-        v_ui.get_update_banner_has_focus(),
-        "viewer Shift+F6 must focus banner action directly even while Shift stays held"
-    );
-    assert!(!v_ui.get_slides_has_focus());
-    v_ui.window().dispatch_event(WindowEvent::KeyReleased {
-        text: shift.clone(),
-    });
-
-    // Escape restores slides focus without dismissing Available.
-    press_key(v_ui.window(), Key::Escape);
-    pump();
-    assert!(v_ui.get_slides_has_focus());
-    assert!(!v_ui.get_update_banner_has_focus());
-    assert_eq!(v_ui.get_update_phase(), UpdatePhase::Available);
-
-    // Ctrl+Shift+U while BOTH Ctrl and Shift remain held across pump().
-    v_ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
-    v_ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: shift.clone(),
-    });
-    press_key(v_ui.window(), "U");
-    pump();
-    assert!(
-        v_ui.get_update_banner_has_focus(),
-        "viewer Ctrl+Shift+U must focus banner action directly even while Ctrl+Shift stay held"
-    );
-    assert!(!v_ui.get_slides_has_focus());
-    v_ui.window().dispatch_event(WindowEvent::KeyReleased {
-        text: shift.clone(),
-    });
-    v_ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text: ctrl.clone() });
-
-    // Tab to Dismiss + Return dismisses and restores slides focus.
-    press_key(v_ui.window(), Key::Tab);
-    press_key(v_ui.window(), Key::Return);
-    pump();
-    assert_eq!(v_ui.get_update_phase(), UpdatePhase::Idle);
-    assert!(v_ui.get_slides_has_focus());
-
-    // Restore Available and activate Update now via Ctrl+Shift+U (modifiers held) + Return.
-    v_backend.release_handoff(Ok(()));
-    v_ui.invoke_check_updates();
-    pump_until("viewer Available restored", || {
-        v_ui.get_update_phase() == UpdatePhase::Available
-    });
-    v_ui.invoke_focus_slides();
-    v_ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
-    v_ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: shift.clone(),
-    });
-    press_key(v_ui.window(), "u");
-    pump();
-    assert!(v_ui.get_update_banner_has_focus());
-    v_ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text: shift });
-    v_ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text: ctrl });
-    press_key(v_ui.window(), Key::Return);
-    pump_until("viewer Return activated Update now", || {
-        v_exits.load(Ordering::SeqCst) == 1
-    });
 }
 
 fn in_place_post_replacement_relaunch_failure_disables_superseded_controller() {
@@ -1245,13 +997,12 @@ fn production_update_controller_hardening_guarantees() {
 
     delayed_handoff_freezes_edits_and_blocks_close_in_editor();
     editor_handoff_failure_unfreezes_and_restores_close_handling();
-    viewer_close_requests_and_interaction_freeze_across_update_lifecycle();
     install_dir_save_rejection_and_handoff_protection();
     dirty_save_palette_check_stays_available_until_explicit_update_now();
     pending_inspector_draft_flushed_and_blocks_before_handoff();
     post_handoff_revalidation_aborts_exit_if_presentation_mutated();
     replacement_boundary_allows_a_late_presentation();
     reachable_ui_cancel_and_dismissal_resurrection_race();
-    update_banner_shortcuts_immune_to_held_modifiers_in_editor_and_viewer();
+    update_banner_shortcuts_immune_to_held_modifiers_in_editor();
     in_place_post_replacement_relaunch_failure_disables_superseded_controller();
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Click every title-bar control of the editor and the viewer with pointer and
+//! Click every title-bar control of the editor with pointer and
 //! key events through the window event API (never the system cursor), in
 //! Arabic and English.
-use crate::{EditorWindow, KitText, Tokens, ViewerWindow, chrome::APP};
+use crate::{EditorWindow, KitText, Tokens, chrome::APP};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -83,7 +83,7 @@ fn click<C: ComponentHandle>(ui: &C, label: &str) {
     tap(ui, (l + r) / 2., (t + b) / 2.);
 }
 
-/// The controls both windows share: window buttons, theme pill, command
+/// The controls every suite window has: window buttons, theme pill, command
 /// field, suite switcher and empty bar space.
 fn shared_controls<C: ComponentHandle>(ui: &C, log: &Log, rtl: bool)
 where
@@ -232,48 +232,13 @@ fn every_editor_title_bar_control_answers_the_pointer() {
         assert!(target(&ui), "quick save opens Save As, rtl={rtl}");
         key(&ui, Key::Escape);
     }
-}
 
-#[test]
-fn every_viewer_title_bar_control_answers_the_pointer() {
-    i_slint_backend_testing::init_no_event_loop();
-    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-    let ui: ViewerWindow = crate::viewer(deck).unwrap();
-    let log: Log = Default::default();
-    record!(ui, log);
-    let l = log.clone();
-    ui.window().on_close_requested(move || {
-        l.borrow_mut().push("close-requested".into());
-        CloseRequestResponse::KeepWindowShown
-    });
-    ui.show().unwrap();
-    ui.window().set_size(LogicalSize::new(WIDTH, HEIGHT));
+    // Ctrl+K opens the command field; Escape closes it.
     let t = ui.global::<KitText>();
-    for rtl in [true, false] {
-        ui.global::<Tokens>().set_rtl(rtl);
-        shared_controls(&ui, &log, rtl);
-        // The viewer neither saves nor switches language.
-        assert!(!present(&ui, &t.get_save_hint()));
-        assert!(!present(&ui, &t.get_language_hint()));
-    }
-    // Ctrl+K opens the command field, except during a show.
-    ui.global::<Tokens>().set_rtl(true);
-    let ctrl_k = |ui: &ViewerWindow| {
-        send(
-            ui,
-            WindowEvent::KeyPressed {
-                text: Key::Control.into(),
-            },
-        );
-        key(ui, "k");
-        send(
-            ui,
-            WindowEvent::KeyReleased {
-                text: Key::Control.into(),
-            },
-        );
-    };
-    ctrl_k(&ui);
+    let control = || SharedString::from(Key::Control);
+    send(&ui, WindowEvent::KeyPressed { text: control() });
+    key(&ui, "k");
+    send(&ui, WindowEvent::KeyReleased { text: control() });
     assert!(present(&ui, &t.get_type_command()));
     key(&ui, Key::Escape);
     assert!(!present(&ui, &t.get_type_command()));

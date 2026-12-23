@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Signed in-app self-update controller for Shara2e7, built on `maktab_kit::update`.
 //!
-//! Connects both `EditorWindow` and `ViewerWindow` to:
+//! Connects `EditorWindow` to:
 //! - Manual "Check for updates" from the command palette and banner retry button
 //! - Quiet background scheduled checks (~5s after startup, then respecting
 //!   `maktab_kit::update::schedule`), silent on up-to-date or offline
@@ -12,7 +12,7 @@
 //!   handoff failure
 //! - Cooperative cancellation on dismiss or window shutdown
 
-use crate::{EditorWindow, UpdatePhase, ViewerWindow};
+use crate::{EditorWindow, UpdatePhase};
 pub use maktab_kit::update::InstallDirSafety;
 use maktab_kit::update::{
     AuthenticodePolicy, Gate, Lang, RECHECK_TICK, Recheck, StagedUpdate, StatusState,
@@ -96,7 +96,7 @@ enum BlockedReason {
 }
 
 /// Pure UI projection applied to `UpdateBanner` and the installation freeze
-/// guard on `EditorWindow` / `ViewerWindow`.
+/// guard on `EditorWindow`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BannerView {
     pub phase: UpdatePhase,
@@ -230,7 +230,7 @@ pub fn build_update_config(
 }
 
 /// Configuration for injecting a custom [`UpdateBackend`] and exit hook
-/// directly into the production [`EditorWindow`] / [`ViewerWindow`] constructors
+/// directly into the production [`EditorWindow`] constructor
 /// (used by integration tests so only one updater lifecycle is attached).
 pub struct UpdateInjection {
     pub config: UpdateConfig,
@@ -1005,7 +1005,6 @@ trait UpdateHost: ComponentHandle + 'static {
     fn flush_pending_edits(&self) -> bool;
     fn is_dirty(&self) -> bool;
     fn is_editing_active(&self) -> bool;
-    fn restart_view(&self) -> String;
     fn open_document_path(&self) -> Option<PathBuf>;
     fn relaunch_args(&self, lang: Lang) -> Vec<&'static str>;
     fn apply_update_banner(&self, view: &BannerView);
@@ -1015,69 +1014,7 @@ trait UpdateHost: ComponentHandle + 'static {
     fn on_ui_rtl_changed_action(&self, f: impl FnMut(bool) + 'static);
 }
 
-impl UpdateHost for ViewerWindow {
-    fn restart_view(&self) -> String {
-        serde_json::to_string(&(
-            self.get_current(),
-            self.get_zoom(),
-            self.get_dark(),
-            self.get_pan_x(),
-            self.get_pan_y(),
-        ))
-        .unwrap_or_default()
-    }
-    fn is_rtl(&self) -> bool {
-        self.get_ui_rtl()
-    }
-    fn flush_pending_edits(&self) -> bool {
-        true
-    }
-    fn is_dirty(&self) -> bool {
-        false
-    }
-    fn is_editing_active(&self) -> bool {
-        self.get_presenting()
-    }
-    fn open_document_path(&self) -> Option<PathBuf> {
-        let p = self.get_document_path();
-        (!p.is_empty()).then(|| PathBuf::from(p.as_str()))
-    }
-    fn relaunch_args(&self, _lang: Lang) -> Vec<&'static str> {
-        Vec::new()
-    }
-    fn apply_update_banner(&self, view: &BannerView) {
-        self.set_update_phase(view.phase);
-        self.set_update_message(view.message.as_str().into());
-        self.set_update_version(view.version.as_str().into());
-        self.set_update_busy(view.busy);
-        self.set_update_installing(view.installing);
-    }
-    fn on_check_updates_action(&self, f: impl FnMut() + 'static) {
-        self.on_check_updates(f);
-    }
-    fn on_install_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_install_update(f);
-    }
-    fn on_dismiss_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_dismiss_update(f);
-    }
-    fn on_ui_rtl_changed_action(&self, f: impl FnMut(bool) + 'static) {
-        self.on_ui_rtl_changed(f);
-    }
-}
-
 impl UpdateHost for EditorWindow {
-    fn restart_view(&self) -> String {
-        serde_json::to_string(&(self.get_current(), self.get_zoom(), self.get_dark(), {
-            let selection = self.get_restart_selection();
-            if selection.len() > 3500 {
-                "[]".into()
-            } else {
-                selection.to_string()
-            }
-        }))
-        .unwrap_or_default()
-    }
     fn is_rtl(&self) -> bool {
         self.get_ui_rtl()
     }
@@ -1435,9 +1372,6 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         };
         let backend = self.backend.clone();
         let replaces_in_place = backend.handoff_replaces_in_place();
-        let window = ui
-            .open_document_path()
-            .map(|path| (path, ui.restart_view()));
         let on_exit = self.on_exit.clone();
 
         std::thread::spawn(move || {
@@ -1450,18 +1384,14 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             if shutdown.load(Ordering::Acquire) {
                 return;
             }
-            let outcome = ensure_install_dir_safe_for_handoff(&config.install_dir).and_then(|()| {
-                maktab_kit::update::reopen::handoff(&config, &staged.version, window, || {
-                    backend.handoff(&config, &staged, lang, &relaunch_args)
-                })
-            });
-            let outcome = outcome.map(|pending| pending.after_launch(replaces_in_place));
+            let outcome = ensure_install_dir_safe_for_handoff(&config.install_dir)
+                .and_then(|()| backend.handoff(&config, &staged, lang, &relaunch_args));
             let _ = weak_win.upgrade_in_event_loop(move |ui| {
                 let Some(state_arc) = weak_state.upgrade() else {
                     return;
                 };
                 match outcome {
-                    Ok(pending) => {
+                    Ok(()) => {
                         let already_shutdown = state_arc
                             .lock()
                             .ok()
@@ -1507,7 +1437,6 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                             }
                             state.mark_shutdown();
                         }
-                        pending.accepted();
                         on_exit(&ui);
                     }
                     Err(err) => {
@@ -1624,16 +1553,18 @@ impl ProductionUpdateBackend {
 fn run_platform_handoff(
     updater: &Updater,
     staged: &StagedUpdate,
-    _relaunch_args: &[&str],
+    relaunch_args: &[&str],
 ) -> Result<(), UpdateError> {
     let installed_dir = updater.handoff_unix_archive(staged, Some(Path::new("shara2e7")))?;
     let exe = installed_dir.join("shara2e7");
     tracing::info!(
         version = %staged.version,
         exe = %exe.display(),
+        args = ?relaunch_args,
         "installed Unix update archive; launching updated executable"
     );
     std::process::Command::new(&exe)
+        .args(relaunch_args)
         .spawn()
         .map_err(|e| UpdateError::LaunchFailed(e.to_string()))?;
     Ok(())
@@ -1709,24 +1640,7 @@ fn attach_host_with_backend<W: UpdateHost>(
     }
 
     let c = shared.clone();
-
-    let weak = Rc::downgrade(&shared);
-    let watcher = shared.state.lock().ok().and_then(|state| {
-        maktab_kit::update::reopen::watch(state.model.config(), move || {
-            let rt = weak.upgrade()?;
-            let ui = rt.window.upgrade()?;
-            let state = rt.state.lock().ok()?;
-            if state.model.is_installing() {
-                return None;
-            }
-            drop(state);
-            Some((ui.open_document_path()?, ui.restart_view()))
-        })
-    });
-    ui.on_check_updates_action(move || {
-        let _keep_alive = &watcher;
-        c.trigger_manual_check()
-    });
+    ui.on_check_updates_action(move || c.trigger_manual_check());
     let c = shared.clone();
     ui.on_install_update_action(move || c.trigger_install());
     let c = shared.clone();
@@ -1771,11 +1685,6 @@ fn attach_host<W: UpdateHost>(ui: &W) -> Option<Rc<UpdateHandle>> {
     ))
 }
 
-/// Attaches the signed in-app updater to a [`ViewerWindow`].
-pub(crate) fn attach_viewer(ui: &ViewerWindow) -> Option<Rc<UpdateHandle>> {
-    attach_host(ui)
-}
-
 /// Attaches the signed in-app updater to an [`EditorWindow`].
 pub(crate) fn attach_editor(ui: &EditorWindow) -> Option<Rc<UpdateHandle>> {
     attach_host(ui)
@@ -1794,100 +1703,6 @@ pub fn attach_editor_with_backend(
         on_exit();
     });
     attach_host_with_backend(ui, config, installed, backend, exit_hook)
-}
-
-/// Attaches the real production update controller to a [`ViewerWindow`] with
-/// an injectable [`UpdateBackend`] and exit hook (for integration tests).
-pub fn attach_viewer_with_backend(
-    ui: &ViewerWindow,
-    config: UpdateConfig,
-    installed: bool,
-    backend: Arc<dyn UpdateBackend>,
-    on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
-) -> Rc<UpdateHandle> {
-    let exit_hook: ExitHook<ViewerWindow> = Arc::new(move |_ui| {
-        on_exit();
-    });
-    attach_host_with_backend(ui, config, installed, backend, exit_hook)
-}
-
-/// Restore through the same navigation callbacks as the slide strip.
-pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
-    if let Ok((slide, zoom, dark, x, y)) = serde_json::from_str::<(i32, f32, bool, f32, f32)>(data)
-    {
-        ui.set_dark(dark);
-        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
-        ui.set_zoom(zoom.clamp(0.25, 6.));
-        ui.set_pan_x(x.clamp(-1e6, 1e6));
-        ui.set_pan_y(y.clamp(-1e6, 1e6));
-    }
-}
-pub fn resume_editor(ui: &EditorWindow, data: &str) {
-    if let Ok((slide, zoom, dark, selection)) =
-        serde_json::from_str::<(i32, i32, bool, String)>(data)
-    {
-        ui.set_dark(dark);
-        ui.invoke_navigate(slide.clamp(0, (ui.get_count() - 1).max(0)));
-        ui.invoke_resume_selection(selection.into());
-        ui.set_zoom(zoom.clamp(25, 300));
-    }
-}
-pub fn valid_restart_view(data: &str) -> bool {
-    if data.is_empty() {
-        return true;
-    }
-    editor_request(data) || serde_json::from_str::<(i32, f32, bool, f32, f32)>(data).is_ok()
-}
-pub fn editor_request(data: &str) -> bool {
-    serde_json::from_str::<(i32, i32, bool, String)>(data)
-        .is_ok_and(|(_, _, _, selection)| !selection.is_empty())
-}
-
-#[test]
-fn reopen_after_update() {
-    use maktab_kit::update::reopen;
-    i_slint_backend_testing::init_no_event_loop();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/english.odp")
-        .canonicalize()
-        .unwrap();
-    let open =
-        |p: &Path| crate::viewer(shara2e7_core::open(&std::fs::read(p).unwrap()).unwrap()).unwrap();
-    let first = open(&path);
-    first.invoke_navigate(1);
-    first.set_zoom(1.5);
-    first.set_pan_x(130.);
-    first.set_pan_y(-55.);
-    first.set_dark(true);
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("slides-restart-{}", std::process::id()));
-    let cfg = UpdateConfig::with_dirs(
-        "slides",
-        "slides",
-        "2",
-        "https://example.org",
-        [0; 32],
-        dir.join("bin"),
-        dir,
-    );
-    reopen::handoff(
-        &cfg,
-        "2",
-        Some((path.clone(), first.restart_view())),
-        || Ok(()),
-    )
-    .unwrap()
-    .accepted();
-    let (file, data) = reopen::startup(&cfg, false).unwrap();
-    assert_eq!(file, path);
-    let next = open(&file);
-    resume_viewer(&next, &data);
-    assert_eq!(next.get_current(), 1);
-    assert_eq!(next.get_zoom(), 1.5);
-    assert_eq!((next.get_pan_x(), next.get_pan_y()), (130., -55.));
-    assert!(next.get_dark());
 }
 
 #[cfg(test)]

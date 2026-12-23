@@ -18,6 +18,12 @@ fn main() {
         // Element names for the tests, which find title-bar controls by their
         // labels; CI runs them on the release build.
         .with_debug_info(true);
+    // A host of the embeddable viewer, for tests/embed.rs.
+    println!("cargo:rerun-if-changed=tests/embed.slint");
+    println!("cargo:rerun-if-changed=src/viewer.slint");
+    let embed = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("embed.rs");
+    slint_build::compile_with_output_path("tests/embed.slint", embed, config.clone())
+        .expect("compile the embeddable viewer");
     slint_build::compile_with_config("src/app.slint", config).expect("compile the UI");
     // Share the exact Slint resource with the document shaper. Two independent
     // include_bytes! calls can emit separate copies across codegen units.

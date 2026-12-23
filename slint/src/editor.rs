@@ -17,16 +17,19 @@ use std::{
     rc::Rc,
 };
 
+mod opened;
 mod preview;
 #[cfg(test)]
 mod tests;
 
 pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
-    DeckSession::import(
-        deck,
-        |s| Ok(shara2e7_render::render(s, 1280)?.encode_png()?),
-    )
+    DeckSession::import(deck, |s| {
+        Ok(shara2e7_render::render(s, IMPORT_EDGE)?.encode_png()?)
+    })
 }
+
+/// The longer edge of the picture that stands for an unsupported slide.
+const IMPORT_EDGE: u32 = 1280;
 
 struct InspectorEdit {
     index: usize,
@@ -49,6 +52,10 @@ struct State {
     selected: Option<u64>,
     cell: (usize, usize),
     source: Option<PathBuf>,
+    original: Option<opened::Original>,
+    importing: Option<opened::Stop>,
+    /// The editable session just took over from the opened slides.
+    adopted: bool,
 }
 
 fn color([r, g, b, a]: [u8; 4]) -> Color {
@@ -117,27 +124,20 @@ impl State {
             .context("select an element")
     }
     fn select_slide(&mut self, index: usize) {
-        self.index = index.min(self.deck.slide_count() - 1);
+        self.index = index.min(self.count() - 1);
         self.selected = None;
         self.cell = (0, 0);
     }
     fn sync(&mut self, ui: &EditorWindow) {
+        if self.reading() {
+            return self.sync_reading(ui);
+        }
         self.index = self.index.min(self.deck.slide_count() - 1);
         if self.element().is_err() {
             self.selected = None;
         }
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
-        let selected = self
-            .current()
-            .elements
-            .iter()
-            .position(|el| Some(el.id) == self.selected);
-        ui.set_restart_selection(
-            serde_json::to_string(&(selected, self.cell))
-                .unwrap_or_default()
-                .into(),
-        );
         ui.set_dirty(self.deck.is_dirty());
         ui.set_can_undo(self.deck.can_undo());
         ui.set_can_redo(self.deck.can_redo());
@@ -204,6 +204,9 @@ impl State {
 
     fn hit(&mut self, x: f32, y: f32) {
         self.selected = None;
+        if self.reading() {
+            return;
+        }
         for el in self.deck.slides()[self.index].elements.iter().rev() {
             let b = el.bounds;
             let (cx, cy) = b.center();
@@ -482,7 +485,10 @@ impl State {
         install_dir: Option<&Path>,
     ) -> std::result::Result<(), SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
-            tracing::warn!("refusing to save presentation inside managed installation directory");
+            tracing::warn!(
+                path = %path.display(),
+                "refusing to save presentation inside managed installation directory"
+            );
             return Err(SaveFailure::InsideInstallDir);
         }
         if !path
@@ -543,7 +549,19 @@ fn update(
 /// Open a standalone editor. The optional contributing input remains protected
 /// for the entire session, including after Save As.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
-    editor_internal(deck, source, None)
+    editor_internal(deck, source, None, None)
+}
+
+/// Open a presentation in the editor window. Its slides show at once and
+/// become editable when the import ends. A presentation the editor cannot
+/// hold stays open for reading, and the window says why.
+pub fn open_deck(deck: Deck, source: Option<PathBuf>) -> Result<EditorWindow> {
+    ensure!(!deck.is_empty(), "empty presentation");
+    // Stands in until the import ends; nothing reads or writes it before.
+    let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
+    // The window opens in the shape of the first slide.
+    deck.slide(0).context("missing slide")?;
+    editor_internal(session, source, None, Some(deck))
 }
 
 /// Open a standalone editor with an injected update backend and exit hook so
@@ -553,16 +571,20 @@ pub fn editor_with_updater(
     source: Option<PathBuf>,
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
-    editor_internal(deck, source, Some(injection))
+    editor_internal(deck, source, Some(injection), None)
 }
 
 fn editor_internal(
     deck: DeckSession,
     source: Option<PathBuf>,
     injection: Option<crate::update::UpdateInjection>,
+    original: Option<Deck>,
 ) -> Result<EditorWindow> {
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_read_only(original.is_some());
+    ui.on_open_link(|link| opened::open_link(&link));
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());
     if let Some(path) = &source {
@@ -588,8 +610,14 @@ fn editor_internal(
         selected: None,
         cell: (0, 0),
         source,
+        original: original.clone().map(opened::Original::new),
+        importing: None,
+        adopted: false,
     }));
     state.borrow_mut().sync(&ui);
+    let drawn = original
+        .map(|deck| opened::import(&ui, &state, deck))
+        .transpose()?;
     // Numeric fields can contain incomplete numbers. Store edits at input
     // time, and let blur acknowledge only its own still-pending ticket.
     let shared = state.clone();
@@ -623,6 +651,9 @@ fn editor_internal(
             );
             return 0;
         }
+        if ui.get_read_only() {
+            return 0;
+        }
         let switching = matches!(shared.borrow().pending.as_ref().map(|edit| &edit.value),
             Some(EditValue::Number(previous, _)) if *previous != field);
         if switching {
@@ -652,8 +683,15 @@ fn editor_internal(
         }
     });
     // Callbacks use weak handles so closing an editor releases the session.
+    // `view` callbacks also work while the presentation is read-only.
     macro_rules! bind {
-        ($cb:ident, $render:expr, |$s:ident,$window:ident $(,$arg:ident)*| $body:block) => {{
+        ($cb:ident, $render:expr, |$($rest:tt)*) => {
+            bind!(@ $cb, $render, false, |$($rest)*)
+        };
+        (view $cb:ident, $render:expr, |$($rest:tt)*) => {
+            bind!(@ $cb, $render, true, |$($rest)*)
+        };
+        (@ $cb:ident, $render:expr, $view:expr, |$s:ident,$window:ident $(,$arg:ident)*| $body:block) => {{
             let shared=state.clone();
             let weak=ui.as_weak();
             ui.$cb(move |$($arg),*|{
@@ -667,6 +705,9 @@ fn editor_internal(
                     );
                     return;
                 }
+                if !$view && $window.get_read_only() {
+                    return;
+                }
                 if !$window.get_presenting() && $window.invoke_flush() {
                     update(&$window,&shared,$render,|$s|$body);
                 }
@@ -676,30 +717,12 @@ fn editor_internal(
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl())
     });
-    bind!(on_resume_selection, false, |s, _ui, data| {
-        if let Ok((Some(index), (r, c))) =
-            serde_json::from_str::<(Option<usize>, (usize, usize))>(data.as_str())
-            && let Some(el) = s.current().elements.get(index)
-        {
-            let cell = match &el.kind {
-                ElementKind::Table { rows, .. }
-                    if rows.get(r).and_then(|row| row.cells.get(c)).is_some() =>
-                {
-                    (r, c)
-                }
-                _ => (0, 0),
-            };
-            s.selected = Some(el.id);
-            s.cell = cell;
-        }
-        Ok(())
-    });
-    bind!(on_navigate, true, |s, ui, i| {
+    bind!(view on_navigate, true, |s, ui, i| {
         ensure!((0..ui.get_count()).contains(&i), "slide index");
         s.select_slide(i as usize);
         Ok(())
     });
-    bind!(on_hit, false, |s, ui, x, y| {
+    bind!(view on_hit, false, |s, ui, x, y| {
         s.hit(x, y);
         Ok(())
     });
@@ -731,11 +754,7 @@ fn editor_internal(
     let weak = ui.as_weak();
     ui.on_hidden(move |i| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
-        shared
-            .borrow()
-            .deck
-            .slide(i as usize)
-            .is_some_and(|s| s.hidden)
+        shared.borrow().is_hidden(i as usize)
     });
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -746,6 +765,10 @@ fn editor_internal(
         };
         if ui.get_update_installing() {
             tracing::warn!("ignoring save while update installation is in progress");
+            return false;
+        }
+        if ui.get_read_only() {
+            ui.set_read_only_notice(true);
             return false;
         }
         if !ui.invoke_flush() {
@@ -786,7 +809,7 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
-    preview::install(&ui, state)?;
+    preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     let weak_banner = ui.as_weak();
     ui.on_focus_update_banner(move || {
