@@ -7,7 +7,7 @@ use crate::{Deck, Element, N, Parts, resolve};
 use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     fmt::Write as _,
     rc::Rc,
     sync::Arc,
@@ -441,9 +441,9 @@ impl<'a> Package<'a> {
         if self.is_base(deck) {
             return Ok(self.types.of(path).cloned());
         }
-        if !self.foreign_types.contains_key(&deck.key()) {
+        if let Entry::Vacant(types) = self.foreign_types.entry(deck.key()) {
             let parts = deck.parts().context("not a PowerPoint presentation")?;
-            self.foreign_types.insert(deck.key(), Types::read(parts)?);
+            types.insert(Types::read(parts)?);
         }
         Ok(self.foreign_types[&deck.key()].of(path).cloned())
     }
