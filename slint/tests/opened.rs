@@ -201,13 +201,13 @@ fn the_dark_page_is_only_in_the_editor() {
     until("the dark page again", || night(&ui) == 1600);
 
     // The shortcut and the button flip to white and back.
-    let flip = || {
+    let flip = |key: &str| {
         ui.invoke_focus_canvas();
         for text in [Key::Control, Key::Shift] {
             let text = text.into();
             ui.window().dispatch_event(WindowEvent::KeyPressed { text });
         }
-        press(&ui, "9");
+        press(&ui, key);
         for text in [Key::Shift, Key::Control] {
             let text = text.into();
             ui.window()
@@ -215,7 +215,7 @@ fn the_dark_page_is_only_in_the_editor() {
         }
     };
     assert!(labelled(&ui, "White page"));
-    flip();
+    flip("9");
     until("the white page", || {
         night(&ui) == 0 && ui.get_frame().size().width == 1600
     });
@@ -230,6 +230,26 @@ fn the_dark_page_is_only_in_the_editor() {
     button.invoke_accessible_default_action();
     until("the dark page by the button", || night(&ui) == 1600);
     until("a dark thumbnail", || pane(1) == Some(graphite));
+    // Shift+9 types ")" on an Arabic keyboard, and "(" on an English one.
+    // Windows tells which keyboard it is; elsewhere the language decides.
+    for (rtl, key, elsewhere) in [
+        (true, "٩", true),
+        (true, ")", true),
+        (true, "(", true),
+        (false, "(", true),
+        (false, ")", false),
+        (true, "0", false),
+    ] {
+        let flips = maktab_kit::paper::is_nine(key, rtl);
+        assert!(cfg!(windows) || flips == elsewhere, "{key} {rtl}");
+        ui.set_ui_rtl(rtl);
+        let before = ui.get_white_page();
+        flip(key);
+        assert_eq!(ui.get_white_page() != before, flips, "{key} {rtl}");
+    }
+    ui.set_ui_rtl(false);
+    ui.set_white_page(false);
+    until("the dark page after the keys", || night(&ui) == 1600);
 
     // A slide with a background of its own keeps it.
     ui.invoke_navigate(2);

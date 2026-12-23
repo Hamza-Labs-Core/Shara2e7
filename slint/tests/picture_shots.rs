@@ -35,6 +35,14 @@ fn settle(ui: &EditorWindow) {
     }
 }
 
+fn escape(ui: &EditorWindow) {
+    let text: slint::SharedString = slint::platform::Key::Escape.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 fn shoot(ui: &EditorWindow, dir: &Path, name: &str) {
     for dark in [true, false] {
         ui.set_dark(dark);
@@ -171,6 +179,21 @@ fn text_format(dir: &Path, docs: &Path) {
         shoot(&ui, dir, &format!("font-list-{lang}"));
         ui.invoke_palette_run(77);
         shoot(&ui, dir, &format!("colour-{lang}"));
+        // Text above the line beside text on it, without the dialog.
+        escape(&ui);
+        assert_eq!(ui.get_colouring(), "");
+        ui.invoke_action(Command::Blank);
+        for (text, x, raised) in [("120 km", 100., false), ("2", 262., true)] {
+            ui.invoke_action(Command::TextBox);
+            ui.invoke_text_changed(text.into());
+            ui.invoke_bounds(x, 180., 200., 90.);
+            let format = TextFormat::get(&ui);
+            assert_eq!(format.invoke_apply("size".into(), "40".into()), "");
+            if raised {
+                ui.invoke_action(Command::Superscript);
+            }
+        }
+        shoot(&ui, dir, &format!("raised-{lang}"));
         ui.hide().unwrap();
     }
 }

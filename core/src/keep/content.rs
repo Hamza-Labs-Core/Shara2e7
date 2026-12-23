@@ -551,7 +551,7 @@ impl<'a> Texts<'a> {
         patch.finish(pr.range())
     }
 
-    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 5] {
+    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 6] {
         let all = self.spell;
         let on = |yes: bool| if yes { "1" } else { "0" }.to_owned();
         [
@@ -574,6 +574,10 @@ impl<'a> Texts<'a> {
                 "strike",
                 (run.strike != old.strike)
                     .then(|| if run.strike { "sngStrike" } else { "noStrike" }.to_owned()),
+            ),
+            (
+                "baseline",
+                (run.baseline != old.baseline).then(|| run.baseline.to_string()),
             ),
         ]
     }

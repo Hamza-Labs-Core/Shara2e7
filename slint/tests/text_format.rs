@@ -192,6 +192,83 @@ fn letters_of_both_keyboards_format_the_text() {
     assert_eq!(ui.get_selection().alignment, 3);
 }
 
+#[test]
+fn text_above_and_below_the_line() {
+    let ui = window();
+    let control = |keys: &[&str]| {
+        let mut all: Vec<SharedString> = vec![Key::Control.into()];
+        all.extend(keys.iter().map(|key| SharedString::from(*key)));
+        press(&ui, &all);
+    };
+    let raised = || ui.get_selection().raised;
+    find(&ui, "Superscript").invoke_accessible_default_action();
+    assert_eq!(raised(), 1);
+    // The other one takes its place, and the same one again ends it.
+    find(&ui, "Subscript").invoke_accessible_default_action();
+    assert_eq!(raised(), -1);
+    control(&["="]);
+    assert_eq!(raised(), 0);
+    control(&["+"]);
+    assert_eq!(raised(), 1);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(raised(), 0);
+    // In the notes the keys do nothing to the slide.
+    ui.invoke_focus_notes();
+    control(&["="]);
+    control(&["+"]);
+    assert_eq!(raised(), 0);
+}
+
+#[test]
+fn small_and_capital_letters() {
+    let ui = window();
+    let next = || press(&ui, &[Key::Shift.into(), Key::F3.into()]);
+    ui.invoke_text_changed("don't stop AT ميناء. open".into());
+    for (command, done) in [
+        (89, "Don't stop at ميناء. Open"),
+        (90, "don't stop at ميناء. open"),
+        (91, "DON'T STOP AT ميناء. OPEN"),
+        (92, "Don't Stop At ميناء. Open"),
+        (93, "dON'T sTOP aT ميناء. oPEN"),
+    ] {
+        ui.invoke_palette_run(command);
+        assert_eq!(ui.get_body(), done);
+    }
+    press(&ui, &[Key::Escape.into()]);
+    for done in [
+        "DON'T STOP AT ميناء. OPEN",
+        "don't stop at ميناء. open",
+        "Don't Stop At ميناء. Open",
+    ] {
+        next();
+        assert_eq!(ui.get_body(), done);
+    }
+    // While it is written, the letters change in place.
+    ui.invoke_write_here();
+    press(&ui, &[Key::End.into()]);
+    next();
+    write(&ui, "!");
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    press(&ui, &[Key::Escape.into()]);
+    // In the notes the key does nothing to the slide, nor in another field.
+    ui.invoke_focus_notes();
+    next();
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    press(&ui, &[Key::Escape.into()]);
+    next();
+    assert_eq!(ui.get_body(), "don't stop at ميناء. open!");
+    next();
+    next();
+    // With a search open the key goes to the place before.
+    ui.invoke_start_finding(false);
+    next();
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    // Text without such letters has nothing to change.
+    assert_eq!(find(&ui, "Change case").accessible_enabled(), Some(true));
+    ui.invoke_text_changed("ميناء 12".into());
+    assert_eq!(find(&ui, "Change case").accessible_enabled(), Some(false));
+}
+
 /// The colour dialog changes the colour and not how much shows through it.
 #[test]
 fn another_colour_is_as_transparent() {
@@ -284,15 +361,55 @@ fn formatting_in_the_middle_of_an_arabic_word() {
     ui.invoke_text_changed("ميناء".into());
     ui.invoke_write_here();
     press(&ui, &[Key::Home.into()]);
-    // Slint's right arrow goes on in the text.
-    press(&ui, &[Key::RightArrow.into()]);
-    press(&ui, &[Key::RightArrow.into()]);
+    press(&ui, &[Key::LeftArrow.into()]);
+    press(&ui, &[Key::LeftArrow.into()]);
     write(&ui, "ا");
     for key in ["b", "ه", "e"] {
         press(&ui, &[Key::Control.into(), key.into()]);
     }
     write(&ui, "ب");
     assert_eq!(ui.get_body(), "ميابناء");
+}
+
+/// The arrows go to the side they point to, in the text on the slide too.
+#[test]
+fn arrows_in_arabic_text() {
+    let word: SharedString = if cfg!(target_os = "macos") {
+        Key::Alt.into()
+    } else {
+        Key::Control.into()
+    };
+    let (left, right): (SharedString, SharedString) =
+        (Key::LeftArrow.into(), Key::RightArrow.into());
+    let start = |text: &str| {
+        let ui = window();
+        ui.invoke_text_changed(text.into());
+        ui.invoke_write_here();
+        press(&ui, &[Key::Home.into()]);
+        ui
+    };
+    let ui = start("ميناء بحر");
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "1");
+    assert_eq!(ui.get_body(), "م1يناء بحر");
+    press(&ui, std::slice::from_ref(&right));
+    press(&ui, std::slice::from_ref(&right));
+    write(&ui, "2");
+    assert_eq!(ui.get_body(), "2م1يناء بحر");
+    // By a word, and with Shift.
+    let ui = start("ميناء بحر");
+    press(&ui, &[word, left.clone()]);
+    write(&ui, "3");
+    assert_eq!(ui.get_body(), "ميناء3 بحر");
+    press(&ui, &[Key::Shift.into(), left.clone()]);
+    press(&ui, &[Key::Shift.into(), left.clone()]);
+    write(&ui, "4");
+    assert_eq!(ui.get_body(), "ميناء34حر");
+    // Slint goes on by itself in other text.
+    let ui = start("Port");
+    press(&ui, &[right]);
+    write(&ui, "5");
+    assert_eq!(ui.get_body(), "P5ort");
 }
 
 /// Nothing runs behind a dialog.

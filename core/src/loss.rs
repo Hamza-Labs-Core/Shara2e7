@@ -159,8 +159,8 @@ impl LossKind {
                 "تباعد الأسطر والفقرات وعلامات الجدولة",
             ),
             TextEffects => (
-                "Superscript, letter spacing and other text effects",
-                "النص المرتفع وتباعد الحروف وتأثيرات النص الأخرى",
+                "Letter spacing and other text effects",
+                "تباعد الحروف وتأثيرات النص الأخرى",
             ),
             LineBreaks => ("Line breaks inside paragraphs", "فواصل الأسطر داخل الفقرات"),
             BoxSettings => (
@@ -702,7 +702,8 @@ impl Scan<'_> {
                 "u" if matches!(value, "none" | "sng") => {}
                 "strike" if matches!(value, "noStrike" | "sngStrike") => {}
                 "cap" if value == "none" => {}
-                "baseline" | "spc" if number(value, 1.) == 0. || value == "0%" => {}
+                "baseline" if number(value.trim_end_matches('%'), f32::INFINITY).is_finite() => {}
+                "spc" if number(value, 1.) == 0. || value == "0%" => {}
                 "normalizeH" if matches!(value, "0" | "false") => {}
                 // Pairs of letters stand closer from this size on.
                 "kern" => {}

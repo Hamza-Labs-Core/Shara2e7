@@ -24,7 +24,8 @@ export enum Command {
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
     object-top, object-middle, object-bottom, spread-across, spread-down,
-    justify, strikethrough
+    justify, strikethrough, superscript, subscript,
+    sentence-case, lower-case, upper-case, word-case, toggle-case, next-case
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
 /// Found text on the slide.
@@ -40,6 +41,8 @@ export struct Selection {
     cells-left: float, cells-top: float, cells-w: float, cells-h: float,
     left: float, top: float, w: float, h: float, angle: float,
     latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool, alignment: int,
+    // Above the line (1) or below it (-1), and with small or capital letters.
+    raised: int, cased: bool,
     // Transparent for none.
     size: float, ink: color, highlight: color, fill: color, stroke: color,
     // A picture, and the parts cut from it as fractions of the whole.
@@ -90,7 +93,7 @@ export component EditorWindow inherits Window {
     /// Some windows of an update could not be opened again.
     in-out property <bool> lost-windows;
     private property <string> notice: root.error != "" ? root.error
-        : root.unread-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.unread-document + "». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من 32 MB." : "Could not open “" + root.unread-document + "”. The file may be missing, damaged, protected by a password or larger than 32 MB.")
+        : root.unread-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.unread-document + "». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من \u{2066}32 MB\u{2069}." : "Could not open “" + root.unread-document + "”. The file may be missing, damaged, protected by a password or larger than 32 MB.")
         : root.lost-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.lost-document + "» الذي كان مفتوحًا قبل التحديث. تحقّق من وجود الملف في مكانه." : "Could not open “" + root.lost-document + "”, which was open before the update. Check that the file is still in its place.")
         : root.lost-windows ? (root.ui-rtl ? "تعذّرت إعادة فتح بعض العروض التي كانت مفتوحة قبل التحديث. افتحها من مجلداتها." : "Some presentations that were open before the update could not be reopened. Open them from their folders.")
         : root.read-only-notice && root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "ما زال العرض قيد التحميل. حاول مرة أخرى بعد لحظات." : "The presentation is still loading. Try again in a moment.")
@@ -474,7 +477,7 @@ export component EditorWindow inherits Window {
     }
     // Not in the entries themselves: a screen reader's press ends together
     // with the menu, and the command would get lost.
-    function choose(cmd: Command) { layouts.close(); shapes.close(); root.run(cmd); }
+    function choose(cmd: Command) { layouts.close(); shapes.close(); cases.close(); root.run(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }
@@ -624,6 +627,13 @@ export component EditorWindow inherits Window {
         { id: 84, ar: "اختيار الصف كله من الجدول", en: "Choose the whole row of the table", keys: "" },
         { id: 85, ar: "اختيار العمود كله من الجدول", en: "Choose the whole column of the table", keys: "" },
         { id: 86, ar: "اختيار كل خلايا الجدول", en: "Choose all cells of the table", keys: "" },
+        { id: 87, ar: "نص مرتفع", en: "Superscript", keys: "Ctrl+Shift+=" },
+        { id: 88, ar: "نص منخفض", en: "Subscript", keys: "Ctrl+=" },
+        { id: 89, ar: "الأحرف اللاتينية: أول الجملة كبير", en: "Sentence case", keys: "" },
+        { id: 90, ar: "الأحرف اللاتينية: صغيرة", en: "Lowercase", keys: "" },
+        { id: 91, ar: "الأحرف اللاتينية: كبيرة", en: "Uppercase", keys: "" },
+        { id: 92, ar: "الأحرف اللاتينية: أول كل كلمة كبير", en: "Capitalize each word", keys: "" },
+        { id: 93, ar: "الأحرف اللاتينية: عكس الحالة", en: "Toggle case", keys: "" },
         { id: 74, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
@@ -715,6 +725,10 @@ export component EditorWindow inherits Window {
         else if id == 81 { choose-colour("background"); }
         else if id == 82 { choose-font(1); } else if id == 83 { choose-font(2); }
         else if id >= 84 && id <= 86 { pick-cells(id - 83); }
+        else if id == 87 { run(Command.superscript); } else if id == 88 { run(Command.subscript); }
+        else if id == 89 { run(Command.sentence-case); } else if id == 90 { run(Command.lower-case); }
+        else if id == 91 { run(Command.upper-case); } else if id == 92 { run(Command.word-case); }
+        else if id == 93 { run(Command.toggle-case); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
@@ -842,7 +856,7 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F12 { root.save(false); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control || e.modifiers.meta {
-                    if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
+                    if root.dark && e.modifiers.shift && !e.modifiers.alt && Letters.is-nine(e.text, root.ui-rtl) { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
@@ -854,6 +868,9 @@ export component EditorWindow inherits Window {
                         if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
                     }
                 }
+                // As in PowerPoint, the key changes the case while nothing is
+                // searched for. A field that is not on the slide keeps it.
+                if e.text == Key.F3 && e.modifiers.shift && !root.finding && root.formattable { return reject; }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
                 if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.fonts-open = 0; root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
@@ -862,6 +879,10 @@ export component EditorWindow inherits Window {
             key-pressed(e) => {
                 if root.update-installing || root.modal { return reject; }
                 if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
+                if e.text == Key.F3 && e.modifiers.shift && root.formattable {
+                    if root.selection.cased { root.run-here(Command.next-case); }
+                    return accept;
+                }
                 if e.modifiers.control && !e.modifiers.alt {
                     if Letters.key(e.text) == "v" { root.paste-in(e.modifiers.shift); return accept; }
                     if Letters.key(e.text) == "c" { root.copy-out(false); return accept; }
@@ -872,6 +893,10 @@ export component EditorWindow inherits Window {
                         return accept;
                     }
                     if Letters.key(e.text) == "a" { root.cropping = false; root.select-all(); return accept; }
+                    if root.formattable && (e.text == "=" || e.text == "+") {
+                        root.run-here(e.modifiers.shift || e.text == "+" ? Command.superscript : Command.subscript);
+                        return accept;
+                    }
                     if root.formattable && !e.modifiers.shift {
                         if Letters.key(e.text) == "b" { root.run-here(Command.bold); return accept; }
                         if Letters.key(e.text) == "i" { root.run-here(Command.italic); return accept; }
@@ -968,6 +993,9 @@ export component EditorWindow inherits Window {
                     IconButton { icon: FormatIcons.italic; text: root.ui-rtl ? "مائل" : "Italic"; checked: root.selection.italic; enabled: root.formattable; clicked => { root.run(Command.italic); } }
                     IconButton { icon: FormatIcons.underline; text: root.ui-rtl ? "تسطير" : "Underline"; checked: root.selection.underline; enabled: root.formattable; clicked => { root.run(Command.underline); } }
                     IconButton { icon: FormatIcons.strikethrough; text: root.ui-rtl ? "يتوسطه خط" : "Strikethrough"; checked: root.selection.strike; enabled: root.formattable; clicked => { root.run(Command.strikethrough); } }
+                    IconButton { icon: SlideIcons.superscript; text: root.ui-rtl ? "نص مرتفع" : "Superscript"; checked: root.selection.raised > 0; enabled: root.formattable; clicked => { root.run(Command.superscript); } }
+                    IconButton { icon: SlideIcons.subscript; text: root.ui-rtl ? "نص منخفض" : "Subscript"; checked: root.selection.raised < 0; enabled: root.formattable; clicked => { root.run(Command.subscript); } }
+                    case-button := IconButton { icon: SlideIcons.letter-case; text: root.ui-rtl ? "حالة الأحرف اللاتينية" : "Change case"; enabled: root.formattable && root.selection.cased; clicked => { cases.show(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.run(Command.bullet); } }
                     Separator {}
                     IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.run(Command.rtl); } }
@@ -977,6 +1005,18 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
                     IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
+                    cases := PopupWindow {
+                        x: root.ui-rtl ? case-button.x + case-button.width - self.width : case-button.x; y: 40px; width: 198px; height: 162px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        VerticalLayout {
+                            padding: 6px;
+                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أول الجملة كبير" : "Sentence case"; trigger => { root.choose(Command.sentence-case); } }
+                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أحرف صغيرة" : "lowercase"; trigger => { root.choose(Command.lower-case); } }
+                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أحرف كبيرة" : "UPPERCASE"; trigger => { root.choose(Command.upper-case); } }
+                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أول كل كلمة كبير" : "Capitalize Each Word"; trigger => { root.choose(Command.word-case); } }
+                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "عكس حالة الأحرف" : "tOGGLE cASE"; trigger => { root.choose(Command.toggle-case); } }
+                        }
+                    }
                     shapes := PopupWindow {
                         x: shape-button.x; y: 40px; width: 158px; height: 162px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }

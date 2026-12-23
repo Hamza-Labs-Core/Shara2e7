@@ -1169,6 +1169,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             italic: false,
             underline: false,
             strike: false,
+            baseline: 0,
             highlight: None,
             font_size: 26.0,
             color: [180, 20, 30, 255],
