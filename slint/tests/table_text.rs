@@ -2,7 +2,10 @@
 //! Text in a table is formatted with the controls for any other text: a cell,
 //! a row, a column, some cells or all of them.
 use i_slint_backend_testing::ElementHandle;
-use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_core::{
+    Box2,
+    edit::{DeckSession, ElementKind, Merged, SlideAspect, TableCell, TableRow},
+};
 use shara2e7_slint::{Command, EditorWindow, Paint, TextFormat, editor};
 use slint::{
     Color, ComponentHandle, Global, LogicalSize, SharedString,
@@ -29,22 +32,29 @@ fn click(ui: &EditorWindow, label: &str) {
 
 /// A new table of three rows and three columns, with its first cell chosen.
 fn window(rtl: bool) -> EditorWindow {
+    let ui = open(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        rtl,
+    );
+    ui.invoke_action(Command::Table);
+    let s = ui.get_selection();
+    assert!(s.table && !s.shape);
+    assert_eq!((s.cells, s.cell.as_str()), (1, "1 × 1"));
+    ui
+}
+
+fn open(deck: DeckSession, rtl: bool) -> EditorWindow {
     // A thread has one backend for all its windows.
     thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if !READY.replace(true) {
         i_slint_backend_testing::init_no_event_loop();
     }
-    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let ui = editor(deck, None).unwrap();
     ui.set_ui_rtl(rtl);
     ui.window().set_size(LogicalSize::new(1440., 1400.));
     ui.show().unwrap();
     ui.set_more_open(true);
     ui.set_inspector_open(true);
-    ui.invoke_action(Command::Table);
-    let s = ui.get_selection();
-    assert!(s.table && !s.shape);
-    assert_eq!((s.cells, s.cell.as_str()), (1, "1 × 1"));
     ui
 }
 
@@ -123,6 +133,55 @@ fn a_row_a_column_and_the_whole_table() {
     click(&ui, "Whole row");
     click(&ui, "This cell");
     assert_eq!(ui.get_selection().cells, 1);
+}
+
+/// What the frame is around is what gets the setting: a merged cell that
+/// reaches out of a column takes the cells above and below it along.
+#[test]
+fn the_frame_is_around_all_that_is_formatted() {
+    let mut rows = vec![];
+    for row in 0..3 {
+        let mut cells: Vec<_> = (0..3).map(|_| TableCell::text("Port", false)).collect();
+        if row == 1 {
+            cells[1] = TableCell::text("", false);
+            cells[1].merged = Merged::Before;
+        }
+        rows.push(TableRow {
+            origin: Default::default(),
+            height: 40.,
+            cells,
+        });
+    }
+    let kind = ElementKind::Table {
+        rtl: false,
+        col_widths: vec![100.; 3],
+        rows,
+    };
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.add_element(0, Box2::new(100., 100., 300., 120.), kind)
+        .unwrap();
+    let ui = open(deck, false);
+    let choose = |row: usize, col: usize| {
+        ui.invoke_hit(150. + 100. * col as f32, 120. + 40. * row as f32);
+    };
+    choose(0, 1);
+    click(&ui, "Whole column");
+    let s = ui.get_selection();
+    assert_eq!((s.cells, s.cell.as_str()), (5, "1 × 1 – 3 × 2"));
+    assert_eq!((s.cells_left, s.cells_top), (0., 0.));
+    assert_eq!((s.cells_w, s.cells_h), (200., 120.));
+    click(&ui, "Italic");
+    for row in 0..3 {
+        for col in 0..3 {
+            choose(row, col);
+            assert_eq!(ui.get_selection().italic, col < 2, "{row} {col}");
+        }
+    }
+    // A column that no merged cell reaches into stays one column.
+    choose(1, 2);
+    click(&ui, "Whole column");
+    let s = ui.get_selection();
+    assert_eq!((s.cells, s.cells_left, s.cells_w), (3, 200., 100.));
 }
 
 #[test]

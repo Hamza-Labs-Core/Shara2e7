@@ -17,22 +17,48 @@ const MARGINS: (f32, f32) = (19.2, 9.6);
 
 impl ElementKind {
     /// The cells from one corner to the other, each once: a merged one counts
-    /// for all of the places it covers.
+    /// for all of the places it covers. The box grows until no merged cell
+    /// reaches out of it, as in PowerPoint.
     pub fn cells_between(&self, a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
         let Self::Table { rows, .. } = self else {
             return vec![];
         };
-        let mut out = vec![];
-        for row in a.0.min(b.0)..=a.0.max(b.0) {
-            for col in a.1.min(b.1)..=a.1.max(b.1) {
-                let cell = self.cell(row, col);
-                let known = rows.get(cell.0).is_some_and(|row| cell.1 < row.cells.len());
-                if known && !out.contains(&cell) {
-                    out.push(cell);
+        let mut top = (a.0.min(b.0), a.1.min(b.1));
+        let mut end = (a.0.max(b.0), a.1.max(b.1));
+        loop {
+            let mut out = vec![];
+            let (mut first, mut last) = (top, end);
+            for row in top.0..=end.0 {
+                for col in top.1..=end.1 {
+                    let cell = self.cell(row, col);
+                    let known = rows.get(cell.0).is_some_and(|row| cell.1 < row.cells.len());
+                    if !known {
+                        continue;
+                    }
+                    if cell == (row, col) {
+                        out.push(cell);
+                    }
+                    let to = self.last_place(cell);
+                    first = (first.0.min(cell.0), first.1.min(cell.1));
+                    last = (last.0.max(to.0), last.1.max(to.1));
                 }
             }
+            // All the first places of the merged cells are inside now.
+            if (first, last) == (top, end) {
+                return out;
+            }
+            (top, end) = (first, last);
         }
-        out
+    }
+
+    /// The last row and column a cell reaches into.
+    fn last_place(&self, (row, col): (usize, usize)) -> (usize, usize) {
+        let Self::Table { rows, .. } = self else {
+            return (row, col);
+        };
+        let beside = rows[row].cells[col + 1..].iter();
+        let across = beside.take_while(|cell| cell.merged == Merged::Before);
+        (self.last_row(row, col), col + across.count())
     }
 
     /// Where a cell is, with what is merged into it, from the corner of the
@@ -48,11 +74,8 @@ impl ElementKind {
         };
         let cells = &rows.get(row)?.cells;
         cells.get(col)?;
-        let across = 1 + cells[col + 1..]
-            .iter()
-            .take_while(|cell| cell.merged == Merged::Before)
-            .count();
-        let last = self.last_row(row, col);
+        let (last, right) = self.last_place((row, col));
+        let across = 1 + right - col;
         let before: f32 = col_widths.iter().take(col).sum();
         let w: f32 = col_widths.iter().skip(col).take(across).sum();
         let x = if *rtl {
