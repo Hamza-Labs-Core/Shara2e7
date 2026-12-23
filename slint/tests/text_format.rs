@@ -173,12 +173,12 @@ const FROM_SCREEN: &str = "Pick a color from the screen";
 fn a_colour_below_the_pointer() {
     let ui = window();
     let format = TextFormat::get(&ui);
-    let screen = std::rc::Rc::new(std::cell::Cell::new(ScreenPoint::default()));
+    let screen = std::rc::Rc::new(std::cell::RefCell::new(ScreenPoint::default()));
     let below = screen.clone();
     format.set_screen_follows(true);
-    format.on_screen_point(move || below.get());
+    format.on_screen_point(move || below.borrow().clone());
     let seen = |state, colour| {
-        screen.set(ScreenPoint { state, colour });
+        *screen.borrow_mut() = ScreenPoint { state, colour };
         mock_elapsed_time(std::time::Duration::from_millis(100));
     };
     let (red, green) = (
