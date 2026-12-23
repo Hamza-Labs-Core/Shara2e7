@@ -218,7 +218,9 @@ fn marks_are_where_the_text_is_drawn() {
     let marks = slide.marks(&find("tide"));
     // Notes are not on the slide.
     assert_eq!(marks.len(), 3);
-    assert_eq!(marks[0].text, "The tide table of tides");
+    assert_eq!(&*marks[0].text, "The tide table of tides");
+    // Places in one paragraph share its text.
+    assert!(std::sync::Arc::ptr_eq(&marks[0].text, &marks[1].text));
     assert_eq!((marks[0].start, marks[1].start), (4, 18));
     let inside = |inner: &Box2, outer: Box2| {
         inner.x >= outer.x - 1.

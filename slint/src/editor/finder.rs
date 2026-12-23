@@ -9,9 +9,6 @@ use shara2e7_core::{
 };
 use slint::{Model, ModelRc, VecModel};
 
-/// The longest text to look for; more is cut off.
-const MAX_LETTERS: usize = 255;
-
 pub(super) struct Finder {
     find: Find,
     found: Vec<Found>,
@@ -36,7 +33,7 @@ impl Marking {
         let marks = slide.marks(&self.find);
         let current = self.current.as_ref().and_then(|(text, start, after)| {
             let same = marks.iter().enumerate().rev();
-            same.filter(|(_, mark)| mark.text == *text && mark.start == *start)
+            same.filter(|(_, mark)| *mark.text == **text && mark.start == *start)
                 .nth(*after)
                 .map(|(i, _)| i)
         });
@@ -253,6 +250,15 @@ impl State {
     }
 }
 
+fn wanted(ui: &EditorWindow, text: &str) -> Find {
+    Find {
+        text: text.into(),
+        match_case: ui.get_find_case(),
+        whole_words: ui.get_find_words(),
+        exact: ui.get_find_exact(),
+    }
+}
+
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     macro_rules! bind {
         ($cb:ident, |$s:ident, $ui:ident $(, $arg:ident)*| $body:expr) => {{
@@ -263,8 +269,17 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 if $ui.get_update_installing()
                     || $ui.get_read_only()
                     || $ui.get_presenting()
-                    || !$ui.invoke_flush()
                 {
+                    return;
+                }
+                if !$ui.invoke_flush() {
+                    // The edit before failed and says so. Do not go on with a
+                    // search that is no longer the one in the box.
+                    shared.borrow_mut().finder = None;
+                    $ui.set_found_count(0);
+                    $ui.set_found_at(0);
+                    $ui.set_found_in_notes(false);
+                    show(&$ui, vec![]);
                     return;
                 }
                 $ui.set_replaced(-1);
@@ -273,16 +288,15 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         }};
     }
     bind!(on_find, |s, ui, text| {
-        s.start_finding(Find {
-            text: text.chars().take(MAX_LETTERS).collect(),
-            match_case: ui.get_find_case(),
-            whole_words: ui.get_find_words(),
-            exact: ui.get_find_exact(),
-        });
+        s.start_finding(wanted(&ui, &text));
         Ok(())
     });
     bind!(on_find_step, |s, ui, by| {
-        s.seek(by as isize);
+        if s.finder.is_some() {
+            s.seek(by as isize);
+        } else {
+            s.start_finding(wanted(&ui, &ui.get_find_text()));
+        }
         Ok(())
     });
     bind!(on_replace_one, |s, ui, with| s.replace(&with));

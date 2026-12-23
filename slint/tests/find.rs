@@ -4,7 +4,7 @@ use shara2e7_core::{
     Box2,
     edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextParagraph},
 };
-use shara2e7_slint::{Command, EditorWindow, editor};
+use shara2e7_slint::{Command, EditorWindow, Geometry, editor};
 use slint::{
     ComponentHandle, PhysicalSize, SharedString,
     platform::{Key, WindowEvent},
@@ -143,4 +143,48 @@ fn replace_shows_the_place_first_and_all_is_one_step() {
     assert!(!ui.get_dirty());
     press(&ui, &[Key::Escape.into()]);
     assert!(!ui.get_finding());
+}
+
+#[test]
+fn a_long_search_is_not_cut() {
+    let ui = window();
+    let long = format!("{}end", "word ".repeat(60));
+    ui.invoke_notes_changed(long.as_str().into());
+    press(&ui, &[Key::Control.into(), "h".into()]);
+    ui.invoke_find(long.as_str().into());
+    assert_eq!(ui.get_found_count(), 1);
+    ui.invoke_replace_all("short".into());
+    assert_eq!(ui.get_notes(), "short");
+    // Text that only starts the same is something else.
+    ui.invoke_notes_changed(format!("{}other", "word ".repeat(60)).into());
+    ui.invoke_find(long.as_str().into());
+    assert_eq!(ui.get_found_count(), 0);
+}
+
+#[test]
+fn a_failed_edit_does_not_leave_the_old_search() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "h".into()]);
+    ui.set_find_text("tide".into());
+    ui.invoke_find("tide".into());
+    assert_eq!(ui.get_found_count(), 4);
+    ui.invoke_draft(Geometry::Width, "wide".into());
+    ui.set_find_text("three".into());
+    ui.invoke_find("three".into());
+    assert_eq!(ui.get_found_count(), 0);
+    ui.invoke_replace_all("gone".into());
+    assert_eq!(ui.get_body(), "Tide one");
+    // Enter looks for what the box says now.
+    ui.invoke_find_step(1);
+    assert_eq!((ui.get_found_count(), ui.get_current()), (1, 2));
+}
+
+#[test]
+fn the_keys_work_on_an_arabic_keyboard() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "ب".into()]);
+    assert!(ui.get_finding() && !ui.get_find_replacing());
+    press(&ui, &[Key::Escape.into()]);
+    press(&ui, &[Key::Control.into(), "ا".into()]);
+    assert!(ui.get_finding() && ui.get_find_replacing());
 }

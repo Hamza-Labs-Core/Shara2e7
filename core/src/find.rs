@@ -3,7 +3,7 @@
 //! lines and the kinds of alef that Arabic is written with, unless asked for.
 use crate::{Slide, typography::TextLine};
 use rosoom_core::Box2;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// What to look for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,6 +39,57 @@ fn is_silent(c: char) -> bool {
             | '\u{2060}'..='\u{2069}')
 }
 
+/// Signs that choose between two looks of the letter before them.
+fn is_variant(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}')
+}
+
+/// Signs that make another letter or picture of the one before them.
+fn joins(c: char) -> bool {
+    is_mark(c)
+        || is_variant(c)
+        || matches!(c,
+            '\u{0300}'..='\u{034E}' | '\u{0350}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
+            | '\u{1F3FB}'..='\u{1F3FF}')
+}
+
+/// Whether a picture made of several, like a family, goes on across `at`.
+/// Between Arabic or Indian letters the joiner only shapes them.
+fn in_joined_picture(text: &str, at: usize) -> bool {
+    const JOINER: char = '\u{200D}';
+    let (before, after) = text.split_at(at);
+    let before = before.strip_suffix(JOINER);
+    let after = match before {
+        Some(_) => Some(after),
+        None => after.strip_prefix(JOINER),
+    };
+    let picture = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace());
+    after.is_some_and(|after| {
+        picture(before.unwrap_or(&text[..at]).chars().next_back()) && picture(after.chars().next())
+    })
+}
+
+fn is_letter(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The one sign for a letter and the hamza written over it as its own sign.
+fn with_hamza(c: char, after: &str) -> char {
+    let hamza = || {
+        let mut marks = after.chars().take_while(|c| is_mark(*c));
+        marks.any(|c| c == '\u{0654}')
+    };
+    match c {
+        'و' if hamza() => 'ؤ',
+        'ي' | 'ى' | 'ی' if hamza() => 'ئ',
+        c => c,
+    }
+}
+
 fn same_letter(c: char) -> char {
     match c {
         'أ' | 'إ' | 'آ' | 'ٱ' | 'ٲ' | 'ٳ' => 'ا',
@@ -72,7 +123,11 @@ impl Folded {
                 continue;
             }
             out.letters.push((out.text.len(), at..at + c.len_utf8()));
-            let c = if find.exact { c } else { same_letter(c) };
+            let c = if find.exact {
+                c
+            } else {
+                same_letter(with_hamza(c, &text[at + c.len_utf8()..]))
+            };
             if find.match_case {
                 out.text.push(c);
             } else {
@@ -124,30 +179,44 @@ impl<'a> Needle<'a> {
                 if !self.find.exact {
                     let rest = text[place.end..].chars();
                     place.end += rest
-                        .take_while(|c| is_mark(*c))
+                        .take_while(|c| is_mark(*c) || is_variant(*c))
                         .map(char::len_utf8)
                         .sum::<usize>();
                 }
                 place
             });
-            match place.filter(|place| !self.find.whole_words || is_word(text, place)) {
+            let fits = |place: &Range<usize>| {
+                !self.splits(text, place) && (!self.find.whole_words || is_word(text, place))
+            };
+            match place.filter(fits) {
                 Some(place) => {
                     out.push(place);
                     from = end;
                 }
                 // Inside of a longer word there can be a later one.
                 None => {
-                    let step = folded.text[at..].chars().next().map_or(1, char::len_utf8);
-                    from = at + step;
+                    let mut rest = folded.text[at..].char_indices().skip(1);
+                    // A whole word does not start inside of this one.
+                    let words = self.find.whole_words && self.text.starts_with(is_letter);
+                    let next = rest.find(|(_, c)| !words || !is_letter(*c));
+                    from = next.map_or(folded.text.len(), |(step, _)| at + step);
                 }
             }
         }
         out
     }
+
+    /// Whether a place has only a part of a written letter or picture. Marks
+    /// that are looked for themselves can be taken off their letters.
+    fn splits(&self, text: &str, place: &Range<usize>) -> bool {
+        (!self.find.text.ends_with(joins) && text[place.end..].starts_with(joins))
+            || in_joined_picture(text, place.start)
+            || in_joined_picture(text, place.end)
+    }
 }
 
 fn is_word(text: &str, place: &Range<usize>) -> bool {
-    let letter = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let letter = |c: Option<char>| c.is_some_and(is_letter);
     !letter(text[..place.start].chars().rev().find(|c| !is_silent(*c)))
         && !letter(text[place.end..].chars().find(|c| !is_silent(*c)))
 }
@@ -156,7 +225,7 @@ fn is_word(text: &str, place: &Range<usize>) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
     /// The text it is in, without a bullet or number before it.
-    pub text: String,
+    pub text: Arc<str>,
     /// Where it starts in this text.
     pub start: usize,
     /// One box for each line and direction the found text runs in.
@@ -181,6 +250,7 @@ impl Slide {
             else {
                 continue;
             };
+            let shared: Arc<str> = text.into();
             for place in needle.places(text) {
                 let areas: Vec<_> = lines
                     .iter()
@@ -188,7 +258,7 @@ impl Slide {
                     .collect();
                 if !areas.is_empty() {
                     out.push(Mark {
-                        text: text.to_owned(),
+                        text: shared.clone(),
                         start: place.start,
                         areas,
                     });
@@ -279,6 +349,56 @@ mod tests {
     }
 
     #[test]
+    fn a_match_never_leaves_a_mark_behind() {
+        assert!(places("cafe\u{301}", &find("cafe")).is_empty());
+        let whole = Find {
+            whole_words: true,
+            ..find("cafe")
+        };
+        assert!(places("cafe\u{301}", &whole).is_empty());
+        assert_eq!(places("cafe\u{301} cafe", &whole), ["cafe"]);
+        assert_eq!(places("cafe\u{301}", &find("cafe\u{301}")).len(), 1);
+        let exact = |text: &str| Find {
+            exact: true,
+            ..find(text)
+        };
+        assert!(places("علم\u{64C}", &exact("علم")).is_empty());
+        assert_eq!(places("علم\u{64C}", &exact("علم\u{64C}")).len(), 1);
+        // Marks alone can still be taken out.
+        assert_eq!(places("ع\u{64E}ل\u{64E}م", &exact("\u{64E}")).len(), 2);
+        // Without exact letters the mark goes with its word.
+        assert_eq!(places("علم\u{64C}", &find("علم")), ["علم\u{64C}"]);
+    }
+
+    #[test]
+    fn hamza_as_its_own_sign_is_the_same_letter() {
+        let (waw, yeh) = ("سو\u{654}ال", "بي\u{654}ر");
+        assert_eq!(places(waw, &find("سؤال")), [waw]);
+        assert_eq!(places("سؤال", &find(waw)), ["سؤال"]);
+        assert_eq!(places(yeh, &find("بئر")), [yeh]);
+        // With a vowel sign between them, in the order files have it.
+        assert_eq!(places("و\u{64F}\u{654}", &find("ؤ")).len(), 1);
+        assert!(places(waw, &find("و")).is_empty());
+        assert!(places("ؤ", &find("و")).is_empty());
+        assert_eq!(places("ا\u{654}حمد", &find("أحمد")).len(), 1);
+    }
+
+    #[test]
+    fn pictures_made_of_several_stay_whole() {
+        let astronaut = "👩\u{200D}🚀";
+        assert!(places(astronaut, &find("👩")).is_empty());
+        assert!(places(astronaut, &find("🚀")).is_empty());
+        assert_eq!(places(astronaut, &find(astronaut)), [astronaut]);
+        assert!(places("👩\u{1F3FD}", &find("👩")).is_empty());
+        assert!(places("❤\u{FE0F}\u{200D}🔥", &find("❤")).is_empty());
+        assert_eq!(places("❤\u{FE0F} 👩", &find("❤")), ["❤\u{FE0F}"]);
+        assert_eq!(places("👩🚀", &find("👩")), ["👩"]);
+        // Between letters the joiner is only about their shape.
+        assert_eq!(places("ه\u{200D} م", &find("ه")), ["ه"]);
+        assert_eq!(places("ن\u{200D}م", &find("م")), ["م"]);
+    }
+
+    #[test]
     fn nothing_and_overlaps() {
         assert!(Needle::new(&find("")).is_none());
         assert!(Needle::new(&find("\u{64B}\u{640}")).is_none());
@@ -295,5 +415,12 @@ mod tests {
             ..find(&"a".repeat(200))
         };
         assert!(places(&"a".repeat(60_000), &whole).is_empty());
+        let whole = Find {
+            whole_words: true,
+            ..find(&"a".repeat(30_000))
+        };
+        let start = std::time::Instant::now();
+        assert!(places(&"a".repeat(60_000), &whole).is_empty());
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 }

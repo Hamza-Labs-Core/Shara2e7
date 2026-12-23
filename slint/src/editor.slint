@@ -683,8 +683,8 @@ export component EditorWindow inherits Window {
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
-                        if e.text == "f" || e.text == "F" { root.start-finding(false); return accept; }
-                        if e.text == "h" || e.text == "H" { root.start-finding(true); return accept; }
+                        if e.text == "f" || e.text == "F" || e.text == "ب" { root.start-finding(false); return accept; }
+                        if e.text == "h" || e.text == "H" || e.text == "ا" { root.start-finding(true); return accept; }
                     }
                 }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }

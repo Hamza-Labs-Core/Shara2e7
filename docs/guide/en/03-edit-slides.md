@@ -48,7 +48,7 @@ To replace text, press <kbd>Ctrl+H</kbd> and type the new text. **Replace** chan
 
 The search finds a word however it is written: with or without vowel marks or stretched letters, and with any hamza on the alef. So **احمد** also finds **أحمد**. To find only the same spelling, click **Match Arabic marks and letter forms**.
 
-Text on a slide that opened as a picture is not found. The notes of that slide are.
+Text on a slide that opened as a picture is not found. The notes of that slide are. A phrase that goes across a line break is not found.
 
 ## Grid
 
