@@ -236,6 +236,12 @@ fn ribbon_preserves_quick_commands() {
         (47, "Font Alexandria"),
         (48, "Font Noto Naskh Arabic"),
         (49, "About Shara2e7"),
+        (50, "Insert picture"),
+        (51, "Replace picture"),
+        (52, "Crop picture"),
+        (53, "Bring element forward"),
+        (54, "Send element backward"),
+        (55, "Paste"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);
