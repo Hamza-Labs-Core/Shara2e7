@@ -990,12 +990,12 @@ impl DeckSession {
         deck: &crate::Deck,
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
     ) -> Result<(Self, bool)> {
-        if crate::keep::usable(deck) {
-            let opened = Self::read(deck, &raster, true)?;
-            // What opens like this can be saved again.
-            if crate::keep::assemble(&opened.0).is_ok() {
-                return Ok(opened);
-            }
+        // What opens like this can be saved again.
+        if crate::keep::usable(deck)
+            && let Ok(opened) = Self::read(deck, &raster, true)
+            && crate::keep::assemble(&opened.0).is_ok()
+        {
+            return Ok(opened);
         }
         Self::read(deck, &raster, false)
     }
