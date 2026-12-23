@@ -6,10 +6,12 @@ mod content;
 mod package;
 mod patch;
 mod slide;
+mod timing;
 
 use crate::{
     Box2, Deck, Parts,
     edit::{DeckSession, ElementKind},
+    loss::LossKind,
 };
 use anyhow::{Context, Result};
 use package::{Copies, Package, Rel, office};
@@ -97,8 +99,50 @@ pub(crate) struct GroupOrigin {
     pub(crate) members: Vec<(usize, usize)>,
 }
 
+/// Something an edit has taken away without anybody asking for it.
+pub(crate) struct Lost {
+    pub(crate) kind: LossKind,
+    /// The slide it was on, by its place.
+    pub(crate) slide: Option<usize>,
+    /// Which one it is, among others of its kind.
+    pub(crate) what: String,
+}
+
+fn mentions(part: &[u8], what: &[u8]) -> bool {
+    part.windows(what.len()).any(|bytes| bytes == what)
+}
+
+/// What a save would lose because of the edits. It is only known once the
+/// file is put together, which is done when there is something to lose.
+pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
+    let by_text = || {
+        session.slides().iter().any(|slide| {
+            slide
+                .origin
+                .get()
+                .and_then(|o| o.deck.parts()?.get(&o.path))
+                .is_some_and(|part| timing::by_text(part))
+        })
+    };
+    let range = || {
+        let parts = session.origin.as_ref().and_then(Deck::parts);
+        let settings =
+            parts.and_then(|parts| parts.get(&lead(parts, package::PRESENTATION, "presProps")?));
+        settings.is_some_and(|part| mentions(part, b"sldRg"))
+    };
+    if !by_text() && !range() {
+        return vec![];
+    }
+    // What can't be put together can't be saved either, and the save says so.
+    build(session).map_or(vec![], |(_, lost)| lost)
+}
+
 /// The parts of the presentation as it would be saved now.
 pub(crate) fn assemble(session: &DeckSession) -> Result<Parts> {
+    Ok(build(session)?.0)
+}
+
+fn build(session: &DeckSession) -> Result<(Parts, Vec<Lost>)> {
     let opened = session.origin.as_ref();
     let parts = match opened.and_then(Deck::parts) {
         Some(parts) => parts.clone(),
@@ -129,7 +173,8 @@ pub(crate) fn assemble(session: &DeckSession) -> Result<Parts> {
         });
         names.push((name, path.is_some()));
     }
-    for (slide, (name, own)) in session.slides().iter().zip(&names) {
+    for (i, (slide, (name, own))) in session.slides().iter().zip(&names).enumerate() {
+        package.slide = Some(i);
         slide::write(session, slide, name, *own, &layout, &mut package)?;
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
@@ -222,6 +267,11 @@ pub(crate) fn generated(layout: &Layout) -> bool {
         parts.get(&lead(parts, &master, "theme")?)
     };
     theme().is_some_and(|theme| **theme == *crate::write::build_theme_xml().as_bytes())
+}
+
+/// Whether a part is a master for notes that this app has made.
+pub(crate) fn is_own_notes_master(part: &[u8]) -> bool {
+    package::notes_master_xml().as_bytes() == part
 }
 
 /// Whether two slides have the same layout, master and theme.

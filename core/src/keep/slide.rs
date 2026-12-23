@@ -7,10 +7,12 @@ use super::{
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
+    timing::{self, Moved},
 };
 use crate::{
     Box2, Deck, Element, N, Parts,
     edit::{DeckSession, EditableSlide, ElementKind, SlideElement},
+    loss::LossKind,
     write::px_to_emu,
 };
 use anyhow::{Context, Result, ensure};
@@ -89,6 +91,8 @@ struct Writer<'a, 'p> {
     renumbered: HashMap<Joint, Vec<(usize, String)>>,
     /// What adopted connectors are tied to, and when they were adopted.
     ties: Vec<(Joint, usize)>,
+    /// Where the paragraphs of edited objects went, by their number.
+    moved: HashMap<String, Moved>,
 }
 
 /// An object of a slide of a presentation, by its number there.
@@ -139,6 +143,7 @@ pub(super) fn write<'a>(
         adopted: 0,
         renumbered: HashMap::new(),
         ties: vec![],
+        moved: HashMap::new(),
     };
     if let Some(o) = origin {
         writer.copies.insert(o.path.clone(), path.to_owned());
@@ -197,7 +202,11 @@ pub(super) fn write<'a>(
     let xml = writer.tie(xml);
     writer.notes(slide, path, in_place)?;
     let xml = if raw.as_ref() != Some(&xml) || !dead.is_empty() {
-        clean(&xml, &dead)?
+        let (xml, lost) = clean(&xml, &dead, &writer.moved)?;
+        for what in lost {
+            writer.package.lose(LossKind::TextAnimations, what);
+        }
+        xml
     } else {
         xml
     };
@@ -236,8 +245,13 @@ fn parse_text(xml: &str) -> Result<Document<'_>> {
 }
 
 /// Take away links to slides that are gone, and the animation of objects that
-/// are no longer on the slide.
-fn clean(xml: &str, dead: &HashSet<String>) -> Result<String> {
+/// are no longer on the slide. Also tells which animations could not follow
+/// their text.
+fn clean(
+    xml: &str,
+    dead: &HashSet<String>,
+    moved: &HashMap<String, Moved>,
+) -> Result<(String, Vec<String>)> {
     let doc = parse_text(xml)?;
     let root = doc.root_element();
     let mut patch = Patch::new(xml);
@@ -250,48 +264,8 @@ fn clean(xml: &str, dead: &HashSet<String>) -> Result<String> {
             patch.remove(n);
         }
     }
-    let timing = root.child("timing");
-    if timing.is_element() {
-        let shapes: HashSet<&str> = root
-            .child("cSld")
-            .descendants()
-            .filter(|n| n.tag() == "cNvPr")
-            .map(|n| plain(n, "id"))
-            .collect();
-        // Some with an object that is gone, and none with one that is here.
-        let lost = |n: N| {
-            let mut targets = n.descendants().filter(|n| n.tag() == "spTgt").peekable();
-            targets.peek().is_some() && targets.all(|n| !shapes.contains(plain(n, "spid")))
-        };
-        if lost(timing) {
-            patch.remove(timing);
-        } else {
-            for n in timing.descendants().filter(Node::is_element) {
-                let step = n
-                    .parent()
-                    .is_some_and(|p| matches!(p.tag(), "childTnLst" | "subTnLst"));
-                if step && lost(n) {
-                    patch.remove(n);
-                }
-            }
-            for list in timing.children().filter(|n| n.tag() == "bldLst") {
-                let gone = |n: &N| {
-                    let id = plain(*n, "spid");
-                    !id.is_empty() && !shapes.contains(id)
-                };
-                let builds: Vec<_> = list.children().filter(Node::is_element).collect();
-                if builds.iter().all(gone) {
-                    patch.remove(list);
-                } else {
-                    builds
-                        .into_iter()
-                        .filter(gone)
-                        .for_each(|n| patch.remove(n));
-                }
-            }
-        }
-    }
-    Ok(patch.finish(0..xml.len()))
+    let lost = timing::fit(root, moved, &mut patch);
+    Ok((patch.finish(0..xml.len()), lost))
 }
 
 impl<'a> Writer<'a, '_> {
@@ -557,6 +531,17 @@ impl<'a> Writer<'a, '_> {
         let mut xml = content::write(text, object, origin, el, spell)?;
         if own {
             self.used.insert(origin.range.start);
+            if let (
+                ElementKind::Shape { paragraphs, .. },
+                ElementKind::Shape {
+                    paragraphs: old, ..
+                },
+            ) = (&el.kind, &origin.kind)
+            {
+                let id = plain(object.child("nvSpPr").child("cNvPr"), "id");
+                self.moved
+                    .insert(id.to_owned(), Moved::between(old, paragraphs));
+            }
         } else {
             xml = self.adopt(
                 &xml,

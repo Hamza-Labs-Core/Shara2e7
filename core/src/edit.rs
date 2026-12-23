@@ -873,6 +873,8 @@ impl SlideElement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
     pub id: u64,
+    /// The slide of the opened file this one came from, also as a copy.
+    pub(crate) opened: Option<usize>,
     pub hidden: bool,
     pub background: [u8; 4],
     pub notes: String,
@@ -954,6 +956,11 @@ pub struct DeckSession {
     /// saved with it.
     pub(crate) origin: Option<crate::Deck>,
     pub(crate) group_origins: Groups,
+    /// What the opened file holds and no save keeps.
+    losses: Vec<crate::loss::Found>,
+    /// Losses that come from an edit and were already named: the slide, and
+    /// what it is about.
+    accepted: std::collections::HashSet<(Option<u64>, String)>,
 }
 
 impl std::fmt::Debug for DeckSession {
@@ -1010,7 +1017,7 @@ impl DeckSession {
             width: first.page.width,
             height: first.page.height,
         })?;
-        let mut flattened = false;
+        let mut opened_as = vec![];
         let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
@@ -1034,6 +1041,7 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
+            session.slides[i].opened = Some(i);
             if let Some(mut opened) = kept {
                 let groups = opened
                     .groups
@@ -1050,12 +1058,18 @@ impl DeckSession {
                 new.origin = opened.slide.origin;
                 new.layout = opened.slide.layout;
                 session.origin = Some(deck.clone());
+                opened_as.push(crate::loss::Opened::Kept);
                 continue;
             }
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
             };
+            opened_as.push(if native.is_some() {
+                crate::loss::Opened::Objects
+            } else {
+                crate::loss::Opened::Picture
+            });
             if let Some(source) = native {
                 session.set_slide_background(i, source.background)?;
                 let mut elements = source.elements;
@@ -1067,7 +1081,6 @@ impl DeckSession {
                     new.groups = el.groups;
                 }
             } else {
-                flattened = true;
                 session.add_element(
                     i,
                     slide.canvas(),
@@ -1082,8 +1095,67 @@ impl DeckSession {
             }
         }
         session.importing = false;
+        session.losses = match &deck.inner.source {
+            crate::DeckSource::Pptx(src) => src.losses(&opened_as),
+            crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
+            crate::DeckSource::Static(_) => vec![],
+        };
         session.mark_clean();
-        Ok((session, flattened))
+        Ok((session, opened_as.contains(&crate::loss::Opened::Picture)))
+    }
+
+    /// What a save would leave out of the opened file, with the slides as
+    /// they are numbered now. A deleted slide takes its losses with it.
+    pub fn losses(&self) -> Vec<crate::loss::Loss> {
+        let mut found = vec![];
+        for &(kind, opened) in &self.losses {
+            if opened.is_none() {
+                found.push((kind, None));
+                continue;
+            }
+            let here = self.slides.iter().enumerate();
+            found.extend(
+                here.filter(|(_, s)| s.opened == opened)
+                    .map(|(i, _)| (kind, Some(i + 1))),
+            );
+        }
+        for lost in crate::keep::lost(self) {
+            if !self.accepted.contains(&self.about(&lost)) {
+                found.push((lost.kind, lost.slide.map(|i| i + 1)));
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        let mut out: Vec<crate::loss::Loss> = vec![];
+        for (kind, slide) in found {
+            match out.last_mut() {
+                Some(last) if last.kind == kind && last.slides.is_empty() == slide.is_none() => {
+                    last.slides.extend(slide);
+                }
+                _ => out.push(crate::loss::Loss {
+                    kind,
+                    slides: slide.into_iter().collect(),
+                }),
+            }
+        }
+        out
+    }
+
+    fn about(&self, lost: &crate::keep::Lost) -> (Option<u64>, String) {
+        let slide = lost.slide.and_then(|i| self.slides.get(i));
+        (slide.map(|slide| slide.id), lost.what.clone())
+    }
+
+    /// The document is now a file without this content, so the next save has
+    /// nothing more to say about it. A deleted slide that undo brings back does.
+    pub fn accept_losses(&mut self) {
+        for lost in crate::keep::lost(self) {
+            let about = self.about(&lost);
+            self.accepted.insert(about);
+        }
+        let slides = &self.slides;
+        self.losses
+            .retain(|(_, opened)| opened.is_some() && !slides.iter().any(|s| s.opened == *opened));
     }
 
     /// Create a new single-slide blank deck with the given aspect ratio.
@@ -1112,6 +1184,8 @@ impl DeckSession {
             importing: false,
             origin: None,
             group_origins: Groups::new(),
+            losses: vec![],
+            accepted: Default::default(),
         };
         let slide = session.build_layout_slide(None, layout, rtl);
         session.slides.push(slide);
@@ -1972,6 +2046,7 @@ impl DeckSession {
         }
         EditableSlide {
             id: slide_id,
+            opened: None,
             hidden: false,
             background,
             notes: String::new(),

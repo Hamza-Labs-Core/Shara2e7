@@ -39,6 +39,8 @@ From the keyboard, **Tab** goes from object to object on the slide, and the arro
 
 The editor imports simple PowerPoint text boxes, layout placeholders, shapes, tables and PNG, JPEG, GIF and BMP pictures, cropped or not, as objects, with their groups. Fonts, numbered lists, theme styles and paragraph spacing can change. Editing a paragraph uses its first run’s style. ODP and unsupported PowerPoint slides open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
 
+Saving keeps what is in the opened PowerPoint file and writes only what you changed. Before it asks for a name, the app lists what the new file will leave out, with the slides: macros and digital signatures, animations of edited paragraphs that can no longer be matched to their text, and a "show slides 3 to 9" setting that no longer fits. A file that is put together in an unusual way, such as a Strict Open XML presentation, and an ODP file are written anew. For those the list names each kind of content that is lost, and says which slides become pictures. **Save a copy** goes on, **Cancel** goes back.
+
 ## Architecture
 
 - **shara2e7-core** reads a byte slice with `open`. Each slide carries a Rosoom page in CSS pixels, paragraph runs, notes and visibility. Nosos shapes the text with bundled fonts by default. A small adapter places glyph outlines in the display list so sizes, colours, alignment and paragraph direction survive rendering.

@@ -21,6 +21,11 @@ impl PptxSource {
         &self.parts
     }
 
+    /// What a save leaves out, given how the editor holds each slide.
+    pub(super) fn losses(&self, opened: &[loss::Opened]) -> Vec<loss::Found> {
+        loss::scan(&self.parts, &self.slides, opened)
+    }
+
     pub(super) fn cache_key(&self, index: usize) -> Option<String> {
         let path = self.slides.get(index)?;
         Some(path.clone().unwrap_or_else(|| format!("#missing-{index}")))

@@ -2,8 +2,11 @@
 //! The parts of a presentation while it is put together: those of the file it
 //! was opened from, new ones, and those that come with slides and objects of
 //! other presentations.
-use super::patch::{Patch, escape};
-use crate::{Deck, Element, N, Parts, resolve};
+use super::{
+    Lost,
+    patch::{Patch, escape},
+};
+use crate::{Deck, Element, N, Parts, loss::LossKind, resolve};
 use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node};
 use std::{
@@ -241,6 +244,9 @@ pub(super) struct Package<'a> {
     pub(super) live: HashSet<String>,
     masters: Vec<String>,
     reachable: HashSet<String>,
+    /// The slide that is being written, by its place.
+    pub(super) slide: Option<usize>,
+    pub(super) lost: Vec<Lost>,
 }
 
 fn reach(parts: &Parts) -> HashSet<String> {
@@ -280,7 +286,18 @@ impl<'a> Package<'a> {
             live: HashSet::new(),
             masters: vec![],
             reachable,
+            slide: None,
+            lost: vec![],
         })
+    }
+
+    /// An edit has taken away something nobody deleted.
+    pub(super) fn lose(&mut self, kind: LossKind, what: String) {
+        self.lost.push(Lost {
+            kind,
+            slide: self.slide,
+            what,
+        });
     }
 
     pub(super) fn is_base(&self, deck: &Deck) -> bool {
@@ -481,7 +498,9 @@ impl<'a> Package<'a> {
 
     /// Write the list of slides, and take away what no longer belongs to the
     /// presentation. `slides` has the parts in their order.
-    pub(super) fn close(mut self, slides: &[String]) -> Result<Parts> {
+    pub(super) fn close(mut self, slides: &[String]) -> Result<(Parts, Vec<Lost>)> {
+        self.slide = None;
+        self.show_range(slides)?;
         let masters = self.number_masters()?;
         let mut rels = relations(&self.parts, PRESENTATION)?;
         let xml = {
@@ -519,7 +538,87 @@ impl<'a> Package<'a> {
             self.parts
                 .insert(TYPES.into(), self.types.xml().into_bytes().into());
         }
-        Ok(self.parts)
+        Ok((self.parts, self.lost))
+    }
+
+    /// "Show slides 3 to 9" goes on to show the same slides.
+    fn show_range(&mut self, now: &[String]) -> Result<()> {
+        let rels = relations(&self.parts, PRESENTATION)?;
+        let before: Vec<String> = parse(&self.parts, PRESENTATION)?
+            .root_element()
+            .child("sldIdLst")
+            .children()
+            .filter(|n| n.tag() == "sldId")
+            .filter_map(|n| {
+                let id = rel_ids(n).next()?.1;
+                rels.iter().find(|rel| rel.id == id)?.part.clone()
+            })
+            .collect();
+        let settings = rels
+            .into_iter()
+            .find(|rel| role(&rel.kind) == "presProps")
+            .and_then(|rel| rel.part)
+            .filter(|path| self.parts.contains_key(path));
+        let Some(path) = settings.filter(|_| before != now) else {
+            return Ok(());
+        };
+        let parts = self.parts.clone();
+        // A damaged list of settings stays as it is.
+        let Ok(doc) = parse(&parts, &path) else {
+            return Ok(());
+        };
+        let range = doc
+            .descendants()
+            .find(|n| n.tag() == "sldRg" && n.parent().is_some_and(|p| p.tag() == "showPr"));
+        let Some(range) = range else { return Ok(()) };
+        let number = |name| plain(range, name).parse::<usize>().ok();
+        let (Some(from), Some(to)) = (number("st"), number("end")) else {
+            return Ok(());
+        };
+        let Some(shown) = before.get(from.wrapping_sub(1)..to.min(before.len())) else {
+            return Ok(());
+        };
+        if shown.is_empty() {
+            return Ok(());
+        }
+        let places: Vec<usize> = (0..now.len())
+            .filter(|i| shown.contains(&now[*i]))
+            .collect();
+        let mut patch = Patch::new(doc.input_text());
+        let mut set = |from: usize, to: usize| {
+            for (name, value) in [("st", from), ("end", to)] {
+                let value = value.to_string();
+                if plain(range, name) != value {
+                    patch.attr(range, name, Some(&value));
+                }
+            }
+        };
+        match (places.first(), places.last()) {
+            (Some(&first), Some(&last)) => {
+                let other = |path: &String| before.contains(path) && !shown.contains(path);
+                if now[first..=last].iter().any(other) {
+                    // Slides were moved in or out, and one range can't say it.
+                    set(from.min(now.len()), to.min(now.len()));
+                    self.lose(LossKind::ShowSettings, "range".into());
+                } else {
+                    set(first + 1, last + 1);
+                }
+            }
+            _ => {
+                let name = range
+                    .tag_name()
+                    .namespace()
+                    .and_then(|ns| range.lookup_prefix(ns))
+                    .map_or(String::new(), |prefix| format!("{prefix}:"));
+                patch.replace(range.range(), format!("<{name}sldAll/>"));
+                self.lose(LossKind::ShowSettings, "range".into());
+            }
+        }
+        if !patch.is_empty() {
+            let xml = patch.finish(0..doc.input_text().len());
+            self.parts.insert(path, xml.into_bytes().into());
+        }
+        Ok(())
     }
 
     fn presentation(
@@ -818,7 +917,7 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
     }
 }
 
-fn notes_master_xml() -> String {
+pub(super) fn notes_master_xml() -> String {
     let shape = |id: u32, name: &str, kind: &str, x: i64, y: i64, w: i64, h: i64, more: &str| {
         format!(
             r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvSpPr>{}</p:cNvSpPr><p:nvPr><p:ph type="{kind}" idx="{}"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>{more}</p:sp>"#,
