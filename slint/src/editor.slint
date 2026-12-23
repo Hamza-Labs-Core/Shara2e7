@@ -754,7 +754,7 @@ export component EditorWindow inherits Window {
                         Rectangle { y: parent.height - 48px; height: 1px; background: Tokens.border-card; }
                         Strip {
                             y: parent.height - 47px; height: 47px; inset: 10px; gap: 2px;
-                            IconButton { icon: EditIcons.duplicate; text: root.ui-rtl ? "تكرار الشريحة" : "Duplicate slide"; enabled: !root.locked; clicked => { root.run(Command.duplicate); } }
+                            IconButton { icon: SlideIcons.duplicate; text: root.ui-rtl ? "تكرار الشريحة" : "Duplicate slide"; enabled: !root.locked; clicked => { root.run(Command.duplicate); } }
                             IconButton { icon: EditIcons.move-up; text: root.ui-rtl ? "نقل الشريحة للأعلى" : "Move slide up"; enabled: !root.locked && root.current > 0; clicked => { root.run(Command.earlier); } }
                             IconButton { icon: EditIcons.move-down; text: root.ui-rtl ? "نقل الشريحة للأسفل" : "Move slide down"; enabled: !root.locked && root.current + 1 < root.count; clicked => { root.run(Command.later); } }
                             IconButton { icon: root.slide-hidden ? SlideIcons.show : SlideIcons.hide; checked: root.slide-hidden; enabled: !root.locked;
@@ -1022,7 +1022,7 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: EditIcons.copy; text: root.ui-rtl ? "نسخ" : "Copy"; shortcut: "Ctrl+C"; enabled: !root.locked; clicked => { root.copy-out(false); } }
                                         IconButton { icon: SlideIcons.paste; text: root.ui-rtl ? "لصق" : "Paste"; shortcut: "Ctrl+V"; enabled: !root.locked; clicked => { root.paste-in(false); } }
                                         IconButton { icon: SlideIcons.paste-design; text: root.ui-rtl ? "لصق بتصميم هذه الشريحة" : "Paste in this slide's design"; shortcut: "Ctrl+Shift+V"; enabled: !root.locked; clicked => { root.paste-in(true); } }
-                                        IconButton { icon: EditIcons.duplicate; text: root.selection.active ? (root.ui-rtl ? "تكرار العنصر" : "Duplicate object") : (root.ui-rtl ? "تكرار الشريحة" : "Duplicate slide"); shortcut: "Ctrl+D"; enabled: !root.locked;
+                                        IconButton { icon: SlideIcons.duplicate; text: root.selection.active ? (root.ui-rtl ? "تكرار العنصر" : "Duplicate object") : (root.ui-rtl ? "تكرار الشريحة" : "Duplicate slide"); shortcut: "Ctrl+D"; enabled: !root.locked;
                                             clicked => { root.run(root.selection.active ? Command.duplicate-element : Command.duplicate); } }
                                     }
                                 }
