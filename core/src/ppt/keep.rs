@@ -61,13 +61,16 @@ fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
     Ok(theme)
 }
 
+/// The row and the column of a cell, and how many of them the table has.
+type Place = ((usize, usize), (usize, usize));
+
 /// How the texts of cells look at two places each, a place being the row and
 /// the column, and how many of them the table has: the style of a table gives
 /// a heading, for example, its own look. The cells go by where they start in
 /// the table. None where both looks are the same.
 pub(crate) fn restyled(
     was: &ElementOrigin,
-    asked: &[(u32, [((usize, usize), (usize, usize)); 2])],
+    asked: &[(u32, [Place; 2])],
 ) -> Result<Vec<Option<Looks>>> {
     let mut out = vec![None; asked.len()];
     let Some(parts) = was.deck.parts().filter(|_| !asked.is_empty()) else {

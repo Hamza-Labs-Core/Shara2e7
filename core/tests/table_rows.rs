@@ -312,11 +312,11 @@ fn columns_take_room_where_there_is_some() {
 fn sizes_are_exact_and_leave_room_for_the_text() {
     let mut s = read(&file(false));
     edit(&mut s, TableEdit::RowHeight(1..2, Some(90.)));
-    edit(&mut s, TableEdit::ColumnWidth(2..3, Some(60.)));
+    edit(&mut s, TableEdit::ColumnWidth(2..3, Some(100.)));
     assert_eq!(sizes(&s).0[..2], [40., 90.]);
-    assert_eq!(sizes(&s).1, [160., 160., 60.]);
+    assert_eq!(sizes(&s).1, [160., 160., 100.]);
     let bounds = s.slides()[0].elements[0].bounds;
-    assert_eq!((bounds.w, bounds.h), (380., sizes(&s).0.iter().sum()));
+    assert_eq!((bounds.w, bounds.h), (420., sizes(&s).0.iter().sum()));
     round_trip("sizes.pptx", &s);
     // A line of 14 pt does not fit into 5 px.
     edit(&mut s, TableEdit::RowHeight(3..4, Some(5.)));
@@ -327,7 +327,7 @@ fn sizes_are_exact_and_leave_room_for_the_text() {
     assert!(equal.iter().all(|h| *h == equal[0]), "{equal:?}");
     edit(&mut s, TableEdit::ColumnWidth(0..3, None));
     let equal = sizes(&s).1;
-    assert!(equal.iter().all(|w| (w - 380. / 3.).abs() < 0.01));
+    assert!(equal.iter().all(|w| (w - 140.).abs() < 0.01));
     round_trip("sizes-equal.pptx", &s);
     // Words that no longer fit beside each other make their row higher.
     let mut s = read(&file(false));
