@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //! UI integration tests for the in-app update banner, bilingual "Check for updates"
-//! command palette entry, mutation freeze, and dirty/mid-edit install handoff guard
+//! command palette entry, mutation freeze, and the question about unsaved work
 //! of `EditorWindow`.
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 use i_slint_backend_testing::ElementHandle;
-use maktab_kit::update::{AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, UpdateConfig};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::update::{
-    HandoffDecision, ManualCheckAction, RELEASE_PUB_HEX, UpdateModel, parse_release_public_key,
-};
 use shara2e7_slint::{Accents, Command, Geometry, KitText, Paint, Tokens, UpdatePhase, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{Color, ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -53,41 +47,6 @@ fn type_text(window: &slint::Window, text: &str) {
     for c in text.chars() {
         press_key(window, c.to_string());
     }
-}
-
-fn staged_update_model() -> UpdateModel {
-    let key = parse_release_public_key(RELEASE_PUB_HEX).unwrap();
-    let mut cfg = UpdateConfig::with_dirs(
-        "Shara2e7",
-        "شرائح",
-        "0.1.6",
-        "https://github.com/Hamza-Labs-Core/Shara2e7/releases/latest/download/release.json",
-        key,
-        PathBuf::from("/tmp/shara2e7-install"),
-        PathBuf::from("/tmp/shara2e7-staging"),
-    );
-    cfg.authenticode_policy = AuthenticodePolicy::RequireValid;
-    let mut model = UpdateModel::new(cfg, true, Lang::En);
-    assert_eq!(
-        model.request_manual_check(Duration::from_secs(5)),
-        ManualCheckAction::StartWorker
-    );
-    model.finish_check(
-        Duration::from_secs(6),
-        0,
-        Ok(Some(StagedUpdate {
-            version: "0.2.0".to_owned(),
-            target: "windows-x64".to_owned(),
-            path: PathBuf::from("Shara2e7Setup-0.2.0-windows-x64.exe"),
-            asset: ReleaseAsset {
-                size: 1024,
-                sha256: "0".repeat(64),
-                url: None,
-                filename: None,
-            },
-        })),
-    );
-    model
 }
 
 #[test]
@@ -246,78 +205,102 @@ fn editor_update_installing_freezes_mutations_and_unfreezes_cleanly() {
     assert!(!ui.get_presenting());
 }
 
+/// Clicks and keys of the question an update asks about unsaved changes.
 #[test]
-fn editor_handoff_guard_blocks_inline_notes_modal_and_dirty_presentation() {
+fn the_update_question_saves_lets_go_or_cancels_in_both_languages() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = std::env::temp_dir().join(format!("shara2e7-question-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (rtl, dark) in [(false, false), (true, true)] {
+        let ui = editor(
+            DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+            None,
+        )
+        .unwrap();
+        ui.set_ui_rtl(rtl);
+        ui.set_dark(dark);
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.show().unwrap();
+        let answers = Rc::new(std::cell::RefCell::new(vec![]));
+        let given = answers.clone();
+        ui.on_update_answer(move |a| given.borrow_mut().push(a));
+        let label = |en: &'static str, ar: &'static str| if rtl { ar } else { en };
+        ui.invoke_action(Command::TextBox);
+        assert!(ui.get_dirty());
+        ui.set_update_asking(true);
+        ui.invoke_focus_canvas();
+
+        // The window's close button does not get past the question.
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(!ui.get_confirm_close() && ui.window().is_visible());
+        // Neither does a key of the editor behind it.
+        press_key(ui.window(), Key::Delete);
+        assert!(ui.get_selection().active);
+        assert!(answers.borrow().is_empty());
+
+        press_key(ui.window(), Key::Escape);
+        assert_eq!(answers.take(), [false]);
+        click_label(&ui, label("Cancel", "إلغاء"));
+        assert_eq!(answers.take(), [false]);
+        click_label(&ui, label("Don’t save", "عدم الحفظ"));
+        assert_eq!(answers.take(), [true]);
+        assert!(ui.get_dirty());
+
+        // Leaving the file name goes back to the question.
+        click_label(&ui, label("Save", "حفظ"));
+        press_key(ui.window(), Key::Escape);
+        assert!(answers.borrow().is_empty());
+        // A name that cannot be used gives no answer, a good one does.
+        click_label(&ui, label("Save", "حفظ"));
+        type_text(ui.window(), "no.txt");
+        press_key(ui.window(), Key::Return);
+        assert!(answers.borrow().is_empty() && !ui.get_error().is_empty());
+        let file = dir.join(format!("{rtl}.pptx"));
+        press_key(ui.window(), Key::Escape);
+        click_label(&ui, label("Save", "حفظ"));
+        type_text(ui.window(), &file.to_string_lossy());
+        press_key(ui.window(), Key::Return);
+        assert_eq!(answers.take(), [true]);
+        assert!(!ui.get_dirty() && file.is_file());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What did not come back after an update is said in one line, in the
+/// language of the window, until it is dismissed.
+#[test]
+fn a_presentation_that_did_not_come_back_is_named() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = editor(
         DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
         None,
     )
     .unwrap();
-    ui.set_ui_rtl(false);
     ui.window().set_size(LogicalSize::new(1360., 840.));
     ui.show().unwrap();
-    ui.invoke_focus_canvas();
-
-    let mut model = staged_update_model();
-
-    // Clean presentation with canvas focused: not dirty, not mid-edit.
-    assert!(!ui.get_dirty());
-    assert!(!ui.get_editing_active());
-
-    // 1. Active inline text edit blocks handoff even before any deck commit.
-    ui.set_inline_open(true);
-    assert!(ui.get_editing_active());
-    assert!(!ui.get_dirty());
-    assert_eq!(
-        model.begin_handoff(ui.get_dirty(), ui.get_editing_active()),
-        HandoffDecision::BlockedEditing
-    );
-    assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
-    ui.set_inline_open(false);
-    ui.invoke_focus_canvas();
-    assert!(!ui.get_editing_active());
-
-    // 2. Focused speaker notes memo blocks handoff even before commit.
-    ui.invoke_focus_notes();
-    assert!(ui.get_editing_active());
-    assert!(!ui.get_dirty());
-    assert_eq!(
-        model.begin_handoff(ui.get_dirty(), ui.get_editing_active()),
-        HandoffDecision::BlockedEditing
-    );
-    ui.invoke_focus_canvas();
-    assert!(!ui.get_editing_active());
-
-    // 3. Open modal dialog blocks handoff.
-    ui.set_confirm_close(true);
-    assert!(ui.get_editing_active());
-    assert_eq!(
-        model.begin_handoff(ui.get_dirty(), ui.get_editing_active()),
-        HandoffDecision::BlockedEditing
-    );
-    ui.set_confirm_close(false);
-    ui.invoke_focus_canvas();
-    assert!(!ui.get_editing_active());
-
-    // 4. Committed unsaved edit sets dirty=true -> blocks handoff as BlockedDirty.
-    ui.invoke_action(Command::TextBox);
-    assert!(ui.get_dirty());
-    assert!(!ui.get_editing_active());
-    assert_eq!(
-        model.begin_handoff(ui.get_dirty(), ui.get_editing_active()),
-        HandoffDecision::BlockedDirty
-    );
-    assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
-
-    // 5. Undo back to clean state -> handoff proceeds cleanly.
-    ui.invoke_action(Command::Undo);
-    assert!(!ui.get_dirty());
-    assert!(!ui.get_editing_active());
-    assert!(matches!(
-        model.begin_handoff(ui.get_dirty(), ui.get_editing_active()),
-        HandoffDecision::Proceed(_)
+    let shows = |text: &str| {
+        ElementHandle::find_by_accessible_label(&ui, text).any(|e| e.size().width > 0.)
+    };
+    ui.set_lost_document("plan.pptx".into());
+    ui.set_lost_windows(true);
+    ui.set_ui_rtl(true);
+    assert!(shows(
+        "تعذّر فتح «plan.pptx» الذي كان مفتوحًا قبل التحديث. تحقّق من وجود الملف في مكانه."
     ));
+    ui.set_ui_rtl(false);
+    assert!(shows(
+        "Could not open “plan.pptx”, which was open before the update. Check that the file is still in its place."
+    ));
+    click_label(&ui, "Dismiss");
+    assert!(shows(
+        "Some presentations that were open before the update could not be reopened. Open them from their folders."
+    ));
+    ui.set_ui_rtl(true);
+    assert!(shows(
+        "تعذّرت إعادة فتح بعض العروض التي كانت مفتوحة قبل التحديث. افتحها من مجلداتها."
+    ));
+    click_label(&ui, "إغلاق الرسالة");
+    assert!(!ui.get_lost_windows() && ui.get_lost_document().is_empty());
 }
 
 #[test]

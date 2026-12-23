@@ -72,6 +72,14 @@ fn starts() {
                 )
                 .unwrap(),
             ),
+            (
+                "question",
+                editor(
+                    DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+                    None,
+                )
+                .unwrap(),
+            ),
         ] {
             ui.set_ui_rtl(lang == "ar");
             ui.set_dark(true);
@@ -82,6 +90,22 @@ fn starts() {
             ui.window().set_size(size.to_physical(2.));
             ui.window().dispatch_event(WindowEvent::Resized { size });
             ui.show().unwrap();
+            settle(&ui);
+            if name == "question" {
+                // An update waits for the user to save.
+                ui.invoke_action(shara2e7_slint::Command::TextBox);
+                ui.set_update_asking(true);
+                ui.set_update_phase(shara2e7_slint::UpdatePhase::Waiting);
+                ui.set_update_cancellable(true);
+                ui.set_update_message(
+                    if lang == "ar" {
+                        "جارٍ الاستعداد للتحديث…"
+                    } else {
+                        "Getting ready to update…"
+                    }
+                    .into(),
+                );
+            }
             settle(&ui);
             let shot = ui.window().take_snapshot().unwrap();
             let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();

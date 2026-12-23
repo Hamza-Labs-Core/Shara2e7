@@ -556,12 +556,7 @@ pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow
 /// become editable when the import ends. A presentation the editor cannot
 /// hold stays open for reading, and the window says why.
 pub fn open_deck(deck: Deck, source: Option<PathBuf>) -> Result<EditorWindow> {
-    ensure!(!deck.is_empty(), "empty presentation");
-    // Stands in until the import ends; nothing reads or writes it before.
-    let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
-    // The window opens in the shape of the first slide.
-    deck.slide(0).context("missing slide")?;
-    editor_internal(session, source, None, Some(deck))
+    open_deck_with(deck, source, None)
 }
 
 /// Open a standalone editor with an injected update backend and exit hook so
@@ -572,6 +567,20 @@ pub fn editor_with_updater(
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
     editor_internal(deck, source, Some(injection), None)
+}
+
+/// [`open_deck`], with an injected update backend and exit hook.
+pub(crate) fn open_deck_with(
+    deck: Deck,
+    source: Option<PathBuf>,
+    injection: Option<crate::update::UpdateInjection>,
+) -> Result<EditorWindow> {
+    ensure!(!deck.is_empty(), "empty presentation");
+    // Stands in until the import ends; nothing reads or writes it before.
+    let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
+    // The window opens in the shape of the first slide.
+    deck.slide(0).context("missing slide")?;
+    editor_internal(session, source, injection, Some(deck))
 }
 
 fn editor_internal(
@@ -833,6 +842,10 @@ fn editor_internal(
         if let Some(ui) = weak.upgrade() {
             if ui.get_update_installing() {
                 tracing::warn!("ignoring close request while update installation is in progress");
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            // The question about the update comes first.
+            if ui.get_update_asking() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
             ui.invoke_end_show();

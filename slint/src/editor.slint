@@ -56,7 +56,13 @@ export component EditorWindow inherits Window {
     in property <int> read-only-reason;
     in-out property <bool> read-only-notice;
     private property <bool> locked: root.update-installing || root.read-only;
+    /// The name of a presentation that did not come back after an update.
+    in-out property <string> lost-document;
+    /// Some windows of an update could not be opened again.
+    in-out property <bool> lost-windows;
     private property <string> notice: root.error != "" ? root.error
+        : root.lost-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.lost-document + "» الذي كان مفتوحًا قبل التحديث. تحقّق من وجود الملف في مكانه." : "Could not open “" + root.lost-document + "”, which was open before the update. Check that the file is still in its place.")
+        : root.lost-windows ? (root.ui-rtl ? "تعذّرت إعادة فتح بعض العروض التي كانت مفتوحة قبل التحديث. افتحها من مجلداتها." : "Some presentations that were open before the update could not be reopened. Open them from their folders.")
         : root.read-only-notice && root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "ما زال العرض قيد التحميل. حاول مرة أخرى بعد لحظات." : "The presentation is still loading. Try again in a moment.")
         : root.read-only-notice && root.read-only-reason == 1 ? (root.ui-rtl ? "تعذّرت قراءة جزء من محتوى هذا العرض، لذلك فُتح للقراءة فقط." : "Part of this presentation could not be read, so it is open for reading only.")
         : root.read-only-notice && root.read-only-reason == 2 ? (root.ui-rtl ? "لا يدعم المحرّر حجم هذا العرض أو محتواه، لذلك فُتح للقراءة فقط." : "The editor does not support the size or contents of this presentation, so it is open for reading only.")
@@ -107,7 +113,13 @@ export component EditorWindow inherits Window {
     in property <string> update-message;
     in property <string> update-version;
     in property <bool> update-busy;
-    /// True while update installation handoff is in progress; freezes all presentation edits.
+    in property <bool> update-cancellable;
+    /// An update waits until the user saves this presentation or lets it go.
+    in property <bool> update-asking;
+    changed update-asking => { if root.update-asking { keys.focus(); } }
+    /// `true`: the window can close. `false`: no update.
+    callback update-answer(bool);
+    /// True once the window agreed to close for an update; freezes all presentation edits.
     in property <bool> update-installing: false;
     in-out property <bool> pending-edit: false;
     out property <length> update-banner-height: update-banner.height;
@@ -128,6 +140,10 @@ export component EditorWindow inherits Window {
     callback focus-update-banner();
     public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-canvas() { keys.focus(); }
+    public function close-dialogs() {
+        root.link = ""; root.about-open = false; root.writing = false;
+        root.confirm-close = false; root.inline-open = false;
+    }
     public function focus-notes() { notes-memo.focus-input(); }
     callback check-updates();
     callback install-update();
@@ -190,7 +206,11 @@ export component EditorWindow inherits Window {
     pure callback hidden(int) -> bool;
 
     private property <bool> grid;
-    private property <int> zoom: 100;
+    in-out property <int> zoom: 100;
+    /// How far the slide is moved from the middle, in points of the slide, so
+    /// that the same part shows at any zoom and window size.
+    in-out property <float> pan-x;
+    in-out property <float> pan-y;
     private property <bool> writing;
     private property <bool> exporting;
     in-out property <bool> inline-open;
@@ -204,7 +224,8 @@ export component EditorWindow inherits Window {
         root.geo-x-focused || root.geo-y-focused || root.geo-w-focused
         || root.geo-h-focused || root.geo-angle-focused;
     private property <bool> asking: about-open || link != "";
-    private property <bool> modal: writing || confirm-close || asking;
+    private property <bool> save-question: update-asking && !writing;
+    private property <bool> modal: writing || confirm-close || update-asking || asking;
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -240,7 +261,15 @@ export component EditorWindow inherits Window {
     }
     function submit() {
         if root.update-installing { return; }
-        if save-to(target.text, exporting) { writing = false; keys.focus(); }
+        if save-to(target.text, exporting) {
+            writing = false; keys.focus();
+            if root.update-asking && !exporting { root.update-answer(true); }
+        }
+    }
+    // Leaving the file name goes back to the question about the update.
+    function cancel-dialog() {
+        if root.save-question { root.update-answer(false); }
+        root.writing = false; root.confirm-close = false; keys.focus();
     }
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
@@ -298,7 +327,7 @@ export component EditorWindow inherits Window {
     public function open-palette() { if !root.presenting && !root.modal { titlebar.open-palette(); } }
     function zoom-by(step: int) {
         zoom = max(25, min(300, zoom + step));
-        if step <= 0 { stage.pan-x = 0px; stage.pan-y = 0px; }
+        if step <= 0 { root.pan-x = 0; root.pan-y = 0; }
     }
     function palette-run(id: int) {
         if id == 46 {
@@ -329,7 +358,7 @@ export component EditorWindow inherits Window {
         else if id == 36 { toggle-rail(); keys.focus(); } else if id == 37 { toggle-inspector(); keys.focus(); }
         else if id == 38 { grid = !grid; keys.focus(); }
         else if id == 39 { zoom-by(25); keys.focus(); } else if id == 40 { zoom-by(-25); keys.focus(); }
-        else if id == 41 { zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; keys.focus(); }
+        else if id == 41 { zoom = 100; root.pan-x = 0; root.pan-y = 0; keys.focus(); }
         else if id == 42 { toggle-theme(); keys.focus(); } else if id == 43 { toggle-language(); keys.focus(); }
         else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
         else if id == 49 { root.about-open = true; keys.focus(); }
@@ -403,6 +432,7 @@ export component EditorWindow inherits Window {
                 available-version: root.update-version;
                 busy: root.update-busy;
                 installing: root.update-installing;
+                cancellable: root.update-cancellable;
                 check-updates => {
                     if root.update-phase == UpdatePhase.blocked {
                         root.install-update();
@@ -424,6 +454,7 @@ export component EditorWindow inherits Window {
             height: parent.height - Tokens.titlebar-height - update-banner.height;
             capture-key-pressed(e) => {
                 if root.update-installing {
+                    if e.text == Key.Escape && update-banner.can-cancel { root.dismiss-update(); }
                     return accept;
                 }
                 if root.asking {
@@ -439,7 +470,7 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if root.modal {
-                    if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
+                    if e.text == Key.Escape { root.cancel-dialog(); return accept; }
                     return reject;
                 }
                 if update-banner.shown && ((e.text == Key.F6 && e.modifiers.shift)
@@ -615,11 +646,9 @@ export component EditorWindow inherits Window {
                         width: parent.width - root.inspector-width - root.slides-width;
                         clip: true;
                         property <length> unit: min((self.width - min(self.width * 0.22, 256px)) / root.page-width, (self.height - 80px) / root.page-height) * root.zoom / 100;
-                        property <length> pan-x;
-                        property <length> pan-y;
                         slide := Rectangle {
-                            x: (parent.width - self.width) / 2 + stage.pan-x;
-                            y: (parent.height - self.height) / 2 + stage.pan-y;
+                            x: (parent.width - self.width) / 2 + root.pan-x * stage.unit;
+                            y: (parent.height - self.height) / 2 + root.pan-y * stage.unit;
                             width: root.page-width * stage.unit; height: root.page-height * stage.unit;
                             background: root.paper; border-width: 1px;
                             border-color: Tokens.dark ? Tokens.border-strong : Tokens.border-stage;
@@ -645,8 +674,8 @@ export component EditorWindow inherits Window {
                             // A click follows a link: with Ctrl while editing,
                             // on its own while reading.
                             property <bool> linking;
-                            property <length> start-x;
-                            property <length> start-y;
+                            property <float> start-x;
+                            property <float> start-y;
                             property <float> dx: moving ? (self.mouse-x - self.pressed-x) / stage.unit : 0;
                             property <float> dy: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
                             property <float> cosine: Math.cos(root.selection.angle * 1deg);
@@ -665,7 +694,7 @@ export component EditorWindow inherits Window {
                                 if e.kind == PointerEventKind.down {
                                     if !root.flush() { return; }
                                     keys.focus(); root.inline-open = false;
-                                    self.start-x = stage.pan-x; self.start-y = stage.pan-y;
+                                    self.start-x = root.pan-x; self.start-y = root.pan-y;
                                     self.hx = 0; self.hy = 0;
                                     linking = root.read-only || e.modifiers.control || e.modifiers.meta;
                                     if linking { moving = false; return; }
@@ -695,8 +724,8 @@ export component EditorWindow inherits Window {
                             }
                             moved => {
                                 if self.pressed && !moving && root.zoom > 100 {
-                                    stage.pan-x = start-x + self.mouse-x - self.pressed-x;
-                                    stage.pan-y = start-y + self.mouse-y - self.pressed-y;
+                                    root.pan-x = start-x + (self.mouse-x - self.pressed-x) / stage.unit;
+                                    root.pan-y = start-y + (self.mouse-y - self.pressed-y) / stage.unit;
                                 }
                             }
                             double-clicked => {
@@ -873,9 +902,9 @@ export component EditorWindow inherits Window {
                     IconButton { size: 27px; icon: AppIcons.inspector; text: root.ui-rtl ? "خصائص" : "Inspector"; checked: root.inspector-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-inspector(); } } }
                     IconButton { size: 27px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
                     Text { text: root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
-                    IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } } }
+                    IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); root.pan-x = 0; root.pan-y = 0; } } }
                     Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description; enabled: !root.update-installing;
-                        trigger => { if !root.update-installing { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } } }
+                        trigger => { if !root.update-installing { root.zoom = 100; root.pan-x = 0; root.pan-y = 0; } } }
                     IconButton { icon: AppIcons.zoom-in; text: root.ui-rtl ? "تكبير العرض" : "Zoom in"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = min(300, root.zoom + 25); } } }
                     IconButton { size: 27px; icon: AppIcons.info; text: root.ui-rtl ? "حول شرائح" : "About Shara2e7"; enabled: !root.update-installing; clicked => { root.about-open = true; keys.focus(); } }
                 }
@@ -883,7 +912,7 @@ export component EditorWindow inherits Window {
             }
             Rectangle {
                 y: 0px; height: parent.height;
-                visible: root.writing || root.confirm-close; background: Tokens.scrim;
+                visible: root.writing || root.confirm-close || root.update-asking; background: Tokens.scrim;
                 TouchArea {}
                 Field {
                     width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
@@ -891,26 +920,38 @@ export component EditorWindow inherits Window {
                     VerticalLayout {
                         padding: 18px; spacing: 12px;
                         Text {
-                            text: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
+                            text: root.save-question ? (root.ui-rtl ? "هل تحفظ العرض قبل التحديث؟" : "Save the presentation before the update?")
+                                : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
                             color: Tokens.ink; font-size: 13.5px; font-weight: 600;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }
-                        Field {
-                            visible: root.writing; height: 34px;
-                            border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                            target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                        Rectangle {
+                            height: 34px;
+                            Field {
+                                visible: root.writing; width: 100%; height: 34px;
+                                border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
+                                target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                            }
+                            if root.save-question: Text {
+                                width: 100%; height: 100%;
+                                text: root.ui-rtl ? "ستُغلق النافذة للتحديث، ثم يعود العرض كما حُفظ آخر مرة." : "The window closes, then the last saved version comes back.";
+                                color: Tokens.ink-body; font-size: 12.5px; wrap: word-wrap; vertical-alignment: top;
+                                horizontal-alignment: root.ui-rtl ? right : left;
+                            }
                         }
                         Strip {
                             height: 30px; gap: 8px;
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
-                                trigger => { if !root.update-installing { if root.confirm-close { root.discard(); } else { root.submit(); } } }
+                                label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                trigger => { if !root.update-installing { if root.save-question { root.save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
-                            IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.writing = false; root.confirm-close = false; keys.focus(); } }
+                            if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
+                            if root.save-question: Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; tip: self.label + " (Esc)"; trigger => { root.cancel-dialog(); } }
+                            if !root.save-question: IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.cancel-dialog(); } }
                         }
                     }
                 }
@@ -930,7 +971,7 @@ export component EditorWindow inherits Window {
                     state: root.error != "" ? StateKind.error : StateKind.warning;
                     text: root.notice; }
                 IconButton { x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
-                    clicked => { if root.error != "" { root.error = ""; } else if root.read-only-notice { root.read-only-notice = false; } else { root.flattened = false; } } }
+                    clicked => { if root.error != "" { root.error = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else { root.flattened = false; } } }
             }
             if root.presenting: Rectangle {
                 y: 0px; height: parent.height;

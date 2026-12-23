@@ -5,6 +5,7 @@ mod chrome;
 mod editor;
 #[cfg(test)]
 mod icons_tests;
+pub mod reopen;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]

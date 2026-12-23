@@ -8,13 +8,12 @@
 //!    navigation/palette/a11y mutations and rejecting palette "Check for updates"
 //! 2. Real `WindowEvent::CloseRequested` during active checks, delayed successful
 //!    handoff, and failed handoff recovery
-//! 3. Safe default Save As / Export paths, rejecting Save/Export inside the managed
-//!    install dir (bilingual error, deck stays dirty), and blocking update handoff when
-//!    the open presentation is inside the install dir while allowing closed files
-//! 4. Dirty presentation -> save -> palette "Check for updates" restoring `Available`
-//!    (never auto-installing/exiting) until explicit "Update now"
-//! 5. Pending inspector draft flushed before handoff and safely blocking if dirty
-//! 6. UI-thread revalidation right before exit aborting exit if mutated
+//! 3. Safe default Save As / Export paths, and rejecting Save/Export inside the managed
+//!    install dir (bilingual error, deck stays dirty)
+//! 4. The question about unsaved changes: Save, Don't save and Cancel, and what each
+//!    leaves for the new version to open
+//! 5. Pending inspector draft applied before that question
+//! 6. Calling the update off from the banner while the question is open
 //! 7. Reachable bilingual UI Cancel control (`Cancel` / `إلغاء` button and `Escape`)
 //!    during active checks (and forbidden during install)
 //! 8. Deterministic dismissal-vs-completion race: queued successful check completion
@@ -31,11 +30,12 @@ use i_slint_backend_testing::ElementHandle;
 use maktab_kit::update::{
     AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, TransferCause, TransferError,
     UpdateConfig, UpdateError,
+    peers::{Handoff, Initiator, Progress, Stopped},
 };
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::update::{
-    RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, ensure_install_dir_safe_for_handoff,
-    is_inside_install_dir, parse_release_public_key,
+    RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, is_inside_install_dir,
+    parse_release_public_key,
 };
 use shara2e7_slint::{
     Command, EditorWindow, Geometry, KitText, Paint, UpdatePhase, editor_with_updater,
@@ -227,23 +227,13 @@ impl MockBackend {
         *self.check_mode.lock().unwrap() = mode;
     }
 
-    fn reset_handoff_gate(&self, outcome: Result<(), UpdateError>) {
-        let mut g = self.handoff_gate.0.lock().unwrap();
-        g.entered = false;
-        g.released = false;
-        g.outcome = outcome;
-    }
-
+    /// The Kit asks this window on its event loop, so that has to run.
     fn wait_for_handoff_entered(&self) {
-        let (lock, cvar) = &self.handoff_gate;
-        let mut g = lock.lock().unwrap();
-        let deadline = Instant::now() + PATIENCE;
-        while !g.entered {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            assert!(!rem.is_zero(), "timed out waiting for handoff to start");
-            let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
-            g = guard;
-        }
+        pump_until("the installation to start", || {
+            self.handoff_gate.0.lock().unwrap().entered
+        });
+        // The banner is told on the same loop.
+        pump();
     }
 
     fn release_handoff(&self, outcome: Result<(), UpdateError>) {
@@ -298,31 +288,68 @@ impl UpdateBackend for MockBackend {
         Ok(None)
     }
 
-    fn handoff(
+    fn install(
         &self,
+        initiator: &Initiator,
         _config: &UpdateConfig,
-        _staged: &StagedUpdate,
+        staged: &StagedUpdate,
         _lang: Lang,
-        _relaunch_args: &[&str],
-    ) -> Result<(), UpdateError> {
-        self.handoff_calls.fetch_add(1, Ordering::SeqCst);
-        let (lock, cvar) = &self.handoff_gate;
-        let mut g = lock.lock().unwrap();
-        g.entered = true;
-        cvar.notify_all();
-        let deadline = Instant::now() + PATIENCE;
-        while !g.released {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            assert!(!rem.is_zero(), "timed out waiting for handoff release");
-            let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
-            g = guard;
-        }
-        g.outcome.clone()
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Handoff<()>, Stopped> {
+        let replace = || {
+            self.handoff_calls.fetch_add(1, Ordering::SeqCst);
+            let (lock, cvar) = &self.handoff_gate;
+            let mut g = lock.lock().unwrap();
+            g.entered = true;
+            cvar.notify_all();
+            let deadline = Instant::now() + PATIENCE;
+            while !g.released {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                assert!(!rem.is_zero(), "timed out waiting for handoff release");
+                let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
+                g = guard;
+            }
+            g.outcome.clone()
+        };
+        initiator.update(&staged.version, cancel, progress, replace, |()| Ok(()))
     }
 
-    fn handoff_replaces_in_place(&self) -> bool {
+    fn replaces_in_place(&self) -> bool {
         self.replaces_in_place
     }
+}
+
+/// The presentations the new version would open: their files and views.
+fn records(dir: &Path) -> Vec<String> {
+    let Ok(files) = std::fs::read_dir(dir.join("staging").join("reopen")) else {
+        return vec![];
+    };
+    files
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
+/// 0.2.0 is ready, and the presentation has unsaved work.
+fn unsaved_editor(
+    source: Option<PathBuf>,
+) -> (
+    EditorWindow,
+    TempDirGuard,
+    Arc<AtomicUsize>,
+    Arc<MockBackend>,
+) {
+    let backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
+    let (ui, dir, exits) = new_editor_with_backend(backend.clone(), source);
+    ui.invoke_check_updates();
+    pump_until("Available banner", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+    ui.invoke_action(Command::TextBox);
+    assert!(ui.get_dirty());
+    (ui, dir, exits, backend)
 }
 
 fn new_editor_with_backend(
@@ -514,265 +541,121 @@ fn install_dir_save_rejection_and_handoff_protection() {
     assert!(ui.invoke_save_to(safe_save.to_string_lossy().as_ref().into(), false));
     assert!(!ui.get_dirty());
 
-    // A personal file is safe to carry over. The open document is still protected.
+    // Setup keeps the user's files in the folder: they do not stop the update.
     ui.invoke_check_updates();
-    pump_until("Available for install-dir guard", || {
+    pump_until("Available with a file in the folder", || {
         ui.get_update_phase() == UpdatePhase::Available
     });
-    let legacy_file = install_dir.join("legacy-deck.pptx");
-    std::fs::write(&legacy_file, b"legacy").unwrap();
-
-    ui.set_document_path(
-        install_dir
-            .join("open.pptx")
-            .to_string_lossy()
-            .as_ref()
-            .into(),
-    );
-    ui.invoke_install_update();
-    pump();
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-    assert!(ui.get_update_message().contains("installation folder"));
-    assert!(ui.get_update_message().contains("open.pptx"));
-    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-
-    // Leave the unrelated legacy presentation in place.
-    ui.set_document_path(safe_save.to_string_lossy().as_ref().into());
+    std::fs::write(install_dir.join("legacy-deck.pptx"), b"legacy").unwrap();
     backend.release_handoff(Ok(()));
     ui.invoke_install_update();
-    pump_until("handoff proceeds with a personal file", || {
-        exits.load(Ordering::SeqCst) == 1
-    });
+    pump_until("the update goes on", || exits.load(Ordering::SeqCst) == 1);
 }
 
-fn dirty_save_palette_check_stays_available_until_explicit_update_now() {
-    let backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (ui, dir, exits) = new_editor_with_backend(backend.clone(), None);
-
-    ui.invoke_check_updates();
-    pump_until("Available banner", || {
+fn cancelling_the_question_keeps_everything_as_it_was() {
+    let (ui, dir, exits, backend) = unsaved_editor(None);
+    // A show and a dialog do not hide the question.
+    ui.invoke_present(false);
+    ui.invoke_install_update();
+    pump_until("the question", || ui.get_update_asking());
+    assert!(!ui.get_presenting());
+    assert_eq!(ui.get_update_phase(), UpdatePhase::Waiting);
+    assert!(!ui.get_update_installing());
+    press_key(ui.window(), Key::Escape);
+    pump_until("the update is offered again", || {
         ui.get_update_phase() == UpdatePhase::Available
     });
+    assert!(!ui.get_update_asking() && !ui.get_update_installing());
 
-    // Make presentation dirty.
-    ui.invoke_action(Command::TextBox);
-    ui.invoke_notes_changed("Speaker note".into());
-    ui.invoke_focus_canvas();
-    assert!(ui.get_dirty());
-
-    // Attempting Update now while dirty blocks safely without launching handoff.
+    // The banner's Cancel does the same while the question is open.
+    ui.set_ui_rtl(true);
     ui.invoke_install_update();
-    pump();
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-    assert!(!ui.get_update_installing());
+    pump_until("the question again", || ui.get_update_asking());
+    ui.invoke_dismiss_update();
+    pump_until("the update is offered once more", || {
+        ui.get_update_phase() == UpdatePhase::Available && !ui.get_update_asking()
+    });
+
     assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
     assert_eq!(exits.load(Ordering::SeqCst), 0);
-
-    // Save presentation to a safe .pptx file outside install_dir so dirty becomes false.
-    let save_file = dir.path().join("saved-deck.pptx");
-    assert!(ui.invoke_save_to(save_file.to_string_lossy().as_ref().into(), false));
+    assert!(records(dir.path()).is_empty());
+    assert!(ui.get_dirty() && ui.window().is_visible());
+    ui.invoke_action(Command::Undo);
     assert!(!ui.get_dirty());
-
-    // Selecting "Check for updates" from palette MUST restore Available and NEVER
-    // auto-install or exit!
-    run_palette_check_for_updates(&ui);
-    pump();
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Available);
-    assert!(!ui.get_update_installing());
-    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(exits.load(Ordering::SeqCst), 0);
-
-    // Only an explicit "Update now" launches the handoff.
-    backend.reset_handoff_gate(Ok(()));
-    backend.release_handoff(Ok(()));
-    ui.invoke_install_update();
-    pump_until("explicit Update now exits", || {
-        exits.load(Ordering::SeqCst) == 1
-    });
-    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
 }
 
-fn pending_inspector_draft_flushed_and_blocks_before_handoff() {
-    let backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (ui, dir, exits) = new_editor_with_backend(backend.clone(), None);
+fn saving_brings_the_new_file_back_at_the_same_place() {
+    let (ui, dir, exits, backend) = unsaved_editor(None);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(1);
+    ui.set_zoom(150);
+    ui.set_pan_x(40.);
+    ui.invoke_install_update();
+    pump_until("the question", || ui.get_update_asking());
+    click_label(&ui, "Save");
+    let file = dir.path().join("saved.pptx");
+    type_text(ui.window(), &file.to_string_lossy());
+    press_key(ui.window(), Key::Return);
+    backend.wait_for_handoff_entered();
+    assert!(file.is_file() && !ui.get_update_asking() && ui.get_update_installing());
+    let saved = records(dir.path());
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].contains("saved.pptx"), "{saved:?}");
+    assert!(
+        saved[0].contains("\"1 1 150 40 0 false false\""),
+        "{saved:?}"
+    );
+    backend.release_handoff(Ok(()));
+    pump_until("exit", || exits.load(Ordering::SeqCst) == 1);
+    // The new version reads the record after this process.
+    assert_eq!(records(dir.path()).len(), 1);
+}
 
+fn not_saving_brings_back_only_what_was_saved() {
+    for source in [None, Some(std::env::temp_dir().join("before.pptx"))] {
+        let named = source.is_some();
+        let (ui, dir, exits, backend) = unsaved_editor(source);
+        ui.invoke_install_update();
+        pump_until("the question", || ui.get_update_asking());
+        click_label(&ui, "Don’t save");
+        backend.wait_for_handoff_entered();
+        let saved = records(dir.path());
+        assert_eq!(saved.len(), usize::from(named));
+        assert!(saved.iter().all(|r| r.contains("before.pptx")), "{saved:?}");
+        // A failed installation gives the window back with its changes.
+        backend.release_handoff(Err(UpdateError::Io("disk full".into())));
+        pump_until("the failure", || {
+            ui.get_update_phase() == UpdatePhase::Failed && !ui.get_update_installing()
+        });
+        assert!(ui.get_dirty() && records(dir.path()).is_empty());
+        assert_eq!(exits.load(Ordering::SeqCst), 0);
+    }
+}
+
+fn a_typed_value_is_applied_before_the_question() {
+    let backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
+    let (ui, dir, _exits) = new_editor_with_backend(backend.clone(), None);
     ui.invoke_check_updates();
     pump_until("Available banner", || {
         ui.get_update_phase() == UpdatePhase::Available
     });
-
-    // Add a shape, save cleanly, then create an unflushed numeric inspector draft.
     ui.invoke_action(Command::Rectangle);
     let save_file = dir.path().join("draft-deck.pptx");
     assert!(ui.invoke_save_to(save_file.to_string_lossy().as_ref().into(), false));
     assert!(!ui.get_dirty());
-
-    let ticket = ui.invoke_draft(Geometry::Left, "240".into());
-    assert!(ticket > 0);
+    assert!(ui.invoke_draft(Geometry::Left, "240".into()) > 0);
     assert!(ui.get_pending_edit());
 
-    // Installing must flush the pending draft, detect dirty state, and block cleanly.
     ui.invoke_install_update();
-    pump();
+    pump_until("the question", || ui.get_update_asking());
     assert_eq!(ui.get_selection().left, 240.0);
-    assert!(!ui.get_pending_edit());
-    assert!(ui.get_dirty());
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-    assert!(!ui.get_update_installing());
+    assert!(!ui.get_pending_edit() && ui.get_dirty());
     assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(exits.load(Ordering::SeqCst), 0);
-}
-
-fn post_handoff_revalidation_aborts_exit_if_presentation_mutated() {
-    let backend = MockBackend::new(CheckMode::Immediate(Ok(Some(sample_staged("0.2.0")))));
-    let (ui, _dir, exits) = new_editor_with_backend(backend.clone(), None);
-
-    ui.invoke_check_updates();
-    pump_until("Available banner", || {
+    press_key(ui.window(), Key::Escape);
+    pump_until("the update is offered again", || {
         ui.get_update_phase() == UpdatePhase::Available
     });
-
-    ui.invoke_install_update();
-    backend.wait_for_handoff_entered();
-    assert!(ui.get_update_installing());
-
-    // Simulate an unexpected mutation bypassing UI guards right before handoff finishes.
-    ui.set_dirty(true);
-    backend.release_handoff(Ok(()));
-    pump_until("revalidation aborts to Blocked", || {
-        ui.get_update_phase() == UpdatePhase::Blocked
-    });
-    assert_eq!(exits.load(Ordering::SeqCst), 0);
-    assert!(!ui.get_update_installing());
-}
-
-struct ReplacementBoundaryBackend {
-    gate: (Mutex<(bool, bool)>, Condvar),
-    replaced: AtomicBool,
-}
-
-impl ReplacementBoundaryBackend {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            gate: (Mutex::new((false, false)), Condvar::new()),
-            replaced: AtomicBool::new(false),
-        })
-    }
-
-    fn wait_entered(&self) {
-        let (lock, cvar) = &self.gate;
-        let mut g = lock.lock().unwrap();
-        let deadline = Instant::now() + PATIENCE;
-        while !g.0 {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                !rem.is_zero(),
-                "timed out waiting for boundary handoff to enter"
-            );
-            let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
-            g = guard;
-        }
-    }
-
-    fn release(&self) {
-        let (lock, cvar) = &self.gate;
-        let mut g = lock.lock().unwrap();
-        g.1 = true;
-        cvar.notify_all();
-    }
-}
-
-impl UpdateBackend for ReplacementBoundaryBackend {
-    fn check_and_stage(
-        &self,
-        _config: &UpdateConfig,
-        _asked: &AtomicBool,
-        _cancelled: &AtomicBool,
-    ) -> Result<Option<StagedUpdate>, TransferError> {
-        Ok(Some(sample_staged("0.2.0")))
-    }
-
-    fn handoff(
-        &self,
-        config: &UpdateConfig,
-        _staged: &StagedUpdate,
-        _lang: Lang,
-        _relaunch_args: &[&str],
-    ) -> Result<(), UpdateError> {
-        // Pause right before the destructive replacement boundary so the test can
-        // drop a presentation into `install_dir` deterministically.
-        {
-            let (lock, cvar) = &self.gate;
-            let mut g = lock.lock().unwrap();
-            g.0 = true;
-            cvar.notify_all();
-            let deadline = Instant::now() + PATIENCE;
-            while !g.1 {
-                let rem = deadline.saturating_duration_since(Instant::now());
-                assert!(
-                    !rem.is_zero(),
-                    "timed out waiting for boundary handoff release"
-                );
-                let (guard, _) = cvar.wait_timeout(g, rem).unwrap();
-                g = guard;
-            }
-        }
-        // Mirror `ProductionUpdateBackend::handoff`: fail-closed revalidation right
-        // before calling `handoff_unix_archive` / `handoff_windows_in_app`.
-        ensure_install_dir_safe_for_handoff(&config.install_dir)?;
-        self.replaced.store(true, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
-fn replacement_boundary_allows_a_late_presentation() {
-    let dir = TempDirGuard::new("boundary");
-    let config = test_config_in(dir.path());
-    let install_dir = config.install_dir.clone();
-    let backend = ReplacementBoundaryBackend::new();
-    let exits = Arc::new(AtomicUsize::new(0));
-    let exits_cb = exits.clone();
-
-    let ui = editor_with_updater(
-        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
-        None,
-        UpdateInjection {
-            config,
-            installed: false,
-            backend: backend.clone(),
-            on_exit: Arc::new(move || {
-                exits_cb.fetch_add(1, Ordering::SeqCst);
-            }),
-        },
-    )
-    .unwrap();
-    ui.set_ui_rtl(false);
-    ui.window().set_size(LogicalSize::new(1360., 840.));
-    ui.show().unwrap();
-    ui.invoke_focus_canvas();
-    pump();
-
-    ui.invoke_check_updates();
-    pump_until("Available banner before boundary test", || {
-        ui.get_update_phase() == UpdatePhase::Available
-    });
-
-    // Install dir is clean at click time -> handoff begins and freezes editing.
-    ui.invoke_install_update();
-    backend.wait_entered();
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Closing);
-    assert!(ui.get_update_installing());
-
-    // A presentation appears inside install_dir right before destructive replacement runs!
-    std::fs::write(install_dir.join("appeared-late.pptx"), b"deck").unwrap();
-    backend.release();
-
-    pump_until("handoff completes", || exits.load(Ordering::SeqCst) == 1);
-    assert!(backend.replaced.load(Ordering::SeqCst));
-    assert_eq!(
-        std::fs::read(install_dir.join("appeared-late.pptx")).unwrap(),
-        b"deck"
-    );
 }
 
 fn reachable_ui_cancel_and_dismissal_resurrection_race() {
@@ -998,10 +881,10 @@ fn production_update_controller_hardening_guarantees() {
     delayed_handoff_freezes_edits_and_blocks_close_in_editor();
     editor_handoff_failure_unfreezes_and_restores_close_handling();
     install_dir_save_rejection_and_handoff_protection();
-    dirty_save_palette_check_stays_available_until_explicit_update_now();
-    pending_inspector_draft_flushed_and_blocks_before_handoff();
-    post_handoff_revalidation_aborts_exit_if_presentation_mutated();
-    replacement_boundary_allows_a_late_presentation();
+    cancelling_the_question_keeps_everything_as_it_was();
+    saving_brings_the_new_file_back_at_the_same_place();
+    not_saving_brings_back_only_what_was_saved();
+    a_typed_value_is_applied_before_the_question();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor();
     in_place_post_replacement_relaunch_failure_disables_superseded_controller();
