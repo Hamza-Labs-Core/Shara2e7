@@ -121,6 +121,12 @@ impl EditableSlide {
         units
     }
 
+    /// The chosen objects with all of each group that counts as one of them.
+    /// A part of a group chosen with something outside means the whole group.
+    pub fn whole(&self, ids: &[u64]) -> Vec<u64> {
+        self.units(ids).concat()
+    }
+
     /// Whether one of the chosen objects is a group.
     pub fn grouped(&self, ids: &[u64]) -> bool {
         let depth = self.scope(ids).len();
@@ -206,7 +212,7 @@ impl DeckSession {
     }
 
     pub fn delete_elements(&mut self, index: usize, ids: &[u64]) -> Result<()> {
-        self.chosen(index, ids)?;
+        let ids = self.chosen(index, ids)?.whole(ids);
         self.push_undo();
         let slide = &mut self.slides[index];
         slide.elements.retain(|el| !ids.contains(&el.id));
@@ -215,7 +221,7 @@ impl DeckSession {
     }
 
     pub fn move_elements(&mut self, index: usize, ids: &[u64], dx: f32, dy: f32) -> Result<()> {
-        self.chosen(index, ids)?;
+        let ids = self.chosen(index, ids)?.whole(ids);
         if (dx, dy) == (0., 0.) {
             return Ok(());
         }
@@ -349,7 +355,15 @@ impl DeckSession {
             "a table can't be in a group"
         );
         let scope = slide.scope(&ids).to_vec();
-        ensure!(scope.len() < MAX_GROUP_DEPTH, "too many groups");
+        // The new group goes around the ones that are inside of it too.
+        let deepest = slide
+            .elements
+            .iter()
+            .filter(|el| ids.contains(&el.id))
+            .map(|el| el.groups.len())
+            .max()
+            .unwrap_or(0);
+        ensure!(deepest < MAX_GROUP_DEPTH, "too many groups");
         self.push_undo();
         let group = self.alloc_id();
         let elements = &mut self.slides[index].elements;

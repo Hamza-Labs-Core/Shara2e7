@@ -62,6 +62,64 @@ pub enum LossKind {
 }
 
 impl LossKind {
+    const ALL: [Self; 41] = {
+        use LossKind::*;
+        [
+            Picture,
+            Animations,
+            TextAnimations,
+            Transitions,
+            Timings,
+            Comments,
+            Charts,
+            SmartArt,
+            Video,
+            Sound,
+            Embedded,
+            Links,
+            Placeholders,
+            Fields,
+            TableStyles,
+            Lists,
+            Spacing,
+            TextEffects,
+            LineBreaks,
+            BoxSettings,
+            Fonts,
+            ThemeColours,
+            ShapeDetails,
+            Names,
+            Language,
+            NotesFormat,
+            Design,
+            NotesPages,
+            Sections,
+            CustomShows,
+            ShowSettings,
+            PrintSettings,
+            Direction,
+            Guides,
+            EmbeddedFonts,
+            Macros,
+            Signature,
+            Protection,
+            CustomXml,
+            Properties,
+            Other,
+        ]
+    };
+
+    /// The number a copied slide carries for this kind.
+    pub(crate) fn code(self) -> usize {
+        self as usize
+    }
+
+    /// The kind with this number. One this version does not know is still a
+    /// loss.
+    pub(crate) fn from_code(code: usize) -> Self {
+        Self::ALL.get(code).copied().unwrap_or(Self::Other)
+    }
+
     fn name(self, rtl: bool) -> &'static str {
         use LossKind::*;
         let (en, ar) = match self {
@@ -272,6 +330,17 @@ fn parse(bytes: &[u8]) -> Option<Xml<'_>> {
 
 fn elements<'a>(n: N<'a>) -> impl Iterator<Item = N<'a>> {
     n.children().filter(Node::is_element)
+}
+
+/// The only transition a save keeps. It holds no timing, sound or reference.
+pub(crate) fn plain_fade(transition: N) -> bool {
+    let fade = transition.child("fade");
+    transition.is_element()
+        && transition.attributes().len() == 0
+        && elements(transition).count() == 1
+        && fade.is_element()
+        && fade.attributes().len() == 0
+        && elements(fade).next().is_none()
 }
 
 struct Rel {
@@ -604,6 +673,8 @@ impl Scan<'_> {
             "miter" | "round" | "bevel" => return self.lost(ShapeDetails),
             "tableStyleId" | "tableStyle" => return self.lost(TableStyles),
             "noFill" => return self.lost(TableStyles),
+            // The writer puts it back.
+            "transition" if parent == "sld" && plain_fade(n) => return,
             "transition" => return self.transition(n),
             "timing" => return self.timing(n),
             "spLocks" | "picLocks" | "graphicFrameLocks" | "grpSpLocks" => {

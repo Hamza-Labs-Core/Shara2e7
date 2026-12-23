@@ -11,6 +11,7 @@ use crate::edit::{
 
 /// The pictures of a presentation while it becomes editable. One used on many
 /// slides is kept once.
+#[derive(Clone)]
 pub(crate) struct Media {
     remaining: usize,
     kept: HashMap<String, Arc<[u8]>>,
@@ -696,6 +697,7 @@ impl PptxSource {
             return Ok(None);
         }
         let mut slide = EditableSlide {
+            fade: crate::loss::plain_fade(root.child("transition")),
             id: 0,
             opened: Some(index),
             hidden: matches!(root.a("show"), "0" | "false"),
@@ -744,10 +746,9 @@ impl PptxSource {
                 // even though DeckSession requires strictly positive box dimensions.
                 return Ok(None);
             }
-            ensure!(
-                w.is_finite() && h.is_finite() && w > 0. && h > 0.,
-                "missing bounds"
-            );
+            if !(w.is_finite() && h.is_finite() && w > 0. && h > 0.) {
+                return Ok(None);
+            }
             let kind = match n.tag() {
                 "sp" => {
                     if n.child("style").is_element()

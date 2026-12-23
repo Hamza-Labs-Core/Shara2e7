@@ -5,7 +5,7 @@
 use super::{arrange::frame_of, *};
 use crate::{
     keep::{Lost, Places},
-    loss::LossKind,
+    loss::{Found, LossKind},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
@@ -41,17 +41,9 @@ pub struct Copied {
 /// The most a paste reads: a full presentation in base64, and its text.
 const MAX_FRAGMENT_BYTES: usize = 48 * 1024 * 1024;
 const MARK: &str = "data-shara2e7=\"";
-/// What did not come along, as "0 links,2 comments" by the place of the slide.
+/// What does not come along, as "0-10,2-4": the place of the slide, and the
+/// number of the kind.
 const MISSED: &str = "data-shara2e7-missed=\"";
-const MISSABLE: [(LossKind, &str); 6] = [
-    (LossKind::Links, "links"),
-    (LossKind::Comments, "comments"),
-    (LossKind::Animations, "animations"),
-    (LossKind::TextAnimations, "text-animations"),
-    (LossKind::Fields, "fields"),
-    (LossKind::CustomShows, "shows"),
-];
-
 /// What was copied, as it is in this session. The clipboard has a copy for
 /// other windows, which leaves behind what belongs to the presentation.
 pub(super) struct Clip {
@@ -59,6 +51,7 @@ pub(super) struct Clip {
     mark: u64,
     slides: Vec<EditableSlide>,
     groups: Groups,
+    missed: Missed,
 }
 
 /// What did not come along, by the place of the slide.
@@ -78,9 +71,8 @@ fn read_missed(tag: &str) -> Missed {
     let list = list.split('"').next().unwrap_or("");
     list.split(',')
         .filter_map(|item| {
-            let (slide, name) = item.split_once(' ')?;
-            let (kind, _) = MISSABLE.iter().find(|(_, known)| *known == name)?;
-            Some((slide.parse().ok()?, *kind))
+            let (slide, kind) = item.split_once('-')?;
+            Some((slide.parse().ok()?, LossKind::from_code(kind.parse().ok()?)))
         })
         .collect()
 }
@@ -286,28 +278,33 @@ impl DeckSession {
         for (i, slide) in slides.iter().enumerate() {
             missed.extend(slide.missed.iter().map(|(kind, _)| (i, *kind)));
         }
-        missed.sort_unstable();
-        missed.dedup();
-        let missed: Vec<_> = missed
+        // Here, what a save loses is known by the slide of the opened file.
+        let mut told = missed.clone();
+        for (i, slide) in slides.iter().enumerate() {
+            let opened = |(_, from): &&Found| from.is_some() && *from == slide.opened;
+            let losses = self.losses.iter().filter(opened);
+            told.extend(losses.map(|(kind, _)| (i, *kind)));
+        }
+        told.sort_unstable();
+        told.dedup();
+        let told: Vec<_> = told
             .into_iter()
-            .filter_map(|(slide, kind)| {
-                let (_, name) = MISSABLE.iter().find(|(known, _)| *known == kind)?;
-                Some(format!("{slide} {name}"))
-            })
+            .map(|(slide, kind)| format!("{slide}-{}", kind.code()))
             .collect();
-        let missed = if missed.is_empty() {
+        let told = if told.is_empty() {
             String::new()
         } else {
-            format!(r#" {MISSED}{}""#, missed.join(","))
+            format!(r#" {MISSED}{}""#, told.join(","))
         };
         text.truncate(text.trim_end().len());
-        let html = format!(r#"<div {MARK}{value}"{missed}>{html}</div>"#);
+        let html = format!(r#"<div {MARK}{value}"{told}>{html}</div>"#);
         let hasher = RandomState::new();
         let clip = Clip {
             mark: hasher.hash_one(&value),
             hasher,
             slides,
             groups: self.group_origins.clone(),
+            missed,
         };
         *self.clip.lock().unwrap_or_else(|e| e.into_inner()) = Some(clip);
         Ok(Copied { html, text })
@@ -318,6 +315,7 @@ impl DeckSession {
         let slide = self.slide(index).context("slide index out of range")?;
         ensure!(!ids.is_empty(), "nothing chosen");
         let copy = EditableSlide {
+            fade: false,
             id: 0,
             opened: None,
             hidden: false,
@@ -338,7 +336,7 @@ impl DeckSession {
         let copies = slides
             .iter()
             .map(|i| self.slide(*i).cloned().context("slide index out of range"))
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
         self.carry(copies, "slides")
     }
 
@@ -360,7 +358,7 @@ impl DeckSession {
         let (kind, package) = value.split_once(':').context("damaged clipboard")?;
         let objects = kind == "objects";
         let own = self.own_clip(value);
-        if let Some((mut slides, groups)) = own.clone()
+        if let Some((mut slides, groups, _)) = own.clone()
             && self.fits(&slides, index, design, objects)
         {
             if objects && design == Design::Keep {
@@ -371,7 +369,6 @@ impl DeckSession {
             }
             return self.arrive(index, kind, slides, &groups, (0., 0.));
         }
-        let own = own.map(|(slides, _)| slides);
         let bytes = STANDARD.decode(package).context("damaged clipboard")?;
         let deck = crate::open_beside(&bytes, self.origin.as_ref())?;
         let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
@@ -379,7 +376,10 @@ impl DeckSession {
             (self.width - source.width) / 2.,
             (self.height - source.height) / 2.,
         );
-        let mut missed = read_missed(tag);
+        let (own, mut missed) = match own {
+            Some((slides, _, missed)) => (Some(slides), missed),
+            None => (None, read_missed(tag)),
+        };
         match design {
             Design::Keep => self.keep_design(&mut source.slides, index)?,
             Design::Target => {
@@ -417,11 +417,16 @@ impl DeckSession {
     }
 
     /// The slides and objects behind some copied HTML, when it is from here.
-    fn own_clip(&self, value: &str) -> Option<(Vec<EditableSlide>, Groups)> {
+    fn own_clip(&self, value: &str) -> Option<(Vec<EditableSlide>, Groups, Missed)> {
         let clip = self.clip.lock().unwrap_or_else(|e| e.into_inner());
         let clip = clip.as_ref()?;
-        (clip.hasher.hash_one(value) == clip.mark)
-            .then(|| (clip.slides.clone(), clip.groups.clone()))
+        (clip.hasher.hash_one(value) == clip.mark).then(|| {
+            (
+                clip.slides.clone(),
+                clip.groups.clone(),
+                clip.missed.clone(),
+            )
+        })
     }
 
     /// Whether what was copied here already has the design it is to have.
@@ -494,6 +499,7 @@ impl DeckSession {
                         s.set_slide_background(at, slide.background)?;
                         s.set_slide_notes(at, slide.notes)?;
                         s.set_slide_hidden(at, slide.hidden)?;
+                        s.slides[at].fade = slide.fade;
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
                         s.slides[at].origin = slide.origin;

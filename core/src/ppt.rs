@@ -11,7 +11,7 @@ pub(super) struct PptxSource {
     parts: Parts,
     width: f32,
     height: f32,
-    slides: Vec<Option<String>>,
+    pub(super) slides: Vec<Option<String>>,
     targets: HashMap<String, usize>,
     table_styles_path: String,
 }

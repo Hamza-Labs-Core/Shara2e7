@@ -382,7 +382,11 @@ impl<'a> Writer<'a, '_> {
         for piece in self.level(&slide.elements, 0, true)? {
             s.push_str(&piece.xml);
         }
-        s.push_str("</p:spTree></p:cSld></p:sld>");
+        s.push_str("</p:spTree></p:cSld>");
+        if slide.fade {
+            s.push_str("<p:transition><p:fade/></p:transition>");
+        }
+        s.push_str("</p:sld>");
         Ok(s)
     }
 
@@ -883,6 +887,15 @@ fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg) == (was.bounds, was.rotation_deg)
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
+}
+
+/// Whether the texts of a slide are still the ones they were.
+pub(crate) fn same_texts(a: &EditableSlide, b: &EditableSlide) -> bool {
+    a.elements.len() == b.elements.len()
+        && a.elements
+            .iter()
+            .zip(&b.elements)
+            .all(|(a, b)| same_sources(&a.kind, &b.kind))
 }
 
 /// Equal text can still be other text: a link can be gone from it.

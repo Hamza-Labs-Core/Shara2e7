@@ -461,6 +461,7 @@ impl PptxSource {
         let opened = EditableSlide {
             id: 0,
             opened: None,
+            fade: crate::loss::plain_fade(slide.child("transition")),
             hidden,
             notes: String::new(),
             background,

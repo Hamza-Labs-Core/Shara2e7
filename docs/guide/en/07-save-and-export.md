@@ -1,22 +1,35 @@
 # Save and export
 
-Shara2e7 saves PowerPoint files only, as `.pptx`. It writes a new file each time and leaves the opened file as it is. See [What a saved file loses](#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint files only, as `.pptx`. When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](#what-a-saved-file-loses).
+
+## Save
+
+Press <kbd>Ctrl+S</kbd>, or click **Save** in the title bar. Shara2e7 writes to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
+
+A new presentation has no file yet, and an OpenDocument file cannot be saved in its own format. For these, the **Save as .pptx** box opens.
+
+A question opens first in these cases:
+
+- **The file would lose something.** The question lists it, with the slides it is on.
+- **Another program changed the file after you opened it.** Replacing the file discards those changes.
+
+**Save a copy** keeps the file and asks for a new name. **Replace anyway** writes over the file. **Cancel** goes back.
+
+If the file cannot be replaced, a message says why. It can be read-only, open in another program or have more than one name on the disk. Save a copy instead.
 
 ## Save as
 
-1. Press <kbd>Ctrl+S</kbd>, click **Save** in the title bar, or click **File** and then **Save as .pptx**.
+1. Press <kbd>Ctrl+Shift+S</kbd> or <kbd>F12</kbd>, or click **File** and then **Save as .pptx**.
 2. The **Save as .pptx** box shows a path. It is always `Presentation.pptx` in your Documents folder, also when you opened a file with another name.
 3. Type the name and folder you want, then press <kbd>Enter</kbd> or click **Save**.
 
-The name must end in `.pptx`.
+The name must end in `.pptx`. **Save as** never replaces a file. If the path is taken, the line says **Save failed. Choose an unused .pptx path and check write access.** Type a new name in the box.
 
-## A save never replaces a file
+After a save, the name in the title bar is the name of the new file, and <kbd>Ctrl+S</kbd> saves there.
 
-Shara2e7 writes a new file each time. It never replaces a file that already exists, not even the file you saved a moment ago. To save again, type a new name.
+## If a save was cut short
 
-- If the path is taken, the line says **Save failed. Choose an unused .pptx path and check write access.** Type a new name in the box.
-- The file you opened is never written over.
-- After a save, the name in the title bar is the name of the new file.
+If the computer stops in the middle of a save, the file on the disk stays whole. The next time you open it, Shara2e7 tells you about the other version beside it, once. Click **Open it**, **Delete it** or **Keep it**.
 
 ## Export a copy
 
@@ -32,7 +45,7 @@ A PowerPoint file keeps what it has. Parts you did not edit are written back as 
 
 These are lost:
 
-- **Macros.** The new file is a `.pptx`, which cannot hold them.
+- **Macros.** The saved file is a `.pptx`, which cannot hold them.
 - **A digital signature.** It is only good for the file as it was.
 - **Animations of some edited paragraphs.** An animation stays with its paragraph when you add, delete or move other lines. When you join or replace paragraphs and Shara2e7 cannot tell which text the animation was for, it takes the animation away.
 - **The animation of a group you take apart, and of steps that start with a click on an object you delete.** The objects stay, without that animation.
@@ -43,7 +56,7 @@ These are lost:
 
 A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", and every OpenDocument file, loses more: its design, animations and comments, for example.
 
-When something is lost, Shara2e7 says so before you save, with the slides it is on. Click **Save a copy** to go on, or **Cancel** to go back. Keep the original file if you need any of it.
+When something is lost, Shara2e7 says so before it saves or exports, with the slides it is on. Keep the original file if you need any of it.
 
 ## What Shara2e7 refuses
 

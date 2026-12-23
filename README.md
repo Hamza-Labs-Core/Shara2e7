@@ -35,11 +35,11 @@ To work on several objects, drag a box around them, hold **Shift** while you cli
 
 From the keyboard, **Tab** goes from object to object on the slide, and the arrows move the selected one by 8 pixels, or by 1 with **Ctrl**.
 
-**Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
+**Ctrl+S** saves the open presentation. New presentations and other formats open **Save as**. Use **Ctrl+Shift+S** or **F12** to choose a new `.pptx` path. The new version is written beside the file, read back and only then put in its place. What you did not edit stays in the file as it was. When a save leaves something of the opened file out, such as its macros or animations of edited paragraphs that can no longer be matched to their text, a dialog lists each kind with its slides, and says which slides become pictures. You can save a copy, replace the file or cancel. The same dialog asks when another program changed the file. If a save was cut short, the next time you open the file the app offers the other version once. **Save as** and **Export** never replace a file: enter an unused name. Relative paths use the launch directory. **Export** leaves the saved revision unchanged.
 
 PowerPoint slides open with every object in its place. Text, shapes, tables and pictures can be edited; charts, SmartArt, connectors, video and other objects can be moved, resized, copied and deleted. Saving starts from the opened file: a part that was not edited is written back unchanged, and an edited object keeps the rest of its look, links and animation. Macros are left out, and a signature is removed. ODP slides, and PowerPoint files with an unusual structure, open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
 
-If a save leaves something of the opened file out, such as its macros or animations of edited paragraphs that can no longer be matched to their text, the app lists each kind with its slides before it asks for a name, and says which slides become pictures. **Save a copy** goes on, **Cancel** goes back.
+**Save as** and **Export** show the same list before they ask for a name, when the new file would leave something out.
 
 ## Architecture
 

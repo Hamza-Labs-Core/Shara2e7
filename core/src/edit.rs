@@ -34,6 +34,9 @@ pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum total embedded media bytes across the entire deck (24 MiB, inside
 /// the reader's 32 MiB file limit).
 pub const MAX_DECK_MEDIA_BYTES: usize = 24 * 1024 * 1024;
+/// Maximum image bytes held by the deck and its undo history together (96 MiB),
+/// so that a full deck can still undo a replaced picture.
+pub const MAX_RETAINED_MEDIA_BYTES: usize = 4 * MAX_DECK_MEDIA_BYTES;
 /// Maximum speaker notes bytes per slide (64 KiB; safely under the 6 MiB XML part limit).
 pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
 /// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
@@ -873,6 +876,8 @@ impl SlideElement {
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
+    /// A simple fade has no references to shapes, media or other slides.
+    pub fade: bool,
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
     pub opened: Option<usize>,
@@ -967,6 +972,7 @@ pub struct DeckSession {
     pub(crate) group_origins: Groups,
     /// What the opened file holds and no save keeps.
     losses: Vec<crate::loss::Found>,
+    import_flattened: bool,
     /// Losses that come from an edit and were already named: the slide, and
     /// what it is about.
     accepted: std::collections::HashSet<(Option<u64>, String)>,
@@ -986,6 +992,10 @@ impl std::fmt::Debug for DeckSession {
 }
 
 impl DeckSession {
+    /// Whether import converted some slides to pictures.
+    pub fn import_flattened(&self) -> bool {
+        self.import_flattened
+    }
     /// Project a single slide for the editor's canvas and thumbnail workers.
     /// The isolated session carries neither undo history nor unrelated media.
     pub fn single_slide(&self, index: usize) -> Result<Self> {
@@ -1073,6 +1083,7 @@ impl DeckSession {
                     el.id = session.alloc_id();
                 }
                 let new = &mut session.slides[i];
+                new.fade = opened.slide.fade;
                 new.background = opened.slide.background;
                 new.elements = opened.slide.elements;
                 new.origin = opened.slide.origin;
@@ -1081,15 +1092,14 @@ impl DeckSession {
                 held.push(Held::Whole);
                 continue;
             }
+            let room = (media.clone(), remaining_text);
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
             };
-            held.push(match native {
-                Some(_) => Held::Objects,
-                None => Held::Picture,
-            });
-            if let Some(source) = native {
+            let paper = session.slides[i].background;
+            let mut place = |source: EditableSlide| -> Result<()> {
+                session.slides[i].fade = source.fade;
                 session.set_slide_background(i, source.background)?;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
@@ -1099,7 +1109,17 @@ impl DeckSession {
                     new.rotation_deg = el.rotation_deg;
                     new.groups = el.groups;
                 }
-            } else {
+                Ok(())
+            };
+            // More than the editor holds on one slide makes a picture of this
+            // slide only.
+            let placed = native.is_some_and(|source| place(source).is_ok());
+            held.push(if placed { Held::Objects } else { Held::Picture });
+            if !placed {
+                session.slides[i].elements.clear();
+                session.slides[i].background = paper;
+                session.slides[i].fade = false;
+                (media, remaining_text) = room;
                 session.add_element(
                     i,
                     slide.canvas(),
@@ -1114,13 +1134,15 @@ impl DeckSession {
             }
         }
         session.importing = false;
+        session.import_flattened = held.contains(&Held::Picture);
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&held),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
             crate::DeckSource::Static(_) => vec![],
         };
         session.mark_clean();
-        Ok((session, held.contains(&Held::Picture)))
+        let flattened = session.import_flattened;
+        Ok((session, flattened))
     }
 
     /// What a save would leave out of the opened file, with the slides as
@@ -1216,6 +1238,7 @@ impl DeckSession {
             losses: vec![],
             accepted: Default::default(),
             clip: Default::default(),
+            import_flattened: false,
         };
         let slide = session.build_layout_slide(None, layout, rtl);
         session.slides.push(slide);
@@ -2078,6 +2101,7 @@ impl DeckSession {
             }
         }
         EditableSlide {
+            fade: false,
             id: slide_id,
             opened: None,
             hidden: false,
@@ -2172,7 +2196,7 @@ impl DeckSession {
             }
         }
         while self.history_bytes > MAX_UNDO_BYTES
-            || self.retained_media_bytes() > MAX_DECK_MEDIA_BYTES
+            || self.retained_media_bytes() > MAX_RETAINED_MEDIA_BYTES
         {
             if let Some(evicted) = self.redo.pop_front() {
                 self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
