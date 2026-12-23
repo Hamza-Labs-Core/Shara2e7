@@ -105,8 +105,8 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
             patch.insert(
                 holder,
                 &[
-                    &["custGeom", "prstGeom", "ln", "effectLst", "effectDag"],
-                    &["scene3d", "sp3d", "extLst"],
+                    &["custGeom", "prstGeom", "ln", "effectLst", "effectDag"][..],
+                    &["scene3d", "sp3d", "extLst"][..],
                     &PAINTS[..],
                 ]
                 .concat(),

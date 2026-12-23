@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! One slide on its way into the file, with its objects and notes.
 use super::{
-    Copies, ElementOrigin, GroupOrigin, Layout, Package, Rel,
+    Copies, ElementOrigin, GroupOrigin, Package, Rel,
     content::{self, NEW_PICTURE, Spell},
     link,
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},

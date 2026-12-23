@@ -1,0 +1,636 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Everything on a PowerPoint slide stays with it: what is not edited is
+//! saved as it was, and what is edited keeps the rest of itself.
+use samples::{Page, Parts, deck, line, pages, shape, text, unzip, zip_up};
+use shara2e7_core::{
+    Box2,
+    edit::{
+        Arrived, DeckSession, Design, ElementKind, KeptKind, Merged, ShapeKind, SlideAspect,
+        SlideLayoutKind, TextParagraph,
+    },
+    open,
+    write::write_pptx_bytes,
+};
+
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+mod samples;
+
+fn publish(name: &str, bytes: &[u8]) {
+    if let Some(dir) = std::env::var_os("PPTX_OUT") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();
+    }
+}
+
+fn blank() -> DeckSession {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap()
+}
+
+fn file(pages: &[Page]) -> Parts {
+    deck(&write_pptx_bytes(&blank()).unwrap(), pages)
+}
+
+fn read(parts: &Parts) -> DeckSession {
+    let deck = open(&zip_up(parts)).unwrap();
+    let (session, flat) = DeckSession::import(&deck, |_| panic!("a slide became a picture"))
+        .unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(!flat);
+    session
+}
+
+fn save(s: &DeckSession) -> Parts {
+    unzip(&write_pptx_bytes(s).unwrap())
+}
+
+fn only(name: &str) -> (Parts, DeckSession) {
+    let page = pages().into_iter().find(|p| p.name == name).unwrap();
+    let parts = file(&[page]);
+    let session = read(&parts);
+    (parts, session)
+}
+
+fn at(name: &str) -> usize {
+    pages().iter().position(|p| p.name == name).unwrap()
+}
+
+/// The parts that are not the same in both.
+fn differ(a: &Parts, b: &Parts) -> Vec<String> {
+    a.keys()
+        .chain(b.keys())
+        .filter(|name| a.get(*name) != b.get(*name))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn lines(s: &DeckSession, slide: usize, el: usize) -> &[TextParagraph] {
+    match &s.slides()[slide].elements[el].kind {
+        ElementKind::Shape { paragraphs, .. } => paragraphs,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn write_text(s: &mut DeckSession, slide: usize, el: usize, text: &str) {
+    let new = TextParagraph::reconcile(lines(s, slide, el), text, 18., false).unwrap();
+    let id = s.slides()[slide].elements[el].id;
+    s.set_shape_paragraphs(slide, id, new).unwrap();
+}
+
+#[test]
+fn every_slide_opens_for_editing_and_an_unedited_file_is_saved_as_it_was() {
+    let parts = file(&pages());
+    publish("sample.pptx", &zip_up(&parts));
+    let mut s = read(&parts);
+    assert_eq!(differ(&parts, &save(&s)), Vec::<String>::new());
+    // An edit that is undone leaves nothing behind.
+    let id = s.slides()[1].elements[0].id;
+    s.move_element(1, id, 10., 10.).unwrap();
+    s.undo();
+    assert_eq!(differ(&parts, &save(&s)), Vec::<String>::new());
+    // The preview of one slide draws what the file has.
+    for i in 0..s.slide_count() {
+        let one = s.single_slide(i).unwrap().to_deck().unwrap();
+        assert_eq!(one.len(), 1);
+        assert!(!one.slide(0).unwrap().truncated, "{}", pages()[i].name);
+    }
+}
+
+#[test]
+fn objects_are_known_for_what_they_are() {
+    let s = read(&file(&pages()));
+    let kinds = |name: &str| -> Vec<String> {
+        s.slides()[at(name)]
+            .elements
+            .iter()
+            .map(|el| match &el.kind {
+                ElementKind::Shape { shape, .. } => format!("{shape:?}"),
+                ElementKind::Table { .. } => "Table".into(),
+                ElementKind::Image { .. } => "Image".into(),
+                ElementKind::Kept { what, hidden, .. } => {
+                    format!("{what:?}{}", if *hidden { " hidden" } else { "" })
+                }
+            })
+            .collect()
+    };
+    assert_eq!(kinds("layout"), ["TextBox", "TextBox"]);
+    assert_eq!(kinds("gradient"), ["Rect"]);
+    assert_eq!(kinds("other outlines"), ["Other", "Other"]);
+    assert_eq!(kinds("merged table"), ["Table"]);
+    assert_eq!(kinds("connector and style"), ["Rect", "Rect", "Connector"]);
+    assert_eq!(kinds("chart"), ["Chart"]);
+    assert_eq!(kinds("diagram"), ["Diagram"]);
+    // A mirrored group can't be taken apart, so it is one object.
+    assert_eq!(kinds("groups"), ["Rect", "Image", "Group"]);
+    assert_eq!(kinds("recoloured picture"), ["Image"]);
+    assert_eq!(kinds("hidden and choice"), ["Object hidden", "Object"]);
+    let chart = &s.slides()[at("chart")].elements[0];
+    assert!(matches!(&chart.kind,
+        ElementKind::Kept { what: KeptKind::Chart, name, .. } if name == "Riders by quarter"));
+    // The title takes its place, size and colour from the layout and master.
+    let title = &s.slides()[0].elements[0];
+    assert_eq!((title.bounds.x, title.bounds.w), (60., 840.));
+    let run = &lines(&s, 0, 0)[0].runs[0];
+    assert_eq!((run.font_size, run.color), (40., [28, 32, 38, 255]));
+    assert!(lines(&s, 0, 1)[0].bullet);
+    // The colour of the style is the colour of the shape.
+    let ElementKind::Shape { fill, stroke, .. } =
+        &s.slides()[at("connector and style")].elements[0].kind
+    else {
+        panic!()
+    };
+    assert_eq!(*fill, Some([0xAA, 0x33, 0x66, 255]));
+    assert!(stroke.is_some());
+    assert_eq!(s.slides()[0].notes, "Welcome\nملاحظة");
+}
+
+#[test]
+fn a_moved_object_changes_only_its_place() {
+    let parts = file(&pages());
+    let mut s = read(&parts);
+    let n = s.slide_count();
+    for i in 0..n {
+        let el = &s.slides()[i].elements[0];
+        if !el.kind.is_hidden() {
+            let id = el.id;
+            s.move_element(i, id, 7., 5.).unwrap();
+        }
+    }
+    let saved = save(&s);
+    publish("moved.pptx", &zip_up(&saved));
+    for name in differ(&parts, &saved) {
+        assert!(name.starts_with("ppt/slides/slide"), "{name}");
+    }
+    for (i, page) in pages().iter().enumerate() {
+        let name = format!("ppt/slides/slide{}.xml", i + 1);
+        let (old, new) = (text(&parts, &name), text(&saved, &name));
+        for mark in [
+            "gradFill",
+            "outerShdw",
+            "prstDash",
+            "highlight",
+            "custGeom",
+            "star5",
+            "gridSpan",
+            "lnB",
+            "stCxn",
+            "endCxn",
+            "tailEnd",
+            "p:style",
+            "c:chart",
+            "dgm:relIds",
+            "grayscl",
+            "p:transition",
+            "bldP",
+            "spTgt",
+            "hlinkClick",
+            "Fallback",
+            "flipH",
+            "r:id",
+        ] {
+            assert_eq!(
+                old.matches(mark).count(),
+                new.matches(mark).count(),
+                "{mark} on {}",
+                page.name
+            );
+        }
+    }
+    let again = read(&saved);
+    for (a, b) in s.slides().iter().zip(again.slides()) {
+        for (a, b) in a.elements.iter().zip(&b.elements) {
+            assert!((a.bounds.x - b.bounds.x).abs() < 0.01);
+            assert!((a.bounds.y - b.bounds.y).abs() < 0.01);
+            assert!((a.bounds.w - b.bounds.w).abs() < 0.02, "{a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn edited_text_keeps_links_and_what_it_takes_from_the_layout() {
+    let (_, mut s) = only("layout");
+    write_text(
+        &mut s,
+        0,
+        1,
+        "Look at the tides today\nالجدول الجديد\nthird",
+    );
+    let saved = save(&s);
+    publish("text.pptx", &zip_up(&saved));
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(xml.contains(r#"<a:hlinkClick r:id="rId2"/>"#));
+    assert!(xml.contains("hlinksldjump"));
+    assert!(xml.contains("<a:t>Look at </a:t>"));
+    // The size and colour still come from the master.
+    assert!(!xml.contains("sz=") && !xml.contains("solidFill"), "{xml}");
+    assert!(xml.contains(r#"<p:ph idx="1"/>"#));
+    let again = read(&saved);
+    let new = lines(&again, 0, 1);
+    assert_eq!(new[1].plain_text(), "الجدول الجديد");
+    assert!(
+        new[1].rtl && new[2].rtl,
+        "a new line is like the one before it"
+    );
+
+    // One word in bold says only that.
+    let mut lines = lines(&s, 0, 0).to_vec();
+    lines[0].runs[0].bold = true;
+    let id = s.slides()[0].elements[0].id;
+    s.set_shape_paragraphs(0, id, lines).unwrap();
+    let xml = text(&save(&s), "ppt/slides/slide1.xml");
+    assert!(xml.contains(r#"b="1""#) && !xml.contains("sz="), "{xml}");
+}
+
+#[test]
+fn formulas_and_line_breaks_stay_in_edited_text() {
+    let formula = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Fallback><a:r><a:t>x=1</a:t></a:r></mc:Fallback></mc:AlternateContent>"#;
+    let body = format!(
+        r#"<a:p><a:r><a:t>Area </a:t></a:r>{formula}<a:r><a:t>metres</a:t></a:r><a:br/><a:r><a:t>end</a:t></a:r></a:p>"#
+    );
+    let page = Page {
+        objects: shape(2, [60, 60, 300, 100], "", &body),
+        name: "formula",
+        ..Default::default()
+    };
+    let mut s = read(&file(&[page]));
+    write_text(&mut s, 0, 0, "Area square metres\nthe end");
+    let xml = text(&save(&s), "ppt/slides/slide1.xml");
+    let place = |what: &str| xml.find(what).unwrap_or_else(|| panic!("{what}: {xml}"));
+    assert_eq!(xml.matches(formula).count(), 1);
+    assert!(place("Area ") < place(formula) && place(formula) < place("metres"));
+    assert_eq!(xml.matches("<a:br").count(), 1);
+    assert_eq!(xml.matches("<a:p>").count(), 1);
+}
+
+#[test]
+fn colours_change_without_the_rest_of_the_look() {
+    let (_, mut s) = only("effects and lines");
+    let id = s.slides()[0].elements[0].id;
+    s.set_shape_paint(0, id, Some([1, 2, 3, 255]), Some(([9, 8, 7, 255], 5.)))
+        .unwrap();
+    let xml = text(&save(&s), "ppt/slides/slide1.xml");
+    assert!(xml.contains("010203") && xml.contains("090807"));
+    assert!(xml.contains("outerShdw") && xml.contains(r#"<a:prstDash val="dash"/>"#));
+    assert!(!xml.contains("accent3"));
+
+    let (_, mut s) = only("gradient");
+    let id = s.slides()[0].elements[0].id;
+    let ElementKind::Shape { stroke, .. } = s.slides()[0].elements[0].kind else {
+        panic!()
+    };
+    s.set_shape_paint(0, id, None, stroke).unwrap();
+    let saved = save(&s);
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(!xml.contains("gradFill") && xml.contains("<a:noFill/>"));
+    read(&saved);
+}
+
+#[test]
+fn a_merged_table_is_edited_in_its_visible_cells() {
+    let (_, mut s) = only("merged table");
+    let el = s.slides()[0].elements[0].clone();
+    let ElementKind::Table { rows, .. } = &el.kind else {
+        panic!()
+    };
+    assert_eq!(rows[0].cells[1].merged, Merged::Before);
+    assert_eq!(el.kind.cell(0, 1), (0, 0));
+    assert_eq!(el.kind.cell(1, 1), (1, 1));
+    assert!(
+        s.set_table_cell_text(0, el.id, 0, 1, "lost".into(), false)
+            .is_err()
+    );
+    s.set_table_cell_text(0, el.id, 0, 0, "الرحلات".into(), true)
+        .unwrap();
+    s.add_table_row(0, el.id, vec!["May".into(), "24".into()], 40., false)
+        .unwrap();
+    let saved = save(&s);
+    publish("table.pptx", &zip_up(&saved));
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(xml.contains("gridSpan") && xml.contains("hMerge") && xml.contains("الرحلات"));
+    assert_eq!(xml.matches("<a:tr ").count(), 3);
+    // The new row has the borders of the one above it.
+    assert_eq!(xml.matches("<a:lnB").count(), 3);
+    read(&saved);
+}
+
+#[test]
+fn a_deleted_chart_leaves_the_file_and_a_copy_has_its_own() {
+    let parts = file(&pages());
+    let mut s = read(&parts);
+    let chart = at("chart");
+    let id = s.slides()[chart].elements[0].id;
+    s.delete_element(chart, id).unwrap();
+    let saved = save(&s);
+    assert!(!saved.contains_key("ppt/charts/chart1.xml"));
+    assert!(!text(&saved, "[Content_Types].xml").contains("chart1"));
+    s.undo();
+    assert_eq!(differ(&parts, &save(&s)), Vec::<String>::new());
+
+    let copy = s.duplicate_slide(chart).unwrap();
+    s.duplicate_elements(chart, &[id]).unwrap();
+    let saved = save(&s);
+    publish("copied.pptx", &zip_up(&saved));
+    let charts = saved.keys().filter(|k| k.starts_with("ppt/charts/chart"));
+    assert_eq!(charts.count(), 3);
+    assert_eq!(
+        saved["ppt/charts/chart1.xml"],
+        parts["ppt/charts/chart1.xml"]
+    );
+    let again = read(&saved);
+    assert_eq!(again.slides()[copy].elements.len(), 1);
+    assert_eq!(again.slides()[chart].elements.len(), 2);
+}
+
+#[test]
+fn animation_goes_with_its_object() {
+    let (_, mut s) = only("animation");
+    let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
+    s.delete_element(0, ids[0]).unwrap();
+    let saved = save(&s);
+    publish("animation.pptx", &zip_up(&saved));
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(!xml.contains(r#"spid="2""#), "{xml}");
+    assert_eq!(xml.matches(r#"<p:spTgt spid="3"/>"#).count(), 1);
+    assert_eq!(xml.matches("<p:bldP ").count(), 1);
+    s.delete_element(0, ids[1]).unwrap();
+    let xml = text(&save(&s), "ppt/slides/slide1.xml");
+    assert!(!xml.contains("p:timing") && xml.contains("p:transition"));
+}
+
+#[test]
+fn groups_come_apart_and_stay_in_place() {
+    let (_, mut s) = only("groups");
+    let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
+    let before: Vec<_> = s.slides()[0].elements.iter().map(|el| el.bounds).collect();
+    assert_eq!((before[0].x, before[0].w), (60., 160.));
+    // Inside of the group.
+    s.move_element(0, ids[1], 10., 0.).unwrap();
+    let saved = save(&s);
+    publish("group-edited.pptx", &zip_up(&saved));
+    let again = read(&saved);
+    let slide = &again.slides()[0];
+    assert_eq!(slide.elements[0].groups.len(), 1);
+    assert!((slide.elements[0].bounds.x - 60.).abs() < 0.01);
+    assert!((slide.elements[1].bounds.x - before[1].x - 10.).abs() < 0.01);
+    s.undo();
+    s.ungroup_elements(0, &ids[..2]).unwrap();
+    s.group_elements(0, &ids).unwrap();
+    let saved = save(&s);
+    publish("regrouped.pptx", &zip_up(&saved));
+    let again = read(&saved);
+    for (el, was) in again.slides()[0].elements.iter().zip(&before) {
+        assert_eq!(el.groups.len(), 1);
+        assert!((el.bounds.x - was.x).abs() < 0.02 && (el.bounds.w - was.w).abs() < 0.02);
+    }
+    assert!(text(&saved, "ppt/slides/slide1.xml").contains("flipH"));
+}
+
+#[test]
+fn slides_move_and_go_with_their_sections_and_links() {
+    let parts = file(&pages());
+    let mut s = read(&parts);
+    let table = at("merged table");
+    assert_eq!(table, 4, "the first slide links to the fifth");
+    s.move_slide(7, 1).unwrap();
+    s.add_slide(Some(0), SlideLayoutKind::TitleAndContent, true)
+        .unwrap();
+    let saved = save(&s);
+    publish("sections.pptx", &zip_up(&saved));
+    let order = |parts: &Parts| -> (Vec<String>, Vec<String>) {
+        let xml = text(parts, "ppt/presentation.xml");
+        let ids = |tag: &str| {
+            xml.split(tag)
+                .skip(1)
+                .map(|rest| rest.split('"').nth(1).unwrap().to_owned())
+                .collect()
+        };
+        (ids("<p:sldId "), ids("<p14:sldId "))
+    };
+    let (slides, sections) = order(&saved);
+    assert_eq!(slides.len(), pages().len() + 1);
+    assert_eq!(slides, sections, "each slide is in one section, in order");
+    assert!(text(&saved, "ppt/slides/slide1.xml").contains("hlinksldjump"));
+    assert!(saved["ppt/slides/slide1.xml"] == parts["ppt/slides/slide1.xml"]);
+
+    let gone = s
+        .slides()
+        .iter()
+        .position(|slide| matches!(slide.elements.first(), Some(el) if matches!(el.kind, ElementKind::Table { .. })))
+        .unwrap();
+    s.delete_slide(gone).unwrap();
+    let saved = save(&s);
+    publish("deleted.pptx", &zip_up(&saved));
+    let (slides, sections) = order(&saved);
+    assert_eq!(slides, sections);
+    assert!(!saved.contains_key("ppt/slides/slide5.xml"));
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(!xml.contains("hlinksldjump") && xml.contains(r#"r:id="rId2""#));
+    read(&saved);
+}
+
+#[test]
+fn a_new_slide_has_the_layout_and_colours_of_the_others() {
+    let (_, mut s) = only("gradient");
+    let i = s
+        .add_slide(Some(0), SlideLayoutKind::TitleAndContent, false)
+        .unwrap();
+    assert_eq!(s.slides()[i].background, s.slides()[0].background);
+    s.set_slide_notes(i, "جديدة".into()).unwrap();
+    let saved = save(&s);
+    publish("new-slide.pptx", &zip_up(&saved));
+    assert!(text(&saved, "ppt/slides/_rels/slide2.xml.rels").contains("slideLayout1.xml"));
+    let again = read(&saved);
+    assert_eq!(again.slides()[1].notes, "جديدة");
+    assert_eq!(again.slides()[1].background, s.slides()[0].background);
+}
+
+#[test]
+fn notes_change_line_by_line() {
+    let (parts, mut s) = only("layout");
+    s.set_slide_notes(0, "Welcome\nسطر\nملاحظة".into()).unwrap();
+    let saved = save(&s);
+    assert_eq!(
+        differ(&parts, &saved),
+        ["ppt/notesSlides/notesSlide1.xml".to_owned()]
+    );
+    let xml = text(&saved, "ppt/notesSlides/notesSlide1.xml");
+    assert_eq!(xml.matches(r#"<a:rPr lang="en-US"/>"#).count(), 2);
+    assert_eq!(read(&saved).slides()[0].notes, "Welcome\nسطر\nملاحظة");
+}
+
+fn copy(from: &DeckSession, name: &str, slides: bool) -> String {
+    let i = at(name);
+    if slides {
+        from.copy_slides(&[i]).unwrap().html
+    } else {
+        let ids: Vec<_> = from.slides()[i].elements.iter().map(|el| el.id).collect();
+        from.copy_elements(i, &ids).unwrap().html
+    }
+}
+
+#[test]
+fn everything_travels_between_presentations() {
+    let from = read(&file(&pages()));
+    for (design, name) in [(Design::Keep, "keep"), (Design::Target, "target")] {
+        let mut new = blank();
+        let mut other = {
+            // The same file in other colours.
+            let mut parts = file(&pages()[..2]);
+            let theme = text(&parts, "ppt/theme/theme1.xml").replace("AA3366", "33AA66");
+            parts.insert("ppt/theme/theme1.xml".into(), theme.into_bytes());
+            read(&parts)
+        };
+        for page in pages() {
+            for slides in [false, true] {
+                let html = copy(&from, page.name, slides);
+                for (target, base) in [(&mut new, 0), (&mut other, 1)] {
+                    target
+                        .paste(base, &html, design)
+                        .unwrap_or_else(|e| panic!("{} {name}: {e:#}", page.name));
+                }
+            }
+        }
+        for (target, file) in [(new, "new"), (other, "other")] {
+            let saved = save(&target);
+            publish(&format!("pasted-{name}-{file}.pptx"), &zip_up(&saved));
+            let again = read(&saved);
+            assert_eq!(again.slide_count(), target.slide_count());
+            let charts = saved.keys().filter(|k| k.starts_with("ppt/charts/chart"));
+            assert_eq!(charts.count(), 2);
+        }
+    }
+}
+
+#[test]
+fn pasted_objects_keep_or_change_their_colours() {
+    let from = read(&file(&pages()));
+    let html = copy(&from, "connector and style", false);
+    let mut parts = file(&pages()[1..2]);
+    let theme = text(&parts, "ppt/theme/theme1.xml").replace("AA3366", "33AA66");
+    parts.insert("ppt/theme/theme1.xml".into(), theme.into_bytes());
+    for (design, color) in [
+        (Design::Keep, [0xAA, 0x33, 0x66, 255]),
+        (Design::Target, [0x33, 0xAA, 0x66, 255]),
+    ] {
+        let mut s = read(&parts);
+        let Arrived::Objects(ids) = s.paste(0, &html, design).unwrap() else {
+            panic!()
+        };
+        let look = |s: &DeckSession, i: usize| match &s.slides()[0].elements[i].kind {
+            ElementKind::Shape { fill, .. } => *fill,
+            _ => panic!(),
+        };
+        assert_eq!(ids.len(), 3);
+        assert_eq!(look(&s, 1), Some(color));
+        let saved = save(&s);
+        assert_eq!(look(&read(&saved), 1), Some(color));
+        // The connector still holds on to the two that came with it.
+        let xml = text(&saved, "ppt/slides/slide1.xml");
+        assert!(xml.contains("stCxn") && xml.contains("endCxn"));
+        let masters = saved
+            .keys()
+            .filter(|k| k.starts_with("ppt/slideMasters/slideMaster"));
+        assert_eq!(masters.count(), 1);
+    }
+}
+
+#[test]
+fn a_slide_from_the_same_file_brings_no_second_design() {
+    let parts = file(&pages());
+    let mut s = read(&parts);
+    let html = copy(&s, "gradient", true);
+    s.paste(0, &html, Design::Keep).unwrap();
+    let saved = save(&s);
+    let count = |parts: &Parts, start: &str| parts.keys().filter(|k| k.starts_with(start)).count();
+    for start in ["ppt/slideMasters/", "ppt/slideLayouts/", "ppt/theme/"] {
+        assert_eq!(count(&saved, start), count(&parts, start));
+    }
+    assert_eq!(count(&saved, "ppt/slides/slide"), pages().len() + 1);
+}
+
+#[test]
+fn the_clipboard_has_no_properties_of_the_file() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let s = read(&file(&pages()));
+    let html = copy(&s, "gradient", false);
+    let data = html.split(':').nth(1).unwrap().split('"').next().unwrap();
+    let parts = unzip(&STANDARD.decode(data).unwrap());
+    assert!(!parts.keys().any(|k| k.starts_with("docProps/")));
+    assert!(!parts.contains_key("ppt/charts/chart1.xml"));
+    assert!(!parts.keys().any(|k| k.contains("notesSlide")));
+}
+
+#[test]
+fn a_hidden_object_is_never_shown_or_moved() {
+    let (_, mut s) = only("hidden and choice");
+    let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
+    s.move_elements(0, &ids, 20., 0.).unwrap();
+    let xml = text(&save(&s), "ppt/slides/slide1.xml");
+    let hidden = &xml[..xml.find("AlternateContent").unwrap()];
+    assert!(hidden.contains(r#"hidden="1""#) && hidden.contains(r#"x="571500""#));
+    // Both versions of the other one moved.
+    assert_eq!(xml.matches(r#"x="3048000""#).count(), 2);
+    let frame = s.slides()[0].frame(&ids).unwrap();
+    assert_eq!(frame, Box2::new(320., 60., 200., 80.));
+}
+
+#[test]
+fn shapes_without_a_known_outline_can_not_be_made() {
+    let mut s = blank();
+    let kind = ElementKind::Shape {
+        shape: ShapeKind::Other,
+        fill: None,
+        stroke: None,
+        paragraphs: vec![],
+    };
+    assert!(s.add_element(0, Box2::new(0., 0., 9., 9.), kind).is_err());
+    let kind = ElementKind::Kept {
+        what: KeptKind::Chart,
+        name: String::new(),
+        hidden: false,
+    };
+    assert!(s.add_element(0, Box2::new(0., 0., 9., 9.), kind).is_err());
+}
+
+#[test]
+fn damaged_files_open_or_fail_without_loss() {
+    let whole = file(&pages());
+    let _ = line("");
+    for name in whole.keys() {
+        for damage in 0..3 {
+            let mut parts = whole.clone();
+            match damage {
+                0 => {
+                    parts.remove(name);
+                }
+                1 => {
+                    let data = parts.get_mut(name).unwrap();
+                    data.truncate(data.len() / 2);
+                }
+                _ => {
+                    let data = parts.get_mut(name).unwrap();
+                    if let Ok(xml) = std::str::from_utf8(data) {
+                        *data = xml.replace("rId2", "rId99").into_bytes();
+                    }
+                }
+            }
+            let Ok(deck) = open(&zip_up(&parts)) else {
+                continue;
+            };
+            let Ok((s, false)) = DeckSession::import(&deck, |_| anyhow::bail!("a picture")) else {
+                continue;
+            };
+            // What opens for editing can be saved, and loses nothing.
+            let saved = write_pptx_bytes(&s)
+                .unwrap_or_else(|e| panic!("{name} with damage {damage}: {e:#}"));
+            let changed = differ(&parts, &unzip(&saved));
+            assert!(
+                changed.is_empty(),
+                "{name} with damage {damage}: {changed:?}"
+            );
+        }
+    }
+}
