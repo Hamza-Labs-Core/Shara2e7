@@ -646,7 +646,7 @@ export component EditorWindow inherits Window {
             if !root.update-installing { keys.focus(); }
             return;
         }
-        if root.update-installing { return; }
+        if root.update-installing || root.modal { return; }
         if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
         else if id == 0 { root.quick-save(false); }
@@ -723,6 +723,7 @@ export component EditorWindow inherits Window {
         titlebar := TitleBar {
             x: 0px; y: 0px; width: parent.width;
             app: 3;
+            asking: root.modal;
             show-file: !root.update-installing;
             show-save: !root.locked;
             show-language: true;
@@ -1596,7 +1597,7 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := TextInput { selection-foreground-color: white; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := Typing { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
                             if root.save-question: Text {
                                 width: 100%; height: 100%;
