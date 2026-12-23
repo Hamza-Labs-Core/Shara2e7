@@ -27,7 +27,11 @@ impl Clipboard for Memory {
 }
 
 fn window(clipboard: &Memory) -> EditorWindow {
-    i_slint_backend_testing::init_no_event_loop();
+    // A thread has one backend for all its windows.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
     let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let ui = editor_with_clipboard(deck, None, Box::new(clipboard.clone())).unwrap();
     ui.set_ui_rtl(false);
