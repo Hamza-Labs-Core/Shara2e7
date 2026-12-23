@@ -89,8 +89,9 @@ impl State {
         })
     }
 
-    /// The opened slide to draw in place of `index`: while reading, and for a
-    /// slide the editor holds as one picture, which is sharper from its source.
+    /// The opened slide to draw in place of `index`: while reading, for one
+    /// that is saved as it was opened, and for a slide the editor holds as one
+    /// picture, which is sharper from its source.
     pub fn drawn_from_original(&self, index: usize) -> Option<(Deck, usize)> {
         let at = self.unchanged(index)?;
         let original = self.original.as_ref()?;
@@ -103,7 +104,7 @@ impl State {
         original
             .slides
             .get(at)
-            .is_none_or(picture)
+            .is_none_or(|slide| slide.is_kept() || picture(slide))
             .then(|| (original.deck.clone(), at))
     }
 

@@ -13,6 +13,7 @@ use std::{
     },
 };
 pub mod edit;
+mod keep;
 mod odp;
 mod paint;
 mod ppt;
@@ -213,6 +214,19 @@ impl Deck {
         }
     }
 
+    /// The parts of a PowerPoint file.
+    pub(crate) fn parts(&self) -> Option<&Parts> {
+        match &self.inner.source {
+            DeckSource::Pptx(source) => Some(source.parts()),
+            _ => None,
+        }
+    }
+
+    /// The same for all handles to one opened presentation.
+    pub(crate) fn key(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
+    }
+
     pub fn len(&self) -> usize {
         self.inner.hidden.len()
     }
@@ -333,7 +347,7 @@ impl Slide {
 const MIB: usize = 1024 * 1024;
 pub const MAX_INPUT: usize = 32 * MIB;
 pub const MAX_SLIDE_POINTS: usize = 16_384;
-type Parts = HashMap<String, Vec<u8>>;
+type Parts = HashMap<String, Arc<[u8]>>;
 
 struct Budget<'a> {
     pictures: &'a mut paint::Pictures,
@@ -411,6 +425,12 @@ impl<'a> Budget<'a> {
     }
 }
 pub fn open(bytes: &[u8]) -> Result<Deck> {
+    open_beside(bytes, None)
+}
+
+/// Open a presentation. Parts that `known` has as well are kept once.
+pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
+    let known = known.and_then(Deck::parts);
     ensure!(bytes.len() <= MAX_INPUT, "oversized input");
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     ensure!(zip.len() <= 4096, "too many entries");
@@ -443,8 +463,17 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
             "invalid part size"
         );
         remaining -= data.len();
+        let same = known
+            .and_then(|known| known.get(&path))
+            .filter(|known| ***known == *data)
+            .cloned();
+        let data = same.unwrap_or_else(|| data.into());
         ensure!(parts.insert(path, data).is_none(), "duplicate part");
     }
+    from_parts(parts)
+}
+
+pub(crate) fn from_parts(parts: Parts) -> Result<Deck> {
     let mut deck = if parts.contains_key("ppt/presentation.xml") {
         ppt::open_deck(parts)?
     } else {
@@ -456,7 +485,7 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
     Ok(deck)
 }
 fn xml<'a>(parts: &'a Parts, key: &str, b: &mut Budget) -> Result<Xml<'a>> {
-    let bytes = parts.get(key).map(Vec::as_slice).unwrap_or(b"<empty/>");
+    let bytes = parts.get(key).map_or(&b"<empty/>"[..], |bytes| bytes);
     b.spend(bytes.len())?;
     ensure!(bytes.len() <= 6 * MIB, "XML size");
     let doc = Xml::parse_with_options(

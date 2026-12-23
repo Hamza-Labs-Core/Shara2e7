@@ -34,7 +34,8 @@ fn frame(el: &SlideElement) -> Box2 {
 }
 
 pub(crate) fn frame_of<'a>(elements: impl IntoIterator<Item = &'a SlideElement>) -> Option<Box2> {
-    elements.into_iter().map(frame).reduce(|a, b| {
+    let shown = elements.into_iter().filter(|el| !el.kind.is_hidden());
+    shown.map(frame).reduce(|a, b| {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         let right = (a.x + a.w).max(b.x + b.w);
         let bottom = (a.y + a.h).max(b.y + b.h);
@@ -185,16 +186,14 @@ impl DeckSession {
         if self.importing {
             return edits(self);
         }
-        let (slides, next_id) = (self.slides.clone(), self.next_id);
+        let slides = self.slides.clone();
         self.importing = true;
         let done = edits(self);
         self.importing = false;
         let edited = std::mem::replace(&mut self.slides, slides);
-        let edited_id = std::mem::replace(&mut self.next_id, next_id);
         if done.is_ok() && edited != self.slides {
             self.push_undo();
             self.slides = edited;
-            self.next_id = edited_id;
             self.trim_history();
         }
         done
@@ -248,7 +247,15 @@ impl DeckSession {
                 // An object on its side is as wide as the box is high.
                 let turned = (45. ..135.).contains(&(el.rotation_deg.rem_euclid(180.)));
                 let (sw, sh) = if turned { (sy, sx) } else { (sx, sy) };
-                let (w, h) = ((b.w * sw).max(1.), (b.h * sh).max(1.));
+                // A level line stays level.
+                let scaled = |size: f32, by: f32| {
+                    if size < 0.5 {
+                        size
+                    } else {
+                        (size * by).max(1.)
+                    }
+                };
+                let (w, h) = (scaled(b.w, sw), scaled(b.h, sh));
                 let x = to.x + (cx - from.x) * sx - w / 2.;
                 let y = to.y + (cy - from.y) * sy - h / 2.;
                 s.resize_element(index, *id, Box2::new(x, y, w, h))?;
@@ -492,16 +499,20 @@ impl DeckSession {
 
     /// Copies are groups of their own.
     pub(super) fn renew_groups(&mut self, elements: &mut [SlideElement]) {
-        let mut renewed: Vec<(u64, u64)> = vec![];
+        let known = self.group_origins.clone();
+        self.renumber(elements, &known);
+    }
+
+    /// Give groups numbers of this session. `known` has where they come from.
+    pub(super) fn renumber(&mut self, elements: &mut [SlideElement], known: &Groups) {
+        let mut renewed: HashMap<u64, u64> = HashMap::new();
         for group in elements.iter_mut().flat_map(|el| &mut el.groups) {
-            *group = match renewed.iter().find(|(old, _)| old == group) {
-                Some((_, new)) => *new,
-                None => {
-                    let new = self.alloc_id();
-                    renewed.push((*group, new));
-                    new
-                }
-            };
+            let old = *group;
+            let new = *renewed.entry(old).or_insert_with(|| self.alloc_id());
+            if let Some(origin) = known.get(&old) {
+                self.group_origins.insert(new, origin.clone());
+            }
+            *group = new;
         }
     }
 

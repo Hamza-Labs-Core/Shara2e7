@@ -2,10 +2,11 @@
 //! Bounded presentation editing session with undo/redo, slide organization,
 //! element authoring, Arabic/RTL text support, and `.pptx` export integration.
 
+use crate::keep::{ElementOrigin, GroupOrigin, Layout, Origin, SlideOrigin};
 use anyhow::{Context, Result, bail, ensure};
 use image::ImageDecoder;
 use rosoom_core::Box2;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -121,9 +122,32 @@ impl TextFont {
     }
 }
 
+/// Where text was in the file it was opened from, so that what the editor has
+/// no tools for stays with it. New text has none. It is no part of what a
+/// person sees, so it does not count when text is compared.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Source(Option<u32>);
+
+impl PartialEq for Source {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Source {
+    pub(crate) fn new(at: usize) -> Self {
+        Self(u32::try_from(at).ok())
+    }
+
+    pub(crate) fn at(self) -> Option<u32> {
+        self.0
+    }
+}
+
 /// A styled run of text inside a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
+    pub origin: Source,
     pub font: TextFont,
     pub text: String,
     pub bold: bool,
@@ -139,6 +163,7 @@ pub struct TextRun {
 impl TextRun {
     pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
         Self {
+            origin: Source::default(),
             font: TextFont::Inherited,
             text: text.into(),
             bold: false,
@@ -171,6 +196,7 @@ impl TextRun {
 /// A single paragraph inside a text box, shape, or table cell.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextParagraph {
+    pub origin: Source,
     pub runs: Vec<TextRun>,
     pub rtl: bool,
     pub bullet: bool,
@@ -180,6 +206,7 @@ pub struct TextParagraph {
 impl TextParagraph {
     pub fn plain(text: impl Into<String>, font_size: f32, rtl: bool) -> Self {
         Self {
+            origin: Source::default(),
             runs: vec![TextRun::plain(text, font_size)],
             rtl,
             bullet: false,
@@ -274,6 +301,7 @@ impl TextParagraph {
                             let mut run = base_run.clone();
                             run.text = line.to_owned();
                             Self {
+                                origin: template.map(|p| p.origin).unwrap_or_default(),
                                 runs: vec![run],
                                 rtl: template.map_or(rtl, |p| p.rtl),
                                 bullet: template.is_some_and(|p| p.bullet),
@@ -364,6 +392,7 @@ impl TextParagraph {
                 && a.font == b.font
                 && a.font_size == b.font_size
                 && a.color == b.color
+                && a.origin.at() == b.origin.at()
         };
         let push_run = |runs: &mut Vec<TextRun>, run: TextRun| {
             if run.text.is_empty() {
@@ -410,6 +439,7 @@ impl TextParagraph {
 
         let mut result: Vec<Self> = Vec::new();
         let mut current = Self {
+            origin: old[0].origin,
             runs: Vec::new(),
             rtl: old[0].rtl,
             bullet: old[0].bullet,
@@ -424,6 +454,7 @@ impl TextParagraph {
                     result.push(current);
                     ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
                     current = Self {
+                        origin: p.origin,
                         runs: Vec::new(),
                         rtl: p.rtl,
                         bullet: p.bullet,
@@ -452,6 +483,7 @@ impl TextParagraph {
                     ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
                     let prev = result.last().unwrap();
                     current = Self {
+                        origin: prev.origin,
                         runs: Vec::new(),
                         rtl: prev.rtl,
                         bullet: prev.bullet,
@@ -473,6 +505,7 @@ impl TextParagraph {
         if current.runs.is_empty()
             && let Some(pi) = para_spans.iter().position(|&(ps, _)| ps == old_mid_end)
         {
+            current.origin = old[pi].origin;
             current.rtl = old[pi].rtl;
             current.bullet = old[pi].bullet;
             current.align = old[pi].align;
@@ -484,6 +517,7 @@ impl TextParagraph {
                     result.push(current);
                     ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
                     current = Self {
+                        origin: p.origin,
                         runs: Vec::new(),
                         rtl: p.rtl,
                         bullet: p.bullet,
@@ -546,11 +580,26 @@ pub enum ShapeKind {
     Diamond,
     Line,
     Arrow,
+    /// An outline of the opened file this editor does not draw itself. Its
+    /// colours and text can be changed.
+    Other,
+}
+
+/// Which cell a cell of a table is merged into.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Merged {
+    #[default]
+    No,
+    /// The one before it in the row.
+    Before,
+    /// The one above it.
+    Above,
 }
 
 /// A single cell in a slide table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
+    pub merged: Merged,
     pub fill: Option<[u8; 4]>,
     pub paragraphs: Vec<TextParagraph>,
 }
@@ -558,6 +607,7 @@ pub struct TableCell {
 impl TableCell {
     pub fn text(text: impl Into<String>, rtl: bool) -> Self {
         Self {
+            merged: Merged::No,
             fill: None,
             paragraphs: vec![TextParagraph::plain(text, 14.0, rtl)],
         }
@@ -589,6 +639,7 @@ impl TableCell {
 /// A single row in a slide table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRow {
+    pub origin: Source,
     pub height: f32,
     pub cells: Vec<TableCell>,
 }
@@ -646,6 +697,32 @@ impl ImageFormat {
             Self::Bmp => "bmp",
         }
     }
+
+    pub(crate) fn media_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Bmp => "image/bmp",
+        }
+    }
+
+    pub(crate) fn can_read(self, bytes: &[u8]) -> bool {
+        validate_image_payload(self, bytes).is_ok()
+    }
+}
+
+/// What an object is that the editor keeps as it was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptKind {
+    Chart,
+    Diagram,
+    Media,
+    Connector,
+    Picture,
+    Group,
+    Ink,
+    Object,
 }
 
 /// Content variants for a slide element.
@@ -672,9 +749,43 @@ pub enum ElementKind {
         /// Resizing by a corner keeps the proportions.
         lock_ratio: bool,
     },
+    /// Something of the opened file without tools of its own. It can be
+    /// moved, resized, turned, copied and deleted, and is otherwise saved as
+    /// it was.
+    Kept {
+        what: KeptKind,
+        /// What the file calls it, for people who can't see it.
+        name: String,
+        /// It is not shown on the slide.
+        hidden: bool,
+    },
 }
 
 impl ElementKind {
+    /// Whether it is on the slide without being shown.
+    pub fn is_hidden(&self) -> bool {
+        matches!(self, Self::Kept { hidden: true, .. })
+    }
+
+    /// The cell with the text of a merged cell.
+    pub fn cell(&self, mut row: usize, mut col: usize) -> (usize, usize) {
+        if let Self::Table { rows, .. } = self {
+            while let Some(cell) = rows.get(row).and_then(|row| row.cells.get(col)) {
+                match cell.merged {
+                    Merged::Before if col > 0 => col -= 1,
+                    Merged::Above if row > 0 => row -= 1,
+                    _ => break,
+                }
+            }
+        }
+        (row, col)
+    }
+
+    pub(crate) fn valid_table(&self) -> bool {
+        matches!(self, Self::Table { col_widths, rows, .. }
+            if validate_table(col_widths, rows).is_ok())
+    }
+
     fn glyph_count(&self) -> usize {
         match self {
             Self::Shape { paragraphs, .. } => paragraphs
@@ -685,7 +796,7 @@ impl ElementKind {
                 .iter()
                 .map(TableRow::glyph_count)
                 .fold(0usize, usize::saturating_add),
-            Self::Image { .. } => 0,
+            Self::Image { .. } | Self::Kept { .. } => 0,
         }
     }
 
@@ -700,6 +811,7 @@ impl ElementKind {
                 .map(TableRow::text_bytes)
                 .fold(0usize, usize::saturating_add),
             Self::Image { alt, .. } => alt.len(),
+            Self::Kept { .. } => 0,
         }
     }
 
@@ -722,6 +834,7 @@ impl ElementKind {
                         .fold(0usize, usize::saturating_add)
             }
             Self::Image { alt, .. } => 80 + alt.len(),
+            Self::Kept { name, .. } => 32 + name.len(),
         }
     }
 }
@@ -736,6 +849,9 @@ pub struct SlideElement {
     /// of a group are next to each other in the order of the slide.
     pub groups: Vec<u64>,
     pub kind: ElementKind,
+    pub(crate) origin: Origin<ElementOrigin>,
+    /// Colours and fonts by name are those of the presentation it comes from.
+    pub(crate) keep_look: bool,
 }
 
 impl SlideElement {
@@ -760,6 +876,8 @@ pub struct EditableSlide {
     pub background: [u8; 4],
     pub notes: String,
     pub elements: Vec<SlideElement>,
+    pub(crate) origin: Origin<SlideOrigin>,
+    pub(crate) layout: Origin<Layout>,
 }
 
 impl EditableSlide {
@@ -794,6 +912,12 @@ impl EditableSlide {
         self.elements.iter().find(|el| el.id == id)
     }
 
+    /// Whether the slide keeps everything it had in the file it was opened
+    /// from, also what the editor has no tools for.
+    pub fn is_kept(&self) -> bool {
+        self.origin.get().is_some()
+    }
+
     fn element_mut(&mut self, id: u64) -> Result<&mut SlideElement> {
         self.elements
             .iter_mut()
@@ -805,13 +929,14 @@ impl EditableSlide {
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
     slides: Vec<EditableSlide>,
-    next_id: u64,
     revision: u64,
     bytes: usize,
 }
 
+pub(crate) type Groups = HashMap<u64, Arc<GroupOrigin>>;
+
 /// Stateful slide-deck editing session with bounded undo/redo history.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DeckSession {
     width: f32,
     height: f32,
@@ -824,6 +949,21 @@ pub struct DeckSession {
     redo: VecDeque<DeckSnapshot>,
     history_bytes: usize,
     importing: bool,
+    /// The presentation this one was opened from, whose other content is
+    /// saved with it.
+    pub(crate) origin: Option<crate::Deck>,
+    pub(crate) group_origins: Groups,
+}
+
+impl std::fmt::Debug for DeckSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeckSession")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("slides", &self.slides)
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DeckSession {
@@ -836,11 +976,15 @@ impl DeckSession {
         })?;
         copy.slides[0] = self.slide(index).context("invalid slide")?.clone();
         copy.next_id = self.next_id;
+        copy.origin = self.origin.clone();
+        copy.group_origins = self.group_origins.clone();
         Ok(copy)
     }
 
-    /// Import supported DrawingML objects, preserving complex slides as rendered
-    /// pictures. The host supplies the rasterizer so core stays renderer-free.
+    /// Open a presentation for editing. The slides of a PowerPoint file keep
+    /// all that is on them. A slide that can't be edited like that becomes a
+    /// rendered picture; the host supplies the rasterizer so core stays
+    /// renderer-free.
     pub fn import(
         deck: &crate::Deck,
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
@@ -854,13 +998,19 @@ impl DeckSession {
         let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
-        ensure!(
-            deck.len() <= MAX_EDIT_SLIDES && !deck.any_truncated(),
-            "incomplete presentation"
-        );
+        ensure!(deck.len() <= MAX_EDIT_SLIDES, "incomplete presentation");
+        let keeps = crate::keep::usable(deck);
         for i in 0..deck.len() {
             let slide = deck.slide(i).context("missing slide")?;
-            ensure!(!slide.truncated, "incomplete slide");
+            let kept = match &deck.inner.source {
+                crate::DeckSource::Pptx(src) if keeps => {
+                    src.kept(deck, i, &mut media, &mut remaining_text)?
+                }
+                _ => None,
+            };
+            // What the viewer can't draw is still in the file when the slide
+            // is kept, but would be lost from any other.
+            ensure!(kept.is_some() || !slide.truncated, "incomplete slide");
             if i > 0 {
                 session.add_slide(None, SlideLayoutKind::Blank, false)?;
             }
@@ -869,6 +1019,24 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
+            if let Some(mut opened) = kept {
+                let groups = opened
+                    .groups
+                    .into_iter()
+                    .map(|(id, group)| (id, Arc::new(group)))
+                    .collect();
+                session.renumber(&mut opened.slide.elements, &groups);
+                for el in &mut opened.slide.elements {
+                    el.id = session.alloc_id();
+                }
+                let new = &mut session.slides[i];
+                new.background = opened.slide.background;
+                new.elements = opened.slide.elements;
+                new.origin = opened.slide.origin;
+                new.layout = opened.slide.layout;
+                session.origin = Some(deck.clone());
+                continue;
+            }
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
@@ -927,8 +1095,10 @@ impl DeckSession {
             redo: VecDeque::new(),
             history_bytes: 0,
             importing: false,
+            origin: None,
+            group_origins: Groups::new(),
         };
-        let slide = session.build_layout_slide(layout, rtl);
+        let slide = session.build_layout_slide(None, layout, rtl);
         session.slides.push(slide);
         Ok(session)
     }
@@ -985,7 +1155,6 @@ impl DeckSession {
             }
         }
         self.slides = prev.slides;
-        self.next_id = prev.next_id;
         self.revision = prev.revision;
         self.trim_history();
         true
@@ -1007,7 +1176,6 @@ impl DeckSession {
             }
         }
         self.slides = next.slides;
-        self.next_id = next.next_id;
         self.revision = next.revision;
         self.trim_history();
         true
@@ -1031,16 +1199,14 @@ impl DeckSession {
             }
             None => self.slides.len(),
         };
-        let saved_next_id = self.next_id;
-        let slide = self.build_layout_slide(layout, rtl);
-        let next_id_after = self.next_id;
-        self.next_id = saved_next_id;
+        let beside = self.slides.get(insert_at.saturating_sub(1));
+        let beside = beside.and_then(|slide| self.layout_beside(slide, layout));
+        let slide = self.build_layout_slide(beside, layout, rtl);
         ensure!(
             self.total_text_bytes().saturating_add(slide.text_bytes()) <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
         );
         self.push_undo();
-        self.next_id = next_id_after;
         self.slides.insert(insert_at, slide);
         self.trim_history();
         Ok(insert_at)
@@ -1148,14 +1314,36 @@ impl DeckSession {
         bounds: Box2,
         kind: ElementKind,
     ) -> Result<u64> {
+        self.add(
+            slide_index,
+            SlideElement {
+                id: 0,
+                bounds,
+                rotation_deg: 0.,
+                groups: vec![],
+                kind,
+                origin: Origin::default(),
+                keep_look: false,
+            },
+        )
+    }
+
+    fn add(&mut self, slide_index: usize, mut el: SlideElement) -> Result<u64> {
         ensure!(slide_index < self.slides.len(), "slide index out of range");
         ensure!(
             self.slides[slide_index].elements.len() < MAX_ELEMENTS_PER_SLIDE,
             "slide element limit exceeded"
         );
-        validate_bounds(bounds)?;
-        match &kind {
-            ElementKind::Shape { paragraphs, .. } => validate_paragraphs(paragraphs)?,
+        validate_bounds(el.bounds)?;
+        let known = el.origin.get().is_some();
+        match &el.kind {
+            ElementKind::Kept { .. } => ensure!(known, "not an object of a presentation"),
+            ElementKind::Shape {
+                shape, paragraphs, ..
+            } => {
+                ensure!(known || *shape != ShapeKind::Other, "unknown shape");
+                validate_paragraphs(paragraphs)?;
+            }
             ElementKind::Image {
                 bytes,
                 format,
@@ -1179,31 +1367,11 @@ impl DeckSession {
             ElementKind::Table {
                 col_widths, rows, ..
             } => {
-                ensure!(
-                    !col_widths.is_empty() && col_widths.len() <= 64,
-                    "invalid table column count"
-                );
-                ensure!(rows.len() <= 256, "invalid table row count");
-                for &cw in col_widths {
-                    ensure!(cw.is_finite() && cw > 0.0, "invalid table column width");
-                }
-                for row in rows {
-                    ensure!(
-                        row.height.is_finite() && row.height > 0.0,
-                        "invalid table row height"
-                    );
-                    ensure!(
-                        row.cells.len() == col_widths.len(),
-                        "table row cell count mismatch"
-                    );
-                    for cell in &row.cells {
-                        validate_paragraphs(&cell.paragraphs)?;
-                    }
-                }
+                validate_table(col_widths, rows)?;
             }
         }
-        let added_text = kind.text_bytes();
-        let added_glyphs = kind.glyph_count();
+        let added_text = el.text_bytes();
+        let added_glyphs = el.glyph_count();
         ensure!(
             self.slides[slide_index]
                 .body_text_bytes()
@@ -1224,13 +1392,8 @@ impl DeckSession {
         );
         self.push_undo();
         let id = self.alloc_id();
-        self.slides[slide_index].elements.push(SlideElement {
-            id,
-            bounds,
-            rotation_deg: 0.0,
-            groups: vec![],
-            kind,
-        });
+        el.id = id;
+        self.slides[slide_index].elements.push(el);
         self.trim_history();
         Ok(id)
     }
@@ -1501,12 +1664,25 @@ impl DeckSession {
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
         if let ElementKind::Table { rows, .. } = &mut el.kind {
+            // In an opened table, it looks like the row above it.
+            let above = rows.last().filter(|row| row.origin.at().is_some());
+            let new = |(i, text): (usize, String)| {
+                let above = above.and_then(|row| row.cells.get(i));
+                let Some(above) = above.filter(|cell| !cell.paragraphs.is_empty()) else {
+                    return TableCell::text(text, rtl);
+                };
+                TableCell {
+                    merged: Merged::No,
+                    fill: above.fill,
+                    paragraphs: TextParagraph::reconcile(&above.paragraphs[..1], &text, 14., rtl)
+                        .unwrap_or_else(|_| TableCell::text(text, rtl).paragraphs),
+                }
+            };
+            let cells = cells.into_iter().enumerate().map(new).collect();
             rows.push(TableRow {
+                origin: Source::default(),
                 height,
-                cells: cells
-                    .into_iter()
-                    .map(|text| TableCell::text(text, rtl))
-                    .collect(),
+                cells,
             });
             el.bounds.h = rows.iter().map(|r| r.height).sum();
         }
@@ -1530,6 +1706,10 @@ impl DeckSession {
             }) => {
                 ensure!(row < rows.len(), "table row out of range");
                 ensure!(col < rows[row].cells.len(), "table column out of range");
+                ensure!(
+                    rows[row].cells[col].merged == Merged::No,
+                    "the cell is merged into another one"
+                );
                 &rows[row].cells[col]
             }
             Some(_) => bail!("element is not a table"),
@@ -1575,10 +1755,23 @@ impl DeckSession {
         Ok(())
     }
 
-    /// Serialize to `.pptx` and reopen through `shara2e7_core::open` to build a live viewer preview.
+    /// The presentation as it would be saved now, for a live preview.
     pub fn to_deck(&self) -> Result<crate::Deck> {
-        let bytes = crate::write::write_pptx_bytes(self)?;
-        crate::open(&bytes)
+        crate::from_parts(crate::keep::assemble(self)?)
+    }
+
+    /// The layout a new slide next to `slide` gets.
+    fn layout_beside(&self, slide: &EditableSlide, kind: SlideLayoutKind) -> Option<Layout> {
+        let kinds: &[&str] = match kind {
+            SlideLayoutKind::Blank => &["blank"],
+            SlideLayoutKind::Title => &["title"],
+            SlideLayoutKind::TitleAndContent => &["obj", "tx", "titleOnly"],
+            SlideLayoutKind::SectionHeader => &["secHead", "title"],
+            SlideLayoutKind::TwoContent => &["twoObj", "twoColTx", "titleOnly"],
+        };
+        let near = slide.layout.get()?;
+        // Without a readable layout, the slide is a plain one.
+        crate::keep::layout_beside(near, kinds).ok().flatten()
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -1593,7 +1786,15 @@ impl DeckSession {
         rev
     }
 
-    fn build_layout_slide(&mut self, layout: SlideLayoutKind, rtl: bool) -> EditableSlide {
+    fn build_layout_slide(
+        &mut self,
+        design: Option<Layout>,
+        layout: SlideLayoutKind,
+        rtl: bool,
+    ) -> EditableSlide {
+        let (background, ink) = design
+            .as_ref()
+            .map_or(([255; 4], [28, 32, 38, 255]), |d| (d.background, d.ink));
         let slide_id = self.alloc_id();
         let w = self.width;
         let h = self.height;
@@ -1605,15 +1806,17 @@ impl DeckSession {
             bounds,
             rotation_deg: 0.0,
             groups: vec![],
+            origin: Origin::default(),
+            keep_look: false,
             kind: ElementKind::Shape {
                 shape: ShapeKind::TextBox,
                 fill: None,
                 stroke: None,
                 paragraphs: vec![TextParagraph {
-                    runs: vec![if bold {
-                        TextRun::plain(text, size).bold()
-                    } else {
-                        TextRun::plain(text, size)
+                    origin: Source::default(),
+                    runs: vec![TextRun {
+                        bold,
+                        ..TextRun::plain(text, size).with_color(ink)
                     }],
                     rtl,
                     bullet: false,
@@ -1755,9 +1958,11 @@ impl DeckSession {
         EditableSlide {
             id: slide_id,
             hidden: false,
-            background: [255, 255, 255, 255],
+            background,
             notes: String::new(),
             elements,
+            origin: Origin::default(),
+            layout: design.map(Origin::of).unwrap_or_default(),
         }
     }
 
@@ -1804,7 +2009,6 @@ impl DeckSession {
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
             slides: self.slides.clone(),
-            next_id: self.next_id,
             revision: self.revision,
             bytes,
         }
@@ -1888,6 +2092,35 @@ fn validate_paragraphs(paragraphs: &[TextParagraph]) -> Result<()> {
             total_runs <= MAX_RUNS_PER_BOX,
             "total run count per text box limit exceeded"
         );
+    }
+    Ok(())
+}
+
+pub(crate) fn valid_paragraphs(paragraphs: &[TextParagraph]) -> bool {
+    validate_paragraphs(paragraphs).is_ok()
+}
+
+fn validate_table(col_widths: &[f32], rows: &[TableRow]) -> Result<()> {
+    ensure!(
+        !col_widths.is_empty() && col_widths.len() <= 64,
+        "invalid table column count"
+    );
+    ensure!(rows.len() <= 256, "invalid table row count");
+    for &cw in col_widths {
+        ensure!(cw.is_finite() && cw > 0.0, "invalid table column width");
+    }
+    for row in rows {
+        ensure!(
+            row.height.is_finite() && row.height > 0.0,
+            "invalid table row height"
+        );
+        ensure!(
+            row.cells.len() == col_widths.len(),
+            "table row cell count mismatch"
+        );
+        for cell in &row.cells {
+            validate_paragraphs(&cell.paragraphs)?;
+        }
     }
     Ok(())
 }
@@ -2085,6 +2318,7 @@ mod tests {
                     rtl: true,
                     col_widths: vec![300.],
                     rows: vec![TableRow {
+                        origin: Source::default(),
                         height: 100.,
                         cells: vec![cell.clone()],
                     }],
@@ -2132,6 +2366,7 @@ mod tests {
                     rtl: true,
                     col_widths: vec![200.0, 200.0],
                     rows: vec![TableRow {
+                        origin: Source::default(),
                         height: 40.0,
                         cells: vec![
                             TableCell::text("Item", false),

@@ -1087,12 +1087,14 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     // 4. P2-5: Deleting leading LTR bulleted paragraph preserves surviving RTL paragraph metadata.
     let old = vec![
         TextParagraph {
+            origin: Default::default(),
             runs: vec![TextRun::plain("Header", 24.0)],
             rtl: false,
             bullet: true,
             align: TextAlign::Left,
         },
         TextParagraph {
+            origin: Default::default(),
             runs: vec![TextRun::plain("العربية", 20.0)],
             rtl: true,
             bullet: false,
@@ -1109,12 +1111,14 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     // 5. P2-5 (shared prefix): Deleting "1. Header\n" before "1. العربية" preserves survivor metadata.
     let shared_old = vec![
         TextParagraph {
+            origin: Default::default(),
             runs: vec![TextRun::plain("1. Header", 24.0)],
             rtl: false,
             bullet: true,
             align: TextAlign::Left,
         },
         TextParagraph {
+            origin: Default::default(),
             runs: vec![TextRun::plain("1. العربية", 20.0)],
             rtl: true,
             bullet: false,
@@ -1156,7 +1160,9 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
 
     // 7. P2 (r5): Appending a paragraph via Enter inherits bullet, alignment, bold, color, and font size.
     let styled_old = vec![TextParagraph {
+        origin: Default::default(),
         runs: vec![TextRun {
+            origin: Default::default(),
             font: Default::default(),
             text: "عنوان".into(),
             bold: true,

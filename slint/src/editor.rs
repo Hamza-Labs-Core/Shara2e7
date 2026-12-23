@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone editor. Only this controller owns mutable document state.
-use crate::{Audience, Command, EditorWindow, Geometry, Paint, Selection, image, next};
+use crate::{Audience, Command, EditorWindow, Geometry, Kept, Paint, Selection, image, next};
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{
     Box2, Deck,
     edit::{
-        DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
-        TextAlign, TextFont, TextParagraph,
+        DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell,
+        TableRow, TextAlign, TextFont, TextParagraph,
     },
     write::save_pptx_atomic,
 };
@@ -273,6 +273,20 @@ impl State {
                     description = alt;
                     None
                 }
+                ElementKind::Kept { what, name, .. } => {
+                    s.kept = match what {
+                        KeptKind::Chart => Kept::Chart,
+                        KeptKind::Diagram => Kept::Diagram,
+                        KeptKind::Media => Kept::Media,
+                        KeptKind::Connector => Kept::Connector,
+                        KeptKind::Picture => Kept::Picture,
+                        KeptKind::Group => Kept::Group,
+                        KeptKind::Ink => Kept::Ink,
+                        KeptKind::Object => Kept::Object,
+                    };
+                    s.kept_name = name.as_str().into();
+                    None
+                }
             };
             if let Some(lines) = lines {
                 s.writable = true;
@@ -297,6 +311,7 @@ impl State {
             let bh = h * 0.3;
             let mut rows = vec![
                 TableRow {
+                    origin: Default::default(),
                     height: bh / 3.,
                     cells: vec![TableCell::text("", rtl); 3]
                 };

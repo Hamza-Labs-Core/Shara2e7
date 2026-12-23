@@ -1,0 +1,861 @@
+// SPDX-License-Identifier: MPL-2.0
+//! One slide on its way into the file, with its objects and notes.
+use super::{
+    Copies, ElementOrigin, GroupOrigin, Layout, Package, Rel,
+    content::{self, NEW_PICTURE, Spell},
+    link,
+    package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
+    patch::{Patch, escape},
+    relations,
+};
+use crate::{
+    Box2, Deck, Element, N, Parts,
+    edit::{DeckSession, EditableSlide, ElementKind, SlideElement},
+    write::px_to_emu,
+};
+use anyhow::{Context, Result, ensure};
+use roxmltree::{Document, Node};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    rc::Rc,
+};
+
+const SLIDE_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
+const NOTES_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
+/// Stands for the objects of a group while the group itself is written.
+const MEMBERS: &str = "<!--members-->";
+
+/// The layouts of a presentation, master by master.
+pub(super) fn layouts(parts: &Parts, presentation: &[Rel]) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for master in presentation {
+        if role(&master.kind) != "slideMaster" {
+            continue;
+        }
+        let Some(path) = master
+            .part
+            .as_ref()
+            .filter(|path| parts.contains_key(*path))
+        else {
+            continue;
+        };
+        out.extend(
+            relations(parts, path)?
+                .into_iter()
+                .filter(|rel| role(&rel.kind) == "slideLayout")
+                .filter_map(|rel| rel.part)
+                .filter(|path| parts.contains_key(path)),
+        );
+    }
+    Ok(out)
+}
+
+/// The kind of a layout and its name.
+pub(super) fn layout_name(parts: &Parts, path: &str) -> Result<(String, String)> {
+    let doc = super::parse(parts, path)?;
+    let root = doc.root_element();
+    Ok((root.a("type").into(), root.child("cSld").a("name").into()))
+}
+
+/// The layout for slides that have none: a blank one, or the last.
+pub(super) fn blank_layout(parts: &Parts, presentation: &[Rel]) -> Result<String> {
+    let all = layouts(parts, presentation)?;
+    for path in &all {
+        if layout_name(parts, path)?.0 == "blank" {
+            return Ok(path.clone());
+        }
+    }
+    all.into_iter().last().context("no slide layout")
+}
+
+struct Writer<'a, 'p> {
+    package: &'p mut Package<'a>,
+    session: &'a DeckSession,
+    /// The slide of the file this one is, or is a copy of.
+    own: Option<(usize, &'a str)>,
+    rels: Vec<Rel>,
+    next_rel: u32,
+    next_shape: u32,
+    /// Objects of the file that are already on the slide.
+    used: HashSet<usize>,
+    /// The namespaces of the slide.
+    names: HashMap<Option<String>, String>,
+    copies: Copies,
+    themes: HashMap<(usize, String), Rc<crate::paint::Theme>>,
+}
+
+/// An object, or a group of them, ready to be written.
+struct Piece {
+    xml: String,
+    /// Where it was on the slide, when it is still the same.
+    same: Option<usize>,
+}
+
+pub(super) fn write<'a>(
+    session: &'a DeckSession,
+    slide: &'a EditableSlide,
+    path: &str,
+    in_place: bool,
+    default_layout: &str,
+    package: &mut Package<'a>,
+) -> Result<()> {
+    ensure!(
+        slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
+        "slide text exceeds reader typography work budget"
+    );
+    ensure!(
+        slide.body_glyph_count() <= crate::edit::MAX_SLIDE_GLYPHS,
+        "slide text exceeds reader glyph budget"
+    );
+    let origin = slide.origin.get();
+    let old = match origin {
+        Some(o) => relations(o.deck.parts().context("no parts")?, &o.path)?,
+        None => vec![],
+    };
+    let mut writer = Writer {
+        package,
+        session,
+        own: origin.map(|o| (o.deck.key(), o.path.as_str())),
+        next_rel: next_id(&old),
+        rels: vec![],
+        next_shape: 2,
+        used: HashSet::new(),
+        names: HashMap::new(),
+        copies: Copies::new(),
+        themes: HashMap::new(),
+    };
+    if let Some(o) = origin {
+        writer.copies.insert(o.path.clone(), path.to_owned());
+    }
+    // What the slide of the file leads to. A link to a slide that is gone
+    // is taken off.
+    let mut dead = HashSet::new();
+    let layout = writer.layout(slide, default_layout)?;
+    let mut has_layout = false;
+    for mut rel in old {
+        match role(&rel.kind) {
+            "slideLayout" => {
+                has_layout = true;
+                rel.part = Some(layout.clone());
+            }
+            "notesSlide" => continue,
+            "slide" if rel.part.is_some() => {
+                let o = origin.context("no slide")?;
+                match writer.package.place(&o.deck, &rel, &mut writer.copies)? {
+                    Some(part) => rel.part = Some(part),
+                    None => {
+                        dead.insert(rel.id);
+                        continue;
+                    }
+                }
+            }
+            // Remarks of reviewers stay with the slide they are about.
+            "comments" if !in_place => continue,
+            _ if in_place || rel.external || rel.part.is_none() => {}
+            _ => {
+                let o = origin.context("no slide")?;
+                match writer.package.place(&o.deck, &rel, &mut writer.copies)? {
+                    Some(part) => rel.part = Some(part),
+                    None => {
+                        dead.insert(rel.id);
+                        continue;
+                    }
+                }
+            }
+        }
+        writer.rels.push(rel);
+    }
+    if !has_layout {
+        writer.relate("slideLayout", layout);
+    }
+
+    let (raw, xml) = match origin {
+        Some(o) => {
+            let doc = writer.package.doc(&o.deck, &o.path)?;
+            let raw = doc.input_text().to_owned();
+            let xml = writer.slide(slide, &doc, o)?;
+            (Some(raw), xml)
+        }
+        None => (None, writer.new_slide(slide)?),
+    };
+    writer.notes(slide, path, in_place)?;
+    let changed = raw.as_ref() != Some(&xml);
+    let xml = if changed || !dead.is_empty() {
+        clean(&xml, &dead)?
+    } else {
+        xml
+    };
+    let mut rels = std::mem::take(&mut writer.rels);
+    if changed && let Some(raw) = &raw {
+        // Pictures and charts of deleted objects leave the file.
+        let before = named(raw)?;
+        let now = named(&xml)?;
+        rels.retain(|rel| now.contains(&rel.id) || !before.contains(&rel.id));
+    }
+    if !in_place || changed {
+        writer.package.write(path, xml, SLIDE_TYPE);
+    }
+    writer.package.set_relations(path, &rels)
+}
+
+/// The relationships some XML names.
+fn named(xml: &str) -> Result<HashSet<String>> {
+    let doc = parse_text(xml)?;
+    Ok(doc
+        .descendants()
+        .flat_map(|n| rel_ids(n).map(|(_, id)| id.to_owned()).collect::<Vec<_>>())
+        .collect())
+}
+
+fn parse_text(xml: &str) -> Result<Document<'_>> {
+    Ok(Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 100_000,
+            ..Default::default()
+        },
+    )?)
+}
+
+/// Take away links to slides that are gone, and the animation of objects that
+/// are no longer on the slide.
+fn clean(xml: &str, dead: &HashSet<String>) -> Result<String> {
+    let doc = parse_text(xml)?;
+    let root = doc.root_element();
+    let mut patch = Patch::new(xml);
+    for n in root.descendants() {
+        let lost = rel_ids(n).any(|(_, id)| dead.contains(id));
+        if lost && matches!(n.tag(), "hlinkClick" | "hlinkHover" | "hlinkMouseOver") {
+            patch.remove(n);
+        }
+    }
+    let timing = root.child("timing");
+    if timing.is_element() {
+        let shapes: HashSet<&str> = root
+            .child("cSld")
+            .descendants()
+            .filter(|n| n.tag() == "cNvPr")
+            .map(|n| plain(n, "id"))
+            .collect();
+        // Some with an object that is gone, and none with one that is here.
+        let lost = |n: N| {
+            let mut targets = n.descendants().filter(|n| n.tag() == "spTgt").peekable();
+            targets.peek().is_some() && targets.all(|n| !shapes.contains(plain(n, "spid")))
+        };
+        if lost(timing) {
+            patch.remove(timing);
+        } else {
+            for n in timing.descendants().filter(Node::is_element) {
+                let step = n
+                    .parent()
+                    .is_some_and(|p| matches!(p.tag(), "childTnLst" | "subTnLst"));
+                if step && lost(n) {
+                    patch.remove(n);
+                }
+            }
+            for list in timing.children().filter(|n| n.tag() == "bldLst") {
+                let gone = |n: &N| {
+                    let id = plain(*n, "spid");
+                    !id.is_empty() && !shapes.contains(id)
+                };
+                let builds: Vec<_> = list.children().filter(Node::is_element).collect();
+                if builds.iter().all(gone) {
+                    patch.remove(list);
+                } else {
+                    builds
+                        .into_iter()
+                        .filter(gone)
+                        .for_each(|n| patch.remove(n));
+                }
+            }
+        }
+    }
+    Ok(patch.finish(0..xml.len()))
+}
+
+impl<'a> Writer<'a, '_> {
+    fn relate(&mut self, what: &str, part: String) -> String {
+        let known = self
+            .rels
+            .iter()
+            .find(|rel| role(&rel.kind) == what && rel.part.as_ref() == Some(&part));
+        if let Some(rel) = known {
+            return rel.id.clone();
+        }
+        let id = format!("rId{}", self.next_rel);
+        self.next_rel += 1;
+        self.rels.push(link(id.clone(), what, part));
+        id
+    }
+
+    fn layout(&mut self, slide: &'a EditableSlide, default: &str) -> Result<String> {
+        let Some(layout) = slide.layout.get() else {
+            return Ok(default.to_owned());
+        };
+        let rel = link(String::new(), "slideLayout", layout.path.clone());
+        let placed = self
+            .package
+            .place(&layout.deck, &rel, &mut Copies::new())?
+            .filter(|path| self.package.parts.contains_key(path));
+        Ok(placed.unwrap_or_else(|| default.to_owned()))
+    }
+
+    fn shape_id(&mut self) -> u32 {
+        let id = self.next_shape;
+        self.next_shape += 1;
+        id
+    }
+
+    fn new_slide(&mut self, slide: &'a EditableSlide) -> Result<String> {
+        self.names = [("a", NS_A), ("r", NS_R), ("p", NS_P)]
+            .map(|(prefix, uri)| (Some(prefix.to_owned()), uri.to_owned()))
+            .into();
+        let show = if slide.hidden { r#" show="0""# } else { "" };
+        let mut s = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show}><p:cSld>"#
+        );
+        // A slide with the background of its layout follows the layout.
+        let layout = slide.layout.get();
+        if layout.is_none_or(|layout| layout.background != slide.background) {
+            s.push_str(&background(slide.background));
+        }
+        s.push_str(
+            r#"<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
+        );
+        for piece in self.level(&slide.elements, 0, true)? {
+            s.push_str(&piece.xml);
+        }
+        s.push_str("</p:spTree></p:cSld></p:sld>");
+        Ok(s)
+    }
+
+    fn slide(
+        &mut self,
+        slide: &'a EditableSlide,
+        doc: &Document<'a>,
+        origin: &'a super::SlideOrigin,
+    ) -> Result<String> {
+        let text = doc.input_text();
+        let root = doc.root_element();
+        self.names = root
+            .namespaces()
+            .map(|ns| (ns.name().map(str::to_owned), ns.uri().to_owned()))
+            .collect();
+        self.next_shape = root
+            .descendants()
+            .filter(|n| n.tag() == "cNvPr")
+            .filter_map(|n| plain(n, "id").parse::<u32>().ok())
+            .filter(|id| *id < u32::MAX / 2)
+            .max()
+            .unwrap_or(1)
+            + 1;
+        let mut patch = Patch::new(text);
+        let content = root.child("cSld");
+        let tree = content.child("spTree");
+        ensure!(tree.is_element(), "missing slide artwork");
+        if slide.hidden != origin.hidden {
+            patch.attr(root, "show", slide.hidden.then_some("0"));
+        }
+        if slide.background != origin.background {
+            let xml = background(slide.background);
+            let old = content.child("bg");
+            if old.is_element() {
+                patch.replace(old.range(), xml);
+            } else {
+                patch.before(tree, &xml);
+            }
+        }
+        let old: Vec<N> = tree
+            .children()
+            .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
+            .collect();
+        let pieces = self.level(&slide.elements, 0, true)?;
+        let same = pieces.len() == old.len()
+            && pieces
+                .iter()
+                .zip(&old)
+                .all(|(piece, n)| piece.same == Some(n.range().start));
+        if !same {
+            let xml: String = pieces.into_iter().map(|piece| piece.xml).collect();
+            match (old.first(), old.last()) {
+                (Some(first), Some(last)) => {
+                    patch.replace(first.range().start..last.range().end, xml);
+                }
+                _ => patch.insert(tree, &["extLst"], &xml),
+            }
+            if !self.names.contains_key(&Some("r".into())) {
+                patch.declare(root, Some("r"), NS_R);
+            }
+            if !self.names.contains_key(&Some("a".into())) {
+                patch.declare(root, Some("a"), NS_A);
+            }
+        }
+        Ok(patch.finish(0..text.len()))
+    }
+
+    /// The objects of a slide or a group, groups in one piece.
+    fn level(
+        &mut self,
+        elements: &'a [SlideElement],
+        depth: usize,
+        whole: bool,
+    ) -> Result<Vec<Piece>> {
+        let mut pieces = vec![];
+        let mut i = 0;
+        while i < elements.len() {
+            let Some(group) = elements[i].groups.get(depth) else {
+                pieces.push(self.element(&elements[i])?);
+                i += 1;
+                continue;
+            };
+            let count = elements[i..]
+                .iter()
+                .take_while(|el| el.groups.get(depth) == Some(group))
+                .count();
+            pieces.push(self.group(&elements[i..i + count], *group, depth, whole)?);
+            i += count;
+        }
+        Ok(pieces)
+    }
+
+    fn is_own(&self, deck: &Deck, path: &str, range: &Range<usize>) -> bool {
+        self.own == Some((deck.key(), path)) && !self.used.contains(&range.start)
+    }
+
+    fn group(
+        &mut self,
+        members: &'a [SlideElement],
+        id: u64,
+        depth: usize,
+        whole: bool,
+    ) -> Result<Piece> {
+        let session = self.session;
+        let Some(origin) = session.group_origins.get(&id) else {
+            let xml = self.group_shell(members);
+            return self.fill_group(members, depth, xml);
+        };
+        // Nothing in it was edited, added or taken away.
+        let same = whole
+            && members.len() == origin.members.len()
+            && members.iter().zip(&origin.members).all(|(el, (at, deep))| {
+                el.origin.get().is_some_and(|o| {
+                    o.deck.key() == origin.deck.key()
+                        && o.path == origin.path
+                        && o.range.start == *at
+                        && el.groups.len() == depth + 1 + deep
+                        && unchanged(el, o)
+                })
+            });
+        let deck = &origin.deck;
+        let doc = self.package.doc(deck, &origin.path)?;
+        let own = self.is_own(&origin.deck, &origin.path, &origin.range);
+        if same {
+            let raw = doc.input_text()[origin.range.clone()].to_owned();
+            if own && members.iter().all(|el| !el.keep_look) {
+                self.used.insert(origin.range.start);
+                for (at, _) in &origin.members {
+                    self.used.insert(*at);
+                }
+                return Ok(Piece {
+                    xml: raw,
+                    same: Some(origin.range.start),
+                });
+            }
+            let look = members.iter().any(|el| el.keep_look);
+            let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, look)?;
+            return Ok(Piece { xml, same: None });
+        }
+        let shell = regroup(&doc, origin, frame(members))?;
+        let shell = if own {
+            self.used.insert(origin.range.start);
+            shell
+        } else {
+            self.adopt(&shell, &doc, deck, &origin.path, &origin.range, false)?
+        };
+        self.fill_group(members, depth, shell)
+    }
+
+    fn fill_group(
+        &mut self,
+        members: &'a [SlideElement],
+        depth: usize,
+        shell: String,
+    ) -> Result<Piece> {
+        let pieces = self.level(members, depth + 1, false)?;
+        let inside: String = pieces.into_iter().map(|piece| piece.xml).collect();
+        Ok(Piece {
+            xml: shell.replacen(MEMBERS, &inside, 1),
+            same: None,
+        })
+    }
+
+    fn group_shell(&mut self, members: &[SlideElement]) -> String {
+        let id = self.shape_id();
+        let [x, y, w, h] = frame(members);
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm></p:grpSpPr>{MEMBERS}</p:grpSp>"#
+        )
+    }
+
+    /// An object on its own, or in a group that was edited.
+    fn element(&mut self, el: &'a SlideElement) -> Result<Piece> {
+        let Some(origin) = el.origin.get() else {
+            return self.new_element(el);
+        };
+        let doc = self.package.doc(&origin.deck, &origin.path)?;
+        let text = doc.input_text();
+        // A title or list that was put into a group is an ordinary text box.
+        let detached = origin.placeholder && !origin.inside && !el.groups.is_empty();
+        let own = !detached && self.is_own(&origin.deck, &origin.path, &origin.range);
+        let place = origin.inside || (!own && origin.placeholder);
+        if own && !place && !el.keep_look && unchanged(el, origin) {
+            self.used.insert(origin.range.start);
+            return Ok(Piece {
+                xml: text[origin.range.clone()].to_owned(),
+                same: Some(origin.range.start),
+            });
+        }
+        let spell = Spell {
+            place,
+            text: el.keep_look || (!own && origin.placeholder),
+            paint: !own && origin.placeholder,
+        };
+        let object = content::at(doc.root(), &origin.range)?;
+        let mut xml = content::write(text, object, origin, el, spell)?;
+        if own {
+            self.used.insert(origin.range.start);
+        } else {
+            xml = self.adopt(
+                &xml,
+                &doc,
+                &origin.deck,
+                &origin.path,
+                &origin.range,
+                el.keep_look,
+            )?;
+        }
+        if xml.contains(NEW_PICTURE)
+            && let ElementKind::Image { bytes, format, .. } = &el.kind
+        {
+            let id = self.picture(bytes, *format);
+            xml = xml.replace(NEW_PICTURE, &id);
+        }
+        Ok(Piece { xml, same: None })
+    }
+
+    fn picture(
+        &mut self,
+        bytes: &std::sync::Arc<[u8]>,
+        format: crate::edit::ImageFormat,
+    ) -> String {
+        let part = self
+            .package
+            .picture(bytes, format.extension(), format.media_type());
+        self.relate("image", part)
+    }
+
+    fn new_element(&mut self, el: &'a SlideElement) -> Result<Piece> {
+        let picture = match &el.kind {
+            ElementKind::Image { bytes, format, .. } => Some(self.picture(bytes, *format)),
+            _ => None,
+        };
+        let id = self.shape_id();
+        let mut xml = String::new();
+        crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
+        Ok(Piece { xml, same: None })
+    }
+
+    /// Make an object of another slide one of this slide: with numbers that
+    /// are free here, and with the pictures and charts it leads to.
+    fn adopt(
+        &mut self,
+        xml: &str,
+        from: &Document<'a>,
+        deck: &'a Deck,
+        path: &str,
+        range: &Range<usize>,
+        look: bool,
+    ) -> Result<String> {
+        let place = content::at(from.root(), range)?;
+        let around = place.parent().context("no slide")?;
+        let mut open = String::from("<x");
+        for ns in around.namespaces() {
+            match ns.name() {
+                Some("xml") => {}
+                Some(name) => open.push_str(&format!(r#" xmlns:{name}="{}""#, escape(ns.uri()))),
+                None => open.push_str(&format!(r#" xmlns="{}""#, escape(ns.uri()))),
+            }
+        }
+        open.push('>');
+        let wrapped = format!("{open}{xml}</x>");
+        let doc = parse_text(&wrapped)?;
+        let object = doc
+            .root_element()
+            .children()
+            .find(Node::is_element)
+            .context("empty object")?;
+        let mut patch = Patch::new(&wrapped);
+
+        for ns in around.namespaces() {
+            let name = ns.name().map(str::to_owned);
+            let here = self.names.get(&name).map(String::as_str);
+            let known = here == Some(ns.uri()) || name.as_deref() == Some("xml");
+            let used = match &name {
+                Some(name) => {
+                    xml.contains(&format!("{name}:"))
+                        || xml.contains("Requires=") && xml.contains(name.as_str())
+                }
+                None => true,
+            };
+            let declared =
+                wrapped[object.range()]
+                    .split('>')
+                    .next()
+                    .is_some_and(|tag| match &name {
+                        Some(name) => tag.contains(&format!("xmlns:{name}=")),
+                        None => tag.contains("xmlns="),
+                    });
+            if !known && used && !declared {
+                patch.declare(object, name.as_deref(), ns.uri());
+            }
+        }
+
+        let mut ids: HashMap<&str, String> = HashMap::new();
+        for n in object.descendants().filter(|n| n.tag() == "cNvPr") {
+            let id = ids
+                .entry(plain(n, "id"))
+                .or_insert_with(|| self.shape_id().to_string());
+            patch.attr(n, "id", Some(id));
+        }
+        for n in object.descendants() {
+            match n.tag() {
+                // A connector lets go of objects that did not come along.
+                "stCxn" | "endCxn" => match ids.get(plain(n, "id")) {
+                    Some(id) => patch.attr(n, "id", Some(id)),
+                    None => patch.remove(n),
+                },
+                "ph" => patch.remove(n),
+                _ => {}
+            }
+        }
+
+        let rels = relations(deck.parts().context("no parts")?, path)?;
+        for n in object.descendants() {
+            for (range, id) in rel_ids(n) {
+                let Some(rel) = rels.iter().find(|rel| rel.id == id) else {
+                    continue;
+                };
+                match self.bring(deck, rel)? {
+                    Some(id) => patch.replace(range, id),
+                    None if n.tag().starts_with("hlink") => patch.remove(n),
+                    None => {}
+                }
+            }
+        }
+        if look {
+            let theme = self.theme(deck, path)?;
+            recolor(&mut patch, object, &theme);
+        }
+        Ok(patch.finish(object.range()))
+    }
+
+    fn bring(&mut self, deck: &'a Deck, rel: &Rel) -> Result<Option<String>> {
+        let part = if rel.part.is_some() {
+            match self.package.place(deck, rel, &mut self.copies)? {
+                Some(part) => Some(part),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        let known = self.rels.iter().find(|known| {
+            known.kind == rel.kind
+                && known.external == rel.external
+                && known.part == part
+                && (part.is_some() || known.target == rel.target)
+        });
+        if let Some(known) = known {
+            return Ok(Some(known.id.clone()));
+        }
+        let id = format!("rId{}", self.next_rel);
+        self.next_rel += 1;
+        self.rels.push(Rel {
+            id: id.clone(),
+            part,
+            ..rel.clone()
+        });
+        Ok(Some(id))
+    }
+
+    fn theme(&mut self, deck: &Deck, path: &str) -> Result<Rc<crate::paint::Theme>> {
+        let key = (deck.key(), path.to_owned());
+        if let Some(theme) = self.themes.get(&key) {
+            return Ok(theme.clone());
+        }
+        let theme = Rc::new(crate::ppt::theme_of(
+            deck.parts().context("no parts")?,
+            path,
+        )?);
+        self.themes.insert(key, theme.clone());
+        Ok(theme)
+    }
+
+    fn notes(&mut self, slide: &'a EditableSlide, path: &str, in_place: bool) -> Result<()> {
+        let old = match slide.origin.get() {
+            Some(o) => {
+                let parts = o.deck.parts().context("no parts")?;
+                relations(parts, &o.path)?
+                    .into_iter()
+                    .find(|rel| role(&rel.kind) == "notesSlide")
+                    .filter(|rel| rel.part.as_ref().is_some_and(|p| parts.contains_key(p)))
+                    .map(|rel| (o, rel))
+            }
+            None => None,
+        };
+        let Some((origin, mut rel)) = old else {
+            if slide.notes.is_empty() {
+                return Ok(());
+            }
+            return self.new_notes(&slide.notes, path);
+        };
+        let from = rel.part.clone().context("no notes")?;
+        let xml = if slide.notes == origin.notes {
+            None
+        } else {
+            let doc = super::parse(origin.deck.parts().context("no parts")?, &from)?;
+            let text = doc.input_text();
+            match content::notes(text, doc.root(), &origin.notes, &slide.notes) {
+                Some(xml) => Some(xml),
+                None => return self.new_notes(&slide.notes, path),
+            }
+        };
+        let part = if in_place {
+            from
+        } else {
+            self.package
+                .place(&origin.deck, &rel, &mut self.copies)?
+                .context("no notes")?
+        };
+        if let Some(xml) = xml {
+            self.package.write(&part, xml, NOTES_TYPE);
+        }
+        rel.part = Some(part);
+        self.rels.push(rel);
+        Ok(())
+    }
+
+    fn new_notes(&mut self, notes: &str, slide: &str) -> Result<()> {
+        let path = self.package.free("ppt/notesSlides/notesSlide1.xml");
+        let master = self.package.notes_master()?;
+        self.package
+            .write(&path, crate::write::build_notes_xml(notes)?, NOTES_TYPE);
+        self.package.set_relations(
+            &path,
+            &[
+                link("rId1".into(), "notesMaster", master),
+                link("rId2".into(), "slide", slide.to_owned()),
+            ],
+        )?;
+        self.relate("notesSlide", path);
+        Ok(())
+    }
+}
+
+fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
+    (el.bounds, el.rotation_deg) == (was.bounds, was.rotation_deg)
+        && el.kind == was.kind
+        && same_sources(&el.kind, &was.kind)
+}
+
+/// Equal text can still be other text: a link can be gone from it.
+fn same_sources(a: &ElementKind, b: &ElementKind) -> bool {
+    let sources = |kind: &ElementKind| -> Vec<Option<u32>> {
+        let paragraphs: Vec<_> = match kind {
+            ElementKind::Shape { paragraphs, .. } => paragraphs.iter().collect(),
+            ElementKind::Table { rows, .. } => rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .flat_map(|cell| &cell.paragraphs)
+                .collect(),
+            _ => vec![],
+        };
+        paragraphs
+            .into_iter()
+            .flat_map(|p| {
+                std::iter::once(p.origin.at()).chain(p.runs.iter().map(|r| r.origin.at()))
+            })
+            .collect()
+    };
+    sources(a) == sources(b)
+}
+
+fn background(color: [u8; 4]) -> String {
+    let mut s = String::from("<p:bg><p:bgPr><a:solidFill>");
+    crate::write::append_srgb_clr(&mut s, color);
+    s.push_str("</a:solidFill><a:effectLst/></p:bgPr></p:bg>");
+    s
+}
+
+fn frame(members: &[SlideElement]) -> [i64; 4] {
+    let b = crate::edit::frame_of(members).unwrap_or(Box2::new(0., 0., 1., 1.));
+    [b.x, b.y, b.w, b.h].map(px_to_emu)
+}
+
+/// The XML of a group without its objects, with the coordinates of the slide.
+fn regroup(doc: &Document, origin: &GroupOrigin, [x, y, w, h]: [i64; 4]) -> Result<String> {
+    let text = doc.input_text();
+    let group = content::at(doc.root(), &origin.range)?;
+    let mut patch = Patch::new(text);
+    let objects: Vec<N> = group
+        .children()
+        .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
+        .collect();
+    if let (Some(first), Some(last)) = (objects.first(), objects.last()) {
+        patch.replace(first.range().start..last.range().end, MEMBERS);
+    }
+    let xml = format!(
+        r#"<a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm>"#
+    );
+    let pr = group.child("grpSpPr");
+    let old = pr.child("xfrm");
+    if old.is_element() {
+        patch.replace(old.range(), xml);
+    } else {
+        patch.insert(pr, &["extLst"], &xml);
+    }
+    Ok(patch.finish(origin.range.clone()))
+}
+
+/// Colours and fonts by name become those of the theme they had.
+fn recolor(patch: &mut Patch, object: N, theme: &crate::paint::Theme) {
+    for n in object.descendants() {
+        match n.tag() {
+            "schemeClr" if plain(n, "val") != "phClr" => {
+                let [r, g, b, _] = theme.scheme(plain(n, "val"));
+                let prefix = n
+                    .tag_name()
+                    .namespace()
+                    .and_then(|ns| n.lookup_prefix(ns))
+                    .map_or(String::new(), |prefix| format!("{prefix}:"));
+                patch.rename(n, &format!("{prefix}srgbClr"));
+                patch.attr(n, "val", Some(&format!("{r:02X}{g:02X}{b:02X}")));
+            }
+            "latin" | "cs" => {
+                let name = match plain(n, "typeface") {
+                    "+mj-lt" => &theme.major,
+                    "+mn-lt" => &theme.minor,
+                    "+mj-cs" => &theme.major_cs,
+                    "+mn-cs" => &theme.minor_cs,
+                    _ => continue,
+                };
+                if !name.is_empty() {
+                    patch.attr(n, "typeface", Some(name));
+                }
+            }
+            _ => {}
+        }
+    }
+}

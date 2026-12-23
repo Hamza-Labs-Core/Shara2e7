@@ -379,6 +379,7 @@ fn a_table_stays_out_of_groups() {
                 rtl: true,
                 col_widths: vec![100.; 2],
                 rows: vec![TableRow {
+                    origin: Default::default(),
                     height: 40.,
                     cells: vec![TableCell::text("خلية", true); 2],
                 }],

@@ -70,7 +70,13 @@ fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
                     lines.push((*rtl, cells.join("\t")));
                 }
             }
-            ElementKind::Image { alt, .. } => lines.push((false, alt.clone())),
+            ElementKind::Image { alt: name, .. }
+            | ElementKind::Kept {
+                name,
+                hidden: false,
+                ..
+            } => lines.push((false, name.clone())),
+            ElementKind::Kept { .. } => {}
         }
     }
     lines.retain(|(_, line)| !line.trim().is_empty());
@@ -199,7 +205,7 @@ impl Look {
                         write(&mut cell.paragraphs, ink);
                     }
                 }
-                ElementKind::Image { .. } => {}
+                ElementKind::Image { .. } | ElementKind::Kept { .. } => {}
             }
         }
     }
@@ -222,7 +228,9 @@ impl DeckSession {
             text.push('\n');
         }
         deck.slides = slides;
-        let package = STANDARD.encode(crate::write::write_pptx_bytes(&deck)?);
+        deck.origin = self.origin.clone();
+        deck.group_origins = self.group_origins.clone();
+        let package = STANDARD.encode(crate::write::write_fragment(&deck)?);
         text.truncate(text.trim_end().len());
         Ok(Copied {
             html: format!(r#"<div {MARK}{kind}:{package}">{html}</div>"#),
@@ -240,6 +248,9 @@ impl DeckSession {
             background: slide.background,
             notes: String::new(),
             elements: slide.lift(ids),
+            // Titles and lists take their place and look from the slide.
+            origin: slide.origin.clone(),
+            layout: slide.layout.clone(),
         };
         self.carry(vec![copy], "objects")
     }
@@ -269,34 +280,35 @@ impl DeckSession {
         let value = &value[..value.find('"').context("damaged clipboard")?];
         let (kind, package) = value.split_once(':').context("damaged clipboard")?;
         let bytes = STANDARD.decode(package).context("damaged clipboard")?;
-        let deck = crate::open(&bytes)?;
+        let deck = crate::open_beside(&bytes, self.origin.as_ref())?;
         let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
-        self.share_pictures(&mut source.slides);
-        let look = (design == Design::Target).then(|| Look::of(self, index));
-        for slide in &mut source.slides {
-            if let Some(look) = &look {
-                look.dress(&mut slide.elements);
-                slide.background = look.background;
-            }
+        let from = (source.width, source.height);
+        match design {
+            Design::Keep => self.keep_design(&mut source.slides, index)?,
+            Design::Target => source = self.take_design(source, index, kind == "objects")?,
         }
+        self.share_pictures(&mut source.slides);
         match kind {
             "objects" => {
-                let elements = source.slides.swap_remove(0).elements;
+                let mut elements = source.slides.swap_remove(0).elements;
                 ensure!(!elements.is_empty(), "nothing to paste");
+                self.renumber(&mut elements, &source.group_origins);
                 Ok(Arrived::Objects(self.insert_elements(index, elements)?))
             }
             "slides" => {
                 let count = source.slides.len();
-                let (dx, dy) = (
-                    (self.width - source.width) / 2.,
-                    (self.height - source.height) / 2.,
-                );
+                let (dx, dy) = ((self.width - from.0) / 2., (self.height - from.1) / 2.);
+                for slide in &mut source.slides {
+                    self.renumber(&mut slide.elements, &source.group_origins);
+                }
                 self.together(|s| {
                     for (i, slide) in source.slides.into_iter().enumerate() {
                         let at = s.add_slide(Some(index + i), SlideLayoutKind::Blank, false)?;
                         s.set_slide_background(at, slide.background)?;
                         s.set_slide_notes(at, slide.notes)?;
                         s.set_slide_hidden(at, slide.hidden)?;
+                        s.slides[at].origin = slide.origin;
+                        s.slides[at].layout = slide.layout;
                         s.place_elements(at, slide.elements, dx, dy)?;
                     }
                     Ok(Arrived::Slides(index + 1, count))
@@ -304,6 +316,96 @@ impl DeckSession {
             }
             _ => bail!("damaged clipboard"),
         }
+    }
+
+    /// The presentations slides of this one come from.
+    fn decks(&self) -> Vec<crate::Deck> {
+        let mut decks: Vec<crate::Deck> = self.origin.iter().cloned().collect();
+        for layout in self.slides.iter().filter_map(|slide| slide.layout.get()) {
+            if !decks.iter().any(|deck| deck.key() == layout.deck.key()) {
+                decks.push(layout.deck.clone());
+            }
+        }
+        decks
+    }
+
+    /// Slides that already have a design of this presentation do not bring
+    /// it again.
+    fn share_layouts(&self, slides: &mut [EditableSlide]) -> Result<()> {
+        let decks = self.decks();
+        let mut known: HashMap<String, Origin<Layout>> = HashMap::new();
+        for slide in slides {
+            let Some(layout) = slide.layout.get() else {
+                continue;
+            };
+            let same = match known.get(&layout.path) {
+                Some(same) => same.clone(),
+                None => {
+                    let same = match crate::keep::known_layout(&decks, layout)? {
+                        Some(same) => Origin::of(same),
+                        None if self.origin.is_none() && crate::keep::generated(layout) => {
+                            Origin::default()
+                        }
+                        None => slide.layout.clone(),
+                    };
+                    known.insert(layout.path.clone(), same.clone());
+                    same
+                }
+            };
+            slide.layout = same;
+        }
+        Ok(())
+    }
+
+    fn keep_design(&self, slides: &mut [EditableSlide], index: usize) -> Result<()> {
+        let here = self.slides[index].layout.get();
+        for slide in &mut *slides {
+            let same = match (slide.layout.get(), here) {
+                (Some(from), Some(to)) => {
+                    crate::keep::same_design((&from.deck, &from.path), (&to.deck, &to.path))
+                }
+                (Some(from), None) => crate::keep::generated(from),
+                (None, _) => true,
+            };
+            for el in &mut slide.elements {
+                el.keep_look = !same;
+            }
+        }
+        self.share_layouts(slides)
+    }
+
+    /// Put slides or objects into the design of slide `index`: they are read
+    /// again as they look there.
+    fn take_design(&self, mut source: Self, index: usize, objects: bool) -> Result<Self> {
+        let here = &self.slides[index];
+        let plain = |slide: &EditableSlide| slide.layout.get().is_none_or(crate::keep::generated);
+        // This app writes colours out, so its slides are dressed by hand.
+        let by_hand = plain(here) || source.slides.iter().any(plain);
+        for slide in &mut source.slides {
+            slide.layout = match (here.layout.get(), slide.layout.get()) {
+                (Some(to), Some(from)) if !objects => {
+                    crate::keep::similar_layout(&to.deck, &from.deck, &from.path)?
+                        .map(Origin::of)
+                        .unwrap_or_default()
+                }
+                _ => here.layout.clone(),
+            };
+            if objects {
+                slide.origin = Origin::default();
+            }
+        }
+        source.origin = self.origin.clone();
+        let deck = source.to_deck()?;
+        let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
+        if by_hand {
+            let look = Look::of(self, index);
+            for slide in &mut source.slides {
+                look.dress(&mut slide.elements);
+                slide.background = look.background;
+            }
+        }
+        self.share_layouts(&mut source.slides)?;
+        Ok(source)
     }
 
     /// Pictures the deck already has are not stored twice.
@@ -375,11 +477,7 @@ impl DeckSession {
         for el in elements {
             let b = el.bounds;
             let bounds = Box2::new(b.x + dx, b.y + dy, b.w, b.h);
-            let id = self.add_element(index, bounds, el.kind)?;
-            let new = self.slides[index].element_mut(id)?;
-            new.rotation_deg = el.rotation_deg;
-            new.groups = el.groups;
-            ids.push(id);
+            ids.push(self.add(index, SlideElement { bounds, ..el })?);
         }
         Ok(ids)
     }

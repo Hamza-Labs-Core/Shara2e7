@@ -5,8 +5,8 @@ use super::*;
 use crate::edit::{
     Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX,
-    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, ShapeKind, SlideElement,
-    TableCell, TableRow, TextAlign, TextFont, TextParagraph, TextRun,
+    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, ShapeKind,
+    SlideElement, Source, TableCell, TableRow, TextAlign, TextFont, TextParagraph, TextRun,
 };
 
 /// The pictures of a presentation while it becomes editable. One used on many
@@ -14,6 +14,7 @@ use crate::edit::{
 pub(crate) struct Media {
     remaining: usize,
     kept: HashMap<String, Arc<[u8]>>,
+    readable: HashMap<String, bool>,
 }
 
 impl Media {
@@ -21,20 +22,38 @@ impl Media {
         Self {
             remaining: budget,
             kept: HashMap::new(),
+            readable: HashMap::new(),
         }
+    }
+
+    /// A picture that can be edited, if this is one.
+    pub(super) fn picture(&mut self, parts: &Parts, key: &str) -> Option<(ImageFormat, Arc<[u8]>)> {
+        let bytes = parts.get(key)?;
+        let format = ImageFormat::of(bytes)?;
+        let readable = match self.readable.get(key) {
+            Some(known) => *known,
+            None => {
+                let readable = format.can_read(bytes);
+                self.readable.insert(key.to_owned(), readable);
+                readable
+            }
+        };
+        if !readable {
+            return None;
+        }
+        Some((format, self.get(parts, key).ok()?))
     }
 
     fn get(&mut self, parts: &Parts, key: &str) -> Result<Arc<[u8]>> {
         if let Some(kept) = self.kept.get(key) {
             return Ok(kept.clone());
         }
-        let bytes = parts.get(key).context("missing media")?;
+        let bytes = parts.get(key).context("missing media")?.clone();
         ensure!(bytes.len() <= MAX_IMAGE_BYTES, "image limit");
         self.remaining = self
             .remaining
             .checked_sub(bytes.len())
             .context("media limit")?;
-        let bytes: Arc<[u8]> = bytes.as_slice().into();
         self.kept.insert(key.to_owned(), bytes.clone());
         Ok(bytes)
     }
@@ -42,7 +61,7 @@ impl Media {
 
 /// How the coordinates inside of a group become those of the slide.
 #[derive(Clone, Copy)]
-struct Placement {
+pub(super) struct Placement {
     // The box of the group on the slide or in the group around it, and the
     // same box in the coordinates of its objects.
     outer: Box2,
@@ -52,7 +71,7 @@ struct Placement {
 
 impl Placement {
     /// None for a group that is drawn in a way objects can't be on their own.
-    fn of(group: N) -> Option<Option<Self>> {
+    pub(super) fn of(group: N) -> Option<Option<Self>> {
         let pr = group.child("grpSpPr");
         if pr
             .children()
@@ -64,6 +83,9 @@ impl Placement {
         let xf = pr.child("xfrm");
         if !xf.is_element() {
             return Some(None);
+        }
+        if xf.yes("flipH") || xf.yes("flipV") {
+            return None;
         }
         let area = |at: &str, size: &str| {
             let (at, size) = (xf.child(at), xf.child(size));
@@ -86,7 +108,7 @@ impl Placement {
     }
 
     /// The box and the angle of an object, outside of the group.
-    fn apply(self, b: Box2, angle: f32) -> Option<(Box2, f32)> {
+    pub(super) fn apply(self, b: Box2, angle: f32) -> Option<(Box2, f32)> {
         let (sx, sy) = (self.outer.w / self.inner.w, self.outer.h / self.inner.h);
         let quarter = (angle.rem_euclid(90.)).min(90. - angle.rem_euclid(90.)) < 0.01;
         if (sx / sy - 1.).abs() > 1e-3 && !quarter {
@@ -153,7 +175,7 @@ fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
     theme.color(node.child("solidFill"))
 }
 
-fn crop_of(cut: N) -> Crop {
+pub(super) fn crop_of(cut: N) -> Crop {
     let side = |k| cut.num(k, 0.) / 100_000.;
     Crop {
         left: side("l"),
@@ -227,7 +249,7 @@ fn unsupported(n: N, theme: &Theme) -> bool {
     }
 }
 
-fn resolve_placeholder<'a>(
+pub(super) fn resolve_placeholder<'a>(
     n: N<'a>,
     layout_tree: N<'a>,
     master_tree: N<'a>,
@@ -321,7 +343,18 @@ fn resolved_bullet(props: &[N]) -> bool {
     false
 }
 
-fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<TextParagraph> {
+/// `from` is where the object starts, for one that is kept as it is.
+pub(super) fn paragraphs(
+    theme: &Theme,
+    [body, layout, master]: [N; 3],
+    tx_style: N,
+    ink: Option<[u8; 4]>,
+    from: Option<usize>,
+) -> Vec<TextParagraph> {
+    let origin = |n: N| match from {
+        Some(from) => Source::new(n.range().start - from),
+        None => Source::default(),
+    };
     let bodies = [body, layout, master];
     body.children()
         .filter(|p| p.tag() == "p")
@@ -329,7 +362,25 @@ fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<
             let props = para_props(p, bodies, tx_style);
             let defaults: Vec<_> = props.iter().map(|n| n.child("defRPr")).collect();
             let rtl = matches!(attr(&props, "rtl"), "1" | "true");
-            TextParagraph {
+            // What is typed into an empty line looks like the line.
+            let mut end = vec![p.child("endParaRPr")];
+            end.extend_from_slice(&defaults);
+            let empty = TextRun {
+                origin: origin(p),
+                font: TextFont::Inherited,
+                text: String::new(),
+                bold: matches!(attr(&end, "b"), "1" | "true"),
+                italic: matches!(attr(&end, "i"), "1" | "true"),
+                underline: attr(&end, "u") == "sng",
+                font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
+                color: end
+                    .into_iter()
+                    .find_map(|n| paint_of(theme, n))
+                    .or(ink)
+                    .unwrap_or([0, 0, 0, 255]),
+            };
+            let mut paragraph = TextParagraph {
+                origin: origin(p),
                 rtl,
                 bullet: resolved_bullet(&props),
                 align: match attr(&props, "algn") {
@@ -356,6 +407,7 @@ fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<
                                 .any(|c| ('\u{600}'..='\u{8ff}').contains(&c));
                         let family = if complex && !cs.is_empty() { cs } else { latin };
                         TextRun {
+                            origin: origin(r),
                             font: if family.eq_ignore_ascii_case("Alexandria") {
                                 TextFont::Alexandria
                             } else if family.eq_ignore_ascii_case("Noto Naskh Arabic") {
@@ -376,16 +428,25 @@ fn paragraphs(theme: &Theme, body: N, layout: N, master: N, tx_style: N) -> Vec<
                             color: pr
                                 .into_iter()
                                 .find_map(|n| paint_of(theme, n))
+                                .or(ink)
                                 .unwrap_or([0, 0, 0, 255]),
                         }
                     })
                     .collect(),
+            };
+            if paragraph.runs.is_empty() && from.is_some() {
+                paragraph.runs.push(empty);
             }
+            paragraph
         })
         .collect()
 }
 
-fn table(theme: &Theme, tbl: N) -> ElementKind {
+pub(super) fn table(theme: &Theme, tbl: N, from: Option<usize>) -> ElementKind {
+    let origin = |n: N| match from {
+        Some(from) => Source::new(n.range().start - from),
+        None => Source::default(),
+    };
     ElementKind::Table {
         rtl: tbl.child("tblPr").yes("rtl"),
         col_widths: tbl
@@ -398,18 +459,30 @@ fn table(theme: &Theme, tbl: N) -> ElementKind {
             .children()
             .filter(|n| n.tag() == "tr")
             .map(|row| TableRow {
+                origin: origin(row),
                 height: row.px("h"),
                 cells: row
                     .children()
                     .filter(|n| n.tag() == "tc")
                     .map(|cell| TableCell {
+                        merged: if cell.yes("hMerge") {
+                            Merged::Before
+                        } else if cell.yes("vMerge") {
+                            Merged::Above
+                        } else {
+                            Merged::No
+                        },
                         fill: paint_of(theme, cell.child("tcPr")),
                         paragraphs: paragraphs(
                             theme,
-                            cell.child("txBody"),
+                            [
+                                cell.child("txBody"),
+                                cell.document().root(),
+                                cell.document().root(),
+                            ],
                             cell.document().root(),
-                            cell.document().root(),
-                            cell.document().root(),
+                            None,
+                            from,
                         ),
                     })
                     .collect(),
@@ -635,6 +708,8 @@ impl PptxSource {
                 [255; 4]
             },
             elements: vec![],
+            origin: Default::default(),
+            layout: Default::default(),
         };
         let mut objects = vec![];
         if !collect(tree, &[], &[], &mut 1, &mut objects) {
@@ -699,14 +774,14 @@ impl PptxSource {
                         stroke,
                         paragraphs: paragraphs(
                             theme,
-                            n.child("txBody"),
-                            chain[1].child("txBody"),
-                            chain[2].child("txBody"),
+                            chain.map(|n| n.child("txBody")),
                             tx_style,
+                            None,
+                            None,
                         ),
                     }
                 }
-                "graphicFrame" if n.find("tbl").is_element() => table(theme, n.find("tbl")),
+                "graphicFrame" if n.find("tbl").is_element() => table(theme, n.find("tbl"), None),
                 "pic" => {
                     if has_inherited_styling(chain[1]) || has_inherited_styling(chain[2]) {
                         return Ok(None);
@@ -748,6 +823,8 @@ impl PptxSource {
                 },
                 groups,
                 kind,
+                origin: Default::default(),
+                keep_look: false,
             });
         }
         Ok(Some(slide))
