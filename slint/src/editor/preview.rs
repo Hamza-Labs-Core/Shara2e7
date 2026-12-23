@@ -45,7 +45,7 @@ fn queued_preview_is_replaced_immediately_and_disconnect_stops_worker() {
 }
 
 const NORMAL_EDGE: u32 = 1600;
-/// Sharp in the slides pane at twice the size.
+/// The slide itself while the dark page is shown in its place.
 const THUMBNAIL_EDGE: u32 = 640;
 
 #[derive(Default)]
@@ -106,15 +106,27 @@ fn typing_burst_only_sharpens_the_final_revision() {
     assert_eq!(frames.borrow()[21..], [(21, NORMAL_EDGE)]);
 }
 
+const PANE_EDGE: u32 = 320;
+
+/// The slide as the slides pane shows it: on the dark page when that is on and
+/// the slide has no background of its own.
+fn pane_picture(slide: &Slide, dark: bool) -> Result<crate::Buffer> {
+    match dark.then(|| crate::dark::page(slide)).flatten() {
+        Some(night) => crate::buffer(&night, PANE_EDGE),
+        None => crate::buffer(slide, PANE_EDGE),
+    }
+}
+
 /// Draw thumbnails of the opened slides off the UI thread. The returned
-/// closure gives a finished one, or asks for it and gives an empty image.
-fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize) -> Image + 'static> {
-    let done = Rc::new(RefCell::new(HashMap::<usize, Image>::new()));
-    let (send, recv) = mpsc::channel::<(Deck, usize)>();
+/// closure gives a finished one, or asks for it and gives an empty image, or
+/// the picture on the other page while there is one.
+fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, bool) -> Image + 'static> {
+    let done = Rc::new(RefCell::new(HashMap::<(usize, bool), Image>::new()));
+    let (send, recv) = mpsc::channel::<(Deck, usize, bool)>();
     let cache = done.clone();
     let weak = ui.as_weak();
-    ui.on_thumbnail_ready(move |index, picture| {
-        cache.borrow_mut().insert(index as usize, picture);
+    ui.on_thumbnail_ready(move |index, dark, picture| {
+        cache.borrow_mut().insert((index as usize, dark), picture);
         if let Some(ui) = weak.upgrade() {
             ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
         }
@@ -123,16 +135,17 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize) -> Image 
     std::thread::Builder::new()
         .name("editor thumbnails".into())
         .spawn(move || {
-            while let Ok((deck, index)) = recv.recv() {
+            while let Ok((deck, index, dark)) = recv.recv() {
                 let Some(picture) = deck
                     .slide(index)
-                    .and_then(|page| crate::buffer(&page, 320).ok())
+                    .and_then(|page| pane_picture(&page, dark).ok())
                 else {
                     continue;
                 };
                 let show = move |ui: EditorWindow| {
                     ui.invoke_thumbnail_ready(
                         index as i32,
+                        dark,
                         Image::from_rgba8_premultiplied(picture),
                     );
                 };
@@ -141,18 +154,23 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize) -> Image 
                 }
             }
         })?;
-    Ok(move |deck, index| {
+    Ok(move |deck, index, dark| {
         let mut done = done.borrow_mut();
-        if let Some(image) = done.get(&index) {
-            return image.clone();
+        if !done.contains_key(&(index, dark)) {
+            // Both pages of every slide that is kept.
+            if done.len() >= 256 {
+                done.clear();
+            }
+            // Asked for once; an empty image stands for "not drawn yet".
+            done.insert((index, dark), Image::default());
+            let _ = send.send((deck, index, dark));
         }
-        if done.len() >= 128 {
-            done.clear();
-        }
-        // Asked for once; an empty image stands in until it is drawn.
-        done.insert(index, Image::default());
-        let _ = send.send((deck, index));
-        Image::default()
+        [dark, !dark]
+            .iter()
+            .filter_map(|page| done.get(&(index, *page)))
+            .find(|picture| picture.size().width > 0)
+            .cloned()
+            .unwrap_or_default()
     })
 }
 
@@ -162,23 +180,24 @@ pub(super) fn install(
     mut drawn: Option<mpsc::Sender<()>>,
 ) -> Result<()> {
     let opened = opened_thumbnails(ui)?;
-    let thumbs = RefCell::new(HashMap::<u64, (EditableSlide, Image)>::new());
+    let thumbs = RefCell::new(HashMap::<(u64, bool), (EditableSlide, Image)>::new());
     let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         let _ = weak.upgrade().map(|ui| ui.get_thumbnail_epoch());
+        let dark = weak.upgrade().is_some_and(|ui| ui.get_page_dark());
         let s = shared.borrow();
         if let Some(index) = usize::try_from(idx).ok().and_then(|i| s.unchanged(i))
             && let Some(original) = &s.original
         {
-            return opened(original.deck.clone(), index);
+            return opened(original.deck.clone(), index, dark);
         }
         let Some(page) = s.deck.slide(idx as usize) else {
             return Image::default();
         };
         let mut cache = thumbs.borrow_mut();
-        if let Some((old, img)) = cache.get(&page.id)
+        if let Some((old, img)) = cache.get(&(page.id, dark))
             && old == page
         {
             return img.clone();
@@ -187,12 +206,13 @@ pub(super) fn install(
             .deck
             .single_slide(idx as usize)
             .and_then(|one| Page::Edited(one).slide())
-            .and_then(|page| image(&page, 320))
+            .and_then(|page| pane_picture(&page, dark))
+            .map(Image::from_rgba8_premultiplied)
             .unwrap_or_default();
-        if cache.len() >= 32 {
+        if cache.len() >= 64 {
             cache.clear();
         }
-        cache.insert(page.id, (page.clone(), img.clone()));
+        cache.insert((page.id, dark), (page.clone(), img.clone()));
         img
     });
 
@@ -205,7 +225,7 @@ pub(super) fn install(
         .spawn(move || {
             while let Some((epoch, page, edge, dark)) = recv() {
                 let source = page.slide();
-                // On the dark page the slide itself is only a thumbnail.
+                // On the dark page the slide itself is not on screen.
                 let night = match &source {
                     Ok(slide) if dark => {
                         crate::dark::page(slide).and_then(|page| crate::buffer(&page, edge).ok())
