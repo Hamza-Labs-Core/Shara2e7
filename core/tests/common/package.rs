@@ -3,8 +3,8 @@
 use shara2e7_core::{
     Box2, Deck,
     edit::{
-        Crop, DeckSession, ElementKind, ImageFormat, ShapeKind, SlideAspect, SlideLayoutKind,
-        TableCell, TableRow,
+        DeckSession, ElementKind, ImageFormat, ShapeKind, SlideAspect, SlideLayoutKind, TableCell,
+        TableRow,
     },
     write::write_pptx_bytes,
 };
@@ -76,7 +76,7 @@ impl Package {
                 format: ImageFormat::Png,
                 bytes: png().into(),
                 alt: "Harbour".into(),
-                crop: Crop::default(),
+                crop: Default::default(),
                 lock_ratio: true,
             },
         )
@@ -159,24 +159,18 @@ impl Package {
         )
     }
 
-    /// The same presentation with other names for its elements than PowerPoint
-    /// gives them, so that it is written anew when it is saved.
-    pub fn unusual(mut self) -> Self {
-        let path = "ppt/presentation.xml";
-        let text = self
-            .text(path)
-            .replace("<p:", "<q:")
-            .replace("</p:", "</q:")
-            .replace("xmlns:p=", "xmlns:q=");
-        self.0.insert(path.into(), text.into());
-        self
-    }
-
     pub fn open(&self) -> Deck {
         shara2e7_core::open(&self.bytes()).unwrap()
     }
 
     pub fn import(&self) -> DeckSession {
         DeckSession::import(&self.open(), |_| Ok(png())).unwrap().0
+    }
+
+    /// Import it like a file that can't be put together again.
+    pub fn import_apart(&self) -> DeckSession {
+        DeckSession::import_apart(&self.open(), |_| Ok(png()))
+            .unwrap()
+            .0
     }
 }

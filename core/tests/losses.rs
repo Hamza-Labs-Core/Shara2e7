@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #![cfg(not(target_arch = "wasm32"))]
-//! Whatever a save leaves out of an opened file is named, with its slides. A
-//! file that keeps all it has names nothing; the same content in a file that is
-//! put together in an unusual way is written anew, and named.
+//! Whatever a save leaves out of an opened file is named, with its slides.
 use shara2e7_core::{
     edit::DeckSession,
     loss::{Loss, LossKind, message},
@@ -19,13 +17,7 @@ const MAIN: &str = "ppt/presentation.xml";
 const END: &str = "</p:cSld></p:sld>";
 
 fn check(what: &str, package: Package, expected: &[(LossKind, &[usize])]) {
-    // Only these two can't stay in the package.
-    let kept = package.import();
-    let gone = [LossKind::Macros, LossKind::Signature];
-    for loss in kept.losses() {
-        assert!(gone.contains(&loss.kind), "{what}: {loss:?} is kept");
-    }
-    let losses = package.unusual().import().losses();
+    let losses = package.import_apart().losses();
     let expected: Vec<Loss> = expected
         .iter()
         .map(|(kind, slides)| Loss {
@@ -34,6 +26,14 @@ fn check(what: &str, package: Package, expected: &[(LossKind, &[usize])]) {
         })
         .collect();
     assert_eq!(losses, expected, "{what}");
+
+    // A file saved from its own parts loses only these.
+    let whole = package.import();
+    assert!(whole.slides().iter().all(|s| s.is_kept()), "{what}");
+    let gone = expected
+        .into_iter()
+        .filter(|loss| matches!(loss.kind, LossKind::Macros | LossKind::Signature));
+    assert_eq!(whole.losses(), gone.collect::<Vec<_>>(), "{what}");
 }
 
 #[test]
@@ -48,6 +48,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     let after = |path: &str, xml: &str| p().swap(path, END, &format!("</p:cSld>{xml}</p:sld>"));
     let steps = r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst/></p:cTn></p:par></p:tnLst></p:timing>"#;
 
+    check(
+        "a cropped picture",
+        p().swap(
+            S2,
+            "<a:stretch>",
+            r#"<a:srcRect l="10000" b="25000"/><a:stretch>"#,
+        ),
+        &[],
+    );
     check("animation", after(S3, steps), &[(Animations, &[3])]);
     check(
         "an empty root step",
@@ -325,6 +334,17 @@ fn content_of_the_whole_presentation_is_named() {
         );
     }
     check(
+        "signature",
+        p().part(
+            "",
+            "x1",
+            "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin",
+            "_xmlsignatures/origin.sigs",
+            "x",
+        ),
+        &[(Signature, whole)],
+    );
+    check(
         "properties",
         p().part("", "x1", "extended-properties", "docProps/app.xml", "<x/>"),
         &[(Properties, whole)],
@@ -368,7 +388,7 @@ fn slides_keep_their_losses_when_they_move() {
         END,
         "</p:cSld><p:transition><p:fade/></p:transition></p:sld>",
     );
-    let mut deck = package.unusual().import();
+    let mut deck = package.import_apart();
     let at = |deck: &DeckSession| {
         deck.losses()
             .iter()

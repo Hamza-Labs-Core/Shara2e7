@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Saving a file that holds more than the editor keeps asks first, and says
 //! what is lost. With `EDITOR_SNAPSHOTS=<folder>` the question is drawn there.
-use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
+use i_slint_backend_testing::{
+    AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
+};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{Command, EditorWindow, editor};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
-use std::{
-    io::{Cursor, Read, Write},
-    path::Path,
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 fn press(ui: &EditorWindow, text: impl Into<SharedString>) {
     let text = text.into();
@@ -47,32 +45,6 @@ fn window(deck: DeckSession) -> EditorWindow {
     ui
 }
 
-/// The presentation with other names for its elements than PowerPoint gives
-/// them. It is written anew when it is saved, and says what is lost.
-fn unusual(bytes: &[u8]) -> Vec<u8> {
-    let mut from = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut to = zip::ZipWriter::new(Cursor::new(vec![]));
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for i in 0..from.len() {
-        let mut file = from.by_index(i).unwrap();
-        let name = file.name().unwrap().into_owned();
-        let mut data = vec![];
-        file.read_to_end(&mut data).unwrap();
-        if name == "ppt/presentation.xml" {
-            data = String::from_utf8(data)
-                .unwrap()
-                .replace("<p:", "<q:")
-                .replace("</p:", "</q:")
-                .replace("xmlns:p=", "xmlns:q=")
-                .into();
-        }
-        to.start_file(name, options).unwrap();
-        to.write_all(&data).unwrap();
-    }
-    to.finish().unwrap().into_inner()
-}
-
 #[test]
 fn a_save_that_loses_content_asks_first() {
     slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
@@ -88,21 +60,20 @@ fn a_save_that_loses_content_asks_first() {
     assert_eq!(ui.get_losing(), "");
     ui.hide().unwrap();
 
-    // Neither has a file that keeps everything it has.
-    let file = include_bytes!("../../docs/Tideline.pptx");
-    let deck = shara2e7_core::open(file).unwrap();
-    let ui = window(shara2e7_slint::import_deck(&deck).unwrap().0);
-    ui.invoke_action(Command::Rectangle);
+    // A PowerPoint file keeps what it has.
+    let deck = shara2e7_core::open(include_bytes!("../../docs/Tideline.pptx")).unwrap();
+    let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
+    let ui = window(session);
     save(&ui);
     assert_eq!(ui.get_losing(), "");
     ui.hide().unwrap();
 
-    let deck = shara2e7_core::open(&unusual(file)).unwrap();
+    let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
     let ui = window(session);
     save(&ui);
     let text = ui.get_losing();
-    assert!(text.contains("Theme, slide masters and layouts"), "{text}");
+    assert!(text.contains("become pictures"), "{text}");
     assert!(labelled(&ui, "Save a copy") && labelled(&ui, "Cancel"));
     // The slide below takes no keys while the question is open.
     press(&ui, Key::PageDown);
@@ -131,6 +102,26 @@ fn a_save_that_loses_content_asks_first() {
         }
         ui.set_ui_rtl(false);
     }
+
+    // The question of an update asks too. Leaving the list goes back to it.
+    press(&ui, Key::Escape);
+    let answers = std::rc::Rc::new(std::cell::Cell::new(0));
+    let given = answers.clone();
+    ui.on_update_answer(move |_| given.set(given.get() + 1));
+    ui.set_update_asking(true);
+    // The words on a button carry its label too, and pressing them does nothing.
+    let button = ElementHandle::find_by_accessible_label(&ui, "Save")
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .last()
+        .unwrap();
+    button.invoke_accessible_default_action();
+    assert_eq!(ui.get_losing(), text);
+    press(&ui, Key::Escape);
+    assert_eq!(ui.get_losing(), "");
+    assert!(ui.get_update_asking() && answers.get() == 0);
+    assert!(labelled(&ui, "Don’t save"));
+    ui.set_update_asking(false);
+    save(&ui);
 
     // Escape, and Tab to Cancel, both leave without saving.
     press(&ui, Key::Escape);

@@ -331,25 +331,14 @@ impl<'a> Package<'a> {
     }
 
     /// A name like that of `path` that is not taken: slide3.xml, slide4.xml.
-    /// Its number is not taken by a file of another type either.
     pub(super) fn free(&self, path: &str) -> String {
         let (dir, file) = path.rsplit_once('/').map_or(("", path), |(d, f)| (d, f));
         let (stem, extension) = file.rsplit_once('.').unwrap_or((file, "bin"));
         let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
         let slash = if dir.is_empty() { "" } else { "/" };
-        let start = format!("{dir}{slash}{stem}");
-        let taken: HashSet<usize> = self
-            .parts
-            .keys()
-            .chain(&self.live)
-            .filter_map(|name| {
-                let (n, _) = name.strip_prefix(&start)?.split_once('.')?;
-                n.parse().ok()
-            })
-            .collect();
         (1..)
-            .find(|n| !taken.contains(n))
-            .map(|n| format!("{start}{n}.{extension}"))
+            .map(|n| format!("{dir}{slash}{stem}{n}.{extension}"))
+            .find(|name| !self.parts.contains_key(name) && !self.live.contains(name))
             .unwrap_or_default()
     }
 
@@ -358,7 +347,13 @@ impl<'a> Package<'a> {
         if let Some(path) = self.same(bytes) {
             return path;
         }
-        let path = self.free(&format!("ppt/media/image1.{extension}"));
+        // Counted over all formats, as PowerPoint does.
+        let taken = self.parts.keys().chain(&self.live).filter_map(|path| {
+            let name = path.strip_prefix("ppt/media/image")?;
+            name.split_once('.')?.0.parse::<u32>().ok()
+        });
+        let next = u64::from(taken.max().unwrap_or(0)) + 1;
+        let path = format!("ppt/media/image{next}.{extension}");
         self.parts.insert(path.clone(), bytes.clone());
         self.types.set(&path, kind);
         path

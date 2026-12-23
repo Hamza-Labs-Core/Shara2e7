@@ -8,9 +8,9 @@ Shara2e7 looks for a new version by itself. You can also check at any time.
 2. When a new version is ready, a bar under the title bar says **Version x.y.z is available.** Click **Update now**.
 3. Nothing is installed until you choose it. Each update is checked against the publisher's signature before it runs.
 
-- With unsaved changes, the bar says **Finish saving before updating.** Save first, then run **Check for updates** again.
+- With unsaved changes in any window, Shara2e7 asks whether to save first. **Cancel** in any window keeps them all open.
 - While the check runs, click **Cancel** in the bar to stop it.
-- While the update installs, you cannot edit. Shara2e7 opens again when the update is done.
+- While the update installs, you cannot edit. After it, every presentation you had open comes back at the same place.
 - To close the bar, click **Dismiss update notice**.
 
 ## Remove Shara2e7
@@ -34,7 +34,7 @@ You can still read and show the slides. To edit, make the file smaller, or use t
 
 ## Something is missing in the saved file
 
-Some things are left out of a saved file, and a box lists them before you save. Go back to the original file, and read [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+Macros, digital signatures and the content of slides that opened as pictures are not in a saved file. Go back to the original file, and read [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## A slide does not show
 

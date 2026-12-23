@@ -4,7 +4,7 @@ These things do not work in this version of Shara2e7.
 
 ## Files
 
-- **Everything of the original in the saved file.** Macros and digital signatures are always left out, and some files lose more. A box lists it before you save. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+- **Macros in the saved file.** A saved file does not hold them. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 - **Saving in formats other than `.pptx`.** You can open `.pptx` and `.odp` files. You can save only `.pptx`.
 - **Saving over a file.** Every save writes a new file. See [Save and export](07-save-and-export.md#a-save-never-replaces-a-file).
 - **Files over 32 MB.** They do not open.
@@ -12,14 +12,13 @@ These things do not work in this version of Shara2e7.
 
 ## Slides
 
-- **The parts of a slide that opens as a picture.** An OpenDocument slide, or a slide of an unusual PowerPoint file, can be one picture. You cannot change its parts one by one, here or in the saved file.
-- **Charts, SmartArt, video and sound.** You can move, resize, copy and delete them. You cannot change what is in them.
-- **Animations and transitions between slides.** The show goes from one slide to the next without them. They stay in a PowerPoint file you save, except those the box lists.
+- **The parts of a slide that opens as a picture.** Every OpenDocument slide is one picture. You cannot change its parts one by one, here or in the saved file.
+- **The inside of charts, SmartArt, video and sound.** You can move, resize, copy and delete them. You cannot change what is in them, and video and sound do not play.
+- **Animations and transitions between slides.** The show goes from one slide to the next without them. They stay in the saved file, except [a few](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Objects
 
-- **Inserting a picture.**
-- **Copying and pasting an object, or selecting more than one.**
+- **A table in a group.**
 - **Adding or deleting rows and columns of a table.**
 
 ## Text

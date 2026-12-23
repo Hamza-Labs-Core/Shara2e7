@@ -21,9 +21,9 @@ impl PptxSource {
         &self.parts
     }
 
-    /// What a save leaves out, given how the editor holds each slide.
-    pub(super) fn losses(&self, opened: &[loss::Opened]) -> Vec<loss::Found> {
-        loss::scan(&self.parts, &self.slides, opened)
+    /// What a save leaves out, given how each slide is held.
+    pub(super) fn losses(&self, held: &[loss::Held]) -> Vec<loss::Found> {
+        loss::scan(&self.parts, &self.slides, held)
     }
 
     pub(super) fn cache_key(&self, index: usize) -> Option<String> {

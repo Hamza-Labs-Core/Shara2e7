@@ -1,6 +1,6 @@
 # Save and export
 
-Shara2e7 saves PowerPoint files only, as `.pptx`. It writes a new file each time. For a PowerPoint file you opened, the new file keeps what was in it and changes only what you edited. A few things are still left out. See [What a saved file loses](#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint files only, as `.pptx`. It writes a new file each time and leaves the opened file as it is. See [What a saved file loses](#what-a-saved-file-loses).
 
 ## Save as
 
@@ -28,21 +28,19 @@ Export writes a copy of the presentation as it is now. The presentation keeps it
 
 ## What a saved file loses
 
-If the new file will leave something out, a box lists it before you choose a name, with the slides it is on. Click **Save a copy** to go on, or **Cancel** to go back. If nothing is left out, there is no box.
+A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation.
 
-From an ordinary PowerPoint file, these are left out:
+These are lost:
 
-- **Macros.**
-- **The digital signature.** It is for the file as it was, so it cannot stay in a changed one.
+- **Macros.** The new file is a `.pptx`, which cannot hold them.
+- **A digital signature.** It is only good for the file as it was.
 - **Animations of some edited paragraphs.** An animation stays with its paragraph when you add, delete or move other lines. When you join or replace paragraphs and Shara2e7 cannot tell which text the animation was for, it takes the animation away.
-- **A slide show setting such as "show slides 3 to 9".** It goes on to show the same slides when you add, delete or move slides. It is listed when one range can no longer say which slides to show.
+- **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
+- **Slides that opened as pictures.** They are saved as pictures. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
-These files lose more, and the box names each kind:
+A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", and every OpenDocument file, loses more: its design, animations and comments, for example.
 
-- **PowerPoint files that are put together in an unusual way**, such as those saved as "Strict Open XML Presentation". Their slides are written anew, so the design, fonts, animations, comments and more can go. Sometimes only some of the slides are affected.
-- **OpenDocument files.** Each slide becomes a picture. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
-
-Keep the original file when the box lists something you need.
+When something is lost, Shara2e7 says so before you save, with the slides it is on. Click **Save a copy** to go on, or **Cancel** to go back. Keep the original file if you need any of it.
 
 ## What Shara2e7 refuses
 

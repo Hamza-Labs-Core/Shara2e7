@@ -3,6 +3,7 @@
 //! element authoring, Arabic/RTL text support, and `.pptx` export integration.
 
 use crate::keep::{ElementOrigin, GroupOrigin, Layout, Origin, SlideOrigin};
+use crate::loss::Held;
 use anyhow::{Context, Result, bail, ensure};
 use image::ImageDecoder;
 use rosoom_core::Box2;
@@ -874,7 +875,7 @@ impl SlideElement {
 pub struct EditableSlide {
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
-    pub(crate) opened: Option<usize>,
+    pub opened: Option<usize>,
     pub hidden: bool,
     pub background: [u8; 4],
     pub notes: String,
@@ -1007,6 +1008,15 @@ impl DeckSession {
         Self::read(deck, &raster, false)
     }
 
+    /// Import a presentation the way one is that can't be put together again.
+    #[doc(hidden)]
+    pub fn import_apart(
+        deck: &crate::Deck,
+        raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
+    ) -> Result<(Self, bool)> {
+        Self::read(deck, &raster, false)
+    }
+
     fn read(
         deck: &crate::Deck,
         raster: &impl Fn(&crate::Slide) -> Result<Vec<u8>>,
@@ -1017,7 +1027,7 @@ impl DeckSession {
             width: first.page.width,
             height: first.page.height,
         })?;
-        let mut opened_as = vec![];
+        let mut held = vec![];
         let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
@@ -1058,17 +1068,16 @@ impl DeckSession {
                 new.origin = opened.slide.origin;
                 new.layout = opened.slide.layout;
                 session.origin = Some(deck.clone());
-                opened_as.push(crate::loss::Opened::Kept);
+                held.push(Held::Whole);
                 continue;
             }
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
             };
-            opened_as.push(if native.is_some() {
-                crate::loss::Opened::Objects
-            } else {
-                crate::loss::Opened::Picture
+            held.push(match native {
+                Some(_) => Held::Objects,
+                None => Held::Picture,
             });
             if let Some(source) = native {
                 session.set_slide_background(i, source.background)?;
@@ -1096,12 +1105,12 @@ impl DeckSession {
         }
         session.importing = false;
         session.losses = match &deck.inner.source {
-            crate::DeckSource::Pptx(src) => src.losses(&opened_as),
+            crate::DeckSource::Pptx(src) => src.losses(&held),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
             crate::DeckSource::Static(_) => vec![],
         };
         session.mark_clean();
-        Ok((session, opened_as.contains(&crate::loss::Opened::Picture)))
+        Ok((session, held.contains(&Held::Picture)))
     }
 
     /// What a save would leave out of the opened file, with the slides as

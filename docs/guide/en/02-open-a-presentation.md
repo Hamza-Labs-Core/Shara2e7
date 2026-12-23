@@ -24,7 +24,7 @@ In such a presentation, you can read, show the slides and follow links. You cann
 
 ## Slides that open as pictures
 
-Every OpenDocument slide opens as one picture. So can a slide of a PowerPoint file that is put together in an unusual way. A line says **Some slides opened as images, so individual elements can't be edited. Save to a new file.** Click **Dismiss** to close the line.
+Every OpenDocument slide opens as one picture. So does a slide of a PowerPoint file that is built in an unusual way. A line says **Some slides opened as images, so individual elements can't be edited. Save to a new file.** Click **Dismiss** to close the line.
 
 You can still write the speaker notes of such a slide, and place new objects on top of its picture.
 

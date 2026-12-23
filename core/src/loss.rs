@@ -279,6 +279,16 @@ struct Rel {
     target: Option<String>,
 }
 
+/// How the editor holds a slide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// With everything the file has on it.
+    Whole,
+    /// As the objects the editor knows.
+    Objects,
+    Picture,
+}
+
 struct Scan<'p> {
     parts: &'p Parts,
     found: BTreeSet<Found>,
@@ -286,20 +296,9 @@ struct Scan<'p> {
     slide: Option<usize>,
 }
 
-/// How the editor holds a slide of the file.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Opened {
-    /// With everything on it.
-    Kept,
-    /// As objects without the rest of the file.
-    Objects,
-    /// As one picture.
-    Picture,
-}
-
 /// Compare an opened file with what the writer keeps. `slides` holds the part
-/// of each slide.
-pub(crate) fn scan(parts: &Parts, slides: &[Option<String>], opened: &[Opened]) -> Vec<Found> {
+/// of each slide, `held` says how the editor holds it.
+pub(crate) fn scan(parts: &Parts, slides: &[Option<String>], held: &[Held]) -> Vec<Found> {
     let mut scan = Scan {
         parts,
         found: BTreeSet::new(),
@@ -310,14 +309,14 @@ pub(crate) fn scan(parts: &Parts, slides: &[Option<String>], opened: &[Opened]) 
     for (i, path) in slides.iter().enumerate() {
         let Some(path) = path else { continue };
         scan.slide = Some(i);
-        match opened.get(i) {
-            Some(Opened::Kept) => scan.beside(slides, opened, path),
-            how => scan.slide_part(path, how == Some(&Opened::Picture)),
+        match held.get(i) {
+            Some(Held::Whole) => scan.beside(slides, held, path),
+            held => scan.slide_part(path, held == Some(&Held::Picture)),
         }
     }
     scan.slide = None;
-    if opened.contains(&Opened::Kept) {
-        scan.kept_package(opened);
+    if held.contains(&Held::Whole) {
+        scan.kept_package(held);
     } else {
         scan.package();
     }
@@ -360,10 +359,10 @@ impl Scan<'_> {
     }
 
     /// A slide that is kept loses its links to those that are written anew.
-    fn beside(&mut self, slides: &[Option<String>], opened: &[Opened], path: &str) {
+    fn beside(&mut self, slides: &[Option<String>], held: &[Held], path: &str) {
         for rel in self.rels(path) {
             let anew = |(i, slide): (usize, &Option<String>)| {
-                *slide == rel.target && opened.get(i) != Some(&Opened::Kept)
+                *slide == rel.target && held.get(i) != Some(&Held::Whole)
             };
             if rel.kind == "slide" && slides.iter().enumerate().any(anew) {
                 self.lost(LossKind::Links);
@@ -372,17 +371,11 @@ impl Scan<'_> {
     }
 
     /// The opened package stays, but for what can't be in an edited `.pptx`.
-    fn kept_package(&mut self, opened: &[Opened]) {
+    fn kept_package(&mut self, held: &[Held]) {
         use LossKind::*;
-        if self.rels(MAIN).iter().any(|rel| rel.kind == "vbaProject") {
-            self.lost(Macros);
-        }
-        // Its kind is .../digital-signature/origin.
-        if self.rels("").iter().any(|rel| rel.kind == "origin") {
-            self.lost(Signature);
-        }
-        for (i, how) in opened.iter().enumerate() {
-            if *how != Opened::Kept {
+        self.taken_out();
+        for (i, how) in held.iter().enumerate() {
+            if *how != Held::Whole {
                 // It gets an empty layout of the file.
                 self.slide = Some(i);
                 self.lost(Design);
@@ -394,7 +387,7 @@ impl Scan<'_> {
             .get(MAIN)
             .and_then(|b| parse(b))
             .is_some_and(|doc| doc.root_element().child("custShowLst").is_element());
-        if shows && opened.iter().any(|how| *how != Opened::Kept) {
+        if shows && held.iter().any(|how| *how != Held::Whole) {
             self.lost(CustomShows);
         }
     }
@@ -540,13 +533,12 @@ impl Scan<'_> {
             | "ext" | "prstGeom" | "avLst" | "solidFill" | "ln" | "txBody" | "bodyPr" | "p"
             | "pPr" | "r" | "t" | "buNone" | "buChar" | "graphic" | "graphicData" | "tbl"
             | "tblPr" | "tblGrid" | "gridCol" | "tr" | "tc" | "tcPr" | "blipFill" | "blip"
-            | "stretch" | "fillRect" | "effectLst" | "noAutofit" | "AlternateContent"
-            | "Choice" | "Fallback" => {}
-            "grpSp" | "chOff" | "chExt" | "srcRect" => {}
+            | "srcRect" | "stretch" | "fillRect" | "effectLst" | "noAutofit"
+            | "AlternateContent" | "Choice" | "Fallback" => {}
             "noFill" if matches!(parent, "spPr" | "ln") => {}
             // The whole slide's own frame, always the same.
             "grpSpPr" if parent == "spTree" => return,
-            "grpSpPr" => {}
+            "grpSp" | "grpSpPr" | "chOff" | "chExt" => {}
             "rPr" => return self.run(n),
             // Written with the colour it stands for.
             "srgbClr" | "sysClr" | "prstClr" | "hslClr" | "scrgbClr" => return,
@@ -694,6 +686,17 @@ impl Scan<'_> {
                     _ => self.lost(LossKind::Other),
                 }
             }
+        }
+    }
+
+    /// What never goes into a saved file.
+    fn taken_out(&mut self) {
+        if self.rels(MAIN).iter().any(|rel| rel.kind == "vbaProject") {
+            self.lost(LossKind::Macros);
+        }
+        let signed = |path: &String| path.starts_with("_xmlsignatures/");
+        if self.rels("").iter().any(|rel| rel.kind == "origin") || self.parts.keys().any(signed) {
+            self.lost(LossKind::Signature);
         }
     }
 
@@ -910,7 +913,11 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
             let own = ["Shape", "Image", "Table", "Group"]
                 .iter()
                 .any(|kind| given.is_some_and(|id| value == format!("{kind} {id}")));
-            let frame = n.parent().is_some_and(|p| p.tag() == "nvGrpSpPr");
+            let frame = n
+                .parent()
+                .filter(|p| p.tag() == "nvGrpSpPr")
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.tag() == "spTree");
             return (!own && !frame && !value.is_empty()).then_some(Names);
         }
         ("cNvPr", "descr") => {
