@@ -235,8 +235,12 @@ struct App {
 
 impl App {
     fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("shara2e7-windows-{name}-{}", std::process::id()));
+        // Windows can name the temporary folder in short, like RUNNER~1. The
+        // Kit knows the windows of the app by the real path of the program.
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("shara2e7-windows-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("install")).unwrap();
         fs::create_dir_all(root.join("staging")).unwrap();
