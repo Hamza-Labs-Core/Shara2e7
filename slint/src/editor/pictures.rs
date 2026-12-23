@@ -214,7 +214,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
     });
 
     let shared = state.clone();
-    ui.on_whole_picture(move || {
+    // The key only tells the view when the picture is another one.
+    ui.on_whole_picture(move |_key| {
         let s = shared.borrow();
         let Ok(ElementKind::Image { bytes, .. }) = s.element().map(|el| &el.kind) else {
             return Image::default();

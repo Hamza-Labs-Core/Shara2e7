@@ -27,7 +27,7 @@ export struct Selection {
     font-name: string, bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
     size: float, ink: color, fill: color, stroke: color,
     // A picture, and the parts cut from it as fractions of the whole.
-    picture: bool, locked: bool,
+    picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
 }
 
@@ -108,7 +108,7 @@ export component EditorWindow inherits Window {
     callback nudge(float, float);
     callback describe(string);
     callback select-next(bool) -> bool;
-    callback whole-picture() -> image;
+    pure callback whole-picture(string) -> image;
     public function ask-path() {
         writing = true; target.text = ""; target.focus();
     }
@@ -812,7 +812,7 @@ export component EditorWindow inherits Window {
                         // While cropping, the parts cut away show faintly. The
                         // software renderer cannot turn them with the picture.
                         if root.cropping && root.selection.angle == 0: Image {
-                            source: root.whole-picture();
+                            source: root.whole-picture(root.selection.picture-key);
                             image-fit: fill; opacity: 0.45;
                             x: slide.x + (root.selection.left - root.selection.crop-left * drag.whole-w + (drag.resizing ? 0 : drag.dx)) * stage.unit;
                             y: slide.y + (root.selection.top - root.selection.crop-top * drag.whole-h + (drag.resizing ? 0 : drag.dy)) * stage.unit;

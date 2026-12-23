@@ -200,12 +200,14 @@ impl State {
                 }
                 ElementKind::Image {
                     alt,
+                    bytes,
                     crop,
                     lock_ratio,
                     ..
                 } => {
                     s.picture = true;
                     s.locked = *lock_ratio;
+                    s.picture_key = format!("{:p}", bytes.as_ptr()).into();
                     (s.crop_left, s.crop_top) = (crop.left, crop.top);
                     (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
                     description = alt;

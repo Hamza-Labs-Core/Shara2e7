@@ -3,8 +3,7 @@
 //! strict XML escaping, and atomic exclusive-creation saving.
 
 use crate::edit::{
-    DeckSession, EditableSlide, ElementKind, ImageFormat, ShapeKind, SlideElement, TextAlign,
-    TextParagraph,
+    DeckSession, EditableSlide, ElementKind, ShapeKind, SlideElement, TextAlign, TextParagraph,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::bail;
@@ -826,7 +825,7 @@ mod common;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::SlideAspect;
+    use crate::edit::{ImageFormat, SlideAspect};
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
     use crate::edit::{SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
