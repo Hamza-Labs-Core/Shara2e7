@@ -325,8 +325,8 @@ export component EditorWindow inherits Window {
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
-        { id: 50, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
-        { id: 51, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
+        { id: 52, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
+        { id: 53, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -389,7 +389,7 @@ export component EditorWindow inherits Window {
         if root.update-installing { return; }
         if id == 0 { save(false); }
         else if id == 1 { save(true); }
-        else if id == 50 || id == 51 { root.request-print(id == 51); }
+        else if id == 52 || id == 53 { root.request-print(id == 53); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
         else if id == 6 { run(Command.blank); } else if id == 7 { run(Command.title); }
