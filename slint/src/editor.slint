@@ -16,15 +16,19 @@ import { UpdateBar } from "update-banner.slint";
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, table, front, back, remove-element,
-    bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet
+    bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
+    forward, backward, lock-ratio, reset-crop
 }
-export enum Geometry { left, top, width, height, angle }
+export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
 export enum Paint { background, ink, stroke, fill }
 export struct Selection {
     active: bool, shape: bool, writable: bool, cell: string,
     left: float, top: float, w: float, h: float, angle: float,
     font-name: string, bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
     size: float, ink: color, fill: color, stroke: color,
+    // A picture, and the parts cut from it as fractions of the whole.
+    picture: bool, locked: bool,
+    crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
 }
 
 export component EditorWindow inherits Window {
@@ -87,6 +91,44 @@ export component EditorWindow inherits Window {
     in property <Selection> selection;
     in-out property <string> notes;
     in-out property <string> body;
+    /// What a screen reader says about the selected picture.
+    in-out property <string> description;
+    /// The handles cut the selected picture instead of resizing it.
+    in-out property <bool> cropping;
+    /// A file is held over the window.
+    in-out property <bool> dropping;
+    /// The typed path is for a picture. 1: a new one, 2: in place of the selected one.
+    in-out property <int> picking;
+    callback pick-picture(bool);
+    callback picture-chosen(string, bool, bool);
+    callback use-picture(string, bool) -> bool;
+    callback paste();
+    callback crop-to(float, float, float, float);
+    callback crop-pan(float, float);
+    callback nudge(float, float);
+    callback describe(string);
+    callback select-next(bool) -> bool;
+    callback whole-picture() -> image;
+    public function ask-path() {
+        writing = true; target.text = ""; target.focus();
+    }
+    function stop-writing() { root.writing = false; root.confirm-close = false; root.picking = 0; keys.focus(); }
+    function pick(replace: bool) {
+        if root.update-installing { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        if replace && !root.selection.picture { root.ask-for-picture(); return; }
+        keys.focus(); root.inline-open = false; root.cropping = false;
+        root.pick-picture(replace);
+    }
+    function crop() {
+        if root.update-installing { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        if !root.selection.picture { root.ask-for-picture(); return; }
+        keys.focus(); root.cropping = !root.cropping;
+    }
+    function ask-for-picture() {
+        root.error = root.ui-rtl ? "حدّد صورة أولًا." : "Select a picture first.";
+    }
     in property <image> frame;
     in property <int> epoch;
 
@@ -122,6 +164,7 @@ export component EditorWindow inherits Window {
         || root.body-focused
         || root.geo-focused
         || root.pending-edit
+        || root.cropping
         || root.modal
         || root.presenting
         || drag.moving;
@@ -142,8 +185,12 @@ export component EditorWindow inherits Window {
             root.geo-h-focused = false;
             root.geo-angle-focused = false;
         }
-        if !root.selection.writable {
+        if !root.selection.writable && !root.selection.picture {
             root.body-focused = false;
+        }
+        if !root.selection.picture {
+            root.crop-focused = false;
+            root.cropping = false;
         }
     }
     changed update-installing => {
@@ -165,7 +212,7 @@ export component EditorWindow inherits Window {
     in property <image> preview;
     in property <int> following: -1;
     callback show-step(int, bool);
-    changed presenting => { inline-open = false; keys.focus(); }
+    changed presenting => { inline-open = false; cropping = false; keys.focus(); }
     in property <int> completed;
     callback draft(Geometry, string) -> int;
     callback finish(int);
@@ -200,9 +247,10 @@ export component EditorWindow inherits Window {
     private property <bool> geo-w-focused;
     private property <bool> geo-h-focused;
     private property <bool> geo-angle-focused;
+    private property <bool> crop-focused;
     private property <bool> geo-focused:
         root.geo-x-focused || root.geo-y-focused || root.geo-w-focused
-        || root.geo-h-focused || root.geo-angle-focused;
+        || root.geo-h-focused || root.geo-angle-focused || root.crop-focused;
     private property <bool> asking: about-open || link != "";
     private property <bool> modal: writing || confirm-close || asking;
     function answer(open: bool) {
@@ -234,12 +282,17 @@ export component EditorWindow inherits Window {
         if root.read-only { root.read-only-notice = true; return; }
         if !flush() { return; }
         exporting = export-copy;
+        picking = 0;
         writing = true;
         target.text = root.default-save-target(export-copy);
         target.focus(); target.select-all();
     }
     function submit() {
         if root.update-installing { return; }
+        if picking != 0 {
+            if use-picture(target.text, picking == 2) { stop-writing(); }
+            return;
+        }
         if save-to(target.text, exporting) { writing = false; keys.focus(); }
     }
     // Every entry is an existing command of the editor; nothing here is new.
@@ -292,6 +345,12 @@ export component EditorWindow inherits Window {
         { id: 45, ar: "الشريحة السابقة", en: "Previous slide", keys: "PgUp" },
         { id: 47, ar: "خط Alexandria", en: "Font Alexandria", keys: "" },
         { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
+        { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
+        { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
+        { id: 52, ar: "اقتصاص الصورة", en: "Crop picture", keys: "" },
+        { id: 53, ar: "تقديم العنصر خطوة", en: "Bring element forward", keys: "" },
+        { id: 54, ar: "تأخير العنصر خطوة", en: "Send element backward", keys: "" },
+        { id: 55, ar: "لصق", en: "Paste", keys: "Ctrl+V" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
@@ -332,6 +391,10 @@ export component EditorWindow inherits Window {
         else if id == 41 { zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; keys.focus(); }
         else if id == 42 { toggle-theme(); keys.focus(); } else if id == 43 { toggle-language(); keys.focus(); }
         else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
+        else if id == 50 { pick(false); } else if id == 51 { pick(true); }
+        else if id == 52 { crop(); }
+        else if id == 53 { run(Command.forward); } else if id == 54 { run(Command.backward); }
+        else if id == 55 { keys.focus(); root.cropping = false; paste(); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
@@ -340,6 +403,7 @@ export component EditorWindow inherits Window {
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
         inline-open = false;
+        cropping = false;
         root.body-focused = false;
         root.geo-x-focused = false;
         root.geo-y-focused = false;
@@ -418,6 +482,9 @@ export component EditorWindow inherits Window {
             }
         }
         keys := FocusScope {
+            property <float> step;
+            property <float> across;
+            property <float> along;
             x: 0px;
             y: Tokens.titlebar-height + update-banner.height;
             width: parent.width;
@@ -439,7 +506,7 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if root.modal {
-                    if e.text == Key.Escape { root.writing = false; root.confirm-close = false; keys.focus(); return accept; }
+                    if e.text == Key.Escape { root.stop-writing(); return accept; }
                     return reject;
                 }
                 if update-banner.shown && ((e.text == Key.F6 && e.modifiers.shift)
@@ -453,12 +520,32 @@ export component EditorWindow inherits Window {
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
                 }
-                if e.text == Key.Escape { root.inline-open = false; keys.focus(); return accept; }
+                if e.text == Key.Escape { root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
                 return reject;
             }
             key-pressed(e) => {
                 if root.update-installing || root.modal { return reject; }
                 if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
+                if e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") { root.cropping = false; root.paste(); return accept; }
+                // With the keyboard on the slide, Tab goes from object to
+                // object and leaves after the last. Arrows move the object,
+                // or the picture behind its crop frame.
+                if keys.has-focus && !e.modifiers.alt && !e.modifiers.meta {
+                    if !e.modifiers.control && (e.text == Key.Tab || e.text == Key.Backtab) {
+                        root.cropping = false;
+                        return root.select-next(e.text == Key.Tab && !e.modifiers.shift) ? accept : reject;
+                    }
+                    if root.cropping && e.text == Key.Return { root.cropping = false; return accept; }
+                    if root.selection.active && !root.locked
+                        && (e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                        keys.step = e.modifiers.control ? 1 : 8;
+                        keys.across = e.text == Key.LeftArrow ? -keys.step : e.text == Key.RightArrow ? keys.step : 0;
+                        keys.along = e.text == Key.UpArrow ? -keys.step : e.text == Key.DownArrow ? keys.step : 0;
+                        if root.cropping { root.crop-pan(keys.across, keys.along); }
+                        else { root.nudge(keys.across, keys.along); }
+                        return accept;
+                    }
+                }
                 if e.text == Key.PageDown && root.current + 1 < root.count { root.navigate(root.current + 1); return accept; }
                 if e.text == Key.PageUp && root.current > 0 { root.navigate(root.current - 1); return accept; }
                 // With nothing selected, the reading keys turn the slides.
@@ -525,6 +612,7 @@ export component EditorWindow inherits Window {
                     IconButton { icon: InsertIcons.text-box; text: root.ui-rtl ? "مربع نص" : "Text box"; enabled: !root.locked; clicked => { root.run(Command.text-box); } }
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
+                    IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
                     shapes := PopupWindow {
                         x: shape-button.x; y: 40px; width: 158px; height: 162px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
@@ -651,11 +739,22 @@ export component EditorWindow inherits Window {
                             property <float> dy: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
                             property <float> cosine: Math.cos(root.selection.angle * 1deg);
                             property <float> sine: Math.sin(root.selection.angle * 1deg);
-                            property <float> dw: hx == 0 ? 0 : max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
-                            property <float> dh: hy == 0 ? 0 : max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
+                            // How far the pointer pulls each side, and how far it goes:
+                            // a corner of a locked picture keeps the proportions,
+                            // and a crop ends at the edge of the picture.
+                            property <float> pull-w: hx == 0 ? 0 : max(8 - root.selection.w, hx * (dx * cosine + dy * sine));
+                            property <float> pull-h: hy == 0 ? 0 : max(8 - root.selection.h, hy * (dy * cosine - dx * sine));
+                            property <bool> even: hx != 0 && hy != 0 && root.selection.locked && !root.cropping;
+                            property <float> growth: max(pull-w / max(1, root.selection.w), pull-h / max(1, root.selection.h));
+                            property <float> whole-w: root.selection.w / max(0.001, 1 - root.selection.crop-left - root.selection.crop-right);
+                            property <float> whole-h: root.selection.h / max(0.001, 1 - root.selection.crop-top - root.selection.crop-bottom);
+                            property <float> room-w: root.cropping ? max(0, hx < 0 ? root.selection.crop-left : root.selection.crop-right) * whole-w : 100000;
+                            property <float> room-h: root.cropping ? max(0, hy < 0 ? root.selection.crop-top : root.selection.crop-bottom) * whole-h : 100000;
+                            property <float> dw: even ? growth * root.selection.w : min(room-w, pull-w);
+                            property <float> dh: even ? growth * root.selection.h : min(room-h, pull-h);
                             property <bool> resizing: hx != 0 || hy != 0;
-                            property <float> left: root.selection.left + (resizing ? (dw * hx * cosine - dh * hy * sine - dw) / 2 : dx);
-                            property <float> top: root.selection.top + (resizing ? (dw * hx * sine + dh * hy * cosine - dh) / 2 : dy);
+                            property <float> left: root.selection.left + (resizing ? (dw * hx * cosine - dh * hy * sine - dw) / 2 : root.cropping ? 0 : dx);
+                            property <float> top: root.selection.top + (resizing ? (dw * hx * sine + dh * hy * cosine - dh) / 2 : root.cropping ? 0 : dy);
                             property <float> local-x: (self.mouse-x - slide.x) / stage.unit - root.selection.left - root.selection.w / 2;
                             property <float> local-y: (self.mouse-y - slide.y) / stage.unit - root.selection.top - root.selection.h / 2;
                             property <float> rx: (local-x * cosine + local-y * sine);
@@ -675,7 +774,11 @@ export component EditorWindow inherits Window {
                                         if abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px &&
                                             (abs(rx) * stage.unit <= 6px || self.hx != 0) { self.hy = ry < 0 ? -1 : 1; }
                                     }
-                                    if !resizing { root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
+                                    if root.cropping && !resizing && abs(rx) <= root.selection.w / 2 && abs(ry) <= root.selection.h / 2 {
+                                        moving = true;
+                                        return;
+                                    }
+                                    if !resizing { root.cropping = false; root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
                                     moving = root.selection.active;
                                 }
                                 if e.kind == PointerEventKind.up && linking {
@@ -687,7 +790,9 @@ export component EditorWindow inherits Window {
                                 }
                                 if e.kind == PointerEventKind.up {
                                     if moving && (abs(dx) + abs(dy)) * stage.unit > 2px {
-                                        root.bounds(left, top, root.selection.w + dw, root.selection.h + dh);
+                                        if !root.cropping { root.bounds(left, top, root.selection.w + dw, root.selection.h + dh); }
+                                        else if resizing { root.crop-to(left, top, root.selection.w + dw, root.selection.h + dh); }
+                                        else { root.crop-pan(dx, dy); }
                                     }
                                     moving = false; hx = 0; hy = 0;
                                 }
@@ -701,7 +806,21 @@ export component EditorWindow inherits Window {
                             }
                             double-clicked => {
                                 if !root.locked && root.selection.shape { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
+                                else if !root.locked && root.selection.picture { root.crop(); }
                             }
+                        }
+                        // While cropping, the parts cut away show faintly. The
+                        // software renderer cannot turn them with the picture.
+                        if root.cropping && root.selection.angle == 0: Image {
+                            source: root.whole-picture();
+                            image-fit: fill; opacity: 0.45;
+                            x: slide.x + (root.selection.left - root.selection.crop-left * drag.whole-w + (drag.resizing ? 0 : drag.dx)) * stage.unit;
+                            y: slide.y + (root.selection.top - root.selection.crop-top * drag.whole-h + (drag.resizing ? 0 : drag.dy)) * stage.unit;
+                            width: drag.whole-w * stage.unit; height: drag.whole-h * stage.unit;
+                        }
+                        if root.dropping: Rectangle {
+                            x: slide.x - 4px; y: slide.y - 4px; width: slide.width + 8px; height: slide.height + 8px;
+                            border-width: 3px; border-color: Tokens.accent; border-radius: 12px;
                         }
                         outline := Rectangle {
                             visible: root.selection.active;
@@ -728,7 +847,7 @@ export component EditorWindow inherits Window {
                                 property <float> v: floor(i / 3) - 1;
                                 x: outline.width / 2 + root.offset-x(u,v) - 4px;
                                 y: outline.height / 2 + root.offset-y(u,v) - 4px;
-                                width: 8px; height: 8px; background: white;
+                                width: 8px; height: 8px; background: root.cropping ? Tokens.accent : white;
                                 border-width: 1px; border-color: Tokens.accent;
                             }
                             Rectangle {
@@ -793,11 +912,62 @@ export component EditorWindow inherits Window {
                                     Strip {
                                         height: 30px;
                                         IconButton { icon: SlideIcons.bring-front; text: root.ui-rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.locked; clicked => { root.run(Command.front); } }
+                                        IconButton { icon: SlideIcons.forward; text: root.ui-rtl ? "تقديم خطوة" : "Bring forward"; enabled: !root.locked; clicked => { root.run(Command.forward); } }
+                                        IconButton { icon: SlideIcons.backward; text: root.ui-rtl ? "تأخير خطوة" : "Send backward"; enabled: !root.locked; clicked => { root.run(Command.backward); } }
                                         IconButton { icon: SlideIcons.send-back; text: root.ui-rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.locked; clicked => { root.run(Command.back); } }
                                         IconButton { icon: EditIcons.delete; destructive: true; text: root.ui-rtl ? "حذف العنصر" : "Delete element"; shortcut: "Delete"; enabled: !root.locked; clicked => { root.run(Command.remove-element); } }
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
+                                if root.selection.picture: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.ui-rtl ? "الصورة" : "Picture"; }
+                                    Strip {
+                                        height: 30px;
+                                        IconButton { icon: EditIcons.crop; text: root.ui-rtl ? "اقتصاص" : "Crop"; checked: root.cropping; enabled: !root.locked; clicked => { root.crop(); } }
+                                        IconButton { icon: EditIcons.refresh; text: root.ui-rtl ? "استبدال الصورة" : "Replace picture"; enabled: !root.locked; clicked => { root.pick(true); } }
+                                        IconButton { icon: AppIcons.lock; text: root.ui-rtl ? "قفل التناسب" : "Lock proportions"; checked: root.selection.locked; enabled: !root.locked; clicked => { root.run(Command.lock-ratio); } }
+                                        IconButton { icon: EditIcons.undo; directional: true; text: root.ui-rtl ? "إلغاء الاقتصاص" : "Remove crop";
+                                            enabled: !root.locked && (root.selection.crop-left != 0 || root.selection.crop-top != 0 || root.selection.crop-right != 0 || root.selection.crop-bottom != 0);
+                                            clicked => { root.run(Command.reset-crop); } }
+                                    }
+                                    Caption { text: root.ui-rtl ? "الاقتصاص من الحواف" : "Cut from the edges"; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Caption { text: root.ui-rtl ? "اليسار" : "Left"; width: 80px; }
+                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص اليسار" : "Crop left"); value: root.selection.crop-left * 100; completed: root.completed; enabled: !root.locked;
+                                                focus-changed(f) => { root.crop-focused = f; }
+                                                draft(t) => { return root.draft(Geometry.crop-left, t); }
+                                                finish(id) => { root.finish(id); } }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Caption { text: root.ui-rtl ? "الأعلى" : "Top"; width: 80px; }
+                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص الأعلى" : "Crop top"); value: root.selection.crop-top * 100; completed: root.completed; enabled: !root.locked;
+                                                focus-changed(f) => { root.crop-focused = f; }
+                                                draft(t) => { return root.draft(Geometry.crop-top, t); }
+                                                finish(id) => { root.finish(id); } }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Caption { text: root.ui-rtl ? "اليمين" : "Right"; width: 80px; }
+                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص اليمين" : "Crop right"); value: root.selection.crop-right * 100; completed: root.completed; enabled: !root.locked;
+                                                focus-changed(f) => { root.crop-focused = f; }
+                                                draft(t) => { return root.draft(Geometry.crop-right, t); }
+                                                finish(id) => { root.finish(id); } }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Caption { text: root.ui-rtl ? "الأسفل" : "Bottom"; width: 80px; }
+                                            NumberField { label: "%"; name: (root.ui-rtl ? "اقتصاص الأسفل" : "Crop bottom"); value: root.selection.crop-bottom * 100; completed: root.completed; enabled: !root.locked;
+                                                focus-changed(f) => { root.crop-focused = f; }
+                                                draft(t) => { return root.draft(Geometry.crop-bottom, t); }
+                                                finish(id) => { root.finish(id); } }
+                                        }
+                                    Caption { text: root.ui-rtl ? "الوصف" : "Description"; }
+                                    Memo { height: 76px; value <=> root.description; name: root.ui-rtl ? "وصف الصورة" : "Picture description"; enabled: !root.locked;
+                                        focus-changed(f) => { root.body-focused = f; } edited(t) => { root.describe(t); } }
+                                }
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
@@ -892,6 +1062,7 @@ export component EditorWindow inherits Window {
                         padding: 18px; spacing: 12px;
                         Text {
                             text: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
+                                : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
                             color: Tokens.ink; font-size: 13.5px; font-weight: 600;
@@ -907,10 +1078,10 @@ export component EditorWindow inherits Window {
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
-                            IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.writing = false; root.confirm-close = false; keys.focus(); } }
+                            IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.stop-writing(); } }
                         }
                     }
                 }

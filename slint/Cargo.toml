@@ -10,6 +10,9 @@ anyhow.workspace=true
 shara2e7-core={path="../core"}
 shara2e7-render={path="../render"}
 slint.workspace=true
+# Pictures and files from the clipboard, read only when the user pastes.
+arboard={version="3.7",default-features=false,features=["image-data"]}
+image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp"]}
 # The Maktab chrome shared by every suite app: title bar, tokens, window
 # behaviour, suite switcher, command field and Snap Layouts. Desktop only: the
 # wasm32 core and render crates never depend on it.

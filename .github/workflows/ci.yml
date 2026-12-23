@@ -59,6 +59,16 @@ jobs:
       - run: cargo test --release --locked -j 4
         env:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
+          PPTX_OUT: ${{ runner.temp }}/saved
+      - name: Check saved presentations with the Open XML SDK
+        if: runner.os == 'Linux'
+        run: dotnet run --project packaging/validate -- "$RUNNER_TEMP/saved"
+      - name: Draw the picture tools at 2x
+        if: runner.os == 'Linux'
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+          PICTURE_SHOTS: ${{ runner.temp }}/editor
+        run: cargo test --release --locked -j 2 -p shara2e7-slint --test picture_shots -- --ignored
       - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:

@@ -253,10 +253,7 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
         let mut img_rids: Vec<(usize, String)> = Vec::new();
         for (el_idx, el) in slide.elements.iter().enumerate() {
             if let ElementKind::Image { format, bytes, .. } = &el.kind {
-                let ext = match format {
-                    ImageFormat::Png => "png",
-                    ImageFormat::Jpeg => "jpg",
-                };
+                let ext = format.extension();
                 let filename = format!("image{next_img}.{ext}");
                 next_img += 1;
                 let rid = format!("rId{next_rid}");
@@ -473,7 +470,7 @@ fn build_rels_xml(entries: &[(String, &str, String)]) -> String {
 
 fn build_content_types(slides: &[EditableSlide]) -> String {
     let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="{NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="{NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#
     );
     for (idx, slide) in slides.iter().enumerate() {
         let n = idx + 1;
@@ -727,7 +724,12 @@ fn append_element_xml(
             }
             out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         }
-        ElementKind::Image { alt, .. } => {
+        ElementKind::Image {
+            alt,
+            crop,
+            lock_ratio,
+            ..
+        } => {
             if let Some(rid) = img_rid {
                 *nodes = nodes.saturating_add(18);
                 let _ = write!(
@@ -735,9 +737,30 @@ fn append_element_xml(
                     r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
                 );
                 append_xml_escaped(out, alt, *nodes)?;
+                let locks = if *lock_ratio {
+                    r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>"#
+                } else {
+                    "<p:cNvPicPr/>"
+                };
+                let mut cuts = String::new();
+                if !crop.is_none() {
+                    cuts.push_str("<a:srcRect");
+                    for (side, cut) in [
+                        ("l", crop.left),
+                        ("t", crop.top),
+                        ("r", crop.right),
+                        ("b", crop.bottom),
+                    ] {
+                        let cut = (cut * 100_000.).round() as i32;
+                        if cut != 0 {
+                            let _ = write!(cuts, r#" {side}="{cut}""#);
+                        }
+                    }
+                    cuts.push_str("/>");
+                }
                 let _ = write!(
                     out,
-                    r#""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+                    r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/>{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
                 );
             }
         }
@@ -866,6 +889,8 @@ mod tests {
                 format: ImageFormat::Png,
                 bytes: Arc::from(tiny_png()),
                 alt: "Sample PNG".into(),
+                crop: Default::default(),
+                lock_ratio: true,
             },
         )
         .unwrap();
@@ -975,6 +1000,8 @@ mod tests {
                 format: ImageFormat::Png,
                 bytes: Arc::from(bad_png),
                 alt: "corrupt".into(),
+                crop: Default::default(),
+                lock_ratio: true,
             },
         );
         assert!(bad_res.is_err());
@@ -992,6 +1019,8 @@ mod tests {
                     format: ImageFormat::Png,
                     bytes: Arc::from(png_bytes.clone()),
                     alt: "ok".into(),
+                    crop: Default::default(),
+                    lock_ratio: true,
                 },
             )
             .unwrap();

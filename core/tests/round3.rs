@@ -885,7 +885,8 @@ fn editor_warns_and_uses_viewer_for_modified_pictures() {
     use shara2e7_core::edit::{DeckSession, ElementKind};
     for (effect, crop, inset, mask) in [
         (r#"<alphaModFix amt="40000"/>"#, "", "", "rect"),
-        ("", r#"<srcRect t="5000"/>"#, "", "rect"),
+        // Nothing is left of the picture.
+        ("", r#"<srcRect t="60000" b="60000"/>"#, "", "rect"),
         ("", "", r#"l="20000""#, "rect"),
         ("", "", "", "ellipse"),
     ] {

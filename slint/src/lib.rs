@@ -2,15 +2,17 @@
 //! The editor window of Shara2e7. Import Slides from viewer.slint to embed the
 //! viewer in another app.
 mod chrome;
+pub mod clipboard;
 mod editor;
 #[cfg(test)]
 mod icons_tests;
+mod picker;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]
 mod titlebar_tests;
 pub mod update;
-pub use editor::{editor, editor_with_updater, import_deck, open_deck};
+pub use editor::{editor, editor_with_clipboard, editor_with_updater, import_deck, open_deck};
 
 use anyhow::Result;
 use shara2e7_core::{Deck, Slide};
