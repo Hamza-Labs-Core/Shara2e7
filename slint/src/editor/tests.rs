@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use shara2e7_core::edit::SlideAspect;
+use shara2e7_core::{edit::SlideAspect, write::write_pptx_bytes};
 use std::time::Duration;
 
 fn window() -> EditorWindow {
