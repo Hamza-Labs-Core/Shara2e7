@@ -434,17 +434,21 @@ pub fn save_pptx_atomic(
     write_bytes_atomic(&bytes, target, protected_input, allow_overwrite)
 }
 
-/// Return `true` if `a` and `b` denote the same file (direct equality, canonical path, or inode).
+/// Return `true` if `a` and `b` are the same path, also when written another way.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+        || fs::canonicalize(a)
+            .ok()
+            .zip(fs::canonicalize(b).ok())
+            .is_some_and(|(ca, cb)| ca == cb)
+}
+
+/// Return `true` if `a` and `b` denote the same file: hard links are one file. Only to refuse
+/// something. Two files can share a number on some drives, so it must never permit a write.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn same_file_identity(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    if fs::canonicalize(a)
-        .ok()
-        .zip(fs::canonicalize(b).ok())
-        .is_some_and(|(ca, cb)| ca == cb)
-    {
+    if same_path(a, b) {
         return true;
     }
     #[cfg(unix)]
@@ -458,7 +462,26 @@ pub fn same_file_identity(a: &Path, b: &Path) -> bool {
             return true;
         }
     }
+    #[cfg(windows)]
+    if same_file::is_same_file(a, b).unwrap_or(false) {
+        return true;
+    }
     false
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn two_names_of_one_file_are_the_same_file() {
+    let dir = std::env::temp_dir().join(format!("shara2e7-names-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let [one, link, other, none] = ["one", "link", "other", "none"].map(|n| dir.join(n));
+    fs::write(&one, "x").unwrap();
+    fs::write(&other, "x").unwrap();
+    fs::hard_link(&one, &link).unwrap();
+    assert!(same_file_identity(&one, &link) && !same_path(&one, &link));
+    assert!(same_path(&one, &dir.join(".").join("one")));
+    assert!(!same_file_identity(&one, &other) && !same_file_identity(&one, &none));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 pub(crate) fn px_to_emu(px: f32) -> i64 {
