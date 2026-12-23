@@ -345,7 +345,10 @@ fn objects_that_stay_keep_their_animation_or_it_is_named() {
     for name in ["layout", "groups"] {
         let mut page = sample(name);
         page.after = timing.into();
-        let mut s = read(&file(&[page]));
+        // The title page has a link to the fifth one.
+        let mut all = pages();
+        all[0] = page;
+        let mut s = read(&file(&all));
         let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
         if name == "layout" {
             s.group_elements(0, &ids).unwrap();
