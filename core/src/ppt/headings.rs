@@ -69,3 +69,9 @@ pub(super) fn white(id: &str, row: bool) -> bool {
     let one_of = |all: &[&str]| all.iter().any(|known| known.eq_ignore_ascii_case(id));
     one_of(BOTH) || (row && one_of(ROW))
 }
+
+#[test]
+fn a_style_is_known_in_small_letters_too() {
+    let medium_1 = "{793d81cf-94f2-401a-ba57-92f5a7b2d0c5}";
+    assert!(white(medium_1, true) && !white(medium_1, false));
+}
