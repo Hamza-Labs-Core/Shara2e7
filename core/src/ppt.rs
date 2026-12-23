@@ -3,6 +3,7 @@ use super::*;
 use nosos_text::Font;
 use paint::{Theme, picture, shape};
 mod editable;
+pub(crate) use editable::Media;
 
 pub(super) struct PptxSource {
     parts: Parts,

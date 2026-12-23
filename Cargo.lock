@@ -4070,6 +4070,7 @@ name = "shara2e7-core"
 version = "0.1.14"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "image",
  "jpeg-decoder",
  "nosos-text",

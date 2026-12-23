@@ -15,6 +15,8 @@ rosoom-core.workspace=true
 nosos-text = { git = "https://github.com/Hamza-Labs-Core/Nosos", rev = "dd99505fecb474f29cdb7685ac7dfb56e2e451c0", default-features = false }
 zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}
 roxmltree="0.21"
+# Objects on the clipboard travel as text.
+base64="0.22"
 image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp","webp"]}
 
 svgtypes="0.16"

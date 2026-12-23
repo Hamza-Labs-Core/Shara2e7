@@ -919,17 +919,25 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
     let error = DeckSession::import(&d, |_| panic!("element limit bypassed")).unwrap_err();
     assert!(error.to_string().contains("element limit"), "{error}");
 
-    let pic = format!(
-        r#"<pic><blipFill><blip embed="p0"/><srcRect l="1000"/></blipFill><spPr>{BOX}</spPr></pic>"#
-    );
+    // Different pictures add up; each is counted when a slide first uses it.
+    let mut seed = 7u32;
     let mut data = png(16, 16);
-    // Repeated placements of one small decoded picture still consume import bytes.
-    data.extend((0..MAX_DECK_MEDIA_BYTES / 256).map(|i| (i % 251) as u8));
-    let d = open(&with_pictures(&[slide(&pic.repeat(256))], |_| {
-        ("test.png".into(), data.clone())
+    data.extend((0..MAX_DECK_MEDIA_BYTES / 4 + 1).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 24) as u8
+    }));
+    let slides: Vec<_> = (0..4)
+        .map(|i| {
+            slide(&format!(
+                r#"<pic><blipFill><blip embed="p{i}"><alphaModFix amt="40000"/></blip></blipFill><spPr>{BOX}</spPr></pic>"#
+            ))
+        })
+        .collect();
+    let d = open(&with_pictures(&slides, |i| {
+        (format!("test{i}.png"), data.clone())
     }))
     .unwrap();
-    let error = DeckSession::import(&d, |_| panic!("media limit bypassed")).unwrap_err();
+    let error = DeckSession::import(&d, |_| Ok(png(8, 8))).unwrap_err();
     assert!(error.to_string().contains("media limit"), "{error}");
 }
 

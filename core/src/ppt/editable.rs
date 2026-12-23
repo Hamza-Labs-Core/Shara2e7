@@ -4,10 +4,150 @@
 use super::*;
 use crate::edit::{
     Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
-    MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH,
-    MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, ShapeKind, SlideElement, TableCell, TableRow,
-    TextAlign, TextFont, TextParagraph, TextRun,
+    MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX,
+    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, ShapeKind, SlideElement,
+    TableCell, TableRow, TextAlign, TextFont, TextParagraph, TextRun,
 };
+
+/// The pictures of a presentation while it becomes editable. One used on many
+/// slides is kept once.
+pub(crate) struct Media {
+    remaining: usize,
+    kept: HashMap<String, Arc<[u8]>>,
+}
+
+impl Media {
+    pub(crate) fn new(budget: usize) -> Self {
+        Self {
+            remaining: budget,
+            kept: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, parts: &Parts, key: &str) -> Result<Arc<[u8]>> {
+        if let Some(kept) = self.kept.get(key) {
+            return Ok(kept.clone());
+        }
+        let bytes = parts.get(key).context("missing media")?;
+        ensure!(bytes.len() <= MAX_IMAGE_BYTES, "image limit");
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len())
+            .context("media limit")?;
+        let bytes: Arc<[u8]> = bytes.as_slice().into();
+        self.kept.insert(key.to_owned(), bytes.clone());
+        Ok(bytes)
+    }
+}
+
+/// How the coordinates inside of a group become those of the slide.
+#[derive(Clone, Copy)]
+struct Placement {
+    // The box of the group on the slide or in the group around it, and the
+    // same box in the coordinates of its objects.
+    outer: Box2,
+    inner: Box2,
+    angle: f32,
+}
+
+impl Placement {
+    /// None for a group that is drawn in a way objects can't be on their own.
+    fn of(group: N) -> Option<Option<Self>> {
+        let pr = group.child("grpSpPr");
+        if pr
+            .children()
+            .filter(Node::is_element)
+            .any(|c| !matches!(c.tag(), "xfrm" | "extLst"))
+        {
+            return None;
+        }
+        let xf = pr.child("xfrm");
+        if !xf.is_element() {
+            return Some(None);
+        }
+        let area = |at: &str, size: &str| {
+            let (at, size) = (xf.child(at), xf.child(size));
+            Box2::new(at.px("x"), at.px("y"), size.px("cx"), size.px("cy"))
+        };
+        let (outer, inner) = (area("off", "ext"), area("chOff", "chExt"));
+        let angle = xf.num("rot", 0.) / 60000.;
+        let sizes = [outer.w, outer.h, inner.w, inner.h];
+        if sizes == [0.; 4] && angle == 0. {
+            return Some(None);
+        }
+        sizes
+            .iter()
+            .all(|size| size.is_finite() && *size > 0.)
+            .then_some(Some(Self {
+                outer,
+                inner,
+                angle,
+            }))
+    }
+
+    /// The box and the angle of an object, outside of the group.
+    fn apply(self, b: Box2, angle: f32) -> Option<(Box2, f32)> {
+        let (sx, sy) = (self.outer.w / self.inner.w, self.outer.h / self.inner.h);
+        let quarter = (angle.rem_euclid(90.)).min(90. - angle.rem_euclid(90.)) < 0.01;
+        if (sx / sy - 1.).abs() > 1e-3 && !quarter {
+            // It would be drawn slanted.
+            return None;
+        }
+        let turned = (45. ..135.).contains(&angle.rem_euclid(180.));
+        let (w, h) = if turned {
+            (b.w * sy, b.h * sx)
+        } else {
+            (b.w * sx, b.h * sy)
+        };
+        let (cx, cy) = b.center();
+        let x = self.outer.x + (cx - self.inner.x) * sx;
+        let y = self.outer.y + (cy - self.inner.y) * sy;
+        let (ox, oy) = self.outer.center();
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let (dx, dy) = (x - ox, y - oy);
+        let (x, y) = (ox + dx * cos - dy * sin, oy + dx * sin + dy * cos);
+        Some((Box2::new(x - w / 2., y - h / 2., w, h), angle + self.angle))
+    }
+}
+
+type Grouped<'a> = Vec<(N<'a>, Vec<u64>, Vec<Placement>)>;
+
+/// The objects of a slide in their order, with the groups they are in. False
+/// when a group can't be edited.
+fn collect<'a>(
+    tree: N<'a>,
+    groups: &[u64],
+    placements: &[Placement],
+    next: &mut u64,
+    out: &mut Grouped<'a>,
+) -> bool {
+    for n in tree.children().filter(Node::is_element) {
+        match n.tag() {
+            "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
+            "grpSp" => {
+                if groups.len() >= MAX_GROUP_DEPTH {
+                    return false;
+                }
+                let Some(placement) = Placement::of(n) else {
+                    return false;
+                };
+                let mut groups = groups.to_vec();
+                groups.push(*next);
+                *next += 1;
+                let mut placements = placements.to_vec();
+                placements.extend(placement);
+                if !collect(n, &groups, &placements, next, out) {
+                    return false;
+                }
+            }
+            "sp" | "pic" | "graphicFrame" => {
+                out.push((n, groups.to_vec(), placements.to_vec()));
+            }
+            _ => return false,
+        }
+    }
+    true
+}
 
 fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
     theme.color(node.child("solidFill"))
@@ -284,7 +424,7 @@ impl PptxSource {
     pub(crate) fn editable(
         &self,
         index: usize,
-        remaining: &mut usize,
+        media: &mut Media,
         remaining_text: &mut usize,
     ) -> Result<Option<EditableSlide>> {
         let path = self.slides[index].as_deref().context("missing slide")?;
@@ -434,9 +574,7 @@ impl PptxSource {
             if n.tag() == "blip" && !n.a("embed").is_empty() && !rel.external.contains(n.a("embed"))
             {
                 let key = rel.ids.get(n.a("embed")).context("missing picture")?;
-                let bytes = self.parts.get(key).context("missing media")?;
-                ensure!(bytes.len() <= MAX_IMAGE_BYTES, "image limit");
-                *remaining = remaining.checked_sub(bytes.len()).context("media limit")?;
+                media.get(&self.parts, key)?;
             }
         }
         *remaining_text = remaining_text
@@ -498,13 +636,11 @@ impl PptxSource {
             },
             elements: vec![],
         };
-        for n in tree.children().filter(Node::is_element) {
-            if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
-                continue;
-            }
-            if !matches!(n.tag(), "sp" | "pic" | "graphicFrame") {
-                return Ok(None);
-            }
+        let mut objects = vec![];
+        if !collect(tree, &[], &[], &mut 1, &mut objects) {
+            return Ok(None);
+        }
+        for (n, groups, placements) in objects {
             // Resolve the complete slide -> layout -> master placeholder chain,
             // matching the viewer's idx and type-based inheritance rules.
             let (chain, tx_style) =
@@ -580,13 +716,13 @@ impl PptxSource {
                         return Ok(None);
                     }
                     let key = rel.ids.get(id).context("missing picture")?;
-                    let bytes = self.parts.get(key).context("missing media")?;
-                    let Some(format) = ImageFormat::of(bytes) else {
+                    let bytes = media.get(&self.parts, key)?;
+                    let Some(format) = ImageFormat::of(&bytes) else {
                         return Ok(None);
                     };
                     ElementKind::Image {
                         format,
-                        bytes: bytes.as_slice().into(),
+                        bytes,
                         alt: n.find("cNvPr").a("descr").into(),
                         crop: crop_of(n.child("blipFill").child("srcRect")),
                         lock_ratio: n.find("picLocks").yes("noChangeAspect"),
@@ -594,10 +730,23 @@ impl PptxSource {
                 }
                 _ => return Ok(None),
             };
+            let mut bounds = Box2::new(o.px("x"), o.px("y"), w, h);
+            let mut rotation_deg = xf.num("rot", 0.) / 60000.;
+            for placement in placements.iter().rev() {
+                let Some(placed) = placement.apply(bounds, rotation_deg) else {
+                    return Ok(None);
+                };
+                (bounds, rotation_deg) = placed;
+            }
             slide.elements.push(SlideElement {
                 id: 0,
-                bounds: Box2::new(o.px("x"), o.px("y"), e.px("cx"), e.px("cy")),
-                rotation_deg: xf.num("rot", 0.) / 60000.,
+                bounds,
+                rotation_deg: if placements.is_empty() {
+                    rotation_deg
+                } else {
+                    rotation_deg.rem_euclid(360.)
+                },
+                groups,
                 kind,
             });
         }
