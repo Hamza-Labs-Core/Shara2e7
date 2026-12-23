@@ -9,13 +9,20 @@ use std::collections::{HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod arrange;
+mod fragment;
 mod picture;
+pub(crate) use arrange::frame_of;
+pub use arrange::{Align, Stack};
+pub use fragment::{Arrived, Copied, Design};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
 /// Maximum elements permitted on a single slide.
 pub const MAX_ELEMENTS_PER_SLIDE: usize = 1024;
+/// Maximum groups inside of each other.
+pub const MAX_GROUP_DEPTH: usize = 8;
 /// Maximum undo snapshots retained.
 pub const MAX_UNDO_STEPS: usize = 100;
 /// Maximum retained memory budget for undo + redo metadata history (16 MiB).
@@ -728,6 +735,9 @@ pub struct SlideElement {
     pub id: u64,
     pub bounds: Box2,
     pub rotation_deg: f32,
+    /// The groups the element is in, from the outermost to its own. Elements
+    /// of a group are next to each other in the order of the slide.
+    pub groups: Vec<u64>,
     pub kind: ElementKind,
 }
 
@@ -741,7 +751,7 @@ impl SlideElement {
     }
 
     fn approx_snapshot_bytes(&self) -> usize {
-        64 + self.kind.approx_snapshot_bytes()
+        64 + self.groups.len() * 8 + self.kind.approx_snapshot_bytes()
     }
 }
 
@@ -824,6 +834,10 @@ pub struct DeckSession {
     import_flattened: bool,
     /// What the opened file holds and a save leaves out.
     losses: Vec<crate::loss::Found>,
+    /// Tells slides copied from this session from others.
+    token: u64,
+    /// The next number for a pasted slide that lost something elsewhere.
+    next_origin: usize,
 }
 
 impl DeckSession {
@@ -855,7 +869,7 @@ impl DeckSession {
             height: first.page.height,
         })?;
         let mut pictures = vec![];
-        let mut remaining = MAX_DECK_MEDIA_BYTES;
+        let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
         session.importing = true;
         ensure!(
@@ -873,11 +887,9 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
-            let room = (remaining, remaining_text);
+            let room = (media.clone(), remaining_text);
             let native = match &deck.inner.source {
-                crate::DeckSource::Pptx(src) => {
-                    src.editable(i, &mut remaining, &mut remaining_text)?
-                }
+                crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
             };
             session.slides[i].origin = Some(i);
@@ -885,9 +897,13 @@ impl DeckSession {
             let mut place = |source: EditableSlide| -> Result<()> {
                 session.slides[i].fade = source.fade;
                 session.set_slide_background(i, source.background)?;
-                for el in source.elements {
+                let mut elements = source.elements;
+                session.renew_groups(&mut elements);
+                for el in elements {
                     let id = session.add_element(i, el.bounds, el.kind)?;
-                    session.slides[i].element_mut(id)?.rotation_deg = el.rotation_deg;
+                    let new = session.slides[i].element_mut(id)?;
+                    new.rotation_deg = el.rotation_deg;
+                    new.groups = el.groups;
                 }
                 Ok(())
             };
@@ -899,7 +915,7 @@ impl DeckSession {
                 session.slides[i].elements.clear();
                 session.slides[i].background = paper;
                 session.slides[i].fade = false;
-                (remaining, remaining_text) = room;
+                (media, remaining_text) = room;
                 session.add_element(
                     i,
                     slide.canvas(),
@@ -914,6 +930,7 @@ impl DeckSession {
             }
         }
         session.importing = false;
+        session.next_origin = deck.len();
         session.import_flattened = pictures.contains(&true);
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&pictures),
@@ -985,6 +1002,13 @@ impl DeckSession {
             importing: false,
             import_flattened: false,
             losses: vec![],
+            token: {
+                use std::hash::{BuildHasher, Hasher};
+                std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish()
+            },
+            next_origin: 0,
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);
@@ -1111,11 +1135,6 @@ impl DeckSession {
             self.slides.len() < MAX_EDIT_SLIDES,
             "slide limit exceeded ({MAX_EDIT_SLIDES})"
         );
-        let added_media = slide_media_bytes(&self.slides[index]);
-        ensure!(
-            self.total_media_bytes().saturating_add(added_media) <= MAX_DECK_MEDIA_BYTES,
-            "deck media budget exceeded"
-        );
         let added_text = self.slides[index].text_bytes();
         ensure!(
             self.total_text_bytes().saturating_add(added_text) <= MAX_DECK_TEXT_BYTES,
@@ -1127,6 +1146,7 @@ impl DeckSession {
         for el in &mut copy.elements {
             el.id = self.alloc_id();
         }
+        self.renew_groups(&mut copy.elements);
         let insert_at = index + 1;
         self.slides.insert(insert_at, copy);
         self.trim_history();
@@ -1229,7 +1249,7 @@ impl DeckSession {
                 ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
                 let new_pixels = validate_image_payload(*format, bytes)?;
                 ensure!(
-                    self.total_media_bytes().saturating_add(bytes.len()) <= MAX_DECK_MEDIA_BYTES,
+                    self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES,
                     "deck media budget exceeded"
                 );
                 let existing_pixels = slide_image_pixels(&self.slides[slide_index])?;
@@ -1290,6 +1310,7 @@ impl DeckSession {
             id,
             bounds,
             rotation_deg: 0.0,
+            groups: vec![],
             kind,
         });
         self.trim_history();
@@ -1388,47 +1409,15 @@ impl DeckSession {
     }
 
     pub fn bring_to_front(&mut self, slide_index: usize, id: u64) -> Result<()> {
-        ensure!(slide_index < self.slides.len(), "slide index out of range");
-        let pos = self.slides[slide_index]
-            .elements
-            .iter()
-            .position(|el| el.id == id)
-            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
-        if pos + 1 == self.slides[slide_index].elements.len() {
-            return Ok(());
-        }
-        self.push_undo();
-        let el = self.slides[slide_index].elements.remove(pos);
-        self.slides[slide_index].elements.push(el);
-        Ok(())
+        self.stack_elements(slide_index, &[id], Stack::Front)
     }
 
     pub fn send_to_back(&mut self, slide_index: usize, id: u64) -> Result<()> {
-        ensure!(slide_index < self.slides.len(), "slide index out of range");
-        let pos = self.slides[slide_index]
-            .elements
-            .iter()
-            .position(|el| el.id == id)
-            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
-        if pos == 0 {
-            return Ok(());
-        }
-        self.push_undo();
-        let el = self.slides[slide_index].elements.remove(pos);
-        self.slides[slide_index].elements.insert(0, el);
-        Ok(())
+        self.stack_elements(slide_index, &[id], Stack::Back)
     }
 
     pub fn delete_element(&mut self, slide_index: usize, id: u64) -> Result<()> {
-        ensure!(slide_index < self.slides.len(), "slide index out of range");
-        let pos = self.slides[slide_index]
-            .elements
-            .iter()
-            .position(|el| el.id == id)
-            .ok_or_else(|| anyhow::anyhow!("element not found"))?;
-        self.push_undo();
-        self.slides[slide_index].elements.remove(pos);
-        Ok(())
+        self.delete_elements(slide_index, &[id])
     }
 
     /// Update both shape paints in one reversible operation.
@@ -1697,6 +1686,7 @@ impl DeckSession {
             id,
             bounds,
             rotation_deg: 0.0,
+            groups: vec![],
             kind: ElementKind::Shape {
                 shape: ShapeKind::TextBox,
                 fill: None,
@@ -1856,36 +1846,29 @@ impl DeckSession {
     }
 
     fn total_media_bytes(&self) -> usize {
-        self.slides
-            .iter()
-            .map(slide_media_bytes)
-            .fold(0usize, usize::saturating_add)
+        unique_media_bytes(self.slides.iter().flat_map(slide_media))
+    }
+
+    /// The media of the deck with one more use of `bytes`. A picture used
+    /// again is stored once.
+    fn media_bytes_with(&self, bytes: &Arc<[u8]>) -> usize {
+        unique_media_bytes(
+            self.slides
+                .iter()
+                .flat_map(slide_media)
+                .chain(std::iter::once(bytes)),
+        )
     }
 
     /// Total unique `Arc<[u8]>` image bytes retained across current slides plus undo & redo history.
     pub fn retained_media_bytes(&self) -> usize {
-        let mut seen: HashSet<usize> = HashSet::new();
-        let mut total = 0usize;
-        let mut account = |slides: &[EditableSlide]| {
-            for slide in slides {
-                for el in &slide.elements {
-                    if let ElementKind::Image { bytes, .. } = &el.kind {
-                        let ptr = Arc::as_ptr(bytes) as *const u8 as usize;
-                        if seen.insert(ptr) {
-                            total = total.saturating_add(bytes.len());
-                        }
-                    }
-                }
-            }
-        };
-        account(&self.slides);
-        for snap in &self.undo {
-            account(&snap.slides);
-        }
-        for snap in &self.redo {
-            account(&snap.slides);
-        }
-        total
+        let history = self.undo.iter().chain(&self.redo);
+        unique_media_bytes(
+            self.slides
+                .iter()
+                .chain(history.flat_map(|snap| &snap.slides))
+                .flat_map(slide_media),
+        )
     }
 
     fn total_text_bytes(&self) -> usize {
@@ -1958,14 +1941,18 @@ impl DeckSession {
     }
 }
 
-fn slide_media_bytes(slide: &EditableSlide) -> usize {
-    slide
-        .elements
-        .iter()
-        .map(|el| match &el.kind {
-            ElementKind::Image { bytes, .. } => bytes.len(),
-            _ => 0,
-        })
+fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide.elements.iter().filter_map(|el| match &el.kind {
+        ElementKind::Image { bytes, .. } => Some(bytes),
+        _ => None,
+    })
+}
+
+fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
+    let mut seen: HashSet<*const u8> = HashSet::new();
+    media
+        .filter(|bytes| seen.insert(bytes.as_ptr()))
+        .map(|bytes| bytes.len())
         .fold(0usize, usize::saturating_add)
 }
 

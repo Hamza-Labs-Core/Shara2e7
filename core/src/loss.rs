@@ -56,6 +56,63 @@ pub enum LossKind {
 }
 
 impl LossKind {
+    const ALL: [Self; 40] = {
+        use LossKind::*;
+        [
+            Picture,
+            Animations,
+            Transitions,
+            Timings,
+            Comments,
+            Charts,
+            SmartArt,
+            Video,
+            Sound,
+            Embedded,
+            Links,
+            Placeholders,
+            Fields,
+            TableStyles,
+            Lists,
+            Spacing,
+            TextEffects,
+            LineBreaks,
+            BoxSettings,
+            Fonts,
+            ThemeColours,
+            ShapeDetails,
+            Names,
+            Language,
+            NotesFormat,
+            Design,
+            NotesPages,
+            Sections,
+            CustomShows,
+            ShowSettings,
+            PrintSettings,
+            Direction,
+            Guides,
+            EmbeddedFonts,
+            Macros,
+            Signature,
+            Protection,
+            CustomXml,
+            Properties,
+            Other,
+        ]
+    };
+
+    /// The number a copied slide carries for this kind.
+    pub(crate) fn code(self) -> usize {
+        self as usize
+    }
+
+    /// The kind with this number. One this version does not know is still a
+    /// loss.
+    pub(crate) fn from_code(code: usize) -> Self {
+        Self::ALL.get(code).copied().unwrap_or(Self::Other)
+    }
+
     fn name(self, rtl: bool) -> &'static str {
         use LossKind::*;
         let (en, ar) = match self {
@@ -488,6 +545,7 @@ impl Scan<'_> {
             "noFill" if matches!(parent, "spPr" | "ln") => {}
             // The whole slide's own frame, always the same.
             "grpSpPr" if parent == "spTree" => return,
+            "grpSp" | "grpSpPr" | "chOff" | "chExt" => {}
             "rPr" => return self.run(n),
             // Written with the colour it stands for.
             "srgbClr" | "sysClr" | "prstClr" | "hslClr" | "scrgbClr" => return,
@@ -821,10 +879,14 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("cNvPr", "id" | "hidden") => true,
         ("cNvPr", "name") => {
             let given = n.a("id").parse::<usize>().ok().filter(|id| *id > 1);
-            let own = ["Shape", "Image", "Table"]
+            let own = ["Shape", "Image", "Table", "Group"]
                 .iter()
                 .any(|kind| given.is_some_and(|id| value == format!("{kind} {id}")));
-            let frame = n.parent().is_some_and(|p| p.tag() == "nvGrpSpPr");
+            let frame = n
+                .parent()
+                .filter(|p| p.tag() == "nvGrpSpPr")
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.tag() == "spTree");
             return (!own && !frame && !value.is_empty()).then_some(Names);
         }
         ("cNvPr", "descr") => {
@@ -836,7 +898,9 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("nvPr", "isPhoto" | "userDrawn") => true,
         // A flipped object is held as a picture.
         ("xfrm", "rot" | "flipH" | "flipV") => true,
-        ("off", "x" | "y") | ("ext", "cx" | "cy") | ("prstGeom", "prst") => true,
+        ("off" | "chOff", "x" | "y") | ("ext" | "chExt", "cx" | "cy") | ("prstGeom", "prst") => {
+            true
+        }
         ("ln", "w" | "cap" | "cmpd") => true,
         ("ln", "algn") => return (value != "ctr").then_some(ShapeDetails),
         ("bodyPr", name) => {

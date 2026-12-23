@@ -341,6 +341,7 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
 
     // Single deterministic streaming pass over slides, notes, rels, and media.
     let mut next_img = 1usize;
+    let mut stored: Vec<(&std::sync::Arc<[u8]>, String)> = Vec::new();
     for (idx, slide) in session.slides().iter().enumerate() {
         let num = idx + 1;
         let mut slide_rels: Vec<(String, &str, String)> = vec![(
@@ -370,14 +371,25 @@ fn build_pptx_archive(session: &DeckSession, method: CompressionMethod) -> Resul
         let mut img_rids: Vec<(usize, String)> = Vec::new();
         for (el_idx, el) in slide.elements.iter().enumerate() {
             if let ElementKind::Image { format, bytes, .. } = &el.kind {
-                let ext = format.extension();
-                let filename = format!("image{next_img}.{ext}");
-                next_img += 1;
+                // A picture used again is stored once.
+                let known = stored
+                    .iter()
+                    .find(|(kept, _)| std::sync::Arc::ptr_eq(kept, bytes))
+                    .map(|(_, name)| name.clone());
+                let filename = match known {
+                    Some(name) => name,
+                    None => {
+                        let name = format!("image{next_img}.{}", format.extension());
+                        next_img += 1;
+                        write_part(&mut zip, &format!("ppt/media/{name}"), bytes, false)?;
+                        stored.push((bytes, name.clone()));
+                        name
+                    }
+                };
                 let rid = format!("rId{next_rid}");
                 next_rid += 1;
                 slide_rels.push((rid.clone(), REL_IMAGE, format!("../media/{filename}")));
                 img_rids.push((el_idx, rid));
-                write_part(&mut zip, &format!("ppt/media/{filename}"), bytes, false)?;
             }
         }
 
@@ -732,8 +744,28 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
     );
     let mut nodes = 16usize;
 
+    let mut open: &[u64] = &[];
+    let mut group_id = slide.elements.len() + 2;
     for (el_idx, el) in slide.elements.iter().enumerate() {
         let shape_id = el_idx + 2;
+        let shared = open
+            .iter()
+            .zip(&el.groups)
+            .take_while(|(a, b)| a == b)
+            .count();
+        for _ in shared..open.len() {
+            s.push_str("</p:grpSp>");
+        }
+        for depth in shared..el.groups.len() {
+            let around = &el.groups[..=depth];
+            let members = slide.elements[el_idx..]
+                .iter()
+                .take_while(|el| el.groups.starts_with(around));
+            nodes = nodes.saturating_add(10);
+            append_group_xml(&mut s, group_id, members);
+            group_id += 1;
+        }
+        open = &el.groups;
         let rid = img_rids
             .iter()
             .find(|(idx, _)| *idx == el_idx)
@@ -741,6 +773,9 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
         append_element_xml(&mut s, &mut nodes, shape_id, el, rid)?;
     }
 
+    for _ in open {
+        s.push_str("</p:grpSp>");
+    }
     s.push_str("</p:spTree></p:cSld>");
     if slide.fade {
         s.push_str("<p:transition><p:fade/></p:transition>");
@@ -748,6 +783,20 @@ fn build_slide_xml(slide: &EditableSlide, img_rids: &[(usize, String)]) -> Resul
     s.push_str("</p:sld>");
     check_xml_budget(&s, nodes)?;
     Ok(s)
+}
+
+/// Objects in a group keep the coordinates of the slide.
+fn append_group_xml<'a>(
+    out: &mut String,
+    id: usize,
+    members: impl Iterator<Item = &'a SlideElement>,
+) {
+    let b = crate::edit::frame_of(members).unwrap_or(rosoom_core::Box2::new(0., 0., 1., 1.));
+    let [x, y, cx, cy] = [b.x, b.y, b.w, b.h].map(px_to_emu);
+    let _ = write!(
+        out,
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{cx}" cy="{cy}"/></a:xfrm></p:grpSpPr>"#
+    );
 }
 
 fn append_element_xml(

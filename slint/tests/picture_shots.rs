@@ -84,8 +84,21 @@ fn picture_tools() {
             .into(),
         );
         let s = ui.get_selection();
-        for crop in [false, true] {
-            if crop {
+        for name in ["picture", "crop", "objects"] {
+            if name == "objects" {
+                ui.set_cropping(false);
+                ui.invoke_bounds(80., 90., 380., 260.);
+                for (shape, x) in [
+                    (shara2e7_slint::Command::Rounded, 500.),
+                    (shara2e7_slint::Command::Ellipse, 700.),
+                ] {
+                    ui.invoke_action(shape);
+                    ui.invoke_bounds(x, 200., 170., 110.);
+                }
+                ui.invoke_sweep(0., 0., 960., 540., false);
+                ui.invoke_action(shara2e7_slint::Command::ObjectMiddle);
+            }
+            if name == "crop" {
                 ui.invoke_crop_to(s.left + 90., s.top + 60., s.w - 150., s.h - 100.);
                 ui.set_cropping(true);
             }
@@ -95,7 +108,6 @@ fn picture_tools() {
                 let shot = ui.window().take_snapshot().unwrap();
                 let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
                 pix.data_mut().copy_from_slice(shot.as_bytes());
-                let name = if crop { "crop" } else { "picture" };
                 let theme = if dark { "dark" } else { "light" };
                 std::fs::write(
                     Path::new(&dir).join(format!("{name}-{lang}-{theme}@2x.png")),

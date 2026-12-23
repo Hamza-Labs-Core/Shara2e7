@@ -85,8 +85,13 @@ export component Field inherits Rectangle {
     background: Tokens.surface; border-color: Tokens.border-card;
 }
 
+/// Between two parts of the status bar.
+export component Dot inherits Text { text: "·"; font-size: 13px; color: Tokens.ink-muted; accessible-role: none; }
+
 export component NumberField inherits Field {
     in property <string> label;
+    /// Behind the number, like % and °.
+    in property <string> unit;
     /// What a screen reader calls the field.
     in property <string> name: label;
     in property <float> value;
@@ -101,6 +106,7 @@ export component NumberField inherits Field {
     opacity: root.enabled ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     Text { x: 8px; width: 22px; text: root.label; color: Tokens.ink-muted; font-size: 11px; vertical-alignment: center; }
+    Text { x: parent.width - 30px; width: 22px; text: root.unit; color: Tokens.ink-muted; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; accessible-role: none; }
     function reset() { input.text = "" + (round(root.value * 10) / 10); }
     changed value => { if ticket == 0 { reset(); } }
     changed completed => {
@@ -112,7 +118,7 @@ export component NumberField inherits Field {
         reset();
     }
     input := TextInput {
-        x: 30px; width: parent.width - 38px; height: 100%;
+        x: root.label == "" ? 10px : 30px; width: parent.width - self.x - (root.unit == "" ? 8px : 30px); height: 100%;
         font-size: 12px; color: Tokens.ink; vertical-alignment: center;
         enabled: root.enabled;
         read-only: !root.enabled;

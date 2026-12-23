@@ -416,21 +416,12 @@ impl DeckSession {
 
     /// Move an element one step to the front or to the back.
     pub fn restack(&mut self, slide_index: usize, id: u64, forward: bool) -> Result<()> {
-        let slide = self
-            .slide(slide_index)
-            .context("slide index out of range")?;
-        let at = slide
-            .elements
-            .iter()
-            .position(|el| el.id == id)
-            .context("element not found")?;
-        let to = if forward { at + 1 } else { at.wrapping_sub(1) };
-        if to >= slide.elements.len() {
-            return Ok(());
-        }
-        self.push_undo();
-        self.slides[slide_index].elements.swap(at, to);
-        Ok(())
+        let to = if forward {
+            Stack::Forward
+        } else {
+            Stack::Backward
+        };
+        self.stack_elements(slide_index, &[id], to)
     }
 
     fn picture(&self, slide_index: usize, id: u64) -> Result<(&SlideElement, Crop)> {
@@ -457,7 +448,15 @@ impl DeckSession {
         let mut media = self.total_media_bytes() + picture.bytes.len();
         let mut pixels = slide_image_pixels(slide)? + drawn_pixels(picture.width, picture.height);
         if let Some(old) = old {
-            media -= old.len();
+            let uses = self
+                .slides
+                .iter()
+                .flat_map(slide_media)
+                .filter(|bytes| Arc::ptr_eq(bytes, &old))
+                .count();
+            if uses == 1 {
+                media -= old.len();
+            }
             pixels = pixels.saturating_sub(image_pixels(&old)?);
         }
         ensure!(media <= MAX_DECK_MEDIA_BYTES, PictureError::DeckFull);
