@@ -828,6 +828,10 @@ pub struct DeckSession {
     importing: bool,
     /// What the opened file holds and a save leaves out.
     losses: Vec<crate::loss::Found>,
+    /// Tells slides copied from this session from others.
+    token: u64,
+    /// The next number for a pasted slide that lost something elsewhere.
+    next_origin: usize,
 }
 
 impl DeckSession {
@@ -904,6 +908,7 @@ impl DeckSession {
             }
         }
         session.importing = false;
+        session.next_origin = deck.len();
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&pictures),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
@@ -973,6 +978,13 @@ impl DeckSession {
             history_bytes: 0,
             importing: false,
             losses: vec![],
+            token: {
+                use std::hash::{BuildHasher, Hasher};
+                std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish()
+            },
+            next_origin: 0,
         };
         let slide = session.build_layout_slide(layout, rtl);
         session.slides.push(slide);

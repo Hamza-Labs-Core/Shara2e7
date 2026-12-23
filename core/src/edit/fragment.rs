@@ -3,6 +3,7 @@
 //! inside of HTML, so another window reads them with the same checks as a
 //! file, and other apps get the text.
 use super::{arrange::frame_of, *};
+use crate::loss::{Found, LossKind};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::fmt::Write as _;
 
@@ -230,6 +231,49 @@ impl DeckSession {
         })
     }
 
+    /// Where copied slides come from and what a save of each would lose, so
+    /// that the copies can still say it: `token:origin-kind-kind,origin`.
+    fn provenance(&self, slides: &[EditableSlide]) -> String {
+        let mut out = format!("{:x}:", self.token);
+        for (i, slide) in slides.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let Some(origin) = slide.origin else {
+                continue;
+            };
+            let _ = write!(out, "{origin}");
+            for (kind, _) in self.losses.iter().filter(|(_, o)| *o == Some(origin)) {
+                let _ = write!(out, "-{}", kind.code());
+            }
+        }
+        out
+    }
+
+    /// The origins of pasted slides here, and the losses that come with them.
+    fn origins(&self, token: &str, list: &str) -> Result<(Vec<Option<usize>>, Vec<Found>)> {
+        let own = token == format!("{:x}", self.token);
+        let mut origins = vec![];
+        let mut losses = vec![];
+        for slide in list.split(',').take(MAX_EDIT_SLIDES) {
+            let mut numbers = slide.split('-').filter(|n| !n.is_empty());
+            let Some(origin) = numbers.next() else {
+                origins.push(None);
+                continue;
+            };
+            let mut origin: usize = origin.parse().context("damaged clipboard")?;
+            if !own {
+                origin = self.next_origin + origins.len();
+                for code in numbers.take(64) {
+                    let code = code.parse().context("damaged clipboard")?;
+                    losses.push((LossKind::from_code(code), Some(origin)));
+                }
+            }
+            origins.push(Some(origin));
+        }
+        Ok((origins, losses))
+    }
+
     /// Copy objects of a slide, with their groups.
     pub fn copy_elements(&self, index: usize, ids: &[u64]) -> Result<Copied> {
         let slide = self.slide(index).context("slide index out of range")?;
@@ -251,8 +295,9 @@ impl DeckSession {
         let copies = slides
             .iter()
             .map(|i| self.slide(*i).cloned().context("slide index out of range"))
-            .collect::<Result<_>>()?;
-        self.carry(copies, "slides")
+            .collect::<Result<Vec<_>>>()?;
+        let kind = format!("slides:{}", self.provenance(&copies));
+        self.carry(copies, &kind)
     }
 
     /// Whether HTML from the clipboard holds objects or slides of this app.
@@ -268,7 +313,13 @@ impl DeckSession {
         let start = html.find(MARK).context("nothing to paste")? + MARK.len();
         let value = &html[start..];
         let value = &value[..value.find('"').context("damaged clipboard")?];
-        let (kind, package) = value.split_once(':').context("damaged clipboard")?;
+        let (kind, package) = value.rsplit_once(':').context("damaged clipboard")?;
+        let mut kind = kind.splitn(3, ':');
+        let (kind, token, list) = (
+            kind.next().unwrap_or_default(),
+            kind.next().unwrap_or_default(),
+            kind.next().unwrap_or_default(),
+        );
         let bytes = STANDARD.decode(package).context("damaged clipboard")?;
         let deck = crate::open(&bytes)?;
         let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
@@ -292,16 +343,21 @@ impl DeckSession {
                     (self.width - source.width) / 2.,
                     (self.height - source.height) / 2.,
                 );
-                self.together(|s| {
+                let (origins, losses) = self.origins(token, list)?;
+                let arrived = self.together(|s| {
                     for (i, slide) in source.slides.into_iter().enumerate() {
                         let at = s.add_slide(Some(index + i), SlideLayoutKind::Blank, false)?;
                         s.set_slide_background(at, slide.background)?;
                         s.set_slide_notes(at, slide.notes)?;
                         s.set_slide_hidden(at, slide.hidden)?;
                         s.place_elements(at, slide.elements, dx, dy)?;
+                        s.slides[at].origin = origins.get(i).copied().flatten();
                     }
                     Ok(Arrived::Slides(index + 1, count))
-                })
+                })?;
+                self.next_origin = self.next_origin.saturating_add(count);
+                self.losses.extend(losses);
+                Ok(arrived)
             }
             _ => bail!("damaged clipboard"),
         }

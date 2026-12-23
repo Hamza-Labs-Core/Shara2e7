@@ -668,10 +668,9 @@ impl PptxSource {
                 // even though DeckSession requires strictly positive box dimensions.
                 return Ok(None);
             }
-            ensure!(
-                w.is_finite() && h.is_finite() && w > 0. && h > 0.,
-                "missing bounds"
-            );
+            if !(w.is_finite() && h.is_finite() && w > 0. && h > 0.) {
+                return Ok(None);
+            }
             let kind = match n.tag() {
                 "sp" => {
                     if n.child("style").is_element()

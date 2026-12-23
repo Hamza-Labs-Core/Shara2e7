@@ -56,6 +56,63 @@ pub enum LossKind {
 }
 
 impl LossKind {
+    const ALL: [Self; 40] = {
+        use LossKind::*;
+        [
+            Picture,
+            Animations,
+            Transitions,
+            Timings,
+            Comments,
+            Charts,
+            SmartArt,
+            Video,
+            Sound,
+            Embedded,
+            Links,
+            Placeholders,
+            Fields,
+            TableStyles,
+            Lists,
+            Spacing,
+            TextEffects,
+            LineBreaks,
+            BoxSettings,
+            Fonts,
+            ThemeColours,
+            ShapeDetails,
+            Names,
+            Language,
+            NotesFormat,
+            Design,
+            NotesPages,
+            Sections,
+            CustomShows,
+            ShowSettings,
+            PrintSettings,
+            Direction,
+            Guides,
+            EmbeddedFonts,
+            Macros,
+            Signature,
+            Protection,
+            CustomXml,
+            Properties,
+            Other,
+        ]
+    };
+
+    /// The number a copied slide carries for this kind.
+    pub(crate) fn code(self) -> usize {
+        self as usize
+    }
+
+    /// The kind with this number. One this version does not know is still a
+    /// loss.
+    pub(crate) fn from_code(code: usize) -> Self {
+        Self::ALL.get(code).copied().unwrap_or(Self::Other)
+    }
+
     fn name(self, rtl: bool) -> &'static str {
         use LossKind::*;
         let (en, ar) = match self {
