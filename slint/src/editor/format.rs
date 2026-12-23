@@ -107,7 +107,7 @@ impl Change {
 impl State {
     fn format(&mut self, change: Change) -> Result<()> {
         if let Change::Colour(kind, colour) = change {
-            return self.paint(kind, colour);
+            return self.recolour(kind, colour);
         }
         self.paragraphs(false, |lines| {
             for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
@@ -119,6 +119,55 @@ impl State {
                 }
             }
         })
+    }
+}
+
+impl State {
+    /// Another colour as see-through as the one it replaces.
+    fn recolour(&mut self, kind: Paint, colour: Color) -> Result<()> {
+        let [r, g, b, _] = rgba(colour);
+        let like = |old: Option<[u8; 4]>| {
+            let alpha = old.map(|old| old[3]).filter(|alpha| *alpha != 0);
+            [r, g, b, alpha.unwrap_or(255)]
+        };
+        let (index, slide) = (self.index, self.current());
+        match kind {
+            Paint::Background => {
+                let value = like(Some(slide.background));
+                self.deck.set_slide_background(index, value)
+            }
+            Paint::Ink | Paint::Highlight => self.paragraphs(false, |lines| {
+                for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
+                    match kind {
+                        Paint::Ink => run.color = like(Some(run.color)),
+                        _ => run.highlight = Some(like(run.highlight)),
+                    }
+                }
+            }),
+            Paint::Fill | Paint::Stroke => {
+                let changes: Vec<_> = slide
+                    .elements
+                    .iter()
+                    .filter(|el| self.chosen.contains(&el.id))
+                    .filter_map(|el| match &el.kind {
+                        ElementKind::Shape { fill, stroke, .. } if kind == Paint::Fill => {
+                            Some((el.id, Some(like(*fill)), *stroke))
+                        }
+                        ElementKind::Shape { fill, stroke, .. } => {
+                            let (old, width) = stroke.map_or((None, 2.), |s| (Some(s.0), s.1));
+                            Some((el.id, *fill, Some((like(old), width))))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                ensure!(!changes.is_empty(), "expected shape");
+                self.deck.together(|deck| {
+                    changes.into_iter().try_for_each(|(id, fill, stroke)| {
+                        deck.set_shape_paint(index, id, fill, stroke)
+                    })
+                })
+            }
+        }
     }
 }
 
@@ -159,8 +208,8 @@ fn colour(text: &str) -> Option<Color> {
     Some(Color::from_rgb_u8(r, g, b))
 }
 
-/// The names with these letters in them. One that starts with them comes
-/// first, then one with a word that does.
+/// The names with these letters in them. The very name comes first, then one
+/// that starts with them, then one with a word that does.
 fn closest(names: Vec<String>, query: &str) -> Vec<String> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -172,9 +221,10 @@ fn closest(names: Vec<String>, query: &str) -> Vec<String> {
             let low = name.to_lowercase();
             let at = low.find(&query)?;
             let rank = match at {
-                0 => 0,
-                _ if low[..at].ends_with(' ') => 1,
-                _ => 2,
+                0 if low == query => 0,
+                0 => 1,
+                _ if low[..at].ends_with(' ') => 2,
+                _ => 3,
             };
             Some((rank, name))
         })
@@ -222,4 +272,6 @@ fn the_closest_font_comes_first() {
     let found = closest(names.map(String::from).to_vec(), "SA");
     assert_eq!(found, ["Sakkal", "Comic Sans MS", "Noto Sans Arabic"]);
     assert_eq!(closest(names.map(String::from).to_vec(), " ").len(), 4);
+    let names = ["Amiri Quran", "Amiri"].map(String::from).to_vec();
+    assert_eq!(closest(names, "amiri"), ["Amiri", "Amiri Quran"]);
 }

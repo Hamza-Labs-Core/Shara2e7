@@ -95,7 +95,7 @@ fn text_style(lines: &[TextParagraph], s: &mut Selection) {
     if let Some(r) = p.runs.first() {
         let latin = r.font.latin.as_deref().unwrap_or_default();
         s.latin_font = latin.into();
-        s.arabic_font = r.font.arabic.as_deref().unwrap_or(latin).into();
+        s.arabic_font = r.font.arabic.as_deref().unwrap_or_default().into();
         s.bold = r.bold;
         s.italic = r.italic;
         s.underline = r.underline;

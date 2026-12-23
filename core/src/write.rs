@@ -798,6 +798,16 @@ pub(crate) fn append_paragraphs_xml(
         }
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
+        if let [run] = &p.runs[..]
+            && run.text.is_empty()
+        {
+            // PowerPoint drops a run without text, and its look with it.
+            *nodes = nodes.saturating_add(12);
+            out.push_str(&run_style(run, "endParaRPr"));
+            out.push_str("</a:p>");
+            check_xml_budget(out, *nodes)?;
+            continue;
+        }
         for run in &p.runs {
             *nodes = nodes.saturating_add(
                 9 + usize::from(run.font.asian.is_some())

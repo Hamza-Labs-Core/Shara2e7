@@ -434,7 +434,7 @@ pub(super) fn paragraphs(
                     })
                     .collect(),
             };
-            if paragraph.runs.is_empty() && from.is_some() {
+            if paragraph.runs.is_empty() && (from.is_some() || p.child("endParaRPr").is_element()) {
                 paragraph.runs.push(empty);
             }
             paragraph

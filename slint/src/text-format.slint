@@ -3,7 +3,7 @@
 // them in its format pane.
 import { ListView } from "std-widgets.slint";
 import { Tokens, IconButton } from "@maktab-kit/kit.slint";
-import { Tool, Field, Caption } from "editor-controls.slint";
+import { Tool, Field, Caption, Typing } from "editor-controls.slint";
 import { SlideIcons } from "icons.slint";
 
 /// A colour that was typed as #RRGGBB.
@@ -45,13 +45,13 @@ component Entry inherits Field {
         x: 10px; width: parent.width - 20px; text: root.hint; color: Tokens.ink-muted; font-size: 12px;
         horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center; accessible-role: none;
     }
-    input := TextInput { selection-foreground-color: white;
+    input := Typing {
         x: 8px; width: parent.width - 16px; height: 100%;
         color: Tokens.ink; font-size: 12px; vertical-alignment: center;
         horizontal-alignment: root.align; enabled: root.enabled;
         accessible-label: root.name; accessible-description: root.details;
         edited => { root.edited(self.text); }
-        key-pressed(e) => {
+        pressed(e) => {
             if e.text == Key.Return { root.accepted(); return accept; }
             if e.text == Key.UpArrow { root.step(-1); return accept; }
             if e.text == Key.DownArrow { root.step(1); return accept; }
@@ -71,7 +71,7 @@ export component SizeField inherits Field {
     function reset() { input.text = root.enabled ? "" + (round(root.value * 10) / 10) : ""; }
     changed value => { root.reset(); }
     changed enabled => { root.reset(); }
-    input := TextInput { selection-foreground-color: white;
+    input := Typing {
         x: 4px; width: parent.width - 8px; height: 100%;
         init => { root.reset(); }
         color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
@@ -80,6 +80,27 @@ export component SizeField inherits Field {
         changed has-focus => { if self.has-focus { self.select-all(); } else { root.reset(); } }
         accepted => { root.accepted(self.text); root.reset(); }
     }
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    in property <bool> chosen;
+    in property <bool> enabled: true;
+    callback taken();
+    height: 26px; border-radius: 4px;
+    background: root.current ? Tokens.accent-soft : area.has-hover ? Tokens.control : transparent;
+    accessible-role: list-item;
+    accessible-label: root.label;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { if root.enabled { root.taken(); } }
+    Text {
+        x: 8px; width: parent.width - 16px; height: 100%;
+        text: root.label; color: Tokens.ink; font-size: 12.5px; font-weight: root.chosen ? 600 : 400;
+        vertical-alignment: center; horizontal-alignment: Tokens.rtl ? right : left; overflow: elide;
+        accessible-role: none;
+    }
+    area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.taken(); } }
 }
 
 /// The name of a font. A click opens the fonts of the computer below it.
@@ -101,9 +122,13 @@ export component FontPicker inherits VerticalLayout {
     }
     if root.open: VerticalLayout {
         property <[string]> found: TextFormat.fonts(looking.text, TextFormat.revision);
+        /// The typed name is none of the list, so it has a row of its own.
+        property <bool> typed: looking.text != "" && (found.length == 0 || found[0].to-lowercase() != looking.text.to-lowercase());
+        /// The row that Enter takes. The typed name is -1.
         property <int> at: -1;
         function pick(i: int) {
-            at = clamp(i, 0, found.length - 1);
+            at = clamp(i, typed ? -1 : 0, found.length - 1);
+            if at < 0 { return; }
             if (at + 1) * 26px + list.content-y > list.height { list.content-y = list.height - (at + 1) * 26px; }
             if at * 26px + list.content-y < 0px { list.content-y = -at * 26px; }
         }
@@ -112,38 +137,34 @@ export component FontPicker inherits VerticalLayout {
             name: Tokens.rtl ? "البحث عن خط" : "Find a font";
             hint: self.name;
             align: Tokens.rtl ? right : left;
-            details: at >= 0 && at < found.length ? found[at] : "";
+            details: at >= 0 && at < found.length ? found[at] : typed ? use.label : "";
             enabled: root.enabled;
             init => { self.start(); }
-            edited(text) => { at = text != "" && found.length > 0 ? 0 : -1; list.content-y = 0px; }
+            // Enter takes what is typed, never a longer name that is only like it.
+            edited(text) => { at = text != "" && !typed ? 0 : -1; list.content-y = 0px; }
             step(by) => { if found.length > 0 { pick(at + by); } }
             accepted => {
                 if at >= 0 && at < found.length { root.chosen(found[at]); }
                 else if self.text != "" { root.chosen(self.text); }
             }
         }
-        if found.length == 0: Text {
-            text: Tokens.rtl ? "هذا الخط غير موجود على جهازك. اضغط Enter لاستخدام اسمه." : "Not on this computer. Press Enter to use the name.";
+        use := Row {
+            visible: typed; height: typed ? 26px : 0px;
+            label: Tokens.rtl ? "استخدام «\u{2068}" + looking.text + "\u{2069}»" : "Use “\u{2068}" + looking.text + "\u{2069}”";
+            current: at < 0; enabled: root.enabled && typed;
+            taken => { root.chosen(looking.text); }
+        }
+        if typed && found.length == 0: Text {
+            text: Tokens.rtl ? "هذا الخط غير موجود على جهازك." : "This font is not on this computer.";
             color: Tokens.ink-body; font-size: 12px; wrap: word-wrap;
             horizontal-alignment: Tokens.rtl ? right : left;
             accessible-live-region: polite;
         }
         list := ListView {
             height: min(7, found.length) * 26px;
-            for family[i] in found: Rectangle {
-                height: 26px; border-radius: 4px;
-                background: i == at ? Tokens.accent-soft : area.has-hover ? Tokens.control : transparent;
-                accessible-role: list-item;
-                accessible-label: family;
-                accessible-item-selected: family == root.value;
-                accessible-action-default => { if root.enabled { root.chosen(family); } }
-                Text {
-                    x: 8px; width: parent.width - 16px; height: 100%;
-                    text: family; color: Tokens.ink; font-size: 12.5px; font-weight: family == root.value ? 600 : 400;
-                    vertical-alignment: center; horizontal-alignment: Tokens.rtl ? right : left; overflow: elide;
-                    accessible-role: none;
-                }
-                area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.chosen(family); } }
+            for family[i] in found: Row {
+                label: family; current: i == at; chosen: family == root.value; enabled: root.enabled;
+                taken => { root.chosen(family); }
             }
         }
     }

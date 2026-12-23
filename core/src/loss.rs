@@ -645,16 +645,8 @@ impl Scan<'_> {
                 }
                 return self.run(n.child("rPr"));
             }
-            "endParaRPr" => {
-                // It sets the height of an empty line only.
-                let empty = n
-                    .parent()
-                    .is_some_and(|p| !p.children().any(|c| matches!(c.tag(), "r" | "fld" | "br")));
-                if empty && !n.a("sz").is_empty() {
-                    self.lost(Spacing);
-                }
-                return;
-            }
+            // An empty line keeps its look, and in others it changes nothing.
+            "endParaRPr" => return,
             "lstStyle" => {
                 if elements(n).next().is_some() {
                     self.lost(Spacing);

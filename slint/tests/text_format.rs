@@ -60,14 +60,30 @@ fn each_script_gets_its_own_font() {
     find(&ui, &format!("Latin font: {now}")).invoke_accessible_default_action();
     assert_eq!(ui.get_fonts_open(), 1);
     // The search has the keyboard at once.
+    let arabic = ui.get_selection().arabic_font;
     write(&ui, "alex");
     let names = TextFormat::get(&ui).invoke_fonts("alex".into(), 0);
     assert_eq!(names.iter().collect::<Vec<_>>(), ["Alexandria"]);
     assert!(shown(&ui, "Alexandria"));
+    assert!(shown(&ui, "Use “\u{2068}alex\u{2069}”"));
+    press(&ui, &[Key::DownArrow.into()]);
     press(&ui, &[Key::Return.into()]);
     assert_eq!(ui.get_fonts_open(), 0);
     let s = ui.get_selection();
     assert_eq!(s.latin_font, "Alexandria");
+    assert_eq!(s.arabic_font, arabic);
+
+    // A name that another one starts with is that name.
+    ui.invoke_palette_run(82);
+    write(&ui, "Noto Naskh");
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_selection().latin_font, "Noto Naskh");
+    // The very name of a font has no other row, in capitals or not.
+    ui.invoke_palette_run(82);
+    write(&ui, "alexandria");
+    assert!(!shown(&ui, "Use “\u{2068}alexandria\u{2069}”"));
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_selection().latin_font, "Alexandria");
 
     // A name that is not on this computer is used as it is typed.
     ui.invoke_palette_run(83);
@@ -170,4 +186,71 @@ fn letters_of_both_keyboards_format_the_text() {
     assert!(ui.get_selection().strike);
     find(&ui, "Justify").invoke_accessible_default_action();
     assert_eq!(ui.get_selection().alignment, 3);
+}
+
+/// The colour dialog changes the colour and not how much shows through it.
+#[test]
+fn another_colour_is_as_transparent() {
+    let ui = window();
+    let half = Color::from_argb_u8(128, 200, 40, 40);
+    for paint in [Paint::Fill, Paint::Stroke, Paint::Ink, Paint::Highlight] {
+        ui.invoke_paint(paint, half);
+    }
+    for kind in ["fill", "stroke", "ink", "highlight"] {
+        let format = TextFormat::get(&ui);
+        assert_eq!(format.invoke_apply(kind.into(), "#102030".into()), "");
+    }
+    let s = ui.get_selection();
+    let now = Color::from_argb_u8(128, 0x10, 0x20, 0x30);
+    assert_eq!([s.fill, s.stroke, s.ink, s.highlight], [now; 4]);
+}
+
+#[test]
+fn shortcuts_stay_out_of_other_text() {
+    let ui = window();
+    let control = |key: &str| press(&ui, &[Key::Control.into(), key.into()]);
+    let was = ui.get_selection();
+    ui.invoke_focus_notes();
+    write(&ui, "a");
+    // Also those that work on objects: duplicate, group.
+    for key in ["b", "i", "u", "e", "j", "لا", "d", "g"] {
+        control(key);
+    }
+    write(&ui, "c");
+    assert_eq!(ui.get_notes(), "ac");
+    assert_eq!(ui.get_selection(), was);
+    // Undo works, and leaves the keyboard where it was.
+    control("z");
+    assert!(!ui.get_canvas_has_focus());
+    press(&ui, &[Key::Delete.into()]);
+    assert!(ui.get_selection().active);
+
+    // The search for a font, and the search of the presentation.
+    ui.invoke_palette_run(82);
+    control("b");
+    assert_eq!(
+        (ui.get_fonts_open(), ui.get_selection().bold),
+        (1, was.bold)
+    );
+    ui.invoke_start_finding(false);
+    write(&ui, "Port");
+    control("i");
+    assert_eq!(ui.get_find_text(), "Port");
+    assert_eq!(ui.get_selection().italic, was.italic);
+}
+
+#[test]
+fn text_is_formatted_while_it_is_written() {
+    let ui = window();
+    let control = |key: &str| press(&ui, &[Key::Control.into(), key.into()]);
+    let was = ui.get_selection();
+    ui.invoke_write_here();
+    assert!(ui.get_inline_open());
+    press(&ui, &[Key::End.into()]);
+    write(&ui, "1");
+    control("b");
+    write(&ui, "2");
+    assert!(ui.get_inline_open() && !ui.get_canvas_has_focus());
+    assert_eq!(ui.get_selection().bold, !was.bold);
+    assert_eq!(ui.get_body(), "Port ميناء12");
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { Tokens, IconButton, AppIcons } from "@maktab-kit/kit.slint";
-import { Strip, Tool, Field } from "editor-controls.slint";
+import { Strip, Tool, Field, Typing } from "editor-controls.slint";
 import { SlideIcons } from "icons.slint";
 
 component Line inherits Field {
@@ -19,14 +19,14 @@ component Line inherits Field {
         horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
         accessible-role: none;
     }
-    input := TextInput { selection-foreground-color: white;
+    input := Typing {
         x: 10px; width: parent.width - 20px; height: 100%;
         color: Tokens.ink; font-size: 13px; vertical-alignment: center;
         horizontal-alignment: Tokens.rtl ? right : left;
         accessible-label: root.name;
         enabled: root.enabled;
         edited => { root.edited(self.text); }
-        key-pressed(e) => {
+        pressed(e) => {
             if e.text == Key.Return { root.entered(e.modifiers.shift); return accept; }
             return reject;
         }

@@ -3,7 +3,10 @@
 //! and saved, and the parts of a text that nobody touched stay as they are.
 use samples::{Page, Parts, deck, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{Arrived, DeckSession, Design, ElementKind, SlideAspect, TextRun},
+    Box2,
+    edit::{
+        Arrived, DeckSession, Design, ElementKind, ShapeKind, SlideAspect, TextParagraph, TextRun,
+    },
     open,
     write::write_pptx_bytes,
 };
@@ -166,6 +169,66 @@ fn marks_travel_with_their_text() {
     let run = &runs(&read(&save("marks-pasted.pptx", &to)), at)[0];
     assert!(run.strike && run.underline);
     assert_eq!(run.highlight, Some(YELLOW));
+}
+
+/// A line without text keeps what is chosen for it, where PowerPoint looks.
+#[test]
+fn an_empty_line_keeps_its_look() {
+    for (name, line) in [
+        ("bare", r#"<a:p/>"#),
+        (
+            "end",
+            r#"<a:p><a:endParaRPr lang="en-US" sz="1800"/></a:p>"#,
+        ),
+        (
+            "run",
+            r#"<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t></a:t></a:r></a:p>"#,
+        ),
+    ] {
+        let page = Page {
+            name: "empty",
+            objects: shape(2, [60, 60, 600, 300], "", line),
+            ..Default::default()
+        };
+        let mut s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+        change(&mut s, |run| {
+            run.font_size = 40.;
+            run.bold = true;
+            run.highlight = Some(YELLOW);
+        });
+        let saved = save(&format!("empty-{name}.pptx"), &s);
+        let xml = text(&saved, SLIDE);
+        assert!(!xml.contains("<a:r>"), "{name}: {xml}");
+        assert_eq!(xml.matches("<a:endParaRPr").count(), 1, "{name}: {xml}");
+        let run = &runs(&read(&saved), 0)[0];
+        assert!(run.bold && run.font_size == 40., "{name}");
+        assert_eq!(run.highlight, Some(YELLOW), "{name}");
+    }
+}
+
+/// Arabic letters without a font of their own follow the theme, and not the
+/// font of the Latin ones.
+#[test]
+fn a_latin_font_leaves_the_arabic_letters() {
+    let mut s = blank();
+    let kind = ElementKind::Shape {
+        shape: ShapeKind::TextBox,
+        fill: None,
+        stroke: None,
+        paragraphs: vec![TextParagraph::plain("ميناء", 32., true)],
+    };
+    s.add_element(0, Box2::new(60., 60., 600., 120.), kind)
+        .unwrap();
+    let drawn = |s: &DeckSession| {
+        let slide = s.to_deck().unwrap().slide(0).unwrap();
+        format!("{:?}", slide.page.items)
+    };
+    let before = drawn(&s);
+    change(&mut s, |run| run.font.latin = Some("Alexandria".into()));
+    assert_eq!(drawn(&s), before);
+    let xml = text(&save("fonts-latin-only.pptx", &s), SLIDE);
+    assert!(xml.contains(r#"<a:latin typeface="Alexandria"/>"#), "{xml}");
+    assert!(!xml.contains("<a:cs "), "{xml}");
 }
 
 #[test]

@@ -380,6 +380,7 @@ impl<'a> Texts<'a> {
                 None => out.push_str("/>"),
             }
         }
+        let blank = self.blank(p);
         let breaks = crate::write::breaks_fit(p);
         for run in &p.runs {
             let from = run.origin.at().and_then(|at| self.nodes.get(&at));
@@ -388,16 +389,50 @@ impl<'a> Texts<'a> {
             {
                 self.others(out, parent, from.range().start);
             }
-            self.run(out, run, breaks);
+            if blank.is_none() {
+                self.run(out, run, breaks);
+            }
         }
         for parent in rest {
             self.others(out, *parent, usize::MAX);
         }
         let end = n.child("endParaRPr");
-        if end.is_element() {
+        if let Some(look) = blank {
+            out.push_str(&look);
+        } else if end.is_element() {
             out.push_str(self.raw(end));
         }
         out.push_str("</a:p>");
+    }
+
+    /// The look of a line without text, which is that of its end: PowerPoint
+    /// drops a run without text. None for a line that has some, or that is
+    /// left as it was.
+    fn blank(&self, p: &TextParagraph) -> Option<String> {
+        let [run] = &p.runs[..] else { return None };
+        if !run.text.is_empty() {
+            return None;
+        }
+        let known = run
+            .origin
+            .at()
+            .and_then(|at| Some((*self.nodes.get(&at)?, *self.runs.get(&at)?)));
+        let Some((n, old)) = known else {
+            return Some(crate::write::run_style(run, "endParaRPr"));
+        };
+        if !matches!(n.tag(), "p" | "r") || (n.tag() == "r" && run == old && !self.spell) {
+            return None;
+        }
+        let style = self.style(run, n, old);
+        // Nothing is said about a line that looks like the others.
+        let Some(rest) = style.strip_prefix("<a:rPr") else {
+            return Some(String::new());
+        };
+        let rest = rest.strip_suffix("</a:rPr>").map_or_else(
+            || rest.to_owned(),
+            |inside| format!("{inside}</a:endParaRPr>"),
+        );
+        Some(format!("<a:endParaRPr{rest}"))
     }
 
     /// Text that was a field is written as it is.

@@ -4,7 +4,7 @@ import { Palette as WidgetPalette } from "std-widgets.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
-import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
+import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches, Typing } from "editor-controls.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
@@ -304,6 +304,10 @@ export component EditorWindow inherits Window {
         // The offer of a recovered version is made once: it waits for its answer.
         if !root.recovery { root.save-warning = ""; }
     }
+    /// Write the text of the selected object on the slide.
+    public function write-here() {
+        if !root.locked && root.selection.shape && root.selection.writable { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
+    }
     public function focus-notes() { notes-memo.focus-input(); }
     callback check-updates();
     callback install-update();
@@ -446,6 +450,12 @@ export component EditorWindow inherits Window {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }
         keys.focus(); inline-open = false; action(cmd);
+    }
+    /// The same from the keyboard, which stays where people write.
+    function run-here(cmd: Command) {
+        if keys.has-focus || root.locked { root.run(cmd); return; }
+        root.action(cmd);
+        if root.inline-open && !root.selection.shape { root.inline-open = false; keys.focus(); }
     }
     function save(export-copy: bool) {
         if root.update-installing { return; }
@@ -751,8 +761,8 @@ export component EditorWindow inherits Window {
                 if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
-                    if Letters.key(e.text) == "z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                    if Letters.key(e.text) == "y" { root.run(Command.redo); return accept; }
+                    if Letters.key(e.text) == "z" { root.run-here(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
+                    if Letters.key(e.text) == "y" { root.run-here(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
                         if Letters.key(e.text) == "f" { root.start-finding(false); return accept; }
                         if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
@@ -777,13 +787,13 @@ export component EditorWindow inherits Window {
                     }
                     if Letters.key(e.text) == "a" { root.cropping = false; root.select-all(); return accept; }
                     if root.formattable && !e.modifiers.shift {
-                        if Letters.key(e.text) == "b" { root.run(Command.bold); return accept; }
-                        if Letters.key(e.text) == "i" { root.run(Command.italic); return accept; }
-                        if Letters.key(e.text) == "u" { root.run(Command.underline); return accept; }
-                        if Letters.key(e.text) == "l" { root.run(Command.left); return accept; }
-                        if Letters.key(e.text) == "e" { root.run(Command.center); return accept; }
-                        if Letters.key(e.text) == "r" { root.run(Command.right); return accept; }
-                        if Letters.key(e.text) == "j" { root.run(Command.justify); return accept; }
+                        if Letters.key(e.text) == "b" { root.run-here(Command.bold); return accept; }
+                        if Letters.key(e.text) == "i" { root.run-here(Command.italic); return accept; }
+                        if Letters.key(e.text) == "u" { root.run-here(Command.underline); return accept; }
+                        if Letters.key(e.text) == "l" { root.run-here(Command.left); return accept; }
+                        if Letters.key(e.text) == "e" { root.run-here(Command.center); return accept; }
+                        if Letters.key(e.text) == "r" { root.run-here(Command.right); return accept; }
+                        if Letters.key(e.text) == "j" { root.run-here(Command.justify); return accept; }
                     }
                 }
                 // With the keyboard on the slide, Tab goes from object to
@@ -1126,8 +1136,7 @@ export component EditorWindow inherits Window {
                             double-clicked => {
                                 // Into the group first.
                                 if root.selection.several { root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
-                                if !root.locked && root.selection.shape && root.selection.writable { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
-                                else if !root.locked && root.selection.picture { root.crop(); }
+                                if root.selection.picture { if !root.locked { root.crop(); } } else { root.write-here(); }
                             }
                         }
                         // While cropping, the parts cut away show faintly. The
@@ -1204,7 +1213,8 @@ export component EditorWindow inherits Window {
                             Rectangle {
                                 visible: root.inline-open; clip: true; background: Tokens.panel;
                                 x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
-                                inline-input := TextInput { selection-foreground-color: white;
+                                inline-input := Typing {
+                                    formats: true;
                                     width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
                                     enabled: !root.update-installing;
                                     read-only: root.update-installing;
@@ -1384,7 +1394,7 @@ export component EditorWindow inherits Window {
                                         toggled => { root.fonts-open = self.open ? 0 : 2; }
                                         chosen(name) => { root.set-font("arabic", name); }
                                     }
-                                    Memo { height: 76px; value <=> root.body; rtl: root.selection.rtl; enabled: !root.locked; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
+                                    Memo { height: 76px; formats: true; value <=> root.body; rtl: root.selection.rtl; enabled: !root.locked; focus-changed(f) => { root.body-focused = f; } edited(t) => { root.text-changed(t); } }
                                     if root.selection.shape: Field {
                                         height: 30px;
                                         Strip {
