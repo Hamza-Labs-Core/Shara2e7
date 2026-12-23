@@ -882,7 +882,7 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
-            let room = (remaining, remaining_text);
+            let room = (media.clone(), remaining_text);
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
@@ -908,7 +908,7 @@ impl DeckSession {
             if !placed {
                 session.slides[i].elements.clear();
                 session.slides[i].background = paper;
-                (remaining, remaining_text) = room;
+                (media, remaining_text) = room;
                 session.add_element(
                     i,
                     slide.canvas(),

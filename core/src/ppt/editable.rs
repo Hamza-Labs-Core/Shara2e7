@@ -11,6 +11,7 @@ use crate::edit::{
 
 /// The pictures of a presentation while it becomes editable. One used on many
 /// slides is kept once.
+#[derive(Clone)]
 pub(crate) struct Media {
     remaining: usize,
     kept: HashMap<String, Arc<[u8]>>,
