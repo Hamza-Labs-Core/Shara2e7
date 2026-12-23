@@ -35,6 +35,8 @@ To work on several objects, drag a box around them, hold **Shift** while you cli
 
 From the keyboard, **Tab** goes from object to object on the slide, and the arrows move the selected one by 8 pixels, or by 1 with **Ctrl**.
 
+**Ctrl+F** finds text on all slides and in the notes, and **Ctrl+H** replaces it. **Enter** or **F3** goes to the next place, with **Shift** to the one before, and **Esc** closes the bar. Arabic is found without its vowel signs, tatweel and kinds of alef, unless you choose exact letters. **Replace all** is one undo step.
+
 **Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
 
 The editor imports simple PowerPoint text boxes, layout placeholders, shapes, tables and PNG, JPEG, GIF and BMP pictures, cropped or not, as objects, with their groups. Fonts, numbered lists, theme styles and paragraph spacing can change. Editing a paragraph uses its first run’s style. ODP and unsupported PowerPoint slides open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
