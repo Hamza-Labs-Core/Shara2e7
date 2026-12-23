@@ -131,7 +131,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
                 let Some(ui) = weak.upgrade() else { return };
                 match answer {
                     Answer::Files(paths) => choose_place(&ui, paths.first(), export),
-                    Answer::Cancelled => ui.invoke_place_chosen("".into()),
+                    Answer::Cancelled => ui.invoke_place_chosen("".into(), export),
                     Answer::Unavailable => ui.invoke_ask_typed_place(),
                 }
             },
@@ -235,7 +235,7 @@ fn choose_place(ui: &EditorWindow, path: Option<&PathBuf>, export: bool) {
     {
         ui.invoke_quick_save(false);
     } else {
-        ui.invoke_place_chosen(path.into());
+        ui.invoke_place_chosen(path.into(), export);
     }
 }
 

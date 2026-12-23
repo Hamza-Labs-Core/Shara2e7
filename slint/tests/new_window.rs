@@ -47,10 +47,27 @@ fn activate(ui: &EditorWindow, label: &str) {
 }
 
 fn click(ui: &EditorWindow, label: &str) {
+    click_from(ui, LogicalPosition::default(), label);
+}
+
+/// Press an entry of the open File menu. What is in the menu reports its
+/// place inside the menu, which hangs from the edge of its button.
+fn choose(ui: &EditorWindow, label: &str) {
+    let rtl = ui.get_ui_rtl();
+    let file = button(ui, if rtl { "ملف" } else { "File" });
+    let (at, size) = (file.absolute_position(), file.size());
+    let left = if rtl { at.x + size.width - 340. } else { at.x };
+    click_from(ui, LogicalPosition::new(left, at.y + 30.), label);
+}
+
+fn click_from(ui: &EditorWindow, from: LogicalPosition, label: &str) {
     use slint::platform::PointerEventButton::Left;
     let button = button(ui, label);
     let (at, size) = (button.absolute_position(), button.size());
-    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+    let position = LogicalPosition::new(
+        from.x + at.x + size.width / 2.,
+        from.y + at.y + size.height / 2.,
+    );
     for event in [
         WindowEvent::PointerMoved { position },
         WindowEvent::PointerPressed {
@@ -104,7 +121,7 @@ fn every_way_to_a_new_presentation_works_in_both_languages() {
         assert_eq!(count.get(), 2, "other keys, rtl={rtl}");
         let entry = format!("{new} (Ctrl+N)");
         click(&ui, file);
-        click(&ui, &entry);
+        choose(&ui, &entry);
         assert_eq!(count.get(), 3, "File menu by pointer, rtl={rtl}");
         click(&ui, file);
         press(&ui, &[], Key::Return);
@@ -138,7 +155,7 @@ fn a_presentation_open_for_reading_does_not_stop_a_new_one() {
         let entry = button(&ui, label);
         assert_eq!(entry.accessible_enabled(), Some(on), "{label}");
     }
-    click(&ui, "New presentation (Ctrl+N)");
+    choose(&ui, "New presentation (Ctrl+N)");
     assert_eq!(count.get(), 2);
     assert!(!ui.get_read_only_notice());
 }
@@ -245,7 +262,7 @@ fn save_as_asks_the_system_and_remembers_the_new_name() {
     let copy = dir.path().join("copy.pptx");
     to(&copy);
     click(&ui, "File");
-    click(&ui, "Export a .pptx copy");
+    choose(&ui, "Export a .pptx copy");
     assert!(copy.is_file());
     assert_eq!(ui.get_document_name(), "first.pptx");
     // Save as over the open file is an ordinary save.
@@ -328,4 +345,69 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         assert!(!ui.get_dirty() && ui.get_error().is_empty());
         ui.hide().unwrap();
     }
+}
+
+#[test]
+fn the_system_is_asked_only_after_the_list_of_losses() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    // OpenDocument slides become pictures in a new file.
+    let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
+    let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
+    let ui = editor(session, None).unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    launch::remember_files(&ui, None, Some(dir.path().join("data")));
+    let path = dir.path().join("new.pptx");
+    let asked = Rc::new(Cell::new(0));
+    let (count, answer) = (asked.clone(), path.clone());
+    files::stand_in_save(move |_| {
+        count.set(count.get() + 1);
+        Answer::Files(vec![answer.clone()])
+    });
+    for (done, export) in [(0, true), (1, false)] {
+        let _ = std::fs::remove_file(&path);
+        click(&ui, "File");
+        let entry = if export {
+            "Export a .pptx copy"
+        } else {
+            "Save as (Ctrl+Shift+S)"
+        };
+        choose(&ui, entry);
+        assert!(ui.get_losing().contains("become pictures"), "{entry}");
+        assert_eq!(asked.get(), done, "{entry}");
+        // Leaving the list writes nothing.
+        press(&ui, &[], Key::Escape);
+        assert!(ui.get_losing().is_empty() && asked.get() == done && !path.exists());
+        // "Save a copy" has the keyboard.
+        click(&ui, "File");
+        choose(&ui, entry);
+        press(&ui, &[], Key::Return);
+        assert_eq!(asked.get(), done + 1, "{entry}");
+        assert!(ui.get_losing().is_empty() && path.is_file(), "{entry}");
+    }
+    assert_eq!(ui.get_document_name(), "new.pptx");
+}
+
+#[test]
+fn a_loss_that_came_while_the_system_asked_is_named() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.pptx");
+    let ui = editor(blank(), None).unwrap();
+    ui.show().unwrap();
+    let lost = Rc::new(RefCell::new(""));
+    let now = lost.clone();
+    ui.on_save_losses(move |_| (*now.borrow()).into());
+    ui.on_ask_place(|_| true);
+    press(&ui, &[], Key::F12);
+    *lost.borrow_mut() = "a video";
+    ui.invoke_place_chosen(path.to_string_lossy().as_ref().into(), false);
+    assert_eq!(ui.get_losing(), "a video");
+    assert!(!path.exists());
+    // Agreed to, and the system asks once more.
+    press(&ui, &[], Key::Return);
+    ui.invoke_place_chosen(path.to_string_lossy().as_ref().into(), false);
+    assert!(ui.get_losing().is_empty() && path.is_file());
 }

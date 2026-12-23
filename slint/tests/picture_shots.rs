@@ -7,7 +7,8 @@ use shara2e7_slint::{EditorWindow, open_deck};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalSize};
 use std::{
-    path::Path,
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -34,6 +35,108 @@ fn settle(ui: &EditorWindow) {
     }
 }
 
+fn shoot(ui: &EditorWindow, dir: &Path, name: &str) {
+    for dark in [true, false] {
+        ui.set_dark(dark);
+        settle(ui);
+        let shot = ui.window().take_snapshot().unwrap();
+        let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
+        pix.data_mut().copy_from_slice(shot.as_bytes());
+        let theme = if dark { "dark" } else { "light" };
+        std::fs::write(
+            dir.join(format!("{name}-{theme}@2x.png")),
+            pix.encode_png().unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+fn window(deck: shara2e7_core::Deck, source: Option<PathBuf>, lang: &str) -> EditorWindow {
+    let ui = open_deck(deck, source).unwrap();
+    ui.set_ui_rtl(lang == "ar");
+    ui.set_more_open(true);
+    let size = LogicalSize::new(1440., 900.);
+    ui.window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+    ui.window().set_size(size.to_physical(2.));
+    ui.window().dispatch_event(WindowEvent::Resized { size });
+    ui.show().unwrap();
+    settle(&ui);
+    ui
+}
+
+/// The chart page of a designed deck, with the shaded bars and the arrows
+/// that someone adds to it in PowerPoint.
+fn decorated(file: &[u8], rtl: bool) -> Vec<u8> {
+    let mut from = zip::ZipArchive::new(Cursor::new(file)).unwrap();
+    let mut to = zip::ZipWriter::new(Cursor::new(vec![]));
+    for i in 0..from.len() {
+        let mut part = from.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut data = vec![];
+        part.read_to_end(&mut data).unwrap();
+        if name == "ppt/slides/slide4.xml" {
+            let mut xml = String::from_utf8(data).unwrap();
+            for (color, end) in [
+                ("FF801F", "C2410C"),
+                ("FFBA75", "EA8A3A"),
+                ("FFDBAD", "E9B872"),
+            ] {
+                let bar = xml.find(r#"cy="342900""#).unwrap();
+                let solid = format!(r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#);
+                let at = bar + xml[bar..].find(&solid).unwrap();
+                let angle = if rtl { 10800000 } else { 0 };
+                xml.replace_range(
+                    at..at + solid.len(),
+                    &format!(
+                        r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="{end}"/></a:gs><a:gs pos="100000"><a:srgbClr val="{color}"/></a:gs></a:gsLst><a:lin ang="{angle}" scaled="0"/></a:gradFill>"#
+                    ),
+                );
+            }
+            let (x, flip) = if rtl {
+                (7213600, r#" flipH="1""#)
+            } else {
+                (4470400, "")
+            };
+            let arrows: String = [3155950, 4514850, 5873750]
+                .iter()
+                .enumerate()
+                .map(|(i, y)| {
+                    format!(
+                        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="{}" name="{}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{flip}><a:off x="{x}" y="{y}"/><a:ext cx="495300" cy="0"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="28575"><a:solidFill><a:srgbClr val="C2CCDB"/></a:solidFill><a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>"#,
+                        90 + i,
+                        if rtl { "سهم الوجهة" } else { "Route arrow" },
+                    )
+                })
+                .collect();
+            data = xml
+                .replace("</p:spTree>", &(arrows + "</p:spTree>"))
+                .into_bytes();
+        }
+        to.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        to.write_all(&data).unwrap();
+    }
+    to.finish().unwrap().into_inner()
+}
+
+/// A slide with things the editor has no tools for: it stays editable, and
+/// they stay what they are.
+fn kept(dir: &Path, docs: &Path) {
+    for (lang, file, x) in [("ar", "مرافئ.pptx", 7400.), ("en", "Tideline.pptx", 4700.)] {
+        let source = docs.join(file);
+        let bytes = decorated(&std::fs::read(&source).unwrap(), lang == "ar");
+        let ui = window(shara2e7_core::open(&bytes).unwrap(), Some(source), lang);
+        assert!(!ui.get_read_only());
+        ui.invoke_navigate(3);
+        settle(&ui);
+        ui.invoke_sweep(x / 9.525 - 40., 300., 90., 60., false);
+        assert!(ui.get_selection().kept == shara2e7_slint::Kept::Connector);
+        shoot(&ui, dir, &format!("kept-{lang}"));
+        ui.hide().unwrap();
+    }
+}
+
 #[test]
 #[ignore = "writes screenshots; needs its own process for the software renderer"]
 fn picture_tools() {
@@ -49,6 +152,7 @@ fn picture_tools() {
     .unwrap();
     shara2e7_slint::document_fonts().unwrap();
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    kept(Path::new(&dir), &docs);
     for (lang, file) in [("ar", "مرافئ.pptx"), ("en", "Tideline.pptx")] {
         let source = docs.join(file);
         let deck = shara2e7_core::open(&std::fs::read(&source).unwrap()).unwrap();
@@ -59,16 +163,7 @@ fn picture_tools() {
             .unwrap();
         let picture = Path::new(&dir).join(format!("source-{lang}.png"));
         std::fs::write(&picture, cover).unwrap();
-        let ui = open_deck(deck, Some(source)).unwrap();
-        ui.set_ui_rtl(lang == "ar");
-        ui.set_more_open(true);
-        let size = LogicalSize::new(1440., 900.);
-        ui.window()
-            .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
-        ui.window().set_size(size.to_physical(2.));
-        ui.window().dispatch_event(WindowEvent::Resized { size });
-        ui.show().unwrap();
-        settle(&ui);
+        let ui = window(deck, Some(source), lang);
         ui.invoke_action(shara2e7_slint::Command::Blank);
         assert!(
             ui.invoke_use_picture(picture.to_string_lossy().as_ref().into(), false),
@@ -84,7 +179,7 @@ fn picture_tools() {
             .into(),
         );
         let s = ui.get_selection();
-        for name in ["picture", "crop", "objects"] {
+        for name in ["picture", "crop", "objects", "find"] {
             if name == "objects" {
                 ui.set_cropping(false);
                 ui.invoke_bounds(80., 90., 380., 260.);
@@ -98,23 +193,23 @@ fn picture_tools() {
                 ui.invoke_sweep(0., 0., 960., 540., false);
                 ui.invoke_action(shara2e7_slint::Command::ObjectMiddle);
             }
+            if name == "find" {
+                let (old, new) = if lang == "ar" {
+                    ("مرافئ", "موانئ")
+                } else {
+                    ("tide", "Harbour")
+                };
+                ui.invoke_navigate(0);
+                ui.set_find_text(old.into());
+                ui.set_replace_text(new.into());
+                ui.invoke_start_finding(true);
+                assert!(ui.get_found_count() > 0);
+            }
             if name == "crop" {
                 ui.invoke_crop_to(s.left + 90., s.top + 60., s.w - 150., s.h - 100.);
                 ui.set_cropping(true);
             }
-            for dark in [true, false] {
-                ui.set_dark(dark);
-                settle(&ui);
-                let shot = ui.window().take_snapshot().unwrap();
-                let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
-                pix.data_mut().copy_from_slice(shot.as_bytes());
-                let theme = if dark { "dark" } else { "light" };
-                std::fs::write(
-                    Path::new(&dir).join(format!("{name}-{lang}-{theme}@2x.png")),
-                    pix.encode_png().unwrap(),
-                )
-                .unwrap();
-            }
+            shoot(&ui, Path::new(&dir), &format!("{name}-{lang}"));
         }
         std::fs::remove_file(picture).unwrap();
         ui.hide().unwrap();

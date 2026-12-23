@@ -3,7 +3,9 @@ use super::*;
 use nosos_text::Font;
 use paint::{Theme, picture, shape};
 mod editable;
+mod keep;
 pub(crate) use editable::Media;
+pub(crate) use keep::{layout, theme_of};
 
 pub(super) struct PptxSource {
     parts: Parts,
@@ -15,9 +17,13 @@ pub(super) struct PptxSource {
 }
 
 impl PptxSource {
-    /// What a save leaves out, given which slides are held as pictures.
-    pub(super) fn losses(&self, pictures: &[bool]) -> Vec<loss::Found> {
-        loss::scan(&self.parts, &self.slides, pictures)
+    pub(super) fn parts(&self) -> &Parts {
+        &self.parts
+    }
+
+    /// What a save leaves out, given how each slide is held.
+    pub(super) fn losses(&self, held: &[loss::Held]) -> Vec<loss::Found> {
+        loss::scan(&self.parts, &self.slides, held)
     }
 
     pub(super) fn cache_key(&self, index: usize) -> Option<String> {
@@ -32,6 +38,7 @@ impl PptxSource {
             hidden: false,
             paragraphs: vec![],
             jumps: vec![],
+            lines: vec![],
             truncated: true,
         });
         let Some(Some(path)) = self.slides.get(index) else {
@@ -655,6 +662,7 @@ impl ContextP<'_> {
             let start = s.page.items.len();
             let link_start = s.page.links.len();
             let jump_start = s.jumps.len();
+            let line_start = s.lines.len();
             let mut text_start = None;
             let (cx, cy) = b.center();
             let mut tr = Transform::from_rotate_at(xf.num("rot", 0.) / 60000., cx, cy);
@@ -832,6 +840,15 @@ impl ContextP<'_> {
                 && parent.sx * parent.sy - parent.kx * parent.ky < 0.
             {
                 group(s, mid, Transform::from_row(-1., 0., 0., 1., 2. * cx, 0.));
+            }
+            // Text in mirrored shapes is not mirrored itself, so its lines are
+            // not where the shape is taken.
+            let mirrored = |tr: Transform| tr.sx * tr.sy - tr.kx * tr.ky < 0.;
+            if mirrored(tr) || mirrored(parent) {
+                s.lines.truncate(line_start);
+            }
+            for line in &mut s.lines[line_start..] {
+                line.turn(tr);
             }
             if !tr.is_identity() {
                 if let Some(mid) = text_start.filter(|_| xf.yes("flipH") || xf.yes("flipV")) {
@@ -1406,13 +1423,14 @@ mod budget_tests {
     #[test]
     fn cache_parse_errors() {
         let mut parts = Parts::new();
-        parts.insert("ppt/presentation.xml".into(), br#"<presentation><sldIdLst><sldId id="s"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#.to_vec());
+        parts.insert("ppt/presentation.xml".into(), br#"<presentation><sldIdLst><sldId id="s"/></sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#.to_vec().into());
         parts.insert(
             "ppt/_rels/presentation.xml.rels".into(),
             br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
-                .to_vec(),
+                .to_vec()
+                .into(),
         );
-        parts.insert("ppt/slides/a.xml".into(), b"<broken>".to_vec());
+        parts.insert("ppt/slides/a.xml".into(), b"<broken>".to_vec().into());
         let deck = open_deck(parts).unwrap();
         assert!(deck.any_truncated());
         deck.reset_font_cache();
@@ -1437,18 +1455,21 @@ mod budget_tests {
             format!(
                 r#"<presentation><sldIdLst>{ids}</sldIdLst><sldSz cx="9525000" cy="5715000"/></presentation>"#
             )
-            .into_bytes(),
+            .into_bytes()
+            .into(),
         );
         parts.insert(
             "ppt/_rels/presentation.xml.rels".into(),
             br#"<Relationships><Relationship Id="s" Target="slides/a.xml"/></Relationships>"#
-                .to_vec(),
+                .to_vec()
+                .into(),
         );
         parts.insert(
             "ppt/slides/a.xml".into(),
             r#"<sld><cSld><spTree><sp><spPr><xfrm><ext cx="9525000" cy="952500"/></xfrm></spPr><txBody><p><r><t>مرحبا</t></r></p></txBody></sp></spTree></cSld></sld>"#
                 .as_bytes()
-                .to_vec(),
+                .to_vec()
+                .into(),
         );
         let deck = open_deck(parts).unwrap();
         assert_eq!(deck.len(), 500);

@@ -11,6 +11,7 @@ import {
     UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
+import { FindBar } from "editor-find.slint";
 import { Letters } from "letters.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
@@ -24,7 +25,11 @@ export enum Command {
     object-top, object-middle, object-bottom, spread-across, spread-down
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
+/// Found text on the slide.
+export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
 export enum Paint { background, ink, stroke, fill }
+/// What an object is that this editor has no tools for.
+export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
 export struct Selection {
     active: bool, shape: bool, writable: bool, cell: string,
     left: float, top: float, w: float, h: float, angle: float,
@@ -35,6 +40,8 @@ export struct Selection {
     several: bool, objects: int, grouped: bool, groupable: bool,
     picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
+    // Something kept as it was opened: what it is, and its name in the file.
+    kept: Kept, kept-name: string,
 }
 
 /// The lines that pull the dragged objects, and how far.
@@ -109,6 +116,14 @@ export component EditorWindow inherits Window {
     in-out property <string> body;
     /// What a screen reader says about the selected picture.
     in-out property <string> description;
+    property <string> kept-kind: selection.kept == Kept.chart ? (ui-rtl ? "مخطط بياني" : "Chart")
+        : selection.kept == Kept.diagram ? (ui-rtl ? "رسم تخطيطي" : "Diagram")
+        : selection.kept == Kept.media ? (ui-rtl ? "صوت أو فيديو" : "Sound or video")
+        : selection.kept == Kept.connector ? (ui-rtl ? "خط أو رابط بين العناصر" : "Line or connector")
+        : selection.kept == Kept.picture ? (ui-rtl ? "صورة" : "Picture")
+        : selection.kept == Kept.group ? (ui-rtl ? "مجموعة" : "Group")
+        : selection.kept == Kept.ink ? (ui-rtl ? "رسم بالقلم" : "Ink")
+        : selection.kept == Kept.object ? (ui-rtl ? "عنصر" : "Object") : "";
     /// The handles cut the selected picture instead of resizing it.
     in-out property <bool> cropping;
     /// A file is held over the window.
@@ -191,6 +206,40 @@ export component EditorWindow inherits Window {
     }
     in property <int> epoch;
 
+    /// Find and replace, and its marks on the slide.
+    in-out property <bool> finding;
+    in-out property <bool> find-replacing;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in-out property <bool> find-case;
+    in-out property <bool> find-words;
+    in-out property <bool> find-exact;
+    in property <[FoundMark]> marks;
+    in property <int> found-count;
+    in property <int> found-at;
+    in property <bool> found-in-notes;
+    in property <int> replaced: -1;
+    out property <string> find-status: find-bar.status;
+    callback find(string);
+    callback find-step(int);
+    callback replace-one(string);
+    callback replace-all(string);
+    callback find-end();
+    public function mark-notes(from: int, to: int) { notes-memo.mark(from, to); }
+    public function start-finding(replacing: bool) {
+        if root.update-installing || root.modal || root.presenting { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        root.inline-open = false; root.cropping = false;
+        root.finding = true;
+        root.find-replacing = replacing;
+        find-bar.start();
+        root.find(root.find-text);
+    }
+    public function end-finding() { root.finding = false; root.find-end(); keys.focus(); }
+    function find-again(by: int) {
+        if root.finding { root.find-step(by); } else { root.start-finding(false); }
+    }
+
     // Title bar wiring (see maktab_kit and chrome.rs).
     in property <[bool]> installed;
     in-out property <bool> maximize-hovered;
@@ -227,6 +276,7 @@ export component EditorWindow inherits Window {
         || notes-memo.has-focus
         || target.has-focus
         || root.body-focused
+        || find-bar.has-focus
         || root.geo-focused
         || root.pending-edit
         || root.cropping
@@ -374,6 +424,7 @@ export component EditorWindow inherits Window {
     }
     function ask-name() {
         root.losing = "";
+        root.agreed = root.save-losses(root.ui-rtl);
         if root.ask-place(exporting) { keys.focus(); return; }
         root.ask-typed-place();
     }
@@ -384,13 +435,20 @@ export component EditorWindow inherits Window {
         target.focus(); target.select-all();
     }
     /// The answer of the system's window: where to save, or nothing.
-    public function place-chosen(path: string) {
-        if path != "" && root.save-over(path, exporting) {
-            if !exporting { root.saved-as(path); }
-            if root.update-asking && !exporting { root.update-answer(true); }
-        }
+    public function place-chosen(path: string, export-copy: bool) {
         keys.focus();
+        if path == "" || !flush() { return; }
+        // The presentation can change while that window is open.
+        root.losing = root.save-losses(root.ui-rtl);
+        if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
+        root.losing = "";
+        if root.save-over(path, export-copy) && !export-copy {
+            root.saved-as(path);
+            if root.update-asking { root.update-answer(true); }
+        }
     }
+    // The list of losses the user has seen.
+    private property <string> agreed;
     function submit() {
         if root.update-installing { return; }
         if picking == 3 {
@@ -498,6 +556,8 @@ export component EditorWindow inherits Window {
         { id: 69, ar: "مسافات أفقية متساوية", en: "Equal gaps across", keys: "" },
         { id: 70, ar: "مسافات رأسية متساوية", en: "Equal gaps down", keys: "" },
         { id: 71, ar: "المحاذاة إلى الشريحة أو إلى العناصر", en: "Align to the slide or to each other", keys: "" },
+        { id: 72, ar: "بحث", en: "Find", keys: "Ctrl+F" },
+        { id: 73, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
@@ -554,6 +614,7 @@ export component EditorWindow inherits Window {
         else if id == 67 { run(Command.object-middle); } else if id == 68 { run(Command.object-bottom); }
         else if id == 69 { run(Command.spread-across); } else if id == 70 { run(Command.spread-down); }
         else if id == 71 { root.align-to-slide = !root.align-to-slide; keys.focus(); }
+        else if id == 72 { start-finding(false); } else if id == 73 { start-finding(true); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 74 { toggle-page(); keys.focus(); }
         else if id == 47 { run(Command.alexandria); }
@@ -688,7 +749,13 @@ export component EditorWindow inherits Window {
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if Letters.key(e.text) == "z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if Letters.key(e.text) == "y" { root.run(Command.redo); return accept; }
+                    if !e.modifiers.alt && !e.modifiers.shift {
+                        if Letters.key(e.text) == "f" { root.start-finding(false); return accept; }
+                        if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
+                    }
                 }
+                if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
+                if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
                 return reject;
             }
@@ -767,6 +834,7 @@ export component EditorWindow inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: abs(root.page-width / max(1, root.page-height) - 1.77778) < 0.01 ? "16:9" : abs(root.page-width / max(1,root.page-height) - 1.33333) < 0.01 ? "4:3" : ""; color: Tokens.ink-body; font-size: 14px; }
+                    IconButton { size: 32px; icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.locked; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
                     IconButton { size: 32px; icon: AppIcons.export; text: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
                 }
                 Strip {
@@ -887,8 +955,22 @@ export component EditorWindow inherits Window {
                             notes-memo := Memo { height: 40px; horizontal-stretch: 1; value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing; edited(t) => { root.notes-changed(t); } }
                         }
                     }
+                    find-bar := FindBar {
+                        visible: root.finding;
+                        x: stage.x; width: stage.width; y: root.notice != "" ? 34px : 0px;
+                        query <=> root.find-text; with <=> root.replace-text;
+                        match-case <=> root.find-case; whole-words <=> root.find-words; exact <=> root.find-exact;
+                        replacing <=> root.find-replacing;
+                        enabled: !root.locked && root.finding;
+                        count: root.found-count; at: root.found-at; in-notes: root.found-in-notes; replaced: root.replaced;
+                        search => { root.find(self.query); }
+                        step(by) => { root.find-step(by); }
+                        replace => { root.replace-one(self.with); }
+                        replace-all => { root.replace-all(self.with); }
+                        close => { root.end-finding(); }
+                    }
                     stage := Rectangle {
-                        y: 0px; height: parent.height - 56px;
+                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: parent.height - 56px - self.y;
                         x: root.ui-rtl ? root.inspector-width : root.slides-width;
                         width: parent.width - root.inspector-width - root.slides-width;
                         clip: true;
@@ -907,6 +989,13 @@ export component EditorWindow inherits Window {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                                 clip: true; border-radius: 9px;
                                 Image { source: root.shown-frame; image-fit: fill; width: 100%; height: 100%; }
+                            }
+                            for mark in root.marks: Rectangle {
+                                x: mark.left * stage.unit; y: mark.top * stage.unit;
+                                width: mark.w * stage.unit; height: mark.h * stage.unit;
+                                border-radius: 2px;
+                                background: Tokens.accent.transparentize(mark.current ? 0.55 : 0.75);
+                                border-color: Tokens.accent; border-width: mark.current ? 2px : 0px;
                             }
                             if root.grid: Rectangle {
                                 for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }
@@ -1101,7 +1190,7 @@ export component EditorWindow inherits Window {
                             Rectangle {
                                 visible: root.inline-open; clip: true; background: Tokens.panel;
                                 x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
-                                inline-input := TextInput {
+                                inline-input := TextInput { selection-foreground-color: white;
                                     width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
                                     enabled: !root.update-installing;
                                     read-only: root.update-installing;
@@ -1252,6 +1341,20 @@ export component EditorWindow inherits Window {
                                     Memo { height: 76px; value <=> root.description; name: root.ui-rtl ? "وصف الصورة" : "Picture description"; enabled: !root.locked;
                                         focus-changed(f) => { root.body-focused = f; } edited(t) => { root.describe(t); } }
                                 }
+                                if root.selection.kept != Kept.none: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.kept-kind; }
+                                    if root.selection.kept-name != "": Text {
+                                        text: root.selection.kept-name; color: Tokens.ink; font-size: 12.5px; wrap: word-wrap;
+                                        horizontal-alignment: root.ui-rtl ? right : left;
+                                    }
+                                    Text {
+                                        text: root.ui-rtl ? "يمكنك نقله وتغيير حجمه ونسخه وحذفه. تبقى محتوياته في الملف كما هي."
+                                            : "You can move, resize, copy and delete it. What is in it stays in the file as it was.";
+                                        color: Tokens.ink-body; font-size: 12px; wrap: word-wrap;
+                                        horizontal-alignment: root.ui-rtl ? right : left;
+                                    }
+                                }
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
@@ -1367,7 +1470,7 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := TextInput { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := TextInput { selection-foreground-color: white; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
                             if root.save-question: Text {
                                 width: 100%; height: 100%;

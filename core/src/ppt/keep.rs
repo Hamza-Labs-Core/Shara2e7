@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Open a slide for editing with everything on it. Objects the editor has no
+//! tools for stay objects that can be moved and deleted, and each knows the
+//! XML it came from.
+use super::{
+    editable::{Placement, crop_of, paragraphs, resolve_placeholder, table},
+    *,
+};
+use crate::{
+    edit::{
+        EditableSlide, ElementKind, KeptKind, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
+        MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
+        ShapeKind, SlideElement, valid_paragraphs,
+    },
+    keep::{
+        ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
+        parse, placed,
+    },
+};
+
+/// A slide for the editor, and the groups on it by their number.
+pub(crate) struct Opened {
+    pub(crate) slide: EditableSlide,
+    pub(crate) groups: Vec<(u64, GroupOrigin)>,
+}
+
+/// Lines have no height, and still have to be found by the pointer.
+const THIN: f32 = 0.01;
+
+fn root<'a>(parts: &'a Parts, path: &str) -> Result<Xml<'a>> {
+    if parts.contains_key(path) {
+        parse(parts, path)
+    } else {
+        Ok(Xml::parse("<empty/>")?)
+    }
+}
+
+/// The colours a slide goes by.
+pub(crate) fn theme_of(parts: &Parts, slide: &str) -> Result<Theme> {
+    let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
+    let slide = root(parts, slide)?;
+    layout_theme(parts, &layout, slide.root_element())
+}
+
+fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
+    let master = lead(parts, layout, "slideMaster").unwrap_or_default();
+    let theme = lead(parts, &master, "theme").unwrap_or_default();
+    let (layout, master) = (root(parts, layout)?, root(parts, &master)?);
+    let doc = root(parts, &theme)?;
+    let mut theme = Theme::new(doc.root_element());
+    apply_color_maps(
+        &mut theme,
+        [master.root_element(), layout.root_element(), slide],
+    );
+    Ok(theme)
+}
+
+/// The colour of a background: its own, the first of a gradient, or none for
+/// a picture.
+fn ground(theme: &Theme, bg: N) -> [u8; 4] {
+    let pr = bg.child("bgPr");
+    paint(theme, pr)
+        .flatten()
+        .or_else(|| theme.color(bg.child("bgRef")))
+        .unwrap_or(if pr.child("blipFill").is_element() {
+            [0; 4]
+        } else {
+            [255; 4]
+        })
+}
+
+/// How an element is filled, when it says so itself.
+fn paint(theme: &Theme, pr: N) -> Option<Option<[u8; 4]>> {
+    if !pr.is_element() {
+        return None;
+    }
+    pr.children().find_map(|n| match n.tag() {
+        "noFill" | "blipFill" | "grpFill" => Some(None),
+        "solidFill" => Some(theme.color(n)),
+        "gradFill" => Some(
+            n.child("gsLst")
+                .children()
+                .find_map(|stop| theme.color(stop)),
+        ),
+        "pattFill" => Some(theme.color(n.child("fgClr"))),
+        _ => None,
+    })
+}
+
+/// A layout of `deck` for slides to go by.
+pub(crate) fn layout(deck: &Deck, path: &str) -> Result<Layout> {
+    let parts = deck.parts().context("not a PowerPoint presentation")?;
+    let doc = root(parts, path)?;
+    let theme = layout_theme(parts, path, doc.root_element())?;
+    let master = lead(parts, path, "slideMaster").unwrap_or_default();
+    let master = root(parts, &master)?;
+    let bg = [&doc, &master]
+        .map(|doc| doc.root_element().child("cSld").child("bg"))
+        .into_iter()
+        .find(Node::is_element);
+    Ok(Layout {
+        deck: deck.clone(),
+        path: path.into(),
+        background: bg.map_or([255; 4], |bg| ground(&theme, bg)),
+        ink: theme.scheme("tx1"),
+    })
+}
+
+/// The usual names for the namespaces the editor writes.
+fn usual(root: N, tag: &str) -> bool {
+    let known = |prefix: &str, uri: &str| root.lookup_namespace_uri(Some(prefix)) == Some(uri);
+    let free = |prefix: &str| root.lookup_namespace_uri(Some(prefix)).is_none();
+    root.tag() == tag
+        && root.tag_name().namespace() == Some(NS_P)
+        && known("p", NS_P)
+        && (known("a", NS_A) || free("a"))
+        && (known("r", NS_R) || free("r"))
+}
+
+struct Reader<'a> {
+    deck: &'a Deck,
+    parts: &'a Parts,
+    path: &'a str,
+    theme: &'a Theme,
+    layout: N<'a>,
+    master: N<'a>,
+    styles: N<'a>,
+    none: N<'a>,
+    rels: &'a Relations,
+    elements: Vec<SlideElement>,
+    groups: Vec<(u64, GroupOrigin)>,
+    next: u64,
+}
+
+impl<'a> Reader<'a> {
+    /// False when the object is drawn in a way its group can't give up.
+    fn object(
+        &mut self,
+        n: N<'a>,
+        groups: &[u64],
+        placements: &[Placement],
+        media: &mut Media,
+    ) -> Result<bool> {
+        let mark = (self.elements.len(), self.groups.len());
+        if n.tag() == "grpSp" && self.group(n, groups, placements, media)? {
+            return Ok(true);
+        }
+        self.elements.truncate(mark.0);
+        self.groups.truncate(mark.1);
+        ensure!(
+            self.elements.len() < MAX_ELEMENTS_PER_SLIDE,
+            "element limit"
+        );
+        let chain = resolve_placeholder(n, self.layout, self.master, self.styles, self.none);
+        let mut boxes = vec![];
+        placed(n, &mut boxes);
+        let xf = boxes
+            .iter()
+            .map(|n| frame(*n).1)
+            .find(|xf| xf.child("ext").is_element())
+            .unwrap_or(first(&chain.0.map(|n| n.child("spPr")), "xfrm"));
+        let hidden = boxes.iter().any(|n| {
+            n.children()
+                .any(|c| c.tag().starts_with("nv") && c.child("cNvPr").yes("hidden"))
+        }) || !xf.is_element();
+        let (off, ext) = (xf.child("off"), xf.child("ext"));
+        let mut bounds = Box2::new(
+            off.px("x"),
+            off.px("y"),
+            ext.px("cx").max(THIN),
+            ext.px("cy").max(THIN),
+        );
+        let mut rotation_deg = xf.num("rot", 0.) / 60000.;
+        if hidden {
+            bounds = Box2::new(0., 0., 1., 1.);
+            rotation_deg = 0.;
+        } else {
+            for placement in placements.iter().rev() {
+                let Some(placed) = placement.apply(bounds, rotation_deg) else {
+                    return Ok(false);
+                };
+                (bounds, rotation_deg) = placed;
+            }
+            if !placements.is_empty() {
+                rotation_deg = rotation_deg.rem_euclid(360.);
+            }
+        }
+        let kind = if hidden {
+            None
+        } else {
+            self.kind(n, chain, media)
+        }
+        .unwrap_or_else(|| {
+            let name = n.find("cNvPr");
+            let text = [name.a("descr"), name.a("title"), name.a("name")]
+                .into_iter()
+                .find(|text| !text.trim().is_empty() && text.len() <= MAX_ALT_TEXT_BYTES)
+                .unwrap_or("");
+            ElementKind::Kept {
+                what: what(n),
+                name: text.into(),
+                hidden,
+            }
+        });
+        self.elements.push(SlideElement {
+            id: 0,
+            bounds,
+            rotation_deg,
+            groups: groups.to_vec(),
+            origin: Origin::of(ElementOrigin {
+                deck: self.deck.clone(),
+                path: self.path.into(),
+                range: n.range(),
+                bounds,
+                rotation_deg,
+                kind: kind.clone(),
+                inside: !placements.is_empty(),
+                placeholder: ph(n).is_element(),
+            }),
+            kind,
+            keep_look: false,
+        });
+        Ok(true)
+    }
+
+    fn group(
+        &mut self,
+        n: N<'a>,
+        groups: &[u64],
+        placements: &[Placement],
+        media: &mut Media,
+    ) -> Result<bool> {
+        if groups.len() >= MAX_GROUP_DEPTH {
+            return Ok(false);
+        }
+        let Some(placement) = Placement::of(n) else {
+            return Ok(false);
+        };
+        let hidden = n.child("nvGrpSpPr").child("cNvPr").yes("hidden");
+        if hidden {
+            return Ok(false);
+        }
+        let id = self.next;
+        self.next += 1;
+        let (mut inner, mut around) = (groups.to_vec(), placements.to_vec());
+        inner.push(id);
+        around.extend(placement);
+        let start = self.elements.len();
+        for object in n.children().filter(Node::is_element) {
+            if matches!(object.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
+                continue;
+            }
+            if !self.object(object, &inner, &around, media)? {
+                return Ok(false);
+            }
+        }
+        // An empty group is an object without a place of its own.
+        if self.elements.len() == start {
+            return Ok(false);
+        }
+        let members = self.elements[start..]
+            .iter()
+            .filter_map(|el| {
+                let at = el.origin.get()?.range.start;
+                Some((at, el.groups.len() - inner.len()))
+            })
+            .collect();
+        self.groups.push((
+            id,
+            GroupOrigin {
+                deck: self.deck.clone(),
+                path: self.path.into(),
+                range: n.range(),
+                members,
+            },
+        ));
+        Ok(true)
+    }
+
+    /// What the object is for the editor, if it has tools for it.
+    fn kind(
+        &self,
+        n: N<'a>,
+        (chain, style): ([N<'a>; 3], N<'a>),
+        media: &mut Media,
+    ) -> Option<ElementKind> {
+        let from = Some(n.range().start);
+        match n.tag() {
+            "sp" => {
+                let props = chain.map(|n| n.child("spPr"));
+                let look = n.child("style");
+                let fill = props
+                    .iter()
+                    .find_map(|pr| paint(self.theme, *pr))
+                    .unwrap_or_else(|| {
+                        let named = look.child("fillRef");
+                        (named.a("idx") != "0")
+                            .then(|| self.theme.color(named))
+                            .flatten()
+                    });
+                let line = first(&props, "ln");
+                let stroke = if line.is_element() {
+                    self.theme.line(line).map(|s| (s.color, s.width))
+                } else {
+                    let named = look.child("lnRef");
+                    (named.num("idx", 0.) >= 1.)
+                        .then(|| self.theme.color(named))
+                        .flatten()
+                        .map(|color| (color, 1.))
+                };
+                let shape = if first(&props, "custGeom").is_element() {
+                    ShapeKind::Other
+                } else {
+                    match first(&props, "prstGeom").a("prst") {
+                        "" | "rect" if fill.is_none() && stroke.is_none() => ShapeKind::TextBox,
+                        "" | "rect" => ShapeKind::Rect,
+                        "ellipse" => ShapeKind::Ellipse,
+                        "roundRect" => ShapeKind::RoundRect,
+                        "diamond" => ShapeKind::Diamond,
+                        "line" => ShapeKind::Line,
+                        "rightArrow" => ShapeKind::Arrow,
+                        _ => ShapeKind::Other,
+                    }
+                };
+                let paragraphs = paragraphs(
+                    self.theme,
+                    chain.map(|n| n.child("txBody")),
+                    style,
+                    self.theme.color(look.child("fontRef")),
+                    from,
+                );
+                valid_paragraphs(&paragraphs).then_some(ElementKind::Shape {
+                    shape,
+                    fill,
+                    stroke,
+                    paragraphs,
+                })
+            }
+            "graphicFrame" if n.find("tbl").is_element() => {
+                let kind = table(self.theme, n.find("tbl"), from);
+                kind.valid_table().then_some(kind)
+            }
+            "pic" => {
+                let name = n.child("nvPicPr");
+                let moving = name.descendants().any(|n| {
+                    matches!(
+                        n.tag(),
+                        "videoFile" | "audioFile" | "wavAudioFile" | "quickTimeFile" | "media"
+                    )
+                });
+                let fill = n.child("blipFill");
+                let id = fill.child("blip").a("embed");
+                let crop = crop_of(fill.child("srcRect"));
+                let alt = name.child("cNvPr").a("descr");
+                if moving
+                    || id.is_empty()
+                    || self.rels.external.contains(id)
+                    || !crop.valid()
+                    || alt.len() > MAX_ALT_TEXT_BYTES
+                {
+                    return None;
+                }
+                let (format, bytes) = media.picture(self.parts, self.rels.ids.get(id)?)?;
+                Some(ElementKind::Image {
+                    format,
+                    bytes,
+                    alt: alt.into(),
+                    crop,
+                    lock_ratio: name.find("picLocks").yes("noChangeAspect"),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn what(n: N) -> KeptKind {
+    let has = |tag: &str| n.descendants().any(|n| n.tag() == tag);
+    if n.tag() == "cxnSp" {
+        KeptKind::Connector
+    } else if n.tag() == "grpSp" {
+        KeptKind::Group
+    } else if has("chart") {
+        KeptKind::Chart
+    } else if has("relIds") {
+        KeptKind::Diagram
+    } else if has("videoFile") || has("audioFile") || has("wavAudioFile") || has("media") {
+        KeptKind::Media
+    } else if has("contentPart") {
+        KeptKind::Ink
+    } else if n.tag() == "pic" {
+        KeptKind::Picture
+    } else {
+        KeptKind::Object
+    }
+}
+
+impl PptxSource {
+    /// None for a file with other names than PowerPoint, LibreOffice and
+    /// Google Slides use, which is opened the simple way.
+    pub(crate) fn kept(
+        &self,
+        deck: &Deck,
+        index: usize,
+        media: &mut Media,
+        remaining_text: &mut usize,
+    ) -> Result<Option<Opened>> {
+        let parts = &self.parts;
+        let presentation = root(parts, "ppt/presentation.xml")?;
+        let path = self.slides[index].as_deref().context("missing slide")?;
+        let doc = root(parts, path)?;
+        let slide = doc.root_element();
+        if !usual(presentation.root_element(), "presentation")
+            || !usual(slide, "sld")
+            || !parts.contains_key("[Content_Types].xml")
+        {
+            return Ok(None);
+        }
+        let mut pictures = paint::Pictures::default();
+        let mut budget = Budget::for_slide(&mut pictures);
+        let rels = Relations::load(parts, path, &mut budget, &mut vec![], &doc)?;
+        let layout_path = rels.path("slideLayout");
+        let layout_doc = root(parts, layout_path)?;
+        let master_path = lead(parts, layout_path, "slideMaster").unwrap_or_default();
+        if !parts.contains_key(layout_path) || !parts.contains_key(&master_path) {
+            return Ok(None);
+        }
+        let master_doc = root(parts, &master_path)?;
+        let theme = layout_theme(parts, layout_path, slide)?;
+        let content = slide.child("cSld");
+        let tree = content.child("spTree");
+        ensure!(tree.is_element(), "missing slide artwork");
+
+        let mut reader = Reader {
+            deck,
+            parts,
+            path,
+            theme: &theme,
+            layout: layout_doc.root_element().child("cSld").child("spTree"),
+            master: master_doc.root_element().child("cSld").child("spTree"),
+            styles: master_doc.root_element().child("txStyles"),
+            none: doc.root(),
+            rels: &rels,
+            elements: vec![],
+            groups: vec![],
+            next: 1,
+        };
+        for n in tree.children().filter(Node::is_element) {
+            if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
+                continue;
+            }
+            reader.object(n, &[], &[], media)?;
+        }
+        let bg = [slide, layout_doc.root_element(), master_doc.root_element()]
+            .map(|root| root.child("cSld").child("bg"))
+            .into_iter()
+            .find(Node::is_element);
+        let (elements, groups) = (reader.elements, reader.groups);
+        let hidden = matches!(slide.a("show"), "0" | "false");
+        let background = bg.map_or([255; 4], |bg| ground(&theme, bg));
+        let opened = EditableSlide {
+            id: 0,
+            opened: None,
+            fade: crate::loss::plain_fade(slide.child("transition")),
+            hidden,
+            notes: String::new(),
+            background,
+            elements,
+            origin: Origin::of(SlideOrigin {
+                deck: deck.clone(),
+                path: path.into(),
+                hidden,
+                background,
+                notes: deck.slide(index).map_or(String::new(), |s| s.notes.clone()),
+            }),
+            layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
+            missed: vec![],
+        };
+        ensure!(
+            opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,
+            "slide text budget exceeded"
+        );
+        ensure!(
+            opened.body_glyph_count() <= MAX_SLIDE_GLYPHS,
+            "slide glyph budget exceeded"
+        );
+        debug_assert!(*remaining_text <= MAX_DECK_TEXT_BYTES);
+        *remaining_text = remaining_text
+            .checked_sub(opened.body_text_bytes())
+            .context("deck text budget exceeded")?;
+        Ok(Some(Opened {
+            slide: opened,
+            groups,
+        }))
+    }
+}

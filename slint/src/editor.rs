@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone editor. Only this controller owns mutable document state.
-use crate::{Audience, Command, EditorWindow, Geometry, Paint, Selection, image, next};
+use crate::{Audience, Command, EditorWindow, Geometry, Kept, Paint, Selection, image, next};
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{
     Box2, Deck,
     edit::{
-        DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
-        TextAlign, TextFont, TextParagraph,
+        DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell,
+        TableRow, TextAlign, TextFont, TextParagraph,
     },
     write::write_bytes_atomic,
 };
@@ -17,6 +17,7 @@ use std::{
     rc::Rc,
 };
 
+mod finder;
 mod objects;
 mod opened;
 mod pictures;
@@ -63,6 +64,7 @@ struct State {
     /// Slides chosen together with the one on show.
     marks: Vec<u64>,
     cell: (usize, usize),
+    finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
     importing: Option<opened::Stop>,
@@ -225,6 +227,7 @@ impl State {
         }
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
+        self.look();
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
         ui.set_dirty(self.deck.is_dirty());
@@ -277,6 +280,20 @@ impl State {
                     description = alt;
                     None
                 }
+                ElementKind::Kept { what, name, .. } => {
+                    s.kept = match what {
+                        KeptKind::Chart => Kept::Chart,
+                        KeptKind::Diagram => Kept::Diagram,
+                        KeptKind::Media => Kept::Media,
+                        KeptKind::Connector => Kept::Connector,
+                        KeptKind::Picture => Kept::Picture,
+                        KeptKind::Group => Kept::Group,
+                        KeptKind::Ink => Kept::Ink,
+                        KeptKind::Object => Kept::Object,
+                    };
+                    s.kept_name = name.as_str().into();
+                    None
+                }
             };
             if let Some(lines) = lines {
                 s.writable = true;
@@ -291,6 +308,7 @@ impl State {
         ui.set_body(text.into());
         ui.set_description(description.into());
         ui.set_selection(s);
+        self.sync_finder(ui);
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
@@ -301,6 +319,7 @@ impl State {
             let bh = h * 0.3;
             let mut rows = vec![
                 TableRow {
+                    origin: Default::default(),
                     height: bh / 3.,
                     cells: vec![TableCell::text("", rtl); 3]
                 };
@@ -756,6 +775,7 @@ fn editor_internal(
         held: false,
         marks: vec![],
         cell: (0, 0),
+        finder: None,
         source,
         original: original.clone().map(opened::Original::new),
         importing: None,
@@ -962,6 +982,7 @@ fn editor_internal(
     ui.on_save_to(move |path, export| save(path, export, false));
     // The system's own window has asked before replacing a file.
     ui.on_save_over(move |path, export| save_to(path, export, true));
+    finder::install(&ui, &state);
     pictures::install(&ui, &state);
     objects::install(
         &ui,

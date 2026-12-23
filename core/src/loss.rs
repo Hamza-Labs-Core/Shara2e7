@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a save would leave out of the opened presentation.
 //!
-//! The editing model holds less than a PowerPoint file. While a file is
-//! imported, this module walks everything in it against the list of what the
-//! writer puts back. The rest is recorded with its slide, so the app can name
-//! it before anything is written. An element, attribute or part no rule knows
-//! is recorded as [`LossKind::Other`]: a gap in the rules is never silent.
+//! Most files are saved into the opened package and keep what is in it. Only
+//! macros and signatures can't stay, and what an edit takes away is told by
+//! [`crate::keep::lost`]. A slide that is put together in a way the editor does
+//! not know, as in a Strict Open XML file, is written anew from the editing
+//! model, which holds less. While such a file is imported, this module walks
+//! everything in it against the list of what the writer puts back. The rest is
+//! recorded with its slide, so the app can name it before anything is written.
+//! An element, attribute or part no rule knows is recorded as
+//! [`LossKind::Other`]: a gap in the rules is never silent.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -15,6 +19,8 @@ pub enum LossKind {
     /// The slide is written as one picture.
     Picture,
     Animations,
+    /// Those of text that was edited so that they can't be matched to it.
+    TextAnimations,
     Transitions,
     Timings,
     Comments,
@@ -56,11 +62,12 @@ pub enum LossKind {
 }
 
 impl LossKind {
-    const ALL: [Self; 40] = {
+    const ALL: [Self; 41] = {
         use LossKind::*;
         [
             Picture,
             Animations,
+            TextAnimations,
             Transitions,
             Timings,
             Comments,
@@ -118,6 +125,10 @@ impl LossKind {
         let (en, ar) = match self {
             Picture => ("Slides as pictures", "شرائح محوّلة إلى صور"),
             Animations => ("Animations", "الحركات"),
+            TextAnimations => (
+                "Animations of some edited paragraphs",
+                "حركات بعض الفقرات المعدَّلة",
+            ),
             Transitions => ("Slide transitions", "الانتقالات بين الشرائح"),
             Timings => ("Automatic slide timings", "التوقيت التلقائي للشرائح"),
             Comments => ("Comments", "التعليقات"),
@@ -337,6 +348,16 @@ struct Rel {
     target: Option<String>,
 }
 
+/// How the editor holds a slide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// With everything the file has on it.
+    Whole,
+    /// As the objects the editor knows.
+    Objects,
+    Picture,
+}
+
 struct Scan<'p> {
     parts: &'p Parts,
     found: BTreeSet<Found>,
@@ -345,8 +366,8 @@ struct Scan<'p> {
 }
 
 /// Compare an opened file with what the writer keeps. `slides` holds the part
-/// of each slide, `pictures` says which ones the editor holds as a picture.
-pub(crate) fn scan(parts: &Parts, slides: &[Option<String>], pictures: &[bool]) -> Vec<Found> {
+/// of each slide, `held` says how the editor holds it.
+pub(crate) fn scan(parts: &Parts, slides: &[Option<String>], held: &[Held]) -> Vec<Found> {
     let mut scan = Scan {
         parts,
         found: BTreeSet::new(),
@@ -357,10 +378,17 @@ pub(crate) fn scan(parts: &Parts, slides: &[Option<String>], pictures: &[bool]) 
     for (i, path) in slides.iter().enumerate() {
         let Some(path) = path else { continue };
         scan.slide = Some(i);
-        scan.slide_part(path, pictures.get(i) == Some(&true));
+        match held.get(i) {
+            Some(Held::Whole) => scan.beside(slides, held, path),
+            held => scan.slide_part(path, held == Some(&Held::Picture)),
+        }
     }
     scan.slide = None;
-    scan.package();
+    if held.contains(&Held::Whole) {
+        scan.kept_package(held);
+    } else {
+        scan.package();
+    }
     scan.found.into_iter().collect()
 }
 
@@ -396,6 +424,40 @@ impl Scan<'_> {
             if self.seen.insert(path.clone()) {
                 pending.extend(self.rels(&path).into_iter().filter_map(|r| r.target));
             }
+        }
+    }
+
+    /// A slide that is kept loses its links to those that are written anew.
+    fn beside(&mut self, slides: &[Option<String>], held: &[Held], path: &str) {
+        for rel in self.rels(path) {
+            let anew = |(i, slide): (usize, &Option<String>)| {
+                *slide == rel.target && held.get(i) != Some(&Held::Whole)
+            };
+            if rel.kind == "slide" && slides.iter().enumerate().any(anew) {
+                self.lost(LossKind::Links);
+            }
+        }
+    }
+
+    /// The opened package stays, but for what can't be in an edited `.pptx`.
+    fn kept_package(&mut self, held: &[Held]) {
+        use LossKind::*;
+        self.taken_out();
+        for (i, how) in held.iter().enumerate() {
+            if *how != Held::Whole {
+                // It gets an empty layout of the file.
+                self.slide = Some(i);
+                self.lost(Design);
+            }
+        }
+        self.slide = None;
+        let parts = self.parts;
+        let shows = parts
+            .get(MAIN)
+            .and_then(|b| parse(b))
+            .is_some_and(|doc| doc.root_element().child("custShowLst").is_element());
+        if shows && held.iter().any(|how| *how != Held::Whole) {
+            self.lost(CustomShows);
         }
     }
 
@@ -568,7 +630,19 @@ impl Scan<'_> {
                 return self.run(n.child("rPr"));
             }
             "br" => {
-                self.lost(LineBreaks);
+                // A paragraph has room for so many pieces of text.
+                let pieces = n.parent().map_or(0, |p| {
+                    p.children()
+                        .map(|c| match c.tag() {
+                            "br" => 3,
+                            "r" | "fld" => 1,
+                            _ => 0,
+                        })
+                        .sum()
+                });
+                if pieces > crate::edit::MAX_RUNS_PER_PARAGRAPH {
+                    self.lost(LineBreaks);
+                }
                 return self.run(n.child("rPr"));
             }
             "endParaRPr" => {
@@ -686,6 +760,17 @@ impl Scan<'_> {
         }
     }
 
+    /// What never goes into a saved file.
+    fn taken_out(&mut self) {
+        if self.rels(MAIN).iter().any(|rel| rel.kind == "vbaProject") {
+            self.lost(LossKind::Macros);
+        }
+        let signed = |path: &String| path.starts_with("_xmlsignatures/");
+        if self.rels("").iter().any(|rel| rel.kind == "origin") || self.parts.keys().any(signed) {
+            self.lost(LossKind::Signature);
+        }
+    }
+
     /// What belongs to the whole presentation.
     fn package(&mut self) {
         use LossKind::*;
@@ -714,7 +799,11 @@ impl Scan<'_> {
                 }
                 // The theme of the first master.
                 "theme" => {}
-                "notesMaster" | "handoutMaster" => self.lost(NotesPages),
+                "notesMaster" => {
+                    self.notes_master(target);
+                    continue;
+                }
+                "handoutMaster" => self.lost(NotesPages),
                 "tableStyles" => self.table_styles(target),
                 "presProps" => self.show_settings(target),
                 "viewProps" => self.lost(Properties),
@@ -789,7 +878,8 @@ impl Scan<'_> {
         for n in elements(root) {
             match n.tag() {
                 "sldMasterIdLst" | "sldIdLst" | "sldSz" | "notesSz" => {}
-                "notesMasterIdLst" | "handoutMasterIdLst" => self.lost(NotesPages),
+                // Named with the masters they lead to.
+                "notesMasterIdLst" | "handoutMasterIdLst" => {}
                 "defaultTextStyle" => self.lost(Design),
                 "embeddedFontLst" => self.lost(EmbeddedFonts),
                 "custShowLst" => self.lost(CustomShows),
@@ -818,6 +908,18 @@ impl Scan<'_> {
         if lost {
             self.lost(LossKind::Design);
         }
+    }
+
+    fn notes_master(&mut self, path: &str) {
+        let themes = self.rels(path);
+        let own = self.generated(path)
+            && themes.iter().all(|rel| {
+                rel.kind == "theme" && rel.target.as_deref().is_some_and(|p| self.generated(p))
+            });
+        if !own {
+            self.lost(LossKind::NotesPages);
+        }
+        self.claim(Some(path));
     }
 
     fn generated(&self, path: &str) -> bool {

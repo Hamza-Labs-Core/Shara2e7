@@ -37,7 +37,12 @@ impl State {
     pub(super) fn under(&self, x: f32, y: f32) -> Option<(u64, (usize, usize))> {
         let el = self.current().elements.iter().rev().find(|el| {
             let (x, y) = local(el, x, y);
-            el.bounds.contains(x, y)
+            // A line is hard to hit exactly.
+            let b = el.bounds;
+            let room = |size: f32| ((8. - size) / 2.).max(0.);
+            let (dx, dy) = (room(b.w), room(b.h));
+            let b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
+            !el.kind.is_hidden() && b.contains(x, y)
         })?;
         let mut cell = (0, 0);
         if let ElementKind::Table {
@@ -65,7 +70,7 @@ impl State {
                 }
             }
         }
-        Some((el.id, cell))
+        Some((el.id, el.kind.cell(cell.0, cell.1)))
     }
 
     /// The pointer went down on the slide. What is chosen already stays, so
@@ -138,7 +143,7 @@ impl State {
             return;
         }
         let slide = self.current();
-        let all: Vec<u64> = slide.elements.iter().map(|el| el.id).collect();
+        let all = shown(slide);
         let mut chosen = if add { self.chosen.clone() } else { vec![] };
         for unit in slide.units(&all) {
             let inside = slide.frame(&unit).is_some_and(|b| {
@@ -165,7 +170,7 @@ impl State {
             return false;
         }
         let slide = self.current();
-        let all: Vec<u64> = slide.elements.iter().map(|el| el.id).collect();
+        let all = shown(slide);
         let units = slide.units(&all);
         let at = units
             .iter()
@@ -457,7 +462,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
         s.sweep(Box2::new(x, y, w, h), add);
     });
     bind!(on_select_all, |s| {
-        let all = s.current().elements.iter().map(|el| el.id).collect();
+        let all = shown(s.current());
         s.choose(all);
     });
 
@@ -578,4 +583,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
             }
         }
     });
+}
+
+/// The objects a person can see and choose.
+fn shown(slide: &EditableSlide) -> Vec<u64> {
+    let shown = slide.elements.iter().filter(|el| !el.kind.is_hidden());
+    shown.map(|el| el.id).collect()
 }

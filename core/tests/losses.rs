@@ -17,7 +17,7 @@ const MAIN: &str = "ppt/presentation.xml";
 const END: &str = "</p:cSld></p:sld>";
 
 fn check(what: &str, package: Package, expected: &[(LossKind, &[usize])]) {
-    let losses = package.import().losses();
+    let losses = package.import_apart().losses();
     let expected: Vec<Loss> = expected
         .iter()
         .map(|(kind, slides)| Loss {
@@ -26,6 +26,14 @@ fn check(what: &str, package: Package, expected: &[(LossKind, &[usize])]) {
         })
         .collect();
     assert_eq!(losses, expected, "{what}");
+
+    // A file saved from its own parts loses only these.
+    let whole = package.import();
+    assert!(whole.slides().iter().all(|s| s.is_kept()), "{what}");
+    let gone = expected
+        .into_iter()
+        .filter(|loss| matches!(loss.kind, LossKind::Macros | LossKind::Signature));
+    assert_eq!(whole.losses(), gone.collect::<Vec<_>>(), "{what}");
 }
 
 #[test]
@@ -158,6 +166,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "line break",
         p().swap(S1, "</a:r></a:p>", "</a:r><a:br/></a:p>"),
+        &[],
+    );
+    check(
+        "more line breaks than fit",
+        p().swap(
+            S1,
+            "</a:r></a:p>",
+            &format!("</a:r>{}</a:p>", "<a:br/>".repeat(100)),
+        ),
         &[(LineBreaks, &[1])],
     );
     check(
@@ -205,7 +222,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "notes",
         p().swap(
-            "ppt/notesSlides/notesSlide2.xml",
+            "ppt/notesSlides/notesSlide1.xml",
             "<a:r>",
             r#"<a:r><a:rPr b="1"/>"#,
         ),
@@ -327,6 +344,17 @@ fn content_of_the_whole_presentation_is_named() {
         );
     }
     check(
+        "signature",
+        p().part(
+            "",
+            "x1",
+            "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin",
+            "_xmlsignatures/origin.sigs",
+            "x",
+        ),
+        &[(Signature, whole)],
+    );
+    check(
         "properties",
         p().part("", "x1", "extended-properties", "docProps/app.xml", "<x/>"),
         &[(Properties, whole)],
@@ -370,7 +398,7 @@ fn slides_keep_their_losses_when_they_move() {
         END,
         "</p:cSld><p:transition><p:push/></p:transition></p:sld>",
     );
-    let mut deck = package.import();
+    let mut deck = package.import_apart();
     let at = |deck: &DeckSession| {
         deck.losses()
             .iter()

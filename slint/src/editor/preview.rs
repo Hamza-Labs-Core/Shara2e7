@@ -205,7 +205,7 @@ pub(super) fn install(
         let img = s
             .deck
             .single_slide(idx as usize)
-            .and_then(|one| Page::Edited(one).slide())
+            .and_then(|one| Page::Edited(Box::new(one)).slide())
             .and_then(|page| pane_picture(&page, dark))
             .map(Image::from_rgba8_premultiplied)
             .unwrap_or_default();
@@ -218,12 +218,12 @@ pub(super) fn install(
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = latest::<(i32, Page, u32, bool)>();
+    let (send, recv) = latest::<(i32, Page, u32, bool, Option<finder::Marking>)>();
     let weak = ui.as_weak();
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
-            while let Some((epoch, page, edge, dark)) = recv() {
+            while let Some((epoch, page, edge, dark, marking)) = recv() {
                 let source = page.slide();
                 // On the dark page the slide itself is not on screen.
                 let night = match &source {
@@ -236,6 +236,10 @@ pub(super) fn install(
                     Ok(slide) if night.is_some() => crate::buffer(slide, THUMBNAIL_EDGE),
                     Ok(slide) => crate::buffer(slide, edge),
                     Err(error) => Err(anyhow::anyhow!("{error}")),
+                };
+                let areas = match (&marking, &source) {
+                    (Some(marking), Ok(slide)) => marking.areas(slide),
+                    _ => vec![],
                 };
                 // The opened slide brings its size and notes with it.
                 let facts = match (&page, &source) {
@@ -256,6 +260,7 @@ pub(super) fn install(
                             ui.set_page_height(height);
                             ui.set_notes(notes.into());
                         }
+                        finder::show(&ui, areas);
                         match frame {
                             Ok(buf) => {
                                 ui.set_frame(Image::from_rgba8_premultiplied(buf));
@@ -314,6 +319,7 @@ pub(super) fn install(
         let turned = previous.replace(Some(id)) != Some(id) && !adopted;
         if turned {
             ui.set_frame(Image::default());
+            finder::show(&ui, vec![]);
             ui.set_night_frame(Image::default());
         }
         let shared = shared.clone();
@@ -322,7 +328,7 @@ pub(super) fn install(
         timers.schedule(delay, edge, move |edge| {
             let s = shared.borrow();
             if let Ok(page) = s.page(s.index) {
-                send((epoch, page, edge, dark));
+                send((epoch, page, edge, dark, s.marking()));
             }
         });
     });
