@@ -971,7 +971,7 @@ pub struct DeckSession {
     /// what it is about.
     accepted: std::collections::HashSet<(Option<u64>, String)>,
     /// What was copied last, for a paste into the same presentation.
-    clip: std::sync::Mutex<Option<fragment::Clip>>,
+    clip: Arc<std::sync::Mutex<Option<fragment::Clip>>>,
 }
 
 impl std::fmt::Debug for DeckSession {

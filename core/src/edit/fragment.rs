@@ -58,6 +58,7 @@ pub(super) struct Clip {
     hasher: RandomState,
     mark: u64,
     slides: Vec<EditableSlide>,
+    groups: Groups,
 }
 
 /// What did not come along, by the place of the slide.
@@ -306,6 +307,7 @@ impl DeckSession {
             mark: hasher.hash_one(&value),
             hasher,
             slides,
+            groups: self.group_origins.clone(),
         };
         *self.clip.lock().unwrap_or_else(|e| e.into_inner()) = Some(clip);
         Ok(Copied { html, text })
@@ -358,7 +360,7 @@ impl DeckSession {
         let (kind, package) = value.split_once(':').context("damaged clipboard")?;
         let objects = kind == "objects";
         let own = self.own_clip(value);
-        if let Some(mut slides) = own.clone()
+        if let Some((mut slides, groups)) = own.clone()
             && self.fits(&slides, index, design, objects)
         {
             if objects && design == Design::Keep {
@@ -367,9 +369,9 @@ impl DeckSession {
                     el.keep_look |= !same;
                 }
             }
-            let groups = self.group_origins.clone();
             return self.arrive(index, kind, slides, &groups, (0., 0.));
         }
+        let own = own.map(|(slides, _)| slides);
         let bytes = STANDARD.decode(package).context("damaged clipboard")?;
         let deck = crate::open_beside(&bytes, self.origin.as_ref())?;
         let (mut source, _) = Self::import(&deck, |_| bail!("not an editable slide"))?;
@@ -408,10 +410,11 @@ impl DeckSession {
     }
 
     /// The slides and objects behind some copied HTML, when it is from here.
-    fn own_clip(&self, value: &str) -> Option<Vec<EditableSlide>> {
+    fn own_clip(&self, value: &str) -> Option<(Vec<EditableSlide>, Groups)> {
         let clip = self.clip.lock().unwrap_or_else(|e| e.into_inner());
         let clip = clip.as_ref()?;
-        (clip.hasher.hash_one(value) == clip.mark).then(|| clip.slides.clone())
+        (clip.hasher.hash_one(value) == clip.mark)
+            .then(|| (clip.slides.clone(), clip.groups.clone()))
     }
 
     /// Whether what was copied here already has the design it is to have.

@@ -9,7 +9,7 @@ mod slide;
 mod timing;
 
 use crate::{
-    Box2, Deck, Parts,
+    Box2, Deck, Element, Parts,
     edit::{DeckSession, ElementKind},
     loss::LossKind,
 };
