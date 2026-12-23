@@ -17,8 +17,22 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-/// Carry original shapes, media, masters and relationships across a background
-/// edit. A flattened preview is never substituted for the source slide here.
+/// Say on the slide's own element whether the show skips it.
+fn with_visibility(xml: &str, hidden: bool) -> Option<String> {
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    let root = doc.root_element();
+    let mut out = xml.to_owned();
+    if let Some(show) = root.attributes().find(|a| a.name() == "show") {
+        out.replace_range(show.range_value(), if hidden { "0" } else { "1" });
+    } else if hidden {
+        let name = xml[root.range().start..].find([' ', '\t', '\r', '\n', '>', '/'])?;
+        out.insert_str(root.range().start + name, " show=\"0\"");
+    }
+    Some(out)
+}
+
+/// Carry original shapes, media, masters and relationships across an edit of
+/// a slide's background or visibility. A flattened preview is never substituted for the source slide here.
 pub fn with_original_slides(
     input: &[u8],
     baseline: &[EditableSlide],
@@ -38,7 +52,6 @@ pub fn with_original_slides(
             continue;
         }
         if old.id != new.id
-            || old.hidden != new.hidden
             || old.notes != new.notes
             || old.fade != new.fade
             || old.elements != new.elements
@@ -56,7 +69,13 @@ pub fn with_original_slides(
         {
             return None;
         }
-        changed.insert(part, new.background);
+        changed.insert(
+            part,
+            (
+                (old.background != new.background).then_some(new.background),
+                (old.hidden != new.hidden).then_some(new.hidden),
+            ),
+        );
     }
     if changed.is_empty() {
         return Some(input.to_vec());
@@ -69,34 +88,39 @@ pub fn with_original_slides(
         if name.starts_with("_xmlsignatures/") || name.ends_with("vbaProject.bin") {
             return None;
         }
-        if let Some([r, g, b, _]) = changed.remove(name.as_str()) {
+        if let Some((background, hidden)) = changed.remove(name.as_str()) {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).ok()?;
-            let doc = roxmltree::Document::parse(&xml).ok()?;
-            let common = doc
-                .root_element()
-                .children()
-                .find(|n| n.has_tag_name("cSld"))?;
-            let span = if let Some(bg) = common.children().find(|n| n.has_tag_name("bg")) {
-                // Do not silently consume an extension, image or style reference.
-                if bg.descendants().any(|n| {
-                    n.is_element()
-                        && (!matches!(
-                            n.tag_name().name(),
-                            "bg" | "bgPr" | "solidFill" | "srgbClr" | "effectLst"
-                        ) || n.attributes().any(|a| a.name() != "val"))
-                }) {
-                    return None;
-                }
-                bg.range()
-            } else {
-                let start = common.first_element_child()?.range().start;
-                start..start
-            };
-            let fill = format!(
-                r#"<p:bg xmlns:p="{NS_P}" xmlns:a="{NS_A}"><p:bgPr><a:solidFill><a:srgbClr val="{r:02X}{g:02X}{b:02X}"/></a:solidFill></p:bgPr></p:bg>"#
-            );
-            xml.replace_range(span, &fill);
+            if let Some([r, g, b, _]) = background {
+                let doc = roxmltree::Document::parse(&xml).ok()?;
+                let common = doc
+                    .root_element()
+                    .children()
+                    .find(|n| n.has_tag_name("cSld"))?;
+                let span = if let Some(bg) = common.children().find(|n| n.has_tag_name("bg")) {
+                    // Do not silently consume an extension, image or style reference.
+                    if bg.descendants().any(|n| {
+                        n.is_element()
+                            && (!matches!(
+                                n.tag_name().name(),
+                                "bg" | "bgPr" | "solidFill" | "srgbClr" | "effectLst"
+                            ) || n.attributes().any(|a| a.name() != "val"))
+                    }) {
+                        return None;
+                    }
+                    bg.range()
+                } else {
+                    let start = common.first_element_child()?.range().start;
+                    start..start
+                };
+                let fill = format!(
+                    r#"<p:bg xmlns:p="{NS_P}" xmlns:a="{NS_A}"><p:bgPr><a:solidFill><a:srgbClr val="{r:02X}{g:02X}{b:02X}"/></a:solidFill></p:bgPr></p:bg>"#
+                );
+                xml.replace_range(span, &fill);
+            }
+            if let Some(hidden) = hidden {
+                xml = with_visibility(&xml, hidden)?;
+            }
             dst.start_file(name, SimpleFileOptions::default()).ok()?;
             dst.write_all(xml.as_bytes()).ok()?;
         } else {
@@ -1200,7 +1224,14 @@ fn preserve_slide_package_when_changing_background() {
     }
     let original = writer.finish().unwrap().into_inner();
     session.set_slide_background(0, [12, 34, 56, 255]).unwrap();
+    session.set_slide_hidden(0, true).unwrap();
     let saved = with_original_slides(&original, &baseline, &session).unwrap();
+    assert!(crate::open(&saved).unwrap().is_hidden(0));
+    // Shown again, the slide loses nothing either.
+    let hidden = session.slides().to_vec();
+    session.set_slide_hidden(0, false).unwrap();
+    let shown = with_original_slides(&saved, &hidden, &session).unwrap();
+    assert!(!crate::open(&shown).unwrap().is_hidden(0));
     let mut before = ZipArchive::new(Cursor::new(original)).unwrap();
     let mut after = ZipArchive::new(Cursor::new(saved)).unwrap();
     assert_eq!(before.len(), after.len());

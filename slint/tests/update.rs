@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! UI integration tests for the in-app update banner, bilingual "Check for updates"
 //! command palette entry, mutation freeze, and dirty/mid-edit install handoff guard
-//! across `EditorWindow` and `ViewerWindow`.
+//! of `EditorWindow`.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -14,9 +14,7 @@ use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::update::{
     HandoffDecision, ManualCheckAction, RELEASE_PUB_HEX, UpdateModel, parse_release_public_key,
 };
-use shara2e7_slint::{
-    Accents, Command, Geometry, KitText, Paint, Tokens, UpdatePhase, editor, viewer,
-};
+use shara2e7_slint::{Accents, Command, Geometry, KitText, Paint, Tokens, UpdatePhase, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{Color, ComponentHandle, LogicalPosition, LogicalSize, SharedString};
 
@@ -320,90 +318,6 @@ fn editor_handoff_guard_blocks_inline_notes_modal_and_dirty_presentation() {
         model.begin_handoff(ui.get_dirty(), ui.get_editing_active()),
         HandoffDecision::Proceed(_)
     ));
-}
-
-#[test]
-fn viewer_window_wires_palette_and_update_banner_in_ltr_and_rtl() {
-    i_slint_backend_testing::init_no_event_loop();
-    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-    let ui = viewer(deck).unwrap();
-    ui.window().set_size(LogicalSize::new(1120., 740.));
-    ui.show().unwrap();
-
-    assert_eq!(
-        ui.global::<Tokens>().get_accent(),
-        ui.global::<Accents>().get_shara2e7()
-    );
-    assert_eq!(ui.get_update_phase(), UpdatePhase::Idle);
-    assert_eq!(ui.get_update_banner_height(), 0.0);
-
-    let checks = Rc::new(Cell::new(0usize));
-    let installs = Rc::new(Cell::new(0usize));
-    let dismisses = Rc::new(Cell::new(0usize));
-
-    let c = checks.clone();
-    ui.on_check_updates(move || c.set(c.get() + 1));
-    let i = installs.clone();
-    ui.on_install_update(move || i.set(i.get() + 1));
-    let d = dismisses.clone();
-    ui.on_dismiss_update(move || d.set(d.get() + 1));
-
-    for (rtl, dark) in [(false, false), (true, true)] {
-        ui.set_ui_rtl(rtl);
-        ui.set_dark(dark);
-        let t = ui.global::<KitText>();
-        let before_c = checks.get();
-        click_label(&ui, &t.get_command_field_label());
-        type_text(ui.window(), &t.get_check_for_updates());
-        press_key(ui.window(), Key::Return);
-        assert_eq!(
-            checks.get(),
-            before_c + 1,
-            "viewer palette check-for-updates should fire (rtl={rtl}, dark={dark})"
-        );
-
-        ui.set_update_phase(UpdatePhase::Available);
-        ui.set_update_version("0.2.0".into());
-        ui.set_update_message("Shara2e7 0.2.0 is available.".into());
-        assert_eq!(ui.get_update_banner_height(), 42.0);
-
-        let before_i = installs.get();
-        click_label(&ui, &t.get_update_now());
-        assert_eq!(installs.get(), before_i + 1);
-
-        let before_d = dismisses.get();
-        click_label(&ui, &t.get_update_dismiss());
-        assert_eq!(dismisses.get(), before_d + 1);
-    }
-
-    ui.set_update_phase(UpdatePhase::Failed);
-    ui.set_update_message("Update failed.".into());
-    let t = ui.global::<KitText>();
-    let before_c = checks.get();
-    click_label(&ui, &t.get_update_retry());
-    assert_eq!(checks.get(), before_c + 1);
-
-    // Checking phase exposes accessible bilingual Cancel control wired to dismiss-update.
-    for (rtl, cancel_label) in [(false, "Cancel"), (true, "إلغاء")] {
-        ui.set_ui_rtl(rtl);
-        ui.set_update_phase(UpdatePhase::Checking);
-        ui.set_update_busy(true);
-        ui.set_update_installing(false);
-        let before_d = dismisses.get();
-        click_label(&ui, cancel_label);
-        assert_eq!(dismisses.get(), before_d + 1);
-    }
-
-    // Viewer navigation/hit/present callbacks are frozen while update_installing is true.
-    ui.set_update_installing(true);
-    let current = ui.get_current();
-    ui.invoke_navigate(1);
-    ui.invoke_step(1);
-    ui.invoke_boundary(true);
-    ui.invoke_present();
-    assert_eq!(ui.get_current(), current);
-    assert!(!ui.get_presenting());
-    ui.set_update_installing(false);
 }
 
 #[test]

@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Ctrl+S on a file opened as a double-click opens it: it is written in place,
+//! asks before anything is lost, and offers what an interrupted save left.
+use maktab_kit::{ooxml::Loss, store};
+use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_core::write::write_pptx_bytes;
+use shara2e7_slint::{Command, EditorWindow, open_file};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, LogicalSize, SharedString};
+use std::{
+    cell::RefCell,
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+const DECK: &[u8] = include_bytes!("../../docs/Tideline.pptx");
+
+fn open(path: &Path) -> EditorWindow {
+    let ui = open_file(path.to_owned(), std::fs::read(path).unwrap()).unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1200., 760.));
+    ui.show().unwrap();
+    ui
+}
+
+fn settled(ui: &EditorWindow) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while ui.get_read_only() {
+        assert!(Instant::now() < end, "timed out waiting for the import");
+        slint::quit_event_loop().unwrap();
+        slint::run_event_loop().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn press(ui: &EditorWindow, text: impl Into<SharedString>) {
+    let text = text.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+fn ctrl_s(ui: &EditorWindow) {
+    let control = SharedString::from(Key::Control);
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    press(ui, "s");
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: control });
+}
+
+fn files(dir: &Path) -> usize {
+    std::fs::read_dir(dir).unwrap().count()
+}
+
+fn an_edit_the_file_can_keep_is_saved_without_a_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    // The window is still loading: nothing is written, and it says why.
+    ctrl_s(&ui);
+    assert!(ui.get_read_only_notice() && !ui.get_writing());
+    settled(&ui);
+    // Nothing changed: the file stays as it is, byte for byte.
+    ctrl_s(&ui);
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), DECK);
+    ui.invoke_action(Command::Visibility);
+    assert!(ui.get_dirty());
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert_eq!(ui.get_error(), "");
+    assert!(!ui.get_dirty());
+    let saved = std::fs::read(&path).unwrap();
+    assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
+    assert_eq!(Loss::inspect(DECK, Some(&saved)).warning(false), "");
+    // The same window saves again over its own file.
+    ui.invoke_action(Command::Visibility);
+    ctrl_s(&ui);
+    assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    let saved = std::fs::read(&path).unwrap();
+    assert!(!shara2e7_core::open(&saved).unwrap().is_hidden(0));
+    assert_eq!(files(dir.path()), 1, "nothing is left beside the file");
+    ui.hide().unwrap();
+}
+
+fn a_file_changed_elsewhere_is_never_overwritten_silently() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    ui.invoke_action(Command::Visibility);
+    std::fs::write(&path, b"another program").unwrap();
+    ctrl_s(&ui);
+    assert!(ui.get_save_warning().contains("changed on disk"));
+    // The question keeps the keyboard: an edit key does nothing.
+    let count = ui.get_count();
+    press(&ui, Key::Delete);
+    press(&ui, "n");
+    assert_eq!((ui.get_count(), ui.get_current()), (count, 0));
+    press(&ui, Key::Escape);
+    assert!(ui.get_save_warning().is_empty() && ui.get_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), b"another program");
+    // The first answer keeps both.
+    ctrl_s(&ui);
+    press(&ui, Key::Return);
+    assert!(ui.get_writing() && ui.get_save_warning().is_empty());
+    press(&ui, Key::Escape);
+    assert_eq!(std::fs::read(&path).unwrap(), b"another program");
+    // The second one replaces the file.
+    ctrl_s(&ui);
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    let saved = std::fs::read(&path).unwrap();
+    assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
+    ui.hide().unwrap();
+}
+
+fn an_interrupted_save_is_offered_once() {
+    let deck = |notes: &str| {
+        let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        session.set_slide_notes(0, notes.into()).unwrap();
+        write_pptx_bytes(&session).unwrap()
+    };
+    let (now, before) = (deck("now"), deck("before"));
+    for (tabs, opens, stays) in [(0, true, true), (1, false, false), (2, false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deck.pptx");
+        store::simulate_interrupted(&path, &now, &before).unwrap();
+        let ui = open(&path);
+        let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+        let log = opened.clone();
+        ui.on_open_file(move |path| {
+            log.borrow_mut().push(path.into());
+            true
+        });
+        settled(&ui);
+        // The app puts the keyboard on the slide last. The question keeps it.
+        ui.invoke_focus_canvas();
+        assert!(!ui.get_save_warning().is_empty());
+        let other = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|file| *file != path)
+            .unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), before);
+        for _ in 0..tabs {
+            press(&ui, Key::Tab);
+        }
+        press(&ui, Key::Return);
+        assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+        assert_eq!(opened.borrow().len(), usize::from(opens));
+        assert_eq!(other.exists(), stays);
+        ui.hide().unwrap();
+        let again = open(&path);
+        assert!(again.get_save_warning().is_empty(), "offered once");
+        settled(&again);
+        // It does not stand in the way of a save.
+        again.invoke_notes_changed("next".into());
+        again.invoke_quick_save(false);
+        assert_eq!(again.get_save_warning(), "");
+        assert!(!again.get_dirty());
+        again.hide().unwrap();
+    }
+}
+
+// The event loop of the testing backend belongs to the process: one test.
+#[test]
+fn ctrl_s_writes_the_open_file() {
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    an_edit_the_file_can_keep_is_saved_without_a_question();
+    a_file_changed_elsewhere_is_never_overwritten_silently();
+    an_interrupted_save_is_offered_once();
+}

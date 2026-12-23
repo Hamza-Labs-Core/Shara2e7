@@ -804,6 +804,17 @@ impl DeckSession {
         Ok(copy)
     }
 
+    /// The same presentation holding these slides, without undo history.
+    pub fn with_slides(&self, slides: Vec<EditableSlide>) -> Self {
+        Self {
+            slides,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            history_bytes: 0,
+            ..self.clone()
+        }
+    }
+
     /// Import supported DrawingML objects, preserving complex slides as rendered
     /// pictures. The host supplies the rasterizer so core stays renderer-free.
     pub fn import(

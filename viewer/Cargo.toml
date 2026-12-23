@@ -2,7 +2,7 @@
 [package]
 name="shara2e7"
 edition="2024"
-version="0.1.9"
+version="0.1.14"
 license = "MPL-2.0"
 
 [dependencies]
@@ -12,3 +12,6 @@ shara2e7-slint={path="../slint"}
 shara2e7-core={path="../core"}
 slint.workspace=true
 image={version="0.25",default-features=false,features=["png"]}
+
+[dev-dependencies]
+i-slint-backend-testing="=1.19.1"

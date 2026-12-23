@@ -2620,8 +2620,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.4"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=bead9c0c6441fa4f4a35133876c4482b429a4721#bead9c0c6441fa4f4a35133876c4482b429a4721"
+version = "0.9.13"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b4de2eca0acbb9a36a5dca417bac66e6728b3365#b4de2eca0acbb9a36a5dca417bac66e6728b3365"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -4045,9 +4045,10 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.9"
+version = "0.1.14"
 dependencies = [
  "anyhow",
+ "i-slint-backend-testing",
  "image",
  "maktab-kit",
  "shara2e7-core",
@@ -4057,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.9"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "image",
@@ -4072,7 +4073,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.9"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4082,7 +4083,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.9"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4093,6 +4094,8 @@ dependencies = [
  "slint-build",
  "tempfile",
  "tracing",
+ "url",
+ "zip",
 ]
 
 [[package]]

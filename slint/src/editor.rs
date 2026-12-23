@@ -8,7 +8,7 @@ use shara2e7_core::{
         DeckSession, ElementKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell, TableRow,
         TextAlign, TextFont, TextParagraph,
     },
-    write::{write_bytes_atomic, write_pptx_bytes},
+    write::write_bytes_atomic,
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -17,16 +17,20 @@ use std::{
     rc::Rc,
 };
 
+mod opened;
 mod preview;
+mod saving;
 #[cfg(test)]
 mod tests;
 
 pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
-    DeckSession::import(
-        deck,
-        |s| Ok(shara2e7_render::render(s, 1280)?.encode_png()?),
-    )
+    DeckSession::import(deck, |s| {
+        Ok(shara2e7_render::render(s, IMPORT_EDGE)?.encode_png()?)
+    })
 }
+
+/// The longer edge of the picture that stands for an unsupported slide.
+const IMPORT_EDGE: u32 = 1280;
 
 struct InspectorEdit {
     index: usize,
@@ -43,9 +47,8 @@ enum EditValue {
 
 struct State {
     baseline: Vec<shara2e7_core::edit::EditableSlide>,
-    inventory: maktab_kit::ooxml::Loss,
     document: crate::store::Document,
-    flattened: bool,
+    recovered: Option<crate::store::Recovered>,
     pending: Option<InspectorEdit>,
     ticket: i32,
     deck: DeckSession,
@@ -53,6 +56,10 @@ struct State {
     selected: Option<u64>,
     cell: (usize, usize),
     source: Option<PathBuf>,
+    original: Option<opened::Original>,
+    importing: Option<opened::Stop>,
+    /// The editable session just took over from the opened slides.
+    adopted: bool,
 }
 
 fn color([r, g, b, a]: [u8; 4]) -> Color {
@@ -68,18 +75,6 @@ enum SaveFailure {
 }
 
 impl State {
-    fn original_package(&self) -> Option<Vec<u8>> {
-        shara2e7_core::write::with_original_slides(
-            self.document.input()?,
-            &self.baseline,
-            &self.deck,
-        )
-    }
-    fn update_source(&mut self) {
-        self.document.keep_source();
-        self.baseline = self.deck.slides().to_vec();
-    }
-
     fn edit(&self, value: EditValue) -> InspectorEdit {
         InspectorEdit {
             index: self.index,
@@ -133,11 +128,14 @@ impl State {
             .context("select an element")
     }
     fn select_slide(&mut self, index: usize) {
-        self.index = index.min(self.deck.slide_count() - 1);
+        self.index = index.min(self.count() - 1);
         self.selected = None;
         self.cell = (0, 0);
     }
     fn sync(&mut self, ui: &EditorWindow) {
+        if self.reading() {
+            return self.sync_reading(ui);
+        }
         self.index = self.index.min(self.deck.slide_count() - 1);
         if self.element().is_err() {
             self.selected = None;
@@ -210,6 +208,9 @@ impl State {
 
     fn hit(&mut self, x: f32, y: f32) {
         self.selected = None;
+        if self.reading() {
+            return;
+        }
         for el in self.deck.slides()[self.index].elements.iter().rev() {
             let b = el.bounds;
             let (cx, cy) = b.center();
@@ -501,13 +502,10 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let package = self.original_package();
-        let retained = package.is_some();
-        let bytes = match package {
-            Some(bytes) => bytes,
-            None => write_pptx_bytes(&self.deck).map_err(|_| SaveFailure::Other)?,
-        };
-        shara2e7_core::open(&bytes).map_err(|_| SaveFailure::Other)?;
+        let (bytes, retained) = self.packed().map_err(|_| SaveFailure::Other)?;
+        if !self.reads_back(&bytes) {
+            return Err(SaveFailure::Other);
+        }
         write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
@@ -560,17 +558,45 @@ fn update(
     result.is_ok()
 }
 
-/// Keep the exact bytes that were imported, including flattened slides.
+/// Open a file with its editable session ready. Saving compares the file on
+/// disk with these bytes.
 pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
-    let (deck, flat) = import_deck(&shara2e7_core::open(&bytes)?)?;
+    let (deck, _) = import_deck(&shara2e7_core::open(&bytes)?)?;
     let document = crate::store::Document::from_input(&path, bytes);
-    editor_internal(deck, Some(path), document, flat, None)
+    editor_internal(deck, Some(path), document, None, None)
 }
 
-/// Without parser bytes, Save asks for a new path. Use open_editor for in-place saving.
+/// Without parser bytes, Save asks for a new path. Use
+/// [`open_file`] to save in place.
 pub fn editor(deck: DeckSession, source: Option<PathBuf>) -> Result<EditorWindow> {
-    let document = crate::store::Document::default();
-    editor_internal(deck, source, document, false, None)
+    editor_internal(deck, source, Default::default(), None, None)
+}
+
+/// Open a presentation in the editor window. Its slides show at once and
+/// become editable when the import ends. A presentation the editor cannot
+/// hold stays open for reading, and the window says why.
+pub fn open_deck(deck: Deck, source: Option<PathBuf>) -> Result<EditorWindow> {
+    show_deck(deck, source, Default::default())
+}
+
+/// Open the bytes of a file like [`open_deck`], with Ctrl+S saving in place.
+pub fn open_file(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
+    let deck = shara2e7_core::open(&bytes)?;
+    let document = crate::store::Document::from_input(&path, bytes);
+    show_deck(deck, Some(path), document)
+}
+
+fn show_deck(
+    deck: Deck,
+    source: Option<PathBuf>,
+    document: crate::store::Document,
+) -> Result<EditorWindow> {
+    ensure!(!deck.is_empty(), "empty presentation");
+    // Stands in until the import ends; nothing reads or writes it before.
+    let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
+    // The window opens in the shape of the first slide.
+    deck.slide(0).context("missing slide")?;
+    editor_internal(session, source, document, None, Some(deck))
 }
 
 /// Open a standalone editor with an injected update backend and exit hook so
@@ -580,28 +606,22 @@ pub fn editor_with_updater(
     source: Option<PathBuf>,
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
-    let document = crate::store::Document::default();
-    editor_internal(deck, source, document, false, Some(injection))
+    editor_internal(deck, source, Default::default(), Some(injection), None)
 }
 
 fn editor_internal(
     deck: DeckSession,
     source: Option<PathBuf>,
     document: crate::store::Document,
-    flattened: bool,
     injection: Option<crate::update::UpdateInjection>,
+    original: Option<Deck>,
 ) -> Result<EditorWindow> {
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
-    let flattened = flattened || deck.import_flattened();
-    ui.set_flattened(flattened);
-    ui.set_can_replace(
-        document.input().is_some()
-            && source
-                .as_ref()
-                .and_then(|p| p.extension())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pptx")),
-    );
+    ui.set_flattened(deck.import_flattened());
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_read_only(original.is_some());
+    ui.on_open_link(|link| opened::open_link(&link));
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());
     if let Some(path) = &source {
@@ -619,27 +639,28 @@ fn editor_internal(
             .as_ref()
             .into()
     });
-    let recovery = document.recovery_notice(ui.get_ui_rtl());
-    let inventory = document
-        .input()
-        .map(|input| {
-            maktab_kit::ooxml::Loss::inspect(input, write_pptx_bytes(&deck).ok().as_deref())
-        })
-        .unwrap_or_default();
+    let recovered = document.take_recovery(ui.get_ui_rtl());
     let state = Rc::new(RefCell::new(State {
-        inventory,
         baseline: deck.slides().to_vec(),
         deck,
         document,
-        flattened,
+        recovered,
         pending: None,
         ticket: 0,
         index: 0,
         selected: None,
         cell: (0, 0),
         source,
+        original: original.clone().map(opened::Original::new),
+        importing: None,
+        adopted: false,
     }));
+    let offer = state.borrow().recovery_offer(ui.get_ui_rtl());
+    ui.set_can_replace(state.borrow().replaceable());
     state.borrow_mut().sync(&ui);
+    let drawn = original
+        .map(|deck| opened::import(&ui, &state, deck))
+        .transpose()?;
     // Numeric fields can contain incomplete numbers. Store edits at input
     // time, and let blur acknowledge only its own still-pending ticket.
     let shared = state.clone();
@@ -673,6 +694,9 @@ fn editor_internal(
             );
             return 0;
         }
+        if ui.get_read_only() {
+            return 0;
+        }
         let switching = matches!(shared.borrow().pending.as_ref().map(|edit| &edit.value),
             Some(EditValue::Number(previous, _)) if *previous != field);
         if switching {
@@ -702,8 +726,15 @@ fn editor_internal(
         }
     });
     // Callbacks use weak handles so closing an editor releases the session.
+    // `view` callbacks also work while the presentation is read-only.
     macro_rules! bind {
-        ($cb:ident, $render:expr, |$s:ident,$window:ident $(,$arg:ident)*| $body:block) => {{
+        ($cb:ident, $render:expr, |$($rest:tt)*) => {
+            bind!(@ $cb, $render, false, |$($rest)*)
+        };
+        (view $cb:ident, $render:expr, |$($rest:tt)*) => {
+            bind!(@ $cb, $render, true, |$($rest)*)
+        };
+        (@ $cb:ident, $render:expr, $view:expr, |$s:ident,$window:ident $(,$arg:ident)*| $body:block) => {{
             let shared=state.clone();
             let weak=ui.as_weak();
             ui.$cb(move |$($arg),*|{
@@ -717,6 +748,9 @@ fn editor_internal(
                     );
                     return;
                 }
+                if !$view && $window.get_read_only() {
+                    return;
+                }
                 if !$window.get_presenting() && $window.invoke_flush() {
                     update(&$window,&shared,$render,|$s|$body);
                 }
@@ -726,12 +760,12 @@ fn editor_internal(
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl())
     });
-    bind!(on_navigate, true, |s, ui, i| {
+    bind!(view on_navigate, true, |s, ui, i| {
         ensure!((0..ui.get_count()).contains(&i), "slide index");
         s.select_slide(i as usize);
         Ok(())
     });
-    bind!(on_hit, false, |s, ui, x, y| {
+    bind!(view on_hit, false, |s, ui, x, y| {
         s.hit(x, y);
         Ok(())
     });
@@ -763,69 +797,9 @@ fn editor_internal(
     let weak = ui.as_weak();
     ui.on_hidden(move |i| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
-        shared
-            .borrow()
-            .deck
-            .slide(i as usize)
-            .is_some_and(|s| s.hidden)
+        shared.borrow().is_hidden(i as usize)
     });
-    let weak = ui.as_weak();
-    let shared = state.clone();
-    let current_dir = install_dir.clone();
-    ui.on_save_current(move |confirmed| {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if ui.get_update_installing() || !ui.invoke_flush() {
-            return;
-        }
-        let mut s = shared.borrow_mut();
-        let Some(path) = s.source.clone() else {
-            return;
-        };
-        let rtl = ui.get_ui_rtl();
-        ui.set_error(crate::store::failure(rtl).into());
-        if current_dir
-            .as_deref()
-            .is_some_and(|dir| crate::update::is_inside_install_dir(&path, dir))
-        {
-            return;
-        }
-        let package=s.original_package();
-        let retained=package.is_some();
-        let Ok(bytes) = package.map_or_else(||write_pptx_bytes(&s.deck),Ok) else {
-            return;
-        };
-        let mut loss = if !retained && s.document.imported() {
-            s.inventory.warning(rtl)
-        } else {
-            String::new()
-        };
-        if !retained && s.document.imported() && (s.flattened || ui.get_flattened()) {
-            loss.push_str(if rtl {
-                "فُتحت بعض الشرائح كصور. سيستبدل الحفظ محتواها القابل للتحرير بصور."
-            } else {
-                "Some slides opened as pictures. Saving will replace their editable contents with pictures."
-            });
-        }
-        let result = s.document.save(&path, bytes, &loss, rtl, confirmed, |data| {
-            shara2e7_core::open(data).is_ok()
-        });
-        match result {
-            Ok(()) => {
-                if retained {s.update_source();}else{ui.set_flattened(false);}
-                s.deck.mark_clean();
-                ui.set_dirty(false);
-            }
-            Err(crate::store::Stop::Copy(message)) => {
-                ui.set_copy_only(true);
-                ui.set_save_warning(message.into());
-            }
-            Err(crate::store::Stop::Ask(msg)) => ui.set_save_warning(msg.into()),
-            Err(crate::store::Stop::Failed) => return,
-        }
-        ui.set_error(Default::default());
-    });
+    saving::install(&ui, &state, install_dir.clone());
     let weak = ui.as_weak();
     let shared = state.clone();
     let save_install_dir = install_dir;
@@ -837,6 +811,10 @@ fn editor_internal(
             tracing::warn!("ignoring save while update installation is in progress");
             return false;
         }
+        if ui.get_read_only() {
+            ui.set_read_only_notice(true);
+            return false;
+        }
         if !ui.invoke_flush() {
             return false;
         }
@@ -844,14 +822,7 @@ fn editor_internal(
         let mut s = shared.borrow_mut();
         match s.save(path, export, save_install_dir.as_deref()) {
             Err(SaveFailure::InsideInstallDir) => {
-                ui.set_error(
-                    if ui.get_ui_rtl() {
-                        "لا يمكن الحفظ داخل مجلد تثبيت التطبيق لأنه يُستبدل عند التحديث. اختر مجلدًا آخر مثل المستندات."
-                    } else {
-                        "Cannot save inside the application installation folder because updates replace it. Choose another folder such as Documents."
-                    }
-                    .into(),
-                );
+                ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
                 return false;
             }
             Err(SaveFailure::Other) => {
@@ -869,7 +840,7 @@ fn editor_internal(
         }
         if !export {
             ui.set_can_replace(true);
-            ui.set_flattened(false);
+            ui.set_flattened(s.document.imported() && ui.get_flattened());
             ui.set_document_name(label(path));
             ui.set_document_path(path.to_string_lossy().as_ref().into());
             ui.set_dirty(s.deck.is_dirty());
@@ -877,7 +848,7 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
-    preview::install(&ui, state)?;
+    preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     let weak_banner = ui.as_weak();
     ui.on_focus_update_banner(move || {
@@ -931,9 +902,6 @@ fn editor_internal(
         }
     });
     ui.invoke_refresh();
-    if let Some(message) = recovery {
-        ui.set_copy_only(true);
-        ui.set_save_warning(message.into());
-    }
+    saving::offer(&ui, offer);
     Ok(ui)
 }

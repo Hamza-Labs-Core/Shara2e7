@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-slint"
 edition="2024"
-version="0.1.9"
+version="0.1.14"
 license = "MPL-2.0"
 
 [dependencies]
@@ -15,6 +15,8 @@ slint.workspace=true
 # wasm32 core and render crates never depend on it.
 maktab-kit={workspace=true,features=["winit","update","save","ooxml"]}
 tracing.workspace=true
+# Reads the address of a link before the user is asked to open it.
+url="2"
 
 [build-dependencies]
 slint-build="=1.19.1"
@@ -22,3 +24,5 @@ slint-build="=1.19.1"
 [dev-dependencies]
 tempfile = "3"
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}
+# Packs the long deck of tests/opened.rs, as the importer reads it.
+zip={version="9.9.0",default-features=false}

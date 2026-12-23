@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+use super::opened::{Page, Target};
 use super::*;
-use shara2e7_core::edit::EditableSlide;
+use shara2e7_core::{Slide, edit::EditableSlide};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -43,17 +44,134 @@ fn queued_preview_is_replaced_immediately_and_disconnect_stops_worker() {
     assert!(receive().is_none());
 }
 
-fn slide(deck: &DeckSession) -> Result<std::sync::Arc<shara2e7_core::Slide>> {
-    deck.to_deck()?.slide(0).context("preview unavailable")
+const NORMAL_EDGE: u32 = 1600;
+
+#[derive(Default)]
+struct PreviewTimers {
+    normal: slint::Timer,
+    sharp: slint::Timer,
 }
 
-pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
+impl PreviewTimers {
+    /// `delay` before the first frame: none for a slide that shows nothing yet.
+    fn schedule(&self, delay: Duration, edge: u32, request: impl Fn(u32) + Clone + 'static) {
+        // Every edit restarts both deadlines, including changes to zoom or DPI.
+        self.sharp.stop();
+        let quick = request.clone();
+        self.normal
+            .start(slint::TimerMode::SingleShot, delay, move || {
+                quick(NORMAL_EDGE)
+            });
+        if edge > NORMAL_EDGE {
+            self.sharp.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(150),
+                move || request(edge),
+            );
+        }
+    }
+}
+
+const TYPING: Duration = Duration::from_millis(35);
+
+#[test]
+fn typing_burst_only_sharpens_the_final_revision() {
+    use i_slint_backend_testing::mock_elapsed_time;
+    i_slint_backend_testing::init_no_event_loop();
+    let timers = PreviewTimers::default();
+    let frames = Rc::new(RefCell::new(Vec::new()));
+    for revision in 1..=20 {
+        let output = frames.clone();
+        timers.schedule(TYPING, 3200, move |edge| {
+            output.borrow_mut().push((revision, edge))
+        });
+        mock_elapsed_time(Duration::from_millis(50));
+    }
+    mock_elapsed_time(Duration::from_millis(99));
+    assert_eq!(
+        *frames.borrow(),
+        (1..=20).map(|i| (i, NORMAL_EDGE)).collect::<Vec<_>>()
+    );
+    mock_elapsed_time(Duration::from_millis(2));
+    assert_eq!(frames.borrow().last(), Some(&(20, 3200)));
+    assert_eq!(frames.borrow().len(), 21);
+
+    let output = frames.clone();
+    timers.schedule(TYPING, NORMAL_EDGE, move |edge| {
+        output.borrow_mut().push((21, edge))
+    });
+    mock_elapsed_time(Duration::from_millis(200));
+    assert_eq!(frames.borrow()[21..], [(21, NORMAL_EDGE)]);
+}
+
+/// Draw thumbnails of the opened slides off the UI thread. The returned
+/// closure gives a finished one, or asks for it and gives an empty image.
+fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize) -> Image + 'static> {
+    let done = Rc::new(RefCell::new(HashMap::<usize, Image>::new()));
+    let (send, recv) = mpsc::channel::<(Deck, usize)>();
+    let cache = done.clone();
+    let weak = ui.as_weak();
+    ui.on_thumbnail_ready(move |index, picture| {
+        cache.borrow_mut().insert(index as usize, picture);
+        if let Some(ui) = weak.upgrade() {
+            ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
+        }
+    });
+    let weak = ui.as_weak();
+    std::thread::Builder::new()
+        .name("editor thumbnails".into())
+        .spawn(move || {
+            while let Ok((deck, index)) = recv.recv() {
+                let Some(picture) = deck
+                    .slide(index)
+                    .and_then(|page| crate::buffer(&page, 320).ok())
+                else {
+                    continue;
+                };
+                let show = move |ui: EditorWindow| {
+                    ui.invoke_thumbnail_ready(
+                        index as i32,
+                        Image::from_rgba8_premultiplied(picture),
+                    );
+                };
+                if weak.upgrade_in_event_loop(show).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(move |deck, index| {
+        let mut done = done.borrow_mut();
+        if let Some(image) = done.get(&index) {
+            return image.clone();
+        }
+        if done.len() >= 128 {
+            done.clear();
+        }
+        // Asked for once; an empty image stands in until it is drawn.
+        done.insert(index, Image::default());
+        let _ = send.send((deck, index));
+        Image::default()
+    })
+}
+
+pub(super) fn install(
+    ui: &EditorWindow,
+    state: SharedState,
+    mut drawn: Option<mpsc::Sender<()>>,
+) -> Result<()> {
+    let opened = opened_thumbnails(ui)?;
     let thumbs = RefCell::new(HashMap::<u64, (EditableSlide, Image)>::new());
     let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
+        let _ = weak.upgrade().map(|ui| ui.get_thumbnail_epoch());
         let s = shared.borrow();
+        if let Some(index) = usize::try_from(idx).ok().and_then(|i| s.unchanged(i))
+            && let Some(original) = &s.original
+        {
+            return opened(original.deck.clone(), index);
+        }
         let Some(page) = s.deck.slide(idx as usize) else {
             return Image::default();
         };
@@ -66,7 +184,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let img = s
             .deck
             .single_slide(idx as usize)
-            .and_then(|one| slide(&one))
+            .and_then(|one| Page::Edited(one).slide())
             .and_then(|page| image(&page, 320))
             .unwrap_or_default();
         if cache.len() >= 32 {
@@ -78,20 +196,40 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = latest::<(i32, DeckSession)>();
+    let (send, recv) = latest::<(i32, Page, u32)>();
     let weak = ui.as_weak();
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
-            while let Some((epoch, deck)) = recv() {
-                let frame = slide(&deck).and_then(|page| crate::buffer(&page, 1600));
+            while let Some((epoch, page, edge)) = recv() {
+                let source = page.slide();
+                let frame = match &source {
+                    Ok(slide) => crate::buffer(slide, edge),
+                    Err(error) => Err(anyhow::anyhow!("{error}")),
+                };
+                // The opened slide brings its size and notes with it.
+                let facts = match (&page, &source) {
+                    (Page::Original(..), Ok(s)) => {
+                        Some((s.page.width, s.page.height, s.notes.clone()))
+                    }
+                    _ => None,
+                };
                 if weak
                     .upgrade_in_event_loop(move |ui| {
                         if ui.get_presenting() || ui.get_epoch() != epoch {
                             return;
                         }
+                        if let Some((width, height, notes)) = facts
+                            && ui.get_read_only()
+                        {
+                            ui.set_page_width(width);
+                            ui.set_page_height(height);
+                            ui.set_notes(notes.into());
+                        }
                         match frame {
                             Ok(buf) => ui.set_frame(Image::from_rgba8_premultiplied(buf)),
+                            // A failed refinement must not erase a usable preview.
+                            Err(_) if edge > NORMAL_EDGE => (),
                             Err(_) => {
                                 ui.set_frame(Image::default());
                                 ui.set_error(
@@ -109,42 +247,64 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 {
                     break;
                 }
+                // The first slide is on its way: the import may take the CPU.
+                if let Some(drawn) = drawn.take() {
+                    let _ = drawn.send(());
+                }
             }
         })?;
     let weak = ui.as_weak();
     let shared = state.clone();
-    let timer = slint::Timer::default();
+    let timers = PreviewTimers::default();
     let previous = Cell::new(None);
     ui.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
+        let edge = ui.get_preview_edge() as u32;
         let epoch = ui.get_epoch().wrapping_add(1);
         ui.set_epoch(epoch);
-        let id = shared.borrow().current().id;
-        if previous.replace(Some(id)) != Some(id) {
+        let (id, adopted) = {
+            let mut s = shared.borrow_mut();
+            let id = if s.reading() {
+                u64::MAX - s.index as u64
+            } else {
+                s.current().id
+            };
+            (id, std::mem::take(&mut s.adopted))
+        };
+        // The same slide keeps its picture when the editable one replaces it.
+        let turned = previous.replace(Some(id)) != Some(id) && !adopted;
+        if turned {
             ui.set_frame(Image::default());
         }
         let shared = shared.clone();
         let send = send.clone();
-        timer.start(
-            slint::TimerMode::SingleShot,
-            Duration::from_millis(35),
-            move || {
-                let s = shared.borrow();
-                if let Ok(deck) = s.deck.single_slide(s.index) {
-                    send((epoch, deck));
-                }
-            },
-        );
+        let delay = if turned { Duration::ZERO } else { TYPING };
+        timers.schedule(delay, edge, move |edge| {
+            let s = shared.borrow();
+            if let Ok(page) = s.page(s.index) {
+                send((epoch, page, edge));
+            }
+        });
     });
     presenter(ui, state)
 }
 
 struct Show {
     deck: Deck,
+    /// The opened slides to draw in place of those of `deck`.
+    original: Vec<Option<(Deck, usize)>>,
     index: i32,
 }
 
 impl Show {
+    fn slide(&self, index: i32) -> Result<Arc<Slide>> {
+        match self.original.get(index as usize) {
+            Some(Some((deck, at))) => deck.slide(*at),
+            _ => self.deck.slide(index as usize),
+        }
+        .context("missing slide")
+    }
+
     fn display(
         &mut self,
         win: &Audience,
@@ -152,11 +312,11 @@ impl Show {
         state: &SharedState,
         index: i32,
     ) -> Result<()> {
-        let page = self.deck.slide(index as usize).context("missing slide")?;
+        let page = self.slide(index)?;
         let frame = image(&page, 2048)?;
         let following = next(&self.deck, index, 1, true);
         let preview = if let Some(i) = following {
-            let page = self.deck.slide(i as usize).context("missing preview")?;
+            let page = self.slide(i)?;
             image(&page, 480)?
         } else {
             Image::default()
@@ -205,6 +365,43 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             ui.set_error("تعذّر العرض · Presentation failed".into());
         }
     });
+    let weak = audience.as_weak();
+    let active = show.clone();
+    let shared = state.clone();
+    let host = ui.as_weak();
+    ui.on_follow(move |x, y| {
+        let Some(ui) = host.upgrade() else { return };
+        if ui.get_update_installing() {
+            return;
+        }
+        let target = shared.borrow().target(x, y);
+        match target {
+            Some(Target::Slide(i)) if ui.get_presenting() => {
+                let mut guard = active.borrow_mut();
+                if let (Some(show), Some(win)) = (guard.as_mut(), weak.upgrade())
+                    && !show.deck.is_hidden(i)
+                    && show.display(&win, &ui, &shared, i as i32).is_err()
+                {
+                    drop(guard);
+                    ui.invoke_end_show();
+                    ui.set_error("تعذّر العرض · Presentation failed".into());
+                }
+            }
+            Some(Target::Slide(i)) => ui.invoke_navigate(i as i32),
+            Some(Target::Link(link)) => match opened::address(&link) {
+                Some(address) => ui.set_link(address.into()),
+                None => ui.set_error(
+                    if ui.get_ui_rtl() {
+                        "لا تفتح شرائح إلا روابط الويب والبريد."
+                    } else {
+                        "Shara2e7 opens only web and mail links."
+                    }
+                    .into(),
+                ),
+            },
+            None => {}
+        }
+    });
     let host = ui.as_weak();
     audience.on_step(move |d| {
         if let Some(ui) = host.upgrade() {
@@ -233,10 +430,13 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     let weak = audience.as_weak();
     let active = show.clone();
     let host = ui.as_weak();
+    let clock = Rc::new(slint::Timer::default());
+    let timer = clock.clone();
     ui.on_end_show(move || {
         if active.borrow_mut().take().is_none() {
             return;
         }
+        timer.stop();
         if let Some(win) = weak.upgrade() {
             crate::hide_audience(&win);
             win.set_frame(Image::default());
@@ -260,13 +460,21 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         }
         let start = || -> Result<Show> {
             let s = state.borrow();
-            let deck = s.deck.to_deck()?;
+            let deck = match &s.original {
+                Some(original) if s.reading() => original.deck.clone(),
+                _ => s.deck.to_deck()?,
+            };
+            let original = (0..s.count()).map(|i| s.drawn_from_original(i)).collect();
             let from = if current { s.index as i32 - 1 } else { -1 };
             drop(s);
             let index = next(&deck, from, 1, true)
                 .or_else(|| next(&deck, -1, 1, true))
                 .context("no visible slides")?;
-            let mut show = Show { deck, index };
+            let mut show = Show {
+                deck,
+                original,
+                index,
+            };
             show.display(&audience, &ui, &state, index)?;
             crate::show_audience(ui.window(), &audience)?;
             Ok(show)
@@ -276,6 +484,19 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 *show.borrow_mut() = Some(active);
                 ui.set_error(SharedString::default());
                 ui.set_presenting(true);
+                ui.set_elapsed("00:00".into());
+                let weak = ui.as_weak();
+                let started = std::time::Instant::now();
+                clock.start(
+                    slint::TimerMode::Repeated,
+                    Duration::from_secs(1),
+                    move || {
+                        if let Some(ui) = weak.upgrade() {
+                            let t = started.elapsed().as_secs();
+                            ui.set_elapsed(format!("{:02}:{:02}", t / 60, t % 60).into());
+                        }
+                    },
+                );
             }
             Err(_) => {
                 ui.set_preview(Image::default());

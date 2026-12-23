@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Screenshots of the editor and the viewer, drawn by the software renderer
+//! Screenshots of the editor, drawn by the software renderer
 //! without opening a window. Run alone:
 //! `SHARA2E7_SHOTS=<folder> cargo test -p shara2e7-slint shots -- --ignored`
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
-use crate::{editor, image, viewer};
+use crate::{editor, image};
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 use std::{path::Path, time::Duration};
 
-fn save(ui: &impl ComponentHandle, path: &Path) {
+fn save(ui: &impl ComponentHandle, path: &Path) -> (u32, u32) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     let shot = ui.window().take_snapshot().unwrap();
     let mut pix = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
     pix.data_mut().copy_from_slice(shot.as_bytes());
     std::fs::write(path, pix.encode_png().unwrap()).unwrap();
     println!("{}", path.display());
+    (shot.width(), shot.height())
 }
 
 /// Rest the pointer on the first visible control with one of these accessible
@@ -192,31 +193,63 @@ fn shots() {
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         ui.set_dark(theme == "dark");
-        ui.set_frame(image(&cover, 1600).unwrap());
-        save(&ui, &dir.join(format!("editor-{lang}-{theme}.png")));
-        ui.window().set_size(PhysicalSize::new(1024, 700));
-        save(&ui, &dir.join(format!("compact-{lang}-{theme}.png")));
+        for (view, width, height, scale_factor) in [
+            ("editor", 1440., 900., 1.),
+            ("retina", 1440., 900., 2.),
+            ("compact", 1024., 700., 2.),
+        ] {
+            let size = slint::LogicalSize::new(width, height);
+            let physical = size.to_physical(scale_factor);
+            ui.window()
+                .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+            ui.window().set_size(physical);
+            ui.window().dispatch_event(WindowEvent::Resized { size });
+            assert_eq!(ui.get_preview_edge(), (1600. * scale_factor) as i32);
+            ui.set_frame(image(&cover, ui.get_preview_edge() as u32).unwrap());
+            assert_eq!(
+                save(&ui, &dir.join(format!("{view}-{lang}-{theme}.png"))),
+                (physical.width, physical.height)
+            );
+        }
+        // The two questions of a save, over the deck.
+        let size = slint::LogicalSize::new(1200., 760.);
+        ui.window().set_size(size.to_physical(2.));
+        ui.window().dispatch_event(WindowEvent::Resized { size });
+        ui.set_save_warning(
+            if lang == "ar" {
+                "قد تفقد عند الحفظ الحركات، ملفات الصوت."
+            } else {
+                "Saving may remove animations, audio."
+            }
+            .into(),
+        );
+        ui.invoke_focus_canvas();
+        save(
+            &ui,
+            &dir.join(format!("save-replace-{lang}-{theme}-2x.png")),
+        );
+        ui.set_save_warning("".into());
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(filename);
+        maktab_kit::store::simulate_interrupted(&path, b"now", b"before").unwrap();
+        let document = maktab_kit::store::Document::from_input(&path, b"now".to_vec());
+        let found = document.take_recovery(lang == "ar").unwrap();
+        ui.invoke_offer_recovered(found.message(lang == "ar").into());
+        save(
+            &ui,
+            &dir.join(format!("save-recovered-{lang}-{theme}-2x.png")),
+        );
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        assert!(ui.get_save_warning().is_empty());
         ui.hide().unwrap();
         for i in 0..slides.len() {
             let slide = slides.slide(i).unwrap();
-            let png = shara2e7_render::render(&slide, 1280)
-                .unwrap()
-                .encode_png()
-                .unwrap();
+            let rendered = shara2e7_render::render(&slide, 2560).unwrap();
+            assert_eq!((rendered.width(), rendered.height()), (2560, 1440));
+            let png = rendered.encode_png().unwrap();
             std::fs::write(dir.join(format!("slide-{lang}-{theme}-{}.png", i + 1)), png).unwrap();
         }
     }
-
-    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-    let ui = viewer(deck).unwrap();
-    ui.window().set_size(PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    for (name, dark) in [("ar-dark", true), ("ar-light", false)] {
-        ui.set_dark(dark);
-        save(&ui, &dir.join(format!("viewer-{name}.png")));
-    }
-    if hover(&ui, &["تكبير العرض"]) {
-        save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
-    }
-    ui.hide().unwrap();
 }
