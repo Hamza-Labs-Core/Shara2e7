@@ -486,7 +486,9 @@ pub fn layout(
                     y: b.y + dy + placed.y,
                 });
                 s.page.items.push(Item::Shape(Shape {
-                    role: PresetPathFill::Normal,
+                    // Text is no layer of a preset shape. The dark page of
+                    // the editor tells it apart by this.
+                    role: PresetPathFill::None,
                     rule: FillRule::Winding,
                     path,
                     fill: Some(Fill::Solid(

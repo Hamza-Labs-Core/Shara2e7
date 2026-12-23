@@ -3,7 +3,10 @@
 // window. `console` keeps the command line and the errors working.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 use anyhow::{Context, Result, bail, ensure};
-use maktab_kit::console;
+use maktab_kit::{
+    console,
+    update::{UpdateConfig, UpdateError},
+};
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
 use shara2e7_core::write::{same_file_identity, save_pptx_atomic};
 use shara2e7_slint::EditorWindow;
@@ -313,15 +316,6 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
-/// The one window of the app: the editor, on a file or on a blank deck.
-fn open_window(source: Option<PathBuf>) -> Result<EditorWindow> {
-    let Some(path) = source else {
-        return shara2e7_slint::editor(DeckSession::new_blank(SlideAspect::Widescreen16x9)?, None);
-    };
-    let deck = shara2e7_core::open(&read_bounded(&path)?)?;
-    shara2e7_slint::open_deck(deck, Some(path))
-}
-
 fn main() -> ExitCode {
     console::attach();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -355,12 +349,13 @@ enum Start {
 }
 
 fn run(args: Vec<OsString>) -> Result<()> {
-    match start(&args)? {
+    match start(&args, shara2e7_slint::update::default_update_config)? {
         Start::Done => Ok(()),
         Start::Window { ui, picture: None } => {
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
+            shara2e7_slint::dark::remember_page(&ui);
             ui.run()?;
             Ok(())
         }
@@ -371,7 +366,10 @@ fn run(args: Vec<OsString>) -> Result<()> {
     }
 }
 
-fn start(args: &[OsString]) -> Result<Start> {
+fn start(
+    args: &[OsString],
+    updates: impl FnOnce() -> Result<UpdateConfig, UpdateError>,
+) -> Result<Start> {
     shara2e7_slint::document_fonts()?;
     let rest = args.get(1..).unwrap_or_default();
     let (source, picture) = match args.first().and_then(|a| a.to_str()) {
@@ -398,7 +396,7 @@ fn start(args: &[OsString]) -> Result<Start> {
         }
     };
     Ok(Start::Window {
-        ui: open_window(source.map(PathBuf::from))?,
+        ui: shara2e7_slint::reopen::start_window(args, source.map(PathBuf::from), updates, None)?,
         picture: picture.map(PathBuf::from),
     })
 }
@@ -576,11 +574,16 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// The tests never look for what an update left on this computer.
+    fn no_updates() -> Result<UpdateConfig, UpdateError> {
+        Err(UpdateError::Cancelled)
+    }
+
     /// The window of a start of the app, as the shortcut, a double-click or
     /// an old `edit` shortcut starts it.
     fn window(args: &[&std::ffi::OsStr]) -> EditorWindow {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        match start(&args).unwrap() {
+        match start(&args, no_updates).unwrap() {
             Start::Window { ui, picture } => {
                 assert!(picture.is_none());
                 ui
@@ -624,9 +627,10 @@ mod tests {
         let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
         let deck = docs.join("english.odp").into_os_string();
         let other = docs.join("arabic.odp").into_os_string();
-        assert!(start(&[deck.clone(), other]).is_err());
+        assert!(start(&[deck.clone(), other], no_updates).is_err());
         i_slint_backend_testing::init_no_event_loop();
-        let Start::Window { picture, .. } = start(&[deck, "shot.png".into()]).unwrap() else {
+        let Start::Window { picture, .. } = start(&[deck, "shot.png".into()], no_updates).unwrap()
+        else {
             panic!("no window")
         };
         assert_eq!(picture.unwrap(), Path::new("shot.png"));

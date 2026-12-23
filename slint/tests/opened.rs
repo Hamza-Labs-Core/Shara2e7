@@ -145,6 +145,115 @@ fn slides_held_as_pictures_are_drawn_from_the_file() {
     assert!(ui.invoke_thumbnail(ui.get_current()).size().width > 0);
 }
 
+fn the_dark_page_is_only_in_the_editor() {
+    use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.add_slide(None, SlideLayoutKind::Title, false).unwrap();
+    deck.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+    deck.set_slide_background(2, [20, 40, 80, 255]).unwrap();
+    let ui = show(deck.to_deck().unwrap());
+    settled(&ui);
+    let corner = |picture: slint::Image| {
+        let pixels = picture.to_rgba8_premultiplied().unwrap();
+        let p = pixels.as_slice()[0];
+        [p.r, p.g, p.b]
+    };
+    let (white, graphite) = ([255; 3], [57, 58, 60]);
+    let night = |ui: &EditorWindow| ui.get_night_frame().size().width;
+    let dir = std::env::temp_dir().join(format!("shara2e7-dark-page-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let export = |name: &str| {
+        let path = dir.join(name);
+        assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), true));
+        std::fs::read(path).unwrap()
+    };
+    // The slides pane: the colour of a thumbnail once it is drawn.
+    let pane = |i: i32| {
+        let picture = ui.invoke_thumbnail(i);
+        (picture.size().width > 0).then(|| corner(picture))
+    };
+    let blue = [20, 40, 80];
+    until("white thumbnails", || {
+        [pane(0), pane(1), pane(2)] == [Some(white), Some(white), Some(blue)]
+    });
+    let light = export("light.pptx");
+    assert_eq!(night(&ui), 0);
+
+    ui.set_dark(true);
+    until("the dark page", || night(&ui) == 1600);
+    assert_eq!(corner(ui.get_night_frame()), graphite);
+    // The current slide in the slides pane, and the others.
+    assert_eq!(corner(ui.get_shown_frame()), graphite);
+    until("dark thumbnails", || {
+        [pane(0), pane(1), pane(2)] == [Some(graphite), Some(graphite), Some(blue)]
+    });
+    // The slide itself keeps its colours, for the show and the file.
+    assert_eq!(corner(ui.get_frame()), white);
+    assert!(export("dark.pptx") == light, "the file changed");
+    ui.invoke_present(true);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    assert_eq!((night(&ui), corner(ui.get_frame())), (0, white));
+    assert_eq!(ui.get_frame().size().width, 2048);
+    assert_eq!(corner(ui.get_preview()), white);
+    assert_eq!(corner(ui.get_shown_frame()), white);
+    ui.invoke_end_show();
+    until("the dark page again", || night(&ui) == 1600);
+
+    // The shortcut and the button flip to white and back.
+    let flip = || {
+        ui.invoke_focus_canvas();
+        for text in [Key::Control, Key::Shift] {
+            let text = text.into();
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+        }
+        press(&ui, "9");
+        for text in [Key::Shift, Key::Control] {
+            let text = text.into();
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    assert!(labelled(&ui, "White page"));
+    flip();
+    until("the white page", || {
+        night(&ui) == 0 && ui.get_frame().size().width == 1600
+    });
+    assert!(labelled(&ui, "Dark page") && !ui.get_dirty());
+    assert_eq!(corner(ui.get_shown_frame()), white);
+    until("white thumbnails again", || {
+        [pane(0), pane(1), pane(2)] == [Some(white), Some(white), Some(blue)]
+    });
+    let button = ElementHandle::find_by_accessible_label(&ui, "Dark page")
+        .next()
+        .unwrap();
+    button.invoke_accessible_default_action();
+    until("the dark page by the button", || night(&ui) == 1600);
+    until("a dark thumbnail", || pane(1) == Some(graphite));
+
+    // A slide with a background of its own keeps it.
+    ui.invoke_navigate(2);
+    until("the coloured slide", || ui.get_frame().size().width == 1600);
+    assert_eq!((night(&ui), corner(ui.get_frame())), (0, [20, 40, 80]));
+    // In the light appearance nothing is dark, and there is no button.
+    ui.invoke_navigate(1);
+    until("the title slide", || night(&ui) == 1600);
+    ui.set_dark(false);
+    until("the light appearance", || night(&ui) == 0);
+    assert!(!labelled(&ui, "White page") && !labelled(&ui, "Dark page"));
+    until("light thumbnails", || pane(0) == Some(white));
+
+    // An edited slide is drawn anew, and follows the page as well.
+    ui.set_dark(true);
+    ui.invoke_action(Command::Rectangle);
+    assert!(ui.get_dirty());
+    ui.invoke_navigate(0);
+    assert_eq!(pane(1), Some(graphite));
+    ui.invoke_toggle_page();
+    assert_eq!(pane(1), Some(white));
+    ui.hide().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn what_the_editor_cannot_hold_opens_for_reading_and_says_why() {
     for (slides, reason, en, ar) in [
         (
@@ -392,6 +501,7 @@ fn a_file_opens_in_the_editor() {
     shara2e7_slint::document_fonts().unwrap();
     an_unchanged_file_opens_becomes_editable_and_closes_silently();
     slides_held_as_pictures_are_drawn_from_the_file();
+    the_dark_page_is_only_in_the_editor();
     what_the_editor_cannot_hold_opens_for_reading_and_says_why();
     a_link_opens_only_after_a_confirmation();
     a_link_works_after_the_other_slides_were_drawn();

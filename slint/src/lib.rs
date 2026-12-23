@@ -2,9 +2,11 @@
 //! The editor window of Shara2e7. Import Slides from viewer.slint to embed the
 //! viewer in another app.
 mod chrome;
+pub mod dark;
 mod editor;
 #[cfg(test)]
 mod icons_tests;
+pub mod reopen;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]
