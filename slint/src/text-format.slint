@@ -2,7 +2,7 @@
 // Any font of the computer, an exact size, and any colour, the way Jadawel has
 // them in its format pane.
 import { ListView } from "std-widgets.slint";
-import { Tokens, IconButton, Tooltip } from "@maktab-kit/kit.slint";
+import { Tokens, IconButton, IconShape, Tooltip } from "@maktab-kit/kit.slint";
 import { Tool, Field, Caption, Typing } from "editor-controls.slint";
 import { SlideIcons } from "icons.slint";
 
@@ -77,17 +77,43 @@ component Entry inherits Field {
     }
 }
 
+/// A look of the letters. A bar below says that only some of the chosen ones
+/// have it.
+export component LetterButton inherits Rectangle {
+    in property <IconShape> icon;
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> mixed;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: button.width; height: button.height;
+    button := IconButton {
+        icon: root.icon; text: root.text; checked: root.checked; enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    if root.mixed && root.enabled: Rectangle {
+        x: (parent.width - self.width) / 2; y: parent.height - 4px; width: 14px; height: 2px; border-radius: 1px;
+        background: Tokens.accent;
+        accessible-role: text;
+        accessible-label: root.text + ": " + (Tokens.rtl ? "لبعض الحروف المحددة فقط" : "only some of the selected letters");
+    }
+}
+
 /// The size of the text. It is applied with Enter.
 export component SizeField inherits Field {
     in property <float> value;
+    /// Some letters are larger than this.
+    in property <bool> mixed;
     in property <bool> enabled: true;
     callback accepted(string);
+    /// Enter, and the size is the same as before.
+    callback same();
+    private property <string> shown: root.enabled ? (round(root.value * 10) / 10) + (root.mixed ? "+" : "") : "";
     width: 52px; height: 28px;
     opacity: root.enabled ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
-    function reset() { input.text = root.enabled ? "" + (round(root.value * 10) / 10) : ""; }
-    changed value => { root.reset(); }
-    changed enabled => { root.reset(); }
+    function reset() { input.text = root.shown; }
+    changed shown => { root.reset(); }
     input := Typing {
         x: 4px; width: parent.width - 8px; height: 100%;
         init => { root.reset(); }
@@ -95,7 +121,10 @@ export component SizeField inherits Field {
         enabled: root.enabled;
         accessible-label: Tokens.rtl ? "حجم الخط" : "Font size";
         changed has-focus => { if self.has-focus { self.select-all(); } else { root.reset(); } }
-        accepted => { root.accepted(self.text); root.reset(); }
+        accepted => {
+            if root.mixed && self.text == root.shown { root.same(); }
+            else { root.accepted(self.text); root.reset(); }
+        }
     }
 }
 
@@ -124,6 +153,8 @@ component Row inherits Rectangle {
 export component FontPicker inherits VerticalLayout {
     in property <string> name;
     in property <string> value;
+    /// Other letters have another one.
+    in property <bool> mixed;
     in property <bool> enabled: true;
     in property <bool> open;
     callback toggled();
@@ -132,7 +163,8 @@ export component FontPicker inherits VerticalLayout {
     Caption { text: root.name; }
     Tool {
         width: 100%; ghost: true; enabled: root.enabled;
-        label: root.value == "" ? (Tokens.rtl ? "الخط الافتراضي" : "Default font") : root.value;
+        label: root.mixed ? (Tokens.rtl ? "أكثر من خط" : "Several fonts")
+            : root.value == "" ? (Tokens.rtl ? "الخط الافتراضي" : "Default font") : root.value;
         description: root.name + ": " + self.label;
         details: root.open ? (Tokens.rtl ? "القائمة مفتوحة" : "The list is open") : "";
         trigger => { root.toggled(); }
@@ -180,7 +212,7 @@ export component FontPicker inherits VerticalLayout {
         list := ListView {
             height: min(7, found.length) * 26px;
             for family[i] in found: Row {
-                label: family; current: i == at; chosen: family == root.value; enabled: root.enabled;
+                label: family; current: i == at; chosen: family == root.value && !root.mixed; enabled: root.enabled;
                 taken => { root.chosen(family); }
             }
         }

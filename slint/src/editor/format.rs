@@ -110,7 +110,7 @@ impl State {
         if let Change::Colour(kind, colour) = change {
             return self.recolour(kind, colour);
         }
-        self.paragraphs(false, |lines| {
+        self.letters(false, |lines| {
             for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
                 match &change {
                     Change::Latin(name) => run.font.latin = Some(name.as_str().into()),
@@ -137,7 +137,7 @@ impl State {
                 let value = like(Some(slide.background));
                 self.deck.set_slide_background(index, value)
             }
-            Paint::Ink | Paint::Highlight => self.paragraphs(false, |lines| {
+            Paint::Ink | Paint::Highlight => self.letters(false, |lines| {
                 for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
                     match kind {
                         Paint::Ink => run.color = like(Some(run.color)),
