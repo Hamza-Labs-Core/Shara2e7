@@ -396,6 +396,9 @@ fn start(
         }
     };
     shara2e7_core::use_installed_fonts();
+    if picture.is_some() {
+        shara2e7_core::wait_for_fonts();
+    }
     Ok(Start::Window {
         ui: shara2e7_slint::reopen::start_window(args, source.map(PathBuf::from), updates, None)?,
         picture: picture.map(PathBuf::from),

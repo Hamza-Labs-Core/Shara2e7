@@ -50,7 +50,10 @@ fn a_missing_font_is_named() {
     ui.window().set_size(LogicalSize::new(1360., 840.));
     ui.show().unwrap();
     let end = Instant::now() + Duration::from_secs(60);
-    while ui.get_read_only() || ui.get_frame().size().width == 0 {
+    while ui.get_read_only()
+        || ui.get_frame().size().width == 0
+        || ui.get_missing_fonts().row_count() == 0
+    {
         assert!(Instant::now() < end, "the presentation did not open");
         slint::quit_event_loop().unwrap();
         slint::run_event_loop().unwrap();

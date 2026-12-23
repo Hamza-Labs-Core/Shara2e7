@@ -4,7 +4,7 @@ use paint::{Theme, picture, shape};
 mod editable;
 mod keep;
 pub(crate) use editable::Media;
-pub(crate) use keep::{layout, theme_of};
+pub(crate) use keep::{layout, theme_of, theme_of_layout};
 
 pub(super) struct PptxSource {
     parts: Parts,
@@ -1161,6 +1161,7 @@ impl ContextP<'_> {
                     ),
                     bullet_size,
                     bullet_color,
+                    0,
                 );
                 p.bullet_end = label.len();
             }
@@ -1198,6 +1199,7 @@ impl ContextP<'_> {
                         fonts::resolve(names.of(script).unwrap_or_default(), bold, italic),
                         size(r),
                         self.theme.color(r.child("solidFill")).unwrap_or(color),
+                        i as u32 + 1,
                     );
                 }
             }

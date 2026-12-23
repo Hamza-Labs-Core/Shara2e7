@@ -12,6 +12,9 @@ use crate::{
 use nosos_text::Font;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod installed;
+
 /// No font has a longer name, and a broken file must not fill the memory.
 const MAX_NAME: usize = 128;
 
@@ -80,6 +83,19 @@ impl TextFont {
             asian,
             ..Self::named(name)
         };
+    }
+
+    /// Leave the fonts of the theme to the theme, so that text follows when
+    /// another one is chosen.
+    pub(crate) fn without_those_of(self, theme: &Theme) -> Self {
+        let own = |name: Option<Arc<str>>, major: &str, minor: &str| {
+            name.filter(|name| **name != *major && **name != *minor)
+        };
+        Self {
+            latin: own(self.latin, &theme.major, &theme.minor),
+            arabic: own(self.arabic, &theme.major_cs, &theme.minor_cs),
+            asian: own(self.asian, &theme.major_ea, &theme.minor_ea),
+        }
     }
 
     pub(crate) fn of(&self, script: Script) -> Option<&str> {
@@ -196,14 +212,56 @@ pub(crate) fn resolve(name: &str, bold: bool, italic: bool) -> Font {
     Font::resolve(similar(name), bold, italic)
 }
 
-/// Draw with the fonts of this computer from now on. Reading them takes a
-/// moment, so a thread starts on it at once.
+/// Draw with the fonts of this computer. Reading them takes a moment, so a
+/// thread does it, and slides look different when it is done: see
+/// [`when_fonts_are_read`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn use_installed_fonts() {
-    installed::start();
+    installed::start(installed::system);
 }
 
-/// Whether text in this font looks different here.
+/// The same with the fonts of a folder, for tests.
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_fonts_of(folder: impl FnOnce() -> std::path::PathBuf + Send + 'static) {
+    installed::start(|| {
+        let mut fonts = Default::default();
+        installed::add(&mut fonts, folder());
+        fonts
+    });
+}
+
+/// Whether slides look as they will: the fonts of this computer are read, or
+/// nobody asked for them.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn fonts_are_read() -> bool {
+    installed::settled()
+}
+
+/// Do this on another thread once the fonts of this computer are read. When
+/// they are already, there is nothing to do.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn when_fonts_are_read(then: impl FnOnce() + Send + 'static) {
+    installed::then(Box::new(then));
+}
+
+/// Wait until [`fonts_are_read`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wait_for_fonts() {
+    installed::wait();
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wait_for_fonts() {}
+
+/// Whether slides are drawn with the fonts of this computer now.
+pub(crate) fn installed_fonts() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return installed::ready();
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
+/// Whether this computer does not have the font, nor a twin of it.
 #[cfg(not(target_arch = "wasm32"))]
 fn missing(name: &str) -> bool {
     !bundled(name) && !has_twin(name) && installed::lacks(name)
@@ -215,7 +273,7 @@ fn missing(_: &str) -> bool {
 
 impl DeckSession {
     /// The fonts its text asks for that a similar one stands in for on this
-    /// computer. Empty until [`use_installed_fonts`].
+    /// computer. Empty until the installed ones are read.
     pub fn missing_fonts(&self) -> Vec<String> {
         let mut found = BTreeMap::new();
         let mut look = |lines: &[TextParagraph]| {
@@ -248,127 +306,6 @@ impl DeckSession {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-mod installed {
-    use fontdb::{Database, Family, ID, Query, Stretch, Style, Weight};
-    use nosos_text::{Font, FontRegistry};
-    use std::{
-        collections::HashMap,
-        sync::{
-            LazyLock, Mutex, OnceLock,
-            atomic::{AtomicBool, Ordering},
-        },
-    };
-
-    /// Files name their fonts, so the number of answers kept has an end.
-    const MAX_ANSWERS: usize = 1024;
-
-    static WANTED: AtomicBool = AtomicBool::new(false);
-    static FONTS: OnceLock<Database> = OnceLock::new();
-    type Answers = HashMap<(String, bool, bool), Option<Font>>;
-    static ANSWERS: LazyLock<Mutex<Answers>> = LazyLock::new(Default::default);
-
-    fn read() -> Database {
-        let mut fonts = Database::new();
-        fonts.load_system_fonts();
-        fonts
-    }
-
-    pub fn start() {
-        if !WANTED.swap(true, Ordering::Relaxed) {
-            // Without the thread, the first text to draw reads the fonts.
-            let _ = std::thread::Builder::new()
-                .name("installed fonts".into())
-                .spawn(|| {
-                    FONTS.get_or_init(read);
-                });
-        }
-    }
-
-    fn fonts() -> Option<&'static Database> {
-        WANTED
-            .load(Ordering::Relaxed)
-            .then(|| FONTS.get_or_init(read))
-    }
-
-    pub fn lacks(name: &str) -> bool {
-        fonts().is_some() && font(name, false, false).is_none()
-    }
-
-    pub fn font(name: &str, bold: bool, italic: bool) -> Option<Font> {
-        if name.is_empty() {
-            return None;
-        }
-        let fonts = fonts()?;
-        let key = (name.to_lowercase(), bold, italic);
-        if let Some(answer) = ANSWERS.lock().ok()?.get(&key) {
-            return *answer;
-        }
-        let answer = load(fonts, name, bold, italic);
-        let mut answers = ANSWERS.lock().ok()?;
-        if answers.len() < MAX_ANSWERS {
-            answers.insert(key, answer);
-        }
-        answer
-    }
-
-    fn load(fonts: &Database, name: &str, bold: bool, italic: bool) -> Option<Font> {
-        let (id, bold_face, italic_face) = find(fonts, name, bold, italic)?;
-        let weight = |bold| if bold { 700 } else { 400 };
-        let registry = FontRegistry::default();
-        fonts
-            .with_face_data(id, |data, index| {
-                registry.register(name, weight(bold_face), italic_face, data, index)
-            })?
-            .ok()?;
-        Some(registry.resolve(name, weight(bold), italic))
-    }
-
-    /// The face for a name, and whether it is bold and slanted itself.
-    fn find(fonts: &Database, name: &str, bold: bool, italic: bool) -> Option<(ID, bool, bool)> {
-        let family = fonts
-            .faces()
-            .flat_map(|face| &face.families)
-            .find(|(family, _)| family.eq_ignore_ascii_case(name));
-        if let Some((family, _)) = family {
-            let id = fonts.query(&Query {
-                families: &[Family::Name(family)],
-                weight: if bold { Weight::BOLD } else { Weight::NORMAL },
-                stretch: Stretch::Normal,
-                style: if italic { Style::Italic } else { Style::Normal },
-            })?;
-            let face = fonts.face(id)?;
-            return Some((id, face.weight.0 >= 600, face.style != Style::Normal));
-        }
-        // "Segoe UI Semibold" is a style of "Segoe UI" for the font itself,
-        // and a font of its own in Office.
-        let plain = squash(name);
-        let named = |wanted: &str| {
-            fonts
-                .faces()
-                .find(|face| squash(&face.post_script_name) == wanted)
-                .map(|face| face.id)
-        };
-        let style = match (bold, italic) {
-            (false, false) => "regular",
-            (true, false) => "bold",
-            (false, true) => "italic",
-            (true, true) => "bolditalic",
-        };
-        if let Some(id) = named(&format!("{plain}{style}")) {
-            return Some((id, bold, italic));
-        }
-        named(&plain).map(|id| (id, false, false))
-    }
-
-    fn squash(name: &str) -> String {
-        name.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +333,50 @@ mod tests {
             ]
         );
         assert!(split("", true).is_empty());
+    }
+
+    /// Marks for the direction of a run go on through all of its parts.
+    #[cfg(feature = "bundled-fonts")]
+    #[test]
+    fn a_run_in_parts_keeps_its_order() {
+        use crate::typography::Paragraph;
+        let font = Font::resolve("Alexandria", false, false);
+        for text in [
+            "\u{202b}تقرير Q3 عن المبيعات\u{202c}",
+            "\u{202e}abc مرحبا 12\u{202c}",
+            "\u{2067}Port ميناء 港\u{2069}!",
+        ] {
+            let places = |parts: Vec<Range<usize>>, rtl| {
+                let mut p = Paragraph::new(20., rtl);
+                p.push("First: ", font, 20., [0; 4], 1);
+                for part in parts {
+                    p.push(&text[part], font, 20., [0; 4], 2);
+                }
+                p.push(" and the last", font, 20., [0; 4], 3);
+                let options = nosos_text::Options {
+                    width: 2000.,
+                    rtl: Some(rtl),
+                    ..Default::default()
+                };
+                let lines = nosos_text::layout(&p.text, &p.spans, options).unwrap();
+                let mut places: Vec<_> = lines[0].glyphs.iter().map(|g| (g.byte, g.x)).collect();
+                places.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                places
+            };
+            for rtl in [false, true] {
+                let split: Vec<_> = parts(text, rtl).into_iter().map(|(part, _)| part).collect();
+                assert!(split.len() > 1);
+                let whole = places(std::iter::once(0..text.len()).collect(), rtl);
+                let split = places(split, rtl);
+                assert_eq!(whole.len(), split.len());
+                for (a, b) in whole.iter().zip(&split) {
+                    assert!(
+                        a.0 == b.0 && (a.1 - b.1).abs() < 0.5,
+                        "{text:?} {a:?} {b:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

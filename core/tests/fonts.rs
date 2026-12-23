@@ -3,7 +3,10 @@
 //! text, are read, edited and saved one by one.
 use samples::{Page, Parts, deck, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{Arrived, DeckSession, Design, ElementKind, SlideAspect, TextFont, TextParagraph},
+    Box2,
+    edit::{
+        Arrived, DeckSession, Design, ElementKind, ShapeKind, SlideAspect, TextFont, TextParagraph,
+    },
     open,
     write::write_pptx_bytes,
 };
@@ -199,4 +202,54 @@ fn fonts_travel_with_their_text() {
             assert_eq!(heading.latin.as_deref(), Some("Georgia"));
         }
     }
+}
+
+/// Text that takes the look of a slide follows its theme, not the name of the
+/// font the theme has today.
+#[test]
+fn pasted_text_follows_the_theme() {
+    let from = blank_with_text();
+    let html = from
+        .copy_elements(0, &[from.slides()[0].elements[0].id])
+        .unwrap()
+        .html;
+    let mut parts = file();
+    let slide = text(&parts, SLIDE).replace(OWN, "");
+    parts.insert(SLIDE.into(), slide.into_bytes());
+    let mut to = read(&parts);
+    let Arrived::Objects(ids) = to.paste(0, &html, Design::Target).unwrap() else {
+        panic!()
+    };
+    let place = |s: &DeckSession| {
+        let mut all = s.slides()[0].elements.iter();
+        all.position(|el| el.id == ids[0]).unwrap()
+    };
+    let at = place(&to);
+    let saved = save("fonts-pasted-theme.pptx", &to);
+    let xml = text(&saved, SLIDE);
+    assert_eq!(xml.matches("Palatino").count(), 0, "{xml}");
+    assert_eq!(fonts(&read(&saved), at)[0], expected()[1]);
+
+    // Another theme changes the pasted text with the rest.
+    let mut other = saved;
+    let theme = text(&other, "ppt/theme/theme1.xml").replace("Palatino Linotype", "Garamond");
+    other.insert("ppt/theme/theme1.xml".into(), theme.into_bytes());
+    let now = fonts(&read(&other), at);
+    assert_eq!(now[0].latin.as_deref(), Some("Garamond"));
+}
+
+/// A new presentation with one box of text in a font of its own.
+fn blank_with_text() -> DeckSession {
+    let mut s = blank();
+    let mut line = TextParagraph::plain("Harbour", 24., false);
+    line.runs[0].font = TextFont::named("Quay Sans");
+    let kind = ElementKind::Shape {
+        shape: ShapeKind::TextBox,
+        fill: None,
+        stroke: None,
+        paragraphs: vec![line],
+    };
+    s.add_element(0, Box2::new(60., 60., 300., 80.), kind)
+        .unwrap();
+    s
 }

@@ -8,6 +8,10 @@ use slint::{Model, ModelRc, VecModel};
 const SHOWN: usize = 3;
 
 pub(super) fn install(ui: &EditorWindow) {
+    let weak = ui.as_weak();
+    shara2e7_core::when_fonts_are_read(move || {
+        let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_fonts_read());
+    });
     ui.on_fonts_note(|names, rtl| {
         let names: Vec<_> = names.iter().map(String::from).collect();
         note(&names, rtl).into()

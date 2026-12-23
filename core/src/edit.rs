@@ -1113,6 +1113,9 @@ impl DeckSession {
                 session.slides[i].background = paper;
                 session.slides[i].fade = false;
                 (media, remaining_text) = room;
+                // The picture stays as it is, so it waits for the right fonts.
+                crate::fonts::wait_for_fonts();
+                let slide = deck.slide(i).context("missing slide")?;
                 session.add_element(
                     i,
                     slide.canvas(),
