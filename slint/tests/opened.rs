@@ -145,6 +145,87 @@ fn slides_held_as_pictures_are_drawn_from_the_file() {
     assert!(ui.invoke_thumbnail(ui.get_current()).size().width > 0);
 }
 
+fn the_dark_page_is_only_on_the_canvas() {
+    use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.add_slide(None, SlideLayoutKind::Title, false).unwrap();
+    deck.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+    deck.set_slide_background(2, [20, 40, 80, 255]).unwrap();
+    let ui = show(deck.to_deck().unwrap());
+    settled(&ui);
+    let corner = |picture: slint::Image| {
+        let pixels = picture.to_rgba8_premultiplied().unwrap();
+        let p = pixels.as_slice()[0];
+        [p.r, p.g, p.b]
+    };
+    let (white, graphite) = ([255; 3], [57, 58, 60]);
+    let night = |ui: &EditorWindow| ui.get_night_frame().size().width;
+    let dir = std::env::temp_dir().join(format!("shara2e7-dark-page-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let export = |name: &str| {
+        let path = dir.join(name);
+        assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), true));
+        std::fs::read(path).unwrap()
+    };
+    let light = export("light.pptx");
+    assert_eq!(night(&ui), 0);
+
+    ui.set_dark(true);
+    until("the dark page", || night(&ui) == 1600);
+    assert_eq!(corner(ui.get_night_frame()), graphite);
+    // What the slides pane and the show use stays the slide itself.
+    assert_eq!(corner(ui.get_frame()), white);
+    until("a thumbnail", || ui.invoke_thumbnail(0).size().width > 0);
+    assert_eq!(corner(ui.invoke_thumbnail(0)), white);
+    assert!(export("dark.pptx") == light, "the file changed");
+    ui.invoke_present(true);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    assert_eq!((night(&ui), corner(ui.get_frame())), (0, white));
+    assert_eq!(ui.get_frame().size().width, 2048);
+    assert_eq!(corner(ui.get_preview()), white);
+    ui.invoke_end_show();
+    until("the dark page again", || night(&ui) == 1600);
+
+    // The shortcut and the button flip to white and back.
+    let flip = || {
+        ui.invoke_focus_canvas();
+        for text in [Key::Control, Key::Shift] {
+            let text = text.into();
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+        }
+        press(&ui, "9");
+        for text in [Key::Shift, Key::Control] {
+            let text = text.into();
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    assert!(labelled(&ui, "White page"));
+    flip();
+    until("the white page", || {
+        night(&ui) == 0 && ui.get_frame().size().width == 1600
+    });
+    assert!(labelled(&ui, "Dark page") && !ui.get_dirty());
+    let button = ElementHandle::find_by_accessible_label(&ui, "Dark page")
+        .next()
+        .unwrap();
+    button.invoke_accessible_default_action();
+    until("the dark page by the button", || night(&ui) == 1600);
+
+    // A slide with a background of its own keeps it.
+    ui.invoke_navigate(2);
+    until("the coloured slide", || ui.get_frame().size().width == 1600);
+    assert_eq!((night(&ui), corner(ui.get_frame())), (0, [20, 40, 80]));
+    // In the light appearance nothing is dark, and there is no button.
+    ui.invoke_navigate(1);
+    until("the title slide", || night(&ui) == 1600);
+    ui.set_dark(false);
+    until("the light appearance", || night(&ui) == 0);
+    assert!(!labelled(&ui, "White page") && !labelled(&ui, "Dark page"));
+    ui.hide().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn what_the_editor_cannot_hold_opens_for_reading_and_says_why() {
     for (slides, reason, en, ar) in [
         (
@@ -392,6 +473,7 @@ fn a_file_opens_in_the_editor() {
     shara2e7_slint::document_fonts().unwrap();
     an_unchanged_file_opens_becomes_editable_and_closes_silently();
     slides_held_as_pictures_are_drawn_from_the_file();
+    the_dark_page_is_only_on_the_canvas();
     what_the_editor_cannot_hold_opens_for_reading_and_says_why();
     a_link_opens_only_after_a_confirmation();
     a_link_works_after_the_other_slides_were_drawn();

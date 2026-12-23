@@ -45,6 +45,8 @@ fn queued_preview_is_replaced_immediately_and_disconnect_stops_worker() {
 }
 
 const NORMAL_EDGE: u32 = 1600;
+/// Sharp in the slides pane at twice the size.
+const THUMBNAIL_EDGE: u32 = 640;
 
 #[derive(Default)]
 struct PreviewTimers {
@@ -196,14 +198,22 @@ pub(super) fn install(
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = latest::<(i32, Page, u32, Option<finder::Marking>)>();
+    let (send, recv) = latest::<(i32, Page, u32, bool, Option<finder::Marking>)>();
     let weak = ui.as_weak();
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
-            while let Some((epoch, page, edge, marking)) = recv() {
+            while let Some((epoch, page, edge, dark, marking)) = recv() {
                 let source = page.slide();
+                // On the dark page the slide itself is only a thumbnail.
+                let night = match &source {
+                    Ok(slide) if dark => {
+                        crate::dark::page(slide).and_then(|page| crate::buffer(&page, edge).ok())
+                    }
+                    _ => None,
+                };
                 let frame = match &source {
+                    Ok(slide) if night.is_some() => crate::buffer(slide, THUMBNAIL_EDGE),
                     Ok(slide) => crate::buffer(slide, edge),
                     Err(error) => Err(anyhow::anyhow!("{error}")),
                 };
@@ -232,11 +242,19 @@ pub(super) fn install(
                         }
                         finder::show(&ui, areas);
                         match frame {
-                            Ok(buf) => ui.set_frame(Image::from_rgba8_premultiplied(buf)),
+                            Ok(buf) => {
+                                ui.set_frame(Image::from_rgba8_premultiplied(buf));
+                                ui.set_night_frame(
+                                    night
+                                        .map(Image::from_rgba8_premultiplied)
+                                        .unwrap_or_default(),
+                                );
+                            }
                             // A failed refinement must not erase a usable preview.
                             Err(_) if edge > NORMAL_EDGE => (),
                             Err(_) => {
                                 ui.set_frame(Image::default());
+                                ui.set_night_frame(Image::default());
                                 ui.set_error(
                                     if ui.get_ui_rtl() {
                                         "تعذّرت معاينة الشريحة"
@@ -265,6 +283,7 @@ pub(super) fn install(
     ui.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
         let edge = ui.get_preview_edge() as u32;
+        let dark = ui.get_page_dark();
         let epoch = ui.get_epoch().wrapping_add(1);
         ui.set_epoch(epoch);
         let (id, adopted) = {
@@ -281,6 +300,7 @@ pub(super) fn install(
         if turned {
             ui.set_frame(Image::default());
             finder::show(&ui, vec![]);
+            ui.set_night_frame(Image::default());
         }
         let shared = shared.clone();
         let send = send.clone();
@@ -288,7 +308,7 @@ pub(super) fn install(
         timers.schedule(delay, edge, move |edge| {
             let s = shared.borrow();
             if let Ok(page) = s.page(s.index) {
-                send((epoch, page, edge, s.marking()));
+                send((epoch, page, edge, dark, s.marking()));
             }
         });
     });
@@ -336,6 +356,7 @@ impl Show {
         self.index = index;
         ui.set_epoch(ui.get_epoch().wrapping_add(1));
         ui.set_frame(frame.clone());
+        ui.set_night_frame(Image::default());
         ui.set_preview(preview);
         ui.set_following(following.unwrap_or(-1));
         win.set_frame(frame);

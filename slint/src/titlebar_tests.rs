@@ -127,7 +127,7 @@ where
 
     // Theme pill.
     let dark = tokens.get_dark();
-    click(ui, &t.get_theme_hint());
+    click(ui, if rtl { "المظهر" } else { "Appearance" });
     assert_eq!(tokens.get_dark(), !dark, "theme pill, rtl={rtl}");
 
     // The command field opens the palette; typing filters; Return runs.
@@ -208,7 +208,7 @@ fn every_editor_title_bar_control_answers_the_pointer() {
         let t = ui.global::<KitText>();
 
         // Language pill.
-        click(&ui, &t.get_language_hint());
+        click(&ui, if rtl { "اللغة" } else { "Language" });
         assert_eq!(ui.get_ui_rtl(), !rtl, "language pill, rtl={rtl}");
         ui.set_ui_rtl(rtl);
 
@@ -228,7 +228,7 @@ fn every_editor_title_bar_control_answers_the_pointer() {
                 .is_some()
         };
         assert!(!target(&ui));
-        click(&ui, &t.get_save_hint());
+        click(&ui, &t.get_save());
         assert!(target(&ui), "quick save opens Save As, rtl={rtl}");
         key(&ui, Key::Escape);
     }
