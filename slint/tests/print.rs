@@ -69,10 +69,9 @@ fn a_page_is_the_slide_on_screen() {
         assert_eq!(job.sheets.len(), deck.len());
         assert!(!job.partial, "{name} is not whole");
         let pdf = Preview::open(Arc::new(job.pdf.clone())).unwrap();
-        for index in 0..deck.len() {
+        for (index, &sheet) in job.sheets.iter().enumerate() {
             let slide = deck.slide(index).unwrap();
             let size = (slide.page.width * 0.75, slide.page.height * 0.75);
-            let sheet = job.sheets[index];
             assert!((sheet.0 - size.0).abs() < 0.1 && (sheet.1 - size.1).abs() < 0.1);
             let printed = pdf.page(index, 96. / 72., &Cancel::default()).unwrap();
             let (w, h) = (printed.width, printed.height);
@@ -312,6 +311,13 @@ fn ctrl_p_prints_and_saves() {
     std::fs::remove_file(saved_to()).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(ui.get_told().starts_with("Saved as "));
+
+    // Closing with unsaved changes asks where the question can be seen.
+    ui.set_dirty(true);
+    ctrl_p(&ui);
+    assert!(state.get_open());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!state.get_open() && ui.get_confirm_close());
 
     // Slides that are not editable yet print all the same.
     let ui = open_deck(deck(TIDELINE), None).unwrap();

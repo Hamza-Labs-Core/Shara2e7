@@ -899,6 +899,11 @@ fn editor_internal(
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
             if ui.get_dirty() {
+                // The question must not end up under the print window.
+                let print = ui.global::<crate::PrintState>();
+                if print.get_open() {
+                    print.invoke_close();
+                }
                 ui.set_confirm_close(true);
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
