@@ -4126,6 +4126,7 @@ dependencies = [
  "png",
  "rosoom-core",
  "roxmltree",
+ "same-file",
  "svgtypes",
  "zip",
 ]

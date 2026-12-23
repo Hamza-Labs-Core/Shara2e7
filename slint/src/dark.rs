@@ -7,7 +7,7 @@ use crate::{EditorWindow, Letters};
 use maktab_kit::paper::{Paper, Rgb, THEMES, contrast};
 use shara2e7_core::{
     Box2, Fill, FillRule, Item, PathBuilder, PresetPathFill, Shape, Slide, Stroke, Transform,
-    usvg::tiny_skia_path::Rect,
+    usvg::tiny_skia_path::Rect, write::write_bytes_atomic,
 };
 use slint::{ComponentHandle, Global};
 use std::path::{Path, PathBuf};
@@ -293,7 +293,7 @@ pub(crate) fn page(slide: &Slide) -> Option<Slide> {
     Some(after)
 }
 
-/// Where the page choice was up to version 0.1.24, outside the folder that
+/// Where the page choice was before version 0.1.28, outside the folder that
 /// "Delete my data" removes.
 fn old_choice() -> Option<PathBuf> {
     let root = if cfg!(windows) {
@@ -312,46 +312,51 @@ fn old_choice() -> Option<PathBuf> {
 pub fn remember_page(ui: &EditorWindow, folder: Option<&Path>) {
     let Some(folder) = folder else { return };
     let file = folder.join("page-view");
-    if let Some(old) = old_choice() {
-        take_over(&old, &file);
-    }
+    let file = match old_choice() {
+        Some(old) => take_over(old, file),
+        None => file,
+    };
     remember_in(ui, file);
 }
 
-/// Move the choice from its old place. Nothing stays there: it would come back
-/// after the user deleted the data of the app.
-fn take_over(old: &Path, file: &Path) {
-    let Ok(choice) = std::fs::read(old) else {
-        return;
-    };
-    let write = || {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(file, choice)
-    };
-    if !file.exists()
-        && let Err(error) = write()
+/// The number that `file` holds, if it holds one.
+fn kept(file: &Path) -> Option<i32> {
+    std::fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
+/// Whole or not at all: a full disk leaves what was there.
+fn keep(file: &Path, choice: i32) -> anyhow::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_bytes_atomic(choice.to_string().as_bytes(), file, None, true)
+}
+
+/// Move the choice from its old place to `file`, and say which one to use: the
+/// old one as long as the new one cannot be written. Otherwise nothing stays
+/// in the old place: it would come back after the user deleted the data of the
+/// app.
+fn take_over(old: PathBuf, file: PathBuf) -> PathBuf {
+    if !old.exists() {
+        return file;
+    }
+    if kept(&file).is_none()
+        && let Some(choice) = kept(&old)
+        && let Err(error) = keep(&file, choice)
     {
         tracing::warn!(%error, "could not move the page colour");
-        return;
+        return old;
     }
-    let _ = std::fs::remove_file(old);
+    let _ = std::fs::remove_file(&old);
     // Only an empty folder goes.
     let _ = old.parent().map(std::fs::remove_dir);
+    file
 }
 
 fn remember_in(ui: &EditorWindow, file: PathBuf) {
-    let white = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .is_some_and(|n| n < 0);
-    ui.set_white_page(white);
+    ui.set_white_page(kept(&file).is_some_and(|n| n < 0));
     ui.on_page_chosen(move |white| {
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(error) = std::fs::write(&file, if white { "-1" } else { "1" }) {
+        if let Err(error) = keep(&file, if white { -1 } else { 1 }) {
             tracing::warn!(%error, "could not remember the page colour");
         }
     });
@@ -480,15 +485,51 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("shara2e7-moved-{}", std::process::id()));
         let old = dir.join("Maktab").join("Shara2e7").join("page-view");
         let file = dir.join("data").join("page-view");
-        take_over(&old, &file);
+        assert_eq!(take_over(old.clone(), file.clone()), file);
         assert!(!file.exists(), "there was none");
         for (kept, now) in [("-1", "-1"), ("1", "-1")] {
             std::fs::create_dir_all(old.parent().unwrap()).unwrap();
             std::fs::write(&old, kept).unwrap();
-            take_over(&old, &file);
+            assert_eq!(take_over(old.clone(), file.clone()), file);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
             assert!(!old.parent().unwrap().exists());
         }
+        // Half a file from an earlier try counts as none.
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "1").unwrap();
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(take_over(old, file.clone()), file);
+        assert_eq!(kept(&file), Some(1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_choice_stays_in_use_while_the_new_folder_cannot_be_written() {
+        i_slint_backend_testing::init_no_event_loop();
+        let dir = std::env::temp_dir().join(format!("shara2e7-stays-{}", std::process::id()));
+        let old = dir.join("Maktab").join("Shara2e7").join("page-view");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "-1").unwrap();
+        // A file where the folder belongs, and a folder where the file does.
+        std::fs::write(dir.join("data"), "").unwrap();
+        std::fs::create_dir_all(dir.join("full").join("page-view").join("x")).unwrap();
+        for folder in ["data", "full"] {
+            let file = dir.join(folder).join("page-view");
+            assert_eq!(take_over(old.clone(), file), old, "{folder}");
+            assert_eq!(kept(&old), Some(-1), "{folder}");
+        }
+        let left = std::fs::read_dir(dir.join("full")).unwrap().count();
+        assert_eq!(left, 1, "a temporary file stayed");
+        let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let ui = crate::editor(deck, None).unwrap();
+        remember_in(
+            &ui,
+            take_over(old.clone(), dir.join("data").join("page-view")),
+        );
+        ui.set_dark(true);
+        assert!(!ui.get_page_dark(), "white is kept");
+        ui.invoke_toggle_page();
+        assert_eq!(kept(&old), Some(1), "the next choice is kept there too");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
