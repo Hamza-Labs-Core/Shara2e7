@@ -18,7 +18,7 @@ The **File** menu lists the ten files you opened or saved last, with their folde
 
 - **Keep a file at the top:** click the pin beside it. With the keyboard, go to the file, press the arrow key towards the pin, then <kbd>Enter</kbd>.
 - **Take a file off the list:** go to it and press <kbd>Delete</kbd>. The file itself is not deleted.
-- **Empty the list:** click **Clear list**.
+- **Empty the list:** click **Clear list**. Pinned files stay.
 
 If a file was moved or deleted, Shara2e7 says so and offers to take it off the list.
 

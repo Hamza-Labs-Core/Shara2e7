@@ -176,11 +176,19 @@ fn recent_files(ui: &EditorWindow, arabic: bool) {
         let found = (first..).zip(&rows).filter(|(_, row)| {
             maktab_kit::commands::matches(&query, &[row.name.as_str(), row.folder.as_str()])
         });
-        let files = found.map(|(id, row)| shara2e7_slint::PaletteItem {
-            id,
-            ar: format!("فتح \u{2068}{}\u{2069}", row.name).into(),
-            en: format!("Open \u{2068}{}\u{2069}", row.name).into(),
-            keys: "".into(),
+        let files = found.map(|(id, row)| {
+            let text = maktab_kit::recent::Row {
+                name: row.name.to_string(),
+                folder: row.folder.to_string(),
+                pinned: row.pinned,
+            }
+            .line();
+            shara2e7_slint::PaletteItem {
+                id,
+                ar: format!("فتح {text}").into(),
+                en: format!("Open {text}").into(),
+                keys: "".into(),
+            }
         });
         let all: Vec<_> = slint::Model::iter(&base).chain(files).collect();
         std::rc::Rc::new(slint::VecModel::from(all)).into()
