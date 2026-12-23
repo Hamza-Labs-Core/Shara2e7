@@ -238,8 +238,18 @@ fn starts() {
                 open_deck(plain(lang == "ar"), None).unwrap(),
             ),
             (
+                "recent-search",
+                false,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            (
                 "missing-file",
                 true,
+                open_deck(plain(lang == "ar"), None).unwrap(),
+            ),
+            (
+                "missing-file",
+                false,
                 open_deck(plain(lang == "ar"), None).unwrap(),
             ),
             (
