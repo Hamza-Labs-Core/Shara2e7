@@ -31,6 +31,8 @@ Use **+ Slide** to choose a layout. Select an object to edit its geometry, text 
 
 **Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
 
+Saving writes a new file from what the editor holds. If the opened file has more in it, such as animations, comments or a theme, the app lists each kind with its slides before it asks for a name, and says which slides become pictures. **Save a copy** goes on, **Cancel** goes back.
+
 The editor imports simple PowerPoint text boxes, layout placeholders, shapes, tables and PNG/JPEG pictures as objects. Fonts, numbered lists, theme styles and paragraph spacing can change. Editing a paragraph uses its first run’s style. ODP and unsupported PowerPoint slides open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
 
 ## Architecture

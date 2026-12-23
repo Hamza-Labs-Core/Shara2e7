@@ -12,6 +12,7 @@ import {
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { UpdateBar } from "update-banner.slint";
+import { LossDialog } from "loss.slint";
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
@@ -162,7 +163,7 @@ export component EditorWindow inherits Window {
     public function focus-canvas() { keys.focus(); }
     public function close-dialogs() {
         root.link = ""; root.about-open = false; root.writing = false;
-        root.confirm-close = false; root.inline-open = false;
+        root.confirm-close = false; root.inline-open = false; root.losing = "";
     }
     public function focus-notes() { notes-memo.focus-input(); }
     callback check-updates();
@@ -187,6 +188,7 @@ export component EditorWindow inherits Window {
             root.inline-open = false;
             root.writing = false;
             root.confirm-close = false;
+            root.losing = "";
             root.body-focused = false;
             root.geo-x-focused = false;
             root.geo-y-focused = false;
@@ -244,8 +246,12 @@ export component EditorWindow inherits Window {
         root.geo-x-focused || root.geo-y-focused || root.geo-w-focused
         || root.geo-h-focused || root.geo-angle-focused;
     private property <bool> asking: about-open || link != "";
-    private property <bool> save-question: update-asking && !writing;
-    private property <bool> modal: writing || confirm-close || update-asking || asking;
+    /// What a save leaves out of the opened file, one kind a line.
+    pure callback save-losses(bool) -> string;
+    /// Shown before the file name is asked for. Empty when nothing is lost.
+    out property <string> losing;
+    private property <bool> save-question: update-asking && !writing && losing == "";
+    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "";
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -275,8 +281,13 @@ export component EditorWindow inherits Window {
         if root.read-only { root.read-only-notice = true; return; }
         if !flush() { return; }
         exporting = export-copy;
+        root.losing = root.save-losses(root.ui-rtl);
+        if root.losing == "" { root.ask-name(); }
+    }
+    function ask-name() {
+        root.losing = "";
         writing = true;
-        target.text = root.default-save-target(export-copy);
+        target.text = root.default-save-target(exporting);
         target.focus(); target.select-all();
     }
     function submit() {
@@ -286,10 +297,11 @@ export component EditorWindow inherits Window {
             if root.update-asking && !exporting { root.update-answer(true); }
         }
     }
-    // Leaving the file name goes back to the question about the update.
+    // Leaving the file name, or the list of what is lost, goes back to the
+    // question about the update.
     function cancel-dialog() {
         if root.save-question { root.update-answer(false); }
-        root.writing = false; root.confirm-close = false; keys.focus();
+        root.writing = false; root.confirm-close = false; root.losing = ""; keys.focus();
     }
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
@@ -933,7 +945,7 @@ export component EditorWindow inherits Window {
             }
             Rectangle {
                 y: 0px; height: parent.height;
-                visible: root.writing || root.confirm-close || root.update-asking; background: Tokens.scrim;
+                visible: (root.writing || root.confirm-close || root.update-asking) && root.losing == ""; background: Tokens.scrim;
                 TouchArea {}
                 Field {
                     width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
@@ -976,6 +988,12 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.losing != "": LossDialog {
+                y: 0px; height: parent.height;
+                text: root.losing;
+                copy => { root.ask-name(); }
+                dismissed => { root.losing = ""; keys.focus(); }
             }
             if root.notice != "": Rectangle {
                 // Beside the slides pane, on a solid ground: both tints are translucent.

@@ -503,6 +503,7 @@ impl State {
             .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.deck.mark_clean();
+            self.deck.accept_losses();
         }
         Ok(())
     }
@@ -764,6 +765,11 @@ fn editor_internal(
     ui.on_hidden(move |i| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         shared.borrow().is_hidden(i as usize)
+    });
+    let shared = state.clone();
+    ui.on_save_losses(move |rtl| {
+        let deck = &shared.borrow().deck;
+        shara2e7_core::loss::message(&deck.losses(), deck.slide_count(), rtl).into()
     });
     let weak = ui.as_weak();
     let shared = state.clone();
