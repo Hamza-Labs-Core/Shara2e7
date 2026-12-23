@@ -469,7 +469,7 @@ fn every_window_comes_back_once_and_any_cancel_keeps_them_all() {
     app.until("B", "Another Shara2e7 window is updating");
     app.until("D", "frozen=true");
     app.order("C.refuse");
-    app.until("A", "cancelled in another Shara2e7 window");
+    app.until("A", "canceled in another Shara2e7 window");
     for name in everyone {
         app.until(name, "asking=false frozen=false");
     }
