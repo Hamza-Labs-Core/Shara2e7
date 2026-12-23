@@ -30,6 +30,10 @@ export enum Command {
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
 /// Found text on the slide.
 export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
+/// The caret on the slide, and its colour on the white and the dark page.
+export struct SlideCaret { left: float, top: float, w: float, h: float, ink: color, night: color }
+/// From where letters are chosen, and where the caret is.
+export struct Span { from: int, to: int }
 export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
 export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
@@ -329,6 +333,34 @@ export component EditorWindow inherits Window {
     /// Write the text of the selected object on the slide.
     public function write-here() {
         if !root.locked && root.selection.shape && root.selection.writable { root.inline-open = true; inline-input.focus(); inline-input.select-all(); inline-input.tell(); }
+    }
+    /// The slide shows the text people write in with its real look, and the
+    /// caret in it. False for a text that is turned by an angle, for example,
+    /// which is written in a plain field.
+    in property <bool> on-slide;
+    in property <[FoundMark]> chosen-areas;
+    in property <SlideCaret> slide-caret;
+    private property <bool> caret-off;
+    changed slide-caret => { root.caret-off = false; blink.restart(); }
+    blink := Timer {
+        interval: 530ms;
+        running: root.inline-open && root.on-slide && inline-input.has-focus;
+        triggered => { root.caret-off = !root.caret-off; }
+    }
+    // The letters that an input method puts together are not on the slide yet.
+    out property <bool> written-on-slide: root.inline-open && root.on-slide && inline-input.preedit-text == "";
+    callback along(int, int) -> int;
+    along(key, at) => { return -1; }
+    /// The pointer at a point of the slide, in the text people write in.
+    callback write-at(float, float, int) -> Span;
+    private property <Span> pointed;
+    function write-to(x: length, y: length, unit: length, how: int) {
+        root.pointed = root.write-at(x / unit, y / unit, how);
+        if root.pointed.from >= 0 {
+            inline-input.focus();
+            inline-input.set-selection-offsets(root.pointed.from, root.pointed.to);
+            inline-input.tell();
+        }
     }
     /// Where people write a text of the slide: on it (1), in the side pane (2)
     /// or nowhere (0). It stays while they pick a colour, a font or a size.
@@ -1206,6 +1238,20 @@ export component EditorWindow inherits Window {
                                 background: Tokens.accent.transparentize(mark.current ? 0.55 : 0.75);
                                 border-color: Tokens.accent; border-width: mark.current ? 2px : 0px;
                             }
+                            for area in root.written-on-slide ? root.chosen-areas : []: Rectangle {
+                                x: area.left * stage.unit; y: area.top * stage.unit;
+                                width: area.w * stage.unit; height: area.h * stage.unit;
+                                background: Tokens.accent.transparentize(0.65);
+                            }
+                            if root.written-on-slide && root.part-from == root.part-to: Rectangle {
+                                visible: inline-input.has-focus && !root.caret-off;
+                                property <bool> upright: root.slide-caret.h >= root.slide-caret.w;
+                                x: root.slide-caret.left * stage.unit - (self.upright ? self.width / 2 : 0px);
+                                y: root.slide-caret.top * stage.unit - (self.upright ? 0px : self.height / 2);
+                                width: self.upright ? 1.5px : root.slide-caret.w * stage.unit;
+                                height: self.upright ? root.slide-caret.h * stage.unit : 1.5px;
+                                background: root.night-shown ? root.slide-caret.night : root.slide-caret.ink;
+                            }
                             if root.grid: Rectangle {
                                 for i in 15: Rectangle { x: parent.width * (i + 1) / 16; width: 1px; background: #2686eb33; }
                                 for i in 8: Rectangle { y: parent.height * (i + 1) / 9; height: 1px; background: #2686eb33; }
@@ -1321,7 +1367,10 @@ export component EditorWindow inherits Window {
                             double-clicked => {
                                 // Into the group first.
                                 if root.selection.several { root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
-                                if root.selection.picture { if !root.locked { root.crop(); } } else { root.write-here(); }
+                                if root.selection.picture { if !root.locked { root.crop(); } } else {
+                                    root.write-here();
+                                    if root.on-slide && root.inline-open { root.write-to(self.mouse-x - slide.x, self.mouse-y - slide.y, stage.unit, 3); }
+                                }
                             }
                         }
                         // While cropping, the parts cut away show faintly. The
@@ -1402,11 +1451,16 @@ export component EditorWindow inherits Window {
                                 border-width: 2px; border-color: Tokens.accent; background: Tokens.accent.transparentize(0.88);
                             }
                             Rectangle {
-                                visible: root.inline-open; clip: true; background: Tokens.panel;
+                                visible: root.inline-open; clip: true; background: root.written-on-slide ? transparent : Tokens.panel;
                                 x: 2px; y: 2px; width: max(1px, parent.width - 4px); height: max(1px, parent.height - 4px);
                                 inline-input := Typing {
                                     formats: true;
-                                    width: 100%; height: 100%; text <=> root.body; color: Tokens.ink;
+                                    width: 100%; height: 100%; text <=> root.body; color: root.written-on-slide ? transparent : Tokens.ink;
+                                    selection-foreground-color: root.written-on-slide ? transparent : white;
+                                    selection-background-color: root.written-on-slide ? transparent : Tokens.accent;
+                                    text-cursor-width: root.written-on-slide ? 0px : 1px;
+                                    drawn: root.written-on-slide;
+                                    along(key, at) => { return root.along(key, at); }
                                     enabled: !root.update-installing;
                                     read-only: root.update-installing;
                                     single-line: false; wrap: word-wrap; vertical-alignment: top;
@@ -1419,6 +1473,24 @@ export component EditorWindow inherits Window {
                                     changed has-focus => { if !self.has-focus && root.writing-in == 1 { self.set-selection-offsets(root.part-from, root.part-to); } }
                                     edited => { if !root.locked { root.writing-in = 1; root.typed(self.text, self.cursor-position-byte-offset); } }
                                 }
+                            }
+                        }
+                        // The pointer in the text as the slide shows it.
+                        if root.written-on-slide: TouchArea {
+                            // On its side: as high as the shape is wide.
+                            property <bool> aside: abs(drag.sine) > 0.9;
+                            width: max(1px, (self.aside ? outline.height : outline.width) - 4px);
+                            height: max(1px, (self.aside ? outline.width : outline.height) - 4px);
+                            x: outline.x + (outline.width - self.width) / 2;
+                            y: outline.y + (outline.height - self.height) / 2;
+                            mouse-cursor: text;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                    root.write-to(self.x + self.mouse-x - slide.x, self.y + self.mouse-y - slide.y, stage.unit, e.modifiers.shift ? 1 : 0);
+                                }
+                            }
+                            moved => {
+                                if self.pressed { root.write-to(self.x + self.mouse-x - slide.x, self.y + self.mouse-y - slide.y, stage.unit, 2); }
                             }
                         }
                     }

@@ -5,7 +5,7 @@ use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use shara2e7_core::edit::{DeckSession, ElementKind, SlideAspect, TextRun};
 use shara2e7_slint::{Command, EditorWindow, Paint, TextFormat, editor};
 use slint::{
-    Color, ComponentHandle, Global, LogicalSize, SharedString,
+    Color, ComponentHandle, Global, LogicalSize, Model, SharedString,
     platform::{Key, WindowEvent},
 };
 
@@ -312,4 +312,79 @@ fn letters_of_a_cell() {
     ui.invoke_text_changed("Days".into());
     ui.invoke_action(Command::Bold);
     assert!(ui.get_selection().bold && !ui.get_selection().mixed_bold);
+}
+
+/// People see the real look while they write: the caret and the chosen
+/// letters are on the slide, and not in a plain field above it.
+#[test]
+fn writing_on_the_slide_itself() {
+    let ui = window("The ferry leaves\nat noon");
+    assert!(!ui.get_on_slide());
+    choose(&ui, 4, 5);
+    assert!(ui.get_written_on_slide());
+    let areas = ui.get_chosen_areas();
+    assert_eq!(areas.row_count(), 1);
+    let small = areas.row_data(0).unwrap();
+    ui.invoke_action(Command::Larger);
+    settle();
+    let large = ui.get_chosen_areas().row_data(0).unwrap();
+    assert!(large.w > small.w && large.h > small.h);
+    // The caret goes down in the lines as the slide has them, and back.
+    press(&ui, &[Key::Home.into()]);
+    let top = ui.get_slide_caret();
+    assert_eq!(ui.get_chosen_areas().row_count(), 0);
+    press(&ui, &[Key::DownArrow.into()]);
+    assert_eq!(ui.get_part_to(), 17);
+    assert!(ui.get_slide_caret().top > top.top);
+    press(&ui, &[Key::Shift.into(), Key::End.into()]);
+    assert_eq!((ui.get_part_from(), ui.get_part_to()), (17, 24));
+    press(&ui, &[Key::Shift.into(), Key::UpArrow.into()]);
+    assert!(ui.get_part_to() < 17 && ui.get_part_from() == 17);
+    // What is typed moves it at once.
+    press(&ui, &[Key::Home.into()]);
+    let was = ui.get_slide_caret();
+    write(&ui, "W");
+    assert!(ui.get_slide_caret().left > was.left);
+    press(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_on_slide() && ui.get_chosen_areas().row_count() == 0);
+}
+
+/// A turned text is written in a plain field, as before.
+#[test]
+fn a_turned_text_has_a_field() {
+    let ui = window("The ferry leaves");
+    ui.invoke_angle(30.);
+    choose(&ui, 4, 5);
+    assert!(ui.get_inline_open() && !ui.get_written_on_slide());
+    control(&ui, "b");
+    assert_eq!(marked(&saved(&ui), |run| run.bold), "The [ferry] leaves");
+}
+
+/// Press, drag, and press twice and three times.
+#[test]
+fn the_pointer_in_the_text() {
+    let ui = window("The ferry leaves\nat noon");
+    ui.invoke_write_here();
+    settle();
+    let at = |place: i32| {
+        ui.invoke_choose_part(place, place);
+        ui.set_part_from(place);
+        ui.set_part_to(place);
+        ui.invoke_choose_part(place, place);
+        let caret = ui.get_slide_caret();
+        (caret.left, caret.top + caret.h / 2.)
+    };
+    let (word, line, far) = (at(6), at(19), at(12));
+    let chosen = |span: shara2e7_slint::Span| (span.from, span.to);
+    let to = |(x, y): (f32, f32), how| chosen(ui.invoke_write_at(x, y, how));
+    assert_eq!(to(word, 0), (6, 6));
+    assert_eq!(to(far, 2), (6, 12));
+    assert_eq!(to(word, 0), (4, 9));
+    // By words now.
+    assert_eq!(to(far, 2), (4, 16));
+    assert_eq!(to(word, 0), (0, 16));
+    assert_eq!(to(line, 2), (0, 24));
+    assert_eq!(to(line, 0), (19, 19));
+    // The double click that starts the writing.
+    assert_eq!(to(word, 3), (4, 9));
 }

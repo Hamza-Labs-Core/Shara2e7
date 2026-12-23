@@ -191,7 +191,7 @@ impl State {
             }
             let lines: Vec<_> = own[lines_of(own, part)].iter().collect();
             describe_lines(&lines, s);
-            let seen = if part.is_empty() {
+            let seen: Vec<TextRun> = if part.is_empty() {
                 let look = self.next.clone().or_else(|| look_at(own, part.start));
                 look.into_iter().collect()
             } else {
@@ -296,8 +296,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             .zip(usize::try_from(caret).ok())
             .map(|(anchor, caret)| anchor.min(caret)..anchor.max(caret));
         let mut s = shared.borrow_mut();
-        if !s.reading() && s.choose_part(part) {
+        if s.reading() {
+            return;
+        }
+        if s.choose_part(part) {
             s.sync(&ui);
+        } else {
+            s.show_on_slide(&ui);
         }
     });
 }

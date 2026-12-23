@@ -14,6 +14,14 @@ struct Row {
     line: TextLine,
 }
 
+/// What a press of the pointer chooses: nothing yet, a word, or a paragraph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Unit {
+    Letter,
+    Word,
+    Line,
+}
+
 /// The last text that was drawn on a slide.
 pub struct Written {
     text: String,
@@ -195,8 +203,26 @@ impl Written {
         (place, x)
     }
 
+    /// Whether the row with a place starts at the right.
+    pub fn rtl(&self, at: usize) -> bool {
+        self.rows[self.row(at)].line.line.rtl
+    }
+
+    /// What a press at a place chooses.
+    pub fn around(&self, at: usize, unit: Unit) -> Range<usize> {
+        match unit {
+            Unit::Letter => at..at,
+            Unit::Word => self.word(at),
+            Unit::Line => {
+                let start = self.text[..at].rfind('\n').map_or(0, |i| i + 1);
+                let end = self.text[at..].find('\n').map(|i| at + i);
+                start..end.unwrap_or(self.text.len())
+            }
+        }
+    }
+
     /// The word around a place, or the letter before it.
-    pub fn word(&self, at: usize) -> Range<usize> {
+    fn word(&self, at: usize) -> Range<usize> {
         let words = self.text.split_word_bound_indices();
         let mut words = words
             .map(|(start, word)| (start..start + word.len(), word))

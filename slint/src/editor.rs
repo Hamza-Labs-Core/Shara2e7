@@ -23,6 +23,7 @@ mod finder;
 mod fonts;
 mod format;
 mod objects;
+mod on_slide;
 mod opened;
 mod part;
 mod pictures;
@@ -78,6 +79,7 @@ struct State {
     part: Option<std::ops::Range<usize>>,
     /// The look of what is typed next, when it was chosen at the caret.
     next: Option<TextRun>,
+    shown: on_slide::Shown,
     finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -298,6 +300,7 @@ impl State {
         ui.set_description(description.into());
         s.cased = self.has_case();
         self.show_part(ui);
+        self.show_on_slide(ui);
         ui.set_selection(s);
         self.sync_finder(ui);
     }
@@ -788,6 +791,7 @@ fn editor_internal(
         cells: None,
         part: None,
         next: None,
+        shown: Default::default(),
         finder: None,
         source,
         original: original.clone().map(opened::Original::new),
@@ -995,6 +999,7 @@ fn editor_internal(
     format::install(&ui, &state);
     typing::install(&ui);
     part::install(&ui, &state);
+    on_slide::install(&ui, &state);
     pictures::install(&ui, &state);
     objects::install(
         &ui,

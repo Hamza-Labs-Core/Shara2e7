@@ -27,6 +27,14 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Rgb {
     [r, g, b]
 }
 
+/// The colour of a mark on the dark page.
+pub(crate) fn on_page(color: Rgb) -> Rgb {
+    match contrast(color, PAPER.page) < TEXT {
+        true => PAPER.ink(color),
+        false => color,
+    }
+}
+
 fn page_rect(b: Box2, color: Rgb) -> Option<Item> {
     let mut path = PathBuilder::new();
     path.push_rect(Rect::from_xywh(b.x, b.y, b.w, b.h)?);

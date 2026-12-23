@@ -216,6 +216,15 @@ impl DeckSession {
         let mut copy = self.single_slide(index)?;
         copy.slides[0].elements.retain(|el| el.id == id);
         copy.slides[0].tidy_groups();
+        // A shape without text gets a line, where the text is to be.
+        if let Some(SlideElement {
+            kind: ElementKind::Shape { paragraphs, .. },
+            ..
+        }) = copy.slides[0].elements.first_mut()
+            && paragraphs.is_empty()
+        {
+            paragraphs.push(TextParagraph::plain("", 22., false));
+        }
         Ok(copy)
     }
 

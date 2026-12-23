@@ -12,6 +12,10 @@ export component Typing inherits TextInput {
     /// Which letters are chosen, for a text that is on the slide: from where,
     /// and where the caret is.
     callback placed(int, int);
+    /// The slide shows the text itself, and its lines are the ones that count:
+    /// where a key brings the caret along them, or -1.
+    in property <bool> drawn;
+    callback along(int, int) -> int;
     public function tell() {
         if root.formats && self.has-focus { root.placed(self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
     }
@@ -21,6 +25,19 @@ export component Typing inherits TextInput {
     selection-foreground-color: white;
     key-pressed(e) => {
         root.tell();
+        if root.drawn && !e.modifiers.alt && !e.modifiers.meta {
+            edge = e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
+                    : e.text == Key.LeftArrow ? 4 : e.text == Key.RightArrow ? 5 : -1)
+                : e.text == Key.Home ? 0 : e.text == Key.End ? 1
+                : e.text == Key.UpArrow ? 2 : e.text == Key.DownArrow ? 3 : -1;
+            if edge >= 0 {
+                edge = root.along(edge, self.cursor-position-byte-offset);
+                if edge >= 0 {
+                    self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
+                    return accept;
+                }
+            }
+        }
         edge = e.modifiers.alt || e.modifiers.meta ? -1
             : e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
                 : e.text == Key.LeftArrow ? 2 : e.text == Key.RightArrow ? 3 : -1)
