@@ -146,9 +146,9 @@ fn a_corner_keeps_the_proportions_and_a_side_does_not() {
     ui.set_inspector_open(false);
     ui.invoke_bounds(100., 100., 200., 100.);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
-    // The slide is at 1:1 scale, as in the other pointer tests.
+    // The slide is at 1:1 scale, beside the slides pane.
     let drag = |x: f32, y: f32, dx: f32, dy: f32| {
-        let start = LogicalPosition::new(128. + x, 149. + y);
+        let start = LogicalPosition::new(352. + x, 149. + y);
         let end = LogicalPosition::new(start.x + dx, start.y + dy);
         let button = PointerEventButton::Left;
         for event in [
