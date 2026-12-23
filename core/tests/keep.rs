@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Everything on a PowerPoint slide stays with it: what is not edited is
 //! saved as it was, and what is edited keeps the rest of itself.
-use samples::{Page, Parts, deck, line, pages, shape, text, unzip, zip_up};
+use samples::{Page, Parts, deck, pages, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
     edit::{
@@ -608,7 +608,7 @@ fn shapes_without_a_known_outline_can_not_be_made() {
 #[test]
 fn damaged_files_open_or_fail_without_loss() {
     let whole = file(&pages());
-    let _ = line("");
+    let mut lost = vec![];
     for name in whole.keys() {
         for damage in 0..3 {
             let mut parts = whole.clone();
@@ -637,17 +637,26 @@ fn damaged_files_open_or_fail_without_loss() {
                 continue;
             }
             // What opens for editing can be saved, and loses nothing.
-            let saved = write_pptx_bytes(&s)
-                .unwrap_or_else(|e| panic!("{name} with damage {damage}: {e:#}"));
+            let saved = match write_pptx_bytes(&s) {
+                Ok(saved) => saved,
+                Err(e) => {
+                    lost.push(format!("{name} with damage {damage}: {e:#}"));
+                    continue;
+                }
+            };
             let mut changed = differ(&parts, &unzip(&saved));
             if damage == 0 {
                 // The type of the part that is not there goes as well.
                 changed.retain(|part| part != "[Content_Types].xml");
             }
-            assert!(
-                changed.is_empty(),
-                "{name} with damage {damage}: {changed:?}"
-            );
+            if name.contains("slideLayout") || name.starts_with("ppt/slides/_rels/") {
+                // A slide has to have a layout: it gets one of those left.
+                changed.retain(|part| !part.starts_with("ppt/slides/_rels/"));
+            }
+            if !changed.is_empty() {
+                lost.push(format!("{name} with damage {damage}: {changed:?}"));
+            }
         }
     }
+    assert!(lost.is_empty(), "{lost:#?}");
 }

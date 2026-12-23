@@ -748,16 +748,22 @@ impl<'a> Writer<'a, '_> {
                 relations(parts, &o.path)?
                     .into_iter()
                     .find(|rel| role(&rel.kind) == "notesSlide")
-                    .filter(|rel| rel.part.as_ref().is_some_and(|p| parts.contains_key(p)))
-                    .map(|rel| (o, rel))
+                    .map(|rel| {
+                        let there = rel.part.as_ref().is_some_and(|p| parts.contains_key(p));
+                        (o, rel, there)
+                    })
             }
             None => None,
         };
-        let Some((origin, mut rel)) = old else {
-            if slide.notes.is_empty() {
+        let (origin, mut rel) = match old {
+            Some((origin, rel, true)) => (origin, rel),
+            _ if !slide.notes.is_empty() => return self.new_notes(&slide.notes, path),
+            // The file never had the notes this leads to: leave it as it was.
+            Some((_, rel, false)) if in_place => {
+                self.rels.push(rel);
                 return Ok(());
             }
-            return self.new_notes(&slide.notes, path);
+            _ => return Ok(()),
         };
         let from = rel.part.clone().context("no notes")?;
         let xml = if slide.notes == origin.notes {
