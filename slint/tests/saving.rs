@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Ctrl+S on a file opened as a double-click opens it: it is written in place,
 //! asks before anything is lost, and offers what an interrupted save left.
-use maktab_kit::{ooxml::Loss, store};
+use maktab_kit::store;
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_core::write::write_pptx_bytes;
 use shara2e7_slint::{Command, EditorWindow, open_file};
@@ -9,6 +9,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
 use std::{
     cell::RefCell,
+    io::{Cursor, Read},
     path::Path,
     rc::Rc,
     time::{Duration, Instant},
@@ -56,6 +57,36 @@ fn files(dir: &Path) -> usize {
     std::fs::read_dir(dir).unwrap().count()
 }
 
+/// Every part is the original byte for byte. Only the first slide says, once,
+/// whether the show skips it.
+fn only_visibility_differs(saved: &[u8], show: &str) {
+    let parts = |bytes: &[u8]| {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
+        (0..zip.len())
+            .map(|i| {
+                let mut part = zip.by_index(i).unwrap();
+                let name = part.name().unwrap().into_owned();
+                let mut data = Vec::new();
+                part.read_to_end(&mut data).unwrap();
+                (name, data)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (before, after) = (parts(DECK), parts(saved));
+    assert_eq!(before.len(), after.len());
+    let attribute = format!(r#" show="{show}""#);
+    for ((name, old), (saved_name, new)) in before.iter().zip(&after) {
+        assert_eq!(name, saved_name);
+        if name == "ppt/slides/slide1.xml" {
+            let new = std::str::from_utf8(new).unwrap();
+            assert_eq!(new.matches(&attribute).count(), 1);
+            assert!(new.replacen(&attribute, "", 1).as_bytes() == old, "{name}");
+        } else {
+            assert!(old == new, "{name}");
+        }
+    }
+}
+
 fn an_edit_the_file_can_keep_is_saved_without_a_question() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Tideline.pptx");
@@ -77,13 +108,14 @@ fn an_edit_the_file_can_keep_is_saved_without_a_question() {
     assert!(!ui.get_dirty());
     let saved = std::fs::read(&path).unwrap();
     assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
-    assert_eq!(Loss::inspect(DECK, Some(&saved)).warning(false), "");
+    only_visibility_differs(&saved, "0");
     // The same window saves again over its own file.
     ui.invoke_action(Command::Visibility);
     ctrl_s(&ui);
     assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
     let saved = std::fs::read(&path).unwrap();
     assert!(!shara2e7_core::open(&saved).unwrap().is_hidden(0));
+    only_visibility_differs(&saved, "1");
     assert_eq!(files(dir.path()), 1, "nothing is left beside the file");
     ui.hide().unwrap();
 }
