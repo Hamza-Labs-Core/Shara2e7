@@ -12,7 +12,7 @@ bundled-fonts = ["nosos-text/bundled-fonts"]
 [dependencies]
 anyhow.workspace=true
 rosoom-core.workspace=true
-nosos-text = { git = "https://github.com/Hamza-Labs-Core/Nosos", rev = "dd99505fecb474f29cdb7685ac7dfb56e2e451c0", default-features = false }
+nosos-text = { git = "https://github.com/Hamza-Labs-Core/Nosos", rev = "27655c7f6f542e208345f7a178364813c0578929", default-features = false }
 zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}
 roxmltree="0.21"
 # Objects on the clipboard travel as text.

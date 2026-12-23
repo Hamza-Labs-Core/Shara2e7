@@ -188,6 +188,11 @@ pub(super) fn baseline(props: &[N]) -> i32 {
     part.round().clamp(-100_000., 100_000.) as i32
 }
 
+/// The room between the letters of text with these properties.
+pub(super) fn spacing(props: &[N]) -> i32 {
+    crate::spacing::read(attr(props, "spc")).unwrap_or(0)
+}
+
 /// The colour behind text with these properties.
 pub(super) fn highlight(theme: &Theme, props: &[N]) -> Option<[u8; 4]> {
     theme.color(first(props, "highlight"))
@@ -400,6 +405,7 @@ pub(super) fn paragraphs(
                 underline: attr(&end, "u") == "sng",
                 strike: struck(&end),
                 baseline: baseline(&end),
+                spacing: spacing(&end),
                 highlight: highlight(theme, &end),
                 font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
                 color: end
@@ -440,6 +446,7 @@ pub(super) fn paragraphs(
                             underline: attr(&pr, "u") == "sng",
                             strike: struck(&pr),
                             baseline: baseline(&pr),
+                            spacing: spacing(&pr),
                             highlight: highlight(theme, &pr),
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
                             color: pr

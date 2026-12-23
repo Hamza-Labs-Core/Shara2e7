@@ -1261,6 +1261,7 @@ impl ContextP<'_> {
                     strike: editable::struck(&props),
                     highlight: editable::highlight(self.theme, &props),
                 };
+                let spacing = editable::spacing(&props);
                 let text = if run.tag() == "br" {
                     "\n"
                 } else {
@@ -1281,6 +1282,7 @@ impl ContextP<'_> {
                         }
                         name => name.unwrap_or_default(),
                     };
+                    let gap = spacing::drawn(&text[range.clone()], spacing, scale);
                     p.push(
                         &text[range],
                         fonts::resolve(name, bold, italic),
@@ -1289,6 +1291,7 @@ impl ContextP<'_> {
                         i as u32 + 1,
                     );
                     p.mark(marks);
+                    p.space(gap);
                 }
             }
             paras.push(p);

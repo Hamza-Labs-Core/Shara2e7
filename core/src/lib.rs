@@ -20,6 +20,7 @@ pub mod loss;
 mod odp;
 mod paint;
 mod ppt;
+mod spacing;
 mod typography;
 pub mod write;
 pub use fonts::font_names;

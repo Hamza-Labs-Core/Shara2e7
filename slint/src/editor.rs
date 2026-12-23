@@ -108,6 +108,7 @@ fn text_style(lines: &[TextParagraph], s: &mut Selection) {
         s.underline = r.underline;
         s.strike = r.strike;
         s.raised = r.baseline.signum();
+        s.spacing = r.spacing;
         s.highlight = r.highlight.map(color).unwrap_or_default();
         s.ink = color(r.color);
         s.size = r.font_size;
@@ -322,6 +323,7 @@ impl State {
         ui.set_body(text.into());
         ui.set_description(description.into());
         s.cased = self.has_case();
+        s.spaceable = self.can_space();
         ui.set_selection(s);
         self.sync_finder(ui);
     }
@@ -509,6 +511,7 @@ impl State {
                 let mut now = Selection::default();
                 text_style(self.first_text().context("expected text")?, &mut now);
                 let case = self.case_of(cmd);
+                let spacing = Self::spacing_of(cmd);
                 self.paragraphs(rtl, |lines| {
                     for p in lines {
                         if let Some(case) = case {
@@ -531,6 +534,7 @@ impl State {
                             Bullet => p.bullet = !now.bullet,
                             _ => {
                                 for run in &mut p.runs {
+                                    run.spacing = spacing.unwrap_or(run.spacing);
                                     match cmd {
                                         Alexandria => run.font.set("Alexandria"),
                                         Naskh => run.font.set("Noto Naskh Arabic"),

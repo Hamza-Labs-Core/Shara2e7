@@ -184,6 +184,18 @@ fn text_format(dir: &Path, docs: &Path) {
             }
         }
         shoot(&ui, dir, &format!("raised-{lang}"));
+        // The letters of a title from tight to very loose.
+        ui.invoke_action(Command::Blank);
+        for (spacing, y) in [(95, 60.), (96, 150.), (97, 240.), (98, 330.)] {
+            ui.invoke_action(Command::TextBox);
+            ui.invoke_text_changed("PORT 2026 ميناء".into());
+            ui.invoke_bounds(100., y, 640., 80.);
+            let format = TextFormat::get(&ui);
+            assert_eq!(format.invoke_apply("size".into(), "32".into()), "");
+            ui.invoke_palette_run(spacing);
+        }
+        find(&ui, name(lang, "تباعد الأحرف", "Letter spacing")).invoke_accessible_default_action();
+        shoot(&ui, dir, &format!("spacing-{lang}"));
         ui.hide().unwrap();
     }
 }

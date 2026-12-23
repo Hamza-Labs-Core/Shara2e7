@@ -68,7 +68,11 @@ fn runs(s: &DeckSession, element: usize) -> Vec<TextRun> {
 }
 
 fn change(s: &mut DeckSession, edit: impl Fn(&mut TextRun)) {
-    let element = &s.slides()[0].elements[0];
+    change_in(s, 0, edit);
+}
+
+fn change_in(s: &mut DeckSession, element: usize, edit: impl Fn(&mut TextRun)) {
+    let element = &s.slides()[0].elements[element];
     let id = element.id;
     let ElementKind::Shape { paragraphs, .. } = &element.kind else {
         panic!()
@@ -193,6 +197,83 @@ fn raised_and_lowered_text() {
     change(&mut s, |run| run.baseline = -25_000);
     let saved = save("raised-apart.pptx", &s);
     assert_eq!(runs(&read(&saved), 0)[0].baseline, -25_000);
+}
+
+/// Letters further apart or closer. Arabic ones are drawn joined, and keep the
+/// value of the file.
+#[test]
+fn room_between_the_letters() {
+    let line = |spacing: &str, text: &str| {
+        format!(
+            r#"<a:p><a:r><a:rPr lang="en-US" sz="2400"{spacing}/><a:t>{text}</a:t></a:r></a:p>"#
+        )
+    };
+    let objects = [
+        ("", "Port"),
+        (r#" spc="600""#, "Port"),
+        (r#" spc="-1.5pt""#, "Port"),
+        ("", "ميناء"),
+        (r#" spc="600""#, "ميناء"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (spacing, text))| {
+        let at = [60, 20 + 100 * i as i32, 600, 80];
+        shape(i as u32 + 2, at, "", &line(spacing, text))
+    })
+    .collect::<String>();
+    let page = Page {
+        name: "spacing",
+        objects,
+        ..Default::default()
+    };
+    let mut s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+    let gaps = |s: &DeckSession| {
+        (0..5)
+            .map(|object| runs(s, object)[0].spacing)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(gaps(&s), [0, 600, -150, 0, 600]);
+
+    let slide = s.to_deck().unwrap().slide(0).unwrap();
+    let widths: Vec<f32> = (0..5)
+        .map(|row| {
+            let middle = 20. + 100. * row as f32;
+            let letters = slide.page.items.iter().filter_map(|item| match item {
+                shara2e7_core::Item::Shape(shape)
+                    if shape.role == shara2e7_core::PresetPathFill::None =>
+                {
+                    Some(shape.path.bounds())
+                }
+                _ => None,
+            });
+            let (mut left, mut right) = (f32::MAX, f32::MIN);
+            for b in letters.filter(|b| (middle..middle + 100.).contains(&b.top())) {
+                (left, right) = (left.min(b.left()), right.max(b.right()));
+            }
+            right - left
+        })
+        .collect();
+    // Three gaps between four letters: 6 points are 8 pixels.
+    assert!((widths[1] - widths[0] - 24.).abs() < 0.1, "{widths:?}");
+    assert!((widths[2] - widths[0] + 6.).abs() < 0.1, "{widths:?}");
+    assert!((widths[4] - widths[3]).abs() < 0.1, "{widths:?}");
+
+    change_in(&mut s, 2, |run| run.italic = true);
+    let xml = text(&save("spacing-italic.pptx", &s), SLIDE).to_owned();
+    assert!(xml.contains(r#"spc="-1.5pt""#), "{xml}");
+    change(&mut s, |run| run.spacing = -300);
+    let saved = save("spacing-tight.pptx", &s);
+    assert!(text(&saved, SLIDE).contains(r#"spc="-300""#));
+    assert_eq!(runs(&read(&saved), 0)[0].spacing, -300);
+    change(&mut s, |run| run.spacing = 0);
+    assert_eq!(runs(&read(&save("spacing-none.pptx", &s)), 0)[0].spacing, 0);
+
+    // In a file that is built again.
+    let mut s = Package::plain().import_apart();
+    change(&mut s, |run| run.spacing = 300);
+    let saved = save("spacing-apart.pptx", &s);
+    assert_eq!(runs(&read(&saved), 0)[0].spacing, 300);
 }
 
 /// A file that can't be put together again is written from its objects.

@@ -222,12 +222,13 @@ fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
                     };
                     let font = fonts::resolve(name, run.bold, run.italic);
                     p.push(
-                        &run.text[range],
+                        &run.text[range.clone()],
                         font,
                         typography::raised(px(run.font_size), run.baseline).0,
                         black,
                         i as u32 + 1,
                     );
+                    p.space(spacing::drawn(&run.text[range], run.spacing, 1.));
                 }
             }
             p
