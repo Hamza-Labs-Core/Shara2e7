@@ -473,6 +473,7 @@ impl PptxSource {
                 notes: deck.slide(index).map_or(String::new(), |s| s.notes.clone()),
             }),
             layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
+            missed: vec![],
         };
         ensure!(
             opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,

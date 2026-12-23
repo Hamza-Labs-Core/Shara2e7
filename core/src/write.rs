@@ -49,13 +49,17 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
 }
 
 /// The presentation for the clipboard: without the properties of the file,
-/// which are nobody else's business.
-pub(crate) fn write_fragment(session: &DeckSession) -> Result<Vec<u8>> {
-    let mut parts = assemble(session)?;
+/// which are nobody else's business. Also tells what does not come along when
+/// the slides at `away` are not in it.
+pub(crate) fn write_fragment(
+    session: &DeckSession,
+    away: &crate::keep::Places,
+) -> Result<(Vec<u8>, Vec<crate::keep::Lost>)> {
+    let (mut parts, lost) = crate::keep::build(session, away)?;
     parts.retain(|path, _| !path.starts_with("docProps/") && !path.starts_with("customXml/"));
     let rels = build_rels_xml(&[("rId1", REL_OFFICE_DOC, "ppt/presentation.xml")]);
     parts.insert("_rels/.rels".into(), rels.into_bytes().into());
-    pack(session, &parts)
+    Ok((pack(session, &parts)?, lost))
 }
 
 fn pack(session: &DeckSession, parts: &Parts) -> Result<Vec<u8>> {

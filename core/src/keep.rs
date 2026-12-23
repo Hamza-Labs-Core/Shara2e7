@@ -15,7 +15,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use package::{Copies, Package, Rel, office};
-use std::{fmt, ops::Range, sync::Arc};
+use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
 pub(crate) use package::{NS_A, NS_P, NS_R, parse, relations};
@@ -115,34 +115,93 @@ fn mentions(part: &[u8], what: &[u8]) -> bool {
 /// What a save would lose because of the edits. It is only known once the
 /// file is put together, which is done when there is something to lose.
 pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
-    let by_text = || {
-        session.slides().iter().any(|slide| {
-            slide
-                .origin
-                .get()
-                .and_then(|o| o.deck.parts()?.get(&o.path))
-                .is_some_and(|part| timing::by_text(part))
+    let base = session.origin.as_ref();
+    let sources = || {
+        session.slides().iter().flat_map(|slide| {
+            let own = slide.origin.get().map(|o| (&o.deck, o.path.as_str()));
+            let objects = slide.elements.iter().filter_map(|el| el.origin.get());
+            own.into_iter()
+                .chain(objects.map(|o| (&o.deck, o.path.as_str())))
+        })
+    };
+    // What comes from another presentation leaves things behind there.
+    let foreign = || sources().any(|(deck, _)| base.map(Deck::key) != Some(deck.key()));
+    let at_risk = || {
+        let paths: HashSet<&str> = sources().map(|(_, path)| path).collect();
+        base.and_then(Deck::parts).is_some_and(|parts| {
+            let mut slides = paths.into_iter().filter_map(|path| parts.get(path));
+            // Animations are for certain objects, and fields for their text.
+            slides.any(|part| mentions(part, b"spTgt") || mentions(part, b":fld"))
         })
     };
     let range = || {
-        let parts = session.origin.as_ref().and_then(Deck::parts);
+        let parts = base.and_then(Deck::parts);
         let settings =
             parts.and_then(|parts| parts.get(&lead(parts, package::PRESENTATION, "presProps")?));
         settings.is_some_and(|part| mentions(part, b"sldRg"))
     };
-    if !by_text() && !range() {
+    if !foreign() && !at_risk() && !range() {
         return vec![];
     }
     // What can't be put together can't be saved either, and the save says so.
-    build(session).map_or(vec![], |(_, lost)| lost)
+    build(session, &Places::new()).map_or(vec![], |(_, lost)| lost)
 }
 
 /// The parts of the presentation as it would be saved now.
 pub(crate) fn assemble(session: &DeckSession) -> Result<Parts> {
-    Ok(build(session)?.0)
+    Ok(build(session, &Places::new())?.0)
 }
 
-fn build(session: &DeckSession) -> Result<(Parts, Vec<Lost>)> {
+/// Slides of opened presentations: which one, and the part.
+pub(crate) type Places = HashSet<(usize, String)>;
+
+/// Where the slides of a session come from.
+pub(crate) fn places(session: &DeckSession) -> Places {
+    let origins = session.slides().iter().filter_map(|s| s.origin.get());
+    origins.map(|o| (o.deck.key(), o.path.clone())).collect()
+}
+
+/// What leads to a slide of the opened file, and no longer does when another
+/// slide is there instead.
+pub(crate) fn leading_to(session: &DeckSession, path: &str) -> Vec<LossKind> {
+    let Some(deck) = &session.origin else {
+        return vec![];
+    };
+    let Some(parts) = deck.parts() else {
+        return vec![];
+    };
+    let to = |from: &str| -> Vec<String> {
+        let rels = relations(parts, from).unwrap_or_default();
+        rels.into_iter()
+            .filter(|rel| package::role(&rel.kind) == "slide" && rel.part.as_deref() == Some(path))
+            .map(|rel| rel.id)
+            .collect()
+    };
+    let mut out = vec![];
+    let ids = to(package::PRESENTATION);
+    let shown = parse(parts, package::PRESENTATION).is_ok_and(|doc| {
+        doc.descendants()
+            .filter(|n| n.tag() == "custShowLst")
+            .flat_map(|n| n.descendants())
+            .any(|n| package::rel_ids(n).any(|(_, id)| ids.iter().any(|known| known == id)))
+    });
+    if shown {
+        out.push(LossKind::CustomShows);
+    }
+    let linked = session
+        .slides()
+        .iter()
+        .filter_map(|slide| slide.origin.get())
+        .any(|o| o.deck.key() == deck.key() && o.path != path && !to(&o.path).is_empty());
+    if linked {
+        out.push(LossKind::Links);
+    }
+    out
+}
+
+/// The parts of a presentation, and what its edits have taken away. `away` has
+/// the slides that were left behind when these were copied.
+pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<Lost>)> {
     let opened = session.origin.as_ref();
     let parts = match opened.and_then(Deck::parts) {
         Some(parts) => parts.clone(),
@@ -152,17 +211,21 @@ fn build(session: &DeckSession) -> Result<(Parts, Vec<Lost>)> {
     let mut package = Package::new(opened.map(Deck::key), parts)?;
     let layout = slide::blank_layout(&package.parts, &default)?;
 
-    // The first of equal slides is the one of the file, the others are copies.
-    let mut paths = vec![];
-    for slide in session.slides() {
-        let own = slide
-            .origin
-            .get()
-            .filter(|o| package.is_base(&o.deck) && !package.live.contains(&o.path));
-        if let Some(own) = own {
-            package.live.insert(own.path.clone());
+    package.away = away.clone();
+
+    // The oldest of equal slides is the one of the file, wherever it is now.
+    // The others are copies.
+    let slides = session.slides();
+    let mut by_age: Vec<usize> = (0..slides.len()).collect();
+    by_age.sort_by_key(|i| slides[*i].id);
+    let mut paths = vec![None; slides.len()];
+    for i in &by_age {
+        if let Some(o) = slides[*i].origin.get()
+            && package.is_base(&o.deck)
+            && package.live.insert(o.path.clone())
+        {
+            paths[*i] = Some(o.path.clone());
         }
-        paths.push(own.map(|o| o.path.clone()));
     }
     let mut names = vec![];
     for path in paths {
@@ -172,6 +235,13 @@ fn build(session: &DeckSession) -> Result<(Parts, Vec<Lost>)> {
             name
         });
         names.push((name, path.is_some()));
+    }
+    for i in by_age {
+        if let Some(o) = slides[i].origin.get() {
+            let from = (o.deck.key(), o.path.clone());
+            let here = names[i].0.clone();
+            package.sites.entry(from).or_insert(here);
+        }
     }
     for (i, (slide, (name, own))) in session.slides().iter().zip(&names).enumerate() {
         package.slide = Some(i);
@@ -292,6 +362,12 @@ pub(crate) fn same_design(a: (&Deck, &str), b: (&Deck, &str)) -> bool {
         (Some(a), Some(b)) => a == b,
         _ => false,
     }
+}
+
+/// Whether two layouts belong to one master.
+pub(crate) fn same_master(a: &Layout, b: &Layout) -> bool {
+    let master = |layout: &Layout| lead(layout.deck.parts()?, &layout.path, "slideMaster");
+    a.deck.key() == b.deck.key() && master(a).is_some() && master(a) == master(b)
 }
 
 /// The part of this role that `path` leads to.

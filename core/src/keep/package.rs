@@ -242,6 +242,9 @@ pub(super) struct Package<'a> {
     notes_master: Option<String>,
     /// The slides of the opened file that stay, by their part.
     pub(super) live: HashSet<String>,
+    /// Where the slides of opened presentations are in this one.
+    pub(super) sites: HashMap<(usize, String), String>,
+    pub(super) away: super::Places,
     masters: Vec<String>,
     reachable: HashSet<String>,
     /// The slide that is being written, by its place.
@@ -284,6 +287,8 @@ impl<'a> Package<'a> {
             docs: HashMap::new(),
             notes_master,
             live: HashSet::new(),
+            sites: HashMap::new(),
+            away: super::Places::new(),
             masters: vec![],
             reachable,
             slide: None,
@@ -298,6 +303,15 @@ impl<'a> Package<'a> {
             slide: self.slide,
             what,
         });
+    }
+
+    /// Whether something leads to a slide that nobody deleted, but that did not
+    /// come along.
+    pub(super) fn left_behind(&self, deck: &Deck, rel: &Rel) -> bool {
+        role(&rel.kind) == "slide"
+            && rel.part.as_ref().is_some_and(|part| {
+                !self.is_base(deck) || self.away.contains(&(deck.key(), part.clone()))
+            })
     }
 
     pub(super) fn is_base(&self, deck: &Deck) -> bool {
@@ -402,9 +416,8 @@ impl<'a> Package<'a> {
         match role {
             "notesMaster" => return self.notes_master().map(Some),
             "slide" => {
-                return Ok(copies.get(part).cloned().or_else(|| {
-                    (self.is_base(deck) && self.live.contains(part)).then(|| part.clone())
-                }));
+                let site = || self.sites.get(&(deck.key(), part.clone()));
+                return Ok(copies.get(part).or_else(site).cloned());
             }
             _ => {}
         }
@@ -666,10 +679,13 @@ impl<'a> Package<'a> {
         // Slides keep their numbers, which sections and links go by.
         let list = root.child("sldIdLst");
         let mut numbers: HashMap<String, String> = HashMap::new();
-        let mut last = 255u32;
+        let mut last = FIRST_SLIDE - 1;
+        let mut taken = HashSet::new();
         for n in list.children().filter(|n| n.tag() == "sldId") {
             let number = plain(n, "id");
-            last = last.max(number.parse().unwrap_or(0));
+            let value = number.parse().unwrap_or(0);
+            last = last.max(value);
+            taken.insert(value);
             let id = rid(n);
             if let Some(part) = rels
                 .iter()
@@ -688,8 +704,13 @@ impl<'a> Package<'a> {
         let mut order = vec![];
         for part in slides {
             let number = numbers.get(part).cloned().unwrap_or_else(|| {
-                last += 1;
-                last.to_string()
+                // Higher numbers are for masters and layouts.
+                if last < FIRST_MASTER - 1 {
+                    last += 1;
+                    return last.to_string();
+                }
+                let free = (FIRST_SLIDE..FIRST_MASTER).find(|n| taken.insert(*n));
+                free.unwrap_or(last).to_string()
             });
             let id = link(rels, "slide", part);
             let _ = write!(fresh, r#"<p:sldId id="{number}" r:id="{}"/>"#, escape(&id));
@@ -782,8 +803,7 @@ impl<'a> Package<'a> {
         if self.masters.is_empty() {
             return Ok(vec![]);
         }
-        const FIRST: u32 = 0x8000_0000;
-        let mut last = FIRST;
+        let mut last = FIRST_MASTER;
         let all: Vec<_> = self
             .parts
             .keys()
@@ -820,6 +840,10 @@ impl<'a> Package<'a> {
         Ok(numbers)
     }
 }
+
+/// The lowest number a slide can have, and the lowest one of a master.
+const FIRST_SLIDE: u32 = 256;
+const FIRST_MASTER: u32 = 0x8000_0000;
 
 const AFTER_SLIDES: &[&str] = &[
     "sldSz",

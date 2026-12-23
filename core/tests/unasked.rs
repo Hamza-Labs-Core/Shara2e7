@@ -4,6 +4,7 @@
 use samples::{Page, Parts, deck, pages, shape, text, unzip, zip_up};
 use shara2e7_core::{
     edit::{DeckSession, Design, ElementKind, SlideAspect, Stack},
+    loss::LossKind,
     open,
     write::write_pptx_bytes,
 };
@@ -34,6 +35,36 @@ fn save(s: &DeckSession) -> Parts {
     unzip(&write_pptx_bytes(s).unwrap())
 }
 
+/// The same, and with `PPTX_OUT` set, CI checks it with the Open XML SDK.
+fn publish(name: &str, s: &DeckSession) -> Parts {
+    let bytes = write_pptx_bytes(s).unwrap();
+    if let Some(dir) = std::env::var_os("PPTX_OUT") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(name), &bytes).unwrap();
+    }
+    unzip(&bytes)
+}
+
+/// What a save would leave out, and on which slides.
+fn named(s: &DeckSession) -> Vec<(LossKind, Vec<usize>)> {
+    let losses = s.losses().into_iter();
+    losses.map(|loss| (loss.kind, loss.slides)).collect()
+}
+
+/// The numbers of the objects and groups of a slide.
+fn shapes(xml: &str) -> Vec<&str> {
+    let ids = xml.split("<p:cNvPr id=\"").skip(1);
+    ids.map(|rest| rest.split('"').next().unwrap()).collect()
+}
+
+fn no_twins(xml: &str) {
+    let mut ids = shapes(xml);
+    let all = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), all, "{xml}");
+}
+
 fn sample(name: &str) -> Page {
     pages().into_iter().find(|p| p.name == name).unwrap()
 }
@@ -49,65 +80,185 @@ fn numbers(parts: &Parts) -> Vec<u32> {
 #[test]
 fn a_slide_number_stays_a_field_when_its_look_changes() {
     let body = r#"<a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US"/><a:t>1</a:t></a:fld></a:p>"#;
-    let mut s = read(&file(&[Page {
+    let parts = file(&[Page {
         name: "number",
         objects: shape(2, [60, 60, 100, 40], "", body),
         ..Default::default()
-    }]));
+    }]);
+    let mut s = read(&parts);
     let el = &s.slides()[0].elements[0];
     let ElementKind::Shape { paragraphs, .. } = &el.kind else {
         panic!()
     };
     let (id, mut lines) = (el.id, paragraphs.clone());
     lines[0].runs[0].bold = true;
+    s.set_shape_paragraphs(0, id, lines.clone()).unwrap();
+    let xml = text(&publish("field.pptx", &s), SLIDE);
+    let bold = r#"type="slidenum"><a:rPr lang="en-US" b="1"/><a:t>1</a:t></a:fld>"#;
+    assert!(xml.contains(bold), "{xml}");
+    assert_eq!(named(&s), []);
+
+    // Another text is no slide number, and that is said.
+    lines[0].runs[0].text = "12".into();
+    s.set_shape_paragraphs(0, id, lines.clone()).unwrap();
+    assert!(!text(&save(&s), SLIDE).contains("a:fld"));
+    assert_eq!(named(&s), [(LossKind::Fields, vec![1])]);
+    s.accept_losses();
+    assert_eq!(named(&s), []);
+
+    // Deleting it is what the person wanted.
+    lines[0].runs.clear();
     s.set_shape_paragraphs(0, id, lines).unwrap();
-    let xml = text(&save(&s), SLIDE);
-    assert!(xml.contains(r#"b="1""#), "{xml}");
-    assert!(
-        xml.contains(r#"type="slidenum""#) || !s.losses().is_empty(),
-        "the slide number is plain text now: {xml}"
-    );
+    assert_eq!(named(&s), []);
+    while s.undo() {}
+    assert_eq!(save(&s), parts);
 }
 
-#[test]
-fn a_slide_that_is_cut_and_pasted_keeps_its_links_and_comments() {
+/// The sample with a remark on its first slide, and a show of that slide.
+fn discussed() -> Parts {
+    const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+    const NS: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    const KIND: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let mut parts = file(&pages());
-    let rels = "ppt/slides/_rels/slide1.xml.rels";
-    let comment = r#"<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0" dt="2026-01-01T00:00:00.000" idx="1"><p:pos x="10" y="10"/><p:text>Check the tides</p:text></p:cm></p:cmLst>"#;
+    let comment = format!(
+        r#"{HEAD}<p:cmLst xmlns:p="{NS}"><p:cm authorId="0" dt="2026-01-01T00:00:00.000" idx="1"><p:pos x="10" y="10"/><p:text>Check the tides</p:text></p:cm></p:cmLst>"#
+    );
+    let authors = format!(
+        r#"{HEAD}<p:cmAuthorLst xmlns:p="{NS}"><p:cmAuthor id="0" name="A" initials="A" lastIdx="1" clrIdx="0"/></p:cmAuthorLst>"#
+    );
     parts.insert("ppt/comments/comment1.xml".into(), comment.into());
+    parts.insert("ppt/commentAuthors.xml".into(), authors.into());
+    let rels = "ppt/_rels/presentation.xml.rels";
+    let list = text(&parts, rels);
+    let slide = list
+        .split("<Relationship ")
+        .find(|rel| rel.contains("slides/slide1.xml"))
+        .unwrap();
+    let id = slide.split("Id=\"").nth(1).unwrap();
+    let id = id.split('"').next().unwrap();
+    let show = format!(
+        r#"<p:custShowLst><p:custShow name="Short" id="0"><p:sldLst><p:sld r:id="{id}"/></p:sldLst></p:custShow></p:custShowLst>"#
+    );
+    let kind = "application/vnd.openxmlformats-officedocument.presentationml";
     for (path, end, more) in [
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            "</Relationships>",
+            format!(
+                r#"<Relationship Id="rIdC" Type="{KIND}/comments" Target="../comments/comment1.xml"/>"#
+            ),
+        ),
         (
             rels,
             "</Relationships>",
-            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/>"#,
+            format!(
+                r#"<Relationship Id="rIdA" Type="{KIND}/commentAuthors" Target="commentAuthors.xml"/>"#
+            ),
         ),
         (
             "[Content_Types].xml",
             "</Types>",
-            r#"<Override PartName="/ppt/comments/comment1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.comments+xml"/>"#,
+            format!(
+                r#"<Override PartName="/ppt/comments/comment1.xml" ContentType="{kind}.comments+xml"/><Override PartName="/ppt/commentAuthors.xml" ContentType="{kind}.commentAuthors+xml"/>"#
+            ),
         ),
+        (MAIN, "<p:extLst>", show),
     ] {
-        let xml = text(&parts, path).replace(end, &format!("{more}{end}"));
+        let xml = text(&parts, path).replacen(end, &format!("{more}{end}"), 1);
         parts.insert(path.into(), xml.into());
     }
+    parts
+}
+
+fn has(parts: &Parts, what: &str) -> bool {
+    let mut xml = parts.iter().filter(|(path, _)| path.ends_with(".xml"));
+    xml.any(|(_, data)| String::from_utf8_lossy(data).contains(what))
+}
+
+#[test]
+fn a_slide_that_is_cut_and_pasted_keeps_its_links_and_comments() {
+    let parts = discussed();
     let mut s = read(&parts);
     let html = s.copy_slides(&[0]).unwrap().html;
     s.delete_slide(0).unwrap();
     s.paste(0, &html, Design::Keep).unwrap();
-    let saved = save(&s);
-    let has = |what: &str| {
-        let mut xml = saved.iter().filter(|(path, _)| path.ends_with(".xml"));
-        xml.any(|(_, data)| String::from_utf8_lossy(data).contains(what))
-    };
-    let named = format!("{:?}", s.losses());
-    assert!(
-        has("hlinksldjump") || named.contains("Links"),
-        "link: {named}"
-    );
-    assert!(
-        has("Check the tides") || named.contains("Comments"),
-        "comment: {named}"
-    );
+    let saved = publish("cut-slide.pptx", &s);
+    assert!(has(&saved, "hlinksldjump"));
+    assert!(has(&saved, "Check the tides"));
+    assert!(text(&saved, MAIN).contains("<p:sld r:id="), "the show");
+    assert_eq!(numbers(&saved)[..3], [302, 301, 303]);
+    assert_eq!(saved[SLIDE], parts[SLIDE]);
+    assert_eq!(named(&s), []);
+
+    // Pasted once more, it is a copy. The remark stays where it was.
+    s.paste(1, &html, Design::Keep).unwrap();
+    let saved = publish("cut-slide-twice.pptx", &s);
+    assert_eq!(numbers(&saved)[..2], [302, 301]);
+    let remarks = saved.keys().filter(|k| k.starts_with("ppt/comments/"));
+    assert_eq!(remarks.count(), 1);
+    assert_eq!(named(&s), []);
+
+    // In the design of another slide it is a new slide, and that is said.
+    let mut s = read(&parts);
+    let html = s.copy_slides(&[0]).unwrap().html;
+    s.delete_slide(0).unwrap();
+    s.paste(0, &html, Design::Target).unwrap();
+    let saved = publish("cut-slide-dressed.pptx", &s);
+    assert!(has(&saved, "hlinksldjump") || named(&s).iter().any(|l| l.0 == LossKind::Links));
+    assert!(!has(&saved, "Check the tides"));
+    let kinds: Vec<_> = named(&s).into_iter().map(|loss| loss.0).collect();
+    for kind in [LossKind::Comments, LossKind::CustomShows] {
+        assert!(kinds.contains(&kind), "{kinds:?}");
+    }
+    s.accept_losses();
+    assert_eq!(named(&s), []);
+    while s.undo() {}
+    assert_eq!(save(&s), parts);
+}
+
+#[test]
+fn slides_in_another_window_keep_their_links_to_each_other() {
+    use LossKind::{Comments, Links};
+    let from = read(&discussed());
+    for design in [Design::Keep, Design::Target] {
+        // The first slide links to the fifth.
+        for (slides, lost) in [
+            (&[0, 4][..], vec![(Comments, vec![3])]),
+            (&[0][..], vec![(Comments, vec![3]), (Links, vec![3])]),
+            (&[4][..], vec![]),
+        ] {
+            let html = from.copy_slides(slides).unwrap().html;
+            let mut to = read(&file(&pages()[1..3]));
+            to.paste(1, &html, design).unwrap();
+            assert_eq!(named(&to), lost, "{slides:?} {design:?}");
+            let saved = publish(&format!("linked-{}-{design:?}.pptx", slides.len()), &to);
+            assert_eq!(has(&saved, "hlinksldjump"), slides.len() == 2);
+            if slides.len() == 2 {
+                let xml = text(&saved, "ppt/slides/_rels/slide3.xml.rels");
+                assert!(xml.contains(r#"Target="slide4.xml""#), "{xml}");
+            }
+            // Undone, there is nothing to say.
+            while to.undo() {}
+            assert_eq!(named(&to), []);
+        }
+        // Objects bring their links to other pages, but not to slides.
+        let ids: Vec<_> = from.slides()[0].elements.iter().map(|el| el.id).collect();
+        let html = from.copy_elements(0, &ids).unwrap().html;
+        let mut to = read(&file(&pages()[1..3]));
+        to.paste(0, &html, design).unwrap();
+        assert_eq!(named(&to), [(Links, vec![1])], "{design:?}");
+    }
+}
+
+#[test]
+fn a_cut_object_comes_back_with_its_animation() {
+    let parts = file(&[sample("animation")]);
+    let mut s = read(&parts);
+    let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
+    let html = s.copy_elements(0, &ids).unwrap().html;
+    s.delete_elements(0, &ids).unwrap();
+    s.paste(0, &html, Design::Keep).unwrap();
+    assert_eq!(save(&s), parts);
 }
 
 /// The second box appears after a click on the first one.
@@ -173,12 +324,64 @@ fn objects_that_stay_keep_their_animation_or_it_is_named() {
         } else {
             s.ungroup_elements(0, &ids[..2]).unwrap();
         }
-        let xml = text(&save(&s), SLIDE);
-        assert!(
-            xml.contains("<p:spTgt ") || !s.losses().is_empty(),
-            "{name}: the animation is gone, and nobody was told"
-        );
+        let xml = text(&publish(&format!("animated-{name}.pptx"), &s), SLIDE);
+        no_twins(&xml);
+        if name == "layout" {
+            assert!(xml.contains(r#"<p:spTgt spid="2"/>"#), "{xml}");
+            assert!(shapes(&xml).contains(&"2") && !xml.contains(r#"<p:ph type="title""#));
+            assert_eq!(named(&s), []);
+        } else {
+            assert!(!xml.contains("<p:spTgt "), "{xml}");
+            assert_eq!(named(&s), [(LossKind::Animations, vec![1])]);
+        }
+        s.undo();
+        assert_eq!(named(&s), []);
+        // Gone with everything in it, there is nothing to say.
+        let gone = if name == "layout" { 1 } else { 2 };
+        s.delete_elements(0, &ids[..gone]).unwrap();
+        assert_eq!(named(&s), []);
+        assert!(!text(&save(&s), SLIDE).contains("p:timing"));
     }
+}
+
+#[test]
+fn a_copied_group_and_the_loose_original_have_numbers_of_their_own() {
+    for group_first in [false, true] {
+        let mut s = read(&file(&[sample("groups")]));
+        let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
+        let copy = s.duplicate_elements(0, &ids[..2]).unwrap();
+        s.ungroup_elements(0, &ids[..2]).unwrap();
+        if group_first {
+            s.stack_elements(0, &copy, Stack::Back).unwrap();
+        }
+        let xml = text(&publish(&format!("loose-{group_first}.pptx"), &s), SLIDE);
+        no_twins(&xml);
+        assert_eq!(xml.matches("In a group").count(), 2);
+    }
+}
+
+#[test]
+fn a_frame_without_a_place_gets_one_of_its_own_kind() {
+    // The second version, for older apps, has an empty place.
+    let mut page = sample("chart");
+    let start = page.objects.find("<p:graphicFrame>").unwrap();
+    let end = page.objects.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
+    let frame = page.objects[start..end].to_owned();
+    let from = frame.find("<p:xfrm>").unwrap();
+    let to = frame.find("</p:xfrm>").unwrap() + "</p:xfrm>".len();
+    let bare = format!("{}<p:xfrm/>{}", &frame[..from], &frame[to..]);
+    page.objects.replace_range(
+        start..end,
+        &format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="c14">{frame}</mc:Choice><mc:Fallback>{bare}</mc:Fallback></mc:AlternateContent>"#
+        ),
+    );
+    let mut s = read(&file(&[page]));
+    let id = s.slides()[0].elements[0].id;
+    s.move_elements(0, &[id], 10., 0.).unwrap();
+    let xml = text(&publish("frame.pptx", &s), SLIDE);
+    assert_eq!(xml.matches("<p:xfrm><a:off ").count(), 2, "{xml}");
+    assert!(!xml.contains("<a:xfrm"), "{xml}");
 }
 
 #[test]
@@ -188,7 +391,7 @@ fn a_new_slide_has_a_number_powerpoint_accepts() {
     parts.insert(MAIN.into(), xml.into());
     let mut s = read(&parts);
     s.duplicate_slide(0).unwrap();
-    let mut numbers = numbers(&save(&s));
+    let mut numbers = numbers(&publish("numbers.pptx", &s));
     assert!(
         numbers.iter().all(|n| (256..0x8000_0000).contains(n)),
         "{numbers:?}"
@@ -204,7 +407,7 @@ fn each_copy_of_a_chart_has_its_own_part() {
     let id = s.slides()[0].elements[0].id;
     s.duplicate_elements(0, &[id]).unwrap();
     s.duplicate_elements(0, &[id]).unwrap();
-    let saved = save(&s);
+    let saved = publish("charts.pptx", &s);
     let charts = saved.keys().filter(|k| k.starts_with("ppt/charts/chart"));
     assert_eq!(charts.count(), 3);
 }

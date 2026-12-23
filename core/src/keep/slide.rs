@@ -82,6 +82,8 @@ struct Writer<'a, 'p> {
     next_shape: u32,
     /// Objects of the file that are already on the slide.
     used: HashSet<usize>,
+    /// The oldest object or group for each of the file. Others are copies.
+    owners: HashMap<usize, u64>,
     /// The namespaces of the slide.
     names: HashMap<Option<String>, String>,
     copies: Copies,
@@ -137,6 +139,7 @@ pub(super) fn write<'a>(
         rels: vec![],
         next_shape: 2,
         used: HashSet::new(),
+        owners: owners(session, slide),
         names: HashMap::new(),
         copies: Copies::new(),
         themes: HashMap::new(),
@@ -151,6 +154,7 @@ pub(super) fn write<'a>(
     // What the slide of the file leads to. A link to a slide that is gone
     // is taken off.
     let mut dead = HashSet::new();
+    let mut behind = HashSet::new();
     let layout = writer.layout(slide, default_layout)?;
     let mut has_layout = false;
     for mut rel in old {
@@ -165,13 +169,22 @@ pub(super) fn write<'a>(
                 match writer.package.place(&o.deck, &rel, &mut writer.copies)? {
                     Some(part) => rel.part = Some(part),
                     None => {
+                        if writer.package.left_behind(&o.deck, &rel) {
+                            behind.insert(rel.id.clone());
+                        }
                         dead.insert(rel.id);
                         continue;
                     }
                 }
             }
-            // Remarks of reviewers stay with the slide they are about.
-            "comments" if !in_place => continue,
+            // Remarks of reviewers stay with the slide they are about, and in
+            // the presentation their writers are listed in.
+            "comments" if !in_place => {
+                if origin.is_some_and(|o| !writer.package.is_base(&o.deck)) {
+                    writer.package.lose(LossKind::Comments, "comments".into());
+                }
+                continue;
+            }
             _ if in_place || rel.external || rel.part.is_none() => {}
             _ => {
                 let o = origin.context("no slide")?;
@@ -190,21 +203,31 @@ pub(super) fn write<'a>(
         writer.relate("slideLayout", layout);
     }
 
+    let mut apart = HashSet::new();
     let (raw, xml) = match origin {
         Some(o) => {
             let doc = writer.package.doc(&o.deck, &o.path)?;
             let raw = doc.input_text().to_owned();
             let xml = writer.slide(slide, &doc, o)?;
+            let here = |n: N| writer.used.contains(&n.range().start);
+            apart = doc
+                .descendants()
+                .filter(|n| n.tag() == "grpSp" && n.descendants().any(here))
+                .map(|n| plain(n.child("nvGrpSpPr").child("cNvPr"), "id").to_owned())
+                .collect();
             (Some(raw), xml)
         }
         None => (None, writer.new_slide(slide)?),
     };
     let xml = writer.tie(xml);
+    if !behind.is_empty() && !behind.is_disjoint(&named(&xml)?) {
+        writer.package.lose(LossKind::Links, "links".into());
+    }
     writer.notes(slide, path, in_place)?;
     let xml = if raw.as_ref() != Some(&xml) || !dead.is_empty() {
-        let (xml, lost) = clean(&xml, &dead, &writer.moved)?;
-        for what in lost {
-            writer.package.lose(LossKind::TextAnimations, what);
+        let (xml, lost) = clean(&xml, &dead, &writer.moved, &apart)?;
+        for (kind, what) in lost {
+            writer.package.lose(kind, what);
         }
         xml
     } else {
@@ -222,6 +245,32 @@ pub(super) fn write<'a>(
         writer.package.write(path, xml, SLIDE_TYPE);
     }
     writer.package.set_relations(path, &rels)
+}
+
+/// Which object or group of a slide is the one of the file: of several, the
+/// oldest, wherever it is now.
+fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<usize, u64> {
+    let mut owners = HashMap::new();
+    let Some(own) = slide.origin.get() else {
+        return owners;
+    };
+    let mut add = |deck: &Deck, path: &str, at: usize, id: u64| {
+        if deck.key() == own.deck.key() && path == own.path {
+            let oldest = owners.entry(at).or_insert(id);
+            *oldest = id.min(*oldest);
+        }
+    };
+    for el in &slide.elements {
+        if let Some(o) = el.origin.get() {
+            add(&o.deck, &o.path, o.range.start, el.id);
+        }
+        for id in &el.groups {
+            if let Some(o) = session.group_origins.get(id) {
+                add(&o.deck, &o.path, o.range.start, *id);
+            }
+        }
+    }
+    owners
 }
 
 /// The relationships some XML names.
@@ -251,7 +300,8 @@ fn clean(
     xml: &str,
     dead: &HashSet<String>,
     moved: &HashMap<String, Moved>,
-) -> Result<(String, Vec<String>)> {
+    apart: &HashSet<String>,
+) -> Result<(String, Vec<(LossKind, String)>)> {
     let doc = parse_text(xml)?;
     let root = doc.root_element();
     let mut patch = Patch::new(xml);
@@ -264,7 +314,7 @@ fn clean(
             patch.remove(n);
         }
     }
-    let lost = timing::fit(root, moved, &mut patch);
+    let lost = timing::fit(root, moved, apart, &mut patch);
     Ok((patch.finish(0..xml.len()), lost))
 }
 
@@ -425,8 +475,10 @@ impl<'a> Writer<'a, '_> {
         Ok(pieces)
     }
 
-    fn is_own(&self, deck: &Deck, path: &str, range: &Range<usize>) -> bool {
-        self.own == Some((deck.key(), path)) && !self.used.contains(&range.start)
+    fn is_own(&self, deck: &Deck, path: &str, range: &Range<usize>, id: u64) -> bool {
+        self.own == Some((deck.key(), path))
+            && self.owners.get(&range.start) == Some(&id)
+            && !self.used.contains(&range.start)
     }
 
     fn group(
@@ -450,15 +502,30 @@ impl<'a> Writer<'a, '_> {
                         && o.path == origin.path
                         && o.range.start == *at
                         && el.groups.len() == depth + 1 + deep
+                        && el.groups[depth + 1..].iter().all(|inner| {
+                            let inner = session.group_origins.get(inner);
+                            inner.is_some_and(|inner| {
+                                inner.deck.key() == origin.deck.key() && inner.path == origin.path
+                            })
+                        })
                         && unchanged(el, o)
                 })
             });
         let deck = &origin.deck;
         let doc = self.package.doc(deck, &origin.path)?;
-        let own = self.is_own(&origin.deck, &origin.path, &origin.range);
-        if same {
+        let own = self.is_own(&origin.deck, &origin.path, &origin.range, id);
+        // Copies among its objects need numbers of their own.
+        let all_own = own
+            && members.iter().all(|el| {
+                let groups = el.groups[depth + 1..].iter();
+                let mut groups = groups.filter_map(|id| Some((id, session.group_origins.get(id)?)));
+                let object = el.origin.get();
+                object.is_some_and(|o| self.is_own(&o.deck, &o.path, &o.range, el.id))
+                    && groups.all(|(id, o)| self.is_own(&o.deck, &o.path, &o.range, *id))
+            });
+        if same && (all_own || !own) {
             let raw = doc.input_text()[origin.range.clone()].to_owned();
-            if own && members.iter().all(|el| !el.keep_look) {
+            if own {
                 self.used.insert(origin.range.start);
                 for (at, _) in &origin.members {
                     self.used.insert(*at);
@@ -513,9 +580,11 @@ impl<'a> Writer<'a, '_> {
         let text = doc.input_text();
         // A title or list that was put into a group is an ordinary text box.
         let detached = origin.placeholder && !origin.inside && !el.groups.is_empty();
-        let own = !detached && self.is_own(&origin.deck, &origin.path, &origin.range);
-        let place = origin.inside || (!own && origin.placeholder);
-        if own && !place && !el.keep_look && unchanged(el, origin) {
+        let own = self.is_own(&origin.deck, &origin.path, &origin.range, el.id);
+        let loose = origin.placeholder && (detached || !own);
+        let place = origin.inside || loose;
+        // On its own slide, it has the look of the slide anyway.
+        if own && !place && unchanged(el, origin) {
             self.used.insert(origin.range.start);
             return Ok(Piece {
                 xml: text[origin.range.clone()].to_owned(),
@@ -524,11 +593,16 @@ impl<'a> Writer<'a, '_> {
         }
         let spell = Spell {
             place,
-            text: el.keep_look || (!own && origin.placeholder),
-            paint: !own && origin.placeholder,
+            text: loose || (!own && el.keep_look),
+            paint: loose,
+            free: own && detached,
         };
         let object = content::at(doc.root(), &origin.range)?;
-        let mut xml = content::write(text, object, origin, el, spell)?;
+        let (mut xml, fixed) = content::write(text, object, origin, el, spell)?;
+        if fixed > 0 {
+            let what = format!("fields {} {fixed}", el.id);
+            self.package.lose(LossKind::Fields, what);
+        }
         if own {
             self.used.insert(origin.range.start);
             if let (
@@ -666,12 +740,19 @@ impl<'a> Writer<'a, '_> {
         self.adopted += 1;
 
         let rels = relations(deck.parts().context("no parts")?, path)?;
+        // Each copy has its own chart. A link to its slide leads to this one.
+        let mut copies = Copies::new();
+        if self.own == Some((deck.key(), path))
+            && let Some(here) = self.copies.get(path)
+        {
+            copies.insert(path.to_owned(), here.clone());
+        }
         for n in object.descendants() {
             for (range, id) in rel_ids(n) {
                 let Some(rel) = rels.iter().find(|rel| rel.id == id) else {
                     continue;
                 };
-                match self.bring(deck, rel)? {
+                match self.bring(deck, rel, &mut copies)? {
                     Some(id) => patch.replace(range, id),
                     None if n.tag().starts_with("hlink") => patch.remove(n),
                     None => {}
@@ -685,11 +766,16 @@ impl<'a> Writer<'a, '_> {
         Ok(patch.finish(object.range()))
     }
 
-    fn bring(&mut self, deck: &'a Deck, rel: &Rel) -> Result<Option<String>> {
+    fn bring(&mut self, deck: &'a Deck, rel: &Rel, copies: &mut Copies) -> Result<Option<String>> {
         let part = if rel.part.is_some() {
-            match self.package.place(deck, rel, &mut self.copies)? {
+            match self.package.place(deck, rel, copies)? {
                 Some(part) => Some(part),
-                None => return Ok(None),
+                None => {
+                    if self.package.left_behind(deck, rel) {
+                        self.package.lose(LossKind::Links, "links".into());
+                    }
+                    return Ok(None);
+                }
             }
         } else {
             None

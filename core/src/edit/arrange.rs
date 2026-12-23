@@ -505,14 +505,19 @@ impl DeckSession {
 
     /// Give groups numbers of this session. `known` has where they come from.
     pub(super) fn renumber(&mut self, elements: &mut [SlideElement], known: &Groups) {
+        // Older ones stay older: that tells the one of the file from a copy.
+        let old: std::collections::BTreeSet<u64> =
+            elements.iter().flat_map(|el| &el.groups).copied().collect();
         let mut renewed: HashMap<u64, u64> = HashMap::new();
-        for group in elements.iter_mut().flat_map(|el| &mut el.groups) {
-            let old = *group;
-            let new = *renewed.entry(old).or_insert_with(|| self.alloc_id());
+        for old in old {
+            let new = self.alloc_id();
+            renewed.insert(old, new);
             if let Some(origin) = known.get(&old) {
                 self.group_origins.insert(new, origin.clone());
             }
-            *group = new;
+        }
+        for group in elements.iter_mut().flat_map(|el| &mut el.groups) {
+            *group = renewed[&*group];
         }
     }
 

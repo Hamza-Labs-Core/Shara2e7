@@ -882,6 +882,9 @@ pub struct EditableSlide {
     pub elements: Vec<SlideElement>,
     pub(crate) origin: Origin<SlideOrigin>,
     pub(crate) layout: Origin<Layout>,
+    /// What did not come along when it was pasted. Each has a number, which
+    /// copies of the slide share.
+    pub(crate) missed: Vec<(crate::loss::LossKind, u64)>,
 }
 
 impl EditableSlide {
@@ -930,6 +933,11 @@ impl EditableSlide {
     }
 }
 
+/// How a named loss from a paste is remembered.
+fn missed(number: u64) -> (Option<u64>, String) {
+    (None, format!("missed {number}"))
+}
+
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
     slides: Vec<EditableSlide>,
@@ -962,6 +970,8 @@ pub struct DeckSession {
     /// Losses that come from an edit and were already named: the slide, and
     /// what it is about.
     accepted: std::collections::HashSet<(Option<u64>, String)>,
+    /// What was copied last, for a paste into the same presentation.
+    clip: std::sync::Mutex<Option<fragment::Clip>>,
 }
 
 impl std::fmt::Debug for DeckSession {
@@ -1128,6 +1138,13 @@ impl DeckSession {
                     .map(|(i, _)| (kind, Some(i + 1))),
             );
         }
+        for (i, slide) in self.slides.iter().enumerate() {
+            for (kind, number) in &slide.missed {
+                if !self.accepted.contains(&missed(*number)) {
+                    found.push((*kind, Some(i + 1)));
+                }
+            }
+        }
         for lost in crate::keep::lost(self) {
             if !self.accepted.contains(&self.about(&lost)) {
                 found.push((lost.kind, lost.slide.map(|i| i + 1)));
@@ -1162,6 +1179,9 @@ impl DeckSession {
             let about = self.about(&lost);
             self.accepted.insert(about);
         }
+        let here = self.slides.iter().flat_map(|slide| &slide.missed);
+        self.accepted
+            .extend(here.map(|(_, number)| missed(*number)));
         let slides = &self.slides;
         self.losses
             .retain(|(_, opened)| opened.is_some() && !slides.iter().any(|s| s.opened == *opened));
@@ -1195,6 +1215,7 @@ impl DeckSession {
             group_origins: Groups::new(),
             losses: vec![],
             accepted: Default::default(),
+            clip: Default::default(),
         };
         let slide = session.build_layout_slide(None, layout, rtl);
         session.slides.push(slide);
@@ -1325,7 +1346,10 @@ impl DeckSession {
         self.push_undo();
         let mut copy = self.slides[index].clone();
         copy.id = self.alloc_id();
-        for el in &mut copy.elements {
+        // Older ones stay older: that tells the one of the file from a copy.
+        let mut by_age: Vec<&mut SlideElement> = copy.elements.iter_mut().collect();
+        by_age.sort_by_key(|el| el.id);
+        for el in by_age {
             el.id = self.alloc_id();
         }
         self.renew_groups(&mut copy.elements);
@@ -2062,6 +2086,7 @@ impl DeckSession {
             elements,
             origin: Origin::default(),
             layout: design.map(Origin::of).unwrap_or_default(),
+            missed: vec![],
         }
     }
 

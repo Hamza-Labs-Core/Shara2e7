@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{Context, Result};
 use roxmltree::Node;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fmt::Write as _,
     ops::Range,
@@ -36,6 +36,8 @@ pub(super) struct Spell {
     pub(super) place: bool,
     pub(super) text: bool,
     pub(super) paint: bool,
+    /// It is no placeholder any more, but the same object.
+    pub(super) free: bool,
 }
 
 pub(super) fn at<'a>(root: N<'a>, range: &Range<usize>) -> Result<N<'a>> {
@@ -91,6 +93,11 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
     let turn = (turn.rem_euclid(360.) * 60000.).round() as i64;
     let (off, ext) = (xf.child("off"), xf.child("ext"));
     if !xf.is_element() || !off.is_element() || !ext.is_element() {
+        let tag = if n.tag() == "graphicFrame" {
+            "p:xfrm"
+        } else {
+            "a:xfrm"
+        };
         let rot = if turn == 0 {
             String::new()
         } else {
@@ -98,7 +105,7 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
         };
         let ([x, y], [w, h]) = ([b.x, b.y].map(px_to_emu), [b.w, b.h].map(size));
         let xml =
-            format!(r#"<a:xfrm{rot}><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>"#);
+            format!(r#"<{tag}{rot}><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></{tag}>"#);
         if xf.is_element() {
             patch.replace(xf.range(), xml);
         } else {
@@ -106,7 +113,7 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
                 holder,
                 &[
                     &["custGeom", "prstGeom", "ln", "effectLst", "effectDag"][..],
-                    &["scene3d", "sp3d", "extLst"][..],
+                    &["scene3d", "sp3d", "graphic", "extLst"][..],
                     &PAINTS[..],
                 ]
                 .concat(),
@@ -143,6 +150,8 @@ struct Texts<'a> {
     runs: HashMap<u32, &'a TextRun>,
     /// Formulas and the like that are already written, by where they start.
     placed: RefCell<HashSet<usize>>,
+    /// How many texts were a field, like the slide number, and are not now.
+    fixed: Cell<usize>,
     spell: bool,
 }
 
@@ -176,6 +185,7 @@ impl<'a> Texts<'a> {
                 .filter_map(|p| Some((p.origin.at()?, p)))
                 .collect(),
             placed: RefCell::default(),
+            fixed: Cell::new(0),
             spell,
         }
     }
@@ -236,7 +246,12 @@ impl<'a> Texts<'a> {
                     rest.retain(|parent| last[&parent.range().start] == i);
                     self.paragraph(&mut out, p, n, old, &rest);
                 }
-                None => append_paragraphs_xml(&mut out, &mut 0, std::slice::from_ref(p))?,
+                None => {
+                    for run in &p.runs {
+                        self.fix(run);
+                    }
+                    append_paragraphs_xml(&mut out, &mut 0, std::slice::from_ref(p))?;
+                }
             }
         }
         if out.is_empty() {
@@ -336,6 +351,14 @@ impl<'a> Texts<'a> {
         out.push_str("</a:p>");
     }
 
+    /// Text that was a field is written as it is.
+    fn fix(&self, run: &TextRun) {
+        let from = run.origin.at().and_then(|at| self.nodes.get(&at));
+        if from.is_some_and(|n| n.tag() == "fld") && !run.text.is_empty() {
+            self.fixed.set(self.fixed.get() + 1);
+        }
+    }
+
     fn run(&self, out: &mut String, run: &TextRun, breaks: bool) {
         let known = run
             .origin
@@ -350,6 +373,19 @@ impl<'a> Texts<'a> {
             return;
         }
         let style = self.style(run, n, old);
+        if n.tag() == "fld" && run.text == old.text {
+            // It goes on to show the number of the slide, or the date.
+            let mut patch = Patch::new(self.text);
+            let pr = n.child("rPr");
+            if pr.is_element() {
+                patch.replace(pr.range(), style);
+            } else if !style.is_empty() {
+                patch.insert(n, &["pPr", "t"], &style);
+            }
+            out.push_str(&patch.finish(n.range()));
+            return;
+        }
+        self.fix(run);
         crate::write::append_run_xml(out, run, &style, breaks);
     }
 
@@ -467,15 +503,24 @@ fn repaint(patch: &mut Patch, holder: N, paint: &str, later: &[&str]) {
     }
 }
 
-/// The XML of an object with its edits.
+/// The XML of an object with its edits, and how many fields became plain text.
 pub(super) fn write(
     text: &str,
     object: N,
     was: &ElementOrigin,
     el: &SlideElement,
     spell: Spell,
-) -> Result<String> {
+) -> Result<(String, usize)> {
     let mut patch = Patch::new(text);
+    if spell.free {
+        for n in object.descendants() {
+            match n.tag() {
+                "ph" => patch.remove(n),
+                "spLocks" => patch.attr(n, "noGrp", None),
+                _ => {}
+            }
+        }
+    }
     if !matches!(&el.kind, ElementKind::Kept { hidden: true, .. })
         && (spell.place || (el.bounds, el.rotation_deg) != (was.bounds, was.rotation_deg))
     {
@@ -610,7 +655,7 @@ pub(super) fn write(
         }
         _ => {}
     }
-    Ok(patch.finish(object.range()))
+    Ok((patch.finish(object.range()), texts.fixed.get()))
 }
 
 fn line(patch: &mut Patch, pr: N, stroke: Option<([u8; 4], f32)>, later: &[&str]) {

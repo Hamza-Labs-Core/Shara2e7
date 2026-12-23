@@ -3,7 +3,7 @@
 //! can't be told apart from other text after an edit is taken away and named,
 //! so that nothing else moves in its place.
 use super::{package::plain, patch::Patch};
-use crate::{Element, N, edit::TextParagraph};
+use crate::{Element, N, edit::TextParagraph, loss::LossKind};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 
@@ -97,7 +97,13 @@ enum Fate {
 
 /// Fit the animations of a slide to what is on it now. Tells which of them
 /// could not be matched with the text they were for.
-pub(super) fn fit(root: N, moved: &HashMap<String, Moved>, patch: &mut Patch) -> Vec<String> {
+/// `apart` has the numbers of groups whose objects are there without them.
+pub(super) fn fit(
+    root: N,
+    moved: &HashMap<String, Moved>,
+    apart: &HashSet<String>,
+    patch: &mut Patch,
+) -> Vec<(LossKind, String)> {
     let shapes: HashSet<&str> = root
         .child("cSld")
         .descendants()
@@ -117,6 +123,9 @@ pub(super) fn fit(root: N, moved: &HashMap<String, Moved>, patch: &mut Patch) ->
             let id = plain(target, "spid");
             if !shapes.contains(id) {
                 gone.insert(target);
+                if apart.contains(id) {
+                    lost.push((LossKind::Animations, format!("group {id}")));
+                }
                 continue;
             }
             let Some(moved) = moved.get(id) else { continue };
@@ -138,7 +147,7 @@ pub(super) fn fit(root: N, moved: &HashMap<String, Moved>, patch: &mut Patch) ->
                         }
                     }
                     if doubt {
-                        lost.push(what());
+                        lost.push((LossKind::TextAnimations, what()));
                     }
                 }
                 Fate::Deleted => {
@@ -146,9 +155,30 @@ pub(super) fn fit(root: N, moved: &HashMap<String, Moved>, patch: &mut Patch) ->
                 }
                 Fate::Lost => {
                     gone.insert(target);
-                    lost.push(what());
+                    lost.push((LossKind::TextAnimations, what()));
                 }
             }
+        }
+        // Steps that wait for a click on an object can't start without it.
+        for wait in timing
+            .descendants()
+            .filter(|n| n.tag() == "seq" && plain(n.child("cTn"), "nodeType") == "interactiveSeq")
+        {
+            let targets = |tag: &str| -> Vec<N> {
+                let list = wait.child("cTn").child(tag);
+                list.descendants().filter(|n| n.tag() == "spTgt").collect()
+            };
+            let (starts, steps) = (targets("stCondLst"), targets("childTnLst"));
+            let started = starts.is_empty() || starts.iter().any(|n| !gone.contains(n));
+            let shown = steps.iter().any(|n| !gone.contains(n));
+            if started && (shown || steps.is_empty()) {
+                continue;
+            }
+            if shown {
+                let id = plain(wait.child("cTn"), "id");
+                lost.push((LossKind::Animations, format!("trigger {id}")));
+            }
+            gone.extend(wait.descendants().filter(|n| n.tag() == "spTgt"));
         }
         if !gone.is_empty() {
             prune(timing, &gone, &shapes, patch);
@@ -207,11 +237,4 @@ fn prune(timing: N, gone: &HashSet<N>, shapes: &HashSet<&str>, patch: &mut Patch
                 .for_each(|n| patch.remove(n));
         }
     }
-}
-
-/// Whether some animation of a slide is for a part of a text.
-pub(super) fn by_text(slide: &[u8]) -> bool {
-    [&b"pRg"[..], b"charRg"]
-        .iter()
-        .any(|name| super::mentions(slide, name))
 }
