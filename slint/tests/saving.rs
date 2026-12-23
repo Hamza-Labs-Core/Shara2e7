@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Ctrl+S on a file opened as a double-click opens it: it is written in place,
 //! asks before anything is lost, and offers what an interrupted save left.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use maktab_kit::store;
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_core::write::write_pptx_bytes;
@@ -255,6 +256,54 @@ fn an_interrupted_save_is_offered_once() {
     }
 }
 
+/// The question before an update saves to the open file, and lets the window
+/// go only when that is done.
+fn saving_for_an_update_writes_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let answers = Rc::new(RefCell::new(vec![]));
+    let given = answers.clone();
+    ui.on_update_answer(move |go| given.borrow_mut().push(go));
+    let save = || {
+        ElementHandle::find_by_accessible_label(&ui, "Save")
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .last()
+            .unwrap()
+            .invoke_accessible_default_action()
+    };
+    ui.invoke_action(Command::Visibility);
+    ui.set_update_asking(true);
+    save();
+    assert_eq!(*answers.borrow(), [true]);
+    assert!(!ui.get_dirty() && !ui.get_writing());
+    let saved = std::fs::read(&path).unwrap();
+    assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
+    assert_eq!(files(dir.path()), 1);
+    ui.set_update_asking(false);
+
+    // Another program changed the file: that question comes first.
+    ui.invoke_action(Command::Visibility);
+    std::fs::write(&path, b"another program").unwrap();
+    ui.set_update_asking(true);
+    save();
+    assert!(ui.get_save_warning().contains("changed on disk"));
+    press(&ui, Key::Escape);
+    assert!(ui.get_save_warning().is_empty() && ui.get_update_asking() && ui.get_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), b"another program");
+    assert_eq!(*answers.borrow(), [true], "nothing is answered yet");
+    // Replacing it anyway lets the update go on.
+    save();
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert_eq!(*answers.borrow(), [true, true]);
+    assert!(!ui.get_dirty());
+    assert!(shara2e7_core::open(&std::fs::read(&path).unwrap()).is_ok());
+    ui.hide().unwrap();
+}
+
 // The event loop of the testing backend belongs to the process: one test.
 #[test]
 fn ctrl_s_writes_the_open_file() {
@@ -263,4 +312,5 @@ fn ctrl_s_writes_the_open_file() {
     a_file_changed_elsewhere_is_never_overwritten_silently();
     what_a_save_loses_is_named_before_it_is_lost();
     an_interrupted_save_is_offered_once();
+    saving_for_an_update_writes_the_open_file();
 }

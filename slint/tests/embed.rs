@@ -39,11 +39,11 @@ fn a_host_can_embed_the_viewer() {
         "ملاءمة الشريحة للنافذة",
         "تصغير العرض",
         "تكبير العرض",
-        "الشريحة السابقة (PageUp)",
+        "الشريحة السابقة",
     ] {
         assert!(shown(&ui, label).is_some(), "a button named {label:?}");
     }
-    shown(&ui, "الشريحة التالية (PageDown)")
+    shown(&ui, "الشريحة التالية")
         .unwrap()
         .invoke_accessible_default_action();
     assert_eq!(ui.get_current(), 1);

@@ -142,7 +142,7 @@ fn shots() {
         );
     }
     ui.set_more_open(true);
-    if hover(&ui, &["Undo (Ctrl+Z)"]) {
+    if hover(&ui, &["Undo"]) {
         save(&ui, &dir.join("editor-en-light-tooltip.png"));
     }
     ui.window().dispatch_event(WindowEvent::PointerExited);
@@ -153,7 +153,7 @@ fn shots() {
     ui.window().dispatch_event(WindowEvent::PointerExited);
     ui.hide().unwrap();
 
-    // Each theme opens an authored deck. Changing chrome never recolors a slide.
+    // Each theme opens an authored deck. A slide with its own background keeps it.
     for (lang, theme, filename, bytes) in [
         (
             "ar",
