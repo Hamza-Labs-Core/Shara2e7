@@ -17,6 +17,7 @@ use std::{
     rc::Rc,
 };
 
+mod objects;
 mod opened;
 mod pictures;
 mod preview;
@@ -34,7 +35,7 @@ const IMPORT_EDGE: u32 = 1280;
 
 struct InspectorEdit {
     index: usize,
-    element: Option<u64>,
+    elements: Vec<u64>,
     cell: (usize, usize),
     value: EditValue,
 }
@@ -50,7 +51,13 @@ struct State {
     ticket: i32,
     deck: DeckSession,
     index: usize,
+    /// The chosen objects, and the one of them when it is alone.
+    chosen: Vec<u64>,
     selected: Option<u64>,
+    /// The pointer went down on something that was already chosen.
+    held: bool,
+    /// Slides chosen together with the one on show.
+    marks: Vec<u64>,
     cell: (usize, usize),
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -66,6 +73,27 @@ fn rgba(c: Color) -> [u8; 4] {
     [c.red(), c.green(), c.blue(), c.alpha()]
 }
 
+/// What the text controls show: the look of the first letters.
+fn text_style(lines: &[TextParagraph], s: &mut Selection) {
+    let Some(p) = lines.first() else { return };
+    s.rtl = p.rtl;
+    s.bullet = p.bullet;
+    s.alignment = match p.align {
+        TextAlign::Left => 0,
+        TextAlign::Center => 1,
+        TextAlign::Right => 2,
+        TextAlign::Justify => 3,
+    };
+    if let Some(r) = p.runs.first() {
+        s.font_name = r.font.name().unwrap_or_default().into();
+        s.bold = r.bold;
+        s.italic = r.italic;
+        s.underline = r.underline;
+        s.ink = color(r.color);
+        s.size = r.font_size;
+    }
+}
+
 enum SaveFailure {
     InsideInstallDir,
     Other,
@@ -75,7 +103,7 @@ impl State {
     fn edit(&self, value: EditValue) -> InspectorEdit {
         InspectorEdit {
             index: self.index,
-            element: self.selected,
+            elements: self.chosen.clone(),
             cell: self.cell,
             value,
         }
@@ -83,7 +111,7 @@ impl State {
 
     fn apply(&mut self, edit: InspectorEdit) -> Result<()> {
         ensure!(
-            (edit.index, edit.element, edit.cell) == (self.index, self.selected, self.cell),
+            (edit.index, &edit.elements, edit.cell) == (self.index, &self.chosen, self.cell),
             "stale inspector edit"
         );
         match edit.value {
@@ -92,6 +120,9 @@ impl State {
             EditValue::Number(field, text) => {
                 let value: f32 = text.trim().parse()?;
                 ensure!(value.is_finite(), "invalid number");
+                if self.chosen.len() > 1 {
+                    return self.place_several(field, value);
+                }
                 let el = self.element()?;
                 let id = el.id;
                 let mut b = el.bounds;
@@ -143,6 +174,34 @@ impl State {
         }
     }
 
+    /// A number for the box around several objects.
+    fn place_several(&mut self, field: Geometry, value: f32) -> Result<()> {
+        let slide = self.current();
+        let mut b = slide.frame(&self.chosen).context("select an element")?;
+        let mut s = Selection::default();
+        self.describe_several(&mut s);
+        let (i, ids) = (self.index, self.chosen.clone());
+        match field {
+            Geometry::Left => b.x = value,
+            Geometry::Top => b.y = value,
+            Geometry::Width => {
+                if s.locked {
+                    b.h *= value / b.w;
+                }
+                b.w = value;
+            }
+            Geometry::Height => {
+                if s.locked {
+                    b.w *= value / b.h;
+                }
+                b.h = value;
+            }
+            Geometry::Angle => return self.deck.turn_elements(i, &ids, value),
+            _ => bail!("not a side of the frame"),
+        }
+        self.deck.fit_elements(i, &ids, b)
+    }
+
     fn current(&self) -> &shara2e7_core::edit::EditableSlide {
         &self.deck.slides()[self.index]
     }
@@ -153,17 +212,15 @@ impl State {
     }
     fn select_slide(&mut self, index: usize) {
         self.index = index.min(self.count() - 1);
-        self.selected = None;
-        self.cell = (0, 0);
+        self.choose(vec![]);
+        self.marks.clear();
     }
     fn sync(&mut self, ui: &EditorWindow) {
         if self.reading() {
             return self.sync_reading(ui);
         }
         self.index = self.index.min(self.deck.slide_count() - 1);
-        if self.element().is_err() {
-            self.selected = None;
-        }
+        self.prune();
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
         ui.set_dirty(self.deck.is_dirty());
@@ -175,7 +232,10 @@ impl State {
         let mut s = Selection::default();
         let mut text = String::new();
         let mut description = "";
-        if let Ok(el) = self.element() {
+        if self.chosen.len() > 1 {
+            self.describe_several(&mut s);
+        } else if let Ok(el) = self.element() {
+            s.objects = 1;
             let b = el.bounds;
             s.active = true;
             (s.left, s.top, s.w, s.h, s.angle) = (b.x, b.y, b.w, b.h, el.rotation_deg);
@@ -221,76 +281,12 @@ impl State {
                     .map(TextParagraph::plain_text)
                     .collect::<Vec<_>>()
                     .join("\n");
-                if let Some(p) = lines.first() {
-                    s.rtl = p.rtl;
-                    s.bullet = p.bullet;
-                    s.alignment = match p.align {
-                        TextAlign::Left => 0,
-                        TextAlign::Center => 1,
-                        TextAlign::Right => 2,
-                        TextAlign::Justify => 3,
-                    };
-                    if let Some(r) = p.runs.first() {
-                        s.font_name = r.font.name().unwrap_or_default().into();
-                        s.bold = r.bold;
-                        s.italic = r.italic;
-                        s.underline = r.underline;
-                        s.ink = color(r.color);
-                        s.size = r.font_size;
-                    }
-                }
+                text_style(lines, &mut s);
             }
         }
         ui.set_body(text.into());
         ui.set_description(description.into());
         ui.set_selection(s);
-    }
-
-    fn hit(&mut self, x: f32, y: f32) {
-        self.selected = None;
-        if self.reading() {
-            return;
-        }
-        for el in self.deck.slides()[self.index].elements.iter().rev() {
-            let b = el.bounds;
-            let (cx, cy) = b.center();
-            let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
-            let local_x = cx + (x - cx) * cos + (y - cy) * sin;
-            let local_y = cy - (x - cx) * sin + (y - cy) * cos;
-            if !b.contains(local_x, local_y) {
-                continue;
-            }
-            self.selected = Some(el.id);
-            self.cell = (0, 0);
-            if let ElementKind::Table {
-                rows,
-                col_widths,
-                rtl,
-            } = &el.kind
-            {
-                let mut dx = if *rtl {
-                    b.x + b.w - local_x
-                } else {
-                    local_x - b.x
-                };
-                let mut dy = local_y - b.y;
-                for (i, w) in col_widths.iter().enumerate() {
-                    dx -= w;
-                    if dx <= 0. {
-                        self.cell.1 = i;
-                        break;
-                    }
-                }
-                for (i, row) in rows.iter().enumerate() {
-                    dy -= row.height;
-                    if dy <= 0. {
-                        self.cell.0 = i;
-                        break;
-                    }
-                }
-            }
-            break;
-        }
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
@@ -353,30 +349,36 @@ impl State {
         };
         let stagger = (self.current().elements.len() % 7) as f32 * w.min(h) * 0.025;
         let b = Box2::new((w - bw) / 2. + stagger, (h - bh) / 2. + stagger, bw, bh);
-        self.selected = Some(self.deck.add_element(self.index, b, kind)?);
-        self.cell = (0, 0);
+        let id = self.deck.add_element(self.index, b, kind)?;
+        self.choose(vec![id]);
         Ok(())
     }
 
-    fn paragraphs(
-        &mut self,
-        rtl: bool,
-        change: impl FnOnce(&mut Vec<TextParagraph>),
-    ) -> Result<()> {
-        let el = self.element()?;
-        let id = el.id;
-        let ElementKind::Shape { paragraphs, .. } = &el.kind else {
-            bail!("expected shape")
-        };
-        let mut lines = paragraphs.clone();
-        if lines.is_empty() {
-            lines.push(TextParagraph::plain("", 22., rtl));
+    /// Change the text of every chosen shape, as one step.
+    fn paragraphs(&mut self, rtl: bool, change: impl Fn(&mut Vec<TextParagraph>)) -> Result<()> {
+        let index = self.index;
+        let slide = self.current();
+        let mut changes = vec![];
+        for el in slide
+            .elements
+            .iter()
+            .filter(|el| self.chosen.contains(&el.id))
+        {
+            if let ElementKind::Shape { paragraphs, .. } = &el.kind {
+                let mut lines = paragraphs.clone();
+                if lines.is_empty() {
+                    lines.push(TextParagraph::plain("", 22., rtl));
+                }
+                change(&mut lines);
+                changes.push((el.id, lines));
+            }
         }
-        change(&mut lines);
-        if &lines == paragraphs {
-            return Ok(());
-        }
-        self.deck.set_shape_paragraphs(self.index, id, lines)
+        ensure!(!changes.is_empty(), "expected shape");
+        self.deck.together(|deck| {
+            changes
+                .into_iter()
+                .try_for_each(|(id, lines)| deck.set_shape_paragraphs(index, id, lines))
+        })
     }
 
     fn edit_text(&mut self, text: String, rtl: bool) -> Result<()> {
@@ -401,7 +403,7 @@ impl State {
         self.deck.set_shape_paragraphs(self.index, el.id, lines)
     }
 
-    fn action(&mut self, cmd: Command, rtl: bool) -> Result<()> {
+    fn action(&mut self, cmd: Command, rtl: bool, on_slide: bool) -> Result<()> {
         use Command::*;
         let i = self.index;
         match cmd {
@@ -427,70 +429,84 @@ impl State {
                 self.select_slide(index);
             }
             Duplicate => {
-                let index = self.deck.duplicate_slide(i)?;
-                self.select_slide(index);
+                let slides = self.marked();
+                let index = self.deck.duplicate_slides(&slides)?;
+                self.mark_slides(index, slides.len());
             }
             Earlier | Later => {
-                let to = if cmd == Earlier {
-                    i.saturating_sub(1)
-                } else {
-                    i + 1
-                };
-                self.deck.move_slide(i, to)?;
-                self.index = to;
+                let slides = self.marked();
+                let shown = self.current().id;
+                self.deck.shift_slides(&slides, cmd == Earlier)?;
+                if let Some(index) = self.deck.slides().iter().position(|s| s.id == shown) {
+                    self.index = index;
+                }
             }
             RemoveSlide => {
-                self.deck.delete_slide(i)?;
-                self.select_slide(i);
+                let slides = self.marked();
+                self.deck.delete_slides(&slides)?;
+                self.select_slide(slides[0]);
             }
-            Visibility => self.deck.set_slide_hidden(i, !self.current().hidden)?,
+            Visibility => {
+                let (slides, hidden) = (self.marked(), !self.current().hidden);
+                self.deck.together(|deck| {
+                    slides
+                        .iter()
+                        .try_for_each(|slide| deck.set_slide_hidden(*slide, hidden))
+                })?;
+            }
             TextBox | Rectangle | Rounded | Ellipse | Diamond | Arrow | Table => {
                 self.insert(cmd, rtl)?
             }
-            Forward | Backward | LockRatio | ResetCrop => self.picture_action(cmd)?,
-            Front | Back | RemoveElement => {
-                let id = self.element()?.id;
-                match cmd {
-                    Front => self.deck.bring_to_front(i, id)?,
-                    Back => self.deck.send_to_back(i, id)?,
-                    _ => {
-                        self.deck.delete_element(i, id)?;
-                        self.selected = None;
-                    }
-                }
-            }
-            _ => self.paragraphs(rtl, |lines| {
-                for p in lines {
-                    match cmd {
-                        Ltr | Rtl => {
-                            p.rtl = cmd == Rtl;
-                            p.align = if p.rtl {
-                                TextAlign::Right
-                            } else {
-                                TextAlign::Left
-                            };
-                        }
-                        Left => p.align = TextAlign::Left,
-                        Center => p.align = TextAlign::Center,
-                        Right => p.align = TextAlign::Right,
-                        Bullet => p.bullet = !p.bullet,
-                        _ => {
-                            for run in &mut p.runs {
-                                match cmd {
-                                    Alexandria => run.font = TextFont::Alexandria,
-                                    Naskh => run.font = TextFont::Naskh,
-                                    Bold => run.bold = !run.bold,
-                                    Italic => run.italic = !run.italic,
-                                    Underline => run.underline = !run.underline,
-                                    Larger => run.font_size = (run.font_size + 2.).min(400.),
-                                    Smaller => run.font_size = (run.font_size - 2.).max(4.),
-                                    _ => {}
+            LockRatio | ResetCrop => self.picture_action(cmd)?,
+            Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
+            | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
+            | ObjectBottom | SpreadAcross | SpreadDown => self.arrange(cmd, on_slide)?,
+            _ => {
+                // All the text gets the opposite of what the controls show.
+                let mut now = Selection::default();
+                let first = self
+                    .current()
+                    .elements
+                    .iter()
+                    .filter(|el| self.chosen.contains(&el.id))
+                    .find_map(|el| match &el.kind {
+                        ElementKind::Shape { paragraphs, .. } => Some(paragraphs),
+                        _ => None,
+                    });
+                text_style(first.context("expected shape")?, &mut now);
+                self.paragraphs(rtl, |lines| {
+                    for p in lines {
+                        match cmd {
+                            Ltr | Rtl => {
+                                p.rtl = cmd == Rtl;
+                                p.align = if p.rtl {
+                                    TextAlign::Right
+                                } else {
+                                    TextAlign::Left
+                                };
+                            }
+                            Left => p.align = TextAlign::Left,
+                            Center => p.align = TextAlign::Center,
+                            Right => p.align = TextAlign::Right,
+                            Bullet => p.bullet = !now.bullet,
+                            _ => {
+                                for run in &mut p.runs {
+                                    match cmd {
+                                        Alexandria => run.font = TextFont::Alexandria,
+                                        Naskh => run.font = TextFont::Naskh,
+                                        Bold => run.bold = !now.bold,
+                                        Italic => run.italic = !now.italic,
+                                        Underline => run.underline = !now.underline,
+                                        Larger => run.font_size = (run.font_size + 2.).min(400.),
+                                        Smaller => run.font_size = (run.font_size - 2.).max(4.),
+                                        _ => {}
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            })?,
+                })?;
+            }
         }
         Ok(())
     }
@@ -509,18 +525,30 @@ impl State {
                 }
             });
         }
-        let el = self.element()?;
-        let ElementKind::Shape { fill, stroke, .. } = &el.kind else {
-            bail!("expected shape")
-        };
         let next = (c.alpha() != 0).then_some(value);
-        let (fill, stroke) = if kind == Paint::Fill {
-            (next, *stroke)
-        } else {
-            (*fill, next.map(|v| (v, stroke.map_or(2., |s| s.1))))
-        };
-        let id = el.id;
-        self.deck.set_shape_paint(self.index, id, fill, stroke)
+        let index = self.index;
+        let slide = self.current();
+        let changes: Vec<_> = slide
+            .elements
+            .iter()
+            .filter(|el| self.chosen.contains(&el.id))
+            .filter_map(|el| match &el.kind {
+                ElementKind::Shape { stroke, .. } if kind == Paint::Fill => {
+                    Some((el.id, next, *stroke))
+                }
+                ElementKind::Shape { fill, stroke, .. } => {
+                    let width = stroke.map_or(2., |s| s.1);
+                    Some((el.id, *fill, next.map(|v| (v, width))))
+                }
+                _ => None,
+            })
+            .collect();
+        ensure!(!changes.is_empty(), "expected shape");
+        self.deck.together(|deck| {
+            changes
+                .into_iter()
+                .try_for_each(|(id, fill, stroke)| deck.set_shape_paint(index, id, fill, stroke))
+        })
     }
 
     fn save(
@@ -663,7 +691,10 @@ fn editor_internal(
         pending: None,
         ticket: 0,
         index: 0,
+        chosen: vec![],
         selected: None,
+        held: false,
+        marks: vec![],
         cell: (0, 0),
         source,
         original: original.clone().map(opened::Original::new),
@@ -771,7 +802,7 @@ fn editor_internal(
         }};
     }
     bind!(on_action, true, |s, ui, cmd| {
-        s.action(cmd, ui.get_ui_rtl())
+        s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())
     });
     bind!(view on_navigate, true, |s, ui, i| {
         ensure!((0..ui.get_count()).contains(&i), "slide index");
@@ -783,6 +814,10 @@ fn editor_internal(
         Ok(())
     });
     bind!(on_bounds, true, |s, ui, x, y, w, h| {
+        if s.chosen.len() > 1 {
+            let ids = s.chosen.clone();
+            return s.deck.fit_elements(s.index, &ids, Box2::new(x, y, w, h));
+        }
         let el = s.element()?;
         let (id, b) = (el.id, el.bounds);
         if (b.w, b.h) == (w, h) {
@@ -865,7 +900,8 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
-    pictures::install(
+    pictures::install(&ui, &state);
+    objects::install(
         &ui,
         &state,
         clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default()),

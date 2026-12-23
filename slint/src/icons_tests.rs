@@ -242,6 +242,22 @@ fn ribbon_preserves_quick_commands() {
         (53, "Bring element forward"),
         (54, "Send element backward"),
         (55, "Paste"),
+        (56, "Copy"),
+        (57, "Cut"),
+        (58, "Paste in this slide's design"),
+        (59, "Duplicate selected objects"),
+        (60, "Select all objects"),
+        (61, "Group objects"),
+        (62, "Ungroup objects"),
+        (63, "Align objects left"),
+        (64, "Align objects center"),
+        (65, "Align objects right"),
+        (66, "Align objects top"),
+        (67, "Align objects middle"),
+        (68, "Align objects bottom"),
+        (69, "Equal gaps across"),
+        (70, "Equal gaps down"),
+        (71, "Align to the slide or to each other"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

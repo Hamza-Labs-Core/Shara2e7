@@ -17,7 +17,9 @@ export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, table, front, back, remove-element,
     bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
-    forward, backward, lock-ratio, reset-crop
+    forward, backward, lock-ratio, reset-crop,
+    duplicate-element, group, ungroup, object-left, object-center, object-right,
+    object-top, object-middle, object-bottom, spread-across, spread-down
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
 export enum Paint { background, ink, stroke, fill }
@@ -27,9 +29,14 @@ export struct Selection {
     font-name: string, bold: bool, italic: bool, underline: bool, bullet: bool, rtl: bool, alignment: int,
     size: float, ink: color, fill: color, stroke: color,
     // A picture, and the parts cut from it as fractions of the whole.
+    // Several objects: their box, how many, and what can be done with them.
+    several: bool, objects: int, grouped: bool, groupable: bool,
     picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
 }
+
+/// The lines that pull the dragged objects, and how far.
+export struct Snap { across: bool, dx: float, x: float, down: bool, dy: float, y: float }
 
 export component EditorWindow inherits Window {
     title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + (ui-rtl ? " · شرائح" : " · Shara2e7");
@@ -102,7 +109,20 @@ export component EditorWindow inherits Window {
     callback pick-picture(bool);
     callback picture-chosen(string, bool, bool);
     callback use-picture(string, bool) -> bool;
-    callback paste();
+    /// Copy or cut the chosen objects, or the slide when there are none.
+    callback copy(bool);
+    /// Paste, in the design of this slide or with its own.
+    callback paste(bool);
+    callback hit-also(float, float);
+    callback settle(float, float);
+    callback sweep(float, float, float, float, bool);
+    callback select-all();
+    pure callback snap(float, float, float) -> Snap;
+    /// Choose more slides: up to this one, or this one too.
+    callback mark(int, bool);
+    pure callback marked(int) -> bool;
+    /// Align to the slide instead of to each other.
+    in-out property <bool> align-to-slide;
     callback crop-to(float, float, float, float);
     callback crop-pan(float, float);
     callback nudge(float, float);
@@ -119,6 +139,15 @@ export component EditorWindow inherits Window {
         if replace && !root.selection.picture { root.ask-for-picture(); return; }
         keys.focus(); root.inline-open = false; root.cropping = false;
         root.pick-picture(replace);
+    }
+    function copy-out(cut: bool) {
+        if root.update-installing { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        keys.focus(); root.inline-open = false; root.cropping = false; root.copy(cut);
+    }
+    function paste-in(target: bool) {
+        if root.update-installing { return; }
+        keys.focus(); root.inline-open = false; root.cropping = false; root.paste(target);
     }
     function crop() {
         if root.update-installing { return; }
@@ -351,6 +380,22 @@ export component EditorWindow inherits Window {
         { id: 53, ar: "تقديم العنصر خطوة", en: "Bring element forward", keys: "" },
         { id: 54, ar: "تأخير العنصر خطوة", en: "Send element backward", keys: "" },
         { id: 55, ar: "لصق", en: "Paste", keys: "Ctrl+V" },
+        { id: 56, ar: "نسخ", en: "Copy", keys: "Ctrl+C" },
+        { id: 57, ar: "قص", en: "Cut", keys: "Ctrl+X" },
+        { id: 58, ar: "لصق بتصميم هذه الشريحة", en: "Paste in this slide's design", keys: "Ctrl+Shift+V" },
+        { id: 59, ar: "تكرار العناصر المحددة", en: "Duplicate selected objects", keys: "Ctrl+D" },
+        { id: 60, ar: "تحديد كل العناصر", en: "Select all objects", keys: "Ctrl+A" },
+        { id: 61, ar: "تجميع العناصر", en: "Group objects", keys: "Ctrl+G" },
+        { id: 62, ar: "فك التجميع", en: "Ungroup objects", keys: "Ctrl+Shift+G" },
+        { id: 63, ar: "محاذاة العناصر إلى اليسار", en: "Align objects left", keys: "" },
+        { id: 64, ar: "محاذاة العناصر إلى الوسط أفقيًا", en: "Align objects center", keys: "" },
+        { id: 65, ar: "محاذاة العناصر إلى اليمين", en: "Align objects right", keys: "" },
+        { id: 66, ar: "محاذاة العناصر إلى الأعلى", en: "Align objects top", keys: "" },
+        { id: 67, ar: "محاذاة العناصر إلى الوسط رأسيًا", en: "Align objects middle", keys: "" },
+        { id: 68, ar: "محاذاة العناصر إلى الأسفل", en: "Align objects bottom", keys: "" },
+        { id: 69, ar: "مسافات أفقية متساوية", en: "Equal gaps across", keys: "" },
+        { id: 70, ar: "مسافات رأسية متساوية", en: "Equal gaps down", keys: "" },
+        { id: 71, ar: "المحاذاة إلى الشريحة أو إلى العناصر", en: "Align to the slide or to each other", keys: "" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
@@ -394,7 +439,16 @@ export component EditorWindow inherits Window {
         else if id == 50 { pick(false); } else if id == 51 { pick(true); }
         else if id == 52 { crop(); }
         else if id == 53 { run(Command.forward); } else if id == 54 { run(Command.backward); }
-        else if id == 55 { keys.focus(); root.cropping = false; paste(); }
+        else if id == 55 { paste-in(false); } else if id == 58 { paste-in(true); }
+        else if id == 56 { copy-out(false); } else if id == 57 { copy-out(true); }
+        else if id == 59 { run(Command.duplicate-element); }
+        else if id == 60 { keys.focus(); root.select-all(); }
+        else if id == 61 { run(Command.group); } else if id == 62 { run(Command.ungroup); }
+        else if id == 63 { run(Command.object-left); } else if id == 64 { run(Command.object-center); }
+        else if id == 65 { run(Command.object-right); } else if id == 66 { run(Command.object-top); }
+        else if id == 67 { run(Command.object-middle); } else if id == 68 { run(Command.object-bottom); }
+        else if id == 69 { run(Command.spread-across); } else if id == 70 { run(Command.spread-down); }
+        else if id == 71 { root.align-to-slide = !root.align-to-slide; keys.focus(); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 47 { run(Command.alexandria); }
         else if id == 48 { run(Command.naskh); }
@@ -526,7 +580,17 @@ export component EditorWindow inherits Window {
             key-pressed(e) => {
                 if root.update-installing || root.modal { return reject; }
                 if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
-                if e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") { root.cropping = false; root.paste(); return accept; }
+                if e.modifiers.control && !e.modifiers.alt {
+                    if e.text == "v" || e.text == "V" { root.paste-in(e.modifiers.shift); return accept; }
+                    if e.text == "c" || e.text == "C" { root.copy-out(false); return accept; }
+                    if e.text == "x" || e.text == "X" { root.copy-out(true); return accept; }
+                    if e.text == "d" || e.text == "D" { root.run(root.selection.active ? Command.duplicate-element : Command.duplicate); return accept; }
+                    if e.text == "g" || e.text == "G" {
+                        if (e.modifiers.shift ? root.selection.grouped : root.selection.groupable) { root.run(e.modifiers.shift ? Command.ungroup : Command.group); }
+                        return accept;
+                    }
+                    if e.text == "a" || e.text == "A" { root.cropping = false; root.select-all(); return accept; }
+                }
                 // With the keyboard on the slide, Tab goes from object to
                 // object and leaves after the last. Arrows move the object,
                 // or the picture behind its crop frame.
@@ -647,11 +711,12 @@ export component EditorWindow inherits Window {
                             for i in root.count: Rectangle {
                                 height: root.thumbnail-step;
                                 property <bool> skipped: root.hidden(i);
+                                property <bool> picked: root.marked(i);
                                 Rectangle {
                                     x: root.ui-rtl ? 6px : parent.width - self.width - 6px; y: 4px;
                                     height: parent.height - 8px; width: self.height * 16 / 9;
-                                    border-width: root.current == i ? 2.5px : 1px; border-radius: 8px;
-                                    border-color: root.current == i ? Tokens.accent : Tokens.border-control;
+                                    border-width: root.current == i ? 2.5px : picked ? 2px : 1px; border-radius: 8px;
+                                    border-color: root.current == i || picked ? Tokens.accent : Tokens.border-control;
                                     background: thumb-tap.has-hover ? Tokens.control : Tokens.surface;
                                     Image {
                                         x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
@@ -670,7 +735,19 @@ export component EditorWindow inherits Window {
                                             if skipped: VerticalLayout { alignment: center; StateIcon { state: StateKind.custom; icon: SlideIcons.hide; color: Tokens.ink-body; text: root.ui-rtl ? "مخفية في العرض" : "Hidden in the show"; } }
                                         }
                                     }
-                                    thumb-tap := TouchArea { enabled: !root.update-installing; clicked => { if !root.update-installing { keys.focus(); root.inline-open = false; root.navigate(i); } } }
+                                    thumb-tap := TouchArea {
+                                    property <bool> range;
+                                    property <bool> also;
+                                    enabled: !root.update-installing;
+                                    pointer-event(e) => {
+                                        if e.kind == PointerEventKind.down { range = e.modifiers.shift; also = e.modifiers.control || e.modifiers.meta; }
+                                    }
+                                    clicked => {
+                                        if root.update-installing { return; }
+                                        keys.focus(); root.inline-open = false;
+                                        if range || also { root.mark(i, range); } else { root.navigate(i); }
+                                    }
+                                }
                                 }
                             }
                         }
@@ -735,8 +812,19 @@ export component EditorWindow inherits Window {
                             property <bool> linking;
                             property <length> start-x;
                             property <length> start-y;
-                            property <float> dx: moving ? (self.mouse-x - self.pressed-x) / stage.unit : 0;
-                            property <float> dy: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
+                            property <float> raw-x: moving ? (self.mouse-x - self.pressed-x) / stage.unit : 0;
+                            property <float> raw-y: moving ? (self.mouse-y - self.pressed-y) / stage.unit : 0;
+                            property <bool> dragged: moving && (abs(raw-x) + abs(raw-y)) * stage.unit > 2px;
+                            // Alt moves without the pull of the guides.
+                            property <bool> loose;
+                            property <Snap> snapped: dragged && !resizing && !loose && !root.cropping
+                                ? root.snap(raw-x, raw-y, 6px / stage.unit) : { across: false, dx: 0, x: 0, down: false, dy: 0, y: 0 };
+                            property <float> dx: raw-x + snapped.dx;
+                            property <float> dy: raw-y + snapped.dy;
+                            // A drag that starts beside the objects chooses the
+                            // ones inside of its box.
+                            property <bool> sweeping;
+                            property <bool> adding;
                             property <float> cosine: Math.cos(root.selection.angle * 1deg);
                             property <float> sine: Math.sin(root.selection.angle * 1deg);
                             // How far the pointer pulls each side, and how far it goes:
@@ -761,7 +849,9 @@ export component EditorWindow inherits Window {
                             property <float> ry: (local-y * cosine - local-x * sine);
                             pointer-event(e) => {
                                 if root.update-installing { moving = false; hx = 0; hy = 0; return; }
+                                loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down {
+                                    sweeping = false; adding = false;
                                     if !root.flush() { return; }
                                     keys.focus(); root.inline-open = false;
                                     self.start-x = stage.pan-x; self.start-y = stage.pan-y;
@@ -778,8 +868,15 @@ export component EditorWindow inherits Window {
                                         moving = true;
                                         return;
                                     }
+                                    if e.modifiers.shift && !resizing {
+                                        root.cropping = false; moving = false; adding = true;
+                                        root.hit-also((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit);
+                                        sweeping = true;
+                                        return;
+                                    }
                                     if !resizing { root.cropping = false; root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
                                     moving = root.selection.active;
+                                    sweeping = !moving && root.zoom <= 100;
                                 }
                                 if e.kind == PointerEventKind.up && linking {
                                     linking = false;
@@ -789,23 +886,33 @@ export component EditorWindow inherits Window {
                                     return;
                                 }
                                 if e.kind == PointerEventKind.up {
-                                    if moving && (abs(dx) + abs(dy)) * stage.unit > 2px {
+                                    if dragged {
                                         if !root.cropping { root.bounds(left, top, root.selection.w + dw, root.selection.h + dh); }
                                         else if resizing { root.crop-to(left, top, root.selection.w + dw, root.selection.h + dh); }
                                         else { root.crop-pan(dx, dy); }
                                     }
+                                    else if moving && !resizing && !root.cropping {
+                                        root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit);
+                                    }
+                                    if sweeping && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 4px {
+                                        root.sweep((min(self.mouse-x, self.pressed-x) - slide.x) / stage.unit, (min(self.mouse-y, self.pressed-y) - slide.y) / stage.unit,
+                                            abs(self.mouse-x - self.pressed-x) / stage.unit, abs(self.mouse-y - self.pressed-y) / stage.unit, adding);
+                                    }
+                                    sweeping = false;
                                     moving = false; hx = 0; hy = 0;
                                 }
-                                if e.kind == PointerEventKind.cancel { moving = false; hx = 0; hy = 0; }
+                                if e.kind == PointerEventKind.cancel { sweeping = false; moving = false; hx = 0; hy = 0; }
                             }
                             moved => {
-                                if self.pressed && !moving && root.zoom > 100 {
+                                if self.pressed && !moving && !sweeping && root.zoom > 100 {
                                     stage.pan-x = start-x + self.mouse-x - self.pressed-x;
                                     stage.pan-y = start-y + self.mouse-y - self.pressed-y;
                                 }
                             }
                             double-clicked => {
-                                if !root.locked && root.selection.shape { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
+                                // Into the group first.
+                                if root.selection.several { root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
+                                if !root.locked && root.selection.shape && root.selection.writable { root.inline-open = true; inline-input.focus(); inline-input.select-all(); }
                                 else if !root.locked && root.selection.picture { root.crop(); }
                             }
                         }
@@ -821,6 +928,18 @@ export component EditorWindow inherits Window {
                         if root.dropping: Rectangle {
                             x: slide.x - 4px; y: slide.y - 4px; width: slide.width + 8px; height: slide.height + 8px;
                             border-width: 3px; border-color: Tokens.accent; border-radius: 12px;
+                        }
+                        // The lines the dragged objects came to.
+                        if drag.snapped.across: Rectangle {
+                            x: slide.x + drag.snapped.x * stage.unit; y: slide.y; width: 1px; height: slide.height; background: Tokens.accent;
+                        }
+                        if drag.snapped.down: Rectangle {
+                            x: slide.x; y: slide.y + drag.snapped.y * stage.unit; width: slide.width; height: 1px; background: Tokens.accent;
+                        }
+                        if drag.sweeping && drag.pressed: Rectangle {
+                            x: min(drag.mouse-x, drag.pressed-x); y: min(drag.mouse-y, drag.pressed-y);
+                            width: abs(drag.mouse-x - drag.pressed-x); height: abs(drag.mouse-y - drag.pressed-y);
+                            border-width: 1px; border-color: Tokens.accent; background: Tokens.accent.transparentize(0.85);
                         }
                         outline := Rectangle {
                             visible: root.selection.active;
@@ -876,6 +995,20 @@ export component EditorWindow inherits Window {
                             x: 1px; width: 242px; content-width: self.visible-width;
                             VerticalLayout {
                                 width: inspect.visible-width;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.selection.active ? (root.ui-rtl ? "الحافظة" : "Clipboard") : (root.ui-rtl ? "حافظة الشرائح" : "Slide clipboard"); }
+                                    Strip {
+                                        height: 30px;
+                                        IconButton { icon: SlideIcons.cut; text: root.ui-rtl ? "قص" : "Cut"; shortcut: "Ctrl+X"; enabled: !root.locked; clicked => { root.copy-out(true); } }
+                                        IconButton { icon: EditIcons.copy; text: root.ui-rtl ? "نسخ" : "Copy"; shortcut: "Ctrl+C"; enabled: !root.locked; clicked => { root.copy-out(false); } }
+                                        IconButton { icon: SlideIcons.paste; text: root.ui-rtl ? "لصق" : "Paste"; shortcut: "Ctrl+V"; enabled: !root.locked; clicked => { root.paste-in(false); } }
+                                        IconButton { icon: SlideIcons.paste-design; text: root.ui-rtl ? "لصق بتصميم هذه الشريحة" : "Paste in this slide's design"; shortcut: "Ctrl+Shift+V"; enabled: !root.locked; clicked => { root.paste-in(true); } }
+                                        IconButton { icon: EditIcons.duplicate; text: root.selection.active ? (root.ui-rtl ? "تكرار العنصر" : "Duplicate object") : (root.ui-rtl ? "تكرار الشريحة" : "Duplicate slide"); shortcut: "Ctrl+D"; enabled: !root.locked;
+                                            clicked => { root.run(root.selection.active ? Command.duplicate-element : Command.duplicate); } }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Tokens.border-card; }
                                 if root.selection.active: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
@@ -916,6 +1049,28 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: SlideIcons.backward; text: root.ui-rtl ? "تأخير خطوة" : "Send backward"; enabled: !root.locked; clicked => { root.run(Command.backward); } }
                                         IconButton { icon: SlideIcons.send-back; text: root.ui-rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.locked; clicked => { root.run(Command.back); } }
                                         IconButton { icon: EditIcons.delete; destructive: true; text: root.ui-rtl ? "حذف العنصر" : "Delete element"; shortcut: "Delete"; enabled: !root.locked; clicked => { root.run(Command.remove-element); } }
+                                    }
+                                }
+                                if root.selection.active: VerticalLayout {
+                                    padding: 14px; padding-top: 0px; spacing: 7px;
+                                    Caption { text: root.ui-rtl ? "محاذاة وتجميع" : "Align & group"; }
+                                    // Left and right are the slide's sides, whatever the language.
+                                    HorizontalLayout {
+                                        height: 30px; spacing: 4px; alignment: start;
+                                        IconButton { icon: SlideIcons.object-left; text: root.ui-rtl ? "محاذاة العناصر إلى اليسار" : "Align objects left"; enabled: !root.locked; clicked => { root.run(Command.object-left); } }
+                                        IconButton { icon: SlideIcons.object-center; text: root.ui-rtl ? "محاذاة العناصر إلى الوسط أفقيًا" : "Align objects center"; enabled: !root.locked; clicked => { root.run(Command.object-center); } }
+                                        IconButton { icon: SlideIcons.object-right; text: root.ui-rtl ? "محاذاة العناصر إلى اليمين" : "Align objects right"; enabled: !root.locked; clicked => { root.run(Command.object-right); } }
+                                        IconButton { icon: SlideIcons.object-top; text: root.ui-rtl ? "محاذاة العناصر إلى الأعلى" : "Align objects top"; enabled: !root.locked; clicked => { root.run(Command.object-top); } }
+                                        IconButton { icon: SlideIcons.object-middle; text: root.ui-rtl ? "محاذاة العناصر إلى الوسط رأسيًا" : "Align objects middle"; enabled: !root.locked; clicked => { root.run(Command.object-middle); } }
+                                        IconButton { icon: SlideIcons.object-bottom; text: root.ui-rtl ? "محاذاة العناصر إلى الأسفل" : "Align objects bottom"; enabled: !root.locked; clicked => { root.run(Command.object-bottom); } }
+                                    }
+                                    Strip {
+                                        height: 30px;
+                                        IconButton { icon: SlideIcons.spread-across; text: root.ui-rtl ? "مسافات أفقية متساوية" : "Equal gaps across"; enabled: !root.locked && (root.align-to-slide || root.selection.objects > 2); clicked => { root.run(Command.spread-across); } }
+                                        IconButton { icon: SlideIcons.spread-down; text: root.ui-rtl ? "مسافات رأسية متساوية" : "Equal gaps down"; enabled: !root.locked && (root.align-to-slide || root.selection.objects > 2); clicked => { root.run(Command.spread-down); } }
+                                        IconButton { icon: SlideIcons.to-slide; text: root.ui-rtl ? "المحاذاة إلى الشريحة" : "Align to the slide"; checked: root.align-to-slide; enabled: !root.locked; clicked => { root.align-to-slide = !root.align-to-slide; } }
+                                        IconButton { icon: SlideIcons.group; text: root.ui-rtl ? "تجميع" : "Group"; shortcut: "Ctrl+G"; enabled: !root.locked && root.selection.groupable; clicked => { root.run(Command.group); } }
+                                        IconButton { icon: SlideIcons.ungroup; text: root.ui-rtl ? "فك التجميع" : "Ungroup"; shortcut: "Ctrl+Shift+G"; enabled: !root.locked && root.selection.grouped; clicked => { root.run(Command.ungroup); } }
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
@@ -1034,6 +1189,11 @@ export component EditorWindow inherits Window {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                     Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
                         font-size: 13px; color: Tokens.ink-body; }
+                    if root.selection.several: Text {
+                        text: root.selection.objects == 1 ? (root.ui-rtl ? "مجموعة محددة" : "Group selected")
+                            : root.ui-rtl ? "العناصر المحددة: " + root.selection.objects : root.selection.objects + " objects selected";
+                        font-size: 13px; color: Tokens.ink-body;
+                    }
                     Text { text: root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "يجري تجهيز العرض للتعديل…" : "Preparing for editing…")
                         : root.read-only ? (root.ui-rtl ? "للقراءة فقط" : "Read only") : root.ui-rtl ? "وضع التحرير RTL" : "Editing LTR"; font-size: 13px; color: Tokens.ink-body; }
                     StateIcon { state: StateKind.custom; icon: root.ui-rtl ? FormatIcons.paragraph-rtl : FormatIcons.paragraph-ltr; color: Tokens.ink-muted;

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Pictures in the editor window: from a file, a drop or the clipboard, and
+//! Pictures in the editor window: from a file or a drop, and
 //! the crop, replace and description controls of the selected one.
 use super::*;
-use crate::{
-    clipboard::{Clipboard, Pasted},
-    picker::{self, Choice},
-};
+use crate::picker::{self, Choice};
 use shara2e7_core::edit::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use std::{cell::Cell, io::Read};
@@ -52,7 +49,7 @@ fn sentence(error: &anyhow::Error, rtl: bool) -> &'static str {
 }
 
 /// Whether the presentation can be edited now. Says so when it cannot yet.
-fn ready(ui: &EditorWindow) -> bool {
+pub(super) fn ready(ui: &EditorWindow) -> bool {
     if ui.get_update_installing() || ui.get_presenting() {
         return false;
     }
@@ -63,7 +60,7 @@ fn ready(ui: &EditorWindow) -> bool {
     ui.invoke_flush()
 }
 
-fn change(
+pub(super) fn change(
     ui: &EditorWindow,
     state: &SharedState,
     edit: impl FnOnce(&mut State) -> Result<()>,
@@ -86,9 +83,9 @@ fn change(
 }
 
 impl State {
-    fn place(&mut self, picture: Picture) -> Result<()> {
-        self.selected = Some(self.deck.insert_picture(self.index, picture)?);
-        self.cell = (0, 0);
+    pub(super) fn place(&mut self, picture: Picture) -> Result<()> {
+        let id = self.deck.insert_picture(self.index, picture)?;
+        self.choose(vec![id]);
         Ok(())
     }
 
@@ -114,9 +111,6 @@ impl State {
         let el = self.element()?;
         let id = el.id;
         match (cmd, &el.kind) {
-            (Command::Forward | Command::Backward, _) => {
-                self.deck.restack(self.index, id, cmd == Command::Forward)
-            }
             (Command::LockRatio, ElementKind::Image { lock_ratio, .. }) => {
                 let locked = !*lock_ratio;
                 self.deck.set_picture_lock(self.index, id, locked)
@@ -126,25 +120,6 @@ impl State {
             }
             _ => bail!("select a picture"),
         }
-    }
-
-    /// Select the next or the previous object of the slide. False past the
-    /// last one, where the keyboard leaves the slide.
-    fn step(&mut self, forward: bool) -> bool {
-        if self.reading() {
-            return false;
-        }
-        let elements = &self.current().elements;
-        let at = elements.iter().position(|el| Some(el.id) == self.selected);
-        let to = match (at, forward) {
-            (None, true) => Some(0),
-            (None, false) => elements.len().checked_sub(1),
-            (Some(i), true) => Some(i + 1),
-            (Some(i), false) => i.checked_sub(1),
-        };
-        self.selected = to.and_then(|i| elements.get(i)).map(|el| el.id);
-        self.cell = (0, 0);
-        self.selected.is_some()
     }
 }
 
@@ -169,7 +144,7 @@ pub(super) fn insert_files(ui: &EditorWindow, state: &SharedState, files: &[Path
     placed
 }
 
-pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn Clipboard>) {
+pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     macro_rules! bind {
         ($cb:ident, |$s:ident $(,$arg:ident)*| $body:expr) => {{
             let shared = state.clone();
@@ -190,8 +165,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
         s.deck.pan_picture(s.index, id, dx, dy)
     });
     bind!(on_nudge, |s, dx, dy| {
-        let id = s.element()?.id;
-        s.deck.move_element(s.index, id, dx, dy)
+        let ids = s.chosen.clone();
+        s.deck.move_elements(s.index, &ids, dx, dy)
     });
     bind!(on_describe, |s, text| {
         let id = s.element()?.id;
@@ -295,53 +270,6 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
             });
         if started.is_err() {
             ui.invoke_picture_chosen(SharedString::default(), replace, true);
-        }
-    });
-
-    let shared = state.clone();
-    let weak = ui.as_weak();
-    let clipboard = RefCell::new(clipboard);
-    ui.on_paste(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        if !ready(&ui) {
-            return;
-        }
-        let pasted = clipboard.borrow_mut().read();
-        let rtl = ui.get_ui_rtl();
-        match pasted {
-            Ok(Pasted::Files(files)) => {
-                insert_files(&ui, &shared, &files);
-            }
-            Ok(Pasted::Picture {
-                width,
-                height,
-                rgba,
-            }) => {
-                if change(&ui, &shared, |s| {
-                    s.place(Picture::from_rgba(width, height, rgba)?)
-                }) {
-                    ui.set_inspector_open(true);
-                }
-            }
-            Ok(Pasted::Nothing) => ui.set_error(
-                if rtl {
-                    "لا توجد صورة في الحافظة."
-                } else {
-                    "There is no picture on the clipboard."
-                }
-                .into(),
-            ),
-            Err(error) => {
-                tracing::warn!(%error, "could not read the clipboard");
-                ui.set_error(
-                    if rtl {
-                        "تعذّرت قراءة الحافظة. حاول مرة أخرى."
-                    } else {
-                        "Could not read the clipboard. Try again."
-                    }
-                    .into(),
-                );
-            }
         }
     });
 

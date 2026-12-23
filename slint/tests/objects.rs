@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Several objects and slides in the window, with the pointer, the keyboard
+//! and a clipboard that belongs to the test.
+use i_slint_backend_testing::ElementHandle;
+use shara2e7_core::edit::{Copied, DeckSession, SlideAspect};
+use shara2e7_slint::{
+    Command, EditorWindow, Geometry, Paint,
+    clipboard::{Clipboard, Pasted},
+    editor_with_clipboard,
+};
+use slint::{
+    Color, ComponentHandle, LogicalPosition, PhysicalSize, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+#[derive(Clone, Default)]
+struct Memory(Rc<RefCell<Pasted>>);
+impl Clipboard for Memory {
+    fn read(&mut self) -> anyhow::Result<Pasted> {
+        Ok(self.0.borrow().clone())
+    }
+    fn write(&mut self, copied: &Copied) -> anyhow::Result<()> {
+        *self.0.borrow_mut() = Pasted::Objects(copied.html.clone());
+        Ok(())
+    }
+}
+
+fn window(clipboard: &Memory) -> EditorWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let ui = editor_with_clipboard(deck, None, Box::new(clipboard.clone())).unwrap();
+    ui.set_ui_rtl(false);
+    ui.show().unwrap();
+    ui.window().set_size(PhysicalSize::new(1440, 840));
+    ui.invoke_focus_canvas();
+    ui
+}
+
+fn press(ui: &EditorWindow, keys: &[SharedString]) {
+    for text in keys {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    }
+    for text in keys.iter().rev() {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+    }
+}
+
+fn ctrl(ui: &EditorWindow, key: &str) {
+    press(ui, &[Key::Control.into(), key.into()]);
+}
+
+/// The slide is at 1:1 scale, beside the slides pane.
+fn drag(ui: &EditorWindow, x: f32, y: f32, dx: f32, dy: f32) {
+    let start = LogicalPosition::new(352. + x, 149. + y);
+    let end = LogicalPosition::new(start.x + dx, start.y + dy);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position: start },
+        WindowEvent::PointerPressed {
+            position: start,
+            button,
+        },
+        WindowEvent::PointerMoved { position: end },
+        WindowEvent::PointerReleased {
+            position: end,
+            button,
+        },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    // Two clicks in one place are not a double click.
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(1));
+}
+
+fn click(ui: &EditorWindow, x: f32, y: f32) {
+    drag(ui, x, y, 0., 0.);
+}
+
+fn shift_click(ui: &EditorWindow, x: f32, y: f32) {
+    let shift: SharedString = Key::Shift.into();
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    click(ui, x, y);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift });
+}
+
+fn near(a: f32, b: f32) {
+    assert!((a - b).abs() < 0.6, "{a} is not {b}");
+}
+
+/// Three shapes in a row, each 100 by 60 at the top 100: left 100, 300, 600.
+fn three(ui: &EditorWindow) {
+    for x in [100., 300., 600.] {
+        ui.invoke_action(Command::Rectangle);
+        ui.invoke_bounds(x, 100., 100., 60.);
+    }
+    ui.set_inspector_open(false);
+    ui.invoke_hit(2., 2.);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(1));
+}
+
+#[test]
+fn choosing_with_the_pointer() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    // A box around the first two.
+    drag(&ui, 80., 80., 340., 100.);
+    let s = ui.get_selection();
+    assert!(s.several && s.groupable && !s.grouped);
+    assert_eq!(s.objects, 2);
+    assert_eq!((s.left, s.w), (100., 300.));
+    shift_click(&ui, 650., 130.);
+    assert_eq!(ui.get_selection().objects, 3);
+    shift_click(&ui, 150., 130.);
+    let s = ui.get_selection();
+    assert_eq!((s.objects, s.left), (2, 300.));
+    // A drag on one of them takes both along; a click leaves that one.
+    drag(&ui, 350., 130., 7., 200.);
+    let s = ui.get_selection();
+    assert_eq!(s.objects, 2);
+    near(s.top, 300.);
+    click(&ui, 350., 330.);
+    let s = ui.get_selection();
+    assert!(s.active && !s.several && s.shape && s.writable);
+    click(&ui, 900., 500.);
+    assert!(!ui.get_selection().active);
+    // What the guides pulled is undone in one step with the drag.
+    ui.invoke_action(Command::Undo);
+    ui.invoke_hit(350., 130.);
+    assert_eq!(ui.get_selection().top, 100.);
+}
+
+#[test]
+fn guides_pull_a_dragged_object_to_the_others() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    // Four pixels short of the line of the first object's left edge.
+    drag(&ui, 350., 130., -196., 150.);
+    let s = ui.get_selection();
+    assert_eq!(s.left, 100., "it stands under the first one");
+    // Alt moves freely.
+    let alt: SharedString = Key::Alt.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: alt.clone() });
+    drag(&ui, 150., s.top + 30., 4., 100.);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: alt });
+    near(ui.get_selection().left, 104.);
+}
+
+#[test]
+fn a_group_is_one_object_until_a_second_click() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    ctrl(&ui, "a");
+    assert_eq!(ui.get_selection().objects, 3);
+    ctrl(&ui, "g");
+    let s = ui.get_selection();
+    assert!(s.grouped && !s.groupable && s.several);
+    assert_eq!(s.objects, 1);
+    click(&ui, 900., 500.);
+    click(&ui, 150., 130.);
+    assert_eq!(ui.get_selection().w, 600., "the whole group");
+    click(&ui, 150., 130.);
+    let s = ui.get_selection();
+    assert_eq!((s.w, s.several), (100., false), "the object in it");
+    // Another object of the group, now that the group is open.
+    click(&ui, 350., 130.);
+    assert_eq!(ui.get_selection().left, 300.);
+    click(&ui, 900., 500.);
+    click(&ui, 150., 130.);
+    press(&ui, &[Key::Control.into(), Key::Shift.into(), "G".into()]);
+    let s = ui.get_selection();
+    assert_eq!((s.objects, s.grouped), (3, false));
+    ui.invoke_action(Command::Undo);
+    assert!(ui.get_selection().grouped);
+}
+
+#[test]
+fn tools_work_on_all_chosen_objects() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    ctrl(&ui, "a");
+    ui.invoke_paint(Paint::Fill, Color::from_rgb_u8(10, 20, 30));
+    ui.invoke_action(Command::Bold);
+    ui.invoke_action(Command::ObjectBottom);
+    ui.invoke_action(Command::SpreadAcross);
+    for x in [150., 400., 650.] {
+        ui.invoke_hit(2., 2.);
+        ui.invoke_hit(x, 130.);
+        let s = ui.get_selection();
+        assert!(s.active && s.bold, "{x}");
+        assert_eq!(s.fill, Color::from_rgb_u8(10, 20, 30));
+    }
+    // The middle one now has the same gap on both sides.
+    ui.invoke_hit(400., 130.);
+    assert_eq!(ui.get_selection().left, 350.);
+    ctrl(&ui, "a");
+    let ticket = ui.invoke_draft(Geometry::Width, "1200".into());
+    ui.invoke_finish(ticket);
+    assert_eq!(ui.get_selection().w, 1200.);
+    press(&ui, &[Key::DownArrow.into()]);
+    assert_eq!(ui.get_selection().top, 108.);
+    press(&ui, &[Key::Delete.into()]);
+    assert!(!ui.get_selection().active);
+    ctrl(&ui, "a");
+    assert!(!ui.get_selection().active, "nothing is left");
+    ui.invoke_action(Command::Undo);
+    ctrl(&ui, "a");
+    assert_eq!(ui.get_selection().objects, 3);
+    // To the slide instead of to each other.
+    ui.set_align_to_slide(true);
+    ui.invoke_action(Command::ObjectTop);
+    assert_eq!(ui.get_selection().top, 0.);
+}
+
+#[test]
+fn objects_go_from_window_to_window() {
+    let clipboard = Memory::default();
+    let ui = window(&clipboard);
+    three(&ui);
+    drag(&ui, 80., 80., 340., 100.);
+    ctrl(&ui, "c");
+    let other = window(&clipboard);
+    ctrl(&other, "v");
+    let s = other.get_selection();
+    assert_eq!((s.objects, s.left, s.top), (2, 100., 100.));
+    ctrl(&other, "v");
+    let s = other.get_selection();
+    assert_eq!((s.left, s.top), (116., 116.), "beside the first ones");
+    ctrl(&other, "d");
+    assert_eq!(other.get_selection().left, 132.);
+    ctrl(&ui, "x");
+    assert!(!ui.get_selection().active);
+    ctrl(&ui, "a");
+    assert_eq!(ui.get_selection().left, 600., "one is left");
+    // In the design of the slide: the same colour as the shape there.
+    ui.invoke_paint(Paint::Fill, Color::from_rgb_u8(200, 0, 0));
+    press(&ui, &[Key::Control.into(), Key::Shift.into(), "V".into()]);
+    let s = ui.get_selection();
+    assert_eq!(s.objects, 2);
+    assert_eq!(s.fill, Color::from_rgb_u8(200, 0, 0));
+}
+
+#[test]
+fn slides_are_copied_when_no_object_is_chosen() {
+    let clipboard = Memory::default();
+    let ui = window(&clipboard);
+    for notes in ["one", "two", "three"] {
+        ui.invoke_notes_changed(notes.into());
+        if notes != "three" {
+            ui.invoke_action(Command::Blank);
+        }
+    }
+    let notes = |ui: &EditorWindow| {
+        let shown = ui.get_current();
+        let all: Vec<_> = (0..ui.get_count())
+            .map(|i| {
+                ui.invoke_navigate(i);
+                ui.get_notes().to_string()
+            })
+            .collect();
+        ui.invoke_navigate(shown);
+        all
+    };
+    ui.invoke_navigate(0);
+    ui.invoke_mark(1, true);
+    assert!(ui.invoke_marked(0) && ui.invoke_marked(1) && !ui.invoke_marked(2));
+    ctrl(&ui, "x");
+    assert_eq!(notes(&ui), ["three"]);
+    ctrl(&ui, "v");
+    assert_eq!(notes(&ui), ["three", "one", "two"]);
+    ui.invoke_navigate(0);
+    ui.invoke_mark(2, false);
+    assert!(ui.invoke_marked(0) && !ui.invoke_marked(1) && ui.invoke_marked(2));
+    ctrl(&ui, "d");
+    assert_eq!(notes(&ui), ["three", "one", "two", "three", "two"]);
+    ui.invoke_navigate(0);
+    ui.invoke_mark(4, true);
+    ctrl(&ui, "x");
+    assert_eq!(ui.get_count(), 5, "one slide always stays");
+    assert!(ui.get_error().contains("every slide"));
+}
+
+#[test]
+fn text_from_another_app_becomes_a_text_box() {
+    let clipboard = Memory::default();
+    let ui = window(&clipboard);
+    *clipboard.0.borrow_mut() = Pasted::Text("الفصل الأول\r\nChapter one\r\n".into());
+    ctrl(&ui, "v");
+    let s = ui.get_selection();
+    assert!(s.shape && s.rtl);
+    assert_eq!(ui.get_body(), "الفصل الأول\nChapter one");
+    *clipboard.0.borrow_mut() = Pasted::Objects(r#"<div data-shara2e7="objects:AAAA">"#.into());
+    ctrl(&ui, "v");
+    assert!(ui.get_error().contains("Could not paste"));
+}
+
+#[test]
+fn the_controls_have_names_in_both_languages() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    ctrl(&ui, "a");
+    ui.set_inspector_open(true);
+    for (rtl, names) in [
+        (
+            false,
+            [
+                "Copy (Ctrl+C)",
+                "Cut (Ctrl+X)",
+                "Align objects left",
+                "Equal gaps across",
+                "Group (Ctrl+G)",
+                "3 objects selected",
+            ],
+        ),
+        (
+            true,
+            [
+                "نسخ (Ctrl+C)",
+                "قص (Ctrl+X)",
+                "محاذاة العناصر إلى اليسار",
+                "مسافات أفقية متساوية",
+                "تجميع (Ctrl+G)",
+                "العناصر المحددة: 3",
+            ],
+        ),
+    ] {
+        ui.set_ui_rtl(rtl);
+        for name in names {
+            assert!(
+                ElementHandle::find_by_accessible_label(&ui, name).any(|e| e.size().width > 0.),
+                "{name}"
+            );
+        }
+    }
+}
