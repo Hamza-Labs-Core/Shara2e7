@@ -100,9 +100,9 @@ export component Slides inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             // The bar is laid out left to right, so the start-side arrow
             // (pointing left in Arabic) moves forward.
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; shortcut: "PageDown"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.step(1); } } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.next; directional: true; text: "الشريحة التالية"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.step(1); } } } }
             Text { text: (root.current + 1) + " / " + root.count; color: root.ink; vertical-alignment: center; }
-            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; shortcut: "PageUp"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.step(-1); } } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: "الشريحة السابقة"; enabled: !root.frozen; clicked => { if !root.frozen { keys.focus(); root.step(-1); } } } }
             Text { text: "شرائح"; font-weight: 700; font-size: 21px; color: root.ink; vertical-alignment: center; }
         }
         HorizontalLayout {

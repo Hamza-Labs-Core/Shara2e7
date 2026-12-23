@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Every action button is an icon whose accessible name is its tooltip: the
-//! action, then the shortcut if it has one. The tooltip shows after the
+//! name of the action and nothing else. The tooltip shows after the
 //! hover delay and hides when the pointer leaves. Pointer events go through
 //! the window event API, never the system cursor.
 use crate::{EditorWindow, TooltipState, editor};
@@ -67,8 +67,14 @@ fn editor_buttons_are_named_in_both_languages() {
             "Inspector",
             "Grid",
             "Export",
-            "Undo (Ctrl+Z)",
-            "Redo (Ctrl+Y)",
+            "File",
+            "Save",
+            "Appearance",
+            "Language",
+            "New slide layout",
+            "More",
+            "Undo",
+            "Redo",
             "Smaller text",
             "Larger text",
             "Bold",
@@ -101,8 +107,15 @@ fn editor_buttons_are_named_in_both_languages() {
             "خصائص",
             "شبكة",
             "تصدير",
-            "تراجع (Ctrl+Z)",
-            "إعادة (Ctrl+Y)",
+            "ملف",
+            "حفظ",
+            "المظهر",
+            "اللغة",
+            "شريحة جديدة",
+            "تخطيط الشريحة الجديدة",
+            "المزيد",
+            "تراجع",
+            "إعادة",
             "غامق",
             "مائل",
             "تسطير",
@@ -142,7 +155,7 @@ fn editor_close_dialog_cancel_is_an_icon() {
         wait(1);
     }
     assert!(ui.get_confirm_close());
-    let cancel = shown(&ui, "Cancel (Esc)");
+    let cancel = shown(&ui, "Cancel");
     assert_eq!(cancel.len(), 1);
     cancel[0].invoke_accessible_default_action();
     wait(1);
@@ -155,12 +168,12 @@ fn editor_tooltip_follows_the_pointer() {
     ui.set_more_open(true);
     ui.set_ui_rtl(false);
     wait(1);
-    let undo = shown(&ui, "Undo (Ctrl+Z)").remove(0);
+    let undo = shown(&ui, "Undo").remove(0);
     point_at(&ui, &undo);
     wait(100);
     assert!(!tip(&ui).0, "not before the delay");
     wait(700);
-    assert_eq!(tip(&ui), (true, "Undo (Ctrl+Z)".into()));
+    assert_eq!(tip(&ui), (true, "Undo".into()));
     ui.window().dispatch_event(WindowEvent::PointerExited);
     wait(1);
     assert!(!tip(&ui).0, "hidden when the pointer leaves");

@@ -6,7 +6,7 @@ import { ListView, ScrollView } from "std-widgets.slint";
 // by the renderer with the document's own fonts.
 import { Strip, Tool, Separator, Caption, Field, NumberField, Memo, Swatches } from "editor-controls.slint";
 import {
-    Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton, IconLabelButton,
+    Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
     UpdatePhase,
 } from "@maktab-kit/kit.slint";
@@ -537,33 +537,30 @@ export component EditorWindow inherits Window {
                 Rectangle { height: root.ribbon-height; y: 0px; background: Tokens.surface; }
                 Strip {
                     y: 0px; height: 46px; inset: 14px; gap: 10px; distribute: true;
-                    Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; description: self.label + " (F5)"; tip: self.description; primary: true; size: 14px; enabled: !root.update-installing; trigger => { if !root.update-installing { root.present(false); } } }
-                    Tool { size: 14px; label: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; trigger => { root.run(Command.blank); } }
-                    Tool {
-                        size: 14px; label: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked;
-                        trigger => { layouts.show(); }
-                            layouts := PopupWindow {
-                                x: root.ui-rtl ? parent.width - 200px : 0px; y: 34px; width: 200px; height: 132px;
-                                Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                                VerticalLayout {
-                                    padding: 6px;
-                                    Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
-                                    Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
-                                    Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
-                                    Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
-                                }
-                            }
-                    }
-                    Tool { size: 14px; active: root.more-open; label: root.ui-rtl ? "المزيد" : "More"; trigger => { root.more-open = !root.more-open; } }
+                    Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; primary: true; size: 14px; enabled: !root.update-installing; trigger => { if !root.update-installing { root.present(false); } } }
+                    IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
+                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { layouts.show(); } } }
+                    IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: root.page-dark; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
+                    layouts := PopupWindow {
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 200px; height: 132px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        VerticalLayout {
+                            padding: 6px;
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
+                        }
+                    }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: abs(root.page-width / max(1, root.page-height) - 1.77778) < 0.01 ? "16:9" : abs(root.page-width / max(1,root.page-height) - 1.33333) < 0.01 ? "4:3" : ""; color: Tokens.ink-body; font-size: 14px; }
-                    IconLabelButton { icon: AppIcons.export; label: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
+                    IconButton { size: 32px; icon: AppIcons.export; text: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
                 }
                 Strip {
                     visible: root.more-open; y: 46px; height: 44px; inset: 14px; gap: 6px;
-                    IconButton { icon: EditIcons.undo; directional: true; text: root.ui-rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.locked && root.can-undo; clicked => { root.run(Command.undo); } }
-                    IconButton { icon: EditIcons.redo; directional: true; text: root.ui-rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.locked && root.can-redo; clicked => { root.run(Command.redo); } }
+                    IconButton { icon: EditIcons.undo; directional: true; text: root.ui-rtl ? "تراجع" : "Undo"; enabled: !root.locked && root.can-undo; clicked => { root.run(Command.undo); } }
+                    IconButton { icon: EditIcons.redo; directional: true; text: root.ui-rtl ? "إعادة" : "Redo"; enabled: !root.locked && root.can-redo; clicked => { root.run(Command.redo); } }
                     Separator {}
                     IconButton { icon: SlideIcons.font-smaller; text: root.ui-rtl ? "تصغير الخط" : "Smaller text"; enabled: !root.locked && root.selection.shape; clicked => { root.run(Command.smaller); } }
                     Text { text: root.selection.shape ? round(root.selection.size) + " pt" : "—"; color: Tokens.ink-body; font-size: 12px; width: 40px; horizontal-alignment: center; }
@@ -974,8 +971,8 @@ export component EditorWindow inherits Window {
                                 trigger => { if !root.update-installing { if root.save-question { root.save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
-                            if root.save-question: Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; tip: self.label + " (Esc)"; trigger => { root.cancel-dialog(); } }
-                            if !root.save-question: IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.cancel-dialog(); } }
+                            if root.save-question: Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
+                            if !root.save-question: IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; clicked => { root.cancel-dialog(); } }
                         }
                     }
                 }
@@ -1067,7 +1064,7 @@ export component EditorWindow inherits Window {
                             height: 30px; gap: 8px;
                             if root.link != "": Tool { primary: true; label: root.ui-rtl ? "فتح في المتصفح" : "Open in browser"; trigger => { root.answer(true); } }
                             if root.link == "": Tool { ghost: true; label: root.ui-rtl ? "الشيفرة المصدرية والرخص" : "Source code and licences"; trigger => { root.link = "https://github.com/Hamza-Labs-Core/Shara2e7"; } }
-                            IconButton { icon: AppIcons.close; text: root.link != "" ? (root.ui-rtl ? "إلغاء" : "Cancel") : (root.ui-rtl ? "إغلاق" : "Close"); shortcut: "Esc"; clicked => { root.answer(false); } }
+                            IconButton { icon: AppIcons.close; text: root.link != "" ? (root.ui-rtl ? "إلغاء" : "Cancel") : (root.ui-rtl ? "إغلاق" : "Close"); clicked => { root.answer(false); } }
                         }
                     }
                 }

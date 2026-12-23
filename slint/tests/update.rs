@@ -27,7 +27,9 @@ fn tap(window: &slint::Window, x: f32, y: f32) {
 
 fn click_label(component: &impl ComponentHandle, label: &str) {
     let element = ElementHandle::find_by_accessible_label(component, label)
-        .find(|e| e.size().width > 0.)
+        .filter(|e| e.size().width > 0.)
+        // A dialog is above the toolbar, which may have a button of that name.
+        .last()
         .unwrap_or_else(|| panic!("no visible element labelled {label:?}"));
     let (at, size) = (element.absolute_position(), element.size());
     tap(
