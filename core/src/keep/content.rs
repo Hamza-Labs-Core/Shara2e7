@@ -380,6 +380,7 @@ impl<'a> Texts<'a> {
                 None => out.push_str("/>"),
             }
         }
+        let blank = self.blank(p);
         let breaks = crate::write::breaks_fit(p);
         for run in &p.runs {
             let from = run.origin.at().and_then(|at| self.nodes.get(&at));
@@ -388,16 +389,57 @@ impl<'a> Texts<'a> {
             {
                 self.others(out, parent, from.range().start);
             }
-            self.run(out, run, breaks);
+            if blank.is_none() {
+                self.run(out, run, breaks);
+            }
         }
         for parent in rest {
             self.others(out, *parent, usize::MAX);
         }
         let end = n.child("endParaRPr");
-        if end.is_element() {
+        if let Some(look) = blank {
+            out.push_str(&look);
+        } else if end.is_element() {
             out.push_str(self.raw(end));
         }
         out.push_str("</a:p>");
+    }
+
+    /// The look of a line without text, which is that of its end: PowerPoint
+    /// drops a run without text. None for a line that has some, or that is
+    /// left as it was.
+    fn blank(&self, p: &TextParagraph) -> Option<String> {
+        let run = p.runs.first()?;
+        if p.runs.iter().any(|run| !run.text.is_empty()) {
+            return None;
+        }
+        let known = |run: &TextRun| {
+            let at = run.origin.at()?;
+            Some((*self.nodes.get(&at)?, *self.runs.get(&at)?))
+        };
+        // A field without text fills itself in.
+        let field = |run: &TextRun| known(run).is_some_and(|(n, _)| !matches!(n.tag(), "p" | "r"));
+        if p.runs.iter().any(field) {
+            return None;
+        }
+        let same = |run: &TextRun| known(run).is_some_and(|(n, old)| n.tag() == "r" && run == old);
+        if !self.spell && p.runs.iter().all(same) {
+            return None;
+        }
+        let known = known(run);
+        let Some((n, old)) = known else {
+            return Some(crate::write::run_style(run, "endParaRPr"));
+        };
+        let style = self.style(run, n, old);
+        // Nothing is said about a line that looks like the others.
+        let Some(rest) = style.strip_prefix("<a:rPr") else {
+            return Some(String::new());
+        };
+        let rest = rest.strip_suffix("</a:rPr>").map_or_else(
+            || rest.to_owned(),
+            |inside| format!("{inside}</a:endParaRPr>"),
+        );
+        Some(format!("<a:endParaRPr{rest}"))
     }
 
     /// Text that was a field is written as it is.
@@ -453,6 +495,9 @@ impl<'a> Texts<'a> {
             if self.spell || run.color != old.color {
                 inside.push_str(&color(run.color));
             }
+            if let Some(color) = run.highlight.filter(|_| run.highlight != old.highlight) {
+                inside.push_str(&crate::write::highlight(color));
+            }
             let was = old.font.elements();
             for ((tag, name), (_, was)) in run.font.elements().into_iter().zip(was) {
                 if let Some(name) = name.filter(|name| self.spell || Some(*name) != was) {
@@ -477,6 +522,15 @@ impl<'a> Texts<'a> {
         if self.spell || run.color != old.color {
             repaint(&mut patch, pr, &color(run.color), AFTER_TEXT_PAINT);
         }
+        if run.highlight != old.highlight {
+            let xml = run.highlight.map_or(String::new(), crate::write::highlight);
+            let has = pr.child("highlight");
+            if has.is_element() {
+                patch.replace(has.range(), xml);
+            } else if !xml.is_empty() {
+                patch.insert(pr, AFTER_HIGHLIGHT, &xml);
+            }
+        }
         let was = old.font.elements();
         for (i, (tag, name)) in run.font.elements().into_iter().enumerate() {
             let has = pr.child(tag);
@@ -497,7 +551,7 @@ impl<'a> Texts<'a> {
         patch.finish(pr.range())
     }
 
-    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 4] {
+    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 5] {
         let all = self.spell;
         let on = |yes: bool| if yes { "1" } else { "0" }.to_owned();
         [
@@ -515,6 +569,11 @@ impl<'a> Texts<'a> {
                 "u",
                 (run.underline != old.underline)
                     .then(|| if run.underline { "sng" } else { "none" }.to_owned()),
+            ),
+            (
+                "strike",
+                (run.strike != old.strike)
+                    .then(|| if run.strike { "sngStrike" } else { "noStrike" }.to_owned()),
             ),
         ]
     }
@@ -536,6 +595,21 @@ const AFTER_TEXT_PAINT: &[&str] = &[
     "effectLst",
     "effectDag",
     "highlight",
+    "uLnTx",
+    "uLn",
+    "uFillTx",
+    "uFill",
+    "latin",
+    "ea",
+    "cs",
+    "sym",
+    "hlinkClick",
+    "hlinkMouseOver",
+    "rtl",
+    "extLst",
+];
+
+const AFTER_HIGHLIGHT: &[&str] = &[
     "uLnTx",
     "uLn",
     "uFillTx",

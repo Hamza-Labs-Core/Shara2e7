@@ -723,6 +723,14 @@ pub(crate) fn breaks_fit(p: &TextParagraph) -> bool {
     pieces.sum::<usize>() <= crate::edit::MAX_RUNS_PER_PARAGRAPH
 }
 
+/// The colour behind a run.
+pub(crate) fn highlight(color: [u8; 4]) -> String {
+    let mut out = String::from("<a:highlight>");
+    append_srgb_clr(&mut out, color);
+    out.push_str("</a:highlight>");
+    out
+}
+
 /// The look of a run, as an element with this name.
 pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     let sz = (run.font_size.clamp(4.0, 400.0) * 100.0).round() as u32;
@@ -731,6 +739,7 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
         (run.bold, r#" b="1""#),
         (run.italic, r#" i="1""#),
         (run.underline, r#" u="sng""#),
+        (run.strike, r#" strike="sngStrike""#),
     ] {
         if on {
             out.push_str(mark);
@@ -739,6 +748,9 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     out.push_str("><a:solidFill>");
     append_srgb_clr(&mut out, run.color);
     out.push_str("</a:solidFill>");
+    if let Some(color) = run.highlight {
+        out.push_str(&highlight(color));
+    }
     for (tag, name) in run.font.elements() {
         if let Some(name) = name {
             out.push_str(&crate::fonts::element(tag, name));
@@ -786,8 +798,21 @@ pub(crate) fn append_paragraphs_xml(
         }
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
+        if let Some(run) = p.runs.first()
+            && p.runs.iter().all(|run| run.text.is_empty())
+        {
+            // PowerPoint drops a run without text, and its look with it.
+            *nodes = nodes.saturating_add(12);
+            out.push_str(&run_style(run, "endParaRPr"));
+            out.push_str("</a:p>");
+            check_xml_budget(out, *nodes)?;
+            continue;
+        }
         for run in &p.runs {
-            *nodes = nodes.saturating_add(9 + usize::from(run.font.asian.is_some()));
+            *nodes = nodes.saturating_add(
+                9 + usize::from(run.font.asian.is_some())
+                    + 3 * usize::from(run.highlight.is_some()),
+            );
             append_run_xml(out, run, &run_style(run, "rPr"), breaks);
             check_xml_budget(out, *nodes)?;
         }
@@ -1024,6 +1049,8 @@ mod tests {
                     bold: false,
                     italic: false,
                     underline: false,
+                    strike: false,
+                    highlight: None,
                     color: [0, 0, 0, 255],
                 })
                 .collect(),

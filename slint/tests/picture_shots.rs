@@ -5,7 +5,7 @@
 use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
 use shara2e7_slint::{EditorWindow, open_deck};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalSize};
+use slint::{ComponentHandle, Global, LogicalSize};
 use std::{
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -141,6 +141,40 @@ fn kept(dir: &Path, docs: &Path) {
     }
 }
 
+/// The marks of a text, the list of fonts and the colour dialog.
+fn text_format(dir: &Path, docs: &Path) {
+    use shara2e7_slint::{Command, TextFormat};
+    for (lang, file, words) in [
+        ("ar", "مرافئ.pptx", "المدّ العالي في Tideline"),
+        ("en", "Tideline.pptx", "High tide at مرافئ"),
+    ] {
+        let source = docs.join(file);
+        let deck = shara2e7_core::open(&std::fs::read(&source).unwrap()).unwrap();
+        let ui = window(deck, Some(source), lang);
+        ui.set_inspector_open(true);
+        ui.invoke_action(Command::Blank);
+        ui.invoke_action(Command::TextBox);
+        ui.invoke_text_changed(words.into());
+        ui.invoke_bounds(100., 180., 700., 120.);
+        ui.invoke_action(Command::Underline);
+        ui.invoke_action(Command::Strikethrough);
+        for (kind, value) in [
+            ("size", "42.5"),
+            ("ink", "#0E5A6B"),
+            ("highlight", "#FFE27A"),
+        ] {
+            let format = TextFormat::get(&ui);
+            assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
+        }
+        shoot(&ui, dir, &format!("format-{lang}"));
+        ui.invoke_palette_run(if lang == "ar" { 83 } else { 82 });
+        shoot(&ui, dir, &format!("font-list-{lang}"));
+        ui.invoke_palette_run(77);
+        shoot(&ui, dir, &format!("colour-{lang}"));
+        ui.hide().unwrap();
+    }
+}
+
 #[test]
 #[ignore = "writes screenshots; needs its own process for the software renderer"]
 fn picture_tools() {
@@ -218,4 +252,8 @@ fn picture_tools() {
         std::fs::remove_file(picture).unwrap();
         ui.hide().unwrap();
     }
+    // Last: from here on, slides use the fonts of the computer.
+    shara2e7_core::use_installed_fonts();
+    shara2e7_core::wait_for_fonts();
+    text_format(Path::new(&dir), &docs);
 }
