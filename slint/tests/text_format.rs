@@ -250,6 +250,15 @@ fn small_and_capital_letters() {
     write(&ui, "!");
     assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
     press(&ui, &[Key::Escape.into()]);
+    // In the notes the key does nothing to the slide, nor in another field.
+    ui.invoke_focus_notes();
+    next();
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    press(&ui, &[Key::Escape.into()]);
+    next();
+    assert_eq!(ui.get_body(), "don't stop at ميناء. open!");
+    next();
+    next();
     // With a search open the key goes to the place before.
     ui.invoke_start_finding(false);
     next();

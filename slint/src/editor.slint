@@ -849,11 +849,9 @@ export component EditorWindow inherits Window {
                         if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
                     }
                 }
-                // As in PowerPoint, while nothing is searched for.
-                if e.text == Key.F3 && e.modifiers.shift && !root.finding && root.formattable {
-                    if root.selection.cased { root.run-here(Command.next-case); }
-                    return accept;
-                }
+                // As in PowerPoint, the key changes the case while nothing is
+                // searched for. A field that is not on the slide keeps it.
+                if e.text == Key.F3 && e.modifiers.shift && !root.finding && root.formattable { return reject; }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
                 if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.fonts-open = 0; root.inline-open = false; root.cropping = false; keys.focus(); return accept; }
@@ -862,6 +860,10 @@ export component EditorWindow inherits Window {
             key-pressed(e) => {
                 if root.update-installing || root.modal { return reject; }
                 if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
+                if e.text == Key.F3 && e.modifiers.shift && root.formattable {
+                    if root.selection.cased { root.run-here(Command.next-case); }
+                    return accept;
+                }
                 if e.modifiers.control && !e.modifiers.alt {
                     if Letters.key(e.text) == "v" { root.paste-in(e.modifiers.shift); return accept; }
                     if Letters.key(e.text) == "c" { root.copy-out(false); return accept; }
