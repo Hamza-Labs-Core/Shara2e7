@@ -466,7 +466,8 @@ impl<'a> Styles<'a> {
             1,
             self.get(n, "textarea-vertical-align"),
             budget,
-        )
+        )?;
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
