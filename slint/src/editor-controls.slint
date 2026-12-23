@@ -31,7 +31,11 @@ export component Tool inherits Rectangle {
     in property <bool> italic;
     /// A tooltip for a button whose label is a value rather than its action.
     in property <string> tip;
+    /// More for a screen reader to say than the label.
+    in property <string> details;
+    out property <bool> focused: focus.has-focus;
     callback trigger();
+    public function take-focus() { focus.focus(); }
     width: max(30px, caption.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
     height: segment ? 24px : 30px;
     border-radius: segment ? 4px : Tokens.radius;
@@ -49,7 +53,7 @@ export component Tool inherits Rectangle {
         font-size: root.size; font-weight: root.weight; font-italic: root.italic;
         horizontal-alignment: center; vertical-alignment: center;
     }
-    FocusScope {
+    focus := FocusScope {
         enabled: root.enabled; focus-on-click: false;
         key-pressed(e) => {
             if e.text == Key.Return || e.text == " " { root.trigger(); return accept; }
@@ -61,6 +65,7 @@ export component Tool inherits Rectangle {
     if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: area.has-hover; }
     accessible-role: button;
     accessible-label: description;
+    accessible-description: details;
     accessible-action-default => { if root.enabled { root.trigger(); } }
 }
 

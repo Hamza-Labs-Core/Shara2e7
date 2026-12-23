@@ -14,6 +14,7 @@ use std::{
 };
 pub mod edit;
 mod keep;
+pub mod loss;
 mod odp;
 mod paint;
 mod ppt;

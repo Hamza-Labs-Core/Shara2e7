@@ -19,7 +19,7 @@ cargo test --release --locked -j 4
 cargo run --release --locked -p shara2e7 -- docs/arabic.odp
 ```
 
-The app has one window, the editor. It starts on a blank 16:9 deck, or on the file passed to it. With nothing selected, Right, Down, N, Enter, Space and Page Down show the next slide. Left, Up, P and Page Up go back. Home and End show the first and last slides. Use the bar at the bottom to zoom, show or hide the panes and read about the app. Ctrl+click follows a link in an unchanged slide. Web and mail addresses open only after you confirm the full address.
+The app has one window, the editor. It starts on a blank 16:9 deck, or on the file passed to it. With nothing selected, Right, Down, N, Enter, Space and Page Down show the next slide. Left, Up, P and Page Up go back. Home and End show the first and last slides. Use the bar at the bottom to zoom, show or hide the panes and read about the app. In the dark appearance, a slide without a background of its own is drawn on a dark page. The page button or Ctrl+Shift+9 shows it in white, and the choice is kept. The show, the slides pane, saving and exporting always use the real colours. Ctrl+click follows a link in an unchanged slide. Web and mail addresses open only after you confirm the full address.
 
 F5 opens the audience view fullscreen on a second monitor when the window system exposes one. With a single monitor or unavailable monitor information, the audience view opens in a separate movable window so notes and the end button remain accessible. Click the audience view to advance. The presenter keeps notes, the next visible slide and a timer in the original window. Escape ends the presentation.
 
@@ -38,6 +38,8 @@ From the keyboard, **Tab** goes from object to object on the slide, and the arro
 **Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
 
 PowerPoint slides open with every object in its place. Text, shapes, tables and pictures can be edited; charts, SmartArt, connectors, video and other objects can be moved, resized, copied and deleted. Saving starts from the opened file: a part that was not edited is written back unchanged, and an edited object keeps the rest of its look, links and animation. Macros are left out, and a signature is removed. ODP slides, and PowerPoint files with an unusual structure, open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
+
+If a save leaves something of the opened file out, such as its macros, the app lists each kind with its slides before it asks for a name, and says which slides become pictures. **Save a copy** goes on, **Cancel** goes back.
 
 ## Architecture
 
