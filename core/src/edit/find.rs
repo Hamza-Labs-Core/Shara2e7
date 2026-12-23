@@ -38,7 +38,7 @@ fn lines(slide: &EditableSlide) -> impl Iterator<Item = (Spot, &[TextParagraph])
             ElementKind::Table { rows, .. } => &rows[..],
             _ => &[],
         };
-        let cells = rows.iter().enumerate().flat_map(|(r, row)| {
+        let cells = rows.iter().enumerate().flat_map(move |(r, row)| {
             let cells = row.cells.iter().enumerate();
             cells.map(move |(c, cell)| (Spot::Cell(el.id, r, c), &cell.paragraphs[..]))
         });
