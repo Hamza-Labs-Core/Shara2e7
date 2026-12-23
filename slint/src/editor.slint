@@ -220,13 +220,14 @@ export component EditorWindow inherits Window {
     /// its own, or in white. `frame` stays real.
     in property <image> night-frame;
     /// The current slide as the canvas and the slides pane show it.
-    out property <image> shown-frame: root.night-frame.width > 0 && !root.presenting ? root.night-frame : root.frame;
+    out property <image> shown-frame: root.night-frame.width > 0 && !root.presenting && !TextFormat.looking ? root.night-frame : root.frame;
     in property <color> dark-paper;
-    out property <bool> page-dark: root.dark && !root.white-page;
+    // While a colour is taken from the screen, the slide has its own colours.
+    out property <bool> page-dark: root.dark && !root.white-page && !TextFormat.looking;
     changed page-dark => { root.page-view-changed(); }
     callback page-view-changed();
     callback page-chosen(bool);
-    private property <string> page-action: root.page-dark ? (root.ui-rtl ? "صفحة بيضاء" : "White page") : (root.ui-rtl ? "صفحة داكنة" : "Dark page");
+    private property <string> page-action: !root.white-page ? (root.ui-rtl ? "صفحة بيضاء" : "White page") : (root.ui-rtl ? "صفحة داكنة" : "Dark page");
     // A slide that is not drawn yet does not flash white.
     private property <bool> night-shown: root.page-dark
         && (root.night-frame.width > 0 || (root.frame.width == 0 && root.paper == #ffffff));
@@ -476,6 +477,8 @@ export component EditorWindow inherits Window {
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
+    // However the dialog closes, the slide goes back to the dark page.
+    changed colouring => { if root.colouring == "" { TextFormat.looking = false; } }
     private property <string> colour-message;
     /// The list of fonts that is open: 1 for Latin letters, 2 for Arabic.
     out property <int> fonts-open;
@@ -1007,7 +1010,7 @@ export component EditorWindow inherits Window {
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
-                    if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: root.page-dark; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
+                    if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
                     layouts := PopupWindow {
                         x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 200px; height: 132px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
@@ -1196,6 +1199,7 @@ export component EditorWindow inherits Window {
                                 Image { source: root.shown-frame; image-fit: fill; width: 100%; height: 100%; }
                             }
                             for mark in root.marks: Rectangle {
+                                visible: !TextFormat.looking;
                                 x: mark.left * stage.unit; y: mark.top * stage.unit;
                                 width: mark.w * stage.unit; height: mark.h * stage.unit;
                                 border-radius: 2px;
@@ -1392,7 +1396,7 @@ export component EditorWindow inherits Window {
                                 border-width: 1px; border-color: Tokens.accent;
                             }
                             // The cells that are formatted.
-                            if root.selection.cells > 0 && root.selection.angle == 0 && !drag.dragged: Rectangle {
+                            if root.selection.cells > 0 && root.selection.angle == 0 && !drag.dragged && !TextFormat.looking: Rectangle {
                                 x: root.selection.cells-left * stage.unit; y: root.selection.cells-top * stage.unit;
                                 width: root.selection.cells-w * stage.unit; height: root.selection.cells-h * stage.unit;
                                 border-width: 2px; border-color: Tokens.accent; background: Tokens.accent.transparentize(0.88);
