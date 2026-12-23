@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A part of a text: from one place to another, in bytes of its lines with a
 //! line break between them, as a text field has them.
-use super::{Source, TextParagraph, TextRun, validate_paragraphs};
+use super::{TextParagraph, TextRun, validate_paragraphs};
 use anyhow::Result;
 use std::ops::Range;
 
@@ -308,6 +308,7 @@ impl TextRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit::Source;
 
     /// Lines of runs, where a name before the text says how it looks: `b:` is
     /// bold, and `#` a field.
