@@ -315,22 +315,22 @@ fn the_controls_have_names_in_both_languages() {
         (
             false,
             [
-                "Copy (Ctrl+C)",
-                "Cut (Ctrl+X)",
+                "Copy",
+                "Cut",
                 "Align objects left",
                 "Equal gaps across",
-                "Group (Ctrl+G)",
+                "Group",
                 "3 objects selected",
             ],
         ),
         (
             true,
             [
-                "نسخ (Ctrl+C)",
-                "قص (Ctrl+X)",
+                "نسخ",
+                "قص",
                 "محاذاة العناصر إلى اليسار",
                 "مسافات أفقية متساوية",
-                "تجميع (Ctrl+G)",
+                "تجميع",
                 "العناصر المحددة: 3",
             ],
         ),

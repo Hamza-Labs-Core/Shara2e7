@@ -110,7 +110,10 @@ pub fn data_folder() -> Option<PathBuf> {
 pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<PathBuf>) {
     let recent =
         maktab_kit::install_recent_files!(ui, crate, folder, |ui: &EditorWindow, path: PathBuf| {
-            if !open(ui, Some(&path)) {
+            // The open file is here already.
+            if same_file_identity(Path::new(ui.get_document_path().as_str()), &path) {
+                ui.invoke_focus_canvas();
+            } else if !open(ui, Some(&path)) {
                 ui.invoke_window_failed();
             }
         });
@@ -228,7 +231,12 @@ fn place(ui: &EditorWindow, export: bool, last: Option<PathBuf>) -> Save {
 }
 
 fn choose_place(ui: &EditorWindow, path: Option<&PathBuf>, export: bool) {
-    let path = path.and_then(|path| path.to_str()).unwrap_or_default();
+    let Some(path) = path.and_then(|path| path.to_str()) else {
+        // The window keeps the path as text, and this one is not.
+        ui.invoke_place_chosen("".into(), export);
+        ui.set_error(crate::editor::not_saved(true, ui.get_ui_rtl()).into());
+        return;
+    };
     // Over the open file it is an ordinary save, which has its own questions.
     let open = ui.get_document_path();
     if !export && !path.is_empty() && same_file_identity(Path::new(open.as_str()), Path::new(path))

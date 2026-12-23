@@ -155,6 +155,21 @@ pub(super) fn inside_install_dir(rtl: bool) -> &'static str {
     }
 }
 
+/// Why a new file was not written. `replace`: the place came from the
+/// system's window, where the name of an existing file is fine.
+pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
+    match (replace, rtl) {
+        (true, false) => {
+            "Could not save there. If the file is open in another program, close it first, or choose another name or folder."
+        }
+        (true, true) => {
+            "تعذّر الحفظ في هذا المكان. إذا كان الملف مفتوحًا في برنامج آخر فأغلقه أولًا، أو اختر اسمًا أو مجلدًا آخر."
+        }
+        (false, false) => "Save failed. Choose an unused .pptx path and check write access.",
+        (false, true) => "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقّق من الأذونات.",
+    }
+}
+
 fn recovered_failed(opening: bool, rtl: bool) -> &'static str {
     match (opening, rtl) {
         (true, false) => "Could not open the other version. It is still beside the file.",

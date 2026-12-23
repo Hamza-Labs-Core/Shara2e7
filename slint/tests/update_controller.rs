@@ -372,6 +372,7 @@ fn new_editor_with_backend(
             on_exit: Arc::new(move || {
                 exits_cb.fetch_add(1, Ordering::SeqCst);
             }),
+            choosing: || false,
         },
     )
     .unwrap();

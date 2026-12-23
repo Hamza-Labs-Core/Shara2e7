@@ -56,7 +56,7 @@ A web or mail link opens only after you check the address and click **Open in br
 
 ## If the file does not open
 
-A message box says why. Check that the file is a `.pptx` or `.odp` presentation and that it is not damaged.
+An empty window opens and a line names the file. Check that the file is a `.pptx` or `.odp` presentation, that it has no password and that it is not damaged. See [A file does not open](11-fix-problems.md#a-file-does-not-open).
 
 ## Close a presentation
 

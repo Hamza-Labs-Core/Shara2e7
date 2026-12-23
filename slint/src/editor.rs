@@ -24,6 +24,7 @@ mod opened;
 mod pictures;
 mod preview;
 mod saving;
+pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
 
@@ -959,14 +960,7 @@ fn editor_internal(
                 return false;
             }
             Err(SaveFailure::Other) => {
-                ui.set_error(
-                    if ui.get_ui_rtl() {
-                        "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقّق من الأذونات."
-                    } else {
-                        "Save failed. Choose an unused .pptx path and check write access."
-                    }
-                    .into(),
-                );
+                ui.set_error(saving::not_saved(replace, ui.get_ui_rtl()).into());
                 return false;
             }
             Ok(()) => {}
@@ -1008,6 +1002,7 @@ fn editor_internal(
             inj.installed,
             inj.backend,
             inj.on_exit,
+            inj.choosing,
         )),
         None => crate::update::attach_editor(&ui),
     };

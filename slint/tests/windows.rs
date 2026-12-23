@@ -154,6 +154,13 @@ fn window(root: &Path) {
                 slint::quit_event_loop().unwrap();
             }
         }),
+        // A file stands for the file window of the system.
+        choosing: || {
+            let of = |name| std::env::var(name).unwrap();
+            Path::new(&of(ROOT))
+                .join(format!("{}.choosing", of(NAME)))
+                .exists()
+        },
     };
     let (look, rest) = launch::look(&args);
     let file = rest.first().map(PathBuf::from);
@@ -490,10 +497,19 @@ fn every_window_comes_back_once_and_any_cancel_keeps_them_all() {
     assert_eq!(app.records(), 0);
     assert!(!app.root.join("replaced").exists());
 
-    // This time the unsaved work is saved, and every window closes.
+    // This time the unsaved work is saved, and every window closes, but not
+    // while the user chooses a file in one of them.
+    app.order("B.choosing");
     app.order("A.update");
     app.until("C", "asking=true");
     app.order("C.save");
+    app.until("C", "frozen=true");
+    app.until("D", "frozen=true");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app.log("B").last().unwrap().contains("frozen=false"));
+    assert_eq!(app.running(), everyone);
+    assert!(!app.root.join("replaced").exists());
+    fs::remove_file(app.root.join("B.choosing")).unwrap();
     until("every window to close", || app.running().is_empty());
     for name in everyone {
         assert_eq!(app.log(name).last().unwrap(), "closed for the update");
@@ -602,6 +618,22 @@ fn another_window_takes_over_the_look_and_leaves_this_one_alone() {
         .collect();
     names.sort();
     assert_eq!(names, ["A.pptx", "B.pptx"]);
+    // The file that is open already does not open a second time.
+    app.start("B", "0.1.0", Some("B.pptx"));
+    app.until("B", "dirty=false");
+    app.order("B.recent");
+    until("the order", || !app.root.join("B.recent").exists());
+    std::thread::sleep(Duration::from_secs(1));
+    told(&app, "B.new", 7);
+    assert_eq!(
+        app.opened()
+            .iter()
+            .filter(|w| w.starts_with("B.pptx|"))
+            .count(),
+        2
+    );
+    app.order("B.close");
+    until("B to end", || app.running() == ["C"]);
     // The first window still holds its unsaved work.
     assert_eq!(app.running(), ["C"]);
     assert_eq!(app.log("C").len(), 1);

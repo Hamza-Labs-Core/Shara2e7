@@ -229,7 +229,7 @@ fn starts() {
             ),
             ("white", true, open_deck(plain(lang == "ar"), None).unwrap()),
             ("tools", true, open_deck(plain(lang == "ar"), None).unwrap()),
-            ("start", true, editor(blank, None).unwrap()),
+            ("start", true, editor(blank.clone(), None).unwrap()),
             (
                 "file-menu",
                 true,
@@ -250,6 +250,8 @@ fn starts() {
                 false,
                 open_deck(plain(lang == "ar"), None).unwrap(),
             ),
+            ("unread-file", true, editor(blank.clone(), None).unwrap()),
+            ("unread-file", false, editor(blank, None).unwrap()),
             (
                 "missing-file",
                 true,
@@ -306,6 +308,14 @@ fn starts() {
             ui.window().dispatch_event(WindowEvent::Resized { size });
             ui.show().unwrap();
             settle(&ui);
+            if name == "unread-file" {
+                let file = if lang == "ar" {
+                    "ميزانية المكتبات.pptx"
+                } else {
+                    "Library budget.pptx"
+                };
+                ui.set_unread_document(file.into());
+            }
             if name == "question" {
                 // An update waits for the user to save.
                 ui.invoke_action(shara2e7_slint::Command::TextBox);

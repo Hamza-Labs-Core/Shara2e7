@@ -41,13 +41,16 @@ fn button(ui: &EditorWindow, label: &str) -> ElementHandle {
         .unwrap_or_else(|| panic!("no button {label:?}"))
 }
 
-/// Press the button as a screen reader does.
-fn activate(ui: &EditorWindow, label: &str) {
-    button(ui, label).invoke_accessible_default_action();
+/// An entry of the open File menu. A toolbar button can have the same name,
+/// but is an icon.
+fn entry(ui: &EditorWindow, label: &str) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button) && e.size().width > 300.)
+        .unwrap_or_else(|| panic!("no entry {label:?}"))
 }
 
 fn click(ui: &EditorWindow, label: &str) {
-    click_from(ui, LogicalPosition::default(), label);
+    click_from(ui, LogicalPosition::default(), button(ui, label));
 }
 
 /// Press an entry of the open File menu. What is in the menu reports its
@@ -57,12 +60,11 @@ fn choose(ui: &EditorWindow, label: &str) {
     let file = button(ui, if rtl { "ملف" } else { "File" });
     let (at, size) = (file.absolute_position(), file.size());
     let left = if rtl { at.x + size.width - 340. } else { at.x };
-    click_from(ui, LogicalPosition::new(left, at.y + 30.), label);
+    click_from(ui, LogicalPosition::new(left, at.y + 30.), entry(ui, label));
 }
 
-fn click_from(ui: &EditorWindow, from: LogicalPosition, label: &str) {
+fn click_from(ui: &EditorWindow, from: LogicalPosition, button: ElementHandle) {
     use slint::platform::PointerEventButton::Left;
-    let button = button(ui, label);
     let (at, size) = (button.absolute_position(), button.size());
     let position = LogicalPosition::new(
         from.x + at.x + size.width / 2.,
@@ -119,15 +121,16 @@ fn every_way_to_a_new_presentation_works_in_both_languages() {
         press(&ui, &[Key::Control, Key::Shift], "n");
         press(&ui, &[Key::Control, Key::Alt], "n");
         assert_eq!(count.get(), 2, "other keys, rtl={rtl}");
-        let entry = format!("{new} (Ctrl+N)");
         click(&ui, file);
-        choose(&ui, &entry);
+        choose(&ui, new);
         assert_eq!(count.get(), 3, "File menu by pointer, rtl={rtl}");
         click(&ui, file);
         press(&ui, &[], Key::Return);
         assert_eq!(count.get(), 4, "File menu by keyboard, rtl={rtl}");
-        activate(&ui, file);
-        activate(&ui, &entry);
+        button(&ui, file).invoke_accessible_default_action();
+        let entry = entry(&ui, new);
+        assert_eq!(entry.accessible_description().unwrap(), "Ctrl+N");
+        entry.invoke_accessible_default_action();
         assert_eq!(count.get(), 5, "File menu by screen reader, rtl={rtl}");
         let first = ui.get_palette().row_data(0).unwrap();
         assert_eq!(if rtl { first.ar } else { first.en }, new);
@@ -147,15 +150,15 @@ fn a_presentation_open_for_reading_does_not_stop_a_new_one() {
     press(&ui, &[Key::Control], "n");
     click(&ui, "File");
     for (label, on) in [
-        ("Open… (Ctrl+O)", true),
-        ("Save (Ctrl+S)", false),
-        ("Save as (Ctrl+Shift+S)", false),
+        ("Open…", true),
+        ("Save", false),
+        ("Save as", false),
         ("Export a .pptx copy", false),
     ] {
-        let entry = button(&ui, label);
+        let entry = entry(&ui, label);
         assert_eq!(entry.accessible_enabled(), Some(on), "{label}");
     }
-    choose(&ui, "New presentation (Ctrl+N)");
+    choose(&ui, "New presentation");
     assert_eq!(count.get(), 2);
     assert!(!ui.get_read_only_notice());
 }
@@ -340,10 +343,44 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         click(&ui, file);
         press(&ui, &[], Key::End);
         press(&ui, &[], Key::Return);
-        assert!(kept(&data).is_empty());
+        // The pinned one stays.
+        assert_eq!(kept(&data), ["*old.pptx"]);
         press(&ui, &[], Key::Escape);
         assert!(!ui.get_dirty() && ui.get_error().is_empty());
         ui.hide().unwrap();
+    }
+}
+
+#[test]
+fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let ui = editor(blank(), None).unwrap();
+    ui.show().unwrap();
+    launch::remember_files(&ui, None, Some(dir.path().join("data")));
+    // A folder has the name that was chosen.
+    let taken = dir.path().join("taken.pptx");
+    std::fs::create_dir(&taken).unwrap();
+    let place = Rc::new(RefCell::new(taken));
+    let next = place.clone();
+    files::stand_in_save(move |_| Answer::Files(vec![next.borrow().clone()]));
+    let refused = |rtl: bool, words: &str| {
+        ui.set_ui_rtl(rtl);
+        ui.set_error("".into());
+        ui.invoke_focus_canvas();
+        press(&ui, &[], Key::F12);
+        assert!(ui.get_error().contains(words), "{}", ui.get_error());
+        assert!(ui.get_document_path().is_empty());
+    };
+    refused(false, "close it first");
+    refused(true, "فأغلقه أولًا");
+    // A name that is no text is not taken for Cancel.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let name = std::ffi::OsString::from_vec(b"\xff.pptx".to_vec());
+        *place.borrow_mut() = dir.path().join(name);
+        refused(false, "Could not save there");
     }
 }
 
@@ -372,7 +409,7 @@ fn the_system_is_asked_only_after_the_list_of_losses() {
         let entry = if export {
             "Export a .pptx copy"
         } else {
-            "Save as (Ctrl+Shift+S)"
+            "Save as"
         };
         choose(&ui, entry);
         assert!(ui.get_losing().contains("become pictures"), "{entry}");

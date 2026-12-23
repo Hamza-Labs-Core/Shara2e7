@@ -413,9 +413,11 @@ fn start(
     if picture.is_some() {
         shara2e7_core::wait_for_fonts();
     }
+    let ui = shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?;
     Ok(Start::Window {
-        ui: shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?,
-        file,
+        // One that could not be read is no recent file.
+        file: file.filter(|_| !ui.get_document_path().is_empty()),
+        ui,
         picture: picture.map(PathBuf::from),
     })
 }
@@ -656,6 +658,80 @@ mod tests {
                 assert_eq!((ui.get_ui_rtl(), ui.get_dark()), (rtl, dark));
             }
         }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_still_gives_a_window_that_says_so() {
+        i_slint_backend_testing::init_no_event_loop();
+        let path = std::env::temp_dir().join(format!("locked-{}.pptx", std::process::id()));
+        // How a password-protected Office file begins.
+        fs::write(&path, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy();
+        let file = path.clone().into_os_string();
+        // From another window, from the desktop, and from an old shortcut.
+        let starts = [
+            vec!["--window=ar-dark".into(), file.clone()],
+            vec![file.clone()],
+            vec!["edit".into(), file.clone()],
+        ]
+        .map(|args| start(&args, no_updates));
+        let picture = start(&[file, "shot.png".into()], no_updates);
+        fs::remove_file(&path).unwrap();
+        for started in starts {
+            let Start::Window { ui, file, .. } = started.expect("a window, not a silent exit")
+            else {
+                panic!("no window")
+            };
+            assert!(file.is_none() && ui.get_document_name().is_empty());
+            assert_eq!(ui.get_unread_document(), &*name);
+            assert!(!ui.get_dirty() && !ui.get_read_only());
+        }
+        assert!(picture.is_err(), "a command of the terminal just fails");
+    }
+
+    #[test]
+    fn every_way_to_open_a_window_reads_this_computers_fonts() {
+        const WAY: &str = "SHARA2E7_TEST_WAY";
+        let deck = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Tideline.pptx");
+        let deck = deck.into_os_string();
+        let ways: [Vec<OsString>; 6] = [
+            // A plain start, and a window reopened after an update.
+            vec![],
+            // New.
+            vec!["--window=en-dark".into()],
+            // Open, and the recent files.
+            vec!["--window=ar-light".into(), deck.clone()],
+            vec![deck.clone()],
+            vec!["edit".into()],
+            vec!["edit".into(), deck],
+        ];
+        // The fonts are read once in a process, so each way has its own.
+        let Some(way) = std::env::var_os(WAY) else {
+            for (i, way) in ways.iter().enumerate() {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "tests::every_way_to_open_a_window_reads_this_computers_fonts",
+                    ])
+                    .env(WAY, i.to_string())
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "{way:?}");
+            }
+            return;
+        };
+        i_slint_backend_testing::init_no_event_loop();
+        let way: usize = way.to_str().unwrap().parse().unwrap();
+        let _window = start(&ways[way], no_updates).unwrap();
+        // Only the first request in a process is served. If this one is,
+        // `start` never asked for the fonts.
+        let (asked, answer) = std::sync::mpsc::channel();
+        shara2e7_core::use_fonts_of(move || {
+            asked.send(()).unwrap();
+            std::env::temp_dir().join("no-fonts-here")
+        });
+        shara2e7_core::wait_for_fonts();
+        assert!(answer.try_recv().is_err(), "start did not read the fonts");
     }
 
     #[test]

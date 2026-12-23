@@ -41,6 +41,9 @@ pub const GITHUB_REPO: &str = "Hamza-Labs-Core/Shara2e7";
 /// Delay before the initial quiet background update check after startup.
 pub const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(5);
 
+/// How often an update that waits for a file window of the system looks again.
+const CHOOSING_TICK: Duration = Duration::from_millis(100);
+
 /// Whether an update check was requested explicitly by the user or triggered
 /// quietly by the background scheduler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +222,8 @@ pub struct UpdateInjection {
     pub installed: bool,
     pub backend: Arc<dyn UpdateBackend>,
     pub on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
+    /// Whether a file window of the system is open: `maktab_kit::files::asking`.
+    pub choosing: fn() -> bool,
 }
 
 /// Returns the managed per-user installation directory for Shara2e7, if determinable.
@@ -1122,6 +1127,9 @@ struct UpdateRuntime<W: UpdateHost> {
     watch: RefCell<Option<Watch>>,
     /// Another window's update, or ours, waits for the user to save.
     answer: RefCell<Option<Answer>>,
+    /// A file window of the system is open. Its answer belongs to this window,
+    /// so an update waits for it.
+    choosing: fn() -> bool,
     /// The window closes for an update: nothing may ask or cancel any more.
     closing: Cell<bool>,
 }
@@ -1156,21 +1164,15 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         self.watch.borrow().as_ref().map(Watch::initiator)
     }
 
-    fn requested(&self, request: Request) {
+    fn requested(self: &Rc<Self>, request: Request) {
         let Some(ui) = self.window.upgrade() else {
             // Dropping an answer refuses.
             return;
         };
         match request {
             Request::Prepare(answer) => {
-                ui.settle();
                 *self.answer.borrow_mut() = Some(answer);
-                if ui.is_dirty() {
-                    tracing::info!("asking to save before the update");
-                    ui.ask_to_save(true);
-                } else {
-                    self.agree(&ui);
-                }
+                self.prepare();
             }
             Request::Release => {
                 tracing::info!("the update was called off; this window stays open");
@@ -1186,6 +1188,33 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 }
                 (self.on_exit)(&ui);
             }
+        }
+    }
+
+    /// Close for the update, or ask to save first.
+    fn prepare(self: &Rc<Self>) {
+        // It can be called off while this waits.
+        if self.answer.borrow().is_none() {
+            return;
+        }
+        let Some(ui) = self.window.upgrade() else {
+            return;
+        };
+        if (self.choosing)() {
+            let runtime = Rc::downgrade(self);
+            slint::Timer::single_shot(CHOOSING_TICK, move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.prepare();
+                }
+            });
+            return;
+        }
+        ui.settle();
+        if ui.is_dirty() {
+            tracing::info!("asking to save before the update");
+            ui.ask_to_save(true);
+        } else {
+            self.agree(&ui);
         }
     }
 
@@ -1210,6 +1239,10 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         let Some(ui) = self.window.upgrade() else {
             return;
         };
+        // The question stays until the file window is closed.
+        if agreed && (self.choosing)() {
+            return;
+        }
         ui.ask_to_save(false);
         if agreed {
             self.agree(&ui);
@@ -1519,6 +1552,7 @@ fn attach_host_with_backend<W: UpdateHost>(
     installed: bool,
     backend: Arc<dyn UpdateBackend>,
     on_exit: ExitHook<W>,
+    choosing: fn() -> bool,
 ) -> Rc<UpdateHandle> {
     let lang = Lang::from_rtl(ui.is_rtl());
     tracing::debug!(installed, ?lang, "attached in-app updater controller");
@@ -1537,6 +1571,7 @@ fn attach_host_with_backend<W: UpdateHost>(
         timer: RefCell::new(None),
         watch: RefCell::new(None),
         answer: RefCell::new(None),
+        choosing,
         closing: Cell::new(false),
     });
 
@@ -1617,7 +1652,12 @@ fn attach_host<W: UpdateHost>(ui: &W) -> Option<Rc<UpdateHandle>> {
         let _ = slint::quit_event_loop();
     });
     Some(attach_host_with_backend(
-        ui, config, installed, backend, on_exit,
+        ui,
+        config,
+        installed,
+        backend,
+        on_exit,
+        maktab_kit::files::asking,
     ))
 }
 
@@ -1634,11 +1674,12 @@ pub fn attach_editor_with_backend(
     installed: bool,
     backend: Arc<dyn UpdateBackend>,
     on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
+    choosing: fn() -> bool,
 ) -> Rc<UpdateHandle> {
     let exit_hook: ExitHook<EditorWindow> = Arc::new(move |_ui| {
         on_exit();
     });
-    attach_host_with_backend(ui, config, installed, backend, exit_hook)
+    attach_host_with_backend(ui, config, installed, backend, exit_hook, choosing)
 }
 
 #[cfg(test)]
