@@ -141,20 +141,28 @@ impl Line {
 }
 
 /// Where an arrow brings the caret from `at`: to the side it points to. None
-/// where Slint is right, in a line without Arabic letters.
+/// where Slint is right, among lines without Arabic letters.
 ///
 /// Where the two directions meet, one place in the text has two on the screen,
 /// and Slint draws the caret in one of them. A step goes to the next place
-/// where it can be, so each one goes the right way and none stays where it is.
+/// where it can be, so in a line each one goes the right way. Between a line
+/// from right to left and one from left to right a key that is held can go
+/// back and forth.
 fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
     let (start, end) = line_at(text, at);
     let line = &text[start..end];
     let ends = !key.keep && !key.word && anchor != at;
     let (first, last) = line_at(text, if ends { anchor } else { at });
-    if !line
-        .chars()
-        .chain(text[first..last].chars())
-        .any(from_right)
+    // From the edge of a line a step can come to the one before or after.
+    let near = |yes: bool, at: usize| {
+        let (start, end) = if yes { line_at(text, at) } else { (0, 0) };
+        &text[start..end]
+    };
+    let before = near(at == start && start > 0, start.saturating_sub(1));
+    let after = near(at == end && end < text.len(), end + 1);
+    if ![line, &text[first..last], before, after]
+        .iter()
+        .any(|line| line.contains(from_right))
     {
         return None;
     }
@@ -197,12 +205,29 @@ fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
     } else {
         next(&seen.stops)
     };
-    Some(match found {
-        Some((_, stop)) => start + stop,
+    // The next line starts after the break, and the one before ends there.
+    let edge = match found {
+        Some((_, stop)) => return Some(start + stop),
         None if on && end < text.len() => end + 1,
         None if !on && start > 0 => start - 1,
-        None => at.min(text.len()),
-    })
+        None => return Some(at.min(text.len())),
+    };
+    let (start, end) = line_at(text, edge);
+    let other = Line::new(&text[start..end]);
+    if other.rtl != seen.rtl {
+        return Some(edge);
+    }
+    // From the side where the key comes in, so that a part which runs the
+    // other way is not passed over.
+    let first = other.stops.iter().min_by_key(|(stop, left)| {
+        let way = if key.right {
+            *left
+        } else {
+            other.stops.len() - left
+        };
+        (way, stop.abs_diff(edge - start))
+    });
+    first.map(|(stop, _)| start + stop)
 }
 
 #[test]
@@ -278,6 +303,27 @@ fn an_arrow_goes_to_its_side() {
     let lines = "ميناء\nبحر";
     assert_eq!(walk(lines, 8, false, false), [10, 11, 13, 15, 17]);
     assert_eq!(walk(lines, 13, true, false), [11, 10, 8, 6, 4, 2, 0]);
+    // And through a part at the end of the line that runs the other way.
+    assert_eq!(
+        walk("ميناء 12\nبحر", 14, true, false),
+        [11, 12, 13, 10, 8, 6, 4, 2, 0]
+    );
+    let back = [5, 7, 9, 11, 13, 15, 4, 3, 2, 1, 0];
+    assert_eq!(walk("Port ميناء\nPort بحر", 16, false, false), back);
+    // From a line without Arabic letters too.
+    assert_eq!(walk("Port ميناء\nPort", 16, false, false), back);
+    // And at the start of the next line.
+    assert_eq!(
+        walk("بحر\n12 ميناء", 6, false, false),
+        [8, 7, 10, 12, 14, 16, 18, 20]
+    );
+    // With Shift as well.
+    let key = Step {
+        right: true,
+        word: false,
+        keep: true,
+    };
+    assert_eq!(step("ميناء 12\nبحر", 14, 16, key), Some(11));
 }
 
 #[test]
