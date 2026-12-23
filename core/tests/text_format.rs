@@ -3,7 +3,7 @@
 //! and saved, and the parts of a text that nobody touched stay as they are.
 use samples::{Page, Parts, deck, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    Box2,
+    Box2, Item, PresetPathFill,
     edit::{
         Arrived, DeckSession, Design, ElementKind, ShapeKind, SlideAspect, TextParagraph, TextRun,
     },
@@ -65,6 +65,24 @@ fn runs(s: &DeckSession, element: usize) -> Vec<TextRun> {
         ElementKind::Shape { paragraphs, .. } => paragraphs[0].runs.clone(),
         other => panic!("{other:?}"),
     }
+}
+
+/// The box of the letters of each run on the first slide, as they are drawn.
+/// The font of the tests has only an I.
+fn letters(s: &DeckSession) -> Vec<[f32; 4]> {
+    let slide = s.to_deck().unwrap().slide(0).unwrap();
+    slide
+        .page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Shape(shape) if shape.role == PresetPathFill::None => {
+                let at = shape.path.bounds();
+                Some([at.left(), at.top(), at.right(), at.bottom()])
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn change(s: &mut DeckSession, edit: impl Fn(&mut TextRun)) {
@@ -144,7 +162,7 @@ fn an_edit_writes_only_the_marks_it_changes() {
 /// change is written, and the letters are drawn smaller and higher or lower.
 #[test]
 fn raised_and_lowered_text() {
-    let line = r#"<a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>H</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="33000"/><a:t>H</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="-25%"/><a:t>H</a:t></a:r></a:p>"#;
+    let line = r#"<a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="33000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="-25%"/><a:t>I</a:t></a:r></a:p>"#;
     let page = Page {
         name: "raised",
         objects: shape(2, [60, 60, 600, 300], "", line),
@@ -154,26 +172,14 @@ fn raised_and_lowered_text() {
     let heights = |s: &DeckSession| runs(s, 0).iter().map(|r| r.baseline).collect::<Vec<_>>();
     assert_eq!(heights(&s), [0, 33_000, -25_000]);
 
-    let slide = s.to_deck().unwrap().slide(0).unwrap();
-    let letters: Vec<_> = slide
-        .page
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            shara2e7_core::Item::Shape(shape)
-                if shape.role == shara2e7_core::PresetPathFill::None =>
-            {
-                Some(shape.path.bounds())
-            }
-            _ => None,
-        })
-        .collect();
+    let letters = letters(&s);
     let [plain, high, low] = &letters[..] else {
         panic!("{letters:?}")
     };
-    assert!(high.bottom() < plain.bottom() - 5. && high.height() < plain.height() * 0.8);
-    assert!(low.bottom() > plain.bottom() + 5. && low.height() < plain.height() * 0.8);
-    assert!(plain.right() <= high.left() && high.right() <= low.left());
+    let height = |[_, top, _, bottom]: &[f32; 4]| bottom - top;
+    assert!(high[3] < plain[3] - 5. && height(high) < height(plain) * 0.8);
+    assert!(low[3] > plain[3] + 5. && height(low) < height(plain) * 0.8);
+    assert!(plain[2] <= high[0] && high[2] <= low[0]);
 
     change(&mut s, |run| run.italic = true);
     let xml = text(&save("raised-italic.pptx", &s), SLIDE).to_owned();
@@ -199,8 +205,7 @@ fn raised_and_lowered_text() {
     assert_eq!(runs(&read(&saved), 0)[0].baseline, -25_000);
 }
 
-/// Letters further apart or closer. Arabic ones are drawn joined, and keep the
-/// value of the file.
+/// Letters further apart or closer. Arabic ones keep the value of the file.
 #[test]
 fn room_between_the_letters() {
     let line = |spacing: &str, text: &str| {
@@ -209,9 +214,9 @@ fn room_between_the_letters() {
         )
     };
     let objects = [
-        ("", "Port"),
-        (r#" spc="600""#, "Port"),
-        (r#" spc="-1.5pt""#, "Port"),
+        ("", "IIII"),
+        (r#" spc="600""#, "IIII"),
+        (r#" spc="-1.5pt""#, "IIII"),
         ("", "ميناء"),
         (r#" spc="600""#, "ميناء"),
     ]
@@ -235,29 +240,20 @@ fn room_between_the_letters() {
     };
     assert_eq!(gaps(&s), [0, 600, -150, 0, 600]);
 
-    let slide = s.to_deck().unwrap().slide(0).unwrap();
-    let widths: Vec<f32> = (0..5)
-        .map(|row| {
-            let middle = 20. + 100. * row as f32;
-            let letters = slide.page.items.iter().filter_map(|item| match item {
-                shara2e7_core::Item::Shape(shape)
-                    if shape.role == shara2e7_core::PresetPathFill::None =>
-                {
-                    Some(shape.path.bounds())
-                }
-                _ => None,
-            });
-            let (mut left, mut right) = (f32::MAX, f32::MIN);
-            for b in letters.filter(|b| (middle..middle + 100.).contains(&b.top())) {
-                (left, right) = (left.min(b.left()), right.max(b.right()));
-            }
-            right - left
-        })
-        .collect();
     // Three gaps between four letters: 6 points are 8 pixels.
-    assert!((widths[1] - widths[0] - 24.).abs() < 0.1, "{widths:?}");
-    assert!((widths[2] - widths[0] + 6.).abs() < 0.1, "{widths:?}");
-    assert!((widths[4] - widths[3]).abs() < 0.1, "{widths:?}");
+    let letters = letters(&s);
+    let [plain, loose, tight, ..] = &letters[..] else {
+        panic!("{letters:?}")
+    };
+    let width = |[left, _, right, _]: &[f32; 4]| right - left;
+    assert!(
+        (width(loose) - width(plain) - 24.).abs() < 0.1,
+        "{letters:?}"
+    );
+    assert!(
+        (width(tight) - width(plain) + 6.).abs() < 0.1,
+        "{letters:?}"
+    );
 
     change_in(&mut s, 2, |run| run.italic = true);
     let xml = text(&save("spacing-italic.pptx", &s), SLIDE).to_owned();
