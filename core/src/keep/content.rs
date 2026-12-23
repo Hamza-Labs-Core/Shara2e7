@@ -453,6 +453,9 @@ impl<'a> Texts<'a> {
             if self.spell || run.color != old.color {
                 inside.push_str(&color(run.color));
             }
+            if let Some(color) = run.highlight.filter(|_| run.highlight != old.highlight) {
+                inside.push_str(&crate::write::highlight(color));
+            }
             let was = old.font.elements();
             for ((tag, name), (_, was)) in run.font.elements().into_iter().zip(was) {
                 if let Some(name) = name.filter(|name| self.spell || Some(*name) != was) {
@@ -477,6 +480,15 @@ impl<'a> Texts<'a> {
         if self.spell || run.color != old.color {
             repaint(&mut patch, pr, &color(run.color), AFTER_TEXT_PAINT);
         }
+        if run.highlight != old.highlight {
+            let xml = run.highlight.map_or(String::new(), crate::write::highlight);
+            let has = pr.child("highlight");
+            if has.is_element() {
+                patch.replace(has.range(), xml);
+            } else if !xml.is_empty() {
+                patch.insert(pr, AFTER_HIGHLIGHT, &xml);
+            }
+        }
         let was = old.font.elements();
         for (i, (tag, name)) in run.font.elements().into_iter().enumerate() {
             let has = pr.child(tag);
@@ -497,7 +509,7 @@ impl<'a> Texts<'a> {
         patch.finish(pr.range())
     }
 
-    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 4] {
+    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 5] {
         let all = self.spell;
         let on = |yes: bool| if yes { "1" } else { "0" }.to_owned();
         [
@@ -515,6 +527,11 @@ impl<'a> Texts<'a> {
                 "u",
                 (run.underline != old.underline)
                     .then(|| if run.underline { "sng" } else { "none" }.to_owned()),
+            ),
+            (
+                "strike",
+                (run.strike != old.strike)
+                    .then(|| if run.strike { "sngStrike" } else { "noStrike" }.to_owned()),
             ),
         ]
     }
@@ -536,6 +553,21 @@ const AFTER_TEXT_PAINT: &[&str] = &[
     "effectLst",
     "effectDag",
     "highlight",
+    "uLnTx",
+    "uLn",
+    "uFillTx",
+    "uFill",
+    "latin",
+    "ea",
+    "cs",
+    "sym",
+    "hlinkClick",
+    "hlinkMouseOver",
+    "rtl",
+    "extLst",
+];
+
+const AFTER_HIGHLIGHT: &[&str] = &[
     "uLnTx",
     "uLn",
     "uFillTx",

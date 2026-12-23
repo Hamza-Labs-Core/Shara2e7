@@ -1180,6 +1180,11 @@ impl ContextP<'_> {
                     value => matches!(value, "1" | "true"),
                 };
                 let italic = matches!(attr(&props, "i"), "1" | "true");
+                let marks = typography::Marks {
+                    underline: !matches!(attr(&props, "u"), "" | "none"),
+                    strike: editable::struck(&props),
+                    highlight: editable::highlight(self.theme, &props),
+                };
                 let text = if run.tag() == "br" {
                     "\n"
                 } else {
@@ -1201,6 +1206,7 @@ impl ContextP<'_> {
                         self.theme.color(r.child("solidFill")).unwrap_or(color),
                         i as u32 + 1,
                     );
+                    p.mark(marks);
                 }
             }
             paras.push(p);

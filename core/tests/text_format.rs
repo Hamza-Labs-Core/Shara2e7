@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Strikethrough, the highlight colour and exact sizes are read, edited, drawn
+//! and saved, and the parts of a text that nobody touched stay as they are.
+use samples::{Page, Parts, deck, shape, text, unzip, zip_up};
+use shara2e7_core::{
+    edit::{Arrived, DeckSession, Design, ElementKind, SlideAspect, TextRun},
+    open,
+    write::write_pptx_bytes,
+};
+
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+#[allow(dead_code)]
+#[path = "common/package.rs"]
+mod package;
+#[allow(dead_code)]
+mod samples;
+use package::Package;
+
+const SLIDE: &str = "ppt/slides/slide1.xml";
+const YELLOW: [u8; 4] = [0xff, 0xff, 0, 255];
+const PINK: [u8; 4] = [0xff, 0, 0xff, 255];
+const MARKED: &str = r#"<a:rPr lang="en-US" sz="1050" u="sng" strike="sngStrike"><a:solidFill><a:srgbClr val="1D4ED8"/></a:solidFill><a:highlight><a:srgbClr val="FFFF00"/></a:highlight><a:latin typeface="Quay"/><a:cs typeface="Marsa"/></a:rPr>"#;
+
+fn blank() -> DeckSession {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap()
+}
+
+/// A marked text beside a plain one, on one line.
+fn file() -> Parts {
+    let line = format!(
+        r#"<a:p><a:r>{MARKED}<a:t>Port ميناء</a:t></a:r><a:r><a:rPr lang="en-US" sz="1800"/><a:t> open</a:t></a:r></a:p>"#
+    );
+    let page = Page {
+        name: "marks",
+        objects: shape(2, [60, 60, 600, 300], "", &line),
+        ..Default::default()
+    };
+    deck(&write_pptx_bytes(&blank()).unwrap(), &[page])
+}
+
+fn read(parts: &Parts) -> DeckSession {
+    let deck = open(&zip_up(parts)).unwrap();
+    DeckSession::import(&deck, |_| panic!("a slide became a picture"))
+        .unwrap()
+        .0
+}
+
+fn save(name: &str, s: &DeckSession) -> Parts {
+    let bytes = write_pptx_bytes(s).unwrap();
+    if let Some(dir) = std::env::var_os("PPTX_OUT") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(name), &bytes).unwrap();
+    }
+    unzip(&bytes)
+}
+
+fn runs(s: &DeckSession, element: usize) -> Vec<TextRun> {
+    match &s.slides()[0].elements[element].kind {
+        ElementKind::Shape { paragraphs, .. } => paragraphs[0].runs.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn change(s: &mut DeckSession, edit: impl Fn(&mut TextRun)) {
+    let element = &s.slides()[0].elements[0];
+    let id = element.id;
+    let ElementKind::Shape { paragraphs, .. } = &element.kind else {
+        panic!()
+    };
+    let mut lines = paragraphs.clone();
+    lines
+        .iter_mut()
+        .flat_map(|line| &mut line.runs)
+        .for_each(edit);
+    s.set_shape_paragraphs(0, id, lines).unwrap();
+}
+
+#[test]
+fn marks_are_read() {
+    let s = read(&file());
+    let now = runs(&s, 0);
+    assert!(now[0].strike && now[0].underline);
+    assert_eq!(now[0].highlight, Some(YELLOW));
+    assert!((now[0].font_size - 10.5).abs() < 0.001);
+    let last = now.last().unwrap();
+    assert!(!last.strike && last.highlight.is_none());
+}
+
+#[test]
+fn an_edit_writes_only_the_marks_it_changes() {
+    // Another setting leaves them alone.
+    let mut s = read(&file());
+    change(&mut s, |run| run.bold = true);
+    let saved = save("marks-bold.pptx", &s);
+    let xml = text(&saved, SLIDE);
+    assert_eq!(xml.matches("<a:highlight>").count(), 1, "{xml}");
+    assert_eq!(xml.matches(r#"strike="sngStrike""#).count(), 1, "{xml}");
+
+    // All of the text gets them, and every value of the file is exact.
+    change(&mut s, |run| {
+        run.strike = true;
+        run.highlight = Some(PINK);
+        run.font_size = 12.5;
+        run.font.latin = Some("Harbour Sans".into());
+    });
+    let saved = save("marks-all.pptx", &s);
+    let xml = text(&saved, SLIDE);
+    assert_eq!(xml.matches(r#"strike="sngStrike""#).count(), 2, "{xml}");
+    assert_eq!(xml.matches(r#"sz="1250""#).count(), 2, "{xml}");
+    assert_eq!(xml.matches(r#"<a:srgbClr val="FF00FF"/>"#).count(), 2);
+    assert!(!xml.contains("FFFF00"), "{xml}");
+    let again = read(&saved);
+    for run in runs(&again, 0) {
+        assert!(run.strike && run.bold);
+        assert_eq!(run.highlight, Some(PINK));
+        assert_eq!(run.font.latin.as_deref(), Some("Harbour Sans"));
+    }
+    // The Arabic letters keep their own font.
+    assert_eq!(runs(&again, 0)[0].font.arabic.as_deref(), Some("Marsa"));
+
+    // And all of it goes again.
+    change(&mut s, |run| {
+        run.strike = false;
+        run.highlight = None;
+    });
+    let xml = text(&save("marks-none.pptx", &s), SLIDE);
+    assert!(
+        !xml.contains("highlight") && !xml.contains("sngStrike"),
+        "{xml}"
+    );
+}
+
+/// A file that can't be put together again is written from its objects.
+#[test]
+fn a_file_built_again_has_the_same_marks() {
+    let package = Package::plain().swap(
+        SLIDE,
+        "</a:solidFill></a:rPr>",
+        r#"</a:solidFill><a:highlight><a:srgbClr val="FFFF00"/></a:highlight></a:rPr>"#,
+    );
+    let mut s = package.import_apart();
+    assert_eq!(runs(&s, 0)[0].highlight, Some(YELLOW));
+    change(&mut s, |run| run.strike = true);
+    let saved = save("marks-apart.pptx", &s);
+    let now = runs(&read(&saved), 0);
+    assert!(now[0].strike);
+    assert_eq!(now[0].highlight, Some(YELLOW));
+}
+
+#[test]
+fn marks_travel_with_their_text() {
+    let from = read(&file());
+    let html = from
+        .copy_elements(0, &[from.slides()[0].elements[0].id])
+        .unwrap()
+        .html;
+    let mut to = blank();
+    let Arrived::Objects(ids) = to.paste(0, &html, Design::Keep).unwrap() else {
+        panic!()
+    };
+    let mut all = to.slides()[0].elements.iter();
+    let at = all.position(|el| el.id == ids[0]).unwrap();
+    let run = &runs(&read(&save("marks-pasted.pptx", &to)), at)[0];
+    assert!(run.strike && run.underline);
+    assert_eq!(run.highlight, Some(YELLOW));
+}
+
+#[test]
+fn a_slide_tells_the_colours_of_its_theme() {
+    let mut parts = file();
+    let theme = text(&parts, "ppt/theme/theme1.xml").to_owned();
+    let start = theme.find("<a:accent2>").unwrap();
+    let end = theme.find("</a:accent2>").unwrap();
+    let theme = format!(
+        r#"{}<a:accent2><a:srgbClr val="123456"/>{}"#,
+        &theme[..start],
+        &theme[end..]
+    );
+    parts.insert("ppt/theme/theme1.xml".into(), theme.into_bytes());
+    let colours = read(&parts).theme_colors(0);
+    assert_eq!(colours[5], [0x12, 0x34, 0x56, 255]);
+    // A new presentation has those it is saved with.
+    let new = blank();
+    let saved = read(&unzip(&write_pptx_bytes(&new).unwrap()));
+    assert_eq!(new.theme_colors(0), saved.theme_colors(0));
+}

@@ -8,6 +8,8 @@ export global Letters {
     /// keyboard has on other keys count only in the Arabic window.
     public pure function key(text: string) -> string {
         return text == "ش" ? "a" : text == "ؤ" ? "c" : text == "ي" ? "d" : text == "ب" ? "f"
+            : text == "لا" ? "b" : text == "ث" ? "e" : text == "ه" ? "i" : text == "ت" ? "j"
+            : text == "م" ? "l" : text == "ق" ? "r"
             : text == "ل" || text == "لأ" ? "g" : text == "ا" || text == "أ" ? "h"
             : text == "س" || text == "ٍ" ? "s" : text == "ع" || text == "‘" ? "u"
             : text == "ر" || (Tokens.rtl && text == "{") ? "v" : text == "ء" ? "x"

@@ -180,12 +180,24 @@ export component Swatches inherits Strip {
     in property <color> chosen;
     in property <bool> clearable;
     in property <bool> enabled: true;
+    /// The colours of a marker pen.
+    in property <bool> marker;
+    /// The colour is one of the row.
+    out property <bool> listed: chosen == colours[0] || chosen == colours[1] || chosen == colours[2] || chosen == colours[3]
+        || chosen == colours[4] || chosen == colours[5] || chosen == colours[6];
     callback picked(color);
     height: 26px; gap: 6px;
-    private property <[string]> names: Tokens.rtl
+    private property <[color]> colours: root.marker
+        ? [#ffff00, #00ff00, #00ffff, #ff00ff, #ff9900, #ff0000, #d3d3d3, #00000000]
+        : [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000];
+    private property <[string]> names: root.marker
+        ? (Tokens.rtl
+            ? ["أصفر", "أخضر فاتح", "فيروزي", "وردي", "برتقالي", "أحمر", "رمادي", "بلا تمييز"]
+            : ["Yellow", "Bright green", "Turquoise", "Pink", "Orange", "Red", "Grey", "No highlight"])
+        : Tokens.rtl
         ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا لون"]
         : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No colour"];
-    for c[i] in [#080808, #555555, #2686eb, #7057d6, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
+    for c[i] in root.colours: Rectangle {
         width: 20px; height: 20px; border-radius: 10px;
         visible: root.clearable || c != #00000000;
         opacity: root.enabled ? 1 : 0.4;

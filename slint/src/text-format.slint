@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: MPL-2.0
+// Any font of the computer, an exact size, and any colour, the way Jadawel has
+// them in its format pane.
+import { ListView } from "std-widgets.slint";
+import { Tokens, IconButton } from "@maktab-kit/kit.slint";
+import { Tool, Field, Caption } from "editor-controls.slint";
+import { SlideIcons } from "icons.slint";
+
+/// A colour that was typed as #RRGGBB.
+export struct TypedColour { valid: bool, colour: color }
+
+export global TextFormat {
+    /// The colours of the theme of this slide: two for backgrounds, each
+    /// followed by one for text, and six others.
+    in property <[color]> theme;
+    /// Changes when the fonts of the computer are read.
+    in property <int> revision;
+    /// The fonts with this in their name, the closest first.
+    pure callback fonts(string, int) -> [string];
+    /// Set "latin", "arabic", "size", "ink", "highlight", "fill", "stroke" or
+    /// "background". Gives what is wrong with the value, or nothing.
+    callback apply(string, string) -> string;
+    /// Read the colours of the theme for the dialog.
+    callback prepare();
+    pure callback hex(color) -> string;
+    pure callback typed(string) -> TypedColour;
+}
+
+component Entry inherits Field {
+    in property <string> name;
+    in property <string> hint;
+    in property <string> details;
+    in property <bool> enabled: true;
+    in property <TextHorizontalAlignment> align: left;
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted();
+    /// Up and Down, for a list below.
+    callback step(int);
+    public function start() { input.focus(); input.select-all(); }
+    height: 30px; clip: true;
+    border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
+    if root.hint != "" && input.text == "": Text {
+        x: 10px; width: parent.width - 20px; text: root.hint; color: Tokens.ink-muted; font-size: 12px;
+        horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center; accessible-role: none;
+    }
+    input := TextInput { selection-foreground-color: white;
+        x: 8px; width: parent.width - 16px; height: 100%;
+        color: Tokens.ink; font-size: 12px; vertical-alignment: center;
+        horizontal-alignment: root.align; enabled: root.enabled;
+        accessible-label: root.name; accessible-description: root.details;
+        edited => { root.edited(self.text); }
+        key-pressed(e) => {
+            if e.text == Key.Return { root.accepted(); return accept; }
+            if e.text == Key.UpArrow { root.step(-1); return accept; }
+            if e.text == Key.DownArrow { root.step(1); return accept; }
+            return reject;
+        }
+    }
+}
+
+/// The size of the text. It is applied with Enter.
+export component SizeField inherits Field {
+    in property <float> value;
+    in property <bool> enabled: true;
+    callback accepted(string);
+    width: 52px; height: 28px;
+    opacity: root.enabled ? 1 : 0.45;
+    border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
+    function reset() { input.text = root.enabled ? "" + (round(root.value * 10) / 10) : ""; }
+    changed value => { root.reset(); }
+    changed enabled => { root.reset(); }
+    input := TextInput { selection-foreground-color: white;
+        x: 4px; width: parent.width - 8px; height: 100%;
+        init => { root.reset(); }
+        color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
+        enabled: root.enabled;
+        accessible-label: Tokens.rtl ? "حجم الخط" : "Font size";
+        changed has-focus => { if self.has-focus { self.select-all(); } else { root.reset(); } }
+        accepted => { root.accepted(self.text); root.reset(); }
+    }
+}
+
+/// The name of a font. A click opens the fonts of the computer below it.
+export component FontPicker inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <bool> enabled: true;
+    in property <bool> open;
+    callback toggled();
+    callback chosen(string);
+    spacing: 4px;
+    Caption { text: root.name; }
+    Tool {
+        width: 100%; ghost: true; enabled: root.enabled;
+        label: root.value == "" ? (Tokens.rtl ? "الخط الافتراضي" : "Default font") : root.value;
+        description: root.name + ": " + self.label;
+        details: root.open ? (Tokens.rtl ? "القائمة مفتوحة" : "The list is open") : "";
+        trigger => { root.toggled(); }
+    }
+    if root.open: VerticalLayout {
+        property <[string]> found: TextFormat.fonts(looking.text, TextFormat.revision);
+        property <int> at: -1;
+        function pick(i: int) {
+            at = clamp(i, 0, found.length - 1);
+            if (at + 1) * 26px + list.content-y > list.height { list.content-y = list.height - (at + 1) * 26px; }
+            if at * 26px + list.content-y < 0px { list.content-y = -at * 26px; }
+        }
+        spacing: 4px;
+        looking := Entry {
+            name: Tokens.rtl ? "البحث عن خط" : "Find a font";
+            hint: self.name;
+            align: Tokens.rtl ? right : left;
+            details: at >= 0 && at < found.length ? found[at] : "";
+            enabled: root.enabled;
+            init => { self.start(); }
+            edited(text) => { at = text != "" && found.length > 0 ? 0 : -1; list.content-y = 0px; }
+            step(by) => { if found.length > 0 { pick(at + by); } }
+            accepted => {
+                if at >= 0 && at < found.length { root.chosen(found[at]); }
+                else if self.text != "" { root.chosen(self.text); }
+            }
+        }
+        if found.length == 0: Text {
+            text: Tokens.rtl ? "هذا الخط غير موجود على جهازك. اضغط Enter لاستخدام اسمه." : "Not on this computer. Press Enter to use the name.";
+            color: Tokens.ink-body; font-size: 12px; wrap: word-wrap;
+            horizontal-alignment: Tokens.rtl ? right : left;
+            accessible-live-region: polite;
+        }
+        list := ListView {
+            height: min(7, found.length) * 26px;
+            for family[i] in found: Rectangle {
+                height: 26px; border-radius: 4px;
+                background: i == at ? Tokens.accent-soft : area.has-hover ? Tokens.control : transparent;
+                accessible-role: list-item;
+                accessible-label: family;
+                accessible-item-selected: family == root.value;
+                accessible-action-default => { if root.enabled { root.chosen(family); } }
+                Text {
+                    x: 8px; width: parent.width - 16px; height: 100%;
+                    text: family; color: Tokens.ink; font-size: 12.5px; font-weight: family == root.value ? 600 : 400;
+                    vertical-alignment: center; horizontal-alignment: Tokens.rtl ? right : left; overflow: elide;
+                    accessible-role: none;
+                }
+                area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.chosen(family); } }
+            }
+        }
+    }
+}
+
+/// A heading with a button for any colour, and the current colour when it is
+/// not in the row below.
+export component ColourCaption inherits Rectangle {
+    in property <string> title;
+    in property <string> button;
+    in property <bool> enabled: true;
+    in property <bool> listed;
+    in property <color> colour;
+    callback more();
+    height: 24px;
+    Caption { x: 0px; y: 3px; width: 100%; text: root.title; }
+    if !root.listed && root.colour.alpha > 0: Rectangle {
+        x: Tokens.rtl ? 34px : parent.width - 52px; y: 3px; width: 18px; height: 18px;
+        border-radius: 9px; border-width: 2px; border-color: Tokens.accent; background: root.colour;
+        accessible-role: image; accessible-label: root.title + ": " + TextFormat.hex(root.colour);
+    }
+    IconButton {
+        x: Tokens.rtl ? 0px : parent.width - self.width; y: -2px;
+        icon: SlideIcons.palette; text: root.button; enabled: root.enabled;
+        clicked => { root.more(); }
+    }
+}
+
+/// Any colour: those of the theme first, then a table, a field of tones, and
+/// a code.
+export component ColourDialog inherits FocusScope {
+    in property <string> title;
+    in property <color> colour;
+    in property <string> message;
+    callback apply(string);
+    callback cancel();
+
+    private property <color> chosen;
+    private property <float> hue;
+    private property <float> strength;
+    private property <float> light;
+    private property <int> cell: -1;
+    private property <[color]> bases: [#6b7280, #b45309, #a16207, #4d7c0f, #047857, #0e7490, #1d4ed8, #6d28d9, #be185d, #b91c1c];
+    /// Ten of the theme, and sixty others.
+    pure function shade(index: int) -> color {
+        return index < 10 ? TextFormat.theme[index]
+            : mod(index, 10) == 0 ? [#ffffff, #e5e7eb, #9ca3af, #6b7280, #374151, #000000][floor(index / 10) - 1]
+            : index < 20 ? root.bases[mod(index, 10)].mix(white, 0.12)
+            : index < 30 ? root.bases[mod(index, 10)].mix(white, 0.28)
+            : index < 40 ? root.bases[mod(index, 10)].mix(white, 0.55)
+            : index < 50 ? root.bases[mod(index, 10)].mix(white, 0.8)
+            : index < 60 ? root.bases[mod(index, 10)]
+            : root.bases[mod(index, 10)].mix(black, 0.6);
+    }
+    pure function called(index: int) -> string {
+        return (index < 10 ? (Tokens.rtl ? "لون النسق " : "Theme color ") : "") + TextFormat.hex(root.shade(index));
+    }
+    function show(colour: color) {
+        root.chosen = colour;
+        root.hue = colour.to-hsv().hue;
+        root.strength = colour.to-hsv().saturation;
+        root.light = colour.to-hsv().value;
+        typed.text = TextFormat.hex(colour);
+    }
+    function pick-cell(index: int) {
+        root.cell = clamp(index, 0, 69);
+        root.show(root.shade(root.cell));
+    }
+    function pick-tone(strength: float, light: float) {
+        root.cell = -1;
+        root.strength = clamp(strength, 0, 1);
+        root.light = clamp(light, 0, 1);
+        root.chosen = hsv(root.hue, root.strength, root.light);
+        typed.text = TextFormat.hex(root.chosen);
+    }
+    function pick-hue(hue: float) {
+        root.hue = clamp(hue, 0, 359);
+        root.pick-tone(root.strength, root.light);
+    }
+    function confirm() { root.apply(typed.text); }
+
+    focus-on-click: false; focus-on-tab-navigation: false;
+    init => { root.show(root.colour); grid.focus(); }
+    // The keyboard stays inside while the dialog is open.
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { root.cancel(); return accept; }
+        if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
+            if grid.has-focus { ok.take-focus(); return accept; }
+        } else if e.text == Key.Tab && ok.focused { grid.focus(); return accept; }
+        return reject;
+    }
+    Rectangle {
+        background: Tokens.scrim;
+        TouchArea { scroll-event(ev) => { accept } }
+    }
+    Rectangle {
+        width: 340px; height: 470px;
+        background: Tokens.popover; border-width: 1px; border-color: Tokens.border-strong; border-radius: 10px;
+        accessible-role: groupbox; accessible-label: root.title;
+        Text {
+            x: 20px; y: 12px; width: parent.width - 40px; height: 28px;
+            text: root.title; color: Tokens.ink; font-size: 13.5px; font-weight: 600;
+            horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+        }
+        grid := FocusScope {
+            x: 20px; y: 46px; width: 300px; height: 174px;
+            accessible-role: list; accessible-item-count: 70;
+            accessible-label: (Tokens.rtl ? "الألوان" : "Colors") + (root.cell < 0 ? "" : " · " + root.called(root.cell));
+            key-pressed(ev) => {
+                if ev.text == Key.LeftArrow { root.pick-cell(root.cell + (Tokens.rtl ? 1 : -1)); return accept; }
+                if ev.text == Key.RightArrow { root.pick-cell(root.cell + (Tokens.rtl ? -1 : 1)); return accept; }
+                if ev.text == Key.UpArrow { if root.cell >= 10 { root.pick-cell(root.cell - 10); } return accept; }
+                if ev.text == Key.DownArrow { if root.cell < 60 { root.pick-cell(root.cell < 0 ? 0 : root.cell + 10); } return accept; }
+                if ev.text == Key.Return { root.confirm(); return accept; }
+                return reject;
+            }
+            if grid.has-focus: Rectangle {
+                x: -5px; y: -5px; width: parent.width + 10px; height: parent.height + 8px;
+                border-radius: 6px; border-width: 2px; border-color: Tokens.focus;
+            }
+            for i in 70: Rectangle {
+                x: (Tokens.rtl ? 9 - mod(i, 10) : mod(i, 10)) * 30px + 1px;
+                // The colours of the theme stand apart.
+                y: floor(i / 10) * 24px + (i < 10 ? 1px : 7px);
+                width: 28px; height: 21px; border-radius: 4px; background: root.shade(i);
+                border-width: root.cell == i ? 2px : 1px; border-color: root.cell == i ? Tokens.accent : Tokens.border-control;
+                accessible-role: list-item; accessible-label: root.called(i); accessible-item-selected: root.cell == i;
+                accessible-action-default => { root.pick-cell(i); }
+                TouchArea { mouse-cursor: pointer; clicked => { root.pick-cell(i); } double-clicked => { root.confirm(); } }
+            }
+        }
+        tone := FocusScope {
+            x: 20px; y: 232px; width: 300px; height: 108px;
+            accessible-role: slider; accessible-label: Tokens.rtl ? "درجة اللون" : "Tone";
+            accessible-value: TextFormat.hex(root.chosen);
+            key-pressed(ev) => {
+                if ev.text == Key.LeftArrow { root.pick-tone(root.strength - 0.02, root.light); return accept; }
+                if ev.text == Key.RightArrow { root.pick-tone(root.strength + 0.02, root.light); return accept; }
+                if ev.text == Key.UpArrow { root.pick-tone(root.strength, root.light + 0.02); return accept; }
+                if ev.text == Key.DownArrow { root.pick-tone(root.strength, root.light - 0.02); return accept; }
+                if ev.text == Key.Return { root.confirm(); return accept; }
+                return reject;
+            }
+            Rectangle {
+                border-radius: 6px; clip: true;
+                Rectangle { background: @linear-gradient(90deg, #ffffff 0%, hsv(root.hue, 1, 1) 100%); }
+                Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+                Rectangle {
+                    x: root.strength * parent.width - 7px; y: (1 - root.light) * parent.height - 7px;
+                    width: 14px; height: 14px; border-radius: 7px; border-width: 2px; border-color: white; background: root.chosen;
+                }
+            }
+            Rectangle { border-radius: 6px; border-width: tone.has-focus ? 2px : 1px; border-color: tone.has-focus ? Tokens.focus : Tokens.border-control; }
+            TouchArea {
+                function go() { root.pick-tone(self.mouse-x / self.width, 1 - self.mouse-y / self.height); }
+                pointer-event(ev) => { if ev.kind == PointerEventKind.down { self.go(); } }
+                moved => { if self.pressed { self.go(); } }
+            }
+        }
+        hues := FocusScope {
+            x: 20px; y: 350px; width: 300px; height: 16px;
+            accessible-role: slider; accessible-label: Tokens.rtl ? "اللون" : "Hue";
+            accessible-value: round(root.hue); accessible-value-minimum: 0; accessible-value-maximum: 359;
+            key-pressed(ev) => {
+                if ev.text == Key.LeftArrow || ev.text == Key.DownArrow { root.pick-hue(root.hue - 3); return accept; }
+                if ev.text == Key.RightArrow || ev.text == Key.UpArrow { root.pick-hue(root.hue + 3); return accept; }
+                if ev.text == Key.Return { root.confirm(); return accept; }
+                return reject;
+            }
+            Rectangle {
+                border-radius: 8px; border-width: hues.has-focus ? 2px : 1px; border-color: hues.has-focus ? Tokens.focus : Tokens.border-control;
+                background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+            }
+            Rectangle {
+                x: root.hue / 360 * (parent.width - 14px); y: 1px; width: 14px; height: 14px; border-radius: 7px;
+                border-width: 2px; border-color: white; background: hsv(root.hue, 1, 1);
+            }
+            TouchArea {
+                function go() { root.pick-hue(self.mouse-x / self.width * 360); }
+                pointer-event(ev) => { if ev.kind == PointerEventKind.down { self.go(); } }
+                moved => { if self.pressed { self.go(); } }
+            }
+        }
+        Rectangle {
+            x: Tokens.rtl ? 202px : 20px; y: 378px; width: 118px; height: 30px; border-radius: 6px;
+            border-width: 1px; border-color: Tokens.border-control; background: root.chosen;
+        }
+        typed := Entry {
+            x: Tokens.rtl ? 20px : 146px; y: 378px; width: 174px;
+            name: Tokens.rtl ? "رمز اللون" : "Color code";
+            edited(text) => {
+                if TextFormat.typed(text).valid {
+                    root.cell = -1;
+                    root.chosen = TextFormat.typed(text).colour;
+                    root.hue = root.chosen.to-hsv().hue;
+                    root.strength = root.chosen.to-hsv().saturation;
+                    root.light = root.chosen.to-hsv().value;
+                }
+            }
+            accepted => { root.confirm(); }
+        }
+        if root.message != "": Text {
+            x: 20px; y: 410px; width: 300px; height: 16px; font-size: 11px; color: Tokens.err-ink; text: root.message;
+            horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+            accessible-live-region: polite;
+        }
+        Tool { x: Tokens.rtl ? 136px : 94px; y: 428px; width: 110px; ghost: true; label: Tokens.rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel(); } }
+        ok := Tool { x: Tokens.rtl ? 20px : 210px; y: 428px; width: 110px; primary: true; label: Tokens.rtl ? "تطبيق" : "Apply"; trigger => { root.confirm(); } }
+    }
+}

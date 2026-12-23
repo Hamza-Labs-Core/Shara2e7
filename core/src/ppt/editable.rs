@@ -172,6 +172,16 @@ fn collect<'a>(
     true
 }
 
+/// Whether a line goes through text with these properties.
+pub(super) fn struck(props: &[N]) -> bool {
+    matches!(attr(props, "strike"), "sngStrike" | "dblStrike")
+}
+
+/// The colour behind text with these properties.
+pub(super) fn highlight(theme: &Theme, props: &[N]) -> Option<[u8; 4]> {
+    theme.color(first(props, "highlight"))
+}
+
 fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
     theme.color(node.child("solidFill"))
 }
@@ -188,7 +198,7 @@ pub(super) fn crop_of(cut: N) -> Crop {
 
 fn unsupported(n: N, theme: &Theme) -> bool {
     match n.tag() {
-        "solidFill" => {
+        "solidFill" | "highlight" => {
             theme.color(n).is_none()
                 || n.children().filter(Node::is_element).any(|base| {
                     base.children().filter(Node::is_element).count() > 64
@@ -237,7 +247,7 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         "srcRect" => !crop_of(n).valid(),
         "custGeom" | "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart"
         | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "duotone" | "prstDash"
-        | "custDash" | "headEnd" | "tailEnd" | "highlight" | "scene3d" | "sp3d" => true,
+        | "custDash" | "headEnd" | "tailEnd" | "scene3d" | "sp3d" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -373,6 +383,8 @@ pub(super) fn paragraphs(
                 bold: matches!(attr(&end, "b"), "1" | "true"),
                 italic: matches!(attr(&end, "i"), "1" | "true"),
                 underline: attr(&end, "u") == "sng",
+                strike: struck(&end),
+                highlight: highlight(theme, &end),
                 font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
                 color: end
                     .into_iter()
@@ -410,6 +422,8 @@ pub(super) fn paragraphs(
                             bold: matches!(attr(&pr, "b"), "1" | "true"),
                             italic: matches!(attr(&pr, "i"), "1" | "true"),
                             underline: attr(&pr, "u") == "sng",
+                            strike: struck(&pr),
+                            highlight: highlight(theme, &pr),
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
                             color: pr
                                 .into_iter()

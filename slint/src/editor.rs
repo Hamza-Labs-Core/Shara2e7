@@ -19,6 +19,7 @@ use std::{
 
 mod finder;
 mod fonts;
+mod format;
 mod objects;
 mod opened;
 mod pictures;
@@ -92,10 +93,14 @@ fn text_style(lines: &[TextParagraph], s: &mut Selection) {
         TextAlign::Justify => 3,
     };
     if let Some(r) = p.runs.first() {
-        s.font_name = r.font.shown(&r.text, p.rtl).unwrap_or_default().into();
+        let latin = r.font.latin.as_deref().unwrap_or_default();
+        s.latin_font = latin.into();
+        s.arabic_font = r.font.arabic.as_deref().unwrap_or(latin).into();
         s.bold = r.bold;
         s.italic = r.italic;
         s.underline = r.underline;
+        s.strike = r.strike;
+        s.highlight = r.highlight.map(color).unwrap_or_default();
         s.ink = color(r.color);
         s.size = r.font_size;
     }
@@ -512,6 +517,7 @@ impl State {
                             Left => p.align = TextAlign::Left,
                             Center => p.align = TextAlign::Center,
                             Right => p.align = TextAlign::Right,
+                            Justify => p.align = TextAlign::Justify,
                             Bullet => p.bullet = !now.bullet,
                             _ => {
                                 for run in &mut p.runs {
@@ -521,6 +527,7 @@ impl State {
                                         Bold => run.bold = !now.bold,
                                         Italic => run.italic = !now.italic,
                                         Underline => run.underline = !now.underline,
+                                        Strikethrough => run.strike = !now.strike,
                                         Larger => run.font_size = (run.font_size + 2.).min(400.),
                                         Smaller => run.font_size = (run.font_size - 2.).max(4.),
                                         _ => {}
@@ -540,16 +547,17 @@ impl State {
         if kind == Paint::Background {
             return self.deck.set_slide_background(self.index, value);
         }
-        if kind == Paint::Ink {
+        let next = (c.alpha() != 0).then_some(value);
+        if matches!(kind, Paint::Ink | Paint::Highlight) {
             return self.paragraphs(false, |lines| {
-                for p in lines {
-                    for r in &mut p.runs {
-                        r.color = value;
+                for r in lines.iter_mut().flat_map(|p| &mut p.runs) {
+                    match kind {
+                        Paint::Ink => r.color = value,
+                        _ => r.highlight = next,
                     }
                 }
             });
         }
-        let next = (c.alpha() != 0).then_some(value);
         let index = self.index;
         let slide = self.current();
         let changes: Vec<_> = slide
@@ -981,6 +989,7 @@ fn editor_internal(
         true
     });
     finder::install(&ui, &state);
+    format::install(&ui, &state);
     pictures::install(&ui, &state);
     objects::install(
         &ui,

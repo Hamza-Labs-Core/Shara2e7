@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Fonts by name, exact sizes and any colour, from the controls that people
+//! use, with the keyboard and by the names a screen reader says.
+use i_slint_backend_testing::ElementHandle;
+use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_slint::{Command, EditorWindow, Paint, TextFormat, editor};
+use slint::{
+    Color, ComponentHandle, Global, LogicalSize, Model, SharedString,
+    platform::{Key, WindowEvent},
+};
+
+fn press(ui: &EditorWindow, keys: &[SharedString]) {
+    for text in keys {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    }
+    for text in keys.iter().rev() {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+    }
+}
+
+fn write(ui: &EditorWindow, text: &str) {
+    for c in text.chars() {
+        press(ui, &[c.into()]);
+    }
+}
+
+fn find(ui: &EditorWindow, label: &str) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.size().width > 0.)
+        .unwrap_or_else(|| panic!("no {label}"))
+}
+
+fn shown(ui: &EditorWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(ui, label).any(|e| e.size().width > 0.)
+}
+
+fn window() -> EditorWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let ui = editor(deck, None).unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1440., 1400.));
+    ui.show().unwrap();
+    ui.set_more_open(true);
+    ui.set_inspector_open(true);
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed("Port ميناء".into());
+    ui
+}
+
+#[test]
+fn each_script_gets_its_own_font() {
+    let ui = window();
+    let now = match ui.get_selection().latin_font {
+        name if name.is_empty() => "Default font".into(),
+        name => name,
+    };
+    find(&ui, &format!("Latin font: {now}")).invoke_accessible_default_action();
+    assert_eq!(ui.get_fonts_open(), 1);
+    // The search has the keyboard at once.
+    write(&ui, "alex");
+    let names = TextFormat::get(&ui).invoke_fonts("alex".into(), 0);
+    assert_eq!(names.iter().collect::<Vec<_>>(), ["Alexandria"]);
+    assert!(shown(&ui, "Alexandria"));
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_fonts_open(), 0);
+    let s = ui.get_selection();
+    assert_eq!(s.latin_font, "Alexandria");
+
+    // A name that is not on this computer is used as it is typed.
+    ui.invoke_palette_run(83);
+    assert_eq!(ui.get_fonts_open(), 2);
+    write(&ui, "Marsa Nonesuch");
+    press(&ui, &[Key::Return.into()]);
+    let s = ui.get_selection();
+    assert_eq!(s.arabic_font, "Marsa Nonesuch");
+    assert_eq!(s.latin_font, "Alexandria");
+
+    // Escape closes the list and changes nothing.
+    ui.invoke_palette_run(82);
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(ui.get_fonts_open(), 0);
+    assert_eq!(ui.get_selection().latin_font, "Alexandria");
+    ui.invoke_action(Command::Undo);
+    assert_ne!(ui.get_selection().arabic_font, "Marsa Nonesuch");
+}
+
+#[test]
+fn sizes_are_exact_and_wrong_ones_are_explained() {
+    let ui = window();
+    let apply = |kind: &str, value: &str| {
+        TextFormat::get(&ui)
+            .invoke_apply(kind.into(), value.into())
+            .to_string()
+    };
+    assert_eq!(apply("size", "10.5"), "");
+    assert_eq!(ui.get_selection().size, 10.5);
+    assert_eq!(apply("size", "٣٦"), "");
+    assert_eq!(ui.get_selection().size, 36.);
+    assert_eq!(apply("size", "900"), "Type a size from 4 to 400.");
+    assert_eq!(ui.get_selection().size, 36.);
+    assert_eq!(apply("ink", "blue"), "Type a color such as #1D4ED8.");
+    ui.set_ui_rtl(true);
+    assert_eq!(apply("size", "0"), "اكتب حجمًا من 4 إلى 400.");
+    assert!(shown(&ui, "حجم الخط"));
+}
+
+#[test]
+fn any_colour_for_the_text_and_behind_it() {
+    let ui = window();
+    find(&ui, "More text colors").invoke_accessible_default_action();
+    assert_eq!(ui.get_colouring(), "ink");
+    assert!(shown(&ui, "Text color"));
+    // The colours of the theme come first.
+    let theme: Vec<_> = TextFormat::get(&ui).get_theme().iter().collect();
+    assert_eq!(theme.len(), 10);
+    press(&ui, &[Key::RightArrow.into()]);
+    press(&ui, &[Key::RightArrow.into()]);
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_colouring(), "");
+    assert_eq!(ui.get_selection().ink, theme[1]);
+
+    ui.invoke_palette_run(78);
+    assert_eq!(ui.get_colouring(), "highlight");
+    assert_eq!(
+        TextFormat::get(&ui).invoke_apply("highlight".into(), "#12ab34".into()),
+        ""
+    );
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(ui.get_colouring(), "");
+    let green = Color::from_rgb_u8(0x12, 0xab, 0x34);
+    assert_eq!(ui.get_selection().highlight, green);
+    ui.invoke_paint(Paint::Highlight, Color::from_argb_u8(0, 0, 0, 0));
+    assert_eq!(ui.get_selection().highlight.alpha(), 0);
+
+    // The page behind the dialog does not get the keys.
+    let before = ui.get_selection();
+    ui.invoke_palette_run(77);
+    press(&ui, &[Key::Delete.into()]);
+    for _ in 0..12 {
+        press(&ui, &[Key::Tab.into()]);
+    }
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(ui.get_selection(), before);
+}
+
+#[test]
+fn letters_of_both_keyboards_format_the_text() {
+    let ui = window();
+    let control = |key: &str| press(&ui, &[Key::Control.into(), key.into()]);
+    press(&ui, &[Key::Escape.into()]);
+    ui.invoke_sweep(0., 0., 960., 540., false);
+    let was = ui.get_selection();
+    assert!(was.active);
+    control("b");
+    control("ه");
+    control("u");
+    let s = ui.get_selection();
+    assert_eq!(
+        (s.bold, s.italic, s.underline),
+        (!was.bold, !was.italic, !was.underline)
+    );
+    for (key, place) in [("e", 1), ("j", 3), ("م", 0), ("r", 2)] {
+        control(key);
+        assert_eq!(ui.get_selection().alignment, place, "{key}");
+    }
+    find(&ui, "Strikethrough").invoke_accessible_default_action();
+    assert!(ui.get_selection().strike);
+    find(&ui, "Justify").invoke_accessible_default_action();
+    assert_eq!(ui.get_selection().alignment, 3);
+}

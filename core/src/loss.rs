@@ -159,8 +159,8 @@ impl LossKind {
                 "تباعد الأسطر والفقرات وعلامات الجدولة",
             ),
             TextEffects => (
-                "Strikethrough, superscript and other text effects",
-                "الشطب والنص المرتفع وتأثيرات النص الأخرى",
+                "Superscript, letter spacing and other text effects",
+                "النص المرتفع وتباعد الحروف وتأثيرات النص الأخرى",
             ),
             LineBreaks => ("Line breaks inside paragraphs", "فواصل الأسطر داخل الفقرات"),
             BoxSettings => (
@@ -708,7 +708,7 @@ impl Scan<'_> {
             match name {
                 "sz" | "b" | "i" | "dirty" | "err" | "smtClean" | "smtId" | "bmk" | "kumimoji" => {}
                 "u" if matches!(value, "none" | "sng") => {}
-                "strike" if value == "noStrike" => {}
+                "strike" if matches!(value, "noStrike" | "sngStrike") => {}
                 "cap" if value == "none" => {}
                 "baseline" | "spc" if number(value, 1.) == 0. || value == "0%" => {}
                 "normalizeH" if matches!(value, "0" | "false") => {}
@@ -730,9 +730,14 @@ impl Scan<'_> {
                 "latin" | "cs" | "ea" => {}
                 "sym" => self.lost(Fonts),
                 "solidFill" => self.element(c),
+                "highlight" => {
+                    for colour in elements(c) {
+                        self.element(colour);
+                    }
+                }
                 "effectLst" if elements(c).next().is_none() => {}
                 "ln" | "effectLst" | "effectDag" | "uLnTx" | "uLn" | "uFillTx" | "uFill"
-                | "highlight" | "rtl" => self.lost(TextEffects),
+                | "rtl" => self.lost(TextEffects),
                 "hlinkClick" | "hlinkMouseOver" => self.lost(Links),
                 "extLst" => self.extensions(c),
                 _ => self.lost(Other),

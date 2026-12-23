@@ -22,6 +22,17 @@ pub struct Paragraph {
     pub align: String,
     pub spans: Vec<Span>,
     pub colors: Vec<Color>,
+    /// The lines and the colour behind each of the spans.
+    #[doc(hidden)]
+    pub marks: Vec<Marks>,
+}
+/// What is drawn with the letters of a text besides them.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Marks {
+    pub underline: bool,
+    pub strike: bool,
+    pub highlight: Option<Color>,
 }
 impl Paragraph {
     pub fn new(size: f32, rtl: bool) -> Self {
@@ -42,6 +53,7 @@ impl Paragraph {
             align: String::new(),
             spans: vec![],
             colors: vec![],
+            marks: vec![],
         }
     }
     /// Add text. The parts of one run of the file have its number in `run`, so
@@ -62,6 +74,14 @@ impl Paragraph {
             },
         });
         self.colors.push(color);
+        self.marks.push(Marks::default());
+    }
+
+    /// Mark the text that was added last.
+    pub fn mark(&mut self, marks: Marks) {
+        if let Some(last) = self.marks.last_mut() {
+            *last = marks;
+        }
     }
 }
 struct Pen<'a>(&'a mut PathBuilder, f32, f32, f32);
@@ -147,6 +167,102 @@ struct PlacedLine {
     y: f32,
     span_offset: usize,
     line: nosos_text::Line,
+}
+
+/// A filled box from left, top, right and bottom.
+fn block(role: PresetPathFill, paint: Color, [l, t, r, b]: [f32; 4]) -> Option<Item> {
+    let area = usvg::tiny_skia_path::Rect::from_ltrb(l, t, r, b)?;
+    Some(Item::Shape(Shape {
+        role,
+        rule: FillRule::Winding,
+        path: PathBuilder::from_rect(area),
+        fill: Some(Fill::Solid(paint)),
+        stroke: None,
+    }))
+}
+
+impl PlacedLine {
+    /// The marked spans on this line, with their colour and where they are.
+    fn marked<'a>(
+        &'a self,
+        p: &'a Paragraph,
+    ) -> impl Iterator<Item = (Marks, Color, Style, std::ops::Range<f32>)> + 'a {
+        let start = self.start.unwrap_or(p.text.len());
+        let line = self.line.range.clone();
+        let text = p.text.get(start + line.start..start + line.end);
+        // The space a line breaks at is not part of it.
+        let end = line.start + text.map_or(0, |text| text.trim_end().len());
+        p.spans
+            .iter()
+            .zip(&p.marks)
+            .zip(&p.colors)
+            .filter(|((_, marks), _)| **marks != Marks::default())
+            .flat_map(move |((span, marks), color)| {
+                let from = span.range.start.max(start) - start;
+                let to = span.range.end.max(start) - start;
+                let part = from.max(line.start)..to.min(end);
+                let areas = if part.is_empty() {
+                    vec![]
+                } else {
+                    self.line.selection(part)
+                };
+                let shift = self.x;
+                areas
+                    .into_iter()
+                    .map(move |x| (*marks, *color, span.style, shift + x.start..shift + x.end))
+            })
+    }
+
+    /// The colours behind the text. `y` is where its letters stand.
+    fn behind(&self, p: &Paragraph, y: f32) -> Vec<Item> {
+        let (top, bottom) = (y - self.line.metrics.ascent, y + self.line.metrics.descent);
+        let mut areas: Vec<_> = self
+            .marked(p)
+            .filter_map(|(marks, _, _, x)| Some((marks.highlight?, x)))
+            .collect();
+        areas.sort_by(|a, b| a.1.start.total_cmp(&b.1.start));
+        // Neighbours of one colour are one box, so that no seam shows.
+        areas.dedup_by(|next, last| {
+            let one = next.0 == last.0 && next.1.start <= last.1.end + 0.1;
+            if one {
+                last.1.end = last.1.end.max(next.1.end);
+            }
+            one
+        });
+        areas
+            .into_iter()
+            // For the dark page this is a shape and no text.
+            .filter_map(|(paint, x)| {
+                let area = [x.start, top, x.end, bottom];
+                block(PresetPathFill::Normal, paint, area)
+            })
+            .collect()
+    }
+
+    /// The lines under the text and through it.
+    fn strokes(&self, p: &Paragraph, y: f32) -> Vec<Item> {
+        let mut out = vec![];
+        for (marks, color, style, x) in self.marked(p) {
+            let metrics = style.font.metrics(style.size);
+            let thick = metrics.underline_thickness.max(style.size / 40.);
+            let mut line = |middle: f32| {
+                let area = [x.start, middle - thick / 2., x.end, middle + thick / 2.];
+                out.extend(block(PresetPathFill::None, color, area));
+            };
+            if marks.underline {
+                line(y + metrics.underline);
+            }
+            if marks.strike {
+                let through = style.font.try_face().and_then(|face| {
+                    let at = face.strikeout_metrics()?.position;
+                    Some(f32::from(at) * style.size / f32::from(face.units_per_em()))
+                });
+                // Some fonts have a zero there, which is no place for it.
+                line(y - through.filter(|up| *up > 0.).unwrap_or(style.size * 0.28));
+            }
+        }
+        out
+    }
 }
 
 fn space_advance(style: Style) -> f32 {
@@ -451,8 +567,14 @@ pub fn layout(
                 _ => 0.,
             }
     };
+    // Behind all of the text: a colour must not cover the line above.
+    for placed in &lines {
+        let y = b.y + dy + placed.y;
+        s.page.items.extend(placed.behind(&paras[placed.para], y));
+    }
     for mut placed in lines {
         let glyphs = std::mem::take(&mut placed.line.glyphs);
+        let strokes = placed.strokes(&paras[placed.para], b.y + dy + placed.y);
         if let Some(start) = placed.start {
             let (ascent, descent) = (placed.line.metrics.ascent, placed.line.metrics.descent);
             s.lines.push(TextLine {
@@ -500,6 +622,7 @@ pub fn layout(
                 }))
             }
         }
+        s.page.items.extend(strokes);
     }
     s.paragraphs.extend(paras);
     Ok(())

@@ -86,11 +86,11 @@ Press <kbd>Enter</kbd> in the text for a new paragraph.
 
 Select a text box or a shape first. Text in a table cannot be formatted.
 
-- **Bold**, **Italic** and **Underline** are in the **More** row. They apply to all the text of the object.
-- Click **Larger text** or **Smaller text** to change the size by 2 pt. The size shows between them.
-- Click the font name under **Text** in the inspector, then choose **Noto Naskh Arabic** or **Alexandria**. This sets the font of Latin and Arabic letters. The inspector shows the font of the first letters. A font for Chinese, Japanese or Korean text stays as it is.
+- **Bold**, **Italic**, **Underline** and **Strikethrough** are in the **More** row. They apply to all the text of the object.
+- To set an exact size, click the number in the **More** row, type a size from 4 to 400, such as `10.5`, and press <kbd>Enter</kbd>. **Larger text** and **Smaller text** change the size by 2 pt.
+- Latin and Arabic letters each have their own font. Click the name under **Latin font** or **Arabic font** in the inspector. All the fonts of this computer are in the list. Type a part of the name to find one, then click it, or choose it with the arrow keys and press <kbd>Enter</kbd>. You can also type the name of a font that is not on this computer. A font for Chinese, Japanese or Korean text stays as it is.
 - Click **Text right to left** or **Text left to right** for the direction.
-- Click **Align right**, **Align center** or **Align left**.
+- Click **Align right**, **Align center**, **Align left** or **Justify**. Justified text fills the whole width of its lines.
 - Click **Bulleted list** to turn bullets on or off.
 
 ## Colours
@@ -98,10 +98,18 @@ Select a text box or a shape first. Text in a table cannot be formatted.
 In the inspector, click a colour:
 
 - **Ink** changes the colour of the text.
+- **Highlight** is the colour behind the text. Click **No highlight** to remove it.
 - **Fill** and **Stroke** change the inside and the outline of a shape. Click **No colour** to remove them.
 - **Slide background** changes the background of the slide.
 
-The colours are **Black**, **Grey**, **Blue**, **Purple**, **Green**, **Orange** and **White**.
+For any other colour, click the palette button beside the heading. The box that opens has:
+
+- the ten colours of the theme of this slide, in the first row,
+- sixty other colours,
+- a field and a strip to mix a colour, with the mouse or the arrow keys,
+- a box for a code such as `#1D4ED8`.
+
+Click **Apply** to use the colour. A theme colour is used as it is now: it does not change when the theme changes later.
 
 ## If an edit is not made
 

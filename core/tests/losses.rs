@@ -152,7 +152,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
         &[(Spacing, &[1])],
     );
     for effect in [
-        r#"strike="sngStrike""#,
+        r#"strike="dblStrike""#,
         r#"baseline="30000""#,
         r#"cap="all""#,
         r#"u="dbl""#,

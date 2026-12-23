@@ -253,6 +253,17 @@ pub fn wait_for_fonts() {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wait_for_fonts() {}
 
+/// The fonts a person can choose, in the order of their names: those the app
+/// brings, and those of this computer once they are read.
+pub fn font_names() -> Vec<String> {
+    let mut names: Vec<String> = ["Alexandria", "Noto Naskh Arabic"].map(String::from).into();
+    #[cfg(not(target_arch = "wasm32"))]
+    names.extend(installed::names());
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
 /// Whether slides are drawn with the fonts of this computer now.
 pub(crate) fn installed_fonts() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
