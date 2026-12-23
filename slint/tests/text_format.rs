@@ -37,7 +37,11 @@ fn shown(ui: &EditorWindow, label: &str) -> bool {
 }
 
 fn window() -> EditorWindow {
-    i_slint_backend_testing::init_no_event_loop();
+    // A thread has one backend for all its windows.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
     let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let ui = editor(deck, None).unwrap();
     ui.set_ui_rtl(false);
@@ -239,20 +243,75 @@ fn shortcuts_stay_out_of_other_text() {
     assert_eq!(ui.get_selection().italic, was.italic);
 }
 
+/// End is where the text ends, and not the right side of the line, which is
+/// the start of an Arabic word.
 #[test]
 fn text_is_formatted_while_it_is_written() {
+    for (text, done) in [
+        ("Port", "Port12"),
+        ("Port ميناء", "Port ميناء12"),
+        ("ميناء", "ميناء12"),
+        ("ميناء Port", "ميناء Port12"),
+        ("ميناء 7", "ميناء 712"),
+    ] {
+        let ui = window();
+        let control = |key: &str| press(&ui, &[Key::Control.into(), key.into()]);
+        ui.invoke_text_changed(text.into());
+        let was = ui.get_selection();
+        ui.invoke_write_here();
+        assert!(ui.get_inline_open());
+        press(&ui, &[Key::End.into()]);
+        write(&ui, "1");
+        control("b");
+        write(&ui, "2");
+        assert!(ui.get_inline_open() && !ui.get_canvas_has_focus());
+        assert_eq!(ui.get_selection().bold, !was.bold);
+        assert_eq!(ui.get_body(), done);
+        press(&ui, &[Key::Home.into()]);
+        write(&ui, "3");
+        assert_eq!(ui.get_body(), format!("3{done}"));
+        // With Shift, what is on the way is chosen, and typed over.
+        press(&ui, &[Key::Shift.into(), Key::End.into()]);
+        write(&ui, "4");
+        assert_eq!(ui.get_body(), "34");
+    }
+}
+
+/// The caret stays where it is when the text gets another look.
+#[test]
+fn formatting_in_the_middle_of_an_arabic_word() {
     let ui = window();
-    let control = |key: &str| press(&ui, &[Key::Control.into(), key.into()]);
-    // End is where the line ends on the screen, so of one direction only.
-    ui.invoke_text_changed("Port".into());
-    let was = ui.get_selection();
+    ui.invoke_text_changed("ميناء".into());
     ui.invoke_write_here();
-    assert!(ui.get_inline_open());
-    press(&ui, &[Key::End.into()]);
-    write(&ui, "1");
-    control("b");
-    write(&ui, "2");
-    assert!(ui.get_inline_open() && !ui.get_canvas_has_focus());
-    assert_eq!(ui.get_selection().bold, !was.bold);
-    assert_eq!(ui.get_body(), "Port12");
+    press(&ui, &[Key::Home.into()]);
+    // Slint's right arrow goes on in the text.
+    press(&ui, &[Key::RightArrow.into()]);
+    press(&ui, &[Key::RightArrow.into()]);
+    write(&ui, "ا");
+    for key in ["b", "ه", "e"] {
+        press(&ui, &[Key::Control.into(), key.into()]);
+    }
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميابناء");
+}
+
+/// Nothing runs behind a dialog.
+#[test]
+fn commands_wait_for_the_dialog() {
+    let ui = window();
+    let slides = ui.get_count();
+    ui.invoke_palette_run(77);
+    assert_eq!(ui.get_colouring(), "ink");
+    for id in [0, 6, 21, 49, 78, 101] {
+        ui.invoke_palette_run(id);
+    }
+    assert_eq!(ui.get_colouring(), "ink");
+    assert_eq!(ui.get_count(), slides);
+    assert!(!ui.get_writing() && ui.get_dirty());
+    for name in ["File", "Save"] {
+        assert_eq!(find(&ui, name).accessible_enabled(), Some(false), "{name}");
+    }
+    press(&ui, &[Key::Escape.into()]);
+    ui.invoke_palette_run(6);
+    assert_eq!(ui.get_count(), slides + 1);
 }

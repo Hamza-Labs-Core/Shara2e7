@@ -110,6 +110,8 @@ export component TitleBar inherits Rectangle {
     /// Show the quick-save button (only for apps that save documents).
     in property <bool> show-save;
     /// Show the File menu, also while nothing can be saved.
+    /// A dialog waits for its answer: nothing else runs behind it.
+    in property <bool> asking;
     in property <bool> show-file;
     /// Show the language button (only for apps that switch Arabic and English).
     in property <bool> show-language;
@@ -164,6 +166,7 @@ export component TitleBar inherits Rectangle {
 
     /// Open the command palette with an empty query (the field and Ctrl+K).
     public function open-palette() {
+        if root.asking { return; }
         RecentFiles.refresh();
         root.query = "";
         root.chosen = 0;
@@ -231,7 +234,7 @@ export component TitleBar inherits Rectangle {
         }
         Rectangle { width: 1px; height: 16px; background: Tokens.border-card; }
         if root.show-file: Button {
-            width: 28px; label: KitText.file-menu;
+            width: 28px; label: KitText.file-menu; enabled: !root.asking;
             trigger => { file-menu.show(); }
             Icon { x: 6px; y: 6px; width: 16px; height: 16px; icon: SlideIcons.file; color: Tokens.ink; }
             file-menu := FileMenu {
@@ -243,7 +246,7 @@ export component TitleBar inherits Rectangle {
         }
         if root.show-save: IconButton {
             icon: AppIcons.save;
-            text: KitText.save;
+            text: KitText.save; enabled: !root.asking;
             clicked => { root.save(); }
         }
         title := Rectangle {

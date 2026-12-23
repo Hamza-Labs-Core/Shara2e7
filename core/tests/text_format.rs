@@ -184,6 +184,10 @@ fn an_empty_line_keeps_its_look() {
             "run",
             r#"<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t></a:t></a:r></a:p>"#,
         ),
+        (
+            "runs",
+            r#"<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t></a:t></a:r><a:r><a:rPr lang="ar-EG" b="1"/><a:t></a:t></a:r></a:p>"#,
+        ),
     ] {
         let page = Page {
             name: "empty",

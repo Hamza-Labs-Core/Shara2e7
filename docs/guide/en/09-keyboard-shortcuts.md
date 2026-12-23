@@ -22,6 +22,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | Keys | Action |
 | --- | --- |
 | <kbd>Enter</kbd> | New paragraph in the text |
+| <kbd>Home</kbd>, <kbd>End</kbd> | Start, end of the line. In text with Arabic letters: of the paragraph |
 
 ## Edit
 

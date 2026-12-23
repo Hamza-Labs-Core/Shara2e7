@@ -798,8 +798,8 @@ pub(crate) fn append_paragraphs_xml(
         }
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
-        if let [run] = &p.runs[..]
-            && run.text.is_empty()
+        if let Some(run) = p.runs.first()
+            && p.runs.iter().all(|run| run.text.is_empty())
         {
             // PowerPoint drops a run without text, and its look with it.
             *nodes = nodes.saturating_add(12);

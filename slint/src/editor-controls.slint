@@ -11,6 +11,17 @@ export component Typing inherits TextInput {
     callback pressed(KeyEvent) -> EventResult;
     selection-foreground-color: white;
     key-pressed(e) => {
+        edge = e.modifiers.alt || e.modifiers.meta ? -1
+            : e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
+                : e.text == Key.LeftArrow ? 2 : e.text == Key.RightArrow ? 3 : -1)
+            : e.text == Key.Home ? 0 : e.text == Key.End ? 1 : -1;
+        if edge >= 0 {
+            edge = Letters.line-edge(self.text, self.cursor-position-byte-offset, edge);
+            if edge >= 0 {
+                self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
+                return accept;
+            }
+        }
         if e.modifiers.control && !e.modifiers.alt {
             letter = Letters.key(e.text);
             if e.modifiers.shift {
@@ -31,6 +42,7 @@ export component Typing inherits TextInput {
         return root.pressed(e);
     }
     private property <string> letter;
+    private property <int> edge;
 }
 
 export component Strip inherits Rectangle {

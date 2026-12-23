@@ -25,6 +25,7 @@ mod opened;
 mod pictures;
 mod preview;
 mod saving;
+mod typing;
 pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
@@ -989,6 +990,7 @@ fn editor_internal(
     ui.on_save_over(move |path, export| save_to(path, export, true));
     finder::install(&ui, &state);
     format::install(&ui, &state);
+    typing::install(&ui);
     pictures::install(&ui, &state);
     objects::install(
         &ui,
