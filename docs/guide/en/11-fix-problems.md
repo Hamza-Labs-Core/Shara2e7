@@ -24,6 +24,7 @@ Shara2e7 closes all its windows to update. Then it opens every saved presentatio
 ## Remove Shara2e7
 
 - On Windows, open **Settings**, then **Apps**, then **Installed apps**. Choose Shara2e7 and uninstall it. Your presentations are not touched.
+- To delete the list of recent files and your settings too, tick **Delete my data** before you uninstall.
 - Keep your presentations outside the program folder.
 
 ## A file does not open

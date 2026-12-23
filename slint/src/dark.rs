@@ -10,7 +10,7 @@ use shara2e7_core::{
     usvg::tiny_skia_path::Rect,
 };
 use slint::ComponentHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The soft dark page, the default of the Maktab apps.
 pub(crate) const PAPER: Paper = THEMES[0];
@@ -289,9 +289,9 @@ pub(crate) fn page(slide: &Slide) -> Option<Slide> {
     Some(after)
 }
 
-/// The same place and format as the page choice of the other Maktab apps: a
-/// palette number, negative for the white page.
-fn choice_file() -> Option<PathBuf> {
+/// Where the page choice was up to version 0.1.24, outside the folder that
+/// "Delete my data" removes.
+fn old_choice() -> Option<PathBuf> {
     let root = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
@@ -302,11 +302,39 @@ fn choice_file() -> Option<PathBuf> {
     Some(root.join("Maktab").join("Shara2e7").join("page-view"))
 }
 
-/// Open with the page the user chose last, and remember the next choice.
-pub fn remember_page(ui: &EditorWindow) {
-    if let Some(file) = choice_file() {
-        remember_in(ui, file);
+/// Open with the page the user chose last, and remember the next choice in
+/// `folder`, the one of this app's data. The format is that of the other Maktab
+/// apps: a palette number, negative for the white page.
+pub fn remember_page(ui: &EditorWindow, folder: Option<&Path>) {
+    let Some(folder) = folder else { return };
+    let file = folder.join("page-view");
+    if let Some(old) = old_choice() {
+        take_over(&old, &file);
     }
+    remember_in(ui, file);
+}
+
+/// Move the choice from its old place. Nothing stays there: it would come back
+/// after the user deleted the data of the app.
+fn take_over(old: &Path, file: &Path) {
+    let Ok(choice) = std::fs::read(old) else {
+        return;
+    };
+    let write = || {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(file, choice)
+    };
+    if !file.exists()
+        && let Err(error) = write()
+    {
+        tracing::warn!(%error, "could not move the page colour");
+        return;
+    }
+    let _ = std::fs::remove_file(old);
+    // Only an empty folder goes.
+    let _ = old.parent().map(std::fs::remove_dir);
 }
 
 fn remember_in(ui: &EditorWindow, file: PathBuf) {
@@ -440,6 +468,23 @@ mod tests {
         assert_eq!(Ground::of(&night).unwrap().at((500., 80.)), rgb(orange));
         assert!(inks(&night).contains(&WHITE));
         assert!(!inks(&night).contains(&[0; 3]));
+    }
+
+    #[test]
+    fn an_old_choice_moves_once_and_never_replaces_a_newer_one() {
+        let dir = std::env::temp_dir().join(format!("shara2e7-moved-{}", std::process::id()));
+        let old = dir.join("Maktab").join("Shara2e7").join("page-view");
+        let file = dir.join("data").join("page-view");
+        take_over(&old, &file);
+        assert!(!file.exists(), "there was none");
+        for (kept, now) in [("-1", "-1"), ("1", "-1")] {
+            std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+            std::fs::write(&old, kept).unwrap();
+            take_over(&old, &file);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
+            assert!(!old.parent().unwrap().exists());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
