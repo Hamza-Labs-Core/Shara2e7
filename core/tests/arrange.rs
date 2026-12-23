@@ -12,6 +12,9 @@ use shara2e7_core::{
 };
 use std::io::Cursor;
 
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+
 fn publish(name: &str, bytes: &[u8]) {
     if let Some(dir) = std::env::var_os("PPTX_OUT") {
         std::fs::create_dir_all(&dir).unwrap();
@@ -20,6 +23,8 @@ fn publish(name: &str, bytes: &[u8]) {
 }
 
 fn blank() -> DeckSession {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
     DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap()
 }
 
