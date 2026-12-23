@@ -27,14 +27,16 @@ permissions:
 jobs:
   release:
     # kit-ref must name the same Maktab-Kit ref as `uses:`.
-    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.17
+    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.19
     permissions:
       contents: write
     with:
-      kit-ref: v0.9.17
+      kit-ref: v0.9.19
       app-name: Shara2e7
       app-name-ar: شرائح
       package: shara2e7
+      # All its data is in %LOCALAPPDATA%\Shara2e7: see `data_folder` in launch.rs.
+      delete-data: true
       icon: assets/shara2e7.ico
       logo: assets/logo.png
       accent: '#f97316'
