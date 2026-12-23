@@ -330,7 +330,13 @@ impl<'a> Package<'a> {
         if let Some(path) = self.same(bytes) {
             return path;
         }
-        let path = self.free(&format!("ppt/media/image1.{extension}"));
+        // Counted over all formats, as PowerPoint does.
+        let taken = self.parts.keys().chain(&self.live).filter_map(|path| {
+            let name = path.strip_prefix("ppt/media/image")?;
+            name.split_once('.')?.0.parse::<u32>().ok()
+        });
+        let next = u64::from(taken.max().unwrap_or(0)) + 1;
+        let path = format!("ppt/media/image{next}.{extension}");
         self.parts.insert(path.clone(), bytes.clone());
         self.types.set(&path, kind);
         path
