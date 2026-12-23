@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use nosos_text::Font;
 use paint::{Theme, picture, shape};
 mod editable;
 mod keep;
@@ -1163,7 +1162,7 @@ impl ContextP<'_> {
                 let r = run.child("rPr");
                 let mut props = vec![r];
                 props.extend_from_slice(&defs);
-                let names = fonts::names(&self.theme, &props);
+                let names = fonts::names(self.theme, &props);
                 let bold = match attr(&props, "b") {
                     "" => header || font_ref.yes("b"),
                     value => matches!(value, "1" | "true"),
