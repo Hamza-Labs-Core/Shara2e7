@@ -35,6 +35,14 @@ fn settle(ui: &EditorWindow) {
     }
 }
 
+fn escape(ui: &EditorWindow) {
+    let text: slint::SharedString = slint::platform::Key::Escape.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 fn shoot(ui: &EditorWindow, dir: &Path, name: &str) {
     for dark in [true, false] {
         ui.set_dark(dark);
@@ -178,7 +186,11 @@ fn text_format(dir: &Path, docs: &Path) {
             state: 1,
             colour: slint::Color::from_rgb_u8(0x0e, 0x74, 0x90),
         });
-        let button = if lang == "ar" { "أخذ لون من الشاشة" } else { "Pick a color from the screen" };
+        let button = if lang == "ar" {
+            "أخذ لون من الشاشة"
+        } else {
+            "Pick a color from the screen"
+        };
         ElementHandle::find_by_accessible_label(&ui, button)
             .find(|e| e.size().width > 0.)
             .unwrap()
@@ -186,7 +198,9 @@ fn text_format(dir: &Path, docs: &Path) {
         shoot(&ui, dir, &format!("colour-screen-{lang}"));
         // The first one stops looking for a colour.
         escape(&ui);
-        // Text above the line beside text on it.
+        // Text above the line beside text on it, without the dialog.
+        escape(&ui);
+        assert_eq!(ui.get_colouring(), "");
         ui.invoke_action(Command::Blank);
         for (text, x, raised) in [("120 km", 100., false), ("2", 262., true)] {
             ui.invoke_action(Command::TextBox);
