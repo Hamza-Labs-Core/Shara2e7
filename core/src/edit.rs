@@ -758,6 +758,8 @@ impl SlideElement {
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
+    /// A simple fade has no references to shapes, media or other slides.
+    pub fade: bool,
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
     pub origin: Option<usize>,
@@ -829,6 +831,7 @@ pub struct DeckSession {
     redo: VecDeque<DeckSnapshot>,
     history_bytes: usize,
     importing: bool,
+    import_flattened: bool,
     /// What the opened file holds and a save leaves out.
     losses: Vec<crate::loss::Found>,
     /// Tells slides copied from this session from others.
@@ -838,6 +841,10 @@ pub struct DeckSession {
 }
 
 impl DeckSession {
+    /// Whether import converted some slides to pictures.
+    pub fn import_flattened(&self) -> bool {
+        self.import_flattened
+    }
     /// Project a single slide for the editor's canvas and thumbnail workers.
     /// The isolated session carries neither undo history nor unrelated media.
     pub fn single_slide(&self, index: usize) -> Result<Self> {
@@ -888,6 +895,7 @@ impl DeckSession {
             session.slides[i].origin = Some(i);
             let paper = session.slides[i].background;
             let mut place = |source: EditableSlide| -> Result<()> {
+                session.slides[i].fade = source.fade;
                 session.set_slide_background(i, source.background)?;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
@@ -906,6 +914,7 @@ impl DeckSession {
             if !placed {
                 session.slides[i].elements.clear();
                 session.slides[i].background = paper;
+                session.slides[i].fade = false;
                 (media, remaining_text) = room;
                 session.add_element(
                     i,
@@ -922,6 +931,7 @@ impl DeckSession {
         }
         session.importing = false;
         session.next_origin = deck.len();
+        session.import_flattened = pictures.contains(&true);
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&pictures),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
@@ -990,6 +1000,7 @@ impl DeckSession {
             redo: VecDeque::new(),
             history_bytes: 0,
             importing: false,
+            import_flattened: false,
             losses: vec![],
             token: {
                 use std::hash::{BuildHasher, Hasher};
@@ -1824,6 +1835,7 @@ impl DeckSession {
             }
         }
         EditableSlide {
+            fade: false,
             id: slide_id,
             origin: None,
             hidden: false,

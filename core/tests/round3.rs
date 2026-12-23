@@ -929,7 +929,7 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
     let slides: Vec<_> = (0..4)
         .map(|i| {
             slide(&format!(
-                r#"<pic><blipFill><blip embed="p{i}"><alphaModFix amt="40000"/></blip></blipFill><spPr>{BOX}</spPr></pic>"#
+                r#"<pic><blipFill><blip embed="p{i}"/></blipFill><spPr>{BOX}</spPr></pic>"#
             ))
         })
         .collect();
@@ -937,7 +937,7 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
         (format!("test{i}.png"), data.clone())
     }))
     .unwrap();
-    let error = DeckSession::import(&d, |_| Ok(png(8, 8))).unwrap_err();
+    let error = DeckSession::import(&d, |_| panic!("media limit bypassed")).unwrap_err();
     assert!(error.to_string().contains("media limit"), "{error}");
 }
 

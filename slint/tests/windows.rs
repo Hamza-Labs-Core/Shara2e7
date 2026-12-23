@@ -20,7 +20,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -127,6 +130,7 @@ fn window(root: &Path) {
     i_slint_backend_testing::init_integration_test_with_system_time();
     let log = root.join(format!("{name}.log"));
     let ended = log.clone();
+    let closed = Arc::new(AtomicBool::new(false));
     let updates = UpdateInjection {
         config: config(root, &version),
         installed: true,
@@ -134,9 +138,13 @@ fn window(root: &Path) {
             root: root.into(),
             ready: name == "A",
         }),
-        on_exit: Arc::new(move || {
-            append(&ended, "closed for the update");
-            slint::quit_event_loop().unwrap();
+        on_exit: Arc::new({
+            let closed = closed.clone();
+            move || {
+                append(&ended, "closed for the update");
+                closed.store(true, Ordering::Relaxed);
+                slint::quit_event_loop().unwrap();
+            }
         }),
     };
     let file = args.first().map(PathBuf::from);
@@ -176,6 +184,10 @@ fn window(root: &Path) {
         slint::TimerMode::Repeated,
         Duration::from_millis(20),
         move || {
+            // The event loop runs due timers once more before it quits.
+            if closed.load(Ordering::Relaxed) {
+                return;
+            }
             let ui = weak.unwrap();
             let state = format!(
                 "{:?} asking={} frozen={} dirty={} {}",

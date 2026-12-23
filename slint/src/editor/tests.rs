@@ -133,13 +133,37 @@ fn save_export_and_reopen_editable_objects() {
     assert!(
         matches!(&elements[1].kind,ElementKind::Table {rows,..} if rows[0].cells[0].paragraphs[0].plain_text()=="Cell")
     );
-    let reopened = editor(session, Some(path.clone())).unwrap();
+    let legacy = editor(session, Some(path.clone())).unwrap();
+    assert!(!legacy.get_can_replace());
+    let reopened = open_editor(path.clone(), std::fs::read(&path).unwrap()).unwrap();
     assert!(!reopened.invoke_save_to(target.clone(), false));
     std::fs::write(&fresh, b"external edit").unwrap();
     ui.invoke_notes_changed("Third".into());
     assert!(!ui.invoke_save_to(second, false));
     assert!(ui.get_dirty());
     assert_eq!(std::fs::read(&fresh).unwrap(), b"external edit");
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_save_warning().is_empty());
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"external edit");
+    ui.invoke_quick_save(true);
+    assert!(!ui.get_dirty());
+    assert_eq!(
+        shara2e7_core::open(&std::fs::read(&fresh).unwrap())
+            .unwrap()
+            .slide(0)
+            .unwrap()
+            .notes,
+        "Third"
+    );
+    ui.invoke_action(Command::Undo);
+    assert!(ui.get_dirty());
+    ui.invoke_action(Command::Redo);
+    assert!(!ui.get_dirty());
+    // The app wrote this file, so writing it again loses nothing.
+    reopened.invoke_notes_changed("Changed notes".into());
+    reopened.invoke_quick_save(false);
+    assert_eq!(reopened.get_save_warning(), "");
+    assert!(!reopened.get_dirty());
     std::fs::remove_file(fresh).unwrap();
     std::fs::remove_file(path).unwrap();
 }
@@ -432,6 +456,28 @@ fn inspector_flushes_before_selection_navigation_and_history() {
 }
 
 #[test]
+fn save_as_shortcuts() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    let chord = |keys: &[SharedString]| {
+        for text in keys {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        }
+        for text in keys.iter().rev() {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+        }
+    };
+    chord(&[Key::F12.into()]);
+    assert!(ui.get_writing());
+    chord(&[Key::Escape.into()]);
+    assert!(!ui.get_writing());
+    chord(&[Key::Control.into(), Key::Shift.into(), "S".into()]);
+    assert!(ui.get_writing());
+}
+
+#[test]
 fn pending_geometry_is_in_ctrl_s_output_and_close_guard() {
     use slint::platform::{Key, WindowEvent};
     let ui = window();
@@ -541,5 +587,87 @@ fn kit_screenshots() {
             pix.encode_png().unwrap(),
         )
         .unwrap();
+    }
+}
+
+/// The optional directory adds external samples without redistributing them.
+#[test]
+fn save_corpus_round_trip_or_warning() {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs")];
+    if let Some(dir) = std::env::var_os("MAKTAB_SAVE_SAMPLES") {
+        dirs.push(dir.into());
+    }
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let src = entry.path();
+            let name = src.file_name().unwrap().to_str().unwrap();
+            if name.starts_with("out-") || !name.ends_with(".pptx") {
+                continue;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join(name);
+            let bytes = std::fs::read(&src).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let Ok(ui) = open_editor(path.clone(), bytes.clone()) else {
+                println!("refused {name}");
+                continue;
+            };
+            ui.set_ui_rtl(false);
+            ui.invoke_quick_save(false);
+            let warning = ui.get_save_warning();
+            let output = std::fs::read(&path).unwrap();
+            if warning.is_empty() {
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert!(
+                    maktab_kit::ooxml::Loss::inspect(&bytes, Some(&output))
+                        .warning(false)
+                        .is_empty(),
+                    "{name}"
+                );
+                println!("retained {name}");
+            } else {
+                assert_eq!(output, bytes, "{name}");
+                println!("warned {name}: {warning}");
+                if name == "animation-sound-embedded.pptx" {
+                    assert!(warning.contains("Animations") && warning.contains("Sounds"));
+                }
+                ui.invoke_quick_save(true);
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+                if name == "fade.pptx" {
+                    let saved = shara2e7_core::open(&std::fs::read(&path).unwrap()).unwrap();
+                    assert!(
+                        import_deck(&saved)
+                            .unwrap()
+                            .0
+                            .slides()
+                            .iter()
+                            .any(|s| s.fade)
+                    );
+                }
+                ui.invoke_quick_save(false);
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+            }
+            // Reopen the writer's output as a new document and make a real edit.
+            let second = open_editor(path.clone(), std::fs::read(&path).unwrap()).unwrap();
+            let source = std::fs::read(&path).unwrap();
+            let (session, _) = import_deck(&shara2e7_core::open(&source).unwrap()).unwrap();
+            let native = session.losses().is_empty();
+            second.invoke_action(Command::TextBox);
+            assert!(second.get_dirty(), "{name}");
+            second.invoke_quick_save(false);
+            if !native {
+                assert!(!second.get_save_warning().is_empty(), "{name}");
+                assert_eq!(std::fs::read(&path).unwrap(), source);
+                second.invoke_quick_save(true);
+            }
+            assert!(
+                second.get_save_warning().is_empty(),
+                "{name}: {}",
+                second.get_save_warning()
+            );
+            assert!(!second.get_dirty(), "{name}");
+        }
     }
 }
