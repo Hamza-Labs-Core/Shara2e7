@@ -133,6 +133,10 @@ fn kept(dir: &Path, docs: &Path) {
         ui.invoke_sweep(x / 9.525 - 40., 300., 90., 60., false);
         assert!(ui.get_selection().kept == shara2e7_slint::Kept::Connector);
         shoot(&ui, dir, &format!("kept-{lang}"));
+        // The line about fonts that are not on this computer.
+        let names = ["Sakkal Majalla", "Georgia"].map(slint::SharedString::from);
+        ui.set_missing_fonts(slint::ModelRc::from(names));
+        shoot(&ui, dir, &format!("fonts-{lang}"));
         ui.hide().unwrap();
     }
 }

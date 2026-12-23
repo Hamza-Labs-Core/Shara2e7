@@ -725,13 +725,10 @@ impl Scan<'_> {
                 _ => self.lost(Other),
             }
         }
-        let face = |tag| pr.child(tag).a("typeface");
-        let kept = face("latin") == face("cs")
-            && ["Alexandria", "Noto Naskh Arabic"].contains(&face("latin"));
         for c in elements(pr) {
             match c.tag() {
-                "latin" | "cs" if kept => {}
-                "latin" | "cs" | "ea" | "sym" => self.lost(Fonts),
+                "latin" | "cs" | "ea" => {}
+                "sym" => self.lost(Fonts),
                 "solidFill" => self.element(c),
                 "effectLst" if elements(c).next().is_none() => {}
                 "ln" | "effectLst" | "effectDag" | "uLnTx" | "uLn" | "uFillTx" | "uFill"

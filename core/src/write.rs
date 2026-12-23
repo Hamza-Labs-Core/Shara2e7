@@ -739,11 +739,10 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     out.push_str("><a:solidFill>");
     append_srgb_clr(&mut out, run.color);
     out.push_str("</a:solidFill>");
-    if let Some(family) = run.font.name() {
-        let _ = write!(
-            out,
-            r#"<a:latin typeface="{family}"/><a:cs typeface="{family}"/>"#
-        );
+    for (tag, name) in run.font.elements() {
+        if let Some(name) = name {
+            out.push_str(&crate::fonts::element(tag, name));
+        }
     }
     let _ = write!(out, "</a:{tag}>");
     out
@@ -788,7 +787,7 @@ pub(crate) fn append_paragraphs_xml(
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
         for run in &p.runs {
-            *nodes = nodes.saturating_add(9);
+            *nodes = nodes.saturating_add(9 + usize::from(run.font.asian.is_some()));
             append_run_xml(out, run, &run_style(run, "rPr"), breaks);
             check_xml_budget(out, *nodes)?;
         }

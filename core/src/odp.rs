@@ -419,7 +419,7 @@ impl<'a> Styles<'a> {
                     "• ".into()
                 };
                 budget.spend(label.len())?;
-                para.push(&label, Font::resolve("Arial", false, false), size, INK);
+                para.push(&label, Font::resolve("Arial", false, false), size, INK, 0);
                 para.bullet_end = label.len();
             }
             for t in p
@@ -447,13 +447,14 @@ impl<'a> Styles<'a> {
                 let sz = dim(style("font-size"));
                 para.push(
                     text,
-                    Font::resolve(
+                    crate::fonts::resolve(
                         font,
                         style("font-weight") == "bold",
                         style("font-style") == "italic",
                     ),
                     if sz > 0. { sz.min(512.) } else { size },
                     hex(style("color")).unwrap_or([0, 0, 0, 255]),
+                    0,
                 );
             }
             paras.push(para);

@@ -6,7 +6,7 @@ use crate::edit::{
     Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX,
     MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, ShapeKind,
-    SlideElement, Source, TableCell, TableRow, TextAlign, TextFont, TextParagraph, TextRun,
+    SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
 
 /// The pictures of a presentation while it becomes editable. One used on many
@@ -368,7 +368,7 @@ pub(super) fn paragraphs(
             end.extend_from_slice(&defaults);
             let empty = TextRun {
                 origin: origin(p),
-                font: TextFont::Inherited,
+                font: fonts::names(theme, &end),
                 text: String::new(),
                 bold: matches!(attr(&end, "b"), "1" | "true"),
                 italic: matches!(attr(&end, "i"), "1" | "true"),
@@ -398,24 +398,9 @@ pub(super) fn paragraphs(
                         let mut pr = Vec::with_capacity(1 + defaults.len());
                         pr.push(r.child("rPr"));
                         pr.extend_from_slice(&defaults);
-                        let cs = first(&pr, "cs").a("typeface");
-                        let latin = first(&pr, "latin").a("typeface");
-                        let complex = rtl
-                            || r.child("t")
-                                .text()
-                                .unwrap_or_default()
-                                .chars()
-                                .any(|c| ('\u{600}'..='\u{8ff}').contains(&c));
-                        let family = if complex && !cs.is_empty() { cs } else { latin };
                         TextRun {
                             origin: origin(r),
-                            font: if family.eq_ignore_ascii_case("Alexandria") {
-                                TextFont::Alexandria
-                            } else if family.eq_ignore_ascii_case("Noto Naskh Arabic") {
-                                TextFont::Naskh
-                            } else {
-                                TextFont::Inherited
-                            },
+                            font: fonts::names(theme, &pr),
                             text: if r.tag() == "br" {
                                 "\n"
                             } else {
