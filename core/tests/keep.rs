@@ -56,6 +56,20 @@ fn at(name: &str) -> usize {
     pages().iter().position(|p| p.name == name).unwrap()
 }
 
+/// The number and target of every link in a part with links.
+fn relations(parts: &Parts, name: &str) -> std::collections::BTreeSet<(String, String)> {
+    let Some(xml) = parts.get(name).filter(|_| name.ends_with(".rels")) else {
+        return Default::default();
+    };
+    let doc = roxmltree::Document::parse(std::str::from_utf8(xml).unwrap()).unwrap();
+    let value = |n: roxmltree::Node, name| n.attribute(name).unwrap_or_default().to_owned();
+    doc.root_element()
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| (value(n, "Id"), value(n, "Target")))
+        .collect()
+}
+
 /// The parts that are not the same in both.
 fn differ(a: &Parts, b: &Parts) -> Vec<String> {
     a.keys()
@@ -609,6 +623,7 @@ fn shapes_without_a_known_outline_can_not_be_made() {
 fn damaged_files_open_or_fail_without_loss() {
     let whole = file(&pages());
     let _ = line("");
+    let mut wrong = vec![];
     for name in whole.keys() {
         for damage in 0..3 {
             let mut parts = whole.clone();
@@ -643,11 +658,20 @@ fn damaged_files_open_or_fail_without_loss() {
             if damage == 0 {
                 // The type of the part that is not there goes as well.
                 changed.retain(|part| part != "[Content_Types].xml");
+                if name.starts_with("ppt/notesSlides/notesSlide") {
+                    // So does the link to notes that are not there.
+                    let saved = unzip(&saved);
+                    changed.retain(|part| {
+                        let mut left = relations(&parts, part);
+                        left.retain(|(_, target)| !name.ends_with(target.trim_start_matches("..")));
+                        !part.ends_with(".rels") || left != relations(&saved, part)
+                    });
+                }
             }
-            assert!(
-                changed.is_empty(),
-                "{name} with damage {damage}: {changed:?}"
-            );
+            if !changed.is_empty() {
+                wrong.push(format!("{name} with damage {damage}: {changed:?}"));
+            }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
