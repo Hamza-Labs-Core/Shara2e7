@@ -3,13 +3,13 @@
 //! background is plain white, or that has none, is drawn on the kit's Graphite
 //! page while the dark appearance is on. Screen only: the show, saving and
 //! exporting always draw the slide itself.
-use crate::EditorWindow;
+use crate::{EditorWindow, Letters};
 use maktab_kit::paper::{Paper, Rgb, THEMES, contrast};
 use shara2e7_core::{
     Box2, Fill, FillRule, Item, PathBuilder, PresetPathFill, Shape, Slide, Stroke, Transform,
     usvg::tiny_skia_path::Rect,
 };
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Global};
 use std::path::{Path, PathBuf};
 
 /// The soft dark page, the default of the Maktab apps.
@@ -360,6 +360,7 @@ fn remember_in(ui: &EditorWindow, file: PathBuf) {
 pub(crate) fn install(ui: &EditorWindow) {
     let [r, g, b] = PAPER.page;
     ui.set_dark_paper(slint::Color::from_rgb_u8(r, g, b));
+    Letters::get(ui).on_is_nine(|text, rtl| maktab_kit::paper::is_nine(&text, rtl));
     let weak = ui.as_weak();
     ui.on_page_view_changed(move || {
         if let Some(ui) = weak.upgrade()

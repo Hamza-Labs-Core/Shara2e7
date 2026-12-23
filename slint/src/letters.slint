@@ -8,6 +8,11 @@ export global Letters {
     pure callback line-edge(string, int, int) -> int;
     line-edge(text, at, key) => { return -1; }
 
+    /// The text that Shift with a key gave comes from the 9 key: "(" on an
+    /// English keyboard, ")" on an Arabic one. The kit knows the keyboard.
+    pure callback is-nine(string, bool) -> bool;
+    is-nine(text, rtl) => { return text == "9"; }
+
     /// The Latin letter on the key that typed `text`, as a small letter. On an
     /// Arabic keyboard the C key types ؤ, for example. Two signs that a Latin
     /// keyboard has on other keys count only in the Arabic window.

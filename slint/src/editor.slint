@@ -808,7 +808,7 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F12 { root.save(false); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control || e.modifiers.meta {
-                    if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
+                    if root.dark && e.modifiers.shift && !e.modifiers.alt && Letters.is-nine(e.text, root.ui-rtl) { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
