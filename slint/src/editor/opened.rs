@@ -200,6 +200,7 @@ pub(super) fn import(
                 s.deck = session;
                 s.adopted = true;
                 s.sync(&ui);
+                fonts::look(&ui, &s.deck);
                 drop(s);
                 ui.set_read_only(false);
                 // "Still loading" is over.

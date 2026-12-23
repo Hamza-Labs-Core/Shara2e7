@@ -108,22 +108,13 @@ pub enum TextAlign {
     Justify,
 }
 
-/// Supported explicit document fonts. Inherited runs keep the theme default.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum TextFont {
-    #[default]
-    Inherited,
-    Naskh,
-    Alexandria,
-}
-impl TextFont {
-    pub fn name(self) -> Option<&'static str> {
-        match self {
-            Self::Inherited => None,
-            Self::Naskh => Some("Noto Naskh Arabic"),
-            Self::Alexandria => Some("Alexandria"),
-        }
-    }
+/// The fonts of a text, one for each kind of letters. Without a name, the
+/// theme says which.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextFont {
+    pub latin: Option<Arc<str>>,
+    pub arabic: Option<Arc<str>>,
+    pub asian: Option<Arc<str>>,
 }
 
 /// Where text was in the file it was opened from, so that what the editor has
@@ -168,7 +159,7 @@ impl TextRun {
     pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
         Self {
             origin: Source::default(),
-            font: TextFont::Inherited,
+            font: TextFont::default(),
             text: text.into(),
             bold: false,
             italic: false,

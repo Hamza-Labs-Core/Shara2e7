@@ -84,7 +84,11 @@ export component EditorWindow inherits Window {
         : root.read-only-notice && root.read-only-reason == 1 ? (root.ui-rtl ? "تعذّرت قراءة جزء من محتوى هذا العرض، لذلك فُتح للقراءة فقط." : "Part of this presentation could not be read, so it is open for reading only.")
         : root.read-only-notice && root.read-only-reason == 2 ? (root.ui-rtl ? "لا يدعم المحرّر حجم هذا العرض أو محتواه، لذلك فُتح للقراءة فقط." : "The editor does not support the size or contents of this presentation, so it is open for reading only.")
         : root.flattened ? (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة." : "Some slides opened as images, so individual elements can't be edited.")
+        : root.missing-fonts.length > 0 ? root.fonts-note(root.missing-fonts, root.ui-rtl)
         : "";
+    /// Fonts of the presentation that this computer does not have.
+    in-out property <[string]> missing-fonts;
+    pure callback fonts-note([string], bool) -> string;
     callback imported();
     /// The slide, whether it is on the dark page, and its picture.
     callback thumbnail-ready(int, bool, image);
@@ -1397,7 +1401,7 @@ export component EditorWindow inherits Window {
                     state: root.error != "" ? StateKind.error : StateKind.warning;
                     text: root.notice; }
                 IconButton { x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
-                    clicked => { if root.error != "" { root.error = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else { root.flattened = false; } } }
+                    clicked => { if root.error != "" { root.error = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else if root.flattened { root.flattened = false; } else { root.missing-fonts = []; } } }
             }
             if root.presenting: Rectangle {
                 y: 0px; height: parent.height;

@@ -44,6 +44,14 @@ You can still read and show the slides. To edit, make the file smaller, or use t
 
 Macros, digital signatures and the content of slides that opened as pictures are not in a saved file. Go back to the original file, and read [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
+## The fonts look different
+
+A line says **Fonts not on this computer** and names them. Shara2e7 shows a similar font instead, so lines can break in other places. The file keeps the names: on a computer that has the fonts, the presentation looks as it should.
+
+- To see the right fonts, install them, then open Shara2e7 again.
+- To hide the line, click **Dismiss**.
+- Calibri, Cambria, Arial, Times New Roman and Courier New are never in the line. When one is not installed, Shara2e7 uses its own font with letters of the same width.
+
 ## A slide does not show
 
 A line says **Unable to preview this slide**. Shara2e7 could not draw that slide. Your file is not changed. See [What is not supported yet](10-not-supported-yet.md#what-is-not-supported-yet).

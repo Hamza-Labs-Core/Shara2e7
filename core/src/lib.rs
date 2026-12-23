@@ -13,6 +13,7 @@ use std::{
     },
 };
 pub mod edit;
+mod fonts;
 mod keep;
 pub mod loss;
 mod odp;
@@ -20,6 +21,8 @@ mod paint;
 mod ppt;
 mod typography;
 pub mod write;
+#[cfg(not(target_arch = "wasm32"))]
+pub use fonts::use_installed_fonts;
 pub use typography::Paragraph;
 
 #[derive(Clone)]

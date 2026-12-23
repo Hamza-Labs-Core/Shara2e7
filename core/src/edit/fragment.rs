@@ -182,7 +182,7 @@ impl Look {
                 .flatten()
                 .flat_map(|p| p.runs)
                 .filter(|run| !run.text.trim().is_empty())
-                .map(|run| ((run.color, run.font), run.text.chars().count()))
+                .map(|run| ((run.color, run.font.clone()), run.text.chars().count()))
                 .collect::<Vec<_>>()
         };
         let paints = |slide: &EditableSlide| {
@@ -206,7 +206,7 @@ impl Look {
                 .filter(|other| other.background == slide.background)
         };
         let text = most(runs(slide).into_iter()).or_else(|| most(alike().flat_map(runs)));
-        let (ink, font) = text.unwrap_or((ink_on(slide.background), TextFont::Inherited));
+        let (ink, font) = text.unwrap_or((ink_on(slide.background), TextFont::default()));
         Self {
             background: slide.background,
             ink,
@@ -219,7 +219,7 @@ impl Look {
         let write = |paragraphs: &mut [TextParagraph], ink| {
             for run in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
                 run.color = ink;
-                run.font = self.font;
+                run.font = self.font.clone();
             }
         };
         for el in elements {

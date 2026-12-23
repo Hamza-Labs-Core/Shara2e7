@@ -971,15 +971,9 @@ fn recolor(patch: &mut Patch, object: N, theme: &crate::paint::Theme) {
                 patch.rename(n, &format!("{prefix}srgbClr"));
                 patch.attr(n, "val", Some(&format!("{r:02X}{g:02X}{b:02X}")));
             }
-            "latin" | "cs" => {
-                let name = match plain(n, "typeface") {
-                    "+mj-lt" => &theme.major,
-                    "+mn-lt" => &theme.minor,
-                    "+mj-cs" => &theme.major_cs,
-                    "+mn-cs" => &theme.minor_cs,
-                    _ => continue,
-                };
-                if !name.is_empty() {
+            "latin" | "ea" | "cs" => {
+                let name = theme.typeface(plain(n, "typeface"));
+                if !name.is_empty() && name != plain(n, "typeface") {
                     patch.attr(n, "typeface", Some(name));
                 }
             }

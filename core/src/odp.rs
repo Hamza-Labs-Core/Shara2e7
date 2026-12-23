@@ -445,7 +445,7 @@ impl<'a> Styles<'a> {
                 let sz = dim(style("font-size"));
                 para.push(
                     text,
-                    Font::resolve(
+                    crate::fonts::resolve(
                         font,
                         style("font-weight") == "bold",
                         style("font-style") == "italic",

@@ -404,8 +404,11 @@ impl<'a> Texts<'a> {
             if self.spell || run.color != old.color {
                 inside.push_str(&color(run.color));
             }
-            if let Some(name) = run.font.name().filter(|_| run.font != old.font) {
-                inside.push_str(&font(name));
+            let was = old.font.elements();
+            for ((tag, name), (_, was)) in run.font.elements().into_iter().zip(was) {
+                if let Some(name) = name.filter(|name| self.spell || Some(*name) != was) {
+                    inside.push_str(&crate::fonts::element(tag, name));
+                }
             }
             if inside.is_empty() && bare == "<a:rPr" {
                 return String::new();
@@ -425,22 +428,18 @@ impl<'a> Texts<'a> {
         if self.spell || run.color != old.color {
             repaint(&mut patch, pr, &color(run.color), AFTER_TEXT_PAINT);
         }
-        if run.font != old.font {
-            for n in pr.children().filter(|n| matches!(n.tag(), "latin" | "cs")) {
-                patch.remove(n);
+        let was = old.font.elements();
+        for (i, (tag, name)) in run.font.elements().into_iter().enumerate() {
+            let has = pr.child(tag);
+            if name == was[i].1 && (!self.spell || has.is_element()) {
+                continue;
             }
-            if let Some(name) = run.font.name() {
-                // The font for East Asian text is between the two.
-                patch.insert(
-                    pr,
-                    &["ea", "sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"],
-                    &format!(r#"<a:latin typeface="{name}"/>"#),
-                );
-                patch.insert(
-                    pr,
-                    &["sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"],
-                    &format!(r#"<a:cs typeface="{name}"/>"#),
-                );
+            let xml = name.map_or(String::new(), |name| crate::fonts::element(tag, name));
+            if has.is_element() {
+                patch.replace(has.range(), xml);
+            } else if !xml.is_empty() {
+                // `latin`, `ea` and `cs` go in this order.
+                patch.insert(pr, &AFTER_FONTS[i..], &xml);
             }
         }
         if empty {
@@ -472,9 +471,17 @@ impl<'a> Texts<'a> {
     }
 }
 
-fn font(name: &str) -> String {
-    format!(r#"<a:latin typeface="{name}"/><a:cs typeface="{name}"/>"#)
-}
+/// What comes after the font for Latin letters, and from the second on after
+/// the East Asian one, and so on.
+const AFTER_FONTS: &[&str] = &[
+    "ea",
+    "cs",
+    "sym",
+    "hlinkClick",
+    "hlinkMouseOver",
+    "rtl",
+    "extLst",
+];
 
 const AFTER_TEXT_PAINT: &[&str] = &[
     "effectLst",
