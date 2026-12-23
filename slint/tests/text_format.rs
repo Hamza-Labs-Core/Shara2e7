@@ -511,15 +511,55 @@ fn formatting_in_the_middle_of_an_arabic_word() {
     ui.invoke_text_changed("ميناء".into());
     ui.invoke_write_here();
     press(&ui, &[Key::Home.into()]);
-    // Slint's right arrow goes on in the text.
-    press(&ui, &[Key::RightArrow.into()]);
-    press(&ui, &[Key::RightArrow.into()]);
+    press(&ui, &[Key::LeftArrow.into()]);
+    press(&ui, &[Key::LeftArrow.into()]);
     write(&ui, "ا");
     for key in ["b", "ه", "e"] {
         press(&ui, &[Key::Control.into(), key.into()]);
     }
     write(&ui, "ب");
     assert_eq!(ui.get_body(), "ميابناء");
+}
+
+/// The arrows go to the side they point to, in the text on the slide too.
+#[test]
+fn arrows_in_arabic_text() {
+    let word: SharedString = if cfg!(target_os = "macos") {
+        Key::Alt.into()
+    } else {
+        Key::Control.into()
+    };
+    let (left, right): (SharedString, SharedString) =
+        (Key::LeftArrow.into(), Key::RightArrow.into());
+    let start = |text: &str| {
+        let ui = window();
+        ui.invoke_text_changed(text.into());
+        ui.invoke_write_here();
+        press(&ui, &[Key::Home.into()]);
+        ui
+    };
+    let ui = start("ميناء بحر");
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "1");
+    assert_eq!(ui.get_body(), "م1يناء بحر");
+    press(&ui, std::slice::from_ref(&right));
+    press(&ui, std::slice::from_ref(&right));
+    write(&ui, "2");
+    assert_eq!(ui.get_body(), "2م1يناء بحر");
+    // By a word, and with Shift.
+    let ui = start("ميناء بحر");
+    press(&ui, &[word, left.clone()]);
+    write(&ui, "3");
+    assert_eq!(ui.get_body(), "ميناء3 بحر");
+    press(&ui, &[Key::Shift.into(), left.clone()]);
+    press(&ui, &[Key::Shift.into(), left.clone()]);
+    write(&ui, "4");
+    assert_eq!(ui.get_body(), "ميناء34حر");
+    // Slint goes on by itself in other text.
+    let ui = start("Port");
+    press(&ui, &[right]);
+    write(&ui, "5");
+    assert_eq!(ui.get_body(), "P5ort");
 }
 
 /// Nothing runs behind a dialog.

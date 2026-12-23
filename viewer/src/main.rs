@@ -360,8 +360,8 @@ fn run(args: Vec<OsString>) -> Result<()> {
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
-            shara2e7_slint::dark::remember_page(&ui);
             let folder = shara2e7_slint::launch::data_folder();
+            shara2e7_slint::dark::remember_page(&ui, folder.as_deref());
             shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
             ui.run()?;
             Ok(())
@@ -409,6 +409,12 @@ fn start(
         }
     };
     let file = source.map(PathBuf::from);
+    if let (Some(file), Some(picture)) = (&file, picture) {
+        ensure!(
+            !same_file_identity(file, Path::new(picture)),
+            "the picture would replace the presentation"
+        );
+    }
     shara2e7_core::use_installed_fonts();
     if picture.is_some() {
         shara2e7_core::wait_for_fonts();
@@ -687,6 +693,29 @@ mod tests {
             assert!(!ui.get_dirty() && !ui.get_read_only());
         }
         assert!(picture.is_err(), "a command of the terminal just fails");
+    }
+
+    /// Neither one that cannot be read nor one that opens is replaced by its
+    /// own picture, however its path is written.
+    #[test]
+    fn a_picture_never_replaces_the_presentation() {
+        i_slint_backend_testing::init_no_event_loop();
+        let dir = std::env::temp_dir().join(format!("shara2e7-picture-{}", std::process::id()));
+        fs::create_dir_all(dir.join("in")).unwrap();
+        let file = dir.join("pic.png");
+        let deck = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Tideline.pptx");
+        for bytes in [b"a picture".to_vec(), fs::read(deck).unwrap()] {
+            fs::write(&file, bytes).unwrap();
+            for picture in [file.clone(), dir.join("in/../pic.png")] {
+                let args = [file.clone().into(), picture.into()];
+                let error = start(&args, no_updates).err().expect("refused");
+                assert!(error.to_string().contains("would replace"), "{error}");
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        // Nor is there a picture of a file that is not there.
+        let args = [file.clone().into(), file.into()];
+        assert!(start(&args, no_updates).is_err());
     }
 
     #[test]

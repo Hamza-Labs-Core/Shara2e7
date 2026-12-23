@@ -158,13 +158,16 @@ fn an_edit_writes_only_the_marks_it_changes() {
 /// change is written, and the letters are drawn smaller and higher or lower.
 #[test]
 fn raised_and_lowered_text() {
-    let line = r#"<a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="33000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="-25%"/><a:t>I</a:t></a:r></a:p>"#;
-    let page = Page {
-        name: "raised",
-        objects: shape(2, [60, 60, 600, 300], "", line),
-        ..Default::default()
+    let line = r#"<a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="33000"/><a:t>I</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="-25000"/><a:t>I</a:t></a:r></a:p>"#;
+    let open = |line: &str| {
+        let page = Page {
+            name: "raised",
+            objects: shape(2, [60, 60, 600, 300], "", line),
+            ..Default::default()
+        };
+        read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]))
     };
-    let mut s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+    let mut s = open(line);
     let heights = |s: &DeckSession| runs(s, 0).iter().map(|r| r.baseline).collect::<Vec<_>>();
     assert_eq!(heights(&s), [0, 33_000, -25_000]);
 
@@ -180,7 +183,7 @@ fn raised_and_lowered_text() {
     change(&mut s, |run| run.italic = true);
     let xml = text(&save("raised-italic.pptx", &s), SLIDE).to_owned();
     assert!(
-        xml.contains(r#"baseline="33000""#) && xml.contains(r#"baseline="-25%""#),
+        xml.contains(r#"baseline="33000""#) && xml.contains(r#"baseline="-25000""#),
         "{xml}"
     );
     assert_eq!(xml.matches("baseline=").count(), 2, "{xml}");
@@ -193,6 +196,13 @@ fn raised_and_lowered_text() {
     assert_eq!(heights(&read(&saved)), [30_000; 3]);
     change(&mut s, |run| run.baseline = 0);
     assert_eq!(heights(&read(&save("raised-none.pptx", &s))), [0; 3]);
+
+    // Some files have percents. They stay as they are.
+    let mut s = open(&line.replace("-25000", "-25%"));
+    assert_eq!(heights(&s), [0, 33_000, -25_000]);
+    change(&mut s, |run| run.italic = true);
+    let xml = text(&unzip(&write_pptx_bytes(&s).unwrap()), SLIDE).to_owned();
+    assert!(xml.contains(r#"baseline="-25%""#), "{xml}");
 
     // In a file that is built again.
     let mut s = Package::plain().import_apart();

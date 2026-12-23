@@ -288,7 +288,7 @@ fn a_presentation_that_did_not_come_back_is_named() {
     ui.set_lost_windows(true);
     ui.set_ui_rtl(true);
     assert!(shows(
-        "تعذّر فتح «locked.pptx». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من 32 MB."
+        "تعذّر فتح «locked.pptx». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من \u{2066}32 MB\u{2069}."
     ));
     ui.set_ui_rtl(false);
     assert!(shows(
