@@ -264,6 +264,17 @@ fn elements<'a>(n: N<'a>) -> impl Iterator<Item = N<'a>> {
     n.children().filter(Node::is_element)
 }
 
+/// The only transition a save keeps. It holds no timing, sound or reference.
+pub(crate) fn plain_fade(transition: N) -> bool {
+    let fade = transition.child("fade");
+    transition.is_element()
+        && transition.attributes().len() == 0
+        && elements(transition).count() == 1
+        && fade.is_element()
+        && fade.attributes().len() == 0
+        && elements(fade).next().is_none()
+}
+
 struct Rel {
     kind: String,
     target: Option<String>,
@@ -530,6 +541,8 @@ impl Scan<'_> {
             "miter" | "round" | "bevel" => return self.lost(ShapeDetails),
             "tableStyleId" | "tableStyle" => return self.lost(TableStyles),
             "noFill" => return self.lost(TableStyles),
+            // The writer puts it back.
+            "transition" if parent == "sld" && plain_fade(n) => return,
             "transition" => return self.transition(n),
             "timing" => return self.timing(n),
             "spLocks" | "picLocks" | "graphicFrameLocks" | "grpSpLocks" => {

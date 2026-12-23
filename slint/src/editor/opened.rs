@@ -195,6 +195,7 @@ pub(super) fn import(
                 }
                 ui.set_page_width(session.width());
                 ui.set_page_height(session.height());
+                s.baseline = session.slides().to_vec();
                 s.deck = session;
                 s.adopted = true;
                 s.sync(&ui);

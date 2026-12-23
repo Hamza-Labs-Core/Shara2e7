@@ -44,7 +44,7 @@ jobs:
           if grep -E '^nosos-text .*bundled-fonts|^usvg .*(system-fonts|memmap-fonts)|^fontdb .*\b(fs|memmap|memmap2)\b' <<< "$features"; then
             exit 1
           fi
-      - run: cargo test -p shara2e7-core -p shara2e7-render --no-default-features --locked
+      - run: cargo test -p shara2e7-core -p shara2e7-render --no-default-features --locked --no-fail-fast
         env:
           # Image and cancellation tests enforce deadlines on optimized code.
           CARGO_PROFILE_TEST_OPT_LEVEL: 2
@@ -100,6 +100,7 @@ jobs:
             ${{ runner.temp }}/website/retina-??-*.png
             ${{ runner.temp }}/website/compact-*.png
             ${{ runner.temp }}/website/slide-*.png
+            ${{ runner.temp }}/website/save-*-2x.png
           if-no-files-found: error
       - if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@v4

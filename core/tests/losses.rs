@@ -57,7 +57,17 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "transition",
+        after(S2, r#"<p:transition><p:push/></p:transition>"#),
+        &[(Transitions, &[2])],
+    );
+    check(
+        "a plain fade, which is written back",
         after(S2, r#"<p:transition><p:fade/></p:transition>"#),
+        &[],
+    );
+    check(
+        "a fade with a setting",
+        after(S2, r#"<p:transition><p:fade thruBlk="1"/></p:transition>"#),
         &[(Transitions, &[2])],
     );
     check(
@@ -358,7 +368,7 @@ fn slides_keep_their_losses_when_they_move() {
     let package = Package::plain().swap(
         S1,
         END,
-        "</p:cSld><p:transition><p:fade/></p:transition></p:sld>",
+        "</p:cSld><p:transition><p:push/></p:transition></p:sld>",
     );
     let mut deck = package.import();
     let at = |deck: &DeckSession| {

@@ -223,19 +223,19 @@ export component TitleBar inherits Rectangle {
         }
         Rectangle { width: 1px; height: 16px; background: Tokens.border-card; }
         if root.show-save: Button {
-            enabled: root.commands.length > 1;
+            enabled: root.commands.length > 2;
             width: 28px; label: Tokens.rtl ? "ملف" : "File";
             trigger => { file-menu.show(); }
             Icon { x: 6px; y: 6px; width: 16px; height: 16px; icon: SlideIcons.file; color: Tokens.ink; }
             file-menu := PopupWindow {
-                y: 30px; width: 198px; height: 80px;
+                y: 30px; width: 198px; height: 116px;
                 Rectangle { background: Tokens.panel; border-color: Tokens.border-card; border-width: 1px; }
                 VerticalLayout {
                     padding: 4px;
-                    for id in [0,1]: Button {
+                    for id in [0,1,2]: Button {
                         height: 36px; width: 190px;
                         label: Tokens.rtl ? root.commands[id].ar : root.commands[id].en;
-                        trigger => { file-menu.close(); root.command(id); }
+                        trigger => { file-menu.close(); root.command(root.commands[id].id); }
                         Text { text: parent.label; color: Tokens.ink; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
