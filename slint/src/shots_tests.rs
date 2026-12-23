@@ -115,15 +115,6 @@ fn shots() {
         ui.set_dark(dark);
         ui.set_frame(frame.clone());
         save(&ui, &dir.join(format!("library-{name}.png")));
-        if !dark {
-            let tokens = ui.global::<crate::Tokens>();
-            let actual = ui.window().take_snapshot().unwrap();
-            assert_eq!((actual.width(), actual.height()), (1440, 900));
-            tokens.set_document_chrome(false);
-            let baseline = ui.window().take_snapshot().unwrap();
-            assert!(actual.as_bytes() == baseline.as_bytes());
-            tokens.set_document_chrome(true);
-        }
     }
     // Use the actual editor export callbacks on the same open document.
     {

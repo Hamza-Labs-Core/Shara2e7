@@ -290,6 +290,7 @@ fn ctrl_p_prints_and_saves() {
     });
     // Keys go to the window and not to the slides.
     let count = ui.get_count();
+    ui.set_dirty(false);
     ui.window().dispatch_event(WindowEvent::KeyPressed {
         text: Key::Delete.into(),
     });
