@@ -133,6 +133,7 @@ struct Reader<'a> {
     styles: N<'a>,
     none: N<'a>,
     rels: &'a Relations,
+    tables: &'a HashMap<&'a str, N<'a>>,
     elements: Vec<SlideElement>,
     groups: Vec<(u64, GroupOrigin)>,
     next: u64,
@@ -332,7 +333,7 @@ impl<'a> Reader<'a> {
                     self.theme,
                     chain.map(|n| n.child("txBody")),
                     style,
-                    self.theme.color(look.child("fontRef")),
+                    (self.theme.color(look.child("fontRef")), false),
                     from,
                 );
                 valid_paragraphs(&paragraphs).then_some(ElementKind::Shape {
@@ -343,7 +344,7 @@ impl<'a> Reader<'a> {
                 })
             }
             "graphicFrame" if n.find("tbl").is_element() => {
-                let kind = table(self.theme, n.find("tbl"), from);
+                let kind = table(self.theme, n.find("tbl"), from, Some(self.tables));
                 kind.valid_table().then_some(kind)
             }
             "pic" => {
@@ -437,6 +438,8 @@ impl PptxSource {
         let tree = content.child("spTree");
         ensure!(tree.is_element(), "missing slide artwork");
 
+        let styles = root(parts, &self.table_styles_path)?;
+        let tables = table_styles(styles.root());
         let mut reader = Reader {
             deck,
             parts,
@@ -447,6 +450,7 @@ impl PptxSource {
             styles: master_doc.root_element().child("txStyles"),
             none: doc.root(),
             rels: &rels,
+            tables: &tables,
             elements: vec![],
             groups: vec![],
             next: 1,

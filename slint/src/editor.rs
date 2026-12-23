@@ -17,6 +17,7 @@ use std::{
     rc::Rc,
 };
 
+mod cells;
 mod finder;
 mod fonts;
 mod format;
@@ -67,7 +68,10 @@ struct State {
     held: bool,
     /// Slides chosen together with the one on show.
     marks: Vec<u64>,
+    /// The cell of a table that text is typed into.
     cell: (usize, usize),
+    /// The cells that are formatted together, when they are more than it.
+    cells: Option<cells::Range>,
     finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -268,7 +272,7 @@ impl State {
                 }
                 ElementKind::Table { rows, .. } => {
                     let (r, c) = self.cell;
-                    s.cell = format!("{} × {}", r + 1, c + 1).into();
+                    self.describe_cells(el, &mut s);
                     rows.get(r)
                         .and_then(|row| row.cells.get(c))
                         .map(|cell| &cell.paragraphs)
@@ -385,7 +389,8 @@ impl State {
         Ok(())
     }
 
-    /// Change the text of every chosen shape, as one step.
+    /// Change the text of every chosen shape, and of the chosen cells of a
+    /// table, as one step.
     fn paragraphs(&mut self, rtl: bool, change: impl Fn(&mut Vec<TextParagraph>)) -> Result<()> {
         let index = self.index;
         let slide = self.current();
@@ -404,11 +409,15 @@ impl State {
                 changes.push((el.id, lines));
             }
         }
-        ensure!(!changes.is_empty(), "expected shape");
+        let tables = self.changed_cells(change);
+        ensure!(!changes.is_empty() || !tables.is_empty(), "expected text");
         self.deck.together(|deck| {
-            changes
+            for (id, lines) in changes {
+                deck.set_shape_paragraphs(index, id, lines)?;
+            }
+            tables
                 .into_iter()
-                .try_for_each(|(id, lines)| deck.set_shape_paragraphs(index, id, lines))
+                .try_for_each(|(id, cells)| deck.set_table_cells(index, id, cells))
         })
     }
 
@@ -495,16 +504,7 @@ impl State {
             _ => {
                 // All the text gets the opposite of what the controls show.
                 let mut now = Selection::default();
-                let first = self
-                    .current()
-                    .elements
-                    .iter()
-                    .filter(|el| self.chosen.contains(&el.id))
-                    .find_map(|el| match &el.kind {
-                        ElementKind::Shape { paragraphs, .. } => Some(paragraphs),
-                        _ => None,
-                    });
-                text_style(first.context("expected shape")?, &mut now);
+                text_style(self.first_text().context("expected text")?, &mut now);
                 self.paragraphs(rtl, |lines| {
                     for p in lines {
                         match cmd {
@@ -788,6 +788,7 @@ fn editor_internal(
         held: false,
         marks: vec![],
         cell: (0, 0),
+        cells: None,
         finder: None,
         source,
         original: original.clone().map(opened::Original::new),

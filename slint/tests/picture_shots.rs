@@ -175,6 +175,67 @@ fn text_format(dir: &Path, docs: &Path) {
     }
 }
 
+/// A table with a formatted heading and a chosen column.
+fn table_text(dir: &Path, docs: &Path) {
+    use shara2e7_slint::{Command, TextFormat};
+    for (lang, file, words) in [
+        (
+            "ar",
+            "مرافئ.pptx",
+            [
+                ["الميناء", "الركاب", "الرحلات"],
+                ["الإسكندرية", "20,400", "312"],
+                ["بورسعيد", "18,150", "276"],
+            ],
+        ),
+        (
+            "en",
+            "Tideline.pptx",
+            [
+                ["Harbour", "Riders", "Sailings"],
+                ["Alexandria", "20,400", "312"],
+                ["Port Said", "18,150", "276"],
+            ],
+        ),
+    ] {
+        let source = docs.join(file);
+        let deck = shara2e7_core::open(&std::fs::read(&source).unwrap()).unwrap();
+        let ui = window(deck, Some(source), lang);
+        ui.set_inspector_open(true);
+        ui.invoke_action(Command::Blank);
+        ui.invoke_action(Command::Table);
+        ui.invoke_bounds(110., 150., 740., 220.);
+        let hit = |row: usize, col: usize| {
+            let col = if lang == "ar" { 2 - col } else { col };
+            ui.invoke_hit(
+                110. + (col as f32 + 0.5) * 740. / 3.,
+                150. + (row as f32 + 0.5) * 220. / 3.,
+            );
+        };
+        for (row, cells) in words.iter().enumerate() {
+            for (col, text) in cells.iter().enumerate() {
+                hit(row, col);
+                ui.invoke_text_changed((*text).into());
+            }
+        }
+        let apply = |kind: &str, value: &str| {
+            let format = TextFormat::get(&ui);
+            assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
+        };
+        ui.invoke_choose_cells(3);
+        apply("size", "20");
+        hit(0, 0);
+        ui.invoke_choose_cells(1);
+        ui.invoke_action(Command::Bold);
+        apply("ink", "#0E5A6B");
+        hit(0, 1);
+        ui.invoke_choose_cells(2);
+        ui.invoke_action(Command::Center);
+        shoot(&ui, dir, &format!("table-{lang}"));
+        ui.hide().unwrap();
+    }
+}
+
 #[test]
 #[ignore = "writes screenshots; needs its own process for the software renderer"]
 fn picture_tools() {
@@ -256,4 +317,5 @@ fn picture_tools() {
     shara2e7_core::use_installed_fonts();
     shara2e7_core::wait_for_fonts();
     text_format(Path::new(&dir), &docs);
+    table_text(Path::new(&dir), &docs);
 }

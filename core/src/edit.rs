@@ -12,11 +12,13 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 mod arrange;
+mod cells;
 mod find;
 mod fragment;
 mod picture;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
+pub use cells::CellText;
 pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
@@ -1866,43 +1868,7 @@ impl DeckSession {
             None => bail!("element not found"),
         };
         let paragraphs = TextParagraph::reconcile(&cell.paragraphs, &text, 14., rtl)?;
-        if paragraphs == cell.paragraphs {
-            return Ok(());
-        }
-        let old_bytes = cell.text_bytes();
-        let old_glyphs = cell.glyph_count();
-        let new_bytes: usize = paragraphs.iter().map(TextParagraph::text_bytes).sum();
-        let new_glyphs: usize = paragraphs.iter().map(TextParagraph::glyph_count).sum();
-        let next_slide_text = self.slides[slide_index]
-            .body_text_bytes()
-            .saturating_sub(old_bytes)
-            .saturating_add(new_bytes);
-        ensure!(
-            next_slide_text <= MAX_SLIDE_BODY_TEXT_BYTES,
-            "slide text budget exceeded"
-        );
-        let next_slide_glyphs = self.slides[slide_index]
-            .body_glyph_count()
-            .saturating_sub(old_glyphs)
-            .saturating_add(new_glyphs);
-        ensure!(
-            next_slide_glyphs <= MAX_SLIDE_GLYPHS,
-            "slide glyph budget exceeded"
-        );
-        let next_total = self
-            .total_text_bytes()
-            .saturating_sub(old_bytes)
-            .saturating_add(new_bytes);
-        ensure!(
-            next_total <= MAX_DECK_TEXT_BYTES,
-            "deck text budget exceeded"
-        );
-        self.push_undo();
-        if let ElementKind::Table { rows, .. } = &mut self.slides[slide_index].element_mut(id)?.kind
-        {
-            rows[row].cells[col].paragraphs = paragraphs;
-        }
-        Ok(())
+        self.set_table_cells(slide_index, id, vec![((row, col), paragraphs)])
     }
 
     /// The presentation as it would be saved now, for a live preview.
