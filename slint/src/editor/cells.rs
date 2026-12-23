@@ -9,7 +9,7 @@ pub(super) type Range = [(usize, usize); 2];
 impl State {
     /// The chosen cells of a table: all of them when it is one of several
     /// objects.
-    fn picked(&self, el: &SlideElement) -> Vec<(usize, usize)> {
+    pub(super) fn picked(&self, el: &SlideElement) -> Vec<(usize, usize)> {
         let ElementKind::Table {
             rows, col_widths, ..
         } = &el.kind

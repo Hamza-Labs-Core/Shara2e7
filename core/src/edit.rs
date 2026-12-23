@@ -12,12 +12,14 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 mod arrange;
+mod case;
 mod cells;
 mod find;
 mod fragment;
 mod picture;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
+pub use case::{Case, change_case, has_case, next_case};
 pub use cells::CellText;
 pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
@@ -156,6 +158,9 @@ pub struct TextRun {
     /// One line through the letters. A double one is read as this, and stays
     /// double while nobody changes it.
     pub strike: bool,
+    /// How far the letters are above the line, or below it, in thousandths of
+    /// a percent of their size. They are smaller then. 0 for other text.
+    pub baseline: i32,
     /// The colour behind the letters.
     pub highlight: Option<[u8; 4]>,
     /// Font size in typographic points (e.g. `18.0`, `36.0`).
@@ -174,6 +179,7 @@ impl TextRun {
             italic: false,
             underline: false,
             strike: false,
+            baseline: 0,
             highlight: None,
             font_size: font_size.clamp(4.0, 400.0),
             color: [28, 32, 38, 255],
@@ -396,6 +402,7 @@ impl TextParagraph {
                 && a.italic == b.italic
                 && a.underline == b.underline
                 && a.strike == b.strike
+                && a.baseline == b.baseline
                 && a.highlight == b.highlight
                 && a.font == b.font
                 && a.font_size == b.font_size

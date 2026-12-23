@@ -6,7 +6,7 @@ use shara2e7_core::{
     Box2, Deck,
     edit::{
         DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell,
-        TableRow, TextAlign, TextParagraph,
+        TableRow, TextAlign, TextParagraph, change_case,
     },
     write::write_bytes_atomic,
 };
@@ -17,6 +17,7 @@ use std::{
     rc::Rc,
 };
 
+mod case;
 mod cells;
 mod finder;
 mod fonts;
@@ -106,6 +107,7 @@ fn text_style(lines: &[TextParagraph], s: &mut Selection) {
         s.italic = r.italic;
         s.underline = r.underline;
         s.strike = r.strike;
+        s.raised = r.baseline.signum();
         s.highlight = r.highlight.map(color).unwrap_or_default();
         s.ink = color(r.color);
         s.size = r.font_size;
@@ -319,6 +321,7 @@ impl State {
         }
         ui.set_body(text.into());
         ui.set_description(description.into());
+        s.cased = self.has_case();
         ui.set_selection(s);
         self.sync_finder(ui);
     }
@@ -505,8 +508,13 @@ impl State {
                 // All the text gets the opposite of what the controls show.
                 let mut now = Selection::default();
                 text_style(self.first_text().context("expected text")?, &mut now);
+                let case = self.case_of(cmd);
                 self.paragraphs(rtl, |lines| {
                     for p in lines {
+                        if let Some(case) = case {
+                            change_case(p, case);
+                            continue;
+                        }
                         match cmd {
                             Ltr | Rtl => {
                                 p.rtl = cmd == Rtl;
@@ -530,6 +538,13 @@ impl State {
                                         Italic => run.italic = !now.italic,
                                         Underline => run.underline = !now.underline,
                                         Strikethrough => run.strike = !now.strike,
+                                        // As high and as low as PowerPoint has them.
+                                        Superscript => {
+                                            run.baseline = if now.raised > 0 { 0 } else { 30_000 }
+                                        }
+                                        Subscript => {
+                                            run.baseline = if now.raised < 0 { 0 } else { -25_000 }
+                                        }
                                         Larger => run.font_size = (run.font_size + 2.).min(400.),
                                         Smaller => run.font_size = (run.font_size - 2.).max(4.),
                                         _ => {}

@@ -192,6 +192,74 @@ fn letters_of_both_keyboards_format_the_text() {
     assert_eq!(ui.get_selection().alignment, 3);
 }
 
+#[test]
+fn text_above_and_below_the_line() {
+    let ui = window();
+    let control = |keys: &[&str]| {
+        let mut all: Vec<SharedString> = vec![Key::Control.into()];
+        all.extend(keys.iter().map(|key| SharedString::from(*key)));
+        press(&ui, &all);
+    };
+    let raised = || ui.get_selection().raised;
+    find(&ui, "Superscript").invoke_accessible_default_action();
+    assert_eq!(raised(), 1);
+    // The other one takes its place, and the same one again ends it.
+    find(&ui, "Subscript").invoke_accessible_default_action();
+    assert_eq!(raised(), -1);
+    control(&["="]);
+    assert_eq!(raised(), 0);
+    control(&["+"]);
+    assert_eq!(raised(), 1);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(raised(), 0);
+    // In the notes the keys do nothing to the slide.
+    ui.invoke_focus_notes();
+    control(&["="]);
+    control(&["+"]);
+    assert_eq!(raised(), 0);
+}
+
+#[test]
+fn small_and_capital_letters() {
+    let ui = window();
+    let next = || press(&ui, &[Key::Shift.into(), Key::F3.into()]);
+    ui.invoke_text_changed("don't stop AT ميناء. open".into());
+    for (command, done) in [
+        (89, "Don't stop at ميناء. Open"),
+        (90, "don't stop at ميناء. open"),
+        (91, "DON'T STOP AT ميناء. OPEN"),
+        (92, "Don't Stop At ميناء. Open"),
+        (93, "dON'T sTOP aT ميناء. oPEN"),
+    ] {
+        ui.invoke_palette_run(command);
+        assert_eq!(ui.get_body(), done);
+    }
+    press(&ui, &[Key::Escape.into()]);
+    for done in [
+        "DON'T STOP AT ميناء. OPEN",
+        "don't stop at ميناء. open",
+        "Don't Stop At ميناء. Open",
+    ] {
+        next();
+        assert_eq!(ui.get_body(), done);
+    }
+    // While it is written, the letters change in place.
+    ui.invoke_write_here();
+    press(&ui, &[Key::End.into()]);
+    next();
+    write(&ui, "!");
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    press(&ui, &[Key::Escape.into()]);
+    // With a search open the key goes to the place before.
+    ui.invoke_start_finding(false);
+    next();
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    // Text without such letters has nothing to change.
+    assert_eq!(find(&ui, "Change case").accessible_enabled(), Some(true));
+    ui.invoke_text_changed("ميناء 12".into());
+    assert_eq!(find(&ui, "Change case").accessible_enabled(), Some(false));
+}
+
 /// The colour dialog changes the colour and not how much shows through it.
 #[test]
 fn another_colour_is_as_transparent() {

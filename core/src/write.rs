@@ -745,6 +745,9 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
             out.push_str(mark);
         }
     }
+    if run.baseline != 0 {
+        let _ = write!(out, r#" baseline="{}""#, run.baseline);
+    }
     out.push_str("><a:solidFill>");
     append_srgb_clr(&mut out, run.color);
     out.push_str("</a:solidFill>");
@@ -1050,6 +1053,7 @@ mod tests {
                     italic: false,
                     underline: false,
                     strike: false,
+                    baseline: 0,
                     highlight: None,
                     color: [0, 0, 0, 255],
                 })

@@ -136,6 +136,65 @@ fn an_edit_writes_only_the_marks_it_changes() {
     );
 }
 
+/// Text above and below the line: the exact height of the file stays, only a
+/// change is written, and the letters are drawn smaller and higher or lower.
+#[test]
+fn raised_and_lowered_text() {
+    let line = r#"<a:p><a:r><a:rPr lang="en-US" sz="4000"/><a:t>H</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="33000"/><a:t>H</a:t></a:r><a:r><a:rPr lang="en-US" sz="4000" baseline="-25%"/><a:t>H</a:t></a:r></a:p>"#;
+    let page = Page {
+        name: "raised",
+        objects: shape(2, [60, 60, 600, 300], "", line),
+        ..Default::default()
+    };
+    let mut s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+    let heights = |s: &DeckSession| runs(s, 0).iter().map(|r| r.baseline).collect::<Vec<_>>();
+    assert_eq!(heights(&s), [0, 33_000, -25_000]);
+
+    let slide = s.to_deck().unwrap().slide(0).unwrap();
+    let letters: Vec<_> = slide
+        .page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            shara2e7_core::Item::Shape(shape)
+                if shape.role == shara2e7_core::PresetPathFill::None =>
+            {
+                Some(shape.path.bounds())
+            }
+            _ => None,
+        })
+        .collect();
+    let [plain, high, low] = &letters[..] else {
+        panic!("{letters:?}")
+    };
+    assert!(high.bottom() < plain.bottom() - 5. && high.height() < plain.height() * 0.8);
+    assert!(low.bottom() > plain.bottom() + 5. && low.height() < plain.height() * 0.8);
+    assert!(plain.right() <= high.left() && high.right() <= low.left());
+
+    change(&mut s, |run| run.italic = true);
+    let xml = text(&save("raised-italic.pptx", &s), SLIDE).to_owned();
+    assert!(
+        xml.contains(r#"baseline="33000""#) && xml.contains(r#"baseline="-25%""#),
+        "{xml}"
+    );
+    assert_eq!(xml.matches("baseline=").count(), 2, "{xml}");
+    change(&mut s, |run| run.baseline = 30_000);
+    let saved = save("raised-all.pptx", &s);
+    assert_eq!(
+        text(&saved, SLIDE).matches(r#"baseline="30000""#).count(),
+        3
+    );
+    assert_eq!(heights(&read(&saved)), [30_000; 3]);
+    change(&mut s, |run| run.baseline = 0);
+    assert_eq!(heights(&read(&save("raised-none.pptx", &s))), [0; 3]);
+
+    // In a file that is built again.
+    let mut s = Package::plain().import_apart();
+    change(&mut s, |run| run.baseline = -25_000);
+    let saved = save("raised-apart.pptx", &s);
+    assert_eq!(runs(&read(&saved), 0)[0].baseline, -25_000);
+}
+
 /// A file that can't be put together again is written from its objects.
 #[test]
 fn a_file_built_again_has_the_same_marks() {

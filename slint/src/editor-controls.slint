@@ -24,6 +24,7 @@ export component Typing inherits TextInput {
         }
         if e.modifiers.control && !e.modifiers.alt {
             letter = Letters.key(e.text);
+            if letter == "=" || letter == "+" { return root.formats ? reject : accept; }
             if e.modifiers.shift {
                 if letter == "v" && !self.read-only { self.paste(); }
                 return letter == "v" || letter == "c" || letter == "x" || letter == "a"
