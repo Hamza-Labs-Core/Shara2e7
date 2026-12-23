@@ -2,10 +2,27 @@
 
 ## Open a file
 
+- Press <kbd>Ctrl+O</kbd>, or click **File** and then **Open…**. The window of your system for opening files appears, in the folder you used last. Choose one file, or several.
 - Double-click a `.pptx` or `.odp` file that opens with Shara2e7.
 - From a terminal: `shara2e7 deck.pptx`.
 
+Every presentation opens in a window of its own. The one you had open stays as it is.
+
+Some Linux desktops have no such window. There, a box asks for the path of the file.
+
 Shara2e7 reads files up to 32 MB.
+
+## Recent files
+
+The **File** menu lists the ten files you opened or saved last, with their folders. You also find them in the command field: press <kbd>Ctrl+K</kbd> and type part of the name.
+
+- **Keep a file at the top:** click the pin beside it. With the keyboard, go to the file, press the arrow key towards the pin, then <kbd>Enter</kbd>.
+- **Take a file off the list:** go to it and press <kbd>Delete</kbd>. The file itself is not deleted.
+- **Empty the list:** click **Clear list**.
+
+If a file was moved or deleted, Shara2e7 says so and offers to take it off the list.
+
+The list stays on your computer. It holds names and folders only. **Delete my data**, when you remove the app, deletes it too.
 
 ## What happens next
 

@@ -8,7 +8,7 @@ import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatche
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase, SaveDialog, SaveQuestion,
+    UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { Letters } from "letters.slint";
@@ -335,7 +335,7 @@ export component EditorWindow inherits Window {
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && losing == "" && save-warning == "";
-    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "";
+    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || RecentFiles.missing != "";
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -360,6 +360,9 @@ export component EditorWindow inherits Window {
         if root.read-only { root.read-only-notice = true; return; }
         keys.focus(); inline-open = false; action(cmd);
     }
+    // Not in the entries themselves: a screen reader's press ends together
+    // with the menu, and the command would get lost.
+    function choose(cmd: Command) { layouts.close(); shapes.close(); root.run(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }
@@ -371,17 +374,35 @@ export component EditorWindow inherits Window {
     }
     function ask-name() {
         root.losing = "";
+        if root.ask-place(exporting) { keys.focus(); return; }
+        root.ask-typed-place();
+    }
+    /// The path box, on a computer without the system's own window.
+    public function ask-typed-place() {
         writing = true;
         target.text = root.default-save-target(exporting);
         target.focus(); target.select-all();
     }
+    /// The answer of the system's window: where to save, or nothing.
+    public function place-chosen(path: string) {
+        if path != "" && root.save-over(path, exporting) {
+            if !exporting { root.saved-as(path); }
+            if root.update-asking && !exporting { root.update-answer(true); }
+        }
+        keys.focus();
+    }
     function submit() {
         if root.update-installing { return; }
+        if picking == 3 {
+            if root.open-typed(target.text) { cancel-dialog(); }
+            return;
+        }
         if picking != 0 {
             if use-picture(target.text, picking == 2) { cancel-dialog(); }
             return;
         }
         if save-to(target.text, exporting) {
+            if !exporting { root.saved-as(target.text); }
             writing = false; keys.focus();
             if root.update-asking && !exporting { root.update-answer(true); }
         }
@@ -392,10 +413,19 @@ export component EditorWindow inherits Window {
         if root.save-question { root.update-answer(false); }
         root.writing = false; root.confirm-close = false; root.losing = ""; root.picking = 0; keys.focus();
     }
+    /// The File menu. The recent files follow it. New and Open also work
+    /// while the presentation is open for reading only.
+    private property <[FileCommand]> file-commands: [
+        { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N", enabled: true },
+        { id: 103, ar: "فتح…", en: "Open…", keys: "Ctrl+O", enabled: true },
+        { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S", enabled: !root.locked },
+        { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S", enabled: !root.locked },
+        { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
+    ];
     // Every entry is an existing command of the editor; nothing here is new.
-    // The first four are the File menu.
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
+        { id: 103, ar: "فتح عرض تقديمي", en: "Open a presentation", keys: "Ctrl+O" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
@@ -484,6 +514,7 @@ export component EditorWindow inherits Window {
         }
         if root.update-installing { return; }
         if id == 102 { root.new-window(); }
+        else if id == 103 { root.open-files(); }
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
@@ -563,6 +594,8 @@ export component EditorWindow inherits Window {
             maximized: root.maximized;
             installed: root.installed;
             commands: root.palette;
+            file-commands: root.file-commands;
+            file-menu-closed => { keys.focus(); }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             toggle-theme => { root.toggle-theme(); }
@@ -651,6 +684,7 @@ export component EditorWindow inherits Window {
                 if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
+                    if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if Letters.key(e.text) == "z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if Letters.key(e.text) == "y" { root.run(Command.redo); return accept; }
@@ -725,10 +759,10 @@ export component EditorWindow inherits Window {
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         VerticalLayout {
                             padding: 6px;
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { layouts.close(); root.run(Command.blank); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { layouts.close(); root.run(Command.title); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { layouts.close(); root.run(Command.title-content); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { layouts.close(); root.run(Command.columns); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { root.choose(Command.title-content); } }
+                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { root.choose(Command.columns); } }
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
@@ -761,11 +795,11 @@ export component EditorWindow inherits Window {
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         VerticalLayout {
                             padding: 6px;
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { shapes.close(); root.run(Command.rectangle); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { shapes.close(); root.run(Command.rounded); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { shapes.close(); root.run(Command.ellipse); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { shapes.close(); root.run(Command.diamond); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { shapes.close(); root.run(Command.arrow); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { root.choose(Command.rectangle); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { root.choose(Command.rounded); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { root.choose(Command.ellipse); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { root.choose(Command.diamond); } }
+                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { root.choose(Command.arrow); } }
                         }
                     }
                 }
@@ -1221,7 +1255,8 @@ export component EditorWindow inherits Window {
                                 if root.selection.writable: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "خلية " : "Cell ") + root.selection.cell; }
-                                    if root.selection.shape: Tool {
+                                    if root.selection.shape: family := Tool {
+                                        function choose(cmd: Command) { families.close(); root.run(cmd); }
                                         width: 100%; ghost: true; enabled: !root.update-installing;
                                         label: root.selection.font-name == "" ? (root.ui-rtl ? "الخط الافتراضي" : "Default font") : root.selection.font-name;
                                         description: (root.ui-rtl ? "الخط " : "Font ") + self.label;
@@ -1231,8 +1266,8 @@ export component EditorWindow inherits Window {
                                             Rectangle { background: Tokens.panel; border-width: 1px; border-color: Tokens.border-card; border-radius: 6px; }
                                             VerticalLayout {
                                                 padding: 4px;
-                                                Tool { label: "Noto Naskh Arabic"; enabled: !root.locked; width: 200px; trigger => { families.close(); root.run(Command.naskh); } }
-                                                Tool { label: "Alexandria"; enabled: !root.locked; width: 200px; trigger => { families.close(); root.run(Command.alexandria); } }
+                                                Tool { label: "Noto Naskh Arabic"; enabled: !root.locked; width: 200px; trigger => { family.choose(Command.naskh); } }
+                                                Tool { label: "Alexandria"; enabled: !root.locked; width: 200px; trigger => { family.choose(Command.alexandria); } }
                                             }
                                         }
                                     }
@@ -1320,6 +1355,7 @@ export component EditorWindow inherits Window {
                         Text {
                             text: root.save-question ? (root.ui-rtl ? "هل تحفظ العرض قبل التحديث؟" : "Save the presentation before the update?")
                                 : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
+                                : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
@@ -1345,7 +1381,7 @@ export component EditorWindow inherits Window {
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { if root.save-question { root.quick-save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
@@ -1455,6 +1491,10 @@ export component EditorWindow inherits Window {
             }
         }
     }
+    if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
+        width: 100%; height: 100%;
+        answered => { keys.focus(); }
+    }
     // A frameless window keeps OS resizing through these edge strips.
     if !root.maximized: Rectangle { border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px; }
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
@@ -1475,11 +1515,33 @@ export component EditorWindow inherits Window {
     callback new-presentation() -> bool;
     function new-window() {
         if root.update-installing || root.modal || root.presenting { return; }
-        if !root.new-presentation() {
-            root.error = root.ui-rtl ? "تعذّر فتح نافذة أخرى. أغلق بعض البرامج ثم حاول مرة أخرى."
-                : "Could not open another window. Close some programs and try again.";
-        }
+        if !root.new-presentation() { root.window-failed(); }
         keys.focus();
+    }
+    public function window-failed() {
+        root.error = root.ui-rtl ? "تعذّر فتح نافذة أخرى. أغلق بعض البرامج ثم حاول مرة أخرى."
+            : "Could not open another window. Close some programs and try again.";
+    }
+    /// Ask for presentations with the system's own window.
+    callback ask-files();
+    /// Open the path the user typed, on a computer without such a window.
+    /// False, with the reason shown, when no file is there.
+    callback open-typed(string) -> bool;
+    /// Ask where to save, or where to put a copy, with the system's own
+    /// window. False when there is none: the path is typed.
+    callback ask-place(bool) -> bool;
+    /// Save like `save-to`, over a file that is there if need be.
+    callback save-over(string, bool) -> bool;
+    /// The open file has a new name.
+    callback saved-as(string);
+    function open-files() {
+        if root.update-installing || root.modal || root.presenting { return; }
+        root.ask-files();
+    }
+    public function ask-typed() {
+        if root.update-installing || root.modal || root.presenting { return; }
+        root.picking = 3;
+        root.ask-path();
     }
     public function quick-save(confirmed: bool) {
         if root.update-installing { return; }

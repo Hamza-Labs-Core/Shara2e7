@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
-//! New presentation: from the keyboard, the File menu and the quick commands.
-//! `tests/windows.rs` starts the windows for real.
+//! New, Open, Save as and the recent files, from the keyboard, the File menu
+//! and the quick commands. `tests/windows.rs` starts the windows for real.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use maktab_kit::{
+    files::{self, Answer},
+    recent::Store,
+};
 use shara2e7_core::{
     Deck,
     edit::{DeckSession, SlideAspect},
 };
-use shara2e7_slint::{EditorWindow, editor, open_deck};
+use shara2e7_slint::{EditorWindow, RecentFiles, editor, launch, open_deck, open_file};
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, LogicalSize, Model, SharedString};
-use std::{cell::Cell, rc::Rc};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 fn press(ui: &EditorWindow, held: &[Key], text: impl Into<SharedString>) {
     let text = text.into();
@@ -26,12 +35,35 @@ fn press(ui: &EditorWindow, held: &[Key], text: impl Into<SharedString>) {
     }
 }
 
-fn click(ui: &EditorWindow, label: &str) {
+fn button(ui: &EditorWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)
-        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
-        .last()
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
         .unwrap_or_else(|| panic!("no button {label:?}"))
-        .invoke_accessible_default_action();
+}
+
+/// Press the button as a screen reader does.
+fn activate(ui: &EditorWindow, label: &str) {
+    button(ui, label).invoke_accessible_default_action();
+}
+
+fn click(ui: &EditorWindow, label: &str) {
+    use slint::platform::PointerEventButton::Left;
+    let button = button(ui, label);
+    let (at, size) = (button.absolute_position(), button.size());
+    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed {
+            position,
+            button: Left,
+        },
+        WindowEvent::PointerReleased {
+            position,
+            button: Left,
+        },
+    ] {
+        ui.window().dispatch_event(event);
+    }
 }
 
 fn shown(ui: EditorWindow, answer: bool) -> (EditorWindow, Rc<Cell<usize>>) {
@@ -70,9 +102,16 @@ fn every_way_to_a_new_presentation_works_in_both_languages() {
         press(&ui, &[Key::Control, Key::Shift], "n");
         press(&ui, &[Key::Control, Key::Alt], "n");
         assert_eq!(count.get(), 2, "other keys, rtl={rtl}");
+        let entry = format!("{new} (Ctrl+N)");
         click(&ui, file);
-        click(&ui, new);
-        assert_eq!(count.get(), 3, "File menu, rtl={rtl}");
+        click(&ui, &entry);
+        assert_eq!(count.get(), 3, "File menu by pointer, rtl={rtl}");
+        click(&ui, file);
+        press(&ui, &[], Key::Return);
+        assert_eq!(count.get(), 4, "File menu by keyboard, rtl={rtl}");
+        activate(&ui, file);
+        activate(&ui, &entry);
+        assert_eq!(count.get(), 5, "File menu by screen reader, rtl={rtl}");
         let first = ui.get_palette().row_data(0).unwrap();
         assert_eq!(if rtl { first.ar } else { first.en }, new);
     }
@@ -90,7 +129,16 @@ fn a_presentation_open_for_reading_does_not_stop_a_new_one() {
     ui.invoke_focus_canvas();
     press(&ui, &[Key::Control], "n");
     click(&ui, "File");
-    click(&ui, "New presentation");
+    for (label, on) in [
+        ("Open… (Ctrl+O)", true),
+        ("Save (Ctrl+S)", false),
+        ("Save as (Ctrl+Shift+S)", false),
+        ("Export a .pptx copy", false),
+    ] {
+        let entry = button(&ui, label);
+        assert_eq!(entry.accessible_enabled(), Some(on), "{label}");
+    }
+    click(&ui, "New presentation (Ctrl+N)");
     assert_eq!(count.get(), 2);
     assert!(!ui.get_read_only_notice());
 }
@@ -108,4 +156,176 @@ fn a_window_that_does_not_start_is_reported_and_a_question_comes_first() {
     press(&ui, &[Key::Control], "n");
     assert_eq!(count.get(), 1);
     assert!(ui.get_error().contains("Could not open another window"));
+}
+
+/// The list in this folder, a pinned file marked with a star.
+fn kept(folder: &Path) -> Vec<String> {
+    let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    let mark = |pinned| if pinned { "*" } else { "" };
+    let list = Store::at(folder).read().files.into_iter();
+    list.map(|e| mark(e.pinned).to_owned() + &name(&e.path))
+        .collect()
+}
+
+#[test]
+fn open_asks_the_system_or_takes_a_typed_path() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let opened = dir.path().join("عرض.pptx");
+    std::fs::write(&opened, "x").unwrap();
+    let ui = editor(blank(), None).unwrap();
+    ui.show().unwrap();
+    launch::remember_files(&ui, Some(&opened), Some(dir.path().join("data")));
+    let asked = Rc::new(RefCell::new(vec![]));
+    let (sink, answer) = (asked.clone(), Rc::new(RefCell::new(Answer::Cancelled)));
+    let next = answer.clone();
+    files::stand_in(move |ask| {
+        sink.borrow_mut().push(ask.clone());
+        next.borrow().clone()
+    });
+    for (rtl, title, letter) in [
+        (false, "Open a presentation", "o"),
+        (true, "فتح عرض تقديمي", "خ"),
+    ] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_focus_canvas();
+        press(&ui, &[Key::Control], letter);
+        let ask = asked.borrow_mut().pop().expect("asked");
+        assert_eq!(ask.title, title);
+        assert_eq!(ask.kinds[0].1, ["pptx", "odp"]);
+        assert_eq!(ask.folder.as_deref(), Some(dir.path()));
+        assert!(ask.many && !ui.get_writing() && ui.get_error().is_empty());
+    }
+    // No such window here: the path is typed, and a wrong one is named.
+    ui.set_ui_rtl(false);
+    *answer.borrow_mut() = Answer::Unavailable;
+    press(&ui, &[Key::Control], "o");
+    assert!(ui.get_writing());
+    press(&ui, &[], "nowhere.pptx");
+    press(&ui, &[], Key::Return);
+    assert!(ui.get_writing() && ui.get_error().contains("no file at this path"));
+    press(&ui, &[], Key::Escape);
+    assert!(!ui.get_writing());
+    // Save as is asked for as before.
+    press(&ui, &[], Key::F12);
+    assert!(ui.get_writing());
+}
+
+#[test]
+fn save_as_asks_the_system_and_remembers_the_new_name() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let ui = editor(blank(), None).unwrap();
+    ui.set_ui_rtl(false);
+    ui.show().unwrap();
+    launch::remember_files(&ui, None, Some(data.clone()));
+    let asked = Rc::new(RefCell::new(vec![]));
+    let sink = asked.clone();
+    let answer = Rc::new(RefCell::new(Answer::Cancelled));
+    let next = answer.clone();
+    files::stand_in_save(move |save| {
+        sink.borrow_mut().push(save.name.clone());
+        next.borrow().clone()
+    });
+    let to = |path: &Path| *answer.borrow_mut() = Answer::Files(vec![path.to_owned()]);
+    ui.invoke_action(shara2e7_slint::Command::Rectangle);
+    ui.invoke_focus_canvas();
+    press(&ui, &[Key::Control], "s");
+    assert!(ui.get_dirty() && !ui.get_writing() && kept(&data).is_empty());
+    // The system asked before replacing the file that is there.
+    let first = dir.path().join("first.pptx");
+    std::fs::write(&first, "old").unwrap();
+    to(&first);
+    press(&ui, &[Key::Control], "s");
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    assert_eq!(ui.get_document_name(), "first.pptx");
+    assert_eq!(kept(&data), ["first.pptx"]);
+    // A copy keeps the name of the open file and is no recent file.
+    let copy = dir.path().join("copy.pptx");
+    to(&copy);
+    click(&ui, "File");
+    click(&ui, "Export a .pptx copy");
+    assert!(copy.is_file());
+    assert_eq!(ui.get_document_name(), "first.pptx");
+    // Save as over the open file is an ordinary save.
+    ui.invoke_action(shara2e7_slint::Command::Ellipse);
+    to(&first);
+    press(&ui, &[], Key::F12);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    let deck = shara2e7_core::open(&std::fs::read(&first).unwrap()).unwrap();
+    let (saved, _) = shara2e7_slint::import_deck(&deck).unwrap();
+    assert_eq!(saved.slides()[0].elements.len(), 2);
+    assert_eq!(kept(&data), ["first.pptx"]);
+    assert_eq!(
+        *asked.borrow(),
+        [
+            "Presentation.pptx",
+            "Presentation.pptx",
+            "first.pptx",
+            "first.pptx"
+        ]
+    );
+}
+
+#[test]
+fn recent_files_are_in_the_menu_and_the_quick_commands() {
+    i_slint_backend_testing::init_no_event_loop();
+    for rtl in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let bytes = shara2e7_core::write::write_pptx_bytes(&blank()).unwrap();
+        let path = |name: &str| -> PathBuf { dir.path().join(name) };
+        for name in ["قديم.pptx", "old.pptx"] {
+            std::fs::write(path(name), &bytes).unwrap();
+            Store::at(&data).opened(&path(name)).unwrap();
+        }
+        let now = path("now.pptx");
+        std::fs::write(&now, &bytes).unwrap();
+        let ui = open_file(now.clone(), bytes).unwrap();
+        ui.set_ui_rtl(rtl);
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.show().unwrap();
+        launch::remember_files(&ui, Some(&now), Some(data.clone()));
+        assert_eq!(kept(&data), ["now.pptx", "old.pptx", "قديم.pptx"]);
+
+        // New, Open, Save, Save as, Export, then the files.
+        let file = if rtl { "ملف" } else { "File" };
+        let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
+        click(&ui, file);
+        down(6);
+        press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
+        press(&ui, &[], Key::Return);
+        assert_eq!(kept(&data), ["*old.pptx", "now.pptx", "قديم.pptx"]);
+        press(&ui, &[], Key::Escape);
+
+        // Another window added a file; the command field finds it. It is
+        // gone, so the window asks about it.
+        Store::at(&data).opened(&path("خطة.pptx")).unwrap();
+        ui.invoke_open_palette();
+        press(&ui, &[], "خطة");
+        press(&ui, &[], Key::Return);
+        let recent = ui.global::<RecentFiles>();
+        for _ in 0..100 {
+            if !recent.get_missing().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(60));
+        }
+        assert_eq!(recent.get_missing(), "خطة.pptx");
+        // The question keeps the keyboard, and other commands wait.
+        press(&ui, &[Key::Control], "s");
+        press(&ui, &[], Key::Escape);
+        assert_eq!(recent.get_missing(), "");
+        assert_eq!(kept(&data).len(), 4);
+
+        click(&ui, file);
+        press(&ui, &[], Key::End);
+        press(&ui, &[], Key::Return);
+        assert!(kept(&data).is_empty());
+        press(&ui, &[], Key::Escape);
+        assert!(!ui.get_dirty() && ui.get_error().is_empty());
+        ui.hide().unwrap();
+    }
 }

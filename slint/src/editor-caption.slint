@@ -3,7 +3,7 @@
 // accessibility, suite and native window protocols while the kit is frozen.
 import { SlideIcons } from "icons.slint";
 import { Tokens, KitText, Suite, SuiteApp, PaletteItem, IconPaths, Glyph, Tooltip,
-    TooltipState, Icon, IconButton, AppIcons, } from "@maktab-kit/kit.slint";
+    TooltipState, Icon, IconButton, AppIcons, FileCommand, FileMenu, RecentFiles, } from "@maktab-kit/kit.slint";
 
 component Row inherits Rectangle {
     in property <length> gap: 6px;
@@ -120,6 +120,9 @@ export component TitleBar inherits Rectangle {
     in property <bool> maximized;
     /// The app's existing commands, listed by the command field.
     in property <[PaletteItem]> commands;
+    /// The File menu, before the recent files.
+    in property <[FileCommand]> file-commands;
+    callback file-menu-closed();
     /// Which suite apps were found on this device, in `Suite.apps` order.
     in property <[bool]> installed;
     /// Hover and press of the maximize button, reported by the native
@@ -150,7 +153,9 @@ export component TitleBar inherits Rectangle {
 
     private property <string> query;
     private property <int> chosen;
-    private property <[PaletteItem]> results: root.filter(root.commands, root.query);
+    private property <[PaletteItem]> found: root.filter(root.commands, root.query);
+    private property <[PaletteItem]> results: RecentFiles.files.length > 0
+        ? RecentFiles.commands(root.found, root.query, RecentFiles.first-command) : root.found;
     private property <bool> show-field: root.width >= 900px;
     private property <length> center-width: root.show-field ? clamp(min(root.width * 0.34, root.width - 682px), 220px, 540px) : 0px;
     private property <length> zone-width: (root.width - 20px - root.center-width - (root.show-field ? 24px : 12px)) / 2;
@@ -159,6 +164,7 @@ export component TitleBar inherits Rectangle {
 
     /// Open the command palette with an empty query (the field and Ctrl+K).
     public function open-palette() {
+        RecentFiles.refresh();
         root.query = "";
         root.chosen = 0;
         palette.show();
@@ -224,26 +230,15 @@ export component TitleBar inherits Rectangle {
             }
         }
         Rectangle { width: 1px; height: 16px; background: Tokens.border-card; }
-        if root.show-file: file := Button {
-            // Not in the entry itself: a screen reader's press ends together
-            // with the menu, and the command would get lost.
-            function choose(id: int) { file-menu.close(); root.command(id); }
-            enabled: root.commands.length > 3;
-            width: 28px; label: Tokens.rtl ? "ملف" : "File";
+        if root.show-file: Button {
+            width: 28px; label: KitText.file-menu;
             trigger => { file-menu.show(); }
             Icon { x: 6px; y: 6px; width: 16px; height: 16px; icon: SlideIcons.file; color: Tokens.ink; }
-            file-menu := PopupWindow {
-                y: 30px; width: 198px; height: 152px;
-                Rectangle { background: Tokens.panel; border-color: Tokens.border-card; border-width: 1px; }
-                VerticalLayout {
-                    padding: 4px;
-                    for id in [0,1,2,3]: Button {
-                        height: 36px; width: 190px;
-                        label: Tokens.rtl ? root.commands[id].ar : root.commands[id].en;
-                        trigger => { file.choose(root.commands[id].id); }
-                        Text { text: parent.label; color: Tokens.ink; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                    }
-                }
+            file-menu := FileMenu {
+                y: 30px;
+                commands: root.file-commands;
+                command(id) => { root.command(id); }
+                closed => { root.file-menu-closed(); }
             }
         }
         if root.show-save: IconButton {
@@ -641,7 +636,7 @@ export component TitleBar inherits Rectangle {
 
     function run(id: int) {
         palette.close();
-        root.command(id);
+        if !RecentFiles.run(id) { root.command(id); }
     }
 
 }

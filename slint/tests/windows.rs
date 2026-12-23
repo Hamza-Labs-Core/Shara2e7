@@ -3,12 +3,16 @@
 //! own process, as in the app: this program copies itself into a temporary
 //! install folder and starts from there, without showing anything. The Kit's
 //! agreement and records are real; the network and the installer are not.
-use maktab_kit::update::{
-    Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig,
-    peers::{Handoff, Initiator, Progress, Stopped},
+use maktab_kit::{
+    files::{self, Answer},
+    recent::Store,
+    update::{
+        Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig,
+        peers::{Handoff, Initiator, Progress, Stopped},
+    },
 };
 use shara2e7_slint::{
-    Command as Edit, EditorWindow, UpdatePhase, launch,
+    Command as Edit, EditorWindow, RecentFiles, UpdatePhase, launch,
     reopen::start_window,
     update::{RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, parse_release_public_key},
 };
@@ -153,7 +157,14 @@ fn window(root: &Path) {
     };
     let (look, rest) = launch::look(&args);
     let file = rest.first().map(PathBuf::from);
-    let ui = start_window(&args, file, || Ok(config(root, &version)), Some(updates)).unwrap();
+    let ui = start_window(
+        &args,
+        file.clone(),
+        || Ok(config(root, &version)),
+        Some(updates),
+    )
+    .unwrap();
+    launch::remember_files(&ui, file.as_deref(), Some(root.join("data")));
     if look.is_some() {
         // Another window of the test started this one.
         let mut line = format!(
@@ -273,6 +284,16 @@ fn act(ui: &EditorWindow, root: &Path, name: &str, checked: &Cell<bool>) {
     if told("open") {
         let path = root.join("B.pptx");
         assert!(ui.invoke_open_file(path.to_string_lossy().as_ref().into()));
+    }
+    if told("choose") {
+        let both = ["A.pptx", "B.pptx"].map(|name| root.join(name)).to_vec();
+        files::stand_in(move |_| Answer::Files(both.clone()));
+        ui.invoke_ask_files();
+    }
+    if told("recent") {
+        // The file opened last is the first of the list.
+        ui.global::<RecentFiles>().invoke_refresh();
+        ui.global::<RecentFiles>().invoke_open(0);
     }
     if told("arabic") {
         ui.set_ui_rtl(true);
@@ -553,6 +574,34 @@ fn another_window_takes_over_the_look_and_leaves_this_one_alone() {
             "|1|rtl=true|dark=true|dirty=false|text rtl=true",
         ]
     );
+    // Two files from the system's window are two more windows, and one from
+    // the recent files another.
+    told(&app, "C.choose", 5);
+    assert_eq!(
+        app.opened()
+            .iter()
+            .filter(|w| w.starts_with("A.pptx|"))
+            .count(),
+        1
+    );
+    let recent = Store::at(app.root.join("data"));
+    recent.opened(&app.root.join("A.pptx")).unwrap();
+    told(&app, "C.recent", 6);
+    assert_eq!(
+        app.opened()
+            .iter()
+            .filter(|w| w.starts_with("A.pptx|"))
+            .count(),
+        2
+    );
+    let mut names: Vec<_> = recent
+        .read()
+        .files
+        .iter()
+        .map(|e| e.path.file_name().unwrap().to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["A.pptx", "B.pptx"]);
     // The first window still holds its unsaved work.
     assert_eq!(app.running(), ["C"]);
     assert_eq!(app.log("C").len(), 1);

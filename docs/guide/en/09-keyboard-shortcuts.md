@@ -35,6 +35,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl+A</kbd> | Select all the objects on the slide |
 | <kbd>Ctrl+G</kbd>, <kbd>Ctrl+Shift+G</kbd> | Group, ungroup |
 | <kbd>Ctrl+N</kbd> | New presentation, in its own window |
+| <kbd>Ctrl+O</kbd> | Open presentations |
 | <kbd>Ctrl+S</kbd> | Save |
 | <kbd>Ctrl+Shift+S</kbd>, <kbd>F12</kbd> | Save as |
 | <kbd>Enter</kbd> | Confirm the save box |

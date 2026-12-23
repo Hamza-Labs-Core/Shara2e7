@@ -35,6 +35,7 @@
 | <kbd>Ctrl+A</kbd> | تحديد كل عناصر الشريحة |
 | <kbd>Ctrl+G</kbd>، <kbd>Ctrl+Shift+G</kbd> | تجميع، فك التجميع |
 | <kbd>Ctrl+N</kbd> | عرض تقديمي جديد في نافذة مستقلة |
+| <kbd>Ctrl+O</kbd> | فتح عروض تقديمية |
 | <kbd>Ctrl+S</kbd> | حفظ |
 | <kbd>Ctrl+Shift+S</kbd>، <kbd>F12</kbd> | حفظ باسم |
 | <kbd>Enter</kbd> | تأكيد مربع الحفظ |

@@ -344,6 +344,7 @@ enum Start {
     Done,
     Window {
         ui: EditorWindow,
+        file: Option<PathBuf>,
         picture: Option<PathBuf>,
     },
 }
@@ -351,17 +352,24 @@ enum Start {
 fn run(args: Vec<OsString>) -> Result<()> {
     match start(&args, shara2e7_slint::update::default_update_config)? {
         Start::Done => Ok(()),
-        Start::Window { ui, picture: None } => {
+        Start::Window {
+            ui,
+            file,
+            picture: None,
+        } => {
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
             shara2e7_slint::dark::remember_page(&ui);
+            let folder = shara2e7_slint::launch::data_folder();
+            shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
             ui.run()?;
             Ok(())
         }
         Start::Window {
             ui,
             picture: Some(path),
+            ..
         } => run_snapshot(&ui, path),
     }
 }
@@ -376,7 +384,8 @@ fn start(
         ensure!(rest.len() <= 1, "usage: shara2e7 [FILE]");
         let file = rest.first().map(PathBuf::from);
         return Ok(Start::Window {
-            ui: shara2e7_slint::reopen::start_window(args, file, updates, None)?,
+            ui: shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?,
+            file,
             picture: None,
         });
     }
@@ -404,8 +413,10 @@ fn start(
             (args.first(), rest.first())
         }
     };
+    let file = source.map(PathBuf::from);
     Ok(Start::Window {
-        ui: shara2e7_slint::reopen::start_window(args, source.map(PathBuf::from), updates, None)?,
+        ui: shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?,
+        file,
         picture: picture.map(PathBuf::from),
     })
 }
@@ -593,7 +604,7 @@ mod tests {
     fn window(args: &[&std::ffi::OsStr]) -> EditorWindow {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         match start(&args, no_updates).unwrap() {
-            Start::Window { ui, picture } => {
+            Start::Window { ui, picture, .. } => {
                 assert!(picture.is_none());
                 ui
             }

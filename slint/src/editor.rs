@@ -559,6 +559,7 @@ impl State {
         &mut self,
         path: &Path,
         export: bool,
+        replace: bool,
         install_dir: Option<&Path>,
     ) -> std::result::Result<(), SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
@@ -579,7 +580,7 @@ impl State {
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }
-        write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
+        write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.document.saved(path.to_owned(), bytes);
@@ -912,7 +913,7 @@ fn editor_internal(
     let weak = ui.as_weak();
     let shared = state.clone();
     let save_install_dir = install_dir;
-    ui.on_save_to(move |path, export| {
+    let save_to = Rc::new(move |path: SharedString, export: bool, replace: bool| {
         let Some(ui) = weak.upgrade() else {
             return false;
         };
@@ -929,7 +930,7 @@ fn editor_internal(
         }
         let path = Path::new(path.as_str());
         let mut s = shared.borrow_mut();
-        match s.save(path, export, save_install_dir.as_deref()) {
+        match s.save(path, export, replace, save_install_dir.as_deref()) {
             Err(SaveFailure::InsideInstallDir) => {
                 ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
                 return false;
@@ -957,6 +958,10 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
+    let save = save_to.clone();
+    ui.on_save_to(move |path, export| save(path, export, false));
+    // The system's own window has asked before replacing a file.
+    ui.on_save_over(move |path, export| save_to(path, export, true));
     pictures::install(&ui, &state);
     objects::install(
         &ui,
