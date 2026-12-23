@@ -39,6 +39,8 @@
 | <kbd>Ctrl+F</kbd> | البحث |
 | <kbd>Ctrl+H</kbd> | البحث والاستبدال |
 | <kbd>F3</kbd>، <kbd>Shift+F3</kbd> | النتيجة التالية، النتيجة السابقة |
+| <kbd>Ctrl+N</kbd> | عرض تقديمي جديد في نافذة مستقلة |
+| <kbd>Ctrl+O</kbd> | فتح عروض تقديمية |
 | <kbd>Ctrl+S</kbd> | حفظ |
 | <kbd>Ctrl+Shift+S</kbd>، <kbd>F12</kbd> | حفظ باسم |
 | <kbd>Enter</kbd> | تأكيد مربع الحفظ |

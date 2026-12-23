@@ -11,6 +11,7 @@ export global Letters {
             : text == "لا" ? "b" : text == "ث" ? "e" : text == "ه" ? "i" : text == "ت" ? "j"
             : text == "م" ? "l" : text == "ق" ? "r"
             : text == "ل" || text == "لأ" ? "g" : text == "ا" || text == "أ" ? "h"
+            : text == "ى" || text == "آ" ? "n" : text == "خ" || text == "×" ? "o"
             : text == "س" || text == "ٍ" ? "s" : text == "ع" || text == "‘" ? "u"
             : text == "ر" || (Tokens.rtl && text == "{") ? "v" : text == "ء" ? "x"
             : text == "غ" || text == "إ" ? "y" : text == "ئ" || (Tokens.rtl && text == "~") ? "z"

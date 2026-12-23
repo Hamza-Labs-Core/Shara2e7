@@ -3,16 +3,23 @@
 //! own process, as in the app: this program copies itself into a temporary
 //! install folder and starts from there, without showing anything. The Kit's
 //! agreement and records are real; the network and the installer are not.
-use maktab_kit::update::{
-    Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig,
-    peers::{Handoff, Initiator, Progress, Stopped},
+use maktab_kit::{
+    files::{self, Answer},
+    recent::Store,
+    update::{
+        Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig,
+        peers::{Handoff, Initiator, Progress, Stopped},
+    },
 };
 use shara2e7_slint::{
-    Command as Edit, EditorWindow, UpdatePhase,
+    Command as Edit, EditorWindow, RecentFiles, UpdatePhase, launch,
     reopen::start_window,
     update::{RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, parse_release_public_key},
 };
-use slint::ComponentHandle;
+use slint::{
+    ComponentHandle, SharedString,
+    platform::{Key, WindowEvent},
+};
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
@@ -43,7 +50,8 @@ fn main() {
         None => {
             every_window_comes_back_once_and_any_cancel_keeps_them_all();
             nothing_closes_while_the_records_cannot_be_written();
-            println!("windows: 2 passed");
+            another_window_takes_over_the_look_and_leaves_this_one_alone();
+            println!("windows: 3 passed");
         }
     }
 }
@@ -146,9 +154,41 @@ fn window(root: &Path) {
                 slint::quit_event_loop().unwrap();
             }
         }),
+        // A file stands for the file window of the system.
+        choosing: || {
+            let of = |name| std::env::var(name).unwrap();
+            Path::new(&of(ROOT))
+                .join(format!("{}.choosing", of(NAME)))
+                .exists()
+        },
     };
-    let file = args.first().map(PathBuf::from);
-    let ui = start_window(&args, file, || Ok(config(root, &version)), Some(updates)).unwrap();
+    let (look, rest) = launch::look(&args);
+    let file = rest.first().map(PathBuf::from);
+    let ui = start_window(
+        &args,
+        file.clone(),
+        || Ok(config(root, &version)),
+        Some(updates),
+    )
+    .unwrap();
+    launch::remember_files(&ui, file.as_deref(), Some(root.join("data")));
+    if look.is_some() {
+        // Another window of the test started this one.
+        let mut line = format!(
+            "{}|{}|rtl={}|dark={}|dirty={}",
+            ui.get_document_name(),
+            ui.get_count(),
+            ui.get_ui_rtl(),
+            ui.get_dark(),
+            ui.get_dirty()
+        );
+        if !ui.get_read_only() {
+            ui.invoke_action(Edit::TextBox);
+            line += &format!("|text rtl={}", ui.get_selection().rtl);
+        }
+        append(&root.join("opened"), &line);
+        return;
+    }
     if name == "start" {
         let line = format!(
             "{}|{}|{}|{}|{}|{}",
@@ -230,6 +270,41 @@ fn act(ui: &EditorWindow, root: &Path, name: &str, checked: &Cell<bool>) {
             assert!(ui.invoke_save_to(path.to_string_lossy().as_ref().into(), false));
             ui.invoke_update_answer(true);
         }
+    }
+    if told("new") {
+        ui.invoke_focus_canvas();
+        let control = SharedString::from(Key::Control);
+        let press = |text: SharedString| {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+        };
+        let release = |text: SharedString| {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        // The same key on an Arabic keyboard.
+        let letter = if ui.get_ui_rtl() { "ى" } else { "n" };
+        press(control.clone());
+        press(letter.into());
+        release(letter.into());
+        release(control);
+    }
+    if told("open") {
+        let path = root.join("B.pptx");
+        assert!(ui.invoke_open_file(path.to_string_lossy().as_ref().into()));
+    }
+    if told("choose") {
+        let both = ["A.pptx", "B.pptx"].map(|name| root.join(name)).to_vec();
+        files::stand_in(move |_| Answer::Files(both.clone()));
+        ui.invoke_ask_files();
+    }
+    if told("recent") {
+        // The file opened last is the first of the list.
+        ui.global::<RecentFiles>().invoke_refresh();
+        ui.global::<RecentFiles>().invoke_open(0);
+    }
+    if told("arabic") {
+        ui.set_ui_rtl(true);
+        ui.set_dark(true);
     }
     if told("close") {
         slint::quit_event_loop().unwrap();
@@ -401,7 +476,7 @@ fn every_window_comes_back_once_and_any_cancel_keeps_them_all() {
     app.until("B", "Another Shara2e7 window is updating");
     app.until("D", "frozen=true");
     app.order("C.refuse");
-    app.until("A", "cancelled in another Shara2e7 window");
+    app.until("A", "canceled in another Shara2e7 window");
     for name in everyone {
         app.until(name, "asking=false frozen=false");
     }
@@ -422,10 +497,19 @@ fn every_window_comes_back_once_and_any_cancel_keeps_them_all() {
     assert_eq!(app.records(), 0);
     assert!(!app.root.join("replaced").exists());
 
-    // This time the unsaved work is saved, and every window closes.
+    // This time the unsaved work is saved, and every window closes, but not
+    // while the user chooses a file in one of them.
+    app.order("B.choosing");
     app.order("A.update");
     app.until("C", "asking=true");
     app.order("C.save");
+    app.until("C", "frozen=true");
+    app.until("D", "frozen=true");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app.log("B").last().unwrap().contains("frozen=false"));
+    assert_eq!(app.running(), everyone);
+    assert!(!app.root.join("replaced").exists());
+    fs::remove_file(app.root.join("B.choosing")).unwrap();
     until("every window to close", || app.running().is_empty());
     for name in everyone {
         assert_eq!(app.log(name).last().unwrap(), "closed for the update");
@@ -479,4 +563,80 @@ fn nothing_closes_while_the_records_cannot_be_written() {
     until("both to end", || app.running().is_empty());
     assert_eq!(app.log("A").last().unwrap(), "closed for the update");
     assert_eq!(lines(&app.root.join("replaced")).len(), 1);
+}
+
+fn another_window_takes_over_the_look_and_leaves_this_one_alone() {
+    let mut app = App::new("another");
+    app.start("C", "0.1.0", None);
+    app.until("C", "dirty=true");
+    let told = |app: &App, order: &str, starts: usize| {
+        app.order(order);
+        until("another window", || app.opened().len() == starts);
+    };
+    told(&app, "C.new", 1);
+    assert_eq!(
+        app.opened(),
+        ["|1|rtl=false|dark=false|dirty=false|text rtl=false"]
+    );
+    app.order("C.arabic");
+    until("the other language", || !app.root.join("C.arabic").exists());
+    told(&app, "C.new", 2);
+    told(&app, "C.open", 3);
+    assert_eq!(
+        app.opened(),
+        [
+            "B.pptx|6|rtl=true|dark=true|dirty=false",
+            "|1|rtl=false|dark=false|dirty=false|text rtl=false",
+            "|1|rtl=true|dark=true|dirty=false|text rtl=true",
+        ]
+    );
+    // Two files from the system's window are two more windows, and one from
+    // the recent files another.
+    told(&app, "C.choose", 5);
+    assert_eq!(
+        app.opened()
+            .iter()
+            .filter(|w| w.starts_with("A.pptx|"))
+            .count(),
+        1
+    );
+    let recent = Store::at(app.root.join("data"));
+    recent.opened(&app.root.join("A.pptx")).unwrap();
+    told(&app, "C.recent", 6);
+    assert_eq!(
+        app.opened()
+            .iter()
+            .filter(|w| w.starts_with("A.pptx|"))
+            .count(),
+        2
+    );
+    let mut names: Vec<_> = recent
+        .read()
+        .files
+        .iter()
+        .map(|e| e.path.file_name().unwrap().to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["A.pptx", "B.pptx"]);
+    // The file that is open already does not open a second time.
+    app.start("B", "0.1.0", Some("B.pptx"));
+    app.until("B", "dirty=false");
+    app.order("B.recent");
+    until("the order", || !app.root.join("B.recent").exists());
+    std::thread::sleep(Duration::from_secs(1));
+    told(&app, "B.new", 7);
+    assert_eq!(
+        app.opened()
+            .iter()
+            .filter(|w| w.starts_with("B.pptx|"))
+            .count(),
+        2
+    );
+    app.order("B.close");
+    until("B to end", || app.running() == ["C"]);
+    // The first window still holds its unsaved work.
+    assert_eq!(app.running(), ["C"]);
+    assert_eq!(app.log("C").len(), 1);
+    app.order("C.close");
+    until("the window to end", || app.running().is_empty());
 }

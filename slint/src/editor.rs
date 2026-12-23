@@ -25,6 +25,7 @@ mod opened;
 mod pictures;
 mod preview;
 mod saving;
+pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
 
@@ -587,6 +588,7 @@ impl State {
         &mut self,
         path: &Path,
         export: bool,
+        replace: bool,
         install_dir: Option<&Path>,
     ) -> std::result::Result<(), SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
@@ -607,7 +609,7 @@ impl State {
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }
-        write_bytes_atomic(&bytes, path, self.source.as_deref(), false)
+        write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.document.saved(path.to_owned(), bytes);
@@ -943,7 +945,7 @@ fn editor_internal(
     let weak = ui.as_weak();
     let shared = state.clone();
     let save_install_dir = install_dir;
-    ui.on_save_to(move |path, export| {
+    let save_to = Rc::new(move |path: SharedString, export: bool, replace: bool| {
         let Some(ui) = weak.upgrade() else {
             return false;
         };
@@ -960,20 +962,13 @@ fn editor_internal(
         }
         let path = Path::new(path.as_str());
         let mut s = shared.borrow_mut();
-        match s.save(path, export, save_install_dir.as_deref()) {
+        match s.save(path, export, replace, save_install_dir.as_deref()) {
             Err(SaveFailure::InsideInstallDir) => {
                 ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
                 return false;
             }
             Err(SaveFailure::Other) => {
-                ui.set_error(
-                    if ui.get_ui_rtl() {
-                        "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقّق من الأذونات."
-                    } else {
-                        "Save failed. Choose an unused .pptx path and check write access."
-                    }
-                    .into(),
-                );
+                ui.set_error(saving::not_saved(replace, ui.get_ui_rtl()).into());
                 return false;
             }
             Ok(()) => {}
@@ -988,6 +983,10 @@ fn editor_internal(
         ui.set_error(SharedString::default());
         true
     });
+    let save = save_to.clone();
+    ui.on_save_to(move |path, export| save(path, export, false));
+    // The system's own window has asked before replacing a file.
+    ui.on_save_over(move |path, export| save_to(path, export, true));
     finder::install(&ui, &state);
     format::install(&ui, &state);
     pictures::install(&ui, &state);
@@ -1012,6 +1011,7 @@ fn editor_internal(
             inj.installed,
             inj.backend,
             inj.on_exit,
+            inj.choosing,
         )),
         None => crate::update::attach_editor(&ui),
     };
