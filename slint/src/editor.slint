@@ -8,7 +8,7 @@ import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatche
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase,
+    UpdatePhase, SaveDialog, SaveQuestion,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
@@ -82,7 +82,7 @@ export component EditorWindow inherits Window {
         : root.read-only-notice && root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "ما زال العرض قيد التحميل. حاول مرة أخرى بعد لحظات." : "The presentation is still loading. Try again in a moment.")
         : root.read-only-notice && root.read-only-reason == 1 ? (root.ui-rtl ? "تعذّرت قراءة جزء من محتوى هذا العرض، لذلك فُتح للقراءة فقط." : "Part of this presentation could not be read, so it is open for reading only.")
         : root.read-only-notice && root.read-only-reason == 2 ? (root.ui-rtl ? "لا يدعم المحرّر حجم هذا العرض أو محتواه، لذلك فُتح للقراءة فقط." : "The editor does not support the size or contents of this presentation, so it is open for reading only.")
-        : root.flattened ? (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة. احفظ العرض في ملف جديد." : "Some slides opened as images, so individual elements can't be edited. Save to a new file.")
+        : root.flattened ? (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة." : "Some slides opened as images, so individual elements can't be edited.")
         : "";
     callback imported();
     /// The slide, whether it is on the dark page, and its picture.
@@ -248,7 +248,7 @@ export component EditorWindow inherits Window {
     in property <bool> update-cancellable;
     /// An update waits until the user saves this presentation or lets it go.
     in property <bool> update-asking;
-    changed update-asking => { if root.update-asking { keys.focus(); } }
+    changed update-asking => { if root.update-asking { root.focus-canvas(); } }
     /// `true`: the window can close. `false`: no update.
     callback update-answer(bool);
     /// True once the window agreed to close for an update; freezes all presentation edits.
@@ -273,10 +273,14 @@ export component EditorWindow inherits Window {
         || drag.moving;
     callback focus-update-banner();
     public function enter-update-banner() { update-banner.focus-primary(); }
-    public function focus-canvas() { keys.focus(); }
+    public function focus-canvas() {
+        if root.save-warning != "" { save-dialog.take-focus(); } else { keys.focus(); }
+    }
     public function close-dialogs() {
         root.link = ""; root.about-open = false; root.writing = false;
         root.confirm-close = false; root.inline-open = false; root.losing = "";
+        // The offer of a recovered version is made once: it waits for its answer.
+        if !root.recovery { root.save-warning = ""; }
     }
     public function focus-notes() { notes-memo.focus-input(); }
     callback check-updates();
@@ -350,7 +354,7 @@ export component EditorWindow inherits Window {
     /// that the same part shows at any zoom and window size.
     in-out property <float> pan-x;
     in-out property <float> pan-y;
-    private property <bool> writing;
+    out property <bool> writing;
     private property <bool> exporting;
     in-out property <bool> inline-open;
     private property <bool> body-focused;
@@ -368,8 +372,8 @@ export component EditorWindow inherits Window {
     pure callback save-losses(bool) -> string;
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
-    private property <bool> save-question: update-asking && !writing && losing == "";
-    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "";
+    private property <bool> save-question: update-asking && !writing && losing == "" && save-warning == "";
+    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "";
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -428,7 +432,8 @@ export component EditorWindow inherits Window {
     }
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
-        { id: 0, ar: "حفظ باسم ‎.pptx", en: "Save as .pptx", keys: "Ctrl+S" },
+        { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
+        { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
@@ -516,7 +521,8 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing { return; }
-        if id == 0 { save(false); }
+        if id == 0 { root.quick-save(false); }
+        else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
@@ -595,7 +601,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: root.palette;
             chrome(action) => { root.chrome(action); }
-            save => { if !root.presenting && !root.modal && !root.locked { root.save(false); } }
+            save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             toggle-theme => { root.toggle-theme(); }
             toggle-language => { root.toggle-language(); }
             launch(i) => { root.launch(i); }
@@ -677,10 +683,11 @@ export component EditorWindow inherits Window {
                     root.focus-update-banner();
                     return accept;
                 }
+                if e.text == Key.F12 { root.save(false); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
-                if e.modifiers.control {
+                if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
-                    if Letters.key(e.text) == "s" { root.save(false); return accept; }
+                    if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if Letters.key(e.text) == "z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if Letters.key(e.text) == "y" { root.run(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
@@ -1403,7 +1410,7 @@ export component EditorWindow inherits Window {
                                 primary: true;
                                 enabled: !root.update-installing;
                                 label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
-                                trigger => { if !root.update-installing { if root.save-question { root.save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
+                                trigger => { if !root.update-installing { if root.save-question { root.quick-save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
                             if root.save-question: Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
@@ -1517,4 +1524,51 @@ export component EditorWindow inherits Window {
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
     // The window's one tooltip bubble, above everything.
     TooltipLayer { width: 100%; height: 100%; }
+
+    // Saving over the open file.
+    in property <bool> can-replace;
+    in-out property <bool> copy-only;
+    in-out property <string> save-warning;
+    private property <bool> recovery;
+    callback save-current(bool);
+    /// Open or delete the version an interrupted save left.
+    callback answer-recovered(bool);
+    /// Open a file in a window of its own. False when it could not start.
+    callback open-file(string) -> bool;
+    public function quick-save(confirmed: bool) {
+        if root.update-installing { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        if !root.can-replace { root.save(false); return; }
+        root.save-warning = "";
+        root.recovery = false;
+        root.copy-only = false;
+        root.save-current(confirmed);
+        root.focus-canvas();
+        if root.update-asking && root.save-warning == "" && !root.dirty { root.update-answer(true); }
+    }
+    public function offer-recovered(text: string) {
+        root.recovery = true;
+        root.save-warning = text;
+        save-dialog.take-focus();
+    }
+    function end-warning() {
+        root.save-warning = "";
+        root.recovery = false;
+        keys.focus();
+    }
+    save-dialog := SaveDialog {
+        visible: root.save-warning != "";
+        question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
+        text: root.save-warning;
+        copy => {
+            root.end-warning();
+            // The other question has named what a new file loses.
+            if root.copy-only { root.save(false); }
+            else if !root.update-installing { root.exporting = false; root.ask-name(); }
+        }
+        replace => { root.quick-save(true); }
+        open-recovered => { if !root.update-installing { root.end-warning(); root.answer-recovered(true); } }
+        delete-recovered => { root.end-warning(); root.answer-recovered(false); }
+        dismissed => { root.end-warning(); }
+    }
 }

@@ -37,7 +37,8 @@
 | <kbd>Ctrl+F</kbd> | البحث |
 | <kbd>Ctrl+H</kbd> | البحث والاستبدال |
 | <kbd>F3</kbd>، <kbd>Shift+F3</kbd> | النتيجة التالية، النتيجة السابقة |
-| <kbd>Ctrl+S</kbd> | حفظ باسم |
+| <kbd>Ctrl+S</kbd> | حفظ |
+| <kbd>Ctrl+Shift+S</kbd>، <kbd>F12</kbd> | حفظ باسم |
 | <kbd>Enter</kbd> | تأكيد مربع الحفظ |
 
 ## العرض

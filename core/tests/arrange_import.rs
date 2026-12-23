@@ -22,19 +22,30 @@ fn rect(s: &mut DeckSession, x: f32) -> u64 {
     add(s, ShapeKind::Rect, x)
 }
 
-fn with_transition() -> DeckSession {
+fn with_transition(kind: &str) -> DeckSession {
     Package::plain()
         .swap(
             "ppt/slides/slide1.xml",
             "</p:cSld></p:sld>",
-            "</p:cSld><p:transition><p:fade/></p:transition></p:sld>",
+            &format!("</p:cSld><p:transition><p:{kind}/></p:transition></p:sld>"),
         )
         .import()
 }
 
 #[test]
+fn a_plain_fade_goes_with_a_copied_slide() {
+    let source = with_transition("fade");
+    assert!(source.slides()[0].fade);
+    let copied = source.copy_slides(&[0]).unwrap();
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.paste(0, &copied.html, Design::Keep).unwrap();
+    assert!(!deck.slides()[0].fade && deck.slides()[1].fade);
+    assert!(deck.losses().is_empty());
+}
+
+#[test]
 fn cut_and_pasted_slides_keep_their_losses() {
-    let mut deck = with_transition();
+    let mut deck = with_transition("push");
     let before = deck.losses();
     assert_eq!(before.len(), 1);
     let copied = deck.copy_slides(&[0]).unwrap();
@@ -57,10 +68,10 @@ fn cut_and_pasted_slides_keep_their_losses() {
 
 #[test]
 fn slides_pasted_into_another_presentation_say_what_they_lost() {
-    let source = with_transition();
+    let source = with_transition("push");
     let copied = source.copy_slides(&[0, 1]).unwrap();
     // Its own slide 1 lost something too, and has the same number.
-    let mut deck = with_transition();
+    let mut deck = with_transition("push");
     deck.paste(2, &copied.html, Design::Keep).unwrap();
     deck.paste(2, &copied.html, Design::Keep).unwrap();
     let losses = deck.losses();

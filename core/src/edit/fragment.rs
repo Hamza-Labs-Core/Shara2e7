@@ -279,6 +279,7 @@ impl DeckSession {
         let slide = self.slide(index).context("slide index out of range")?;
         ensure!(!ids.is_empty(), "nothing chosen");
         let copy = EditableSlide {
+            fade: false,
             id: 0,
             origin: None,
             hidden: false,
@@ -352,6 +353,7 @@ impl DeckSession {
                         s.set_slide_hidden(at, slide.hidden)?;
                         s.place_elements(at, slide.elements, dx, dy)?;
                         s.slides[at].origin = origins.get(i).copied().flatten();
+                        s.slides[at].fade = slide.fade;
                     }
                     Ok(Arrived::Slides(index + 1, count))
                 })?;

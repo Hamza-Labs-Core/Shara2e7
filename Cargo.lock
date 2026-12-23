@@ -2631,13 +2631,14 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.14"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.14#4ef6db4cdaedc6d3d66452ba025640dc095f69b3"
+version = "0.9.15"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.15#a5fc25e6d08c9449706c3511ceb8bbb4e7c72bd1"
 dependencies = [
  "ed25519-dalek",
  "flate2",
  "getrandom 0.3.4",
  "libc",
+ "roxmltree",
  "semver",
  "serde",
  "serde_json",
@@ -2649,6 +2650,7 @@ dependencies = [
  "ureq",
  "url",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -4104,6 +4106,7 @@ dependencies = [
  "shara2e7-render",
  "slint",
  "slint-build",
+ "tempfile",
  "tracing",
  "url",
  "zip",

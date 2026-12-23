@@ -7,7 +7,10 @@ use crate::{
     EditorWindow, editor, editor::open_deck_with, editor_with_updater, update::UpdateInjection,
 };
 use anyhow::Result;
-use maktab_kit::update::{UpdateConfig, UpdateError, reopen};
+use maktab_kit::{
+    store::{Document, restore_missing},
+    update::{UpdateConfig, UpdateError, reopen},
+};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
 use std::{
@@ -35,9 +38,24 @@ pub fn start_window(
         (None, []) => reopen::plain_start(args, config),
         _ => (None, false),
     };
-    if let Some(file) = file {
-        return open(&file, updates);
-    }
+    let ui = match file {
+        Some(file) => open(&file, updates)?,
+        None => bring_back(closed, failed, updates)?,
+    };
+    // Another file gets another window, as when it is opened on the desktop.
+    ui.on_open_file(|path| {
+        std::env::current_exe()
+            .and_then(|app| std::process::Command::new(app).arg(path.as_str()).spawn())
+            .is_ok()
+    });
+    Ok(ui)
+}
+
+fn bring_back(
+    closed: Option<(PathBuf, String)>,
+    failed: bool,
+    updates: Option<UpdateInjection>,
+) -> Result<EditorWindow> {
     let Some((path, view)) = closed else {
         let ui = blank(updates)?;
         ui.set_lost_windows(failed);
@@ -45,8 +63,8 @@ pub fn start_window(
     };
     // Read it before the window takes `updates`.
     let ui = match read(&path) {
-        Ok(deck) => {
-            let ui = open_deck_with(deck, Some(path), updates)?;
+        Ok((deck, document)) => {
+            let ui = open_deck_with(deck, Some(path), document, updates)?;
             restore(&ui, &view);
             ui
         }
@@ -72,10 +90,13 @@ fn blank(updates: Option<UpdateInjection>) -> Result<EditorWindow> {
 }
 
 fn open(path: &Path, updates: Option<UpdateInjection>) -> Result<EditorWindow> {
-    open_deck_with(read(path)?, Some(path.into()), updates)
+    let (deck, document) = read(path)?;
+    open_deck_with(deck, Some(path.into()), document, updates)
 }
 
-fn read(path: &Path) -> Result<shara2e7_core::Deck> {
+/// The presentation, and the bytes that Ctrl+S compares with the file.
+fn read(path: &Path) -> Result<(shara2e7_core::Deck, Document)> {
+    restore_missing(path);
     let mut data = vec![];
     File::open(path)?
         .take(shara2e7_core::MAX_INPUT as u64 + 1)
@@ -85,7 +106,7 @@ fn read(path: &Path) -> Result<shara2e7_core::Deck> {
         !deck.is_empty() && deck.slide(0).is_some(),
         "empty presentation"
     );
-    Ok(deck)
+    Ok((deck, Document::from_input(path, data)))
 }
 
 /// The slide, zoom, scroll, language and appearance of the window.
