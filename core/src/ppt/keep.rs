@@ -460,6 +460,7 @@ impl PptxSource {
         let background = bg.map_or([255; 4], |bg| ground(&theme, bg));
         let opened = EditableSlide {
             id: 0,
+            opened: None,
             hidden,
             notes: String::new(),
             background,
