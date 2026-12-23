@@ -4046,6 +4046,7 @@ name = "shara2e7"
 version = "0.1.12"
 dependencies = [
  "anyhow",
+ "i-slint-backend-testing",
  "image",
  "maktab-kit",
  "shara2e7-core",
@@ -4090,6 +4091,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tracing",
+ "url",
 ]
 
 [[package]]

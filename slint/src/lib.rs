@@ -9,7 +9,7 @@ mod shots_tests;
 #[cfg(test)]
 mod titlebar_tests;
 pub mod update;
-pub use editor::{editor, editor_with_updater, import_deck};
+pub use editor::{editor, editor_with_updater, import_deck, open_deck};
 
 use anyhow::{Result, ensure};
 use shara2e7_core::{Deck, Slide};

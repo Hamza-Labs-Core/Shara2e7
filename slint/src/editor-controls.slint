@@ -126,11 +126,13 @@ export component Memo inherits Field {
     in-out property <string> value <=> input.text;
     in property <bool> rtl: Tokens.rtl;
     in property <bool> enabled: true;
+    /// Not editable, but still text to read, select and copy.
+    in property <bool> reading;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback focus-changed(bool);
     public function focus-input() { if root.enabled { input.focus(); } }
-    opacity: root.enabled ? 1 : 0.45;
+    opacity: root.enabled || root.reading ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     view := ScrollView {
         x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
@@ -139,7 +141,7 @@ export component Memo inherits Field {
         input := TextInput {
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
-            enabled: root.enabled;
+            enabled: root.enabled || root.reading;
             read-only: !root.enabled;
             single-line: false; wrap: word-wrap;
             horizontal-alignment: root.rtl ? right : left; vertical-alignment: top;
