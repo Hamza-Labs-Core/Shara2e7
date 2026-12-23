@@ -13,6 +13,7 @@ use std::{
     },
 };
 pub mod edit;
+pub mod loss;
 mod odp;
 mod paint;
 mod ppt;
