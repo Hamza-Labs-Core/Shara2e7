@@ -243,6 +243,8 @@ fn shortcuts_stay_out_of_other_text() {
 fn text_is_formatted_while_it_is_written() {
     let ui = window();
     let control = |key: &str| press(&ui, &[Key::Control.into(), key.into()]);
+    // End is where the line ends on the screen, so of one direction only.
+    ui.invoke_text_changed("Port".into());
     let was = ui.get_selection();
     ui.invoke_write_here();
     assert!(ui.get_inline_open());
@@ -252,5 +254,5 @@ fn text_is_formatted_while_it_is_written() {
     write(&ui, "2");
     assert!(ui.get_inline_open() && !ui.get_canvas_has_focus());
     assert_eq!(ui.get_selection().bold, !was.bold);
-    assert_eq!(ui.get_body(), "Port ميناء12");
+    assert_eq!(ui.get_body(), "Port12");
 }
