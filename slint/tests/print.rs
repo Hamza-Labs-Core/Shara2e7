@@ -322,3 +322,61 @@ fn ctrl_p_prints_and_saves() {
     assert!(ui.global::<PrintState>().get_open());
     escape(&ui);
 }
+
+/// The print window at twice the size, in both languages and appearances.
+/// Alone in its process, for the renderer.
+#[test]
+#[ignore = "writes PNG files; set SHARA2E7_PRINT_OUT"]
+fn print_window_captures() {
+    use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+    let folder = PathBuf::from(std::env::var_os("SHARA2E7_PRINT_OUT").unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        mock_time: true,
+        threading: false,
+        renderer_name: Some("software".into()),
+    })))
+    .unwrap();
+    let desktop = || Desktop {
+        printers: || Arc::new(Notes),
+        ..Default::default()
+    };
+    for arabic in [false, true] {
+        let bytes = if arabic { HARBOURS } else { TIDELINE };
+        let ui = open_deck(deck(bytes), None).unwrap();
+        ui.set_ui_rtl(arabic);
+        let weak = ui.as_weak();
+        ui.on_print(move |pdf| {
+            let name = if arabic { "مرافئ" } else { "Tideline" };
+            let paper = Paper::of(&deck(bytes), name);
+            print::open(&weak.unwrap(), paper, "slides.pdf".into(), pdf, desktop());
+        });
+        ui.show().unwrap();
+        let window = ui.window();
+        let size = slint::PhysicalSize::new(2720, 1680);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+        ui.invoke_focus_canvas();
+        ctrl_p(&ui);
+        let state = ui.global::<PrintState>();
+        for (look, dark) in [("dark", true), ("light", false)] {
+            ui.set_dark(dark);
+            // Slides in the dark window, a handout in the light one.
+            state.invoke_choose("what".into(), if dark { 0 } else { 5 });
+            wait(&ui, |s| {
+                !s.get_busy() && s.get_can_print() && s.get_preview().size().width > 0
+            });
+            let shot = ui.window().take_snapshot().unwrap();
+            assert_eq!((shot.width(), shot.height()), (2720, 1680));
+            let name = format!("window-{}-{look}@2x.png", if arabic { "ar" } else { "en" });
+            let file = folder.join(name);
+            let mut png = shara2e7_render::Pixmap::new(shot.width(), shot.height()).unwrap();
+            png.data_mut().copy_from_slice(shot.as_bytes());
+            std::fs::write(file, png.encode_png().unwrap()).unwrap();
+        }
+        ui.hide().unwrap();
+    }
+}

@@ -7,10 +7,10 @@
 //! with the way the later Rosoom draws lines and labels, so this one, which
 //! draws them as the pinned one does, goes away when that pin moves.
 use anyhow::{Result, ensure};
-use rosoom_render::{LocalText, TextEngine};
+use rosoom_render::LocalText;
 use shara2e7_core::{
     Arrow, Box2, Color, Fill, FillRule, Item, LineCap, LineJoin, Path, PathBuilder, Slide, Stroke,
-    TextRun, Transform, outline_key, preset, usvg::tiny_skia_path::Rect,
+    TextEngine, TextRun, Transform, outline_key, preset, usvg::tiny_skia_path::Rect,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
