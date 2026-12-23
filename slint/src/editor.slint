@@ -827,6 +827,9 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if root.modal {
+                    // The colour dialog stays open when it stops looking for
+                    // a colour on the screen.
+                    if e.text == Key.Escape && root.colouring != "" && TextFormat.looking { return reject; }
                     if e.text == Key.Escape { root.cancel-dialog(); return accept; }
                     return reject;
                 }

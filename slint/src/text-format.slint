@@ -22,6 +22,8 @@ export global TextFormat {
     /// colour, or none because the user or the system does not want to.
     callback screen-pick();
     in-out property <int> screen-answers;
+    /// The dialog looks for a colour on the screen now.
+    in-out property <bool> looking;
     in property <color> screen-colour;
     in property <bool> screen-taken;
     in property <bool> screen-refused;
@@ -223,7 +225,7 @@ export component ColourDialog inherits FocusScope {
     private property <float> light;
     private property <int> cell: -1;
     /// A colour of the screen is looked for, and the one from before.
-    private property <bool> pointing;
+    private property <bool> pointing <=> TextFormat.looking;
     private property <bool> refused;
     private property <color> before;
     private property <int> answers: TextFormat.screen-answers;
@@ -290,7 +292,7 @@ export component ColourDialog inherits FocusScope {
     function confirm() { root.refused = false; root.apply(typed.text); }
 
     focus-on-click: false; focus-on-tab-navigation: false;
-    init => { root.show(root.colour); grid.focus(); }
+    init => { root.pointing = false; root.show(root.colour); grid.focus(); }
     // The keyboard stays inside while the dialog is open.
     capture-key-pressed(e) => {
         if root.pointing {
