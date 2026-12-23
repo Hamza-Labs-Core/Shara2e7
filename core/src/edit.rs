@@ -880,9 +880,10 @@ impl DeckSession {
                     continue;
                 }
             }
-            match out.iter_mut().find(|l| {
-                l.kind == kind && l.slides.is_empty() == slides.is_empty()
-            }) {
+            match out
+                .iter_mut()
+                .find(|l| l.kind == kind && l.slides.is_empty() == slides.is_empty())
+            {
                 Some(loss) => loss.slides.extend(slides),
                 None => out.push(crate::loss::Loss { kind, slides }),
             }
@@ -897,9 +898,8 @@ impl DeckSession {
     /// nothing more to say about it. A deleted slide that undo brings back does.
     pub fn accept_losses(&mut self) {
         let slides = &self.slides;
-        self.losses.retain(|(_, origin)| {
-            origin.is_some() && !slides.iter().any(|s| s.origin == *origin)
-        });
+        self.losses
+            .retain(|(_, origin)| origin.is_some() && !slides.iter().any(|s| s.origin == *origin));
     }
 
     /// Create a new single-slide blank deck with the given aspect ratio.

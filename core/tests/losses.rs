@@ -61,8 +61,20 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "comments",
-        p().part(S2, "c1", "comments", "ppt/comments/comment1.xml", "<cmLst/>")
-            .part(MAIN, "a1", "commentAuthors", "ppt/commentAuthors.xml", "<x/>"),
+        p().part(
+            S2,
+            "c1",
+            "comments",
+            "ppt/comments/comment1.xml",
+            "<cmLst/>",
+        )
+        .part(
+            MAIN,
+            "a1",
+            "commentAuthors",
+            "ppt/commentAuthors.xml",
+            "<x/>",
+        ),
         &[(Comments, &[2])],
     );
     check(
@@ -78,25 +90,46 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "title",
-        p().swap(S1, "<p:nvPr/></p:nvSpPr>", r#"<p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#),
+        p().swap(
+            S1,
+            "<p:nvPr/></p:nvSpPr>",
+            r#"<p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+        ),
         &[(Placeholders, &[1])],
     );
     check(
         "slide number",
-        p().swap(S2, "<a:r><a:rPr", r#"<a:fld id="{B0}" type="slidenum"><a:t>2</a:t></a:fld><a:r><a:rPr"#),
+        p().swap(
+            S2,
+            "<a:r><a:rPr",
+            r#"<a:fld id="{B0}" type="slidenum"><a:t>2</a:t></a:fld><a:r><a:rPr"#,
+        ),
         &[(Fields, &[2])],
     );
     check(
         "numbered list",
-        p().swap(S2, r#"<a:buChar char="&#x2022;"/>"#, r#"<a:buAutoNum type="arabicPeriod"/>"#),
+        p().swap(
+            S2,
+            r#"<a:buChar char="&#x2022;"/>"#,
+            r#"<a:buAutoNum type="arabicPeriod"/>"#,
+        ),
         &[(Lists, &[2])],
     );
     check(
         "line spacing",
-        p().swap(S1, "<a:buNone/>", r#"<a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:buNone/>"#),
+        p().swap(
+            S1,
+            "<a:buNone/>",
+            r#"<a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:buNone/>"#,
+        ),
         &[(Spacing, &[1])],
     );
-    for effect in [r#"strike="sngStrike""#, r#"baseline="30000""#, r#"cap="all""#, r#"u="dbl""#] {
+    for effect in [
+        r#"strike="sngStrike""#,
+        r#"baseline="30000""#,
+        r#"cap="all""#,
+        r#"u="dbl""#,
+    ] {
         check(
             effect,
             p().swap(S1, "<a:rPr ", &format!("<a:rPr {effect} ")),
@@ -110,17 +143,29 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "middle of the box",
-        p().swap(S1, r#"<a:bodyPr wrap="square"/>"#, r#"<a:bodyPr wrap="square" anchor="ctr"/>"#),
+        p().swap(
+            S1,
+            r#"<a:bodyPr wrap="square"/>"#,
+            r#"<a:bodyPr wrap="square" anchor="ctr"/>"#,
+        ),
         &[(BoxSettings, &[1])],
     );
     check(
         "Arabic font",
-        p().swap(S1, "</a:solidFill></a:rPr>", r#"</a:solidFill><a:cs typeface="Sakkal Majalla"/></a:rPr>"#),
+        p().swap(
+            S1,
+            "</a:solidFill></a:rPr>",
+            r#"</a:solidFill><a:cs typeface="Sakkal Majalla"/></a:rPr>"#,
+        ),
         &[(Fonts, &[1])],
     );
     check(
         "theme colour",
-        p().swap(S3, r#"<a:srgbClr val="145AA0"/>"#, r#"<a:schemeClr val="accent1"/>"#),
+        p().swap(
+            S3,
+            r#"<a:srgbClr val="145AA0"/>"#,
+            r#"<a:schemeClr val="accent1"/>"#,
+        ),
         &[(ThemeColours, &[3])],
     );
     check(
@@ -140,20 +185,44 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "notes",
-        p().swap("ppt/notesSlides/notesSlide2.xml", "<a:r>", r#"<a:r><a:rPr b="1"/>"#),
+        p().swap(
+            "ppt/notesSlides/notesSlide2.xml",
+            "<a:r>",
+            r#"<a:r><a:rPr b="1"/>"#,
+        ),
         &[(NotesFormat, &[2])],
     );
     check(
         "video on a slide opened as a picture",
-        p().swap(S2, "<p:nvPr/></p:nvPicPr>", r#"<p:nvPr><a:videoFile r:link="v1"/></p:nvPr></p:nvPicPr>"#)
-            .part(S2, "v1", "video", "ppt/media/media1.mp4", "movie")
-            .part(S2, "v2", "http://schemas.microsoft.com/office/2007/relationships/media", "ppt/media/media1.mp4", "movie"),
+        p().swap(
+            S2,
+            "<p:nvPr/></p:nvPicPr>",
+            r#"<p:nvPr><a:videoFile r:link="v1"/></p:nvPr></p:nvPicPr>"#,
+        )
+        .part(S2, "v1", "video", "ppt/media/media1.mp4", "movie")
+        .part(
+            S2,
+            "v2",
+            "http://schemas.microsoft.com/office/2007/relationships/media",
+            "ppt/media/media1.mp4",
+            "movie",
+        ),
         &[(Picture, &[2]), (Video, &[2])],
     );
     check(
         "link",
-        p().swap(S1, "</a:solidFill></a:rPr>", r#"</a:solidFill><a:hlinkClick r:id="h1"/></a:rPr>"#)
-            .rel(S1, "h1", &format!("{}/hyperlink", package::REL), "https://example.com/", r#" TargetMode="External""#),
+        p().swap(
+            S1,
+            "</a:solidFill></a:rPr>",
+            r#"</a:solidFill><a:hlinkClick r:id="h1"/></a:rPr>"#,
+        )
+        .rel(
+            S1,
+            "h1",
+            &format!("{}/hyperlink", package::REL),
+            "https://example.com/",
+            r#" TargetMode="External""#,
+        ),
         &[(Picture, &[1]), (Links, &[1])],
     );
 }
@@ -162,7 +231,13 @@ fn each_kind_of_content_is_named_with_its_slide() {
 fn content_of_the_whole_presentation_is_named() {
     use LossKind::*;
     let p = Package::plain;
-    let main = |xml: &str| p().swap(MAIN, "</p:presentation>", &format!("{xml}</p:presentation>"));
+    let main = |xml: &str| {
+        p().swap(
+            MAIN,
+            "</p:presentation>",
+            &format!("{xml}</p:presentation>"),
+        )
+    };
     let whole: &[usize] = &[];
 
     check(
@@ -172,12 +247,16 @@ fn content_of_the_whole_presentation_is_named() {
     );
     check(
         "custom show",
-        main(r#"<p:custShowLst><p:custShow name="قصير" id="0"><p:sldLst/></p:custShow></p:custShowLst>"#),
+        main(
+            r#"<p:custShowLst><p:custShow name="قصير" id="0"><p:sldLst/></p:custShow></p:custShowLst>"#,
+        ),
         &[(CustomShows, whole)],
     );
     check(
         "sections",
-        main(r#"<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"/></p:ext></p:extLst>"#),
+        main(
+            r#"<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"/></p:ext></p:extLst>"#,
+        ),
         &[(Sections, whole)],
     );
     check(
@@ -196,19 +275,37 @@ fn content_of_the_whole_presentation_is_named() {
     };
     check(
         "the default show",
-        props(r#"<p:showPr showNarration="1"><p:present/><p:sldAll/><p:penClr><p:prstClr val="red"/></p:penClr></p:showPr>"#),
+        props(
+            r#"<p:showPr showNarration="1"><p:present/><p:sldAll/><p:penClr><p:prstClr val="red"/></p:penClr></p:showPr>"#,
+        ),
         &[],
     );
-    check("a loop", props(r#"<p:showPr loop="1"/>"#), &[(ShowSettings, whole)]);
-    check("a kiosk", props("<p:showPr><p:kiosk/></p:showPr>"), &[(ShowSettings, whole)]);
+    check(
+        "a loop",
+        props(r#"<p:showPr loop="1"/>"#),
+        &[(ShowSettings, whole)],
+    );
+    check(
+        "a kiosk",
+        props("<p:showPr><p:kiosk/></p:showPr>"),
+        &[(ShowSettings, whole)],
+    );
     for (kind, path, loss) in [
         ("vbaProject", "ppt/vbaProject.bin", Macros),
         ("font", "ppt/fonts/font1.fntdata", EmbeddedFonts),
         ("customXml", "customXml/item1.xml", CustomXml),
-        ("notesMaster", "ppt/notesMasters/notesMaster1.xml", NotesPages),
+        (
+            "notesMaster",
+            "ppt/notesMasters/notesMaster1.xml",
+            NotesPages,
+        ),
         ("viewProps", "ppt/viewProps.xml", Properties),
     ] {
-        check(kind, p().part(MAIN, "x1", kind, path, "<x/>"), &[(loss, whole)]);
+        check(
+            kind,
+            p().part(MAIN, "x1", kind, path, "<x/>"),
+            &[(loss, whole)],
+        );
     }
     check(
         "properties",
@@ -255,7 +352,12 @@ fn slides_keep_their_losses_when_they_move() {
         "</p:cSld><p:transition><p:fade/></p:transition></p:sld>",
     );
     let mut deck = package.import();
-    let at = |deck: &DeckSession| deck.losses().iter().map(|l| l.slides.clone()).collect::<Vec<_>>();
+    let at = |deck: &DeckSession| {
+        deck.losses()
+            .iter()
+            .map(|l| l.slides.clone())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(at(&deck), [[1]]);
     deck.move_slide(0, 2).unwrap();
     assert_eq!(at(&deck), [[3]]);
@@ -267,7 +369,13 @@ fn slides_keep_their_losses_when_they_move() {
     // Said once is enough, but not for a slide that was away at the time.
     deck.accept_losses();
     deck.undo();
-    assert_eq!(deck.losses(), [Loss { kind: Transitions, slides: vec![3] }]);
+    assert_eq!(
+        deck.losses(),
+        [Loss {
+            kind: Transitions,
+            slides: vec![3]
+        }]
+    );
     deck.accept_losses();
     assert!(deck.losses().is_empty());
 }
@@ -286,20 +394,39 @@ fn an_opendocument_file_says_that_its_slides_become_pictures() {
 #[test]
 fn the_message_is_plain_and_counts_right() {
     let say = |kind, slides: &[usize], rtl| {
-        message(&[Loss { kind, slides: slides.to_vec() }], 9, rtl)
+        message(
+            &[Loss {
+                kind,
+                slides: slides.to_vec(),
+            }],
+            9,
+            rtl,
+        )
     };
     use LossKind::*;
     for (slides, en, ar) in [
         (vec![], "• Animations", "• الحركات"),
         (vec![3], "• Animations: slide 3", "• الحركات: الشريحة 3"),
-        (vec![2, 5], "• Animations: slides 2 and 5", "• الحركات: الشريحتان 2 و5"),
-        (vec![1, 2, 6], "• Animations: slides 1, 2 and 6", "• الحركات: الشرائح 1 و2 و6"),
+        (
+            vec![2, 5],
+            "• Animations: slides 2 and 5",
+            "• الحركات: الشريحتان 2 و5",
+        ),
+        (
+            vec![1, 2, 6],
+            "• Animations: slides 1, 2 and 6",
+            "• الحركات: الشرائح 1 و2 و6",
+        ),
         (
             vec![1, 4, 5, 6, 9],
             "• Animations: slides 1, 4 to 6 and 9",
             "• الحركات: الشرائح 1 ومن 4 إلى 6 و9",
         ),
-        ((1..=9).collect(), "• Animations: all slides", "• الحركات: كل الشرائح"),
+        (
+            (1..=9).collect(),
+            "• Animations: all slides",
+            "• الحركات: كل الشرائح",
+        ),
     ] {
         assert_eq!(say(Animations, &slides, false), en);
         assert_eq!(say(Animations, &slides, true), ar);

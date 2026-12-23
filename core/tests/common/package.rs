@@ -47,12 +47,9 @@ impl Package {
     /// is hidden. Nothing in it is more than the editor keeps.
     pub fn plain() -> Self {
         fonts();
-        let mut deck = DeckSession::new_with_layout(
-            SlideAspect::Widescreen16x9,
-            SlideLayoutKind::Title,
-            true,
-        )
-        .unwrap();
+        let mut deck =
+            DeckSession::new_with_layout(SlideAspect::Widescreen16x9, SlideLayoutKind::Title, true)
+                .unwrap();
         deck.add_element(
             0,
             Box2::new(60., 400., 400., 80.),
@@ -61,7 +58,10 @@ impl Package {
                 col_widths: vec![200., 200.],
                 rows: vec![TableRow {
                     height: 80.,
-                    cells: vec![TableCell::text("المدينة", true), TableCell::text("العدد", true)],
+                    cells: vec![
+                        TableCell::text("المدينة", true),
+                        TableCell::text("العدد", true),
+                    ],
                 }],
             },
         )

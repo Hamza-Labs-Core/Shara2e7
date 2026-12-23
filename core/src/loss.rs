@@ -78,7 +78,10 @@ impl LossKind {
                 "Slide numbers, dates and footers that update",
                 "أرقام الشرائح والتواريخ والتذييلات التي تتحدّث تلقائيًا",
             ),
-            TableStyles => ("Table styles and cell margins", "أنماط الجداول وهوامش الخلايا"),
+            TableStyles => (
+                "Table styles and cell margins",
+                "أنماط الجداول وهوامش الخلايا",
+            ),
             Lists => (
                 "Numbered lists, bullet signs and levels",
                 "القوائم المرقّمة وعلامات التعداد ومستوياتها",
@@ -107,10 +110,7 @@ impl LossKind {
                 "أسماء العناصر وأوصافها",
             ),
             Language => ("Proofing language", "لغة التدقيق الإملائي"),
-            NotesFormat => (
-                "Formatting of speaker notes",
-                "تنسيق ملاحظات المتحدث",
-            ),
+            NotesFormat => ("Formatting of speaker notes", "تنسيق ملاحظات المتحدث"),
             Design => (
                 "Theme, slide masters and layouts",
                 "النسق والشرائح الرئيسية والتخطيطات",
@@ -194,7 +194,12 @@ pub fn message(losses: &[Loss], total: usize, rtl: bool) -> String {
 /// "Slides 1, 4 to 7 and 9", in the grammar of each language.
 fn slide_list(slides: &[usize], total: usize, rtl: bool) -> String {
     if slides.len() == total && total > 1 {
-        return if rtl { "كل الشرائح" } else { "All slides" }.into();
+        return if rtl {
+            "كل الشرائح"
+        } else {
+            "All slides"
+        }
+        .into();
     }
     let mut runs: Vec<(usize, usize)> = vec![];
     for &n in slides {
@@ -428,8 +433,9 @@ impl Scan<'_> {
                 matches!(n.tag(), "fld" | "br")
                     || (matches!(n.tag(), "pPr" | "rPr")
                         && (elements(n).next().is_some()
-                            || n.attributes()
-                                .any(|a| !matches!(a.name(), "lang" | "altLang" | "dirty" | "err"))))
+                            || n.attributes().any(|a| {
+                                !matches!(a.name(), "lang" | "altLang" | "dirty" | "err")
+                            })))
             });
             if formatted {
                 self.lost(LossKind::NotesFormat);
@@ -498,9 +504,9 @@ impl Scan<'_> {
             }
             "endParaRPr" => {
                 // It sets the height of an empty line only.
-                let empty = n.parent().is_some_and(|p| {
-                    !p.children().any(|c| matches!(c.tag(), "r" | "fld" | "br"))
-                });
+                let empty = n
+                    .parent()
+                    .is_some_and(|p| !p.children().any(|c| matches!(c.tag(), "r" | "fld" | "br")));
                 if empty && !n.a("sz").is_empty() {
                     self.lost(Spacing);
                 }
@@ -693,10 +699,19 @@ impl Scan<'_> {
                 "showSpecialPlsOnTitleSld" if !on => self.lost(Fields),
                 "rtl" if on => self.lost(Direction),
                 "removePersonalInfoOnSave" if on => self.lost(Properties),
-                "firstSlideNum" | "showSpecialPlsOnTitleSld" | "rtl"
-                | "removePersonalInfoOnSave" | "serverZoom" | "saveSubsetFonts"
-                | "autoCompressPictures" | "bookmarkIdSeed" | "strictFirstAndLastChars"
-                | "compatMode" | "conformance" | "embedTrueTypeFonts" | "Ignorable" => {}
+                "firstSlideNum"
+                | "showSpecialPlsOnTitleSld"
+                | "rtl"
+                | "removePersonalInfoOnSave"
+                | "serverZoom"
+                | "saveSubsetFonts"
+                | "autoCompressPictures"
+                | "bookmarkIdSeed"
+                | "strictFirstAndLastChars"
+                | "compatMode"
+                | "conformance"
+                | "embedTrueTypeFonts"
+                | "Ignorable" => {}
                 _ => self.lost(Other),
             }
         }
