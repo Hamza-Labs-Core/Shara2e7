@@ -37,7 +37,7 @@ From the keyboard, **Tab** goes from object to object on the slide, and the arro
 
 **Ctrl+S** opens **Save As**. Choose an unused `.pptx` path each time. If the destination already exists, enter a new name in the same dialog. Relative paths use the launch directory. **Export** writes a separate new file and leaves the saved revision unchanged. The original input stays protected.
 
-The editor imports simple PowerPoint text boxes, layout placeholders, shapes, tables and PNG, JPEG, GIF and BMP pictures, cropped or not, as objects, with their groups. Fonts, numbered lists, theme styles and paragraph spacing can change. Editing a paragraph uses its first run’s style. ODP and unsupported PowerPoint slides open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
+PowerPoint slides open with every object in its place. Text, shapes, tables and pictures can be edited; charts, SmartArt, connectors, video and other objects can be moved, resized, copied and deleted. Saving starts from the opened file: a part that was not edited is written back unchanged, and an edited object keeps the rest of its look, links and animation. Macros are left out, and a signature is removed. ODP slides, and PowerPoint files with an unusual structure, open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
 
 ## Architecture
 
