@@ -1015,7 +1015,7 @@ mod tests {
         // 3. Notes with 40,000 newlines are rejected before producing >100k XML nodes.
         assert!(ms.set_slide_notes(0, "\n".repeat(40_000)).is_err());
 
-        // 4. Retained unique image payloads across history stay bounded within MAX_DECK_MEDIA_BYTES.
+        // 4. Retained unique image payloads across history stay bounded within MAX_RETAINED_MEDIA_BYTES.
         let png_bytes = tiny_png();
         let id = ms
             .add_element(
@@ -1031,7 +1031,7 @@ mod tests {
             )
             .unwrap();
         ms.delete_element(0, id).unwrap();
-        assert!(ms.retained_media_bytes() <= crate::edit::MAX_DECK_MEDIA_BYTES);
+        assert!(ms.retained_media_bytes() <= crate::edit::MAX_RETAINED_MEDIA_BYTES);
     }
 
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]

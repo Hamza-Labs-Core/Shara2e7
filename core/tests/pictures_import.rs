@@ -54,3 +54,25 @@ fn a_slide_of_cropped_photos_does_not_lock_the_presentation() {
     assert_eq!(session.slides()[0].elements.len(), 1);
     assert!(!session.losses().is_empty());
 }
+
+#[test]
+fn a_replaced_picture_comes_back_in_a_full_presentation() {
+    // Almost three megabytes each, eight of them.
+    let bmp = |shade: u8| {
+        let img = image::RgbImage::from_pixel(1100, 900, image::Rgb([shade; 3]));
+        let mut out = Cursor::new(vec![]);
+        img.write_to(&mut out, image::ImageFormat::Bmp).unwrap();
+        Picture::read(&out.into_inner()).unwrap()
+    };
+    let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let mut id = 0;
+    for shade in 0..8 {
+        id = s.insert_picture(0, bmp(shade)).unwrap();
+    }
+    let before = s.slides().to_vec();
+    s.replace_picture(0, id, bmp(200)).unwrap();
+    assert!(s.can_undo());
+    s.undo();
+    assert_eq!(s.slides(), before);
+    assert!(s.can_undo());
+}
