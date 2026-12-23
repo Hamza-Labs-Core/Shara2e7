@@ -2,7 +2,7 @@
 //! Pictures in the window, with the pointer, the keyboard and a clipboard
 //! that belongs to the test.
 use i_slint_backend_testing::ElementHandle;
-use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_core::edit::{Copied, DeckSession, SlideAspect};
 use shara2e7_slint::{
     Command, EditorWindow, Geometry,
     clipboard::{Clipboard, Pasted},
@@ -19,6 +19,10 @@ struct Memory(Rc<RefCell<Pasted>>);
 impl Clipboard for Memory {
     fn read(&mut self) -> anyhow::Result<Pasted> {
         Ok(self.0.borrow().clone())
+    }
+    fn write(&mut self, copied: &Copied) -> anyhow::Result<()> {
+        *self.0.borrow_mut() = Pasted::Objects(copied.html.clone());
+        Ok(())
     }
 }
 
@@ -116,7 +120,7 @@ fn paste_takes_pixels_and_copied_files() {
     let clipboard = Memory::default();
     let ui = window(clipboard.clone());
     press(&ui, &[Key::Control.into(), "v".into()]);
-    assert!(ui.get_error().contains("no picture"));
+    assert!(ui.get_error().contains("nothing to paste"));
     *clipboard.0.borrow_mut() = Pasted::Picture {
         width: 60,
         height: 40,

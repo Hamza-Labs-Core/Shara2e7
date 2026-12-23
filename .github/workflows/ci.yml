@@ -69,6 +69,17 @@ jobs:
         env:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
           PPTX_OUT: ${{ runner.temp }}/saved
+      - name: Copy a slide from window to window over the clipboard of the machine
+        shell: bash
+        env:
+          SHARA2E7_TEST_SYSTEM_CLIPBOARD: "1"
+        run: |
+          run=""
+          if [ "$RUNNER_OS" = Linux ]; then
+            command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
+            run="xvfb-run -a"
+          fi
+          $run cargo test --release --locked -j 4 -p shara2e7-slint --lib system_clipboard -- --ignored
       - name: Check saved presentations with the Open XML SDK
         if: runner.os == 'Linux'
         run: dotnet run --project packaging/validate -- "$RUNNER_TEMP/saved"

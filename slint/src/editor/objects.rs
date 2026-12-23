@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Several objects or slides at once: choosing them, the clipboard, groups,
+//! alignment, and the guides that show while an object is dragged.
+use super::*;
+use crate::{
+    Snap,
+    clipboard::{Clipboard, Pasted},
+};
+use shara2e7_core::edit::{Align, Arrived, Copied, Design, EditableSlide, Picture, Stack};
+
+impl State {
+    /// Choose these objects. Tools for one object work when it is alone.
+    pub(super) fn choose(&mut self, ids: Vec<u64>) {
+        self.selected = match ids[..] {
+            [one] => Some(one),
+            _ => None,
+        };
+        self.chosen = ids;
+        self.held = false;
+        self.cell = (0, 0);
+    }
+
+    /// Forget objects and slides that are gone, after an undo for example.
+    pub(super) fn prune(&mut self) {
+        let slide = &self.deck.slides()[self.index];
+        if self.chosen.iter().any(|id| slide.element(*id).is_none()) {
+            let left = self.chosen.iter().copied();
+            let left = left.filter(|id| slide.element(*id).is_some()).collect();
+            self.choose(left);
+        }
+        let slides = self.deck.slides();
+        self.marks
+            .retain(|mark| slides.iter().any(|slide| slide.id == *mark));
+    }
+
+    /// The object at a point, and the cell of a table there.
+    pub(super) fn under(&self, x: f32, y: f32) -> Option<(u64, (usize, usize))> {
+        let el = self.current().elements.iter().rev().find(|el| {
+            let (x, y) = local(el, x, y);
+            el.bounds.contains(x, y)
+        })?;
+        let mut cell = (0, 0);
+        if let ElementKind::Table {
+            rows,
+            col_widths,
+            rtl,
+        } = &el.kind
+        {
+            let b = el.bounds;
+            let (x, y) = local(el, x, y);
+            let mut dx = if *rtl { b.x + b.w - x } else { x - b.x };
+            let mut dy = y - b.y;
+            for (i, w) in col_widths.iter().enumerate() {
+                dx -= w;
+                if dx <= 0. {
+                    cell.1 = i;
+                    break;
+                }
+            }
+            for (i, row) in rows.iter().enumerate() {
+                dy -= row.height;
+                if dy <= 0. {
+                    cell.0 = i;
+                    break;
+                }
+            }
+        }
+        Some((el.id, cell))
+    }
+
+    /// The pointer went down on the slide. What is chosen already stays, so
+    /// that all of it can be dragged.
+    pub(super) fn hit(&mut self, x: f32, y: f32) {
+        if self.reading() {
+            return self.choose(vec![]);
+        }
+        let Some((id, cell)) = self.under(x, y) else {
+            return self.choose(vec![]);
+        };
+        let unit = self.current().unit(id, &self.chosen);
+        self.held = unit.iter().all(|id| self.chosen.contains(id));
+        if !self.held {
+            self.choose(unit);
+        }
+        if self.selected.is_some() {
+            self.cell = cell;
+        }
+    }
+
+    /// Add the object at a point to the chosen ones, or take it out.
+    fn hit_also(&mut self, x: f32, y: f32) {
+        if self.reading() {
+            return;
+        }
+        let Some((id, _)) = self.under(x, y) else {
+            return;
+        };
+        // Objects inside of a group are not chosen with ones outside of it.
+        let unit = self.current().unit(id, &self.chosen);
+        let mut chosen = std::mem::take(&mut self.chosen);
+        if unit.iter().all(|id| chosen.contains(id)) {
+            chosen.retain(|id| !unit.contains(id));
+        } else {
+            chosen.extend(
+                unit.iter()
+                    .filter(|id| !chosen.contains(id))
+                    .copied()
+                    .collect::<Vec<_>>(),
+            );
+            chosen = self.current().whole(&chosen);
+        }
+        self.choose(chosen);
+    }
+
+    /// A click, without a drag, on something chosen: one of several objects
+    /// alone, or the object inside of the group.
+    fn settle(&mut self, x: f32, y: f32) {
+        if !std::mem::take(&mut self.held) || self.chosen.len() < 2 {
+            return;
+        }
+        let Some((id, _)) = self.under(x, y) else {
+            return;
+        };
+        let slide = self.current();
+        let unit = slide.unit(id, &self.chosen);
+        let whole = unit.len() == self.chosen.len();
+        let next = if whole {
+            slide.inside(id, &self.chosen)
+        } else {
+            unit
+        };
+        self.choose(next);
+    }
+
+    /// Choose every object that is wholly inside of a box.
+    fn sweep(&mut self, area: Box2, add: bool) {
+        if self.reading() {
+            return;
+        }
+        let slide = self.current();
+        let all: Vec<u64> = slide.elements.iter().map(|el| el.id).collect();
+        let mut chosen = if add { self.chosen.clone() } else { vec![] };
+        for unit in slide.units(&all) {
+            let inside = slide.frame(&unit).is_some_and(|b| {
+                b.x >= area.x
+                    && b.y >= area.y
+                    && b.x + b.w <= area.x + area.w
+                    && b.y + b.h <= area.y + area.h
+            });
+            if inside {
+                chosen.extend(
+                    unit.into_iter()
+                        .filter(|id| !chosen.contains(id))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        let chosen = slide.whole(&chosen);
+        self.choose(chosen);
+    }
+
+    /// The next object or group in the order of the slide.
+    pub(super) fn step(&mut self, forward: bool) -> bool {
+        if self.reading() {
+            return false;
+        }
+        let slide = self.current();
+        let all: Vec<u64> = slide.elements.iter().map(|el| el.id).collect();
+        let units = slide.units(&all);
+        let at = units
+            .iter()
+            .position(|unit| unit.iter().any(|id| self.chosen.contains(id)));
+        let to = match (at, forward) {
+            (None, true) => Some(0),
+            (None, false) => units.len().checked_sub(1),
+            (Some(i), true) => Some(i + 1),
+            (Some(i), false) => i.checked_sub(1),
+        };
+        let next = to.and_then(|i| units.get(i)).cloned().unwrap_or_default();
+        self.choose(next);
+        !self.chosen.is_empty()
+    }
+
+    /// The box and the abilities of several chosen objects.
+    pub(super) fn describe_several(&self, s: &mut Selection) {
+        let slide = self.current();
+        let Some(b) = slide.frame(&self.chosen) else {
+            return;
+        };
+        s.active = true;
+        s.several = true;
+        (s.left, s.top, s.w, s.h) = (b.x, b.y, b.w, b.h);
+        let units = slide.units(&self.chosen);
+        s.objects = units.len() as i32;
+        s.grouped = slide.grouped(&self.chosen);
+        let chosen = || {
+            slide
+                .elements
+                .iter()
+                .filter(|el| self.chosen.contains(&el.id))
+        };
+        s.groupable =
+            units.len() > 1 && !chosen().any(|el| matches!(el.kind, ElementKind::Table { .. }));
+        s.locked = chosen().any(|el| {
+            matches!(
+                el.kind,
+                ElementKind::Image {
+                    lock_ratio: true,
+                    ..
+                }
+            )
+        });
+        let first = chosen().find_map(|el| match &el.kind {
+            ElementKind::Shape {
+                paragraphs,
+                fill,
+                stroke,
+                ..
+            } => Some((paragraphs, fill, stroke)),
+            _ => None,
+        });
+        if let Some((paragraphs, fill, stroke)) = first {
+            s.shape = true;
+            s.fill = fill.map(color).unwrap_or_default();
+            s.stroke = stroke.map(|(c, _)| color(c)).unwrap_or_default();
+            text_style(paragraphs, s);
+        }
+    }
+
+    /// The slides a command is about, in their order.
+    pub(super) fn marked(&self) -> Vec<usize> {
+        (0..self.deck.slide_count())
+            .filter(|i| *i == self.index || self.marks.contains(&self.deck.slides()[*i].id))
+            .collect()
+    }
+
+    /// Mark these slides and show the first of them.
+    pub(super) fn mark_slides(&mut self, first: usize, count: usize) {
+        self.select_slide(first);
+        self.marks = self
+            .deck
+            .slides()
+            .iter()
+            .skip(first)
+            .take(count)
+            .map(|slide| slide.id)
+            .collect();
+    }
+
+    fn mark(&mut self, index: usize, range: bool) {
+        let Some(slide) = self.deck.slide(index) else {
+            return;
+        };
+        let id = slide.id;
+        if range {
+            let (from, to) = (self.index.min(index), self.index.max(index));
+            self.marks = self.deck.slides()[from..=to].iter().map(|s| s.id).collect();
+        } else if index != self.index && self.marks.contains(&id) {
+            self.marks.retain(|mark| *mark != id);
+        } else if index == self.index {
+            // Without the slide on show, the next marked one takes its place.
+            if let Some(next) = self.marked().into_iter().find(|i| *i != index) {
+                let marks = std::mem::take(&mut self.marks);
+                self.select_slide(next);
+                self.marks = marks;
+                self.marks.retain(|mark| *mark != id);
+            }
+        } else {
+            let marks = std::mem::take(&mut self.marks);
+            let shown = self.current().id;
+            self.select_slide(index);
+            self.marks = marks;
+            self.marks.extend([shown, id]);
+        }
+    }
+
+    pub(super) fn arrange(&mut self, cmd: Command, on_slide: bool) -> Result<()> {
+        use Command::*;
+        let (i, ids) = (self.index, self.chosen.clone());
+        let deck = &mut self.deck;
+        match cmd {
+            Front => deck.stack_elements(i, &ids, Stack::Front),
+            Forward => deck.stack_elements(i, &ids, Stack::Forward),
+            Backward => deck.stack_elements(i, &ids, Stack::Backward),
+            Back => deck.stack_elements(i, &ids, Stack::Back),
+            Group => deck.group_elements(i, &ids),
+            Ungroup => deck.ungroup_elements(i, &ids),
+            ObjectLeft => deck.align_elements(i, &ids, Align::Left, on_slide),
+            ObjectCenter => deck.align_elements(i, &ids, Align::Center, on_slide),
+            ObjectRight => deck.align_elements(i, &ids, Align::Right, on_slide),
+            ObjectTop => deck.align_elements(i, &ids, Align::Top, on_slide),
+            ObjectMiddle => deck.align_elements(i, &ids, Align::Middle, on_slide),
+            ObjectBottom => deck.align_elements(i, &ids, Align::Bottom, on_slide),
+            SpreadAcross => deck.distribute_elements(i, &ids, true, on_slide),
+            SpreadDown => deck.distribute_elements(i, &ids, false, on_slide),
+            RemoveElement => {
+                deck.delete_elements(i, &ids)?;
+                self.choose(vec![]);
+                Ok(())
+            }
+            DuplicateElement => {
+                let copies = deck.duplicate_elements(i, &ids)?;
+                self.choose(copies);
+                Ok(())
+            }
+            _ => bail!("not about objects"),
+        }
+    }
+
+    fn copy(&self) -> Result<Copied> {
+        if self.chosen.is_empty() {
+            self.deck.copy_slides(&self.marked())
+        } else {
+            self.deck.copy_elements(self.index, &self.chosen)
+        }
+    }
+
+    fn cut(&mut self) -> Result<()> {
+        if self.chosen.is_empty() {
+            let slides = self.marked();
+            self.deck.delete_slides(&slides)?;
+            self.select_slide(slides[0]);
+            Ok(())
+        } else {
+            self.arrange(Command::RemoveElement, false)
+        }
+    }
+
+    fn arrive(&mut self, html: &str, design: Design) -> Result<()> {
+        // Slides come after the last marked one.
+        let after = self.marked().last().copied().unwrap_or(self.index);
+        let at = if html.contains("data-shara2e7=\"slides:") {
+            after
+        } else {
+            self.index
+        };
+        match self.deck.paste(at, html, design)? {
+            Arrived::Objects(ids) => self.choose(ids),
+            Arrived::Slides(first, count) => self.mark_slides(first, count),
+        }
+        Ok(())
+    }
+
+    /// Plain text from another app becomes a text box.
+    fn write_down(&mut self, text: &str, rtl: bool) -> Result<()> {
+        let text = text.replace("\r\n", "\n");
+        let text = text.trim_end();
+        ensure!(!text.is_empty(), "nothing to paste");
+        let (w, h) = (self.deck.width(), self.deck.height());
+        let rtl = text
+            .chars()
+            .find(|c| c.is_alphabetic())
+            .map_or(rtl, |c| ('\u{590}'..='\u{8ff}').contains(&c));
+        let size = 18.;
+        let lines = text
+            .split('\n')
+            .map(|line| 1 + line.chars().count() / 60)
+            .sum::<usize>();
+        let (bw, bh) = (w * 0.6, (lines as f32 * size * 1.8 + 16.).min(h * 0.8));
+        let kind = ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: None,
+            paragraphs: text
+                .split('\n')
+                .map(|line| TextParagraph::plain(line.trim_end_matches('\r'), size, rtl))
+                .collect(),
+        };
+        let b = Box2::new((w - bw) / 2., (h - bh) / 2., bw, bh);
+        let id = self.deck.add_element(self.index, b, kind)?;
+        self.choose(vec![id]);
+        Ok(())
+    }
+
+    /// The pull of the nearest lines on the chosen objects, moved by this
+    /// much: the edges and middles of the slide and of the other objects.
+    fn snap(&self, dx: f32, dy: f32, within: f32) -> Snap {
+        let slide: &EditableSlide = self.current();
+        let Some(b) = slide.frame(&self.chosen) else {
+            return Snap::default();
+        };
+        let page = Box2::new(0., 0., self.deck.width(), self.deck.height());
+        let all: Vec<u64> = slide.elements.iter().map(|el| el.id).collect();
+        let others = slide
+            .elements
+            .iter()
+            .filter(|el| !self.chosen.contains(&el.id))
+            .filter_map(|el| slide.frame(&[el.id]));
+        // A dense slide has a line everywhere; there only the page pulls.
+        let others = others.take(if all.len() > 200 { 0 } else { 200 });
+        let (mut across, mut down) = (None::<(f32, f32)>, None::<(f32, f32)>);
+        let near = |best: &mut Option<(f32, f32)>, lines: [f32; 3], own: [f32; 3]| {
+            for line in lines {
+                for edge in own {
+                    let pull = line - edge;
+                    if pull.abs() <= within && best.is_none_or(|(old, _)| pull.abs() < old.abs()) {
+                        *best = Some((pull, line));
+                    }
+                }
+            }
+        };
+        let columns = |b: Box2| [b.x, b.x + b.w / 2., b.x + b.w];
+        let rows = |b: Box2| [b.y, b.y + b.h / 2., b.y + b.h];
+        let moved = Box2::new(b.x + dx, b.y + dy, b.w, b.h);
+        for other in std::iter::once(page).chain(others) {
+            near(&mut across, columns(other), columns(moved));
+            near(&mut down, rows(other), rows(moved));
+        }
+        Snap {
+            across: across.is_some(),
+            dx: across.map_or(0., |a| a.0),
+            x: across.map_or(0., |a| a.1),
+            down: down.is_some(),
+            dy: down.map_or(0., |a| a.0),
+            y: down.map_or(0., |a| a.1),
+        }
+    }
+}
+
+/// A point in the box of an object before it was turned.
+fn local(el: &SlideElement, x: f32, y: f32) -> (f32, f32) {
+    let (cx, cy) = el.bounds.center();
+    let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
+    (
+        cx + (x - cx) * cos + (y - cy) * sin,
+        cy - (x - cx) * sin + (y - cy) * cos,
+    )
+}
+
+fn say(ui: &EditorWindow, ar: &str, en: &str) {
+    ui.set_error(if ui.get_ui_rtl() { ar } else { en }.into());
+}
+
+pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn Clipboard>) {
+    macro_rules! bind {
+        ($cb:ident, |$s:ident $(,$arg:ident)*| $body:block) => {{
+            let shared = state.clone();
+            let weak = ui.as_weak();
+            ui.$cb(move |$($arg),*| {
+                let Some(ui) = weak.upgrade() else { return };
+                if ui.get_update_installing() || ui.get_read_only() || !ui.invoke_flush() {
+                    return;
+                }
+                let mut $s = shared.borrow_mut();
+                $body
+                $s.sync(&ui);
+            });
+        }};
+    }
+    bind!(on_hit_also, |s, x, y| {
+        s.hit_also(x, y);
+    });
+    bind!(on_settle, |s, x, y| {
+        s.settle(x, y);
+    });
+    bind!(on_sweep, |s, x, y, w, h, add| {
+        s.sweep(Box2::new(x, y, w, h), add);
+    });
+    bind!(on_select_all, |s| {
+        let all = s.current().elements.iter().map(|el| el.id).collect();
+        s.choose(all);
+    });
+
+    let shared = state.clone();
+    ui.on_snap(move |dx, dy, within| shared.borrow().snap(dx, dy, within));
+
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_marked(move |i| {
+        let _ = weak.upgrade().map(|ui| ui.get_epoch());
+        let s = shared.borrow();
+        !s.reading() && s.marks.len() > 1 && s.marked().contains(&(i as usize))
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_mark(move |i, range| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_read_only() {
+            return ui.invoke_navigate(i);
+        }
+        if ui.get_update_installing() || ui.get_presenting() || !ui.invoke_flush() {
+            return;
+        }
+        update(&ui, &shared, true, |s| {
+            s.mark(i as usize, range);
+            Ok(())
+        });
+    });
+
+    let clipboard = Rc::new(RefCell::new(clipboard));
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    let writer = clipboard.clone();
+    ui.on_copy(move |cut| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !pictures::ready(&ui) {
+            return;
+        }
+        let copied = shared.borrow().copy();
+        let written = copied.and_then(|copied| writer.borrow_mut().write(&copied));
+        if let Err(error) = written {
+            tracing::warn!(%error, "could not copy");
+            return say(
+                &ui,
+                "تعذّر النسخ إلى الحافظة. حاول مرة أخرى.",
+                "Could not copy to the clipboard. Try again.",
+            );
+        }
+        ui.set_error(SharedString::default());
+        if cut && !update(&ui, &shared, true, State::cut) {
+            say(
+                &ui,
+                "لا يمكن قص كل الشرائح. تبقى شريحة واحدة على الأقل.",
+                "Can't cut every slide. At least one stays.",
+            );
+        }
+    });
+
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_paste(move |target| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !pictures::ready(&ui) {
+            return;
+        }
+        let pasted = clipboard.borrow_mut().read();
+        let rtl = ui.get_ui_rtl();
+        match pasted {
+            Ok(Pasted::Objects(html)) => {
+                let design = if target { Design::Target } else { Design::Keep };
+                let done = update(&ui, &shared, true, |s| {
+                    s.arrive(&html, design)
+                        .inspect_err(|error| tracing::info!(%error, "paste refused"))
+                });
+                if !done {
+                    say(
+                        &ui,
+                        "تعذّر اللصق. قد لا تتسع الشريحة أو العرض للمزيد.",
+                        "Could not paste. The slide or the presentation may be full.",
+                    );
+                }
+            }
+            Ok(Pasted::Files(files)) => {
+                pictures::insert_files(&ui, &shared, &files);
+            }
+            Ok(Pasted::Picture {
+                width,
+                height,
+                rgba,
+            }) => {
+                if pictures::change(&ui, &shared, |s| {
+                    s.place(Picture::from_rgba(width, height, rgba)?)
+                }) {
+                    ui.set_inspector_open(true);
+                }
+            }
+            Ok(Pasted::Text(text)) => {
+                if !update(&ui, &shared, true, |s| s.write_down(&text, rtl)) {
+                    say(
+                        &ui,
+                        "النص أطول مما تتسع له شريحة.",
+                        "The text is longer than a slide can hold.",
+                    );
+                }
+            }
+            Ok(Pasted::Nothing) => say(
+                &ui,
+                "لا يوجد في الحافظة ما يمكن لصقه.",
+                "There is nothing to paste on the clipboard.",
+            ),
+            Err(error) => {
+                tracing::warn!(%error, "could not read the clipboard");
+                say(
+                    &ui,
+                    "تعذّرت قراءة الحافظة. حاول مرة أخرى.",
+                    "Could not read the clipboard. Try again.",
+                );
+            }
+        }
+    });
+}
