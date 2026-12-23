@@ -525,7 +525,7 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && (e.text == "9" || e.text == "٩" || e.text == "(") { root.toggle-page(); return accept; }
-                    if e.text == "s" || e.text == "S" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
+                    if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
                 }

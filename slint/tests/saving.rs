@@ -45,11 +45,15 @@ fn press(ui: &EditorWindow, text: impl Into<SharedString>) {
 }
 
 fn ctrl_s(ui: &EditorWindow) {
+    ctrl(ui, "s");
+}
+
+fn ctrl(ui: &EditorWindow, letter: &str) {
     let control = SharedString::from(Key::Control);
     ui.window().dispatch_event(WindowEvent::KeyPressed {
         text: control.clone(),
     });
-    press(ui, "s");
+    press(ui, letter);
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: control });
 }
@@ -94,7 +98,8 @@ fn an_edit_the_file_can_keep_is_saved_without_a_question() {
     std::fs::write(&path, DECK).unwrap();
     let ui = open(&path);
     // The window is still loading: nothing is written, and it says why.
-    ctrl_s(&ui);
+    // The same key on an Arabic keyboard.
+    ctrl(&ui, "س");
     assert!(ui.get_read_only_notice() && !ui.get_writing());
     settled(&ui);
     // Nothing changed: the file stays as it is, byte for byte.
