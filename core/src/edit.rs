@@ -957,8 +957,11 @@ pub struct DeckSession {
     /// saved with it.
     pub(crate) origin: Option<crate::Deck>,
     pub(crate) group_origins: Groups,
-    /// What the opened file holds and a save leaves out.
+    /// What the opened file holds and no save keeps.
     losses: Vec<crate::loss::Found>,
+    /// Losses that come from an edit and were already named: the slide, and
+    /// what it is about.
+    accepted: std::collections::HashSet<(Option<u64>, String)>,
 }
 
 impl std::fmt::Debug for DeckSession {
@@ -1048,6 +1051,7 @@ impl DeckSession {
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
             session.set_slide_hidden(i, deck.is_hidden(i))?;
+            session.slides[i].opened = Some(i);
             if let Some(mut opened) = kept {
                 let groups = opened
                     .groups
@@ -1071,7 +1075,6 @@ impl DeckSession {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
             };
-            session.slides[i].opened = Some(i);
             held.push(match native {
                 Some(_) => Held::Objects,
                 None => Held::Picture,
@@ -1113,33 +1116,52 @@ impl DeckSession {
     /// What a save would leave out of the opened file, with the slides as
     /// they are numbered now. A deleted slide takes its losses with it.
     pub fn losses(&self) -> Vec<crate::loss::Loss> {
-        let mut out: Vec<crate::loss::Loss> = vec![];
+        let mut found = vec![];
         for &(kind, opened) in &self.losses {
-            let mut slides = vec![];
-            if opened.is_some() {
-                let here = self.slides.iter().enumerate();
-                slides.extend(here.filter(|(_, s)| s.opened == opened).map(|(i, _)| i + 1));
-                if slides.is_empty() {
-                    continue;
-                }
+            if opened.is_none() {
+                found.push((kind, None));
+                continue;
             }
-            match out
-                .iter_mut()
-                .find(|l| l.kind == kind && l.slides.is_empty() == slides.is_empty())
-            {
-                Some(loss) => loss.slides.extend(slides),
-                None => out.push(crate::loss::Loss { kind, slides }),
+            let here = self.slides.iter().enumerate();
+            found.extend(
+                here.filter(|(_, s)| s.opened == opened)
+                    .map(|(i, _)| (kind, Some(i + 1))),
+            );
+        }
+        for lost in crate::keep::lost(self) {
+            if !self.accepted.contains(&self.about(&lost)) {
+                found.push((lost.kind, lost.slide.map(|i| i + 1)));
             }
         }
-        for loss in &mut out {
-            loss.slides.sort_unstable();
+        found.sort_unstable();
+        found.dedup();
+        let mut out: Vec<crate::loss::Loss> = vec![];
+        for (kind, slide) in found {
+            match out.last_mut() {
+                Some(last) if last.kind == kind && last.slides.is_empty() == slide.is_none() => {
+                    last.slides.extend(slide);
+                }
+                _ => out.push(crate::loss::Loss {
+                    kind,
+                    slides: slide.into_iter().collect(),
+                }),
+            }
         }
         out
+    }
+
+    fn about(&self, lost: &crate::keep::Lost) -> (Option<u64>, String) {
+        let slide = lost.slide.and_then(|i| self.slides.get(i));
+        (slide.map(|slide| slide.id), lost.what.clone())
     }
 
     /// The document is now a file without this content, so the next save has
     /// nothing more to say about it. A deleted slide that undo brings back does.
     pub fn accept_losses(&mut self) {
+        for lost in crate::keep::lost(self) {
+            let about = self.about(&lost);
+            self.accepted.insert(about);
+        }
         let slides = &self.slides;
         self.losses
             .retain(|(_, opened)| opened.is_some() && !slides.iter().any(|s| s.opened == *opened));
@@ -1172,6 +1194,7 @@ impl DeckSession {
             origin: None,
             group_origins: Groups::new(),
             losses: vec![],
+            accepted: Default::default(),
         };
         let slide = session.build_layout_slide(None, layout, rtl);
         session.slides.push(slide);

@@ -398,11 +398,12 @@ pub(crate) fn build_theme_xml() -> String {
     )
 }
 
-/// Whether a master, layout or theme is the one this writer puts in each file.
+/// Whether a master, layout or theme, also of the notes, is the one this writer puts in each file.
 pub(crate) fn is_own_design(part: &[u8]) -> bool {
     [build_master_xml(), build_layout_xml(), build_theme_xml()]
         .iter()
         .any(|own| own.as_bytes() == part)
+        || crate::keep::is_own_notes_master(part)
 }
 
 fn check_xml_budget(out: &str, nodes: usize) -> Result<()> {

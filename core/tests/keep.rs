@@ -211,7 +211,9 @@ fn a_moved_object_changes_only_its_place() {
 
 #[test]
 fn edited_text_keeps_links_and_what_it_takes_from_the_layout() {
-    let (_, mut s) = only("layout");
+    // With the slide that its link leads to.
+    let mut s = read(&file(&pages()));
+    assert_eq!(at("layout"), 0);
     // Like someone who types: one place after the other.
     write_text(&mut s, 0, 1, "Look at the tides today\nالجدول");
     write_text(&mut s, 0, 1, "Look at the tides today\nالجدول الجديد");

@@ -34,9 +34,11 @@ These are lost:
 
 - **Macros.** The new file is a `.pptx`, which cannot hold them.
 - **A digital signature.** It is only good for the file as it was.
+- **Animations of some edited paragraphs.** An animation stays with its paragraph when you add, delete or move other lines. When you join or replace paragraphs and Shara2e7 cannot tell which text the animation was for, it takes the animation away.
+- **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
 - **Slides that opened as pictures.** They are saved as pictures. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
-A PowerPoint file that is built in an unusual way, and every OpenDocument file, loses more: its design, animations and comments, for example.
+A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", and every OpenDocument file, loses more: its design, animations and comments, for example.
 
 When something is lost, Shara2e7 says so before you save, with the slides it is on. Click **Save a copy** to go on, or **Cancel** to go back. Keep the original file if you need any of it.
 

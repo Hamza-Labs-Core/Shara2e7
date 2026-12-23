@@ -30,7 +30,7 @@ impl Original {
 /// What to draw for one slide of the window.
 pub(super) enum Page {
     Original(Deck, usize),
-    Edited(DeckSession),
+    Edited(Box<DeckSession>),
 }
 
 impl Page {
@@ -111,7 +111,7 @@ impl State {
     pub fn page(&self, index: usize) -> Result<Page> {
         Ok(match self.drawn_from_original(index) {
             Some((deck, at)) => Page::Original(deck, at),
-            None => Page::Edited(self.deck.single_slide(index)?),
+            None => Page::Edited(Box::new(self.deck.single_slide(index)?)),
         })
     }
 

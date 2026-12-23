@@ -156,6 +156,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "line break",
         p().swap(S1, "</a:r></a:p>", "</a:r><a:br/></a:p>"),
+        &[],
+    );
+    check(
+        "more line breaks than fit",
+        p().swap(
+            S1,
+            "</a:r></a:p>",
+            &format!("</a:r>{}</a:p>", "<a:br/>".repeat(100)),
+        ),
         &[(LineBreaks, &[1])],
     );
     check(
@@ -203,7 +212,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "notes",
         p().swap(
-            "ppt/notesSlides/notesSlide2.xml",
+            "ppt/notesSlides/notesSlide1.xml",
             "<a:r>",
             r#"<a:r><a:rPr b="1"/>"#,
         ),

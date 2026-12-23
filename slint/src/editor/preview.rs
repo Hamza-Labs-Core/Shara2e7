@@ -186,7 +186,7 @@ pub(super) fn install(
         let img = s
             .deck
             .single_slide(idx as usize)
-            .and_then(|one| Page::Edited(one).slide())
+            .and_then(|one| Page::Edited(Box::new(one)).slide())
             .and_then(|page| image(&page, 320))
             .unwrap_or_default();
         if cache.len() >= 32 {

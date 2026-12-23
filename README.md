@@ -39,7 +39,7 @@ From the keyboard, **Tab** goes from object to object on the slide, and the arro
 
 PowerPoint slides open with every object in its place. Text, shapes, tables and pictures can be edited; charts, SmartArt, connectors, video and other objects can be moved, resized, copied and deleted. Saving starts from the opened file: a part that was not edited is written back unchanged, and an edited object keeps the rest of its look, links and animation. Macros are left out, and a signature is removed. ODP slides, and PowerPoint files with an unusual structure, open as full-slide pictures with speaker notes and visibility retained. You can place new objects on top. A truncated deck, or one over the editing or media limits, opens in the same window for reading only, with a line that says why.
 
-If a save leaves something of the opened file out, such as its macros, the app lists each kind with its slides before it asks for a name, and says which slides become pictures. **Save a copy** goes on, **Cancel** goes back.
+If a save leaves something of the opened file out, such as its macros or animations of edited paragraphs that can no longer be matched to their text, the app lists each kind with its slides before it asks for a name, and says which slides become pictures. **Save a copy** goes on, **Cancel** goes back.
 
 ## Architecture
 

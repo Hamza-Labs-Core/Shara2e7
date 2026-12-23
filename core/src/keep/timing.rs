@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Animations follow the objects and paragraphs they are for. One whose text
+//! can't be told apart from other text after an edit is taken away and named,
+//! so that nothing else moves in its place.
+use super::{package::plain, patch::Patch};
+use crate::{Element, N, edit::TextParagraph};
+use roxmltree::Node;
+use std::collections::{HashMap, HashSet};
+
+/// Where the paragraphs of an object went.
+pub(super) struct Moved {
+    /// The new places of each old paragraph. A paragraph that was split has
+    /// more than one.
+    to: Vec<Vec<usize>>,
+    /// Old paragraphs that are gone, although their text may be in others.
+    doubt: Vec<bool>,
+    /// So many characters at the start of the text are as they were.
+    same: usize,
+}
+
+impl Moved {
+    pub(super) fn between(old: &[TextParagraph], new: &[TextParagraph]) -> Self {
+        let to: Vec<Vec<usize>> = old
+            .iter()
+            .map(|was| {
+                let at = was.origin.at();
+                let now = new.iter().enumerate();
+                now.filter(|(_, p)| at.is_some() && p.origin.at() == at)
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .collect();
+        // More lines than old ones that stay: some may be an old one retyped.
+        let extra = new.len() > to.iter().filter(|to| !to.is_empty()).count();
+        let doubt = old
+            .iter()
+            .zip(&to)
+            .map(|(was, to)| {
+                let elsewhere = || {
+                    let mut runs = new.iter().flat_map(|p| &p.runs);
+                    runs.any(|run| {
+                        !run.text.is_empty()
+                            && run.origin.at().is_some()
+                            && was.runs.iter().any(|r| r.origin.at() == run.origin.at())
+                    })
+                };
+                to.is_empty() && !was.plain_text().is_empty() && (extra || elsewhere())
+            })
+            .collect();
+        let text = |paragraphs: &[TextParagraph]| {
+            let lines: Vec<_> = paragraphs.iter().map(TextParagraph::plain_text).collect();
+            lines.join("\n")
+        };
+        let same = text(old)
+            .chars()
+            .zip(text(new).chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        Self { to, doubt, same }
+    }
+
+    fn follow(&self, range: N) -> Fate {
+        let number = |name| plain(range, name).parse::<usize>().ok();
+        let (Some(from), Some(to)) = (number("st"), number("end")) else {
+            return Fate::Stays;
+        };
+        match range.tag() {
+            "charRg" if to < self.same => Fate::Stays,
+            "charRg" => Fate::Lost,
+            "pRg" if from <= to && from < self.to.len() => {
+                let old = from..to.saturating_add(1).min(self.to.len());
+                let doubt = self.doubt[old.clone()].contains(&true);
+                let mut places: Vec<usize> = self.to[old].iter().flatten().copied().collect();
+                places.sort_unstable();
+                match (places.first(), places.last()) {
+                    (Some(&first), Some(&last)) if last - first + 1 == places.len() => {
+                        Fate::Goes(first, last, doubt)
+                    }
+                    (None, _) if !doubt => Fate::Deleted,
+                    _ => Fate::Lost,
+                }
+            }
+            _ => Fate::Stays,
+        }
+    }
+}
+
+enum Fate {
+    Stays,
+    /// It is at these paragraphs now, and maybe not with all of its text.
+    Goes(usize, usize, bool),
+    /// Its text was deleted.
+    Deleted,
+    /// Nobody can say where its text is.
+    Lost,
+}
+
+/// Fit the animations of a slide to what is on it now. Tells which of them
+/// could not be matched with the text they were for.
+pub(super) fn fit(root: N, moved: &HashMap<String, Moved>, patch: &mut Patch) -> Vec<String> {
+    let shapes: HashSet<&str> = root
+        .child("cSld")
+        .descendants()
+        .filter(|n| n.tag() == "cNvPr")
+        .map(|n| plain(n, "id"))
+        .collect();
+    let mut lost = vec![];
+    // Newer effects are in a block with a version for older apps.
+    let timings = root
+        .children()
+        .filter(|n| n.tag() != "cSld")
+        .flat_map(|n| n.descendants())
+        .filter(|n| n.tag() == "timing");
+    for timing in timings {
+        let mut gone = HashSet::new();
+        for target in timing.descendants().filter(|n| n.tag() == "spTgt") {
+            let id = plain(target, "spid");
+            if !shapes.contains(id) {
+                gone.insert(target);
+                continue;
+            }
+            let Some(moved) = moved.get(id) else { continue };
+            let Some(range) = target
+                .children()
+                .find(|n| n.tag() == "txEl")
+                .and_then(|n| n.children().find(Node::is_element))
+            else {
+                continue;
+            };
+            let what = || format!("{id} {} {}", plain(range, "st"), plain(range, "end"));
+            match moved.follow(range) {
+                Fate::Stays => {}
+                Fate::Goes(first, last, doubt) => {
+                    for (name, value) in [("st", first), ("end", last)] {
+                        let value = value.to_string();
+                        if plain(range, name) != value {
+                            patch.attr(range, name, Some(&value));
+                        }
+                    }
+                    if doubt {
+                        lost.push(what());
+                    }
+                }
+                Fate::Deleted => {
+                    gone.insert(target);
+                }
+                Fate::Lost => {
+                    gone.insert(target);
+                    lost.push(what());
+                }
+            }
+        }
+        if !gone.is_empty() {
+            prune(timing, &gone, &shapes, patch);
+        }
+    }
+    lost
+}
+
+/// Take away every step that is only for targets that are gone.
+fn prune(timing: N, gone: &HashSet<N>, shapes: &HashSet<&str>, patch: &mut Patch) {
+    // Some that are gone, and none that is here.
+    let dead = |n: N| {
+        let mut targets = n.descendants().filter(|n| n.tag() == "spTgt").peekable();
+        targets.peek().is_some() && targets.all(|n| gone.contains(&n))
+    };
+    if dead(timing) {
+        patch.remove(timing);
+        return;
+    }
+    let lists = timing
+        .descendants()
+        .filter(|n| matches!(n.tag(), "childTnLst" | "subTnLst"));
+    for list in lists {
+        let steps: Vec<N> = list.children().filter(Node::is_element).collect();
+        if !steps.is_empty() && steps.iter().all(|n| dead(*n)) {
+            // A list of steps can't be empty.
+            patch.remove(list);
+        } else {
+            for step in steps.into_iter().filter(|n| dead(*n)) {
+                patch.remove(step);
+            }
+        }
+    }
+    for list in timing.children().filter(|n| n.tag() == "bldLst") {
+        let over = |build: &N| {
+            let id = plain(*build, "spid");
+            if id.is_empty() {
+                return false;
+            }
+            let group = plain(*build, "grpId");
+            let mut targets = timing
+                .descendants()
+                .filter(|n| n.tag() == "cTn" && plain(*n, "grpId") == group)
+                .flat_map(|n| n.descendants())
+                .filter(|n| n.tag() == "spTgt" && plain(*n, "spid") == id)
+                .peekable();
+            !shapes.contains(id) || targets.peek().is_some() && targets.all(|n| gone.contains(&n))
+        };
+        let builds: Vec<N> = list.children().filter(Node::is_element).collect();
+        if builds.iter().all(over) {
+            patch.remove(list);
+        } else {
+            builds
+                .into_iter()
+                .filter(over)
+                .for_each(|n| patch.remove(n));
+        }
+    }
+}
+
+/// Whether some animation of a slide is for a part of a text.
+pub(super) fn by_text(slide: &[u8]) -> bool {
+    [&b"pRg"[..], b"charRg"]
+        .iter()
+        .any(|name| super::mentions(slide, name))
+}
