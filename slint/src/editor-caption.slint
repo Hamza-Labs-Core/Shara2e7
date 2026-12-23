@@ -224,7 +224,10 @@ export component TitleBar inherits Rectangle {
             }
         }
         Rectangle { width: 1px; height: 16px; background: Tokens.border-card; }
-        if root.show-file: Button {
+        if root.show-file: file := Button {
+            // Not in the entry itself: a screen reader's press ends together
+            // with the menu, and the command would get lost.
+            function choose(id: int) { file-menu.close(); root.command(id); }
             enabled: root.commands.length > 3;
             width: 28px; label: Tokens.rtl ? "ملف" : "File";
             trigger => { file-menu.show(); }
@@ -237,7 +240,7 @@ export component TitleBar inherits Rectangle {
                     for id in [0,1,2,3]: Button {
                         height: 36px; width: 190px;
                         label: Tokens.rtl ? root.commands[id].ar : root.commands[id].en;
-                        trigger => { file-menu.close(); root.command(root.commands[id].id); }
+                        trigger => { file.choose(root.commands[id].id); }
                         Text { text: parent.label; color: Tokens.ink; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
