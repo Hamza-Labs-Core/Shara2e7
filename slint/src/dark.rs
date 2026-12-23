@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The dark page of the editing canvas. A slide whose background is plain
-//! white, or that has none, is drawn on the kit's Graphite page while the
-//! dark appearance is on. Screen only: the show, the thumbnails, saving and
+//! The dark page of the editing canvas and the slides pane. A slide whose
+//! background is plain white, or that has none, is drawn on the kit's Graphite
+//! page while the dark appearance is on. Screen only: the show, saving and
 //! exporting always draw the slide itself.
 use crate::EditorWindow;
 use maktab_kit::paper::{Paper, Rgb, THEMES, contrast};
