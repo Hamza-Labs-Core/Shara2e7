@@ -379,18 +379,13 @@ fn start(
     updates: impl FnOnce() -> Result<UpdateConfig, UpdateError>,
 ) -> Result<Start> {
     shara2e7_slint::document_fonts()?;
-    // Another window of the app started this one.
-    if let (Some(_), rest) = shara2e7_slint::launch::look(args) {
-        ensure!(rest.len() <= 1, "usage: shara2e7 [FILE]");
-        let file = rest.first().map(PathBuf::from);
-        return Ok(Start::Window {
-            ui: shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?,
-            file,
-            picture: None,
-        });
-    }
     let rest = args.get(1..).unwrap_or_default();
     let (source, picture) = match args.first().and_then(|a| a.to_str()) {
+        // Another window of the app started this one.
+        _ if let (Some(_), files) = shara2e7_slint::launch::look(args) => {
+            ensure!(files.len() <= 1, "usage: shara2e7 [FILE]");
+            (files.first(), None)
+        }
         Some("new") => return run_cli_new(rest).map(|()| Start::Done),
         Some("extract-notes") => return run_cli_extract_notes(rest).map(|()| Start::Done),
         Some("info") => return run_cli_info(rest).map(|()| Start::Done),
