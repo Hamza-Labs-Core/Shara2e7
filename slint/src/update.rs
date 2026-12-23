@@ -1836,6 +1836,9 @@ pub fn resume_editor(ui: &EditorWindow, data: &str) {
     }
 }
 pub fn valid_restart_view(data: &str) -> bool {
+    if data.is_empty() {
+        return true;
+    }
     editor_request(data) || serde_json::from_str::<(i32, f32, bool, f32, f32)>(data).is_ok()
 }
 pub fn editor_request(data: &str) -> bool {
