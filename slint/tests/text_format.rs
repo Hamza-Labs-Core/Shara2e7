@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Fonts by name, exact sizes and any colour, from the controls that people
 //! use, with the keyboard and by the names a screen reader says.
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::{Command, EditorWindow, Paint, TextFormat, editor};
+use shara2e7_slint::{Command, EditorWindow, Paint, ScreenPoint, TextFormat, editor};
 use slint::{
     Color, ComponentHandle, Global, LogicalSize, Model, SharedString,
     platform::{Key, WindowEvent},
@@ -164,6 +164,106 @@ fn any_colour_for_the_text_and_behind_it() {
     }
     press(&ui, &[Key::Escape.into()]);
     assert_eq!(ui.get_selection(), before);
+}
+
+const FROM_SCREEN: &str = "Pick a color from the screen";
+
+/// As on Windows: the dialog shows what is below the pointer.
+#[test]
+fn a_colour_below_the_pointer() {
+    let ui = window();
+    let format = TextFormat::get(&ui);
+    let screen = std::rc::Rc::new(std::cell::Cell::new(ScreenPoint::default()));
+    let below = screen.clone();
+    format.set_screen_follows(true);
+    format.on_screen_point(move || below.get());
+    let seen = |state, colour| {
+        screen.set(ScreenPoint { state, colour });
+        mock_elapsed_time(std::time::Duration::from_millis(100));
+    };
+    let (red, green) = (
+        Color::from_rgb_u8(200, 20, 30),
+        Color::from_rgb_u8(20, 200, 30),
+    );
+    let was = ui.get_selection().ink;
+    let look = || {
+        ui.invoke_palette_run(77);
+        find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+        assert!(shown(&ui, "Point at a color and press Enter."));
+    };
+    let hint = || shown(&ui, "Point at a color and press Enter.");
+
+    // Escape goes back to the colour from before, and then closes.
+    look();
+    seen(1, red);
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+    find(&ui, "Apply").invoke_accessible_default_action();
+    assert_eq!(ui.get_selection().ink, was);
+
+    // Enter takes the colour, and the pointer is not followed any more.
+    look();
+    seen(1, green);
+    seen(1, red);
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+    seen(1, green);
+    find(&ui, "Apply").invoke_accessible_default_action();
+    assert_eq!(ui.get_selection().ink, red);
+
+    // Another app in front ends it, and a screen that can't be read says so.
+    let refused = "The system does not let Shara2e7 read the screen.";
+    for (state, says) in [(2, false), (0, true)] {
+        look();
+        seen(1, green);
+        seen(state, green);
+        assert_eq!((hint(), shown(&ui, refused)), (false, says));
+        find(&ui, "Apply").invoke_accessible_default_action();
+        assert_eq!(ui.get_selection().ink, red);
+    }
+}
+
+/// As on macOS and Linux: the system has a tool, and answers later.
+#[test]
+fn a_colour_from_the_tool_of_the_system() {
+    let ui = window();
+    let format = TextFormat::get(&ui);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    format.set_screen_follows(false);
+    format.on_screen_pick(move || count.set(count.get() + 1));
+    let answer = |colour: Option<Color>, refused| {
+        format.set_screen_taken(colour.is_some());
+        if let Some(colour) = colour {
+            format.set_screen_colour(colour);
+        }
+        format.set_screen_refused(refused);
+        format.set_screen_answers(format.get_screen_answers() + 1);
+        mock_elapsed_time(std::time::Duration::from_millis(1));
+    };
+    let red = Color::from_rgb_u8(200, 20, 30);
+    let waits = || shown(&ui, "Click a color on the screen.");
+    ui.invoke_palette_run(77);
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    assert!(waits() && asked.get() == 1);
+    answer(Some(red), false);
+    assert!(!waits());
+    find(&ui, "Apply").invoke_accessible_default_action();
+    assert_eq!(ui.get_selection().ink, red);
+
+    ui.invoke_palette_run(77);
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    answer(None, true);
+    assert!(shown(
+        &ui,
+        "The system does not let Shara2e7 read the screen."
+    ));
+    // An answer that comes after Escape changes nothing.
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    press(&ui, &[Key::Escape.into()]);
+    answer(Some(Color::from_rgb_u8(1, 2, 3)), false);
+    find(&ui, "Apply").invoke_accessible_default_action();
+    assert_eq!(ui.get_selection().ink, red);
 }
 
 #[test]

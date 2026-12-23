@@ -10,6 +10,7 @@ mod icons_tests;
 pub mod launch;
 mod picker;
 pub mod reopen;
+mod screen;
 #[cfg(test)]
 mod shots_tests;
 use maktab_kit::store;

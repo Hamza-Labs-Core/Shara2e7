@@ -2,14 +2,29 @@
 // Any font of the computer, an exact size, and any colour, the way Jadawel has
 // them in its format pane.
 import { ListView } from "std-widgets.slint";
-import { Tokens, IconButton } from "@maktab-kit/kit.slint";
+import { Tokens, IconButton, Tooltip } from "@maktab-kit/kit.slint";
 import { Tool, Field, Caption, Typing } from "editor-controls.slint";
 import { SlideIcons } from "icons.slint";
 
 /// A colour that was typed as #RRGGBB.
 export struct TypedColour { valid: bool, colour: color }
 
+/// What is below the pointer: nothing that can be read (0), a colour (1), or
+/// another app is in front (2).
+export struct ScreenPoint { state: int, colour: color }
+
 export global TextFormat {
+    /// The app reads the screen below the pointer. Else the system has a tool
+    /// for that.
+    in property <bool> screen-follows;
+    callback screen-point() -> ScreenPoint;
+    /// Show the tool of the system. Its answer is counted, and it is a new
+    /// colour, or none because the user or the system does not want to.
+    callback screen-pick();
+    in-out property <int> screen-answers;
+    in property <color> screen-colour;
+    in property <bool> screen-taken;
+    in property <bool> screen-refused;
     /// The colours of the theme of this slide: two for backgrounds, each
     /// followed by one for text, and six others.
     in property <[color]> theme;
@@ -207,6 +222,34 @@ export component ColourDialog inherits FocusScope {
     private property <float> strength;
     private property <float> light;
     private property <int> cell: -1;
+    /// A colour of the screen is looked for, and the one from before.
+    private property <bool> pointing;
+    private property <bool> refused;
+    private property <color> before;
+    private property <int> answers: TextFormat.screen-answers;
+    changed answers => {
+        if !root.pointing { return; }
+        root.pointing = false;
+        root.refused = TextFormat.screen-refused;
+        if TextFormat.screen-taken { root.cell = -1; root.show(TextFormat.screen-colour); }
+    }
+    function look() {
+        if root.pointing { return; }
+        root.refused = false;
+        root.before = root.chosen;
+        root.pointing = true;
+        if !TextFormat.screen-follows { TextFormat.screen-pick(); }
+    }
+    function follow() {
+        root.below = TextFormat.screen-point();
+        if root.below.state == 1 { root.cell = -1; root.show(root.below.colour); return; }
+        root.refused = root.below.state == 0;
+        root.stop();
+    }
+    private property <ScreenPoint> below;
+    /// Go back to the colour from before.
+    function stop() { root.pointing = false; root.show(root.before); }
+    Timer { interval: 40ms; running: root.pointing && TextFormat.screen-follows; triggered => { root.follow(); } }
     private property <[color]> bases: [#6b7280, #b45309, #a16207, #4d7c0f, #047857, #0e7490, #1d4ed8, #6d28d9, #be185d, #b91c1c];
     /// Ten of the theme, and sixty others.
     pure function shade(index: int) -> color {
@@ -244,12 +287,17 @@ export component ColourDialog inherits FocusScope {
         root.hue = clamp(hue, 0, 359);
         root.pick-tone(root.strength, root.light);
     }
-    function confirm() { root.apply(typed.text); }
+    function confirm() { root.refused = false; root.apply(typed.text); }
 
     focus-on-click: false; focus-on-tab-navigation: false;
     init => { root.show(root.colour); grid.focus(); }
     // The keyboard stays inside while the dialog is open.
     capture-key-pressed(e) => {
+        if root.pointing {
+            if e.text == Key.Escape { root.stop(); }
+            else if TextFormat.screen-follows && !e.repeat && (e.text == Key.Return || e.text == " ") { root.pointing = false; }
+            return accept;
+        }
         if e.text == Key.Escape { root.cancel(); return accept; }
         if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
             if grid.has-focus { ok.take-focus(); return accept; }
@@ -353,7 +401,7 @@ export component ColourDialog inherits FocusScope {
             border-width: 1px; border-color: Tokens.border-control; background: root.chosen;
         }
         typed := Entry {
-            x: Tokens.rtl ? 20px : 146px; y: 378px; width: 174px;
+            x: Tokens.rtl ? 54px : 146px; y: 378px; width: 140px;
             name: Tokens.rtl ? "رمز اللون" : "Color code";
             edited(text) => {
                 if TextFormat.typed(text).valid {
@@ -366,12 +414,43 @@ export component ColourDialog inherits FocusScope {
             }
             accepted => { root.confirm(); }
         }
-        if root.message != "": Text {
-            x: 20px; y: 410px; width: 300px; height: 16px; font-size: 11px; color: Tokens.err-ink; text: root.message;
+        pipette := IconButton {
+            x: Tokens.rtl ? 20px : 292px; y: 379px;
+            icon: SlideIcons.pipette; text: Tokens.rtl ? "أخذ لون من الشاشة" : "Pick a color from the screen";
+            checked: root.pointing;
+            clicked => { root.look(); }
+        }
+        // Also in one go: press the button, drag to the colour and let go.
+        if TextFormat.screen-follows: TouchArea {
+            x: pipette.x; y: pipette.y; width: pipette.width; height: pipette.height;
+            pointer-event(ev) => {
+                if ev.button != PointerEventButton.left { return; }
+                if ev.kind == PointerEventKind.down { root.look(); }
+                if ev.kind == PointerEventKind.up && root.pointing
+                    && (self.mouse-x < 0 || self.mouse-y < 0 || self.mouse-x > self.width || self.mouse-y > self.height) {
+                    root.follow();
+                    root.pointing = false;
+                }
+            }
+            Tooltip { width: 100%; height: 100%; text: pipette.text; hovered: parent.has-hover && !root.pointing; }
+        }
+        if root.message != "" || root.pointing || root.refused: Text {
+            x: 20px; y: 410px; width: 300px; height: 16px; font-size: 11px;
+            color: root.pointing ? Tokens.ink-body : Tokens.err-ink;
+            text: root.pointing
+                ? (TextFormat.screen-follows ? (Tokens.rtl ? "ضع المؤشر على اللون واضغط Enter." : "Point at a color and press Enter.")
+                    : (Tokens.rtl ? "انقر على لون في الشاشة." : "Click a color on the screen."))
+                : root.refused ? (Tokens.rtl ? "لا يسمح النظام بأخذ لون من الشاشة." : "The system does not let Shara2e7 read the screen.")
+                : root.message;
             horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
             accessible-live-region: polite;
         }
         Tool { x: Tokens.rtl ? 136px : 94px; y: 428px; width: 110px; ghost: true; label: Tokens.rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel(); } }
         ok := Tool { x: Tokens.rtl ? 20px : 210px; y: 428px; width: 110px; primary: true; label: Tokens.rtl ? "تطبيق" : "Apply"; trigger => { root.confirm(); } }
+    }
+    // While the pointer is followed, a click in the window takes the colour.
+    if root.pointing && TextFormat.screen-follows: TouchArea {
+        mouse-cursor: crosshair;
+        clicked => { root.follow(); root.pointing = false; }
     }
 }

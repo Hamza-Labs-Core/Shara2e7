@@ -4146,9 +4146,11 @@ version = "0.1.26"
 dependencies = [
  "anyhow",
  "arboard",
+ "block2 0.6.2",
  "i-slint-backend-testing",
  "image",
  "maktab-kit",
+ "objc2-app-kit 0.3.2",
  "shara2e7-core",
  "shara2e7-render",
  "slint",
@@ -4156,6 +4158,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "url",
+ "zbus",
  "zip",
 ]
 
