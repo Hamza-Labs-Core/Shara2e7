@@ -236,6 +236,7 @@ impl DeckSession {
         ensure!(!ids.is_empty(), "nothing chosen");
         let copy = EditableSlide {
             id: 0,
+            origin: None,
             hidden: false,
             background: slide.background,
             notes: String::new(),

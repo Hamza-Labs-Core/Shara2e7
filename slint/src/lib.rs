@@ -3,10 +3,12 @@
 //! viewer in another app.
 mod chrome;
 pub mod clipboard;
+pub mod dark;
 mod editor;
 #[cfg(test)]
 mod icons_tests;
 mod picker;
+pub mod reopen;
 #[cfg(test)]
 mod shots_tests;
 #[cfg(test)]

@@ -65,6 +65,8 @@ fn reopen(s: &DeckSession, name: &str) -> DeckSession {
     let (again, flat) =
         DeckSession::import(&open(&bytes).unwrap(), |_| panic!("not editable")).unwrap();
     assert!(!flat);
+    // Its own files hold nothing that a save leaves out.
+    assert_eq!(again.losses(), []);
     again
 }
 

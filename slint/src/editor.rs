@@ -576,6 +576,7 @@ impl State {
             .map_err(|_| SaveFailure::Other)?;
         if !export {
             self.deck.mark_clean();
+            self.deck.accept_losses();
         }
         Ok(())
     }
@@ -639,12 +640,7 @@ pub fn editor_with_clipboard(
 /// become editable when the import ends. A presentation the editor cannot
 /// hold stays open for reading, and the window says why.
 pub fn open_deck(deck: Deck, source: Option<PathBuf>) -> Result<EditorWindow> {
-    ensure!(!deck.is_empty(), "empty presentation");
-    // Stands in until the import ends; nothing reads or writes it before.
-    let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
-    // The window opens in the shape of the first slide.
-    deck.slide(0).context("missing slide")?;
-    editor_internal(session, source, None, Some(deck), None)
+    open_deck_with(deck, source, None)
 }
 
 /// Open a standalone editor with an injected update backend and exit hook so
@@ -655,6 +651,20 @@ pub fn editor_with_updater(
     injection: crate::update::UpdateInjection,
 ) -> Result<EditorWindow> {
     editor_internal(deck, source, Some(injection), None, None)
+}
+
+/// [`open_deck`], with an injected update backend and exit hook.
+pub(crate) fn open_deck_with(
+    deck: Deck,
+    source: Option<PathBuf>,
+    injection: Option<crate::update::UpdateInjection>,
+) -> Result<EditorWindow> {
+    ensure!(!deck.is_empty(), "empty presentation");
+    // Stands in until the import ends; nothing reads or writes it before.
+    let session = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
+    // The window opens in the shape of the first slide.
+    deck.slide(0).context("missing slide")?;
+    editor_internal(session, source, injection, Some(deck), None)
 }
 
 fn editor_internal(
@@ -847,6 +857,11 @@ fn editor_internal(
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         shared.borrow().is_hidden(i as usize)
     });
+    let shared = state.clone();
+    ui.on_save_losses(move |rtl| {
+        let deck = &shared.borrow().deck;
+        shara2e7_core::loss::message(&deck.losses(), deck.slide_count(), rtl).into()
+    });
     let weak = ui.as_weak();
     let shared = state.clone();
     let save_install_dir = install_dir;
@@ -908,6 +923,7 @@ fn editor_internal(
     );
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
+    crate::dark::install(&ui);
     let weak_banner = ui.as_weak();
     ui.on_focus_update_banner(move || {
         if let Some(ui) = weak_banner.upgrade() {
@@ -930,6 +946,10 @@ fn editor_internal(
         if let Some(ui) = weak.upgrade() {
             if ui.get_update_installing() {
                 tracing::warn!("ignoring close request while update installation is in progress");
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            // The question about the update comes first.
+            if ui.get_update_asking() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
             ui.invoke_end_show();
