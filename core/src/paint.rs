@@ -56,14 +56,36 @@ pub struct Theme {
     pub major_cs: String,
     pub minor_cs: String,
     pub minor: String,
+    pub major_ea: String,
+    pub minor_ea: String,
 }
 impl Theme {
     pub fn new(root: N) -> Self {
+        let [major, minor] = ["majorFont", "minorFont"].map(|set| root.find(set));
+        let face = |set: N, tag| set.child(tag).a("typeface").to_owned();
+        // Without a font for all of them, Arabic has one among those that
+        // Office names for each script.
+        let complex = |set: N| match set.child("cs").a("typeface") {
+            "" => set
+                .children()
+                .find(|n| n.tag() == "font" && n.a("script") == "Arab")
+                .map_or("", |n| n.a("typeface"))
+                .to_owned(),
+            name => name.to_owned(),
+        };
+        // The one font of a presentation made here stands for "no choice".
+        let latin = |set: N| {
+            let name = face(set, "latin");
+            let own = root.find("theme").a("name") == "Shara2e7" && name == "DejaVu Sans";
+            if own { String::new() } else { name }
+        };
         let mut t = Self {
-            major_cs: root.find("majorFont").child("cs").a("typeface").into(),
-            minor_cs: root.find("minorFont").child("cs").a("typeface").into(),
-            major: root.find("majorFont").child("latin").a("typeface").into(),
-            minor: root.find("minorFont").child("latin").a("typeface").into(),
+            major_cs: complex(major),
+            minor_cs: complex(minor),
+            major: latin(major),
+            minor: latin(minor),
+            major_ea: face(major, "ea"),
+            minor_ea: face(minor, "ea"),
             ..Default::default()
         };
         for n in root.find("clrScheme").children().filter(Node::is_element) {
@@ -72,6 +94,18 @@ impl Theme {
             }
         }
         t
+    }
+    /// The font behind a name, which can stand for one of the theme.
+    pub fn typeface<'a>(&'a self, name: &'a str) -> &'a str {
+        match name {
+            "+mj-lt" => &self.major,
+            "+mn-lt" => &self.minor,
+            "+mj-cs" => &self.major_cs,
+            "+mn-cs" => &self.minor_cs,
+            "+mj-ea" => &self.major_ea,
+            "+mn-ea" => &self.minor_ea,
+            _ => name,
+        }
     }
     /// A colour of the theme by its name.
     pub fn scheme(&self, name: &str) -> Color {

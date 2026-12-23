@@ -88,7 +88,7 @@ Select a text box or a shape first. Text in a table cannot be formatted.
 
 - **Bold**, **Italic** and **Underline** are in the **More** row. They apply to all the text of the object.
 - Click **Larger text** or **Smaller text** to change the size by 2 pt. The size shows between them.
-- Click the font name under **Text** in the inspector, then choose **Noto Naskh Arabic** or **Alexandria**.
+- Click the font name under **Text** in the inspector, then choose **Noto Naskh Arabic** or **Alexandria**. This sets the font of Latin and Arabic letters. The inspector shows the font of the first letters. A font for Chinese, Japanese or Korean text stays as it is.
 - Click **Text right to left** or **Text left to right** for the direction.
 - Click **Align right**, **Align center** or **Align left**.
 - Click **Bulleted list** to turn bullets on or off.

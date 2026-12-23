@@ -121,12 +121,13 @@ fn pane_picture(slide: &Slide, dark: bool) -> Result<crate::Buffer> {
 /// closure gives a finished one, or asks for it and gives an empty image, or
 /// the picture on the other page while there is one.
 fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, bool) -> Image + 'static> {
-    let done = Rc::new(RefCell::new(HashMap::<(usize, bool), Image>::new()));
-    let (send, recv) = mpsc::channel::<(Deck, usize, bool)>();
+    let done = Rc::new(RefCell::new(HashMap::<(usize, bool, bool), Image>::new()));
+    let (send, recv) = mpsc::channel::<(Deck, usize, bool, bool)>();
     let cache = done.clone();
     let weak = ui.as_weak();
-    ui.on_thumbnail_ready(move |index, dark, picture| {
-        cache.borrow_mut().insert((index as usize, dark), picture);
+    ui.on_thumbnail_ready(move |index, dark, fonts, picture| {
+        let slide = (index as usize, dark, fonts);
+        cache.borrow_mut().insert(slide, picture);
         if let Some(ui) = weak.upgrade() {
             ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
         }
@@ -135,7 +136,7 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, bool) -> 
     std::thread::Builder::new()
         .name("editor thumbnails".into())
         .spawn(move || {
-            while let Ok((deck, index, dark)) = recv.recv() {
+            while let Ok((deck, index, dark, fonts)) = recv.recv() {
                 let Some(picture) = deck
                     .slide(index)
                     .and_then(|page| pane_picture(&page, dark).ok())
@@ -146,6 +147,7 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, bool) -> 
                     ui.invoke_thumbnail_ready(
                         index as i32,
                         dark,
+                        fonts,
                         Image::from_rgba8_premultiplied(picture),
                     );
                 };
@@ -156,21 +158,28 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, bool) -> 
         })?;
     Ok(move |deck, index, dark| {
         let mut done = done.borrow_mut();
-        if !done.contains_key(&(index, dark)) {
+        let fonts = shara2e7_core::fonts_are_read();
+        if !done.contains_key(&(index, dark, fonts)) {
             // Both pages of every slide that is kept.
             if done.len() >= 256 {
                 done.clear();
             }
             // Asked for once; an empty image stands for "not drawn yet".
-            done.insert((index, dark), Image::default());
-            let _ = send.send((deck, index, dark));
+            done.insert((index, dark, fonts), Image::default());
+            let _ = send.send((deck, index, dark, fonts));
         }
-        [dark, !dark]
-            .iter()
-            .filter_map(|page| done.get(&(index, *page)))
-            .find(|picture| picture.size().width > 0)
-            .cloned()
-            .unwrap_or_default()
+        // With other fonts it still says more than an empty place.
+        [
+            (dark, fonts),
+            (!dark, fonts),
+            (dark, !fonts),
+            (!dark, !fonts),
+        ]
+        .into_iter()
+        .filter_map(|(page, fonts)| done.get(&(index, page, fonts)))
+        .find(|picture| picture.size().width > 0)
+        .cloned()
+        .unwrap_or_default()
     })
 }
 
@@ -180,7 +189,7 @@ pub(super) fn install(
     mut drawn: Option<mpsc::Sender<()>>,
 ) -> Result<()> {
     let opened = opened_thumbnails(ui)?;
-    let thumbs = RefCell::new(HashMap::<(u64, bool), (EditableSlide, Image)>::new());
+    let thumbs = RefCell::new(HashMap::<(u64, bool, bool), (EditableSlide, Image)>::new());
     let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
@@ -197,7 +206,8 @@ pub(super) fn install(
             return Image::default();
         };
         let mut cache = thumbs.borrow_mut();
-        if let Some((old, img)) = cache.get(&(page.id, dark))
+        let key = (page.id, dark, shara2e7_core::fonts_are_read());
+        if let Some((old, img)) = cache.get(&key)
             && old == page
         {
             return img.clone();
@@ -212,7 +222,7 @@ pub(super) fn install(
         if cache.len() >= 64 {
             cache.clear();
         }
-        cache.insert((page.id, dark), (page.clone(), img.clone()));
+        cache.insert(key, (page.clone(), img.clone()));
         img
     });
 
@@ -332,6 +342,18 @@ pub(super) fn install(
             }
         });
     });
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    ui.on_fonts_read(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        fonts::look(&ui, &shared.borrow().deck);
+        ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
+        if ui.get_presenting() {
+            ui.invoke_show_step(0, false);
+        } else {
+            ui.invoke_refresh();
+        }
+    });
     presenter(ui, state)
 }
 
@@ -404,7 +426,12 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         } else {
             show.deck.len() as i32
         };
-        if let Some(i) = next(&show.deck, from, step, true)
+        // No step draws the same slide again.
+        let to = match step {
+            0 => Some(from),
+            _ => next(&show.deck, from, step, true),
+        };
+        if let Some(i) = to
             && show.display(&win, &ui, &shared, i).is_err()
         {
             drop(guard);

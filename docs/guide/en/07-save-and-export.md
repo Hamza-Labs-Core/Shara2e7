@@ -56,7 +56,7 @@ You can print a presentation that is open for reading only.
 
 ## What a saved file loses
 
-A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation.
+A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
 
 These are lost:
 

@@ -128,7 +128,7 @@ fn save_export_and_reopen_editable_objects() {
     assert!(!flattened && !session.can_undo());
     let elements = &session.slides()[0].elements;
     assert!(
-        matches!(&elements[0].kind,ElementKind::Shape {shape:ShapeKind::Diamond,fill:Some([38,134,235,255]),stroke:Some(_),paragraphs} if paragraphs[0].plain_text()=="عرض" && paragraphs[0].runs[0].font == TextFont::Alexandria && paragraphs[0].runs[0].bold)
+        matches!(&elements[0].kind,ElementKind::Shape {shape:ShapeKind::Diamond,fill:Some([38,134,235,255]),stroke:Some(_),paragraphs} if paragraphs[0].plain_text()=="عرض" && paragraphs[0].runs[0].font.shown("عرض", true) == Some("Alexandria") && paragraphs[0].runs[0].bold)
     );
     assert!(
         matches!(&elements[1].kind,ElementKind::Table {rows,..} if rows[0].cells[0].paragraphs[0].plain_text()=="Cell")

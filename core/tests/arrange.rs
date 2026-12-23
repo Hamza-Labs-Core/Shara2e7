@@ -247,7 +247,7 @@ fn objects_travel_between_presentations() {
         .unwrap();
     let mut lines = vec![TextParagraph::plain("A title", 30., false)];
     lines[0].runs[0].color = [240, 200, 90, 255];
-    lines[0].runs[0].font = TextFont::Alexandria;
+    lines[0].runs[0].font = TextFont::named("Alexandria");
     other.set_shape_paragraphs(0, title, lines).unwrap();
     let copied = {
         let mut s = blank();
@@ -269,9 +269,9 @@ fn objects_travel_between_presentations() {
         (
             Design::Target,
             Some([240, 200, 90, 255]),
-            TextFont::Alexandria,
+            TextFont::named("Alexandria"),
         ),
-        (Design::Keep, None, TextFont::Inherited),
+        (Design::Keep, None, TextFont::default()),
     ] {
         let Arrived::Objects(new) = other.paste(0, &copied.html, design).unwrap() else {
             panic!()

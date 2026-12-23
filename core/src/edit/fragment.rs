@@ -164,6 +164,15 @@ struct Look {
     paint: Option<(Option<[u8; 4]>, Stroke)>,
 }
 
+/// The theme of the slide a new text comes to.
+fn theme_behind(slide: &EditableSlide) -> Option<crate::paint::Theme> {
+    if let Some(layout) = slide.layout.get() {
+        return crate::ppt::theme_of_layout(layout.deck.parts()?, &layout.path).ok();
+    }
+    let origin = slide.origin.get()?;
+    crate::ppt::theme_of(origin.deck.parts()?, &origin.path).ok()
+}
+
 impl Look {
     fn of(deck: &DeckSession, index: usize) -> Self {
         let slide = &deck.slides[index];
@@ -182,7 +191,7 @@ impl Look {
                 .flatten()
                 .flat_map(|p| p.runs)
                 .filter(|run| !run.text.trim().is_empty())
-                .map(|run| ((run.color, run.font), run.text.chars().count()))
+                .map(|run| ((run.color, run.font.clone()), run.text.chars().count()))
                 .collect::<Vec<_>>()
         };
         let paints = |slide: &EditableSlide| {
@@ -206,7 +215,11 @@ impl Look {
                 .filter(|other| other.background == slide.background)
         };
         let text = most(runs(slide).into_iter()).or_else(|| most(alike().flat_map(runs)));
-        let (ink, font) = text.unwrap_or((ink_on(slide.background), TextFont::Inherited));
+        let (ink, font) = text.unwrap_or((ink_on(slide.background), TextFont::default()));
+        let font = match theme_behind(slide) {
+            Some(theme) => font.without_those_of(&theme),
+            None => font,
+        };
         Self {
             background: slide.background,
             ink,
@@ -219,7 +232,7 @@ impl Look {
         let write = |paragraphs: &mut [TextParagraph], ink| {
             for run in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
                 run.color = ink;
-                run.font = self.font;
+                run.font = self.font.clone();
             }
         };
         for el in elements {

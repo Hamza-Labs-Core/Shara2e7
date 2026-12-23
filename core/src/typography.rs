@@ -81,7 +81,9 @@ impl Paragraph {
             colors: vec![],
         }
     }
-    pub fn push(&mut self, s: &str, font: Font, size: f32, color: Color) {
+    /// Add text. The parts of one run of the file have its number in `run`, so
+    /// that marks for the direction work across them; 0 is a run by itself.
+    pub fn push(&mut self, s: &str, font: Font, size: f32, color: Color, run: u32) {
         if s.is_empty() {
             return;
         }
@@ -92,6 +94,7 @@ impl Paragraph {
             style: Style {
                 font,
                 size,
+                run,
                 ..Default::default()
             },
         });

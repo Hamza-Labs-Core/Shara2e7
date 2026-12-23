@@ -9,7 +9,7 @@ use shara2e7_core::{
     Box2, Deck,
     edit::{
         DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell,
-        TableRow, TextAlign, TextFont, TextParagraph,
+        TableRow, TextAlign, TextParagraph,
     },
     write::write_bytes_atomic,
 };
@@ -21,6 +21,7 @@ use std::{
 };
 
 mod finder;
+mod fonts;
 mod objects;
 mod opened;
 mod pictures;
@@ -97,7 +98,7 @@ fn text_style(lines: &[TextParagraph], s: &mut Selection) {
         TextAlign::Justify => 3,
     };
     if let Some(r) = p.runs.first() {
-        s.font_name = r.font.name().unwrap_or_default().into();
+        s.font_name = r.font.shown(&r.text, p.rtl).unwrap_or_default().into();
         s.bold = r.bold;
         s.italic = r.italic;
         s.underline = r.underline;
@@ -521,8 +522,8 @@ impl State {
                             _ => {
                                 for run in &mut p.runs {
                                     match cmd {
-                                        Alexandria => run.font = TextFont::Alexandria,
-                                        Naskh => run.font = TextFont::Naskh,
+                                        Alexandria => run.font.set("Alexandria"),
+                                        Naskh => run.font.set("Noto Naskh Arabic"),
                                         Bold => run.bold = !now.bold,
                                         Italic => run.italic = !now.italic,
                                         Underline => run.underline = !now.underline,
@@ -792,6 +793,8 @@ fn editor_internal(
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
     ui.set_flattened(deck.import_flattened());
+    fonts::install(&ui);
+    fonts::look(&ui, &deck);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_read_only(original.is_some());
     ui.on_open_link(|link| opened::open_link(&link));
