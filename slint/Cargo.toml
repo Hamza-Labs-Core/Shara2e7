@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-slint"
 edition="2024"
-version = "0.1.26"
+version = "0.1.27"
 license = "MPL-2.0"
 
 [dependencies]
@@ -20,6 +20,10 @@ maktab-kit={workspace=true,features=["winit","update","save","ooxml","files"]}
 tracing.workspace=true
 # Reads the address of a link before the user is asked to open it.
 url="2"
+# Which way each letter of a line goes, and where a letter ends, for the arrow
+# keys. Slint has both already.
+unicode-bidi="0.3"
+unicode-segmentation="1"
 
 [build-dependencies]
 slint-build="=1.19.1"
