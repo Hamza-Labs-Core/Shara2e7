@@ -486,6 +486,7 @@ impl PptxSource {
         }
         let mut slide = EditableSlide {
             id: 0,
+            origin: Some(index),
             hidden: matches!(root.a("show"), "0" | "false"),
             notes: String::new(),
             background: if bg.is_element() {
