@@ -5,7 +5,7 @@
 //! On a Mac Slint does nothing with the two keys, and what is typed next takes
 //! the place of the text that is still selected.
 use crate::{EditorWindow, Letters};
-use slint::{ComponentHandle, Global};
+use slint::Global;
 
 /// The keys, as `letters.slint` numbers them.
 const HOME: i32 = 0;
