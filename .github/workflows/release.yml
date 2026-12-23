@@ -27,11 +27,11 @@ permissions:
 jobs:
   release:
     # kit-ref must name the same Maktab-Kit ref as `uses:`.
-    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.8
+    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@a5d069d7001d8d4bc221bf594def3de7912dc8e9
     permissions:
       contents: write
     with:
-      kit-ref: v0.9.8
+      kit-ref: a5d069d7001d8d4bc221bf594def3de7912dc8e9
       app-name: Shara2e7
       app-name-ar: شرائح
       package: shara2e7
