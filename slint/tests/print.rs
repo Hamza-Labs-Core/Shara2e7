@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Printing and "Save as PDF" from the editor. The printers only take notes.
+use maktab_kit::print::{
+    Cancel, Error, Printout, Result, Setup, Source,
+    preview::Preview,
+    session::Printers,
+    setup::{Orientation, Paper as Sized},
+    system::{JobOptions, Printer},
+};
+use shara2e7_core::{
+    Deck,
+    edit::{DeckSession, SlideAspect, SlideLayoutKind, TextParagraph},
+};
+use shara2e7_slint::print::{self, Desktop, Paper};
+use shara2e7_slint::{EditorWindow, PrintState, editor, open_deck};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const TIDELINE: &[u8] = include_bytes!("../../docs/Tideline.pptx");
+const HARBOURS: &[u8] = include_bytes!("../../docs/مرافئ.pptx");
+
+fn deck(bytes: &[u8]) -> Deck {
+    shara2e7_slint::document_fonts().unwrap();
+    shara2e7_core::open(bytes).unwrap()
+}
+
+fn build(paper: &Paper, setup: &Setup) -> Printout {
+    paper.build(setup, &Cancel::default()).unwrap()
+}
+
+/// The words of a slide, a paragraph each, without its bullets.
+fn words(deck: &Deck, index: usize) -> Vec<String> {
+    let slide = deck.slide(index).unwrap();
+    let texts = slide
+        .paragraphs
+        .iter()
+        .map(|p| p.text[p.bullet_end..].trim());
+    let short = |t: &&str| !t.is_empty() && !t.contains('\n') && t.chars().count() < 24;
+    texts.filter(short).map(String::from).collect()
+}
+
+/// Keeps the file for other PDF readers, with the text they must find.
+fn keep(name: &str, job: &Printout, pages: &[Vec<String>]) {
+    let Some(folder) = std::env::var_os("SHARA2E7_PRINT_OUT") else {
+        return;
+    };
+    let folder = PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(name).with_extension("pdf"), &job.pdf).unwrap();
+    let mut pages: Vec<String> = pages.iter().map(|lines| lines.join("\n")).collect();
+    pages.resize(job.sheets.len(), String::new());
+    let text = pages.join("\n\u{c}\n");
+    std::fs::write(folder.join(name).with_extension("txt"), text).unwrap();
+}
+
+/// Slides are on paper what they are on screen, the same letters in the same
+/// places, one sheet each.
+#[test]
+fn a_page_is_the_slide_on_screen() {
+    for (name, bytes) in [("tideline", TIDELINE), ("harbours", HARBOURS)] {
+        let deck = deck(bytes);
+        let paper = Paper::of(&deck, name);
+        // A PDF has sheets as large as the slides.
+        let setup = paper.config(false, true).setup;
+        let job = build(&paper, &setup);
+        assert_eq!(job.sheets.len(), deck.len());
+        assert!(!job.partial, "{name} is not whole");
+        let pdf = Preview::open(Arc::new(job.pdf.clone())).unwrap();
+        for index in 0..deck.len() {
+            let slide = deck.slide(index).unwrap();
+            let size = (slide.page.width * 0.75, slide.page.height * 0.75);
+            let sheet = job.sheets[index];
+            assert!((sheet.0 - size.0).abs() < 0.1 && (sheet.1 - size.1).abs() < 0.1);
+            let printed = pdf.page(index, 96. / 72., &Cancel::default()).unwrap();
+            let (w, h) = (printed.width, printed.height);
+            let shown = shara2e7_render::render(&slide, w.max(h)).unwrap();
+            assert!(shown.width().abs_diff(w) <= 1 && shown.height().abs_diff(h) <= 1);
+            let (w, h) = (w.min(shown.width()), h.min(shown.height()));
+            let shade = |x: u32, y: u32| {
+                let p = shown.pixel(x, y).unwrap();
+                i32::from(p.red()) + i32::from(p.green()) + i32::from(p.blue())
+            };
+            let at = |x: u32, y: u32| {
+                let i = ((y * printed.width + x) * 4) as usize;
+                let rgb = &printed.rgba[i..i + 3];
+                rgb.iter().map(|&v| i32::from(v)).sum::<i32>()
+            };
+            let mut far = 0;
+            for y in 2..h - 2 {
+                for x in 2..w - 2 {
+                    let here = shade(x, y);
+                    let near = (y - 2..=y + 2)
+                        .flat_map(|y| (x - 2..=x + 2).map(move |x| (x, y)))
+                        .map(|(x, y)| (at(x, y) - here).abs())
+                        .min()
+                        .unwrap();
+                    far += u32::from(near > 200);
+                }
+            }
+            let of = w * h;
+            assert!(far * 200 < of, "{name} {}: {far} pixels of {of}", index + 1);
+        }
+        let text: Vec<_> = (0..deck.len()).map(|i| words(&deck, i)).collect();
+        assert!(text.iter().flatten().count() > 5, "{name} has text");
+        keep(name, &job, &text);
+    }
+}
+
+#[test]
+fn handouts_put_slides_side_by_side() {
+    for (name, bytes, arabic) in [("tideline", TIDELINE, false), ("harbours", HARBOURS, true)] {
+        let deck = deck(bytes);
+        let paper = Paper::of(&deck, name);
+        let mut setup = paper.config(arabic, false).setup;
+        assert_eq!(setup.paper, Sized::A4);
+        // A wide slide takes a wide sheet.
+        let slides = build(&paper, &setup);
+        assert!(slides.sheets.iter().all(|s| s.0 > s.1));
+        for (choice, each) in [(2, 2), (3, 3), (4, 4), (5, 6), (6, 9)] {
+            setup.options.insert("what", choice);
+            let job = build(&paper, &setup);
+            assert_eq!(job.sheets.len(), deck.len().div_ceil(each), "{each} each");
+            assert!(job.sheets.iter().all(|s| s.0 < s.1));
+            let text: Vec<Vec<String>> = (0..deck.len())
+                .collect::<Vec<_>>()
+                .chunks(each)
+                .map(|slides| slides.iter().flat_map(|&i| words(&deck, i)).collect())
+                .collect();
+            keep(&format!("{name}-handout-{each}"), &job, &text);
+        }
+        setup.orientation = Orientation::Landscape;
+        assert!(build(&paper, &setup).sheets.iter().all(|s| s.0 > s.1));
+        setup.pages = "99".into();
+        let cancel = Cancel::default();
+        assert_eq!(paper.build(&setup, &cancel), Err(Error::NoPages));
+        cancel.cancel();
+        setup.pages.clear();
+        assert_eq!(paper.build(&setup, &cancel), Err(Error::Cancelled));
+    }
+}
+
+fn spoken(notes: &str, arabic: bool) -> DeckSession {
+    let layout = SlideLayoutKind::TitleAndContent;
+    let mut deck =
+        DeckSession::new_with_layout(SlideAspect::Widescreen16x9, layout, arabic).unwrap();
+    let title = deck.slides()[0].elements[0].id;
+    let text = if arabic {
+        "خطة الموسم"
+    } else {
+        "Season plan"
+    };
+    let line = TextParagraph::plain(text, 32., arabic);
+    deck.set_shape_paragraphs(0, title, vec![line]).unwrap();
+    deck.set_slide_notes(0, notes.into()).unwrap();
+    deck
+}
+
+/// Long notes go on over more sheets, and none of their words is lost.
+#[test]
+fn notes_pages_hold_all_that_is_said() {
+    shara2e7_slint::document_fonts().unwrap();
+    for (name, arabic, said) in [
+        ("notes-en", false, "Greet the guests and thank the crew"),
+        ("notes-ar", true, "رحّب بالضيوف واشكر فريق العمل"),
+    ] {
+        let short = spoken(said, arabic).to_deck().unwrap();
+        let paper = Paper::of(&short, name);
+        let mut setup = paper.config(arabic, false).setup;
+        setup.options.insert("what", 1);
+        let job = build(&paper, &setup);
+        assert_eq!(job.sheets.len(), 1);
+        keep(name, &job, &[vec![said.into(), "1".into()]]);
+
+        let lines: Vec<_> = (1..=120).map(|n| format!("{said} {n}")).collect();
+        let long = spoken(&lines.join("\n\n"), arabic).to_deck().unwrap();
+        let paper = Paper::of(&long, name);
+        let job = build(&paper, &setup);
+        assert!(job.sheets.len() >= 5, "{} sheets", job.sheets.len());
+        keep(&format!("{name}-long"), &job, &[]);
+    }
+}
+
+#[test]
+fn hidden_slides_are_a_choice() {
+    let mut deck = spoken("", false);
+    deck.duplicate_slide(0).unwrap();
+    deck.set_slide_hidden(1, true).unwrap();
+    let deck = deck.to_deck().unwrap();
+    let paper = Paper::of(&deck, "hidden");
+    let mut setup = paper.config(false, false).setup;
+    assert_eq!(build(&paper, &setup).sheets.len(), 2);
+    setup.options.insert("hidden", 0);
+    assert_eq!(build(&paper, &setup).sheets.len(), 1);
+}
+
+static JOBS: Mutex<Vec<(usize, JobOptions)>> = Mutex::new(vec![]);
+struct Notes;
+impl Printers for Notes {
+    fn list(&self) -> Result<Vec<Printer>> {
+        Ok(vec![Printer {
+            name: "Office".into(),
+            title: "Office".into(),
+            default: true,
+            duplex: true,
+            color: true,
+        }])
+    }
+    fn print(&self, job: &Printout, options: &JobOptions, _: &Cancel) -> Result<()> {
+        let job = (job.sheets.len(), options.clone());
+        JOBS.lock().unwrap().push(job);
+        Ok(())
+    }
+}
+
+fn saved_to() -> PathBuf {
+    std::env::temp_dir().join(format!("shara2e7-print-{}.pdf", std::process::id()))
+}
+
+fn ctrl_p(ui: &EditorWindow) {
+    let send = |event| ui.window().dispatch_event(event);
+    send(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    send(WindowEvent::KeyPressed { text: "p".into() });
+    send(WindowEvent::KeyReleased { text: "p".into() });
+    send(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+}
+
+fn wait(ui: &EditorWindow, ready: impl Fn(&PrintState<'_>) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let state = ui.global::<PrintState>();
+    loop {
+        // The panel comes with the next turn of the event loop.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(5));
+        state.invoke_refresh();
+        if ready(&state) {
+            return;
+        }
+        assert!(Instant::now() < end, "never ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Escape closes the window and nothing happened.
+fn escape(ui: &EditorWindow) {
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    assert!(!ui.global::<PrintState>().get_open());
+}
+
+#[test]
+fn ctrl_p_prints_and_saves() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(spoken("", false), None).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    ui.set_ui_rtl(false);
+    ui.invoke_focus_canvas();
+    let state = ui.global::<PrintState>();
+    // As the app does it, up to the buttons.
+    ctrl_p(&ui);
+    assert!(state.get_open());
+    wait(&ui, |s| {
+        s.get_can_save() && s.get_preview().size().width > 0
+    });
+    escape(&ui);
+
+    // From here with printers that only take notes.
+    let weak = ui.as_weak();
+    ui.on_print(move |pdf| {
+        let desktop = Desktop {
+            save_pdf: |suggested, arabic| {
+                assert_eq!(suggested.file_name().unwrap(), "Season.pdf");
+                assert!(!arabic);
+                Some(saved_to())
+            },
+            printers: || Arc::new(Notes),
+        };
+        let paper = Paper::of(&spoken("", false).to_deck().unwrap(), "Season");
+        print::open(&weak.unwrap(), paper, "Season.pdf".into(), pdf, desktop);
+    });
+    ctrl_p(&ui);
+    wait(&ui, |s| {
+        !s.get_busy() && s.get_can_print() && s.get_preview().size().width > 0
+    });
+    // Keys go to the window and not to the slides.
+    let count = ui.get_count();
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Delete.into(),
+    });
+    assert!(ui.get_count() == count && !ui.get_dirty());
+    state.invoke_write("copies".into(), "2".into());
+    state.invoke_print();
+    wait(&ui, |s| !s.get_open());
+    assert_eq!(ui.get_told(), "Sent to the printer.");
+    let jobs = JOBS.lock().unwrap();
+    assert_eq!((jobs.len(), jobs[0].0, jobs[0].1.copies), (1, 1, 2));
+    assert_eq!(jobs[0].1.title, "Season");
+    drop(jobs);
+
+    ctrl_p(&ui);
+    wait(&ui, |s| s.get_can_save());
+    state.invoke_save();
+    wait(&ui, |s| !s.get_open());
+    let pdf = std::fs::read(saved_to()).unwrap();
+    std::fs::remove_file(saved_to()).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(ui.get_told().starts_with("Saved as "));
+
+    // Slides that are not editable yet print all the same.
+    let ui = open_deck(deck(TIDELINE), None).unwrap();
+    ui.show().unwrap();
+    assert!(ui.get_read_only());
+    ui.invoke_focus_canvas();
+    ctrl_p(&ui);
+    assert!(ui.global::<PrintState>().get_open());
+    escape(&ui);
+}

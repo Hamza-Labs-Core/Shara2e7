@@ -13,7 +13,7 @@ slint.workspace=true
 # The Maktab chrome shared by every suite app: title bar, tokens, window
 # behaviour, suite switcher, command field and Snap Layouts. Desktop only: the
 # wasm32 core and render crates never depend on it.
-maktab-kit={workspace=true,features=["winit","update"]}
+maktab-kit={workspace=true,features=["winit","update","print"]}
 tracing.workspace=true
 # Reads the address of a link before the user is asked to open it.
 url="2"

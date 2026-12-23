@@ -8,7 +8,7 @@ import { Strip, Tool, Separator, Caption, Field, NumberField, Memo, Swatches } f
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase,
+    UpdatePhase, MailIcons, PrintState, PrintPanel,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { UpdateBar } from "update-banner.slint";
@@ -210,7 +210,7 @@ export component EditorWindow inherits Window {
     pure callback save-losses(bool) -> string;
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
-    private property <bool> modal: writing || confirm-close || asking || losing != "";
+    private property <bool> modal: writing || confirm-close || asking || losing != "" || PrintState.open;
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
         root.link = ""; root.about-open = false; keys.focus();
@@ -243,6 +243,19 @@ export component EditorWindow inherits Window {
         root.losing = root.save-losses(root.ui-rtl);
         if root.losing == "" { root.ask-name(); }
     }
+    /// Open the print window over the slides, or to save them as a PDF.
+    callback print(bool);
+    /// What the last print or save as PDF did, until the presentation changes.
+    in-out property <string> told;
+    changed dirty => { root.told = ""; }
+    changed document-name => { root.told = ""; }
+    function request-print(pdf: bool) {
+        if root.update-installing || root.presenting || root.modal || !flush() { return; }
+        inline-open = false;
+        keys.focus();
+        root.told = "";
+        root.print(pdf);
+    }
     function ask-name() {
         root.losing = "";
         writing = true;
@@ -259,6 +272,8 @@ export component EditorWindow inherits Window {
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
+        { id: 50, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
+        { id: 51, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -320,6 +335,7 @@ export component EditorWindow inherits Window {
         if root.update-installing { return; }
         if id == 0 { save(false); }
         else if id == 1 { save(true); }
+        else if id == 50 || id == 51 { root.request-print(id == 51); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
         else if id == 6 { run(Command.blank); } else if id == 7 { run(Command.title); }
@@ -379,7 +395,7 @@ export component EditorWindow inherits Window {
             unsaved: root.dirty;
             maximized: root.maximized;
             installed: root.installed;
-            commands: root.palette;
+            commands: PrintState.open ? [] : root.palette;
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.locked { root.save(false); } }
             toggle-theme => { root.toggle-theme(); }
@@ -461,6 +477,7 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 if e.modifiers.control {
                     if e.text == "s" || e.text == "S" { root.save(false); return accept; }
+                    if e.text == "p" || e.text == "P" || e.text == "ح" { root.request-print(false); return accept; }
                     if e.text == "z" || e.text == "Z" { root.run(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
                     if e.text == "y" || e.text == "Y" { root.run(Command.redo); return accept; }
                 }
@@ -514,6 +531,7 @@ export component EditorWindow inherits Window {
                     Tool { size: 14px; active: root.more-open; label: root.ui-rtl ? "المزيد" : "More"; trigger => { root.more-open = !root.more-open; } }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: abs(root.page-width / max(1, root.page-height) - 1.77778) < 0.01 ? "16:9" : abs(root.page-width / max(1,root.page-height) - 1.33333) < 0.01 ? "4:3" : ""; color: Tokens.ink-body; font-size: 14px; }
+                    IconButton { icon: MailIcons.print; text: root.ui-rtl ? "طباعة" : "Print"; enabled: !root.update-installing; clicked => { root.request-print(false); } }
                     IconLabelButton { icon: AppIcons.export; label: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
                 }
                 Strip {
@@ -883,7 +901,7 @@ export component EditorWindow inherits Window {
                     IconButton { size: 27px; icon: AppIcons.sidebar; directional: true; text: root.ui-rtl ? "الشرائح" : "Slides"; checked: root.rail-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-rail(); } } }
                     IconButton { size: 27px; icon: AppIcons.inspector; text: root.ui-rtl ? "خصائص" : "Inspector"; checked: root.inspector-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-inspector(); } } }
                     IconButton { size: 27px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
-                    Text { text: root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
+                    Text { text: root.told != "" ? root.told : root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
                     IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); stage.pan-x = 0px; stage.pan-y = 0px; } } }
                     Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description; enabled: !root.update-installing;
                         trigger => { if !root.update-installing { root.zoom = 100; stage.pan-x = 0px; stage.pan-y = 0px; } } }
@@ -1025,6 +1043,12 @@ export component EditorWindow inherits Window {
                 }
             }
         }
+    }
+    // Over the slides and under the title bar, which still moves the window.
+    if PrintState.open: PrintPanel {
+        y: Tokens.titlebar-height;
+        width: parent.width;
+        height: parent.height - self.y;
     }
     // A frameless window keeps OS resizing through these edge strips.
     if !root.maximized: Rectangle { border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px; }

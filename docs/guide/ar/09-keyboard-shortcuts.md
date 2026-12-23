@@ -27,6 +27,7 @@
 | <kbd>Ctrl+Z</kbd> | تراجع |
 | <kbd>Ctrl+Y</kbd>، <kbd>Ctrl+Shift+Z</kbd> | إعادة |
 | <kbd>Ctrl+S</kbd> | حفظ باسم |
+| <kbd>Ctrl+P</kbd> | طباعة أو حفظ بصيغة PDF |
 | <kbd>Enter</kbd> | تأكيد مربع الحفظ |
 
 ## العرض

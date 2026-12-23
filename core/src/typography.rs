@@ -4,6 +4,43 @@ use nosos_text::{
     Font, Options, Span, Style,
     ttf_parser::{GlyphId, OutlineBuilder},
 };
+/// A line as it was shaped: `byte` of a glyph is its place in `text`.
+#[derive(Debug)]
+pub struct TextLine {
+    pub text: String,
+    pub glyphs: Vec<nosos_text::Glyph>,
+}
+
+/// The text behind a shape. The slide holds text as outlines; printing and PDF
+/// files write these glyphs in their place, so the text can still be read.
+#[derive(Debug, Clone)]
+pub struct TextRun {
+    /// [`outline_key`] of the path of the shape.
+    pub outline: u64,
+    pub line: Arc<TextLine>,
+    pub glyphs: std::ops::Range<usize>,
+    /// Where the line starts, on its baseline.
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Tells the outlines on a slide apart by where they lie and how they run.
+pub fn outline_key(path: &Path) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hash = DefaultHasher::new();
+    let points = path.points();
+    hash.write_usize(points.len());
+    let b = path.bounds();
+    for v in [b.left(), b.top(), b.right(), b.bottom()] {
+        hash.write_u32(v.to_bits());
+    }
+    for p in points.iter().step_by(8) {
+        hash.write_u32(p.x.to_bits());
+        hash.write_u32(p.y.to_bits());
+    }
+    hash.finish()
+}
+
 #[derive(Debug, Clone)]
 pub struct Paragraph {
     pub text: String,
@@ -97,6 +134,8 @@ struct PlacedLine {
     x: f32,
     y: f32,
     span_offset: usize,
+    /// Where the text the line was laid out from starts in its paragraph.
+    from: usize,
     line: nosos_text::Line,
 }
 
@@ -141,6 +180,7 @@ pub fn layout(
         // RTL paragraph.
         let mut bullet_shaped: Option<(nosos_text::Line, f32, f32)> = None;
         let mut body_span_offset = 0usize;
+        let mut body_from = 0usize;
         let (body_text, body_spans): (&str, Vec<Span>) = if p.bullet_end > 0
             && p.bullet_end <= text.len()
             && text.is_char_boundary(p.bullet_end)
@@ -196,6 +236,7 @@ pub fn layout(
                 }
             }
             let rest = &text[p.bullet_end..];
+            body_from = p.bullet_end;
             let rest_spans = p
                 .spans
                 .iter()
@@ -271,6 +312,7 @@ pub fn layout(
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
+                    from: 0,
                     line: b_line,
                 });
                 h += advance;
@@ -374,6 +416,7 @@ pub fn layout(
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
+                    from: 0,
                     line: b_line,
                 });
             }
@@ -382,6 +425,7 @@ pub fn layout(
                 x,
                 y: h + ascent,
                 span_offset: body_span_offset,
+                from: body_from,
                 line,
             });
             h += advance;
@@ -400,11 +444,27 @@ pub fn layout(
             }
     };
     for placed in lines {
-        let mut glyphs = placed.line.glyphs.into_iter().peekable();
-        while let Some(first) = glyphs.peek() {
-            let span = first.span;
+        let paragraph = &paras[placed.para];
+        let range = placed.line.range;
+        let text = paragraph
+            .text
+            .get(placed.from + range.start..placed.from + range.end)
+            .unwrap_or_default();
+        let mut glyphs = placed.line.glyphs;
+        for g in &mut glyphs {
+            g.byte = g.byte.wrapping_sub(range.start).min(text.len());
+        }
+        let line = Arc::new(TextLine {
+            text: text.into(),
+            glyphs,
+        });
+        let mut end = 0;
+        for run in line.glyphs.chunk_by(|a, b| a.span == b.span) {
+            let start = end;
+            end += run.len();
+            let span = run[0].span;
             let mut pb = PathBuilder::new();
-            while let Some(g) = glyphs.next_if(|g| g.span == span) {
+            for g in run {
                 let face = g.font.try_face().context("missing glyph font")?;
                 face.outline_glyph(
                     GlyphId(g.id),
@@ -418,16 +478,19 @@ pub fn layout(
             }
             if let Some(path) = pb.finish() {
                 let color_idx = placed.span_offset + span.unwrap_or(0);
+                s.lines.push(TextRun {
+                    outline: outline_key(&path),
+                    line: line.clone(),
+                    glyphs: start..end,
+                    x: placed.x,
+                    y: b.y + dy + placed.y,
+                });
                 s.page.items.push(Item::Shape(Shape {
                     role: PresetPathFill::Normal,
                     rule: FillRule::Winding,
                     path,
                     fill: Some(Fill::Solid(
-                        paras[placed.para]
-                            .colors
-                            .get(color_idx)
-                            .copied()
-                            .unwrap_or(INK),
+                        paragraph.colors.get(color_idx).copied().unwrap_or(INK),
                     )),
                     stroke: None,
                 }))
@@ -436,4 +499,74 @@ pub fn layout(
     }
     s.paragraphs.extend(paras);
     Ok(())
+}
+
+/// A line of plain text. `run` lies in the width asked for, from the top of
+/// the line.
+pub struct PlainLine {
+    pub run: TextRun,
+    pub height: f32,
+}
+
+/// Sets plain text, such as notes, in lines of this width. Each paragraph
+/// starts on the side its letters start on. False when some could not be set.
+pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) {
+    let mut out = vec![];
+    let mut whole = true;
+    let empty = Arc::new(TextLine {
+        text: String::new(),
+        glyphs: vec![],
+    });
+    for paragraph in text.lines() {
+        let spans = [Span {
+            range: 0..paragraph.len(),
+            style: Style {
+                size,
+                ..Default::default()
+            },
+        }];
+        let options = Options {
+            width,
+            ..Default::default()
+        };
+        let lines = if paragraph.trim().is_empty() {
+            Ok(vec![])
+        } else {
+            nosos_text::layout(paragraph, &spans, options)
+        };
+        whole &= lines.is_ok();
+        let lines = lines.unwrap_or_default();
+        if lines.is_empty() {
+            let run = TextRun {
+                outline: 0,
+                line: empty.clone(),
+                glyphs: 0..0,
+                x: 0.,
+                y: size,
+            };
+            let height = size * 1.3;
+            out.push(PlainLine { run, height });
+        }
+        for line in lines {
+            let m = line.metrics;
+            let text = paragraph.get(line.range.clone()).unwrap_or_default();
+            let mut glyphs = line.glyphs;
+            for g in &mut glyphs {
+                g.byte = g.byte.wrapping_sub(line.range.start).min(text.len());
+            }
+            let run = TextRun {
+                outline: 0,
+                glyphs: 0..glyphs.len(),
+                line: Arc::new(TextLine {
+                    text: text.into(),
+                    glyphs,
+                }),
+                x: if line.rtl { width - line.width } else { 0. },
+                y: m.ascent,
+            };
+            let height = (m.ascent + m.descent + m.line_gap).max(size);
+            out.push(PlainLine { run, height });
+        }
+    }
+    (out, whole)
 }

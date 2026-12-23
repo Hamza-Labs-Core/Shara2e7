@@ -19,7 +19,8 @@ mod paint;
 mod ppt;
 mod typography;
 pub mod write;
-pub use typography::Paragraph;
+pub use nosos_text::Glyph;
+pub use typography::{Paragraph, PlainLine, TextLine, TextRun, outline_key, plain_lines};
 
 #[derive(Clone)]
 pub struct Deck {
@@ -302,6 +303,8 @@ pub struct Slide {
     pub notes: String,
     pub hidden: bool,
     pub paragraphs: Vec<Paragraph>,
+    /// The text behind the outlines on the page.
+    pub lines: Vec<TextRun>,
     pub jumps: Vec<(Box2, usize)>,
     pub truncated: bool,
 }
@@ -316,6 +319,7 @@ impl Slide {
             hidden,
             notes: String::new(),
             paragraphs: vec![],
+            lines: vec![],
             jumps: vec![],
             truncated: false,
         })
@@ -324,6 +328,7 @@ impl Slide {
         self.page.items.extend_from_slice(&layer.page.items);
         self.page.links.extend_from_slice(&layer.page.links);
         self.paragraphs.extend_from_slice(&layer.paragraphs);
+        self.lines.extend_from_slice(&layer.lines);
         self.jumps.extend_from_slice(&layer.jumps);
         self.truncated |= layer.truncated;
     }
@@ -386,6 +391,10 @@ impl<'a> Budget<'a> {
                 .iter()
                 .map(|p| p.text.len() + p.spans.len() * 64 + 256)
                 .sum::<usize>()
+            + s.lines
+                .iter()
+                .map(|r| (r.glyphs.len() + 1) * size_of::<Glyph>() + r.line.text.len() + 64)
+                .sum::<usize>()
             + s.page
                 .links
                 .iter()
@@ -399,6 +408,7 @@ impl<'a> Budget<'a> {
             s.page.items = vec![];
             s.page.links = vec![];
             s.paragraphs = vec![];
+            s.lines = vec![];
             s.jumps = vec![];
             s.truncated = true;
         }

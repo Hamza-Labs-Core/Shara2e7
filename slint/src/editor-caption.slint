@@ -227,14 +227,15 @@ export component TitleBar inherits Rectangle {
             trigger => { file-menu.show(); }
             Text { text: parent.label; color: Tokens.ink; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
             file-menu := PopupWindow {
-                y: 30px; width: 198px; height: 80px;
+                y: 30px; width: 198px; height: 152px;
                 Rectangle { background: Tokens.panel; border-color: Tokens.border-card; border-width: 1px; }
                 VerticalLayout {
                     padding: 4px;
-                    for id in [0,1]: Button {
+                    // Save, export, print and save as PDF: places in the command list.
+                    for id in [0, 1, 4, 5]: Button {
                         height: 36px; width: 190px;
                         label: Tokens.rtl ? root.commands[id].ar : root.commands[id].en;
-                        trigger => { file-menu.close(); root.command(id); }
+                        trigger => { file-menu.close(); root.command(root.commands[id].id); }
                         Text { text: parent.label; color: Tokens.ink; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }

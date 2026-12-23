@@ -30,6 +30,7 @@ impl PptxSource {
             notes: String::new(),
             hidden: false,
             paragraphs: vec![],
+            lines: vec![],
             jumps: vec![],
             truncated: true,
         });
