@@ -2,7 +2,7 @@
 [package]
 name="shara2e7"
 edition="2024"
-version = "0.1.23"
+version = "0.1.25"
 license = "MPL-2.0"
 
 [dependencies]
