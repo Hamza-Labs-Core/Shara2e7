@@ -3,7 +3,7 @@
 //! action, then the shortcut if it has one. The tooltip shows after the
 //! hover delay and hides when the pointer leaves. Pointer events go through
 //! the window event API, never the system cursor.
-use crate::{EditorWindow, TooltipState, ViewerWindow, editor, viewer};
+use crate::{EditorWindow, TooltipState, editor};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use slint::platform::WindowEvent;
@@ -21,15 +21,6 @@ fn editor_window() -> EditorWindow {
         None,
     )
     .unwrap();
-    ui.window().set_size(LogicalSize::new(1440., 900.));
-    ui.show().unwrap();
-    ui
-}
-
-fn viewer_window() -> ViewerWindow {
-    i_slint_backend_testing::init_no_event_loop();
-    let deck = shara2e7_core::open(include_bytes!("../../docs/english.odp")).unwrap();
-    let ui = viewer(deck).unwrap();
     ui.window().set_size(LogicalSize::new(1440., 900.));
     ui.show().unwrap();
     ui
@@ -185,34 +176,6 @@ fn editor_tooltip_follows_the_pointer() {
     grid.invoke_accessible_default_action();
     wait(1);
     assert_eq!(grid.accessible_checked(), Some(true), "the grid toggles");
-}
-
-#[test]
-fn viewer_buttons_are_icons_with_tooltips() {
-    let ui = viewer_window();
-    wait(1);
-    assert_named(
-        &ui,
-        &[
-            "حول شرائح",
-            "ملاءمة الشريحة للنافذة",
-            "تصغير العرض",
-            "تكبير العرض",
-            "الشريحة التالية (PageDown)",
-            "الشريحة السابقة (PageUp)",
-        ],
-    );
-    ui.set_dark(false);
-    wait(1);
-    assert_named(&ui, &["المظهر الداكن"]);
-    let next = shown(&ui, "الشريحة التالية (PageDown)").remove(0);
-    point_at(&ui, &next);
-    wait(700);
-    assert_eq!(tip(&ui), (true, "الشريحة التالية (PageDown)".into()));
-    let current = ui.get_current();
-    next.invoke_accessible_default_action();
-    wait(1);
-    assert_eq!(ui.get_current(), current + 1, "next slide");
 }
 
 // Original command IDs and labels, before the ribbon was split into two rows.

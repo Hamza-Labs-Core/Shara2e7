@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Wiring of the Maktab-Kit title bar in the editor and viewer windows. The
+//! Wiring of the Maktab-Kit title bar in the editor window. The
 //! behaviour itself (move, resize, maximize, close, suite switcher, command
 //! filter, Snap Layouts) lives in the kit; this only connects the callbacks.
-use crate::{EditorWindow, UpdatePhase, ViewerWindow};
+use crate::{EditorWindow, UpdatePhase};
 use maktab_kit::App;
 
 /// This app in the Maktab suite.
@@ -17,17 +17,7 @@ pub fn focus_update_banner_editor(ui: &EditorWindow) {
     ui.invoke_enter_update_banner();
 }
 
-/// Put keyboard focus directly on the viewer's update banner's primary
-/// actionable button without synthetic Tab events (immune to held modifiers).
-pub fn focus_update_banner_viewer(ui: &ViewerWindow) {
-    if ui.get_update_phase() == UpdatePhase::Idle || ui.get_update_installing() {
-        return;
-    }
-    ui.invoke_enter_update_banner();
-}
-
-/// Wire a window's title bar to the kit. Both windows declare the same
-/// chrome properties and callbacks, so one macro serves them.
+/// Wire the window's title bar to the kit.
 macro_rules! install {
     ($ui:expr) => {{
         use maktab_kit::{commands, snap, suite, window};
