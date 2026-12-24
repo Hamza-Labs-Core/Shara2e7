@@ -20,6 +20,8 @@ use std::io::{Cursor, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 /// Say on the slide's own element whether the show skips it.
@@ -351,6 +353,27 @@ pub(crate) fn blank_parts(width: f32, height: f32) -> Parts {
     .collect()
 }
 
+/// Move a file over another one. On Windows a virus scanner or the search index
+/// can hold either of them for a moment, so this tries again for that long, and
+/// once when it is nothing. It does not look whether the other one has changed
+/// since.
+#[cfg(not(target_arch = "wasm32"))]
+fn move_over(from: &Path, to: &Path, patience: Duration) -> std::io::Result<()> {
+    let start = Instant::now();
+    loop {
+        let Err(error) = fs::rename(from, to) else {
+            return Ok(());
+        };
+        // Access denied, a sharing violation and a lock violation.
+        let held = cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33));
+        let left = patience.saturating_sub(start.elapsed());
+        if !held || left.is_zero() {
+            return Err(error);
+        }
+        std::thread::sleep(left.min(Duration::from_millis(20)));
+    }
+}
+
 /// Atomically write raw bytes to `target` using exclusive temporary-file creation (`create_new`),
 /// fsync, rename, and contributing-input identity protection.
 #[cfg(not(target_arch = "wasm32"))]
@@ -359,6 +382,33 @@ pub fn write_bytes_atomic(
     target: &Path,
     protected_input: Option<&Path>,
     allow_overwrite: bool,
+) -> Result<()> {
+    write_atomic(
+        bytes,
+        target,
+        protected_input,
+        allow_overwrite,
+        Duration::ZERO,
+    )
+}
+
+/// Put `bytes` in the place of the file at `target`, all of them or none. Waits
+/// this long for another program that holds the file. What that program writes
+/// meanwhile is lost, so this is only for a file whose writers take turns, and
+/// not for a document. The error of the system is
+/// in the one it gives, so that the caller can tell whether trying again helps.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn replace_file(bytes: &[u8], target: &Path, patience: Duration) -> Result<()> {
+    write_atomic(bytes, target, None, true, patience)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_atomic(
+    bytes: &[u8],
+    target: &Path,
+    protected_input: Option<&Path>,
+    allow_overwrite: bool,
+    patience: Duration,
 ) -> Result<()> {
     ensure!(
         !protected_input.is_some_and(|src| same_file_identity(src, target)),
@@ -420,7 +470,7 @@ pub fn write_bytes_atomic(
     }
     drop(file);
     if allow_overwrite {
-        if let Err(err) = fs::rename(&temp, target) {
+        if let Err(err) = move_over(&temp, target, patience) {
             let _ = fs::remove_file(&temp);
             return Err(err).context("commit saved file");
         }
@@ -906,6 +956,37 @@ mod tests {
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
     use crate::edit::{ShapeKind, SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
+
+    /// A program that looks at a file for a moment, as a virus scanner does, does
+    /// not stop it from being saved. One that keeps it does, and nothing is left.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_held_for_a_moment_is_saved() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let folder = std::env::temp_dir().join(format!("shara2e7-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("deck.pptx");
+        fs::write(&file, "one").unwrap();
+        let mut options = OpenOptions::new();
+        options.read(true).share_mode(FILE_SHARE_READ);
+        let held = options.open(&file).unwrap();
+        let error = replace_file(b"two", &file, Duration::ZERO).unwrap_err();
+        let error = error.downcast_ref::<std::io::Error>().unwrap();
+        assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33)));
+        assert_eq!(fs::read(&file).unwrap(), b"one");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(held);
+            });
+            replace_file(b"two", &file, Duration::from_secs(60)).unwrap();
+        });
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     fn tiny_png() -> Vec<u8> {
         let mut buf = Vec::new();
