@@ -10,7 +10,7 @@ use maktab_kit::{
 };
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{
-    Command, EditorWindow, HelpWindow, KitText, MaktabHelp, RecentFiles, SettingsWindow,
+    Command, EditorWindow, HelpWindow, KitText, MaktabHelp, Paint, RecentFiles, SettingsWindow,
     UpdatePhase, editor,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -202,6 +202,28 @@ fn the_look_is_one_choice_for_all_maktab_apps() {
         assert_eq!(ui.get_page_shade(), 3);
         assert_eq!(ui.get_dark_paper(), slint::Color::from_rgb_u8(r, g, b));
     }
+
+    // Also the caret of the text that is being written on the slide.
+    // Black text takes the color of the text of that page.
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_paint(Paint::Ink, slint::Color::from_rgb_u8(0, 0, 0));
+    wait(1);
+    ui.invoke_write_here();
+    type_letter(&ui, "a");
+    assert!(ui.get_on_slide());
+    let mut carets = Vec::new();
+    for number in 1..=3 {
+        another_app
+            .change(&Choices {
+                dark_page: DarkPage::from_number(number),
+                ..Choices::default()
+            })
+            .unwrap();
+        settings::refresh();
+        wait(1);
+        carets.push(ui.get_slide_caret().night);
+    }
+    assert!(carets[0] != carets[1] && carets[1] != carets[2]);
 
     // The page button, its key and the command change it for the others too,
     // and keep the color.

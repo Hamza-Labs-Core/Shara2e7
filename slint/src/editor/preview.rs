@@ -356,6 +356,10 @@ pub(super) fn install(
         ui.set_epoch(epoch);
         let (id, adopted) = {
             let mut s = shared.borrow_mut();
+            // The caret has a colour for each dark page.
+            if ui.get_on_slide() {
+                s.show_on_slide(&ui);
+            }
             let id = if s.reading() {
                 u64::MAX - s.index as u64
             } else {
