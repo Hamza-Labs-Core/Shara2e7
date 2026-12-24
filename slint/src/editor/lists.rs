@@ -5,7 +5,7 @@ use super::*;
 use crate::{ListFormat, clipboard::Clipboard};
 use shara2e7_core::edit::{
     Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html, lines_of, numbers, part_of,
-    put_in, toggle,
+    put_in, same_words, toggle,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -194,10 +194,14 @@ impl State {
         Ok(())
     }
 
-    fn bring_in(&mut self, html: &str, rtl: bool) -> Result<bool> {
+    fn bring_in(&mut self, html: &str, text: Option<&str>, rtl: bool) -> Result<bool> {
         let (Some(items), Some(part)) = (in_html(html), self.part.clone()) else {
             return Ok(false);
         };
+        // With other words, something of the page was not understood.
+        if text.is_some_and(|text| !text.trim().is_empty() && !same_words(&items, text)) {
+            return Ok(false);
+        }
         let (id, lines) = self.written(rtl)?;
         let (lines, caret) = put_in(&lines, part, &items)?;
         self.write_back(id, lines)?;
@@ -282,10 +286,11 @@ pub(super) fn install(
         let Ok(Some(html)) = board.borrow_mut().html() else {
             return false;
         };
+        let text = board.borrow_mut().text().unwrap_or_default();
         let rtl = ui.get_ui_rtl();
         let mut done = false;
         update(&ui, &shared, true, |s| {
-            done = s.bring_in(&html, rtl)?;
+            done = s.bring_in(&html, text.as_deref(), rtl)?;
             Ok(())
         });
         done
