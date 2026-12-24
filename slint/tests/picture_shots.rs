@@ -273,6 +273,7 @@ fn text_format(dir: &Path, docs: &Path) {
         lists(&ui, dir, lang);
         paragraphs(&ui, dir, lang);
         spelling(&ui, dir, lang);
+        text_boxes(&ui, dir, lang);
         ui.hide().unwrap();
     }
 }
@@ -675,6 +676,61 @@ fn spelling(ui: &EditorWindow, dir: &Path, lang: &str) {
     click(ui, menu);
     shoot(ui, dir, &format!("spelling-menu-{lang}"));
     escape(ui);
+}
+
+/// Text at the top, in the middle and at the bottom, one in two columns and one
+/// that is turned, and the menu that sets it.
+fn text_boxes(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::{Command, ParagraphFormat, TextFormat};
+    let (short, long, menu) = match lang {
+        "ar" => (
+            "سوق المرفأ",
+            "يفتح السوق أبوابه عند الفجر، ويصل أول القوارب مع المدّ. تُوزَّع الأكشاك قبل السابعة صباحًا، ويبقى المدخل الشرقي مفتوحًا للشاحنات حتى الظهر.",
+            "إعدادات مربع النص",
+        ),
+        _ => (
+            "Harbor market",
+            "The market opens at dawn, and the first boats arrive with the tide. Stalls are given out before seven, and the east gate stays open for trucks until noon.",
+            "Text box settings",
+        ),
+    };
+    let set = |kind: &str, value: &str| {
+        let wrong = ParagraphFormat::get(ui).invoke_apply(kind.into(), value.into());
+        assert_eq!(wrong, "");
+    };
+    ui.invoke_action(Command::Blank);
+    for (i, anchor) in ["0", "1", "2"].into_iter().enumerate() {
+        ui.invoke_action(Command::Rectangle);
+        ui.invoke_text_changed(short.into());
+        ui.invoke_bounds(60. + 230. * i as f32, 60., 210., 200.);
+        set("box-anchor", anchor);
+    }
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_text_changed(short.into());
+    ui.invoke_bounds(750., 60., 80., 200.);
+    set("box-turn", "2");
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_text_changed(long.into());
+    ui.invoke_bounds(60., 300., 770., 330.);
+    let size = TextFormat::get(ui).invoke_apply("size".into(), "24".into());
+    assert_eq!(size, "");
+    for (kind, value) in [
+        ("box-left", "1"),
+        ("box-right", "1"),
+        ("box-columns", "2"),
+        ("box-gap", "1"),
+        ("box-anchor", "1"),
+        ("box-fit", "1"),
+    ] {
+        set(kind, value);
+    }
+    let open = ui.get_inspector_open();
+    ui.set_inspector_open(true);
+    settle(ui);
+    click(ui, menu);
+    shoot(ui, dir, &format!("text-box-{lang}"));
+    escape(ui);
+    ui.set_inspector_open(open);
 }
 
 /// Two texts, one with more space between its lines and paragraphs, and the

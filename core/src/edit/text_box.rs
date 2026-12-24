@@ -163,9 +163,11 @@ impl EditableSlide {
     }
 }
 
-/// Whether an object can have text at all.
-fn holds_text(el: &SlideElement) -> bool {
-    matches!(&el.kind, ElementKind::Shape { shape, .. } if *shape != ShapeKind::Line)
+impl SlideElement {
+    /// Whether it is a shape that can have text.
+    pub fn holds_text(&self) -> bool {
+        matches!(&self.kind, ElementKind::Shape { shape, .. } if *shape != ShapeKind::Line)
+    }
 }
 
 impl DeckSession {
@@ -181,7 +183,7 @@ impl DeckSession {
             let slide = s.slides.get_mut(index).context("invalid slide")?;
             for id in ids {
                 let el = slide.element_mut(*id)?;
-                if !holds_text(el) {
+                if !el.holds_text() {
                     continue;
                 }
                 let was = el.clone();

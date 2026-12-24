@@ -446,6 +446,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             132 => s.same_width,
             133 => s.same_height,
             134 => s.same_size,
+            150..=156 => s.boxed,
             _ => true,
         };
         ModelRc::new(VecModel::from_iter(items.iter().filter(|c| fits(c.id))))

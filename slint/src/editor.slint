@@ -18,6 +18,7 @@ import { Ruler, GuideLine, Measure } from "guides.slint";
 import { Letters, ListFormat } from "letters.slint";
 import { ListMenu } from "lists.slint";
 import { ParagraphFormat, ParagraphMenu } from "paragraph.slint";
+import { TextBoxMenu } from "text-box.slint";
 import { Spelling, SpellCard } from "spelling.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
@@ -65,6 +66,12 @@ export struct Selection {
     // when it is not the same for all.
     // Lines can be of a height in points.
     lines: string, lines-exact: bool, before: string, after: string, indent: string, first-line: string,
+    // How text stands in its box: 0 top, 1 middle, 2 bottom, 3 another way;
+    // 0 it overflows, 1 it shrinks, 2 the box grows; 0 or 1 for wrapped lines;
+    // 0 not turned, 1 clockwise, 2 counterclockwise, 3 another way. -1 when it
+    // is not the same for all, and then the texts are empty.
+    boxed: bool, text-anchor: int, text-fit: int, text-wraps: int, text-turn: int, text-columns: string, text-gap: string,
+    margin-left: string, margin-top: string, margin-right: string, margin-bottom: string,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
     // The language of the Latin letters, whether the Arabic ones are Arabic,
@@ -743,7 +750,7 @@ export component EditorWindow inherits Window {
         if root.writing-in != 0 { root.resume(); }
     }
     /// A click outside of the menu applies what is typed in it.
-    private property <bool> paragraph-open: paragraphs.is-open;
+    private property <bool> paragraph-open: paragraphs.is-open || text-boxes.is-open;
     changed paragraph-open => {
         if root.paragraph-open || ParagraphFormat.waiting-kind == "" { return; }
         root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
@@ -756,6 +763,19 @@ export component EditorWindow inherits Window {
         inline-input.tell();
         ParagraphFormat.apply("lines", value);
         if root.writing-in != 0 { root.resume(); }
+    }
+    /// Set how the text stands in the chosen boxes.
+    function set-box(kind: string, value: string) {
+        if root.locked || !root.selection.boxed { root.read-only-notice = root.read-only; return; }
+        inline-input.tell();
+        ParagraphFormat.apply(kind, value);
+        if root.writing-in != 0 { root.resume(); }
+    }
+    function show-box() {
+        if root.locked || !root.selection.boxed { root.read-only-notice = root.read-only; return; }
+        inline-input.tell();
+        root.inspector-open = true;
+        text-boxes.show();
     }
     callback tab-level(bool) -> bool;
     callback copy-list(bool) -> bool;
@@ -915,6 +935,13 @@ export component EditorWindow inherits Window {
         { id: 125, ar: "تباعد الأسطر: 1", en: "Line spacing: 1", keys: "" },
         { id: 126, ar: "تباعد الأسطر: 1.5", en: "Line spacing: 1.5", keys: "" },
         { id: 127, ar: "تباعد الأسطر: 2", en: "Line spacing: 2", keys: "" },
+        { id: 150, ar: "إعدادات مربع النص", en: "Text box settings", keys: "" },
+        { id: 151, ar: "النص في أعلى المربع", en: "Text at the top of the box", keys: "" },
+        { id: 152, ar: "النص في وسط المربع", en: "Text in the middle of the box", keys: "" },
+        { id: 153, ar: "النص في أسفل المربع", en: "Text at the bottom of the box", keys: "" },
+        { id: 154, ar: "ترك النص يتجاوز المربع", en: "Let the text overflow the box", keys: "" },
+        { id: 155, ar: "تصغير النص ليتّسع له المربع", en: "Shrink the text to fit the box", keys: "" },
+        { id: 156, ar: "تغيير ارتفاع المربع ليناسب النص", en: "Resize the box to fit the text", keys: "" },
         { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
         { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
@@ -1041,6 +1068,9 @@ export component EditorWindow inherits Window {
         else if id == 123 { if root.formattable { root.more-open = true; lists.show(); } }
         else if id == 124 { if root.formattable { root.more-open = true; paragraphs.show(); } }
         else if id == 125 { space-lines("1"); } else if id == 126 { space-lines("1.5"); } else if id == 127 { space-lines("2"); }
+        else if id == 150 { show-box(); }
+        else if id >= 151 && id <= 153 { set-box("box-anchor", id - 151); }
+        else if id >= 154 && id <= 156 { set-box("box-fit", id - 154); }
         else if id == 140 { check-spelling(); } else if id == 141 { mark-spelling(); }
         else if id == 142 { choose-language("en-US"); } else if id == 143 { choose-language("en-GB"); }
         else if id == 144 { choose-language("ar-SA"); } else if id == 145 { choose-language("off"); }
@@ -2100,6 +2130,20 @@ export component EditorWindow inherits Window {
                         x: root.ui-rtl ? 0px : parent.width - self.width;
                         background: Tokens.panel;
                         Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Tokens.border-stage; }
+                        text-boxes := PopupWindow {
+                            x: root.ui-rtl ? 250px : -306px; y: 8px; width: 300px; height: 344px;
+                            close-policy: close-on-click-outside;
+                            Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                            PopupKeys {
+                                close => { text-boxes.close(); }
+                                TextBoxMenu {
+                                    margin-left: root.selection.margin-left; margin-top: root.selection.margin-top; margin-right: root.selection.margin-right; margin-bottom: root.selection.margin-bottom;
+                                    columns: root.selection.text-columns; gap: root.selection.text-gap;
+                                    fit: root.selection.text-fit; wraps: root.selection.text-wraps; turn: root.selection.text-turn;
+                                    enabled: !root.locked && root.selection.boxed;
+                                }
+                            }
+                        }
                         inspect := ScrollView {
                             x: 1px; width: 242px; content-width: self.visible-width;
                             VerticalLayout {
@@ -2363,6 +2407,24 @@ export component EditorWindow inherits Window {
                                                 text: root.ui-rtl ? "محاذاة إلى اليسار" : "Align left"; clicked => { root.format(Command.left); } }
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: FormatIcons.justify; checked: root.selection.alignment == 3; enabled: !root.locked;
                                                 text: root.ui-rtl ? "ضبط" : "Justify"; clicked => { root.format(Command.justify); } }
+                                        }
+                                    }
+                                }
+                                if root.selection.boxed: VerticalLayout {
+                                    spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
+                                    Caption { text: root.ui-rtl ? "النص في مربعه" : "Text in its box"; }
+                                    Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-top; checked: root.selection.text-anchor == 0; enabled: !root.locked;
+                                                text: root.ui-rtl ? "النص في أعلى المربع" : "Text at the top"; clicked => { root.set-box("box-anchor", "0"); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-middle; checked: root.selection.text-anchor == 1; enabled: !root.locked;
+                                                text: root.ui-rtl ? "النص في وسط المربع" : "Text in the middle"; clicked => { root.set-box("box-anchor", "1"); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-bottom; checked: root.selection.text-anchor == 2; enabled: !root.locked;
+                                                text: root.ui-rtl ? "النص في أسفل المربع" : "Text at the bottom"; clicked => { root.set-box("box-anchor", "2"); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-margins; enabled: !root.locked;
+                                                text: root.ui-rtl ? "إعدادات مربع النص" : "Text box settings"; clicked => { root.show-box(); } }
                                         }
                                     }
                                 }

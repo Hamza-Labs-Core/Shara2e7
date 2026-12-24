@@ -33,6 +33,7 @@ mod pictures;
 mod preview;
 mod saving;
 mod spelling;
+mod text_box;
 pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
@@ -320,6 +321,7 @@ impl State {
             s.same_size = fits((true, true));
         }
         self.sync_guides(ui);
+        text_box::describe(&self.text_frames(), &mut s);
         s.cased = self.has_case();
         s.spaceable = self.can_space();
         s.list_number = self.list_number();
