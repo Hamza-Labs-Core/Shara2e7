@@ -103,6 +103,28 @@ fn find<'a>(list: N<'a>, id: &str) -> Option<N<'a>> {
         .find(|n| n.tag() == "tblStyle" && plain(*n, "styleId").eq_ignore_ascii_case(id))
 }
 
+/// Take a picture the file does not have out of a style: the whole filling, or
+/// the part for other programs that names it.
+fn without(patch: &mut Patch, n: N, style: N) {
+    let outer = if n.tag() == "blip" { "fill" } else { "ext" };
+    let whole = n
+        .ancestors()
+        .take_while(|up| *up != style)
+        .find(|up| up.tag() == outer);
+    match whole {
+        Some(whole) => patch.remove(whole),
+        None => {
+            for a in n.attributes() {
+                if a.namespace()
+                    .is_some_and(|ns| ns.ends_with("/relationships"))
+                {
+                    patch.replace(a.range(), "");
+                }
+            }
+        }
+    }
+}
+
 /// A style with all the names it uses, for the list of another presentation.
 fn alone(text: &str, style: N, patch: &mut Patch) {
     let tag = text[style.range()].split('>').next().unwrap_or("");
@@ -199,6 +221,19 @@ impl<'a> Package<'a> {
         Ok(out)
     }
 
+    /// A number for a relationship of a part, which nothing in it names yet.
+    fn free_id(&self, path: &str, rels: &[Rel]) -> String {
+        let text = self.parts.get(path).map_or("".into(), |bytes| {
+            String::from_utf8_lossy(bytes).into_owned()
+        });
+        let used =
+            |id: &String| text.contains(&format!("\"{id}\"")) || text.contains(&format!("'{id}'"));
+        (next_id(rels)..)
+            .map(|n| format!("rId{n}"))
+            .find(|id| !used(id))
+            .unwrap_or_default()
+    }
+
     /// Put a style of `deck` into the list, and tell its number here. None when
     /// the file does not say how it looks.
     fn bring_style(
@@ -224,22 +259,32 @@ impl<'a> Package<'a> {
 
         let mut patch = Patch::new(doc.input_text());
         alone(doc.input_text(), style, &mut patch);
-        // The background of a table can be a picture.
-        let theirs = relations(from, &list)?;
-        let mut rels = relations(&self.parts, &here)?;
+        // The background of a table can be a picture. A damaged list of
+        // relationships leads nowhere.
+        let theirs = relations(from, &list).unwrap_or_default();
+        let mut rels = relations(&self.parts, &here).unwrap_or_default();
+        let base = self.is_base(deck);
         for n in style.descendants() {
             for (range, id) in rel_ids(n) {
-                let Some(rel) = theirs.iter().find(|rel| rel.id == id) else {
+                let found = theirs.iter().find(|rel| rel.id == id);
+                let part = match found {
+                    Some(rel) => self.place(deck, rel, &mut Copies::new())?,
+                    None => None,
+                };
+                let Some(rel) = found.filter(|rel| rel.external || part.is_some()) else {
+                    // Here the number could lead to another picture.
+                    if !base {
+                        without(&mut patch, n, style);
+                    }
                     continue;
                 };
-                let part = self.place(deck, rel, &mut Copies::new())?;
                 let known = rels
                     .iter()
                     .find(|known| known.kind == rel.kind && known.part == part);
                 let id = match known {
                     Some(known) if part.is_some() => known.id.clone(),
                     _ => {
-                        let id = format!("rId{}", next_id(&rels));
+                        let id = self.free_id(&here, &rels);
                         rels.push(Rel {
                             id: id.clone(),
                             part,

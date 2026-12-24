@@ -346,8 +346,12 @@ impl<'a> Package<'a> {
 
     pub(super) fn set_relations(&mut self, path: &str, rels: &[Rel]) -> Result<()> {
         // Their order says nothing, so the file keeps its own.
-        let old = relations(&self.parts, path)?;
-        if old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)) {
+        let same = match relations(&self.parts, path) {
+            Ok(old) => old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)),
+            // A damaged list stays as it is until there is something to put in.
+            Err(_) => rels.is_empty(),
+        };
+        if same {
             return Ok(());
         }
         let xml = rels_xml(path, rels);
