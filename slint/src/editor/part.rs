@@ -75,7 +75,7 @@ fn describe_runs(runs: &[&TextRun], s: &mut Selection) {
 fn describe_lines(lines: &[&TextParagraph], s: &mut Selection) {
     let Some(first) = lines.first() else { return };
     s.rtl = first.rtl;
-    s.bullet = all_or_some(lines, |line| line.bullet).0;
+    lists::describe(lines, s);
     s.alignment = if differ(lines, |line| line.align) {
         -1
     } else {
@@ -105,7 +105,7 @@ impl State {
     }
 
     /// The text people write in: that of the one chosen object or cell.
-    fn written(&self, rtl: bool) -> Result<(u64, Vec<TextParagraph>)> {
+    pub(super) fn written(&self, rtl: bool) -> Result<(u64, Vec<TextParagraph>)> {
         let el = self.element()?;
         let (mut lines, size, rtl) = match &el.kind {
             ElementKind::Shape { paragraphs, .. } => (paragraphs.clone(), 22., rtl),
@@ -122,7 +122,7 @@ impl State {
         Ok((el.id, lines))
     }
 
-    fn write_back(&mut self, id: u64, lines: Vec<TextParagraph>) -> Result<()> {
+    pub(super) fn write_back(&mut self, id: u64, lines: Vec<TextParagraph>) -> Result<()> {
         let index = self.index;
         if matches!(self.element()?.kind, ElementKind::Table { .. }) {
             let cells = vec![(self.cell, lines)];
@@ -197,6 +197,10 @@ impl State {
         let Some(typed) = typed else {
             return self.edit_text(text.to_owned(), rtl);
         };
+        if typed.new == "\n" && typed.gone.is_empty() && self.end_list(typed.gone.start, rtl)? {
+            self.next = look;
+            return Ok(());
+        }
         let goes_on = typed.new.ends_with('\n').then(|| {
             let replaced = was[typed.gone.clone()].chars().next();
             let at = typed.gone.start + replaced.map_or(0, char::len_utf8);

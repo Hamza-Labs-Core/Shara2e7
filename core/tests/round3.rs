@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #![cfg(not(target_arch = "wasm32"))]
 // Round-3 review reproductions. Each test asserts the correct behaviour.
-use shara2e7_core::{Fill, Item, open};
+use shara2e7_core::{Fill, Item, edit::ListItem, open};
 use std::io::{Cursor, Write};
 use std::time::Instant;
 
@@ -1090,21 +1090,21 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             origin: Default::default(),
             runs: vec![TextRun::plain("Header", 24.0)],
             rtl: false,
-            bullet: true,
+            list: ListItem::bullet(18.),
             align: TextAlign::Left,
         },
         TextParagraph {
             origin: Default::default(),
             runs: vec![TextRun::plain("العربية", 20.0)],
             rtl: true,
-            bullet: false,
+            list: ListItem::default(),
             align: TextAlign::Right,
         },
     ];
     let reconciled = TextParagraph::reconcile(&old, "العربية", 18.0, false).unwrap();
     assert_eq!(reconciled.len(), 1);
     assert!(reconciled[0].rtl, "surviving RTL direction must be kept");
-    assert!(!reconciled[0].bullet, "deleted bullet must not leak");
+    assert!(!reconciled[0].list.shows(), "deleted bullet must not leak");
     assert_eq!(reconciled[0].align, TextAlign::Right);
     assert_eq!(reconciled[0].runs[0].font_size, 20.0);
 
@@ -1114,21 +1114,21 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             origin: Default::default(),
             runs: vec![TextRun::plain("1. Header", 24.0)],
             rtl: false,
-            bullet: true,
+            list: ListItem::bullet(18.),
             align: TextAlign::Left,
         },
         TextParagraph {
             origin: Default::default(),
             runs: vec![TextRun::plain("1. العربية", 20.0)],
             rtl: true,
-            bullet: false,
+            list: ListItem::default(),
             align: TextAlign::Right,
         },
     ];
     let shared_rec = TextParagraph::reconcile(&shared_old, "1. العربية", 18.0, false).unwrap();
     assert_eq!(shared_rec.len(), 1);
     assert!(shared_rec[0].rtl);
-    assert!(!shared_rec[0].bullet);
+    assert!(!shared_rec[0].list.shows());
     assert_eq!(shared_rec[0].align, TextAlign::Right);
     assert_eq!(shared_rec[0].runs[0].font_size, 20.0);
 
@@ -1176,12 +1176,12 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             color: [180, 20, 30, 255],
         }],
         rtl: true,
-        bullet: true,
+        list: ListItem::bullet(18.),
         align: TextAlign::Center,
     }];
     let appended = TextParagraph::reconcile(&styled_old, "عنوان\nسطر جديد", 18.0, false).unwrap();
     assert_eq!(appended.len(), 2);
-    assert!(appended[1].rtl && appended[1].bullet && appended[1].align == TextAlign::Center);
+    assert!(appended[1].rtl && appended[1].list.shows() && appended[1].align == TextAlign::Center);
     assert!(appended[1].runs[0].bold);
     assert_eq!(appended[1].runs[0].font_size, 26.0);
     assert_eq!(appended[1].runs[0].color, [180, 20, 30, 255]);
@@ -1203,11 +1203,11 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
         panic!("expected shape");
     };
     assert!(
-        tx_paras[0].rtl && tx_paras[0].align == TextAlign::Right && tx_paras[0].bullet,
+        tx_paras[0].rtl && tx_paras[0].align == TextAlign::Right && tx_paras[0].list.shows(),
         "master txStyles/bodyStyle/lvl2pPr RTL/right and bullet must be inherited"
     );
     assert!(
-        !tx_paras[1].bullet,
+        !tx_paras[1].list.shows(),
         "explicit <buNone/> must override inherited bullet"
     );
 }

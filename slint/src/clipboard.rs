@@ -28,6 +28,10 @@ pub enum Pasted {
 pub trait Clipboard {
     fn read(&mut self) -> Result<Pasted>;
     fn write(&mut self, copied: &Copied) -> Result<()>;
+    /// The HTML of another app, for a text that people write in.
+    fn html(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 /// The clipboard of the computer. It is opened by the first copy or paste.
@@ -82,6 +86,14 @@ impl Clipboard for System {
             .set()
             .html(copied.html.as_str(), Some(copied.text.as_str()))?;
         Ok(())
+    }
+
+    fn html(&mut self) -> Result<Option<String>> {
+        match self.open()?.get().html() {
+            Ok(html) => Ok(Some(html)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
