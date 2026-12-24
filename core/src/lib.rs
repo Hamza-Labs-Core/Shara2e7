@@ -24,6 +24,7 @@ mod paragraph;
 mod ppt;
 pub mod proofing;
 mod spacing;
+pub mod text_frame;
 mod typography;
 pub mod write;
 #[doc(hidden)]

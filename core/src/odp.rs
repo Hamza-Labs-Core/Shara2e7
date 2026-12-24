@@ -463,7 +463,7 @@ impl<'a> Styles<'a> {
             s,
             b,
             paras,
-            1,
+            1usize,
             self.get(n, "textarea-vertical-align"),
             budget,
         )?;

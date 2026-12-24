@@ -17,10 +17,16 @@ use crate::{
     Box2, Deck, Element, Parts,
     edit::{DeckSession, ElementKind},
     loss::LossKind,
+    paint::Theme,
 };
 use anyhow::{Context, Result};
 use package::{Copies, Package, Rel, office};
-use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
+use std::{
+    collections::HashSet,
+    fmt,
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 pub(crate) use content::{frame, placed};
 pub(crate) use guides::guides;
@@ -72,8 +78,19 @@ impl<T> fmt::Debug for Origin<T> {
     }
 }
 
+/// The theme a part goes by, read once.
+#[derive(Default)]
+pub(crate) struct ThemeCell(OnceLock<Option<Theme>>);
+
+impl ThemeCell {
+    pub(crate) fn get(&self, read: impl FnOnce() -> Option<Theme>) -> Option<Theme> {
+        self.0.get_or_init(read).clone()
+    }
+}
+
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
+    pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,
     pub(crate) hidden: bool,
@@ -87,6 +104,7 @@ pub(crate) struct SlideOrigin {
 
 /// The layout a slide goes by.
 pub(crate) struct Layout {
+    pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,
     pub(crate) background: [u8; 4],
@@ -102,6 +120,7 @@ pub(crate) struct ElementOrigin {
     pub(crate) bounds: Box2,
     pub(crate) rotation_deg: f32,
     pub(crate) flip: crate::edit::Flip,
+    pub(crate) text_frame: crate::edit::TextFrame,
     pub(crate) kind: ElementKind,
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,

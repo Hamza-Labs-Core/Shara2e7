@@ -171,10 +171,12 @@ struct Look {
 /// The theme of the slide a new text comes to.
 pub(super) fn theme_behind(slide: &EditableSlide) -> Option<crate::paint::Theme> {
     if let Some(layout) = slide.layout.get() {
-        return crate::ppt::theme_of_layout(layout.deck.parts()?, &layout.path).ok();
+        let read = || crate::ppt::theme_of_layout(layout.deck.parts()?, &layout.path).ok();
+        return layout.theme.get(read);
     }
     let origin = slide.origin.get()?;
-    crate::ppt::theme_of(origin.deck.parts()?, &origin.path).ok()
+    let read = || crate::ppt::theme_of(origin.deck.parts()?, &origin.path).ok();
+    origin.theme.get(read)
 }
 
 /// The theme of a presentation that is made here.
