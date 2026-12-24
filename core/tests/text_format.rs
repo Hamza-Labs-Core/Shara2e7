@@ -226,7 +226,7 @@ fn room_between_the_letters() {
     let objects = [
         ("", "IIII"),
         (r#" spc="600""#, "IIII"),
-        (r#" spc="-1.5pt""#, "IIII"),
+        (r#" spc="-150""#, "IIII"),
         ("", "ميناء"),
         (r#" spc="600""#, "ميناء"),
     ]
@@ -237,12 +237,24 @@ fn room_between_the_letters() {
         shape(i as u32 + 2, at, "", &line(spacing, text))
     })
     .collect::<String>();
-    let page = Page {
-        name: "spacing",
-        objects,
-        ..Default::default()
+    let open = |objects| {
+        let page = Page {
+            name: "spacing",
+            objects,
+            ..Default::default()
+        };
+        read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]))
     };
-    let mut s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+    // The standard has a value with a unit too, which the validator does not
+    // know. It is read, and stays as it is.
+    let mut unit = open(objects.replace(r#"spc="-150""#, r#"spc="-1.5pt""#));
+    assert_eq!(runs(&unit, 2)[0].spacing, -150);
+    change_in(&mut unit, 2, |run| run.italic = true);
+    let saved = unzip(&write_pptx_bytes(&unit).unwrap());
+    let xml = text(&saved, SLIDE).to_owned();
+    assert!(xml.contains(r#"spc="-1.5pt""#), "{xml}");
+
+    let mut s = open(objects);
     let gaps = |s: &DeckSession| {
         (0..5)
             .map(|object| runs(s, object)[0].spacing)
@@ -267,7 +279,7 @@ fn room_between_the_letters() {
 
     change_in(&mut s, 2, |run| run.italic = true);
     let xml = text(&save("spacing-italic.pptx", &s), SLIDE).to_owned();
-    assert!(xml.contains(r#"spc="-1.5pt""#), "{xml}");
+    assert!(xml.contains(r#"spc="-150""#), "{xml}");
     change(&mut s, |run| run.spacing = -300);
     let saved = save("spacing-tight.pptx", &s);
     assert!(text(&saved, SLIDE).contains(r#"spc="-300""#));
