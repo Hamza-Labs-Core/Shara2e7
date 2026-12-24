@@ -113,7 +113,8 @@ impl DeckSession {
         }
         self.push_undo();
         for el in next {
-            *self.slides[index].element_mut(el.id)? = el;
+            let id = el.id;
+            *self.slides[index].element_mut(id)? = el;
         }
         Ok(())
     }
