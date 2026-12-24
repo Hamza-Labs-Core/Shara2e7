@@ -6,8 +6,8 @@ use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
     edit::{
-        Anchor, DeckSession, ElementKind, Fit, Ready, ShapeKind, SlideAspect, SlideElement,
-        TextFrame, TextParagraph, Turn, families,
+        Anchor, DeckSession, ElementKind, Fit, Ready, ShapeKind, SlideAspect, TextFrame,
+        TextParagraph, Turn, families,
     },
     open,
     write::write_pptx_bytes,
@@ -232,14 +232,12 @@ fn handles_follow_a_turned_and_mirrored_shape() {
         let there = el.handles()[i];
         // It is as close as its line lets it be, so pulling again is no change.
         let again = el.pulled(i, there).unwrap();
-        let shape = SlideElement {
-            kind: ElementKind::Shape {
-                shape: ShapeKind::Ready(again),
-                fill: None,
-                stroke: None,
-                paragraphs: vec![],
-            },
-            ..el.clone()
+        let mut shape = el.clone();
+        shape.kind = ElementKind::Shape {
+            shape: ShapeKind::Ready(again),
+            fill: None,
+            stroke: None,
+            paragraphs: vec![],
         };
         let same = shape.handles()[i];
         assert!((there.0 - same.0).hypot(there.1 - same.1) < 0.1);

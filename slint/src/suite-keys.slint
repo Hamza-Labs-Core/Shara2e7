@@ -23,9 +23,11 @@ export global SuiteKeys {
 /// Put it around what a menu shows. `close`: close the menu.
 export component PopupKeys inherits FocusScope {
     callback close();
+    /// False when something in the menu takes the keyboard by itself.
+    in property <bool> takes-focus: true;
     focus-on-click: false;
     focus-on-tab-navigation: false;
-    init => { self.focus(); }
+    init => { if root.takes-focus { self.focus(); } }
     capture-key-pressed(e) => {
         let window = SuiteKeys.of(e);
         if window > 1 { root.close(); SuiteKeys.open(window); }

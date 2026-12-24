@@ -462,7 +462,7 @@ fn the_keys_work_in_menus() {
         ("Letter spacing", "Very loose".into()),
         ("List styles", "No list".into()),
         ("Paragraph", "Space before (pt)".into()),
-        ("Shape", "Rounded rectangle".into()),
+        ("Shape", "Find a shape".into()),
     ] {
         let there = || {
             ElementHandle::find_by_accessible_label(&ui, &entry)
