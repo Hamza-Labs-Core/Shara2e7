@@ -252,7 +252,8 @@ fn numbered(parts: &mut Vec<Part>, index: usize, (x, y): (f32, f32)) {
     let (lines, _) = plain_lines(&(index + 1).to_string(), 9., 100.);
     if let Some(line) = lines.into_iter().next() {
         let width: f32 = line.run.line.glyphs.iter().map(|g| g.advance).sum();
-        parts.push(Part::Text(line.run, (x - width / 2. - line.run.x, y)));
+        let left = x - width / 2. - line.run.x;
+        parts.push(Part::Text(line.run, (left, y)));
     }
 }
 
