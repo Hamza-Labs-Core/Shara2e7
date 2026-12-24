@@ -412,11 +412,13 @@ impl<'a> Package<'a> {
             return Ok(None);
         };
         let from = deck.parts().context("not a PowerPoint presentation")?;
-        let Some(bytes) = from.get(part) else {
-            // The file has a relationship to nothing. It stays like that.
-            return Ok(self.is_base(deck).then(|| part.clone()));
-        };
         let role = role(&rel.kind);
+        let Some(bytes) = from.get(part) else {
+            // The file has a relationship to nothing. It stays like that. A
+            // link to a slide that is not there is like one to a deleted slide.
+            let stays = self.is_base(deck) && role != "slide";
+            return Ok(stays.then(|| part.clone()));
+        };
         match role {
             "notesMaster" => return self.notes_master().map(Some),
             "slide" => {
