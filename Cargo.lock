@@ -2893,7 +2893,7 @@ dependencies = [
 [[package]]
 name = "maktab-kit"
 version = "0.9.36"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=264383d47be66e639f955f9f56bdac90aba500d5#264383d47be66e639f955f9f56bdac90aba500d5"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.36#3cb22b78231eb6ffb0ef367cdac2755ef9336908"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -2923,7 +2923,7 @@ dependencies = [
 [[package]]
 name = "maktab-print"
 version = "0.9.36"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=264383d47be66e639f955f9f56bdac90aba500d5#264383d47be66e639f955f9f56bdac90aba500d5"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.36#3cb22b78231eb6ffb0ef367cdac2755ef9336908"
 dependencies = [
  "hayro",
  "hayro-write",
