@@ -1092,6 +1092,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             rtl: false,
             list: ListItem::bullet(18.),
             align: TextAlign::Left,
+            space: Default::default(),
         },
         TextParagraph {
             origin: Default::default(),
@@ -1099,6 +1100,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             rtl: true,
             list: ListItem::default(),
             align: TextAlign::Right,
+            space: Default::default(),
         },
     ];
     let reconciled = TextParagraph::reconcile(&old, "العربية", 18.0, false).unwrap();
@@ -1116,6 +1118,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             rtl: false,
             list: ListItem::bullet(18.),
             align: TextAlign::Left,
+            space: Default::default(),
         },
         TextParagraph {
             origin: Default::default(),
@@ -1123,6 +1126,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             rtl: true,
             list: ListItem::default(),
             align: TextAlign::Right,
+            space: Default::default(),
         },
     ];
     let shared_rec = TextParagraph::reconcile(&shared_old, "1. العربية", 18.0, false).unwrap();
@@ -1178,6 +1182,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
         rtl: true,
         list: ListItem::bullet(18.),
         align: TextAlign::Center,
+        space: Default::default(),
     }];
     let appended = TextParagraph::reconcile(&styled_old, "عنوان\nسطر جديد", 18.0, false).unwrap();
     assert_eq!(appended.len(), 2);

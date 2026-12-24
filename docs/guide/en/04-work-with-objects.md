@@ -138,7 +138,7 @@ To format only a part, such as one word, write in the text and select the part:
 - Drag over the letters, or hold <kbd>Shift</kbd> and press the arrow keys. Double-click a word to select it, and click three times for the whole paragraph.
 - Everything below works on the selected letters. They stay selected, so you can make them bold and then give them a color.
 - With nothing selected, a format is for what you type next.
-- The direction, the alignment and the bullets are for whole paragraphs: the one with the cursor, or all the selected ones.
+- The direction, the alignment, the bullets and the spacing are for whole paragraphs: the one with the cursor, or all the selected ones.
 
 A small line under a button, such as **Bold**, means that only some of the letters have that format. A plus after the size means that some letters are larger.
 
@@ -159,6 +159,17 @@ A row becomes higher when its text needs more room. When a table is selected tog
 - Click **Text right to left** or **Text left to right** for the direction.
 - Click **Align right**, **Align center**, **Align left** or **Justify**. Justified text fills the whole width of its lines.
 - Click **Bulleted list** to turn bullets on or off. For numbers and other signs, see [Lists](04-work-with-objects.md#lists).
+
+## Paragraph spacing and indents
+
+Select the text, or write in it and select some paragraphs. Then click **Paragraph** beside **List styles**. <kbd>Enter</kbd> applies what you type, and so does <kbd>Tab</kbd>, which goes on to the next box.
+
+- **Line spacing** is the space between the lines. Click **1**, **1.15**, **1.5** or **2**, or type another number under **Lines**. For lines of one exact height, type points, such as `18 pt`.
+- **Space before** and **Space after** put space above and below each paragraph, in points. You can also type percent of a line, such as `50%`.
+- **Before text** is how far the paragraph is from the side of the box, in centimeters. Arabic text counts from the right. In a list, a number smaller than the room for the sign makes that room smaller too.
+- **First line** moves only the first line. With a minus, such as `-1`, it hangs out and the other lines stand further in.
+
+A dash means that the selected paragraphs do not all have the same value. Type one to give it to all of them. The values are saved in the presentation, so other apps use them too.
 
 ## Lists
 

@@ -364,6 +364,9 @@ pub fn layout(
         budget.spend(text.len() * 256 + 128)?;
         if text.is_empty() {
             let line = blank_line(p.size, p.rtl);
+            // It is a first line, too.
+            let available = (available - p.indent).max(1.);
+            let indent = if p.rtl { 0. } else { p.indent };
             let side = match p.align.as_str() {
                 "ctr" | "center" => 0.5,
                 "r" | "right" => 1.,
@@ -375,7 +378,7 @@ pub fn layout(
             };
             lines.push(PlacedLine {
                 para: i,
-                x: b.x + col as f32 * width + p.margin + available * side,
+                x: b.x + col as f32 * width + p.margin + indent + available * side,
                 y: h + line.metrics.ascent,
                 span_offset: 0,
                 start: Some(0),
@@ -467,7 +470,8 @@ pub fn layout(
                 p.indent + *bullet_total_w
             }
         } else {
-            p.indent.max(0.)
+            // One that hangs out has more room than the others.
+            p.indent
         };
 
         let shaped = if body_text.is_empty() {
@@ -603,19 +607,13 @@ pub fn layout(
                 _ => 0.,
             };
             let col_left = b.x + col as f32 * width;
-            // For non-bullet hanging indent (negative indent), preserve first-line offset.
-            let hanging_no_bullet = if first && bullet_shaped.is_none() && p.indent < 0. {
-                p.indent
-            } else {
-                0.
-            };
             let x = col_left
                 + p.margin
                 + align
                 + if p.rtl {
-                    -trailing - hanging_no_bullet
+                    -trailing
                 } else if first {
-                    body_first_indent + hanging_no_bullet
+                    body_first_indent
                 } else {
                     0.
                 };

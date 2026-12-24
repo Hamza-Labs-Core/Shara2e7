@@ -17,6 +17,7 @@ import { FindBar } from "editor-find.slint";
 import { Ruler, GuideLine, Measure } from "guides.slint";
 import { Letters, ListFormat } from "letters.slint";
 import { ListMenu } from "lists.slint";
+import { ParagraphFormat, ParagraphMenu } from "paragraph.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { UnsavedQuestion } from "unsaved.slint";
@@ -59,6 +60,11 @@ export struct Selection {
     // the number of the first line.
     list: string, numbered: bool, list-level: int, list-can-sink: bool, list-can-rise: bool, list-number: int,
     alignment: int,
+    // The space between the lines, before and after a paragraph, and how far
+    // it and its first line are from the side, as the menu shows them. Empty
+    // when it is not the same for all.
+    // Lines can be of a height in points.
+    lines: string, lines-exact: bool, before: string, after: string, indent: string, first-line: string,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
     // Between the letters, in hundredths of a point, if they are not all joined.
@@ -671,7 +677,7 @@ export component EditorWindow inherits Window {
         root.help-waits = "";
         if root.update-installing { root.help-refused = true; return; }
         titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close();
+        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close();
         if root.help-blocked { root.help-waits = address; return; }
         root.help-page = address;
         root.link = address;
@@ -721,6 +727,21 @@ export component EditorWindow inherits Window {
     function format-list(what: string) {
         inline-input.tell();
         ListFormat.apply(what);
+        if root.writing-in != 0 { root.resume(); }
+    }
+    /// A click outside of the menu applies what is typed in it.
+    private property <bool> paragraph-open: paragraphs.is-open;
+    changed paragraph-open => {
+        if root.paragraph-open || ParagraphFormat.waiting-kind == "" { return; }
+        root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
+        ParagraphFormat.waiting-kind = "";
+        if root.paragraph-wrong != "" { root.error = root.paragraph-wrong; }
+    }
+    private property <string> paragraph-wrong;
+    function space-lines(value: string) {
+        if !root.formattable { root.read-only-notice = root.read-only; return; }
+        inline-input.tell();
+        ParagraphFormat.apply("lines", value);
         if root.writing-in != 0 { root.resume(); }
     }
     callback tab-level(bool) -> bool;
@@ -879,6 +900,10 @@ export component EditorWindow inherits Window {
         { id: 121, ar: "زيادة مستوى القائمة", en: "Increase list level", keys: "" },
         { id: 122, ar: "إنقاص مستوى القائمة", en: "Decrease list level", keys: "" },
         { id: 123, ar: "أنماط القوائم", en: "List styles", keys: "" },
+        { id: 124, ar: "تباعد الفقرة ومسافاتها البادئة", en: "Paragraph spacing and indents", keys: "" },
+        { id: 125, ar: "تباعد الأسطر: 1", en: "Line spacing: 1", keys: "" },
+        { id: 126, ar: "تباعد الأسطر: 1.5", en: "Line spacing: 1.5", keys: "" },
+        { id: 127, ar: "تباعد الأسطر: 2", en: "Line spacing: 2", keys: "" },
         { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
         { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
@@ -997,6 +1022,8 @@ export component EditorWindow inherits Window {
         else if id == 94 { format(Command.very-tight); } else if id == 120 { format-list("number:arabicPeriod"); }
         else if id == 121 { format-list("deeper"); } else if id == 122 { format-list("higher"); }
         else if id == 123 { if root.formattable { root.more-open = true; lists.show(); } }
+        else if id == 124 { if root.formattable { root.more-open = true; paragraphs.show(); } }
+        else if id == 125 { space-lines("1"); } else if id == 126 { space-lines("1.5"); } else if id == 127 { space-lines("2"); }
         else if id == 95 { format(Command.tight); }
         else if id == 96 { format(Command.normal-spacing); }
         else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
@@ -1323,6 +1350,7 @@ export component EditorWindow inherits Window {
                     spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { spacings.show(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.format(Command.bullet); } }
                     list-button := IconButton { icon: FormatIcons.numbering; directional: true; text: root.ui-rtl ? "أنماط القوائم" : "List styles"; checked: root.selection.numbered; enabled: root.formattable; clicked => { lists.show(); } }
+                    paragraph-button := IconButton { icon: SlideIcons.paragraph; directional: true; text: root.ui-rtl ? "الفقرة" : "Paragraph"; enabled: root.formattable; clicked => { inline-input.tell(); paragraphs.show(); } }
                     Separator {}
                     IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.rtl); } }
                     IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: (root.selection.shape || root.selection.table) && !root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.ltr); } }
@@ -1348,6 +1376,19 @@ export component EditorWindow inherits Window {
                                     if root.writing-in != 0 { root.resume(); }
                                     return true;
                                 }
+                            }
+                        }
+                    }
+                    paragraphs := PopupWindow {
+                        x: root.ui-rtl ? paragraph-button.x + paragraph-button.width - self.width : paragraph-button.x; y: 40px; width: 300px; height: 312px;
+                        close-policy: close-on-click-outside;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { paragraphs.close(); }
+                            ParagraphMenu {
+                                lines: root.selection.lines; exact: root.selection.lines-exact; before: root.selection.before; after: root.selection.after;
+                                indent: root.selection.indent; first-line: root.selection.first-line;
+                                enabled: root.formattable;
                             }
                         }
                     }

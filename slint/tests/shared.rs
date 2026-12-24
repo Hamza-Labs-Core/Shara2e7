@@ -461,6 +461,7 @@ fn the_keys_work_in_menus() {
         ("Change case", "UPPERCASE".into()),
         ("Letter spacing", "Very loose".into()),
         ("List styles", "No list".into()),
+        ("Paragraph", "Space before (pt)".into()),
         ("Shape", "Rounded rectangle".into()),
     ] {
         let there = || {

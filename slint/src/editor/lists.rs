@@ -316,7 +316,7 @@ pub(super) fn install(
 }
 
 /// Digits of an Arabic keyboard as those of a number.
-fn western(c: char) -> char {
+pub(super) fn western(c: char) -> char {
     match c {
         '٠'..='٩' => char::from_digit(c as u32 - '٠' as u32, 10).unwrap_or(c),
         '۰'..='۹' => char::from_digit(c as u32 - '۰' as u32, 10).unwrap_or(c),

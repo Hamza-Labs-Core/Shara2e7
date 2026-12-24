@@ -8,7 +8,7 @@ use crate::edit::{
     MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, ShapeKind,
     SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
-use crate::lists;
+use crate::{lists, paragraph};
 
 /// The pictures of a presentation while it becomes editable. One used on many
 /// slides is kept once.
@@ -409,6 +409,7 @@ pub(super) fn paragraphs(
                     "" if rtl => TextAlign::Right,
                     _ => TextAlign::Left,
                 },
+                space: paragraph::read(&props),
                 runs: p
                     .children()
                     .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))

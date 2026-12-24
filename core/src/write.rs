@@ -864,6 +864,9 @@ pub(crate) fn append_paragraphs_xml(
             r#"<a:p><a:pPr algn="{algn}"{rtl_attr}{}>"#,
             crate::lists::whole_attributes(&p.list)
         );
+        let space = crate::paragraph::fresh(p.space, Default::default());
+        *nodes = nodes.saturating_add(space.matches("<a:").count());
+        out.push_str(&space);
         out.push_str(&crate::lists::whole_mark(&p.list));
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
@@ -1128,6 +1131,7 @@ mod tests {
             rtl: false,
             list: crate::edit::ListItem::bullet(18.),
             align: TextAlign::Left,
+            space: Default::default(),
         };
         let too_many_runs = rs.add_element(
             0,
