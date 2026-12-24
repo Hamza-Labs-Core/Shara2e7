@@ -709,8 +709,16 @@ pub(super) fn write(
     el: &SlideElement,
     spell: Spell,
     worn: Option<&super::Worn>,
+    joints: [Option<usize>; 2],
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    for (tag, joint) in ["stCxn", "endCxn"].into_iter().zip(joints) {
+        if let Some(joint) = joint {
+            for n in object.descendants().filter(|n| n.tag() == tag) {
+                patch.attr(n, "idx", Some(&joint.to_string()));
+            }
+        }
+    }
     if let Some(worn) = worn {
         let body = object.child("txBody");
         let parts = [

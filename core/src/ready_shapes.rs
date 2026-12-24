@@ -284,7 +284,7 @@ impl Ready {
 
     /// What it looks like in a box.
     pub fn outline(&self, b: Box2) -> anyhow::Result<Vec<rosoom_core::Shape>> {
-        rosoom_core::preset(self.id(), b, &self.numbers())
+        layers(self.id(), b, &self.numbers())
     }
 
     fn numbers(&self) -> Vec<(&'static str, f64)> {
@@ -303,6 +303,29 @@ impl Ready {
             .ok()
             .filter(|area| area.w >= 1. && area.h >= 1.)
             .unwrap_or(b)
+    }
+
+    /// Where connectors can hold on to it.
+    pub(crate) fn joints(&self, b: Box2) -> Vec<Point> {
+        let shape = rosoom_core::preset_geometry(self.id(), b, &self.numbers());
+        let sites = shape.map(|shape| shape.sites).unwrap_or_default();
+        sites.into_iter().map(|site| (site.x, site.y)).collect()
+    }
+
+    /// The joint of another shape that takes the place of one of this shape:
+    /// the closest one, in a box that is as wide as it is high.
+    pub(crate) fn joint_in(&self, joint: usize, other: &Self) -> Option<usize> {
+        if self.kind == other.kind {
+            return Some(joint);
+        }
+        let b = Box2::new(0., 0., 100., 100.);
+        let joints = other.joints(b);
+        let Some((x, y)) = self.joints(b).get(joint).copied() else {
+            return Some(joint.min(joints.len().checked_sub(1)?));
+        };
+        let far = |at: &Point| (at.0 - x).hypot(at.1 - y);
+        let far = joints.iter().map(far).enumerate();
+        far.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
     }
 
     /// Where its handles are in a box of this size.
@@ -352,6 +375,38 @@ impl Ready {
         self.values = values.map(|value| value as i32);
         self
     }
+}
+
+/// The layers of a ready shape. Rosoom turns some shapes with equal sides, or
+/// leaves a part of their box empty. The standard has a joint at each of their
+/// corners, one after the other.
+pub(crate) fn layers(
+    id: &str,
+    b: Box2,
+    values: &[(&str, f64)],
+) -> anyhow::Result<Vec<rosoom_core::Shape>> {
+    let mut layers = rosoom_core::preset(id, b, values)?;
+    if matches!(id, "pentagon" | "heptagon" | "decagon" | "dodecagon") {
+        let mut corners = rosoom_core::preset_geometry(id, b, values)?.sites;
+        if id == "pentagon" && corners.len() == 6 {
+            // The middle of the lower side.
+            corners.remove(3);
+        }
+        let mut path = rosoom_core::PathBuilder::new();
+        for (i, corner) in corners.iter().enumerate() {
+            if i == 0 {
+                path.move_to(corner.x, corner.y);
+            } else {
+                path.line_to(corner.x, corner.y);
+            }
+        }
+        path.close();
+        layers.truncate(1);
+        if let (Some(layer), Some(path)) = (layers.first_mut(), path.finish()) {
+            layer.path = path;
+        }
+    }
+    Ok(layers)
 }
 
 fn wide((w, h): Point) -> (f64, f64) {
@@ -449,6 +504,29 @@ mod tests {
             let named = families().iter().flat_map(|f| &f.shapes);
             let named = named.filter(|named| named.shape == shape).count();
             assert_eq!(named, usize::from(!shape.is_line()), "{}", kind.id);
+        }
+    }
+
+    /// They stand upright and fill their box.
+    #[test]
+    fn shapes_with_equal_sides_are_as_the_standard_draws_them() {
+        let b = Box2::new(10., 20., 200., 100.);
+        for (id, corners, x, y) in [
+            ("pentagon", 5, 110., 20.),
+            ("heptagon", 7, 110., 20.),
+            ("decagon", 10, 10., 70.),
+            ("dodecagon", 12, 10. + 200. * 7906. / 21600., 20.),
+        ] {
+            let layers = Ready::find(id).unwrap().outline(b).unwrap();
+            assert_eq!(layers.len(), 1, "{id}");
+            let points = layers[0].path.points();
+            assert_eq!(points.len(), corners, "{id}");
+            let there =
+                |p: &rosoom_core::usvg::tiny_skia_path::Point| (p.x - x).hypot(p.y - y) < 0.1;
+            assert!(points.iter().any(there), "{id} {points:?}");
+            let all = layers[0].path.bounds();
+            assert!((all.width() - 200.).abs() < 0.2, "{id} {all:?}");
+            assert!((all.height() - 100.).abs() < 0.2, "{id} {all:?}");
         }
     }
 

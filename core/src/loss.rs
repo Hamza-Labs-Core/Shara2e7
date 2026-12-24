@@ -679,7 +679,10 @@ impl Scan<'_> {
                 return;
             }
             "gd" if parent == "avLst" => {
+                // Pictures and connectors get the usual outline.
+                let own = |shape: &N| shape.ancestors().nth(2).is_some_and(|n| n.tag() == "sp");
                 let shape = n.ancestors().nth(2).filter(|n| n.tag() == "prstGeom");
+                let shape = shape.filter(own);
                 if !shape.is_some_and(crate::edit::Ready::reads_all) {
                     self.lost(ShapeDetails);
                 }

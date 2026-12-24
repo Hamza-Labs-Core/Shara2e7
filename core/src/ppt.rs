@@ -884,7 +884,13 @@ impl ContextP<'_> {
                             _ => "otherStyle",
                         });
                         text_start = Some(s.page.items.len());
-                        let area = Ready::read(geom).map_or(b, |shape| shape.text_area(b));
+                        let mut area = Ready::read(geom).map_or(b, |shape| shape.text_area(b));
+                        // Text is not mirrored with its shape: it only turns,
+                        // and has the room where the mirrored shape has it.
+                        let whole = parent.pre_concat(tr);
+                        if whole.sx * whole.sy - whole.kx * whole.ky < 0. {
+                            area.x = 2. * cx - area.x - area.w;
+                        }
                         self.text(
                             chain.map(|c| c.child("txBody")),
                             style,

@@ -178,11 +178,11 @@ fn a_shape_gets_another_form() {
 fn a_yellow_handle_is_pulled_with_the_pointer() {
     let ui = window(false);
     ui.invoke_action(Command::Rounded);
-    ui.invoke_bounds(300., 200., 240., 120.);
+    ui.invoke_bounds(300., 150., 240., 240.);
     settle();
     let was = handles(&ui);
     assert_eq!(was.len(), 1);
-    assert!((was[0].0 - 320.).abs() < 0.1 && (was[0].1 - 200.).abs() < 0.1);
+    assert!((was[0].0 - 340.).abs() < 0.1 && (was[0].1 - 150.).abs() < 0.1);
     let unit = {
         on_window(&ui, was[0]);
         unit(&ui)
@@ -217,9 +217,24 @@ fn a_yellow_handle_is_pulled_with_the_pointer() {
     let now = handles(&ui);
     assert!((now[0].0 - was[0].0 - 30.).abs() < 1., "{was:?} {now:?}");
     let s = ui.get_selection();
-    assert_eq!((s.left, s.top, s.w, s.h), (300., 200., 240., 120.));
+    assert_eq!((s.left, s.top, s.w, s.h), (300., 150., 240., 240.));
     ui.invoke_action(Command::Undo);
     assert_eq!(handles(&ui), was);
+}
+
+#[test]
+fn a_yellow_handle_leaves_the_size_handle_free() {
+    let ui = window(false);
+    let shapes = ui.global::<ReadyShapes>();
+    shapes.invoke_insert("triangle".into());
+    ui.invoke_bounds(300., 150., 240., 240.);
+    let at = shapes.get_handles().row_data(0).unwrap();
+    assert!((at.x - 420.).abs() < 0.1 && (at.y - 150.).abs() < 0.1);
+    let (x, y) = (at.x, at.y);
+    let shown = shapes.invoke_shown(at, 1.);
+    assert!((shown.x - 420.).abs() < 0.1 && (shown.y - 163.).abs() < 0.1);
+    assert_eq!(shapes.invoke_handle_at(x, y, 1.), -1);
+    assert_eq!(shapes.invoke_handle_at(shown.x, shown.y, 1.), 0);
 }
 
 #[test]

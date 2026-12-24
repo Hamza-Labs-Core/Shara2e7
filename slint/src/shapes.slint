@@ -24,7 +24,10 @@ export global ReadyShapes {
     callback change(string);
     /// The handles of the chosen shape.
     in property <[ShapeHandle]> handles;
-    /// The handle that is this near to a place, or -1.
+    /// Where a handle is shown, with the length of a pixel on the slide:
+    /// beside the handles that change the size.
+    pure callback shown(ShapeHandle, float) -> ShapeHandle;
+    /// The handle at a place, with the length of a pixel, or -1.
     pure callback handle-at(float, float, float) -> int;
     pure callback pulled(int, float, float) -> PulledShape;
     callback pull(int, float, float);

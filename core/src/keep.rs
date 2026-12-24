@@ -125,6 +125,14 @@ pub(crate) struct ElementOrigin {
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,
     pub(crate) placeholder: bool,
+    /// Its number on the slide.
+    pub(crate) number: String,
+    /// What the start and the end of a connector hold on to: the number of the
+    /// object, and which of its joints.
+    pub(crate) holds: [Option<(String, usize)>; 2],
+    /// The file does not want its form changed, or its handles used.
+    pub(crate) one_form: bool,
+    pub(crate) no_handles: bool,
 }
 
 /// A group as it was opened.

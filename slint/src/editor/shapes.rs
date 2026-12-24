@@ -276,7 +276,7 @@ impl State {
         Ok(())
     }
 
-    fn pull(&mut self, which: usize, to: (f32, f32)) -> Result<()> {
+    fn pull_yellow(&mut self, which: usize, to: (f32, f32)) -> Result<()> {
         let id = self.element()?.id;
         self.deck.pull_handle(self.index, id, which, to)
     }
@@ -284,7 +284,7 @@ impl State {
     fn nudge_handle(&mut self, which: usize, dx: f32, dy: f32) -> Result<()> {
         let at = self.element()?.handles().get(which).copied();
         let (x, y) = at.context("no such handle")?;
-        self.pull(which, (x + dx, y + dy))
+        self.pull_yellow(which, (x + dx, y + dy))
     }
 
     /// The shape while a handle is pulled.
@@ -300,12 +300,22 @@ impl State {
         Some(PulledShape { lines, x, y })
     }
 
-    fn handle_at(&self, x: f32, y: f32, within: f32) -> Option<usize> {
-        let far = |at: &(f32, f32)| (at.0 - x).hypot(at.1 - y);
+    /// Where a handle is shown, with the length of a pixel on the slide: it
+    /// leaves room for the handles that change the size.
+    fn shown(&self, at: (f32, f32), pixel: f32) -> (f32, f32) {
+        let el = self.element();
+        el.map_or(at, |el| el.handle_beside(at, 13. * pixel))
+    }
+
+    fn handle_at(&self, x: f32, y: f32, pixel: f32) -> Option<usize> {
+        let far = |at: &(f32, f32)| {
+            let at = self.shown(*at, pixel);
+            (at.0 - x).hypot(at.1 - y)
+        };
         let handles = self.element().ok()?.handles();
         let near = handles.iter().map(far).enumerate();
         let near = near.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (near.1 <= within).then_some(near.0)
+        (near.1 <= 7. * pixel).then_some(near.0)
     }
 }
 
@@ -340,10 +350,19 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         }
     });
     let shared = state.clone();
-    shapes.on_handle_at(move |x, y, within| {
+    shapes.on_handle_at(move |x, y, pixel| {
         let state = shared.try_borrow();
-        let near = state.ok().and_then(|s| s.handle_at(x, y, within));
+        let near = state.ok().and_then(|s| s.handle_at(x, y, pixel));
         near.map_or(-1, |i| i as i32)
+    });
+    let shared = state.clone();
+    shapes.on_shown(move |at, pixel| {
+        let state = shared.try_borrow();
+        let place = state.map_or((at.x, at.y), |s| s.shown((at.x, at.y), pixel));
+        ShapeHandle {
+            x: place.0,
+            y: place.1,
+        }
     });
     let shared = state.clone();
     shapes.on_pulled(move |which, x, y| {
@@ -358,7 +377,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     let weak = ui.as_weak();
     shapes.on_pull(move |which, x, y| {
         if let (Some(ui), Ok(which)) = (ready(&weak), usize::try_from(which)) {
-            update(&ui, &shared, true, |s| s.pull(which, (x, y)));
+            update(&ui, &shared, true, |s| s.pull_yellow(which, (x, y)));
         }
     });
     let shared = state.clone();

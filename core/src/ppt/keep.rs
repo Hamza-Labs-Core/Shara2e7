@@ -285,6 +285,12 @@ impl<'a> Reader<'a> {
                 hidden,
             }
         });
+        let joints = n.child("nvCxnSpPr").child("cNvCxnSpPr");
+        let holds = ["stCxn", "endCxn"].map(|end| {
+            let to = Some(joints.child(end)).filter(Node::is_element)?;
+            Some((to.a("id").to_owned(), to.a("idx").parse().ok()?))
+        });
+        let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
         self.elements.push(SlideElement {
             id: 0,
             bounds,
@@ -303,6 +309,10 @@ impl<'a> Reader<'a> {
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),
+                number: n.find("cNvPr").a("id").to_owned(),
+                holds,
+                one_form: locks.yes("noChangeShapeType"),
+                no_handles: locks.yes("noAdjustHandles"),
             }),
             kind,
             keep_look: false,

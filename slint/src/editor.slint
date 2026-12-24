@@ -1768,10 +1768,15 @@ export component EditorWindow inherits Window {
                             // gives, and the handle that a press would take.
                             property <int> yellow: -1;
                             property <bool> yellow-moved: yellow >= 0 && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 2px;
+                            // Where in the handle the pointer took it.
+                            property <float> grab-x;
+                            property <float> grab-y;
+                            property <float> yellow-x: (self.mouse-x - slide.x) / stage.unit - grab-x;
+                            property <float> yellow-y: (self.mouse-y - slide.y) / stage.unit - grab-y;
                             property <PulledShape> pulled: yellow-moved
-                                ? ReadyShapes.pulled(yellow, (self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit) : { lines: "", x: 0, y: 0 };
+                                ? ReadyShapes.pulled(yellow, yellow-x, yellow-y) : { lines: "", x: 0, y: 0 };
                             property <int> near-yellow: root.handles-shown && self.has-hover && !self.pressed
-                                ? ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 7px / stage.unit) : -1;
+                                ? ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 1px / stage.unit) : -1;
                             // Escape ended the drag, and the button is still down.
                             property <bool> let-go;
                             property <bool> guide-upright;
@@ -1845,8 +1850,13 @@ export component EditorWindow inherits Window {
                                     linking = root.read-only || e.modifiers.control || e.modifiers.meta;
                                     if linking { moving = false; return; }
                                     if root.handles-shown && !e.modifiers.shift && e.button == PointerEventButton.left {
-                                        yellow = ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 7px / stage.unit);
-                                        if yellow >= 0 { moving = false; return; }
+                                        yellow = ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 1px / stage.unit);
+                                        if yellow >= 0 {
+                                            grab-x = (self.mouse-x - slide.x) / stage.unit - ReadyShapes.handles[yellow].x;
+                                            grab-y = (self.mouse-y - slide.y) / stage.unit - ReadyShapes.handles[yellow].y;
+                                            moving = false;
+                                            return;
+                                        }
                                     }
                                     if root.selection.active {
                                         if abs(abs(rx) - root.selection.w / 2) * stage.unit <= 6px &&
@@ -1885,7 +1895,7 @@ export component EditorWindow inherits Window {
                                     return;
                                 }
                                 if e.kind == PointerEventKind.up && yellow >= 0 {
-                                    if yellow-moved { ReadyShapes.pull(yellow, (self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
+                                    if yellow-moved { ReadyShapes.pull(yellow, yellow-x, yellow-y); }
                                     yellow = -1;
                                     return;
                                 }
@@ -2112,10 +2122,11 @@ export component EditorWindow inherits Window {
                         for place[i] in root.handles-shown && !drag.dragged ? ReadyShapes.handles : []: Rectangle {
                             property <bool> pulled: drag.yellow-moved && drag.yellow == i;
                             property <bool> held: handle-scope.has-focus && handle-scope.held == i;
+                            property <ShapeHandle> at: ReadyShapes.shown(self.pulled ? { x: drag.pulled.x, y: drag.pulled.y } : place, 1px / stage.unit);
                             visible: !drag.yellow-moved || self.pulled;
                             width: self.held ? 14px : 10px; height: self.width; border-radius: self.width / 2;
-                            x: slide.x + (self.pulled ? drag.pulled.x : place.x) * stage.unit - self.width / 2;
-                            y: slide.y + (self.pulled ? drag.pulled.y : place.y) * stage.unit - self.height / 2;
+                            x: slide.x + self.at.x * stage.unit - self.width / 2;
+                            y: slide.y + self.at.y * stage.unit - self.height / 2;
                             background: #ffc83d;
                             border-width: self.held ? 3px : 1px; border-color: self.held ? Tokens.focus : #6b4a00;
                         }
@@ -2124,10 +2135,11 @@ export component EditorWindow inherits Window {
                             property <int> held;
                             property <int> count: ReadyShapes.handles.length;
                             property <ShapeHandle> place: ReadyShapes.handles[self.held];
+                            property <ShapeHandle> at: ReadyShapes.shown(self.place, 1px / stage.unit);
                             property <float> step;
                             width: 14px; height: 14px;
-                            x: slide.x + self.place.x * stage.unit - 7px;
-                            y: slide.y + self.place.y * stage.unit - 7px;
+                            x: slide.x + self.at.x * stage.unit - 7px;
+                            y: slide.y + self.at.y * stage.unit - 7px;
                             focus-on-click: false;
                             enabled: root.handles-shown;
                             visible: self.enabled;

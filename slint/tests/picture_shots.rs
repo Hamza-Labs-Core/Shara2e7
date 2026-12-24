@@ -275,6 +275,9 @@ fn text_format(dir: &Path, docs: &Path) {
         spelling(&ui, dir, lang);
         text_boxes(&ui, dir, lang);
         ready_shapes(&ui, dir, lang);
+        if lang == "en" {
+            every_shape(&ui, dir);
+        }
         ui.hide().unwrap();
     }
 }
@@ -792,6 +795,31 @@ fn ready_shapes(ui: &EditorWindow, dir: &Path, lang: &str) {
     click(ui, menu);
     shoot(ui, dir, &format!("shapes-{lang}"));
     escape(ui);
+}
+
+/// All shapes of the gallery in its order, 40 on a slide.
+fn every_shape(ui: &EditorWindow, dir: &Path) {
+    use shara2e7_slint::{Command, ReadyShapes};
+    let open = ui.get_inspector_open();
+    ui.set_inspector_open(false);
+    let shapes = shara2e7_core::edit::families().iter();
+    let shapes: Vec<_> = shapes.flat_map(|family| &family.shapes).collect();
+    for (page, shapes) in shapes.chunks(40).enumerate() {
+        ui.invoke_action(Command::Blank);
+        for (i, named) in shapes.iter().enumerate() {
+            ui.global::<ReadyShapes>()
+                .invoke_insert(named.shape.id().into());
+            let s = ui.get_selection();
+            let by = 100. / s.w.max(s.h);
+            let (w, h) = (s.w * by, s.h * by);
+            let (x, y) = (90. + 157. * (i % 8) as f32, 80. + 140. * (i / 8) as f32);
+            ui.invoke_bounds(x - w / 2., y - h / 2., w, h);
+        }
+        // Nothing is chosen, so that no frame hides anything.
+        ui.invoke_sweep(1., 1., 2., 2., false);
+        shoot(ui, dir, &format!("all-shapes-{}", page + 1));
+    }
+    ui.set_inspector_open(open);
 }
 
 /// Two texts, one with more space between its lines and paragraphs, and the

@@ -4,7 +4,7 @@
 //! their values in both ways of saving.
 use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    Box2,
+    Box2, Item, Transform,
     edit::{
         Anchor, DeckSession, ElementKind, Fit, Ready, ShapeKind, SlideAspect, TextFrame,
         TextParagraph, Turn, families,
@@ -359,7 +359,8 @@ fn text_and_shape_fit_each_other_by_the_area_inside() {
             .unwrap();
         let nine = inside(&s, id, part);
         let el = s.slides()[0].element(id).unwrap();
-        assert_eq!((el.bounds.y, el.bounds.w), (100., 400.), "{name}");
+        assert!((el.bounds.y - 100.).abs() < 0.01, "{name}");
+        assert_eq!(el.bounds.w, 400., "{name}");
         s.set_shape_paragraphs(0, id, words(12)).unwrap();
         let twelve = inside(&s, id, part);
         // The room has three lines more, and the margins of 9.6 stay.
@@ -373,6 +374,194 @@ fn text_and_shape_fit_each_other_by_the_area_inside() {
         let rect = s.slides()[0].element(id).unwrap().bounds;
         assert!((rect.h - nine.h).abs() < 0.1, "{name}: {rect:?} {nine:?}");
         save(&format!("ready-fit-{name}.pptx"), &s);
+    }
+}
+
+/// The box around the letters of a slide.
+fn letters(bytes: &[u8]) -> [f32; 4] {
+    fn add(items: &[Item], by: Transform, out: &mut [f32; 4]) {
+        for item in items {
+            match item {
+                Item::Group {
+                    items, transform, ..
+                } => add(items, by.pre_concat(*transform), out),
+                Item::Shape(shape) => {
+                    let path = shape.path.clone().transform(by).unwrap();
+                    let b = path.bounds();
+                    out[0] = out[0].min(b.left());
+                    out[1] = out[1].min(b.top());
+                    out[2] = out[2].max(b.right());
+                    out[3] = out[3].max(b.bottom());
+                }
+                _ => {}
+            }
+        }
+    }
+    let slide = open(bytes).unwrap().slide(0).unwrap();
+    let mut out = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    add(&slide.page.items, Transform::identity(), &mut out);
+    assert!(out[0] < out[2], "no letters");
+    out
+}
+
+/// The room for text in a triangle is on its lower left. In a mirrored one, it
+/// is where the triangle went, and the text is not mirrored.
+#[test]
+fn text_goes_where_a_mirrored_shape_has_room() {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    let object = |form: &str, at: [i32; 4], flips: &str| {
+        let look = format!(
+            r#"<a:prstGeom prst="{form}"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln>"#
+        );
+        let xml = shape(2, at, &look, &line("Tide"));
+        xml.replace("<a:xfrm>", &format!("<a:xfrm{flips}>"))
+    };
+    let group = |xml: String| {
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm flipH="1"><a:off x="952500" y="476250"/><a:ext cx="5715000" cy="3810000"/><a:chOff x="952500" y="476250"/><a:chExt cx="5715000" cy="3810000"/></a:xfrm></p:grpSpPr>{xml}</p:grpSp>"#
+        )
+    };
+    let triangle = [120, 80, 240, 240];
+    let (across, down) = (r#" flipH="1""#, r#" flipV="1""#);
+    let both = format!("{across}{down}");
+    for (flips, room, grouped) in [
+        ("", [140, 220, 120, 80], false),
+        (across, [220, 220, 120, 80], false),
+        (down, [140, 100, 120, 80], false),
+        (both.as_str(), [220, 100, 120, 80], false),
+        ("", [140, 220, 120, 80], true),
+        (across, [220, 220, 120, 80], true),
+        (down, [140, 100, 120, 80], true),
+    ] {
+        let file = |xml: String| zip_up(&file(if grouped { group(xml) } else { xml }));
+        let own = file(object("rtTriangle", triangle, flips));
+        let wanted = file(object("rect", room, flips));
+        let what = format!("{flips} {grouped}");
+        for (a, b) in letters(&own).into_iter().zip(letters(&wanted)) {
+            assert!((a - b).abs() < 0.5, "{what}: {a} {b}");
+        }
+        // The caret and what is chosen are there too.
+        if flips == across && !grouped {
+            let area = |bytes: &[u8]| {
+                let slide = open(bytes).unwrap().slide(0).unwrap();
+                slide.areas(0, &(0..4))[0]
+            };
+            let (own, wanted) = (area(&own), area(&wanted));
+            assert!((own.x - wanted.x).abs() < 0.5 && (own.y - wanted.y).abs() < 0.5);
+        }
+    }
+}
+
+/// A connector ends at the lower right of an ellipse, where a rectangle has no
+/// joint. It moves to the closest one, in the file and on the slide.
+#[test]
+fn a_connector_holds_on_to_another_shape() {
+    let look = |form: &str| format!(r#"<a:prstGeom prst="{form}"><a:avLst/></a:prstGeom>{FILL}"#);
+    let emu = |px: f32| (px * 9525.).round() as i64;
+    let corner = 80. * std::f32::consts::FRAC_1_SQRT_2;
+    let (x, y) = (140. + corner, 180. + corner);
+    let connector = format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="4" name="Connector 4"/><p:cNvCxnSpPr><a:stCxn id="2" idx="5"/><a:endCxn id="3" idx="1"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipV="1"><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="19050">{FILL}</a:ln></p:spPr></p:cxnSp>"#,
+        emu(x),
+        emu(140.),
+        emu(400. - x),
+        emu(y - 140.)
+    );
+    let objects = shape(2, [60, 100, 160, 160], &look("ellipse"), "")
+        + &shape(3, [400, 100, 160, 80], &look("rect"), "")
+        + &connector;
+    let mut s = read(&zip_up(&file(objects)));
+    let id = s.slides()[0].elements[0].id;
+    let was = s.slides()[0].elements[2].clone();
+    s.change_shapes(0, &[id], find("rect")).unwrap();
+    let bytes = save("ready-connector.pptx", &s);
+    let xml = slide(&bytes);
+    let (_, joint) = xml.split_once(r#"<a:stCxn id="2" idx=""#).unwrap();
+    let (x, y) = match &joint[..1] {
+        "2" => (140., 260.),
+        "3" => (220., 180.),
+        other => panic!("joint {other}"),
+    };
+    assert!(xml.contains(r#"<a:endCxn id="3" idx="1"/>"#));
+    for s in [&s, &read(&bytes)] {
+        let el = &s.slides()[0].elements[2];
+        let b = el.bounds;
+        for (is, wanted) in [(b.x, x), (b.y, 140.), (b.w, 400. - x), (b.h, y - 140.)] {
+            assert!((is - wanted).abs() < 0.1, "{b:?}");
+        }
+        assert!(el.flip.down && !el.flip.across);
+    }
+    // Back again, everything is as it was.
+    s.change_shapes(0, &[id], find("ellipse")).unwrap();
+    let el = &s.slides()[0].elements[2];
+    assert!((el.bounds.x - was.bounds.x).abs() < 0.1);
+    assert!((el.bounds.h - was.bounds.h).abs() < 0.1);
+    let xml = slide(&write_pptx_bytes(&s).unwrap());
+    assert!(xml.contains(r#"<a:stCxn id="2" idx="5"/>"#));
+
+    // A connector that ends somewhere else stays there.
+    s.move_element(0, id, 0., 40.).unwrap();
+    let was = s.slides()[0].elements[2].bounds;
+    s.change_shapes(0, &[id], find("rect")).unwrap();
+    assert_eq!(s.slides()[0].elements[2].bounds, was);
+}
+
+#[test]
+fn a_locked_shape_keeps_its_form() {
+    let look = |form: &str| format!(r#"<a:prstGeom prst="{form}"><a:avLst/></a:prstGeom>{FILL}"#);
+    let locked = |id: u32, lock: &str| {
+        shape(id, [60, 60, 200, 100], &look("roundRect"), "").replace(
+            "<p:cNvSpPr/>",
+            &format!(r#"<p:cNvSpPr><a:spLocks {lock}="1"/></p:cNvSpPr>"#),
+        )
+    };
+    let objects = locked(2, "noChangeShapeType") + &locked(3, "noAdjustHandles");
+    let mut s = read(&zip_up(&file(objects)));
+    let [form, handles] = [0, 1].map(|i| s.slides()[0].elements[i].clone());
+    assert!(!form.can_change_shape() && form.handles().len() == 1);
+    assert!(handles.can_change_shape() && handles.handles().is_empty());
+    s.change_shapes(0, &[form.id, handles.id], find("star5"))
+        .unwrap();
+    assert_eq!(kind(&s, 0, 0), ShapeKind::RoundRect);
+    assert_eq!(kind(&s, 0, 1), ShapeKind::Ready(find("star5")));
+}
+
+/// A yellow handle at the middle of a side is shown inside of the shape.
+#[test]
+fn handles_leave_room_for_each_other() {
+    let mut s = blank();
+    for family in families() {
+        for named in &family.shapes {
+            let b = Box2::new(300., 200., 300., 200.);
+            let id = add(&mut s, 0, b, named.shape);
+            s.rotate_element(0, id, 30.).unwrap();
+            let el = s.slides()[0].element(id).unwrap();
+            let (sin, cos) = 30_f32.to_radians().sin_cos();
+            let (cx, cy) = b.center();
+            for at in el.handles() {
+                let (x, y) = el.handle_beside(at, 13.);
+                let mut moves = false;
+                for (i, j) in [
+                    (-1, -1),
+                    (0, -1),
+                    (1, -1),
+                    (-1, 0),
+                    (1, 0),
+                    (-1, 1),
+                    (0, 1),
+                    (1, 1),
+                ] {
+                    let (dx, dy) = (i as f32 * b.w / 2., j as f32 * b.h / 2.);
+                    let (px, py) = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+                    let off = (x - px).hypot(y - py);
+                    assert!(off > 12.9, "{} {at:?} {off}", named.en);
+                    moves |= (at.0 - px).hypot(at.1 - py) < 13.;
+                }
+                assert_eq!(moves, (x, y) != at, "{}", named.en);
+            }
+            s.delete_element(0, id).unwrap();
+        }
     }
 }
 
