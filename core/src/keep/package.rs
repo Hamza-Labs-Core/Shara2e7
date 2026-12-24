@@ -247,8 +247,9 @@ pub(super) struct Package<'a> {
     pub(super) away: super::Places,
     masters: Vec<String>,
     /// The numbers the table styles of other presentations have in this one, by
-    /// the slide whose look they keep. None for those without a description.
-    pub(super) styles: HashMap<(usize, String, String), Option<String>>,
+    /// the slide whose look they keep. None for those without a description. Also
+    /// whether a picture in it stays behind.
+    pub(super) styles: HashMap<(usize, String, String), (Option<String>, bool)>,
     reachable: HashSet<String>,
     /// The slide that is being written, by its place.
     pub(super) slide: Option<usize>,
@@ -346,12 +347,8 @@ impl<'a> Package<'a> {
 
     pub(super) fn set_relations(&mut self, path: &str, rels: &[Rel]) -> Result<()> {
         // Their order says nothing, so the file keeps its own.
-        let same = match relations(&self.parts, path) {
-            Ok(old) => old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)),
-            // A damaged list stays as it is until there is something to put in.
-            Err(_) => rels.is_empty(),
-        };
-        if same {
+        let old = relations(&self.parts, path)?;
+        if old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)) {
             return Ok(());
         }
         let xml = rels_xml(path, rels);
