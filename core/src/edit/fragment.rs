@@ -368,6 +368,7 @@ impl DeckSession {
             origin: slide.origin.clone(),
             layout: slide.layout.clone(),
             missed: vec![],
+            moved: false,
         };
         self.carry(vec![copy], "objects")
     }
@@ -434,13 +435,6 @@ impl DeckSession {
             // Animations and comments were not copied with them.
             missed.retain(|(_, kind)| matches!(kind, LossKind::Links | LossKind::Fields));
         }
-        // Beside the slide it was copied from, a copy has no remarks of its own.
-        let here = crate::keep::places(self);
-        missed.retain(|(i, kind)| {
-            let from = own.as_ref().and_then(|own| own.get(*i)?.origin.get());
-            let stays = from.is_some_and(|o| here.contains(&(o.deck.key(), o.path.clone())));
-            *kind != LossKind::Comments || !stays
-        });
         missed.extend(self.replaced(own.as_deref().filter(|_| !objects).unwrap_or(&[])));
         missed.sort_unstable();
         missed.dedup();
@@ -544,6 +538,7 @@ impl DeckSession {
                         s.slides[at].fade = slide.fade;
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
+                        s.slides[at].moved = true;
                         s.slides[at].origin = slide.origin;
                         s.slides[at].layout = slide.layout;
                         s.place_elements(at, slide.elements, dx, dy)?;

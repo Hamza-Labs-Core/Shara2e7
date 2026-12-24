@@ -2,6 +2,7 @@
 //! Saving into the presentation a session was opened from. What was not
 //! edited is written back as it was, and an edit changes only its own part of
 //! an object, so that the rest of the file survives.
+mod comments;
 mod content;
 mod package;
 mod patch;
@@ -256,6 +257,8 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
         slide::write(session, slide, name, *own, &layout, &mut package)?;
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
+    let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
+    package.moved = moved.map(|(_, name)| name.clone()).collect();
     package.close(&names)
 }
 
