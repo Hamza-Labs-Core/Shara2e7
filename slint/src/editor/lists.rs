@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Lists while people write: signs, numbers, levels, and what the clipboard
 //! brings and takes.
-use super::{part::body, *};
+use super::*;
 use crate::{ListFormat, clipboard::Clipboard};
 use shara2e7_core::edit::{
     Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html, lines_of, numbers, part_of,
