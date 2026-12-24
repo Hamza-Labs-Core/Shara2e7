@@ -32,6 +32,8 @@ nosos-spell={git="https://github.com/Hamza-Labs-Core/Nosos",rev="b0f89f03507a5ba
 
 # A colour from the screen, with the tool that the system has for it.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Reads and sets the mark of a downloaded file. The update has it already.
+xattr="1"
 block2="0.6"
 objc2-app-kit={version="0.3",default-features=false,features=["std","NSColor","NSColorSampler","NSColorSpace","block2","objc2-core-foundation"]}
 
