@@ -69,6 +69,7 @@ fn describe_runs(runs: &[&TextRun], s: &mut Selection) {
     // As PowerPoint has it: the smallest one, with a plus.
     s.size = runs.iter().map(|run| run.font_size).fold(400., f32::min);
     s.mixed_size = differ(runs, |run| run.font_size);
+    spelling::describe(runs, s);
 }
 
 /// What the controls for lines show.
@@ -102,6 +103,7 @@ impl State {
         }
         self.part = part;
         self.next = None;
+        self.spelling.typing = false;
         true
     }
 
@@ -208,6 +210,7 @@ impl State {
             look.clone().or_else(|| look_at(&lines, at))
         });
         let lines = type_text(&lines, &typed, look)?;
+        self.spelling.typing = true;
         // A new line goes on in the look of the one before, also when it
         // starts with letters of another look. A blank one has it already.
         let blank = lines[lines_of(&lines, &(caret..caret))]
@@ -343,8 +346,14 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         if s.reading() {
             return;
         }
+        let typing = s.spelling.typing;
         if s.choose_part(part) {
             s.sync(&ui);
+            // The word that was typed last is checked now.
+            if typing {
+                drop(s);
+                ui.invoke_refresh();
+            }
         } else {
             s.show_on_slide(&ui);
         }

@@ -1176,6 +1176,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             baseline: 0,
             spacing: 0,
             highlight: None,
+            proofing: Default::default(),
             font_size: 26.0,
             color: [180, 20, 30, 255],
         }],

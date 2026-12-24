@@ -5,8 +5,8 @@ use super::*;
 use crate::edit::{
     Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX,
-    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, ShapeKind,
-    SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, Proofing,
+    ShapeKind, SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
 use crate::{lists, paragraph};
 
@@ -391,6 +391,7 @@ pub(super) fn paragraphs(
                 baseline: baseline(&end),
                 spacing: spacing(&end),
                 highlight: highlight(theme, &end),
+                proofing: Proofing::read(attr(&end, "lang"), attr(&end, "noProof")),
                 font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
                 color: end
                     .into_iter()
@@ -437,6 +438,7 @@ pub(super) fn paragraphs(
                             baseline: baseline(&pr),
                             spacing: spacing(&pr),
                             highlight: highlight(theme, &pr),
+                            proofing: Proofing::read(attr(&pr, "lang"), attr(&pr, "noProof")),
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
                             color: pr
                                 .into_iter()

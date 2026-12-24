@@ -14,6 +14,8 @@ pub(super) struct PptxSource {
     pub(super) slides: Vec<Option<String>>,
     targets: HashMap<String, usize>,
     table_styles_path: String,
+    /// The language of new text.
+    language: Option<Arc<str>>,
 }
 
 impl PptxSource {
@@ -35,6 +37,7 @@ impl PptxSource {
         let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
             page: Page::new("", 960., 540.),
             notes: String::new(),
+            languages: vec![],
             hidden: false,
             paragraphs: vec![],
             jumps: vec![],
@@ -128,17 +131,11 @@ impl PptxSource {
             ensure!(layers[2].tag() == "sld", "invalid slide");
             s.hidden = matches!(layers[2].a("show"), "0" | "false");
             let notes = xml(&self.parts, sr.path("notesSlide"), &mut b)?;
-            s.notes = notes
+            let paragraphs = notes
                 .descendants()
                 .filter(|n| n.tag() == "sp" && matches!(n.find("ph").a("type"), "" | "body"))
-                .flat_map(|n| {
-                    n.child("txBody")
-                        .children()
-                        .filter(|p| p.tag() == "p")
-                        .map(crate::keep::spoken)
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+                .flat_map(|n| n.child("txBody").children().filter(|p| p.tag() == "p"));
+            (s.notes, s.languages) = crate::keep::languages::read(paragraphs);
             apply_color_maps(&mut theme, layers);
             let trees = layers.map(|n| n.child("cSld").child("spTree"));
             let rels = [&mr, &lr, &sr];
@@ -338,6 +335,9 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     } else {
         table_path.to_owned()
     };
+    let styles = root.child("defaultTextStyle");
+    let new_text = ["lvl1pPr", "defPPr"].map(|tag| styles.child(tag).child("defRPr"));
+    let language = crate::proofing::Proofing::read(attr(&new_text, "lang"), "").language;
     // Validate tableStyles XML once at open time.
     let _ = xml(&parts, &table_styles_path, &mut b)?;
 
@@ -462,6 +462,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             slides: slide_paths,
             targets,
             table_styles_path,
+            language,
         }),
     ))
 }

@@ -542,6 +542,7 @@ impl PptxSource {
             .find(Node::is_element);
         let (elements, groups) = (reader.elements, reader.groups);
         let hidden = matches!(slide.a("show"), "0" | "false");
+        let drawn = deck.slide(index);
         let background = bg.map_or([255; 4], |bg| ground(&theme, bg));
         let opened = EditableSlide {
             id: 0,
@@ -556,7 +557,9 @@ impl PptxSource {
                 path: path.into(),
                 hidden,
                 background,
-                notes: deck.slide(index).map_or(String::new(), |s| s.notes.clone()),
+                notes: drawn.as_ref().map_or(String::new(), |s| s.notes.clone()),
+                languages: drawn.map_or(vec![], |s| s.languages.clone()),
+                language: self.language.clone(),
             }),
             layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
             missed: vec![],

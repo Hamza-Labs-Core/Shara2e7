@@ -292,6 +292,7 @@ impl TextRun {
             baseline,
             spacing,
             highlight,
+            proofing,
             font_size,
             color,
         } = self;
@@ -302,6 +303,7 @@ impl TextRun {
             && *baseline == other.baseline
             && *spacing == other.spacing
             && *highlight == other.highlight
+            && *proofing == other.proofing
             && *font_size == other.font_size
             && *color == other.color
     }
