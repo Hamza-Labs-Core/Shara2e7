@@ -60,53 +60,47 @@ const LETTERS: Order = &[
     &["sym"],
 ];
 
-/// The first places a level is asked about are in the object itself: the look
-/// of the level, and the one of all levels.
-const OWN: usize = 2;
 const MARKS: [&str; 4] = ["buNone", "buAutoNum", "buChar", "buBlip"];
 
-/// `bodies` has the text of an object, its layout and its master. `looks`
-/// tells where a level gets its look from. Both have the closest first.
-pub(crate) fn worn<'a>(
-    bodies: [N<'a>; 3],
-    looks: impl Fn(usize) -> Vec<N<'a>>,
-    lines: Option<&[TextParagraph]>,
-) -> Worn {
+/// `bodies` has the text of an object, its layout and its master, and `style`
+/// is what the master says about all texts of that kind.
+pub(crate) fn worn<'a>(bodies: [N<'a>; 3], style: N<'a>, lines: Option<&[TextParagraph]>) -> Worn {
     let mut lost = vec![];
     let frames = bodies.map(|body| body.child("bodyPr"));
-    let mut inside = children(&frames, 1, FRAME, false, &mut lost);
+    let mut inside = children(&frames, FRAME, false, &mut lost);
     let more = frames[0].child("extLst");
     if more.is_element() {
         inside.push_str(raw(more));
     }
     let frame = element("bodyPr", &frames, &inside);
 
+    let [own, layout, master] = bodies.map(|body| body.child("lstStyle"));
+    let lists = [own, layout, master, style];
     let mut levels = String::new();
-    let all = bodies[0].child("lstStyle").child("defPPr");
-    if all.is_element() {
-        levels.push_str(raw(all));
-    }
-    for level in 0..9 {
-        let looks = looks(level);
-        let letters: Vec<_> = looks.iter().map(|look| look.child("defRPr")).collect();
+    // What is said about all levels, and then about each.
+    for level in [None].into_iter().chain((0..9).map(Some)) {
+        let tag = level.map_or("defPPr".into(), |i: usize| format!("lvl{}pPr", i + 1));
+        let looks = lists.map(|list| list.child(&tag));
+        if !looks.iter().any(Node::is_element) {
+            continue;
+        }
         let mut left = vec![];
         let picture = leaves_picture(&looks);
         if picture {
             left.push(LossKind::Lists);
         }
-        let mut inside = children(&looks, OWN, PARAGRAPH, picture, &mut left);
+        let mut inside = children(&looks, PARAGRAPH, picture, &mut left);
+        let letters = looks.map(|look| look.child("defRPr"));
         if letters.iter().any(Node::is_element) {
-            let paint = children(&letters, OWN, LETTERS, false, &mut left);
+            let paint = children(&letters, LETTERS, false, &mut left);
             inside.push_str(&element("defRPr", &letters, &paint));
         }
-        if looks.iter().any(Node::is_element) {
-            levels.push_str(&element(&format!("lvl{}pPr", level + 1), &looks, &inside));
-        }
+        levels.push_str(&element(&tag, &looks, &inside));
         // Nobody misses it on a level without a line that shows it.
         left.retain(|kind| {
             lines.is_none_or(|lines| {
                 lines.iter().any(|line| {
-                    usize::from(line.list.level()) == level
+                    level.is_none_or(|level| usize::from(line.list.level()) == level)
                         && (*kind != LossKind::Lists || line.list.inherits())
                         && !line.plain_text().trim().is_empty()
                 })
@@ -129,7 +123,7 @@ fn leaves_picture(looks: &[N]) -> bool {
         let mark = look.children().find(|n| MARKS.contains(&n.tag()))?;
         Some((i, mark))
     });
-    marks.is_some_and(|(i, mark)| i >= OWN && mark.tag() == "buBlip" && leads_away(mark))
+    marks.is_some_and(|(i, mark)| i > 0 && mark.tag() == "buBlip" && leads_away(mark))
 }
 
 fn leads_away(n: N) -> bool {
@@ -146,9 +140,7 @@ fn element(tag: &str, layers: &[N], inside: &str) -> String {
     let mut known = vec![];
     let all = layers.iter().filter(|n| n.is_element());
     for a in all.flat_map(|n| n.attributes()) {
-        // A line of a layout says on which level it is. A level does not.
-        let new = a.name() != "lvl" && !known.contains(&a.name());
-        if a.namespace().is_none() && new {
+        if a.namespace().is_none() && !known.contains(&a.name()) {
             known.push(a.name());
             let _ = write!(out, r#" {}="{}""#, a.name(), escape(a.value()));
         }
@@ -161,15 +153,9 @@ fn element(tag: &str, layers: &[N], inside: &str) -> String {
     out
 }
 
-/// What is inside of an element. The first `own` layers are in the same part as
-/// the object. With `bullet` it gets the usual one, whatever the layers say.
-fn children(
-    layers: &[N],
-    own: usize,
-    order: Order,
-    bullet: bool,
-    lost: &mut Vec<LossKind>,
-) -> String {
+/// What is inside of an element. The first layer is in the same part as the
+/// object. With `bullet` it gets the usual one, whatever the layers say.
+fn children(layers: &[N], order: Order, bullet: bool, lost: &mut Vec<LossKind>) -> String {
     let mut out = String::new();
     for kinds in order {
         if bullet && kinds.contains(&"buFont") {
@@ -186,7 +172,7 @@ fn children(
         });
         match found {
             // Its own is in the same part, with everything it leads to.
-            Some((i, n)) if i < own => out.push_str(raw(n)),
+            Some((0, n)) => out.push_str(raw(n)),
             Some((_, n)) if leads_away(n) => lost.push(LossKind::TextEffects),
             Some((_, n)) => copy(&mut out, n),
             None => {}
@@ -212,18 +198,6 @@ mod tests {
     use crate::keep::NS_R;
     use roxmltree::Document;
 
-    /// Where a level is asked, without the examples of a layout.
-    fn looks<'a>([own, layout, master, style]: [N<'a>; 4]) -> impl Fn(usize) -> Vec<N<'a>> {
-        move |level| {
-            let tag = format!("lvl{}pPr", level + 1);
-            let list = own.child("lstStyle");
-            let mut all = vec![list.child(&tag), list.child("defPPr")];
-            all.extend([layout, master].map(|body| body.child("lstStyle").child(&tag)));
-            all.push(style.child(&tag));
-            all
-        }
-    }
-
     #[test]
     fn a_picture_bullet_of_the_master_becomes_the_usual_one() {
         let own = format!(
@@ -237,13 +211,15 @@ mod tests {
         let docs = files.each_ref().map(|xml| Document::parse(xml).unwrap());
         let [own, none, style] = [0, 1, 2].map(|i| docs[i].root_element());
         let bodies = [own, none, none];
-        let known = worn(bodies, looks([own, none, none, style]), None);
-        assert!(known.levels.starts_with(
-            r#"<a:lstStyle><a:defPPr algn="r"><a:spcAft><a:spcPts val="3"/></a:spcAft></a:defPPr><a:lvl1pPr algn="r"><a:spcAft><a:spcPts val="3"/></a:spcAft><a:buFont typeface="Arial"/><a:buChar char="•"/></a:lvl1pPr><a:lvl2pPr algn="r">"#
-        ));
+        let known = worn(bodies, style, None);
+        // What the object says about all levels does not come before the level.
+        assert_eq!(
+            known.levels,
+            r#"<a:lstStyle><a:defPPr algn="r"><a:spcAft><a:spcPts val="3"/></a:spcAft></a:defPPr><a:lvl1pPr algn="l"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:lvl1pPr></a:lstStyle>"#
+        );
         assert_eq!(known.lost, [LossKind::Lists]);
         // Nobody sees it when no line is on that level.
-        let unseen = worn(bodies, looks([own, none, none, style]), Some(&[]));
+        let unseen = worn(bodies, style, Some(&[]));
         assert_eq!((unseen.levels, unseen.lost), (known.levels, vec![]));
     }
 
@@ -266,8 +242,7 @@ mod tests {
             .map(|xml| Document::parse(xml).unwrap())
             .collect();
         let [own, layout, master, style] = [0, 1, 2, 3].map(|i| docs[i].root_element());
-        let chain = looks([own, layout, master, style]);
-        let worn = worn([own, layout, master], chain, None);
+        let worn = worn([own, layout, master], style, None);
         assert_eq!(
             worn.frame,
             r#"<a:bodyPr lIns="0" anchor="ctr" rIns="9"><a:noAutofit/></a:bodyPr>"#
