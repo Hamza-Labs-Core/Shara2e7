@@ -197,7 +197,7 @@ When you choose another sign or number, it keeps the color and size that the old
 A wavy red line stands under each word that may be misspelled, in Arabic and in English, also when both are in one line. The word you are typing gets its line when you go on.
 
 - **Right-click a word with a line** to see up to five words that may have been meant. Click one to put it in. While you write on the slide, <kbd>Shift+F10</kbd> or the menu key does the same for the word with the cursor.
-- **Press <kbd>F7</kbd>** to go through the whole presentation, from where you are, with the tables and the speaker notes. The arrow keys choose, <kbd>Enter</kbd> puts the word in and goes on to the next one, <kbd>F7</kbd> passes over a word, and <kbd>Esc</kbd> stops.
+- Press <kbd>F7</kbd> to go through the whole presentation, from where you are, with the tables and the speaker notes. The arrow keys choose, <kbd>Enter</kbd> puts the word in and goes on to the next one, <kbd>F7</kbd> passes over a word, and <kbd>Esc</kbd> stops.
 - **Ignore in this presentation** takes the line away until you close the presentation.
 - **Add to my dictionary** is for names and other words that are right. Right-click the word and click **Remove from my dictionary** to take it out again.
 
