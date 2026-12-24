@@ -33,3 +33,14 @@ export global Letters {
             : text.to-lowercase();
     }
 }
+
+/// The lists of the text people write in.
+export global ListFormat {
+    /// "sign:•", "number:arabicPeriod", "none", "deeper" and "higher", and
+    /// "left" and "right" for a level in the way the text goes.
+    callback apply(string);
+    /// Count from this number. False when it is none.
+    callback begin(string) -> bool;
+    /// The last key was Tab: who only passes by a text changes nothing in it.
+    in-out property <bool> tabbed;
+}

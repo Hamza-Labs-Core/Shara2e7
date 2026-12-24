@@ -18,6 +18,10 @@ mod find;
 mod fragment;
 mod part;
 mod picture;
+pub use crate::lists::{
+    ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
+    numbers, put_in, toggle,
+};
 pub use crate::spacing::can_space;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
@@ -243,7 +247,7 @@ pub struct TextParagraph {
     pub origin: Source,
     pub runs: Vec<TextRun>,
     pub rtl: bool,
-    pub bullet: bool,
+    pub list: ListItem,
     pub align: TextAlign,
 }
 
@@ -253,7 +257,7 @@ impl TextParagraph {
             origin: Source::default(),
             runs: vec![TextRun::plain(text, font_size)],
             rtl,
-            bullet: false,
+            list: ListItem::default(),
             align: if rtl {
                 TextAlign::Right
             } else {
@@ -348,7 +352,7 @@ impl TextParagraph {
                                 origin: template.map(|p| p.origin).unwrap_or_default(),
                                 runs: vec![run],
                                 rtl: template.map_or(rtl, |p| p.rtl),
-                                bullet: template.is_some_and(|p| p.bullet),
+                                list: template.map(|p| p.list).unwrap_or_default(),
                                 align: template.map_or(
                                     if rtl {
                                         TextAlign::Right
@@ -477,7 +481,7 @@ impl TextParagraph {
             origin: old[0].origin,
             runs: Vec::new(),
             rtl: old[0].rtl,
-            bullet: old[0].bullet,
+            list: old[0].list,
             align: old[0].align,
         };
 
@@ -492,7 +496,7 @@ impl TextParagraph {
                         origin: p.origin,
                         runs: Vec::new(),
                         rtl: p.rtl,
-                        bullet: p.bullet,
+                        list: p.list,
                         align: p.align,
                     };
                 } else {
@@ -521,7 +525,7 @@ impl TextParagraph {
                         origin: prev.origin,
                         runs: Vec::new(),
                         rtl: prev.rtl,
-                        bullet: prev.bullet,
+                        list: prev.list,
                         align: prev.align,
                     };
                 }
@@ -542,7 +546,7 @@ impl TextParagraph {
         {
             current.origin = old[pi].origin;
             current.rtl = old[pi].rtl;
-            current.bullet = old[pi].bullet;
+            current.list = old[pi].list;
             current.align = old[pi].align;
         }
         for (pi, p) in old.iter().enumerate() {
@@ -555,7 +559,7 @@ impl TextParagraph {
                         origin: p.origin,
                         runs: Vec::new(),
                         rtl: p.rtl,
-                        bullet: p.bullet,
+                        list: p.list,
                         align: p.align,
                     };
                 }
@@ -586,7 +590,7 @@ impl TextParagraph {
         self.runs
             .iter()
             .map(|r| r.text.chars().count())
-            .fold(usize::from(self.bullet), usize::saturating_add)
+            .fold(usize::from(self.list.shows()), usize::saturating_add)
     }
 
     fn text_bytes(&self) -> usize {
@@ -597,11 +601,12 @@ impl TextParagraph {
     }
 
     fn approx_bytes(&self) -> usize {
-        32 + self
-            .runs
-            .iter()
-            .map(TextRun::approx_bytes)
-            .fold(0usize, usize::saturating_add)
+        32 + size_of::<ListItem>()
+            + self
+                .runs
+                .iter()
+                .map(TextRun::approx_bytes)
+                .fold(0usize, usize::saturating_add)
     }
 }
 
@@ -1961,7 +1966,7 @@ impl DeckSession {
                         ..TextRun::plain(text, size).with_color(ink)
                     }],
                     rtl,
-                    bullet: false,
+                    list: ListItem::default(),
                     align: if rtl {
                         TextAlign::Right
                     } else {
@@ -2028,7 +2033,7 @@ impl DeckSession {
                     false,
                 );
                 if let ElementKind::Shape { paragraphs, .. } = &mut body_el.kind {
-                    paragraphs[0].bullet = true;
+                    paragraphs[0].list = ListItem::bullet(20.);
                 }
                 elements.push(body_el);
             }
@@ -2445,7 +2450,7 @@ mod tests {
         let mut s = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
         let mut first = TextParagraph::plain("Item ", 18., false);
         first.align = TextAlign::Center;
-        first.bullet = true;
+        first.list = ListItem::bullet(18.);
         let mut run = TextRun::plain("one", 23.)
             .bold()
             .with_color([20, 40, 80, 120]);
