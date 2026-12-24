@@ -407,6 +407,30 @@ export component EditorWindow inherits Window {
     out property <length> maximize-width: titlebar.maximize-width;
     out property <length> maximize-height: titlebar.maximize-height;
     callback chrome(string);
+    /// The app menu of macOS. Without it, Cmd+Q ends the app past the question
+    /// about unsaved changes.
+    in property <bool> app-menu;
+    if root.app-menu: MenuBar {
+        Menu {
+            title: root.ui-rtl ? "شرائح" : "Shara2e7";
+            MenuItem {
+                title: KitText.settings;
+                activated => { MaktabSettings.open(); }
+            }
+            MenuItem {
+                title: KitText.help;
+                activated => { MaktabHelp.open(""); }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: root.ui-rtl ? "إنهاء شرائح" : "Quit Shara2e7";
+                role: quit;
+                activated => { root.quit(); }
+            }
+        }
+    }
+    /// Quit, as the close button does it.
+    public function quit() { root.chrome("close"); }
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
     /// Without those that can do nothing with what is chosen.
@@ -642,6 +666,8 @@ export component EditorWindow inherits Window {
     callback draft(Geometry, string) -> int;
     callback finish(int);
     callback flush() -> bool;
+    /// Like `flush`, but a value that cannot be used stays in its field.
+    callback settle-typed() -> bool;
     callback action(Command);
     callback navigate(int);
     callback hit(float,float);
@@ -2724,6 +2750,8 @@ export component EditorWindow inherits Window {
         root.ask-path();
     }
     public function quick-save(confirmed: bool) {
+        // The system's window may have answered with the open file.
+        root.placing = false;
         if root.update-installing { return; }
         if root.read-only { root.closing = false; root.read-only-notice = true; return; }
         if !root.can-replace { root.save(false); return; }

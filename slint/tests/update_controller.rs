@@ -673,6 +673,32 @@ fn a_typed_value_is_applied_before_the_question() {
     });
 }
 
+fn a_number_that_cannot_be_used_stops_the_update() {
+    let (ui, _dir, exits, backend) = unsaved_editor(None);
+    let left = ui.get_selection().left;
+    assert!(ui.invoke_draft(Geometry::Left, "12,x".into()) > 0);
+    ui.invoke_install_update();
+    pump_until("the reason", || !ui.get_error().is_empty());
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+    assert!(ui.get_error().contains("a number you typed"));
+    assert!(ui.get_pending_edit(), "it is still in its field");
+    assert!(!ui.get_update_asking() && ui.window().is_visible());
+    assert_eq!(ui.get_selection().left, left);
+    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(exits.load(Ordering::SeqCst), 0);
+    // Put right, it counts, and the question comes.
+    ui.invoke_draft(Geometry::Left, "240".into());
+    ui.invoke_install_update();
+    pump_until("the question", || ui.get_update_asking());
+    assert_eq!(ui.get_selection().left, 240.);
+    press_key(ui.window(), Key::Escape);
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+}
+
 fn reachable_ui_cancel_and_dismissal_resurrection_race() {
     // 1. EditorWindow: Cancel active check via actual bilingual Cancel button (LTR & RTL)
     //    AND via real WindowEvent::CloseRequested.
@@ -900,6 +926,7 @@ fn production_update_controller_hardening_guarantees() {
     saving_brings_the_new_file_back_at_the_same_place();
     not_saving_brings_back_only_what_was_saved();
     a_typed_value_is_applied_before_the_question();
+    a_number_that_cannot_be_used_stops_the_update();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor();
     in_place_post_replacement_relaunch_failure_disables_superseded_controller();

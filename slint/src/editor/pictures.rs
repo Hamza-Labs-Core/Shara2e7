@@ -243,6 +243,18 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     ui.on_picture_chosen(move |path, replace, typed| {
         answered.set(false);
         let Some(ui) = weak.upgrade() else { return };
+        if ui.get_modal() && (typed || !path.is_empty()) {
+            // Nothing changes behind a question.
+            ui.set_error(
+                if ui.get_ui_rtl() {
+                    "لم تُضف الصورة لأن سؤالًا كان مفتوحًا. أجب عنه ثم اخترها مرة أخرى."
+                } else {
+                    "The picture was not added because a question was open. Answer it, then choose the picture again."
+                }
+                .into(),
+            );
+            return;
+        }
         if typed {
             ui.set_picking(if replace { 2 } else { 1 });
             ui.invoke_ask_path();

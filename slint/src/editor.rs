@@ -46,6 +46,7 @@ pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
 /// The longer edge of the picture that stands for an unsupported slide.
 const IMPORT_EDGE: u32 = 1280;
 
+#[derive(Clone)]
 struct InspectorEdit {
     index: usize,
     elements: Vec<u64>,
@@ -53,6 +54,7 @@ struct InspectorEdit {
     value: EditValue,
 }
 
+#[derive(Clone)]
 enum EditValue {
     Number(Geometry, SharedString),
     Text(SharedString, bool),
@@ -874,6 +876,29 @@ fn editor_internal(
         ui.set_completed(s.ticket);
         drop(s);
         update(&ui, &shared, true, |s| s.apply(edit))
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_settle_typed(move || {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        let Some(edit) = shared.borrow_mut().pending.take() else {
+            return true;
+        };
+        let typed = edit.clone();
+        let applied = update(&ui, &shared, true, |s| s.apply(edit));
+        if applied {
+            ui.set_pending_edit(false);
+            ui.set_completed(shared.borrow().ticket);
+        } else {
+            // It is still typed, and can be put right.
+            shared.borrow_mut().pending = Some(typed);
+            ui.set_pending_edit(true);
+            ui.set_dirty(true);
+            ui.set_can_undo(true);
+        }
+        applied
     });
     let shared = state.clone();
     let weak = ui.as_weak();

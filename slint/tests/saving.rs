@@ -429,6 +429,33 @@ fn saving_for_an_update_writes_the_open_file() {
     ui.hide().unwrap();
 }
 
+/// Save as over the open file leaves nothing behind that hides the question.
+fn an_update_asks_after_save_as_over_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    shara2e7_slint::launch::remember_files(&ui, Some(&path), None);
+    let chosen = path.clone();
+    maktab_kit::files::stand_in_save(move |_| {
+        maktab_kit::files::Answer::Files(vec![chosen.clone()])
+    });
+    ui.invoke_action(Command::Visibility);
+    ui.invoke_focus_canvas();
+    press(&ui, Key::F12);
+    if !ui.get_losing().is_empty() {
+        press(&ui, Key::Return);
+    }
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    ui.invoke_action(Command::Visibility);
+    assert!(ui.get_dirty());
+    ui.set_update_asking(true);
+    pump();
+    assert!(ui.get_unsaved_open());
+    ui.hide().unwrap();
+}
+
 /// The bytes, crop and description of the top picture of the first slide.
 fn top_picture(file: &Path) -> (Vec<u8>, Crop, String) {
     let deck = shara2e7_core::open(&std::fs::read(file).unwrap()).unwrap();
@@ -499,5 +526,6 @@ fn ctrl_s_writes_the_open_file() {
     what_a_save_loses_is_named_before_it_is_lost();
     an_interrupted_save_is_offered_once();
     saving_for_an_update_writes_the_open_file();
+    an_update_asks_after_save_as_over_the_open_file();
     pictures_survive_a_save_to_the_open_file();
 }

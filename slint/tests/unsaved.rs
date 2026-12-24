@@ -108,6 +108,46 @@ fn a_double_click_on_close_answers_nothing() {
     assert!(!ui.window().is_visible());
 }
 
+/// Cmd+Q on macOS ends in `quit`, from the app menu.
+#[test]
+fn quitting_asks_like_the_close_button() {
+    let (_dir, ui) = changed("plan.pptx");
+    ui.invoke_quit();
+    wait(1);
+    assert!(ui.get_unsaved_open() && ui.window().is_visible());
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_dirty());
+    ui.invoke_quit();
+    wait(1);
+    for key in [Key::Tab, Key::Tab, Key::Return] {
+        press(&ui, key);
+    }
+    assert!(!ui.window().is_visible());
+}
+
+/// The window of the system can answer when the question is open already.
+#[test]
+fn a_picture_that_comes_late_changes_nothing_behind_the_question() {
+    let (dir, ui) = changed("plan.pptx");
+    let picture = dir.path().join("late.png");
+    image::RgbImage::new(20, 10).save(&picture).unwrap();
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::TextBox);
+    close(&ui);
+    for typed in [false, true] {
+        ui.set_error("".into());
+        ui.invoke_picture_chosen(text(&picture), false, typed);
+        assert!(ui.get_error().contains("picture was not added"));
+        assert!(ui.get_unsaved_open() && !ui.get_writing());
+    }
+    press(&ui, Key::Escape);
+    // Only the text box is there to take back.
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_dirty());
+    ui.invoke_picture_chosen(text(&picture), false, false);
+    assert!(ui.get_dirty(), "{}", ui.get_error());
+}
+
 #[test]
 fn long_names_and_names_from_right_to_left_fit() {
     let long = "a very long name of a presentation ".repeat(3);
