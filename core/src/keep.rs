@@ -18,7 +18,7 @@ use package::{Copies, Package, Rel, office};
 use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
-pub(crate) use package::{NS_A, NS_P, NS_R, parse, relations};
+pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::escape;
 pub(crate) use slide::same_texts;
 
