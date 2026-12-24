@@ -377,6 +377,41 @@ fn a_turned_text_has_a_field() {
     assert_eq!(marked(&saved(&ui), |run| run.bold), "The [ferry] leaves");
 }
 
+/// The same in a presentation of PowerPoint, in Arabic and with a list of the
+/// side pane open.
+#[test]
+fn writing_on_a_slide_of_a_file() {
+    drop(window(""));
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/مرافئ.pptx");
+    let deck = shara2e7_core::open(&std::fs::read(&file).unwrap()).unwrap();
+    let ui = editor(shara2e7_slint::import_deck(&deck).unwrap().0, Some(file)).unwrap();
+    ui.set_ui_rtl(true);
+    ui.window().set_size(LogicalSize::new(1440., 1400.));
+    ui.show().unwrap();
+    ui.set_inspector_open(true);
+    ui.invoke_action(Command::Blank);
+    for (list, text) in [
+        (false, "أعلى مدّ في Tideline عند 11:50\nومساحة الرصيف 420 m2"),
+        (true, "بحر"),
+    ] {
+        ui.invoke_action(Command::TextBox);
+        ui.invoke_text_changed(text.into());
+        if list {
+            ui.invoke_palette_run(83);
+            settle();
+        }
+        ui.invoke_write_here();
+        assert!(ui.get_on_slide() && ui.get_written_on_slide(), "{list}");
+        settle();
+        assert_eq!(ui.get_writing_in(), 1, "{list}");
+        assert!(ui.get_written_on_slide(), "{list}");
+        ui.invoke_action(Command::Bold);
+        settle();
+        assert!(ui.get_written_on_slide(), "{list}");
+        ui.set_inline_open(false);
+    }
+}
+
 /// Press, drag, and press twice and three times.
 #[test]
 fn the_pointer_in_the_text() {

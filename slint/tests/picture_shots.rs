@@ -271,8 +271,19 @@ fn part_of_text(ui: &EditorWindow, dir: &Path, lang: &str) {
         assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
     };
     apply("size", "36");
+    let state = || {
+        (
+            ui.get_inline_open(),
+            ui.get_writing_in(),
+            ui.get_on_slide(),
+            (ui.get_part_from(), ui.get_part_to()),
+            ui.get_error(),
+        )
+    };
     ui.invoke_write_here();
+    assert!(ui.get_written_on_slide(), "{:?}", state());
     settle(ui);
+    assert!(ui.get_written_on_slide(), "{:?}", state());
     let choose = |from: usize, to: usize| {
         ui.set_part_from(from as i32);
         ui.set_part_to(to as i32);
@@ -289,7 +300,7 @@ fn part_of_text(ui: &EditorWindow, dir: &Path, lang: &str) {
     let (from, count) = word(chosen);
     choose(from, from + count);
     apply("highlight", "#FFE27A");
-    assert!(ui.get_written_on_slide());
+    assert!(ui.get_written_on_slide(), "{:?}", state());
     shoot(ui, dir, &format!("part-{lang}"));
     // All of it: the buttons say what only some letters have.
     choose(0, words.len());
