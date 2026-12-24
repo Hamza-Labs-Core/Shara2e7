@@ -627,18 +627,12 @@ fn arrows_in_arabic_text() {
     let ui = start("ميناء بحر");
     press(&ui, &[word, left.clone()]);
     write(&ui, "3");
-    // On a Mac to the end of the word, and elsewhere to the next one.
-    let (then, last) = if cfg!(target_os = "macos") {
-        ("ميناء3 بحر", "ميناء34بحر")
-    } else {
-        ("ميناء 3بحر", "ميناء 34حر")
-    };
-    assert_eq!(ui.get_body(), then);
+    assert_eq!(ui.get_body(), "ميناء3 بحر");
     // The caret is on the right side of the 3, which is passed first.
     press(&ui, &[Key::Shift.into(), left.clone()]);
     press(&ui, &[Key::Shift.into(), left.clone()]);
     write(&ui, "4");
-    assert_eq!(ui.get_body(), last);
+    assert_eq!(ui.get_body(), "ميناء34بحر");
     // An arrow that is held goes through a line from right to left and on
     // through one from left to right, and the other arrow goes back.
     let hold = |ui: &EditorWindow, text: &SharedString| {
