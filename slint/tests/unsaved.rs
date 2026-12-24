@@ -6,7 +6,12 @@ use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{Command, EditorWindow, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
-use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
 
 fn wait(ms: u64) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
@@ -18,7 +23,10 @@ fn text(path: &Path) -> SharedString {
 
 /// A window on a file of this name, with a change that is not saved.
 fn changed(name: &str) -> (tempfile::TempDir, EditorWindow) {
-    i_slint_backend_testing::init_no_event_loop();
+    thread_local!(static READY: Cell<bool> = const { Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
     let dir = tempfile::tempdir().unwrap();
     let ui = editor(
         DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
