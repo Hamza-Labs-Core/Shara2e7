@@ -187,10 +187,17 @@ fn kept(folder: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The list of recent files leaves out what is in the folder for temporary
+/// files, where those of a test are.
+fn kept_files_are_here(folder: &Path) {
+    maktab_kit::recent::stand_in_temporary(folder.join("none"));
+}
+
 #[test]
 fn open_asks_the_system_or_takes_a_typed_path() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
+    kept_files_are_here(dir.path());
     let opened = dir.path().join("عرض.pptx");
     std::fs::write(&opened, "x").unwrap();
     let ui = editor(blank(), None).unwrap();
@@ -235,6 +242,7 @@ fn open_asks_the_system_or_takes_a_typed_path() {
 fn save_as_asks_the_system_and_remembers_the_new_name() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
+    kept_files_are_here(dir.path());
     let data = dir.path().join("data");
     let ui = editor(blank(), None).unwrap();
     ui.set_ui_rtl(false);
@@ -293,6 +301,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
     i_slint_backend_testing::init_no_event_loop();
     for rtl in [false, true] {
         let dir = tempfile::tempdir().unwrap();
+        kept_files_are_here(dir.path());
         let data = dir.path().join("data");
         let bytes = shara2e7_core::write::write_pptx_bytes(&blank()).unwrap();
         let path = |name: &str| -> PathBuf { dir.path().join(name) };
@@ -356,6 +365,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
 fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
+    kept_files_are_here(dir.path());
     let ui = editor(blank(), None).unwrap();
     ui.show().unwrap();
     launch::remember_files(&ui, None, Some(dir.path().join("data")));
@@ -389,6 +399,7 @@ fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
 fn the_system_is_asked_only_after_the_list_of_losses() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
+    kept_files_are_here(dir.path());
     // OpenDocument slides become pictures in a new file.
     let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();

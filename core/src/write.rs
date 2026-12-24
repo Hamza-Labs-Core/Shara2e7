@@ -5,7 +5,7 @@
 use crate::{
     Parts,
     edit::{
-        Crop, DeckSession, EditableSlide, ElementKind, ShapeKind, SlideElement, TextAlign,
+        Crop, DeckSession, EditableSlide, ElementKind, Flip, ShapeKind, SlideElement, TextAlign,
         TextParagraph, TextRun,
     },
     keep::{NS_A, NS_P, NS_R, assemble, escape},
@@ -609,6 +609,18 @@ pub(crate) fn build_notes_xml(notes: &str) -> Result<String> {
     Ok(s)
 }
 
+/// The attributes of a mirrored object.
+pub(crate) fn flip_attrs(flip: Flip) -> String {
+    let mut s = String::new();
+    if flip.across {
+        s.push_str(r#" flipH="1""#);
+    }
+    if flip.down {
+        s.push_str(r#" flipV="1""#);
+    }
+    s
+}
+
 pub(crate) fn append_element_xml(
     out: &mut String,
     nodes: &mut usize,
@@ -621,11 +633,12 @@ pub(crate) fn append_element_xml(
     let cx = px_to_emu(el.bounds.w);
     let cy = px_to_emu(el.bounds.h);
     check_xml_budget(out, *nodes)?;
-    let rot_attr = if el.rotation_deg.abs() > 1e-3 {
+    let mut rot_attr = if el.rotation_deg.abs() > 1e-3 {
         format!(r#" rot="{}""#, (el.rotation_deg * 60000.0).round() as i64)
     } else {
         String::new()
     };
+    rot_attr.push_str(&flip_attrs(el.flip));
 
     match &el.kind {
         ElementKind::Shape {
@@ -851,6 +864,9 @@ pub(crate) fn append_paragraphs_xml(
             r#"<a:p><a:pPr algn="{algn}"{rtl_attr}{}>"#,
             crate::lists::whole_attributes(&p.list)
         );
+        let space = crate::paragraph::fresh(p.space, Default::default());
+        *nodes = nodes.saturating_add(space.matches("<a:").count());
+        out.push_str(&space);
         out.push_str(&crate::lists::whole_mark(&p.list));
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
@@ -1115,6 +1131,7 @@ mod tests {
             rtl: false,
             list: crate::edit::ListItem::bullet(18.),
             align: TextAlign::Left,
+            space: Default::default(),
         };
         let too_many_runs = rs.add_element(
             0,

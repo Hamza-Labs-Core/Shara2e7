@@ -9,13 +9,15 @@ import { SuiteKeys, PopupKeys } from "suite-keys.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase, MailIcons, PrintState, PrintPanel, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
+    UpdatePhase, MailIcons, PrintState, PrintPanel, SaveDialog, SaveQuestion, FileCommand, MissingFile, OpeningFile, RecentFiles,
     MaktabSettings, MaktabHelp,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
+import { Ruler, GuideLine, Measure } from "guides.slint";
 import { Letters, ListFormat } from "letters.slint";
 import { ListMenu } from "lists.slint";
+import { ParagraphFormat, ParagraphMenu } from "paragraph.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
@@ -30,7 +32,8 @@ export enum Command {
     justify, strikethrough, superscript, subscript,
     sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
     very-tight, tight, normal-spacing, loose, very-loose,
-    row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns
+    row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns,
+    flip-across, flip-down, same-width, same-height, same-size
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom, row-height, column-width }
 /// Found text on the slide.
@@ -56,6 +59,11 @@ export struct Selection {
     // the number of the first line.
     list: string, numbered: bool, list-level: int, list-can-sink: bool, list-can-rise: bool, list-number: int,
     alignment: int,
+    // The space between the lines, before and after a paragraph, and how far
+    // it and its first line are from the side, as the menu shows them. Empty
+    // when it is not the same for all.
+    // Lines can be of a height in points.
+    lines: string, lines-exact: bool, before: string, after: string, indent: string, first-line: string,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
     // Between the letters, in hundredths of a point, if they are not all joined.
@@ -71,7 +79,9 @@ export struct Selection {
     size: float, ink: color, highlight: color, fill: color, stroke: color,
     // A picture, and the parts cut from it as fractions of the whole.
     // Several objects: their box, how many, and what can be done with them.
-    several: bool, objects: int, grouped: bool, groupable: bool,
+    several: bool, objects: int, grouped: bool, groupable: bool, flippable: bool,
+    // The first one is of another width, height, or either than the others.
+    same-width: bool, same-height: bool, same-size: bool,
     picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
     // Something kept as it was opened: what it is, and its name in the file.
@@ -82,8 +92,9 @@ export struct Selection {
 /// row (2) or none (0), where it is on the slide, and how far it goes.
 export struct TableLine { which: int, line: int, at: float, least: float, most: float }
 
-/// The lines that pull the dragged objects, and how far.
-export struct Snap { across: bool, dx: float, x: float, down: bool, dy: float, y: float }
+/// The lines that pull the dragged objects, how far, and the equal gaps and
+/// sizes they came to.
+export struct Snap { across: bool, dx: float, x: float, down: bool, dy: float, y: float, measures: [Measure] }
 
 /// The keys of the window: `first` sees them before the title bar, the update
 /// bar and the slide, wherever the keyboard is.
@@ -93,7 +104,8 @@ component EditorKeys inherits FocusScope {
     focus-on-click: false;
     focus-on-tab-navigation: false;
     capture-key-pressed(e) => { return root.first(e); }
-    chrome := ChromeKeys { @children }
+    // A click on an empty place would take the keyboard from the slide.
+    chrome := ChromeKeys { focus-on-click: false; @children }
 }
 
 export component EditorWindow inherits Window {
@@ -206,6 +218,43 @@ export component EditorWindow inherits Window {
     callback sweep(float, float, float, float, bool);
     callback select-all();
     pure callback snap(float, float, float) -> Snap;
+    /// The same for the sides that are dragged: which (-1, 0 or 1 across and
+    /// down), whether the proportions stay, how far, and how near counts.
+    pure callback pull(int, int, bool, float, float, float) -> Snap;
+    private property <Snap> no-snap;
+    /// The guides on the slides.
+    in-out property <bool> guides-shown;
+    in property <[GuideLine]> guides;
+    in-out property <bool> ruler;
+    pure callback guide-at(float, float, float) -> int;
+    pure callback guide-rest(bool, float, float) -> float;
+    callback toggle-guides();
+    /// Upright or level, and where; below 0 a free place near the middle.
+    callback add-guide(bool, float) -> int;
+    callback move-guide(int, float);
+    callback delete-guide(int);
+    function hold-guide(which: int) {
+        if which < 0 || which >= root.guides.length { keys.focus(); return; }
+        guide-scope.held = which;
+        guide-scope.focus();
+    }
+    function new-guide(upright: bool) {
+        if root.update-installing { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        root.leave-text();
+        root.hold-guide(root.add-guide(upright, -1));
+    }
+    function drop-guide(upright: bool, at: float) {
+        if at < 0 || at > (upright ? root.page-width : root.page-height) || !root.flush() { return; }
+        root.leave-text();
+        root.hold-guide(root.add-guide(upright, at));
+    }
+    function switch-guides() {
+        if root.update-installing { return; }
+        if root.read-only { root.read-only-notice = true; return; }
+        if guide-scope.has-focus { keys.focus(); }
+        root.toggle-guides();
+    }
     pure callback table-line(float, float, float) -> TableLine;
     /// Move a line of the table to the right or down.
     callback move-line(int, int, float);
@@ -323,6 +372,14 @@ export component EditorWindow inherits Window {
     callback chrome(string);
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
+    /// Without those that can do nothing with what is chosen.
+    pure callback fitting-commands([PaletteItem], Selection) -> [PaletteItem];
+    // After an undo, the guide with the keyboard may be gone.
+    changed guides => {
+        if guide-scope.held < root.guides.length { return; }
+        guide-scope.held = max(0, root.guides.length - 1);
+        if root.guides.length == 0 && guide-scope.has-focus { keys.focus(); }
+    }
 
     // Signed in-app self-update banner state, freeze guard, and keyboard focus.
     in property <UpdatePhase> update-phase: UpdatePhase.idle;
@@ -594,7 +651,7 @@ export component EditorWindow inherits Window {
         root.help-waits = "";
         if root.update-installing { root.help-refused = true; return; }
         titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close();
+        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close();
         if root.help-blocked { root.help-waits = address; return; }
         root.help-page = address;
         root.link = address;
@@ -644,6 +701,21 @@ export component EditorWindow inherits Window {
     function format-list(what: string) {
         inline-input.tell();
         ListFormat.apply(what);
+        if root.writing-in != 0 { root.resume(); }
+    }
+    /// A click outside of the menu applies what is typed in it.
+    private property <bool> paragraph-open: paragraphs.is-open;
+    changed paragraph-open => {
+        if root.paragraph-open || ParagraphFormat.waiting-kind == "" { return; }
+        root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
+        ParagraphFormat.waiting-kind = "";
+        if root.paragraph-wrong != "" { root.error = root.paragraph-wrong; }
+    }
+    private property <string> paragraph-wrong;
+    function space-lines(value: string) {
+        if !root.formattable { root.read-only-notice = root.read-only; return; }
+        inline-input.tell();
+        ParagraphFormat.apply("lines", value);
         if root.writing-in != 0 { root.resume(); }
     }
     callback tab-level(bool) -> bool;
@@ -779,7 +851,11 @@ export component EditorWindow inherits Window {
         { id: 35, ar: "قائمة نقطية", en: "Bulleted list", keys: "" },
         { id: 36, ar: "إظهار لوحة الشرائح أو إخفاؤها", en: "Show or hide the slides pane", keys: "" },
         { id: 37, ar: "إظهار لوحة الخصائص أو إخفاؤها", en: "Show or hide the inspector", keys: "" },
-        { id: 38, ar: "إظهار الشبكة أو إخفاؤها", en: "Show or hide the grid", keys: "" },
+        { id: 38, ar: "إظهار الشبكة أو إخفاؤها", en: "Show or hide the grid", keys: "Shift+F9" },
+        { id: 135, ar: "إظهار خطوط الإرشاد أو إخفاؤها", en: "Show or hide the guides", keys: "Alt+F9" },
+        { id: 136, ar: "إضافة خط إرشاد عمودي", en: "Add a vertical guide", keys: "" },
+        { id: 137, ar: "إضافة خط إرشاد أفقي", en: "Add a horizontal guide", keys: "" },
+        { id: 138, ar: "إظهار المسطرة أو إخفاؤها", en: "Show or hide the ruler", keys: "Alt+Shift+F9" },
         { id: 39, ar: "تكبير العرض", en: "Zoom in", keys: "" },
         { id: 40, ar: "تصغير العرض", en: "Zoom out", keys: "" },
         { id: 41, ar: "حجم العرض 100%", en: "Zoom to 100%", keys: "" },
@@ -812,6 +888,10 @@ export component EditorWindow inherits Window {
         { id: 121, ar: "زيادة مستوى القائمة", en: "Increase list level", keys: "" },
         { id: 122, ar: "إنقاص مستوى القائمة", en: "Decrease list level", keys: "" },
         { id: 123, ar: "أنماط القوائم", en: "List styles", keys: "" },
+        { id: 124, ar: "تباعد الفقرة ومسافاتها البادئة", en: "Paragraph spacing and indents", keys: "" },
+        { id: 125, ar: "تباعد الأسطر: 1", en: "Line spacing: 1", keys: "" },
+        { id: 126, ar: "تباعد الأسطر: 1.5", en: "Line spacing: 1.5", keys: "" },
+        { id: 127, ar: "تباعد الأسطر: 2", en: "Line spacing: 2", keys: "" },
         { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
         { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
@@ -848,6 +928,11 @@ export component EditorWindow inherits Window {
         { id: 69, ar: "مسافات أفقية متساوية", en: "Equal gaps across", keys: "" },
         { id: 70, ar: "مسافات رأسية متساوية", en: "Equal gaps down", keys: "" },
         { id: 71, ar: "المحاذاة إلى الشريحة أو إلى العناصر", en: "Align to the slide or to each other", keys: "" },
+        { id: 130, ar: "قلب أفقي", en: "Flip horizontally", keys: "" },
+        { id: 131, ar: "قلب عمودي", en: "Flip vertically", keys: "" },
+        { id: 132, ar: "العرض نفسه", en: "Same width", keys: "" },
+        { id: 133, ar: "الارتفاع نفسه", en: "Same height", keys: "" },
+        { id: 134, ar: "الحجم نفسه", en: "Same size", keys: "" },
         { id: 72, ar: "بحث", en: "Find", keys: "Ctrl+F" },
         { id: 73, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
@@ -926,6 +1011,8 @@ export component EditorWindow inherits Window {
         else if id == 94 { format(Command.very-tight); } else if id == 120 { format-list("number:arabicPeriod"); }
         else if id == 121 { format-list("deeper"); } else if id == 122 { format-list("higher"); }
         else if id == 123 { if root.formattable { root.more-open = true; lists.show(); } }
+        else if id == 124 { if root.formattable { root.more-open = true; paragraphs.show(); } }
+        else if id == 125 { space-lines("1"); } else if id == 126 { space-lines("1.5"); } else if id == 127 { space-lines("2"); }
         else if id == 95 { format(Command.tight); }
         else if id == 96 { format(Command.normal-spacing); }
         else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
@@ -939,6 +1026,12 @@ export component EditorWindow inherits Window {
         else if id == 109 { run(Command.delete-columns); }
         else if id == 110 { run(Command.equal-rows); }
         else if id == 111 { run(Command.equal-columns); }
+        else if id == 130 { run(Command.flip-across); } else if id == 131 { run(Command.flip-down); }
+        else if id == 132 { run(Command.same-width); } else if id == 133 { run(Command.same-height); }
+        else if id == 134 { run(Command.same-size); }
+        else if id == 135 { switch-guides(); resume(); }
+        else if id == 136 { new-guide(true); } else if id == 137 { new-guide(false); }
+        else if id == 138 { root.ruler = !root.ruler; resume(); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
     }
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
@@ -995,7 +1088,7 @@ export component EditorWindow inherits Window {
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             launch(i) => { root.launch(i); }
             command(id) => { root.palette-run(id); }
-            filter(items, query) => { return root.filter-commands(items, query); }
+            filter(items, query) => { return root.filter-commands(root.fitting-commands(items, root.selection), query); }
         }
         banner-scope := FocusScope {
             x: 0px;
@@ -1084,6 +1177,13 @@ export component EditorWindow inherits Window {
                 }
                 if e.text == Key.F12 { root.save(false); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
+                // As in PowerPoint.
+                if e.text == Key.F9 && !e.modifiers.control && !e.modifiers.meta && (e.modifiers.alt || e.modifiers.shift) {
+                    if !e.modifiers.alt { root.grid = !root.grid; }
+                    else if e.modifiers.shift { root.ruler = !root.ruler; }
+                    else { root.switch-guides(); }
+                    return accept;
+                }
                 if e.modifiers.control || e.modifiers.meta {
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && Letters.is-nine(e.text, root.ui-rtl) { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
@@ -1101,6 +1201,12 @@ export component EditorWindow inherits Window {
                 // searched for. A field that is not on the slide keeps it.
                 if e.text == Key.F3 && e.modifiers.shift && !root.finding && root.formattable { return reject; }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
+                if e.text == Key.Escape && (drag.guide >= 0 || ruler-top.pulling || ruler-side.pulling) {
+                    drag.guide = -1; drag.let-go = true;
+                    ruler-top.give-up(); ruler-side.give-up();
+                    return accept;
+                }
+                if e.text == Key.Escape && guide-scope.has-focus { keys.focus(); return accept; }
                 if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.fonts-open = 0; root.cropping = false; root.leave-text(); return accept; }
                 return reject;
@@ -1233,6 +1339,7 @@ export component EditorWindow inherits Window {
                     spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { spacings.show(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.format(Command.bullet); } }
                     list-button := IconButton { icon: FormatIcons.numbering; directional: true; text: root.ui-rtl ? "أنماط القوائم" : "List styles"; checked: root.selection.numbered; enabled: root.formattable; clicked => { lists.show(); } }
+                    paragraph-button := IconButton { icon: SlideIcons.paragraph; directional: true; text: root.ui-rtl ? "الفقرة" : "Paragraph"; enabled: root.formattable; clicked => { inline-input.tell(); paragraphs.show(); } }
                     Separator {}
                     IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.rtl); } }
                     IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: (root.selection.shape || root.selection.table) && !root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.ltr); } }
@@ -1258,6 +1365,19 @@ export component EditorWindow inherits Window {
                                     if root.writing-in != 0 { root.resume(); }
                                     return true;
                                 }
+                            }
+                        }
+                    }
+                    paragraphs := PopupWindow {
+                        x: root.ui-rtl ? paragraph-button.x + paragraph-button.width - self.width : paragraph-button.x; y: 40px; width: 300px; height: 312px;
+                        close-policy: close-on-click-outside;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { paragraphs.close(); }
+                            ParagraphMenu {
+                                lines: root.selection.lines; exact: root.selection.lines-exact; before: root.selection.before; after: root.selection.after;
+                                indent: root.selection.indent; first-line: root.selection.first-line;
+                                enabled: root.formattable;
                             }
                         }
                     }
@@ -1453,6 +1573,53 @@ export component EditorWindow inherits Window {
                                 for i in 8: Rectangle { y: parent.height * (i + 1) / 9; height: 1px; background: #2686eb33; }
                             }
                         }
+                        // The keyboard on a guide: Tab goes from one to the next.
+                        guide-scope := FocusScope {
+                            property <int> held;
+                            property <GuideLine> guide: root.guides[self.held];
+                            property <float> size: self.guide.upright ? root.page-width : root.page-height;
+                            property <float> step;
+                            x: self.guide.upright ? slide.x + self.guide.at * stage.unit - 2px : slide.x;
+                            y: self.guide.upright ? slide.y : slide.y + self.guide.at * stage.unit - 2px;
+                            width: self.guide.upright ? 4px : slide.width;
+                            height: self.guide.upright ? slide.height : 4px;
+                            focus-on-click: false;
+                            enabled: root.guides-shown && root.guides.length > 0 && !root.locked;
+                            visible: self.enabled;
+                            accessible-role: slider;
+                            accessible-label: self.guide.upright ? (root.ui-rtl ? "خط إرشاد عمودي" : "Vertical guide") : (root.ui-rtl ? "خط إرشاد أفقي" : "Horizontal guide");
+                            accessible-value: round(self.guide.at * 10) / 10;
+                            accessible-value-minimum: 0;
+                            accessible-value-maximum: self.size;
+                            accessible-value-step: 8;
+                            accessible-enabled: self.enabled;
+                            accessible-action-increment => { self.go(8); }
+                            accessible-action-decrement => { self.go(-8); }
+                            changed enabled => { if !self.enabled && self.has-focus { keys.focus(); } }
+                            changed has-focus => { if self.has-focus && self.held >= root.guides.length { self.held = 0; } }
+                            function go(by: float) { root.move-guide(self.held, clamp(self.guide.at + by, 0, self.size)); }
+                            key-pressed(e) => {
+                                if e.text == Key.Delete || e.text == Key.Backspace {
+                                    root.delete-guide(self.held);
+                                    if self.held >= root.guides.length { self.held = max(0, root.guides.length - 1); }
+                                    if root.guides.length == 0 { keys.focus(); }
+                                    return accept;
+                                }
+                                if e.text == Key.Tab && !e.modifiers.shift && self.held + 1 < root.guides.length { self.held += 1; return accept; }
+                                if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && self.held > 0 { self.held -= 1; return accept; }
+                                if e.modifiers.alt || e.modifiers.meta { return reject; }
+                                if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                                    self.step = e.modifiers.control ? 1 : 8;
+                                    if self.guide.upright {
+                                        if e.text == Key.LeftArrow { self.go(-self.step); } else if e.text == Key.RightArrow { self.go(self.step); }
+                                    } else {
+                                        if e.text == Key.UpArrow { self.go(-self.step); } else if e.text == Key.DownArrow { self.go(self.step); }
+                                    }
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
                         drag := TouchArea {
                             enabled: !root.update-installing;
                             property <int> hx;
@@ -1468,8 +1635,23 @@ export component EditorWindow inherits Window {
                             property <bool> dragged: moving && (abs(raw-x) + abs(raw-y)) * stage.unit > 2px;
                             // Alt moves without the pull of the guides.
                             property <bool> loose;
-                            property <Snap> snapped: dragged && !resizing && !loose && !root.cropping
-                                ? root.snap(raw-x, raw-y, 6px / stage.unit) : { across: false, dx: 0, x: 0, down: false, dy: 0, y: 0 };
+                            property <Snap> snapped: !dragged || loose || root.cropping || (resizing && root.selection.angle != 0) ? root.no-snap
+                                : resizing ? root.pull(hx, hy, even, raw-x, raw-y, 6px / stage.unit)
+                                : root.snap(raw-x, raw-y, 6px / stage.unit);
+                            // The guide that is dragged, where it goes, and the
+                            // one that a press would take.
+                            property <int> guide: -1;
+                            // Escape ended the drag, and the button is still down.
+                            property <bool> let-go;
+                            property <bool> guide-upright;
+                            property <bool> guide-moved: guide >= 0
+                                && abs(guide-upright ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) > 2px;
+                            property <float> guide-to: root.guide-rest(guide-upright,
+                                (guide-upright ? self.mouse-x - slide.x : self.mouse-y - slide.y) / stage.unit, loose ? 0 : 6px / stage.unit);
+                            property <int> near-guide: root.guides-shown && !root.locked && !root.cropping && self.has-hover && !self.pressed
+                                && !(root.selection.active && self.on-handle)
+                                ? root.guide-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 4px / stage.unit) : -1;
+                            property <int> guide-kind: guide >= 0 ? (guide-upright ? 1 : 2) : near-guide >= 0 ? (root.guides[near-guide].upright ? 1 : 2) : 0;
                             property <float> dx: raw-x + snapped.dx;
                             property <float> dy: raw-y + snapped.dy;
                             // A drag that starts beside the objects chooses the
@@ -1492,7 +1674,7 @@ export component EditorWindow inherits Window {
                                 self.lining.least, self.lining.most);
                             property <bool> line-dragged: self.lining.which != 0
                                 && abs(self.lining.which == 1 ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) > 2px;
-                            mouse-cursor: self.line-kind == 1 ? col-resize : self.line-kind == 2 ? row-resize : default;
+                            mouse-cursor: self.line-kind == 1 || self.guide-kind == 1 ? col-resize : self.line-kind == 2 || self.guide-kind == 2 ? row-resize : default;
                             property <float> cosine: Math.cos(root.selection.angle * 1deg);
                             property <float> sine: Math.sin(root.selection.angle * 1deg);
                             // How far the pointer pulls each side, and how far it goes:
@@ -1516,10 +1698,10 @@ export component EditorWindow inherits Window {
                             property <float> rx: (local-x * cosine + local-y * sine);
                             property <float> ry: (local-y * cosine - local-x * sine);
                             pointer-event(e) => {
-                                if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; return; }
+                                if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; guide = -1; return; }
                                 loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down {
-                                    sweeping = false; adding = false; self.lining.which = 0;
+                                    sweeping = false; adding = false; self.lining.which = 0; guide = -1; let-go = false;
                                     if !root.flush() { return; }
                                     keys.focus(); root.inline-open = false;
                                     self.start-x = root.pan-x; self.start-y = root.pan-y;
@@ -1541,6 +1723,10 @@ export component EditorWindow inherits Window {
                                         self.lining = root.table-line((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 4px / stage.unit);
                                         if self.lining.which != 0 { moving = false; return; }
                                     }
+                                    if !e.modifiers.shift && !resizing && !root.cropping && !root.locked && e.button == PointerEventButton.left {
+                                        guide = root.guide-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 4px / stage.unit);
+                                        if guide >= 0 { guide-upright = root.guides[guide].upright; moving = false; return; }
+                                    }
                                     if e.modifiers.shift && !resizing {
                                         root.cropping = false; moving = false; adding = true;
                                         root.hit-also((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit);
@@ -1556,6 +1742,16 @@ export component EditorWindow inherits Window {
                                     if abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) <= 4px {
                                         root.follow((self.mouse-x - slide.x) / slide.width, (self.mouse-y - slide.y) / slide.height);
                                     }
+                                    return;
+                                }
+                                if e.kind == PointerEventKind.up && guide >= 0 {
+                                    // Off the slide, the guide goes.
+                                    if guide-moved {
+                                        if guide-to < 0 || guide-to > (guide-upright ? root.page-width : root.page-height) { root.delete-guide(guide); guide = -1; }
+                                        else { root.move-guide(guide, guide-to); }
+                                    }
+                                    root.hold-guide(guide);
+                                    guide = -1;
                                     return;
                                 }
                                 if e.kind == PointerEventKind.up && self.lining.which != 0 {
@@ -1581,15 +1777,16 @@ export component EditorWindow inherits Window {
                                     sweeping = false;
                                     moving = false; hx = 0; hy = 0;
                                 }
-                                if e.kind == PointerEventKind.cancel { self.lining.which = 0; sweeping = false; moving = false; hx = 0; hy = 0; }
+                                if e.kind == PointerEventKind.cancel { guide = -1; self.lining.which = 0; sweeping = false; moving = false; hx = 0; hy = 0; }
                             }
                             moved => {
-                                if self.pressed && !moving && !sweeping && self.lining.which == 0 && root.zoom > 100 {
+                                if self.pressed && !moving && !sweeping && !let-go && guide < 0 && self.lining.which == 0 && root.zoom > 100 {
                                     root.pan-x = start-x + (self.mouse-x - self.pressed-x) / stage.unit;
                                     root.pan-y = start-y + (self.mouse-y - self.pressed-y) / stage.unit;
                                 }
                             }
                             double-clicked => {
+                                if guide-scope.has-focus { return; }
                                 // Into the group first.
                                 if root.selection.several { root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
                                 if root.selection.picture { if !root.locked { root.crop(); } } else {
@@ -1628,6 +1825,56 @@ export component EditorWindow inherits Window {
                         if root.dropping: Rectangle {
                             x: slide.x - 4px; y: slide.y - 4px; width: slide.width + 8px; height: slide.height + 8px;
                             border-width: 3px; border-color: Tokens.accent; border-radius: 12px;
+                        }
+                        for line[i] in root.guides-shown ? root.guides : []: Rectangle {
+                            property <bool> held: (guide-scope.has-focus && guide-scope.held == i) || drag.guide == i;
+                            property <length> thick: self.held ? 2px : 1px;
+                            property <float> at: drag.guide == i && drag.guide-moved ? drag.guide-to : line.at;
+                            property <length> place: (line.upright ? slide.x : slide.y) + self.at * stage.unit - self.thick / 2;
+                            x: line.upright ? self.place : 0px;
+                            y: line.upright ? 0px : self.place;
+                            width: line.upright ? self.thick : parent.width;
+                            height: line.upright ? parent.height : self.thick;
+                            background: #e8743b;
+                            opacity: self.held ? 1 : 0.7;
+                        }
+                        if ruler-top.pulling || ruler-side.pulling: Rectangle {
+                            x: ruler-side.pulling ? ruler-side.reach - 1px : 0px;
+                            y: ruler-side.pulling ? 0px : ruler-top.reach - 1px;
+                            width: ruler-side.pulling ? 2px : parent.width;
+                            height: ruler-side.pulling ? parent.height : 2px;
+                            background: #e8743b;
+                        }
+                        // Where the dragged guide is.
+                        if drag.guide-moved || ruler-top.pulling || ruler-side.pulling: Rectangle {
+                            property <bool> upright: ruler-side.pulling || (!ruler-top.pulling && drag.guide-upright);
+                            property <float> at: ruler-side.pulling ? ruler-side.landing : ruler-top.pulling ? ruler-top.landing : drag.guide-to;
+                            property <length> mouse-x: ruler-side.pulling ? ruler-side.reach : ruler-top.pulling ? ruler-top.along : drag.mouse-x;
+                            property <length> mouse-y: ruler-side.pulling ? ruler-side.along : ruler-top.pulling ? ruler-top.reach : drag.mouse-y;
+                            visible: self.at >= 0 && self.at <= (self.upright ? root.page-width : root.page-height);
+                            x: clamp(self.upright ? slide.x + self.at * stage.unit + 8px : self.mouse-x + 12px, 28px, parent.width - self.width - 4px);
+                            y: clamp(self.upright ? self.mouse-y + 12px : slide.y + self.at * stage.unit + 8px, 28px, parent.height - self.height - 4px);
+                            width: place-text.preferred-width + 14px; height: 24px;
+                            background: Tokens.popover; border-radius: 6px; border-width: 1px; border-color: Tokens.border-control;
+                            place-text := Text { text: round(parent.at * 10) / 10; font-size: 12px; color: Tokens.ink-body; }
+                        }
+                        // The equal gaps and sizes.
+                        for line in drag.snapped.measures: Rectangle {
+                            x: slide.x + line.left * stage.unit - (line.down ? 4px : 0px);
+                            y: slide.y + line.top * stage.unit - (line.down ? 0px : 4px);
+                            width: line.down ? 9px : line.length * stage.unit;
+                            height: line.down ? line.length * stage.unit : 9px;
+                            Rectangle {
+                                x: line.down ? 4px : 0px; y: line.down ? 0px : 4px;
+                                width: line.down ? 1px : parent.width; height: line.down ? parent.height : 1px;
+                                background: Tokens.accent;
+                            }
+                            for end in 2: Rectangle {
+                                x: line.down || end == 0 ? 0px : parent.width - 1px;
+                                y: !line.down || end == 0 ? 0px : parent.height - 1px;
+                                width: line.down ? parent.width : 1px; height: line.down ? 1px : parent.height;
+                                background: Tokens.accent;
+                            }
                         }
                         // The lines the dragged objects came to.
                         if drag.snapped.across: Rectangle {
@@ -1729,6 +1976,31 @@ export component EditorWindow inherits Window {
                                 if self.pressed { root.write-to(self.x + self.mouse-x - slide.x, self.y + self.mouse-y - slide.y, stage.unit, 2); }
                             }
                         }
+                        ruler-top := Ruler {
+                            visible: root.ruler;
+                            x: 0px; y: 0px; width: parent.width; height: 22px;
+                            unit: stage.unit; start: slide.x; size: root.ruler ? root.page-width : -1;
+                            marked: root.selection.active; from: drag.left; long: root.selection.w + drag.dw;
+                            pointed: drag.has-hover; pointer: drag.mouse-x;
+                            enabled: root.ruler && !root.locked;
+                            landing: root.guide-rest(false, (self.reach - slide.y) / stage.unit, 6px / stage.unit);
+                            pulled => { root.drop-guide(false, self.landing); }
+                        }
+                        ruler-side := Ruler {
+                            visible: root.ruler;
+                            down: true;
+                            x: 0px; y: 0px; width: 28px; height: parent.height;
+                            unit: stage.unit; start: slide.y; size: root.ruler ? root.page-height : -1;
+                            marked: root.selection.active; from: drag.top; long: root.selection.h + drag.dh;
+                            pointed: drag.has-hover; pointer: drag.mouse-y;
+                            enabled: root.ruler && !root.locked;
+                            landing: root.guide-rest(true, (self.reach - slide.x) / stage.unit, 6px / stage.unit);
+                            pulled => { root.drop-guide(true, self.landing); }
+                        }
+                        if root.ruler: Rectangle {
+                            x: 0px; y: 0px; width: 28px; height: 22px; background: Tokens.panel;
+                            TouchArea {}
+                        }
                     }
 
                     Rectangle {
@@ -1779,13 +2051,19 @@ export component EditorWindow inherits Window {
                                             draft(t) => { return root.draft(Geometry.height, t); }
                                             finish(id) => { root.finish(id); } }
                                     }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
-                                        NumberField { unit: "°"; name: root.ui-rtl ? "الدوران" : "Rotation"; value: root.selection.angle; completed: root.completed; enabled: !root.locked;
+                                    // The name comes first, in both directions.
+                                    Rectangle {
+                                        height: 30px;
+                                        Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 54px; x: root.ui-rtl ? parent.width - self.width : 0px; }
+                                        NumberField { x: root.ui-rtl ? 66px : 60px; width: parent.width - 126px; unit: "°"; name: root.ui-rtl ? "الدوران" : "Rotation"; value: root.selection.angle; completed: root.completed; enabled: !root.locked;
                                             focus-changed(f) => { if f { root.end-writing(); } root.geo-angle-focused = f; }
                                             draft(t) => { return root.draft(Geometry.angle, t); }
                                             finish(id) => { root.finish(id); } }
+                                        Strip {
+                                            x: root.ui-rtl ? 0px : parent.width - self.width; width: 60px; height: 30px;
+                                            IconButton { icon: SlideIcons.flip-across; text: root.ui-rtl ? "قلب أفقي" : "Flip horizontally"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-across); } }
+                                            IconButton { icon: SlideIcons.flip-down; text: root.ui-rtl ? "قلب عمودي" : "Flip vertically"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-down); } }
+                                        }
                                     }
                                     Strip {
                                         height: 30px;
@@ -1816,6 +2094,12 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: SlideIcons.to-slide; text: root.ui-rtl ? "المحاذاة إلى الشريحة" : "Align to the slide"; checked: root.align-to-slide; enabled: !root.locked; clicked => { root.align-to-slide = !root.align-to-slide; } }
                                         IconButton { icon: SlideIcons.group; text: root.ui-rtl ? "تجميع" : "Group"; shortcut: "Ctrl+G"; enabled: !root.locked && root.selection.groupable; clicked => { root.run(Command.group); } }
                                         IconButton { icon: SlideIcons.ungroup; text: root.ui-rtl ? "فك التجميع" : "Ungroup"; shortcut: "Ctrl+Shift+G"; enabled: !root.locked && root.selection.grouped; clicked => { root.run(Command.ungroup); } }
+                                    }
+                                    if root.selection.objects > 1: Strip {
+                                        height: 30px;
+                                        IconButton { icon: SlideIcons.same-width; text: root.ui-rtl ? "العرض نفسه" : "Same width"; enabled: !root.locked && root.selection.same-width; clicked => { root.run(Command.same-width); } }
+                                        IconButton { icon: SlideIcons.same-height; text: root.ui-rtl ? "الارتفاع نفسه" : "Same height"; enabled: !root.locked && root.selection.same-height; clicked => { root.run(Command.same-height); } }
+                                        IconButton { icon: SlideIcons.same-size; text: root.ui-rtl ? "الحجم نفسه" : "Same size"; enabled: !root.locked && root.selection.same-size; clicked => { root.run(Command.same-size); } }
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
@@ -2037,7 +2321,9 @@ export component EditorWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     IconButton { size: 27px; icon: AppIcons.sidebar; directional: true; text: root.ui-rtl ? "الشرائح" : "Slides"; checked: root.rail-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-rail(); } } }
                     IconButton { size: 27px; icon: AppIcons.inspector; text: root.ui-rtl ? "خصائص" : "Inspector"; checked: root.inspector-open; enabled: !root.update-installing; clicked => { if !root.update-installing { root.toggle-inspector(); } } }
-                    IconButton { size: 27px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
+                    IconButton { size: 27px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; shortcut: "Shift+F9"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
+                    IconButton { size: 27px; icon: SlideIcons.guides; text: root.ui-rtl ? "خطوط الإرشاد" : "Guides"; shortcut: "Alt+F9"; checked: root.guides-shown; enabled: !root.locked; clicked => { root.switch-guides(); } }
+                    IconButton { size: 27px; icon: SlideIcons.ruler; text: root.ui-rtl ? "المسطرة" : "Ruler"; shortcut: "Alt+Shift+F9"; checked: root.ruler; enabled: !root.update-installing; clicked => { if !root.update-installing { root.ruler = !root.ruler; } } }
                     Text { text: root.told != "" ? root.told : root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
                     IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); root.pan-x = 0; root.pan-y = 0; } } }
                     Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description; enabled: !root.update-installing;
@@ -2228,6 +2514,7 @@ export component EditorWindow inherits Window {
             delete-recovered => { root.end-warning(); root.answer-recovered(false); }
             dismissed => { root.end-warning(); }
         }
+        if RecentFiles.opening != "": OpeningFile { width: 100%; height: 100%; }
         if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
             width: 100%; height: 100%;
             answered => { keys.focus(); }

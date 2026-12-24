@@ -92,10 +92,11 @@ impl State {
     /// The numbers of the crop fields are percentages of the whole picture.
     pub(super) fn crop_side(&mut self, side: Geometry, percent: f32) -> Result<()> {
         let el = self.element()?;
-        let id = el.id;
-        let ElementKind::Image { mut crop, .. } = el.kind else {
+        let (id, flip) = (el.id, el.flip);
+        let ElementKind::Image { crop, .. } = el.kind else {
             bail!("select a picture")
         };
+        let mut crop = crop.seen(flip);
         let cut = match side {
             Geometry::CropLeft => &mut crop.left,
             Geometry::CropTop => &mut crop.top,
@@ -104,7 +105,7 @@ impl State {
             _ => bail!("not a side"),
         };
         *cut = percent / 100.;
-        self.deck.set_picture_crop(self.index, id, crop)
+        self.deck.set_picture_crop(self.index, id, crop.seen(flip))
     }
 
     pub(super) fn picture_action(&mut self, cmd: Command) -> Result<()> {
@@ -192,18 +193,27 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     // The key only tells the view when the picture is another one.
     ui.on_whole_picture(move |_key| {
         let s = shared.borrow();
-        let Ok(ElementKind::Image { bytes, .. }) = s.element().map(|el| &el.kind) else {
+        let Ok(el) = s.element() else {
+            return Image::default();
+        };
+        let ElementKind::Image { bytes, .. } = &el.kind else {
             return Image::default();
         };
         let Ok(whole) = image::load_from_memory(bytes) else {
             return Image::default();
         };
-        let whole = if whole.width().max(whole.height()) > 1600 {
+        let mut whole = if whole.width().max(whole.height()) > 1600 {
             whole.thumbnail(1600, 1600)
         } else {
             whole
         }
         .into_rgba8();
+        if el.flip.across {
+            image::imageops::flip_horizontal_in_place(&mut whole);
+        }
+        if el.flip.down {
+            image::imageops::flip_vertical_in_place(&mut whole);
+        }
         Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
             whole.as_raw(),
             whole.width(),
@@ -281,6 +291,12 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return EventResult::Propagate;
         };
         match event {
+            // The slides are as they are printed until that window closes.
+            WindowEvent::HoveredFile(_) | WindowEvent::DroppedFile(_)
+                if ui.global::<crate::PrintState>().get_open() =>
+            {
+                ui.set_dropping(false);
+            }
             WindowEvent::HoveredFile(_) => ui.set_dropping(!ui.get_read_only()),
             WindowEvent::HoveredFileCancelled => ui.set_dropping(false),
             WindowEvent::DroppedFile(path) => {

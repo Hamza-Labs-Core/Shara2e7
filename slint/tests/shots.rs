@@ -166,6 +166,8 @@ fn recent_files(ui: &EditorWindow, arabic: bool) {
             name: (*name).into(),
             folder: format!("/home/me/{}", folders[i % 2]).into(),
             pinned: i == 0,
+            gone: false,
+            opening: false,
         })
         .collect();
     let recent = ui.global::<RecentFiles>();
@@ -181,6 +183,8 @@ fn recent_files(ui: &EditorWindow, arabic: bool) {
                 name: row.name.to_string(),
                 folder: row.folder.to_string(),
                 pinned: row.pinned,
+                gone: row.gone,
+                opening: row.opening,
             }
             .line();
             shara2e7_slint::PaletteItem {

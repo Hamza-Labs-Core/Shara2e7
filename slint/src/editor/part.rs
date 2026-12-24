@@ -76,6 +76,7 @@ fn describe_lines(lines: &[&TextParagraph], s: &mut Selection) {
     let Some(first) = lines.first() else { return };
     s.rtl = first.rtl;
     lists::describe(lines, s);
+    paragraph::describe(lines, s);
     s.alignment = if differ(lines, |line| line.align) {
         -1
     } else {

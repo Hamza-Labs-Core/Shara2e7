@@ -192,14 +192,16 @@ impl DeckSession {
         if self.importing {
             return edits(self);
         }
-        let slides = self.slides.clone();
+        let (slides, guides) = (self.slides.clone(), self.guides.lines.clone());
         self.importing = true;
         let done = edits(self);
         self.importing = false;
         let edited = std::mem::replace(&mut self.slides, slides);
-        if done.is_ok() && edited != self.slides {
+        let lines = std::mem::replace(&mut self.guides.lines, guides);
+        if done.is_ok() && (edited != self.slides || lines != self.guides.lines) {
             self.push_undo();
             self.slides = edited;
+            self.guides.lines = lines;
             self.trim_history();
         }
         done

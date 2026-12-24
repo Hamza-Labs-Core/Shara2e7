@@ -16,7 +16,10 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd> + arrow | Move the selected object by 1 pixel |
 | <kbd>Alt</kbd> + arrow | Go to the next cell of the selected table |
 | <kbd>Shift</kbd> + click | Add an object to the selection, or choose cells of a table up to this one |
-| <kbd>Delete</kbd> | Delete the selected object |
+| <kbd>Delete</kbd> | Delete the selected object or guide |
+| <kbd>Alt+F9</kbd> | Show or hide the guides |
+| <kbd>Shift+F9</kbd> | Show or hide the grid |
+| <kbd>Alt+Shift+F9</kbd> | Show or hide the ruler |
 | <kbd>Esc</kbd> | Finish typing on the slide or cropping, or close a dialog |
 
 ## Text
@@ -28,7 +31,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | While you type in a cell of a table: next cell, previous cell. In the last cell: a new row |
 | <kbd>Alt+Shift+→</kbd>, <kbd>Alt+Shift+←</kbd> | Change the level of the selected lines of a list, not on a Mac |
 | <kbd>→</kbd>, <kbd>←</kbd> | Move the caret to that side, in Arabic text too, and on through the lines. The other arrow goes back the same way. In a table cell and in the text field of the inspector, one press can pass several letters where Arabic and Latin letters touch without a space |
-| <kbd>Ctrl+→</kbd>, <kbd>Ctrl+←</kbd> | Move the caret to the other side of a word or a number. On a Mac: <kbd>⌥</kbd> and the arrow |
+| <kbd>Ctrl+→</kbd>, <kbd>Ctrl+←</kbd> | Move the caret by a word. On Windows and Linux it stops where a word starts. On a Mac: <kbd>⌥</kbd> and the arrow |
 | <kbd>Home</kbd>, <kbd>End</kbd> | Start, end of the line. In text with Arabic letters: of the paragraph |
 
 ## Edit

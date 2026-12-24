@@ -662,6 +662,7 @@ impl Scan<'_> {
                 }
                 return;
             }
+            "lnSpc" | "spcBef" | "spcAft" if crate::paragraph::is_written(n) => return,
             "lnSpc" | "spcBef" | "spcAft" | "tabLst" | "defRPr" => return self.lost(Spacing),
             "normAutofit" | "spAutoFit" | "flatTx" => return self.lost(BoxSettings),
             "prstTxWarp" => {
@@ -1007,7 +1008,6 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("cNvPr", "title") => return (!value.is_empty()).then_some(Names),
         ("cNvSpPr", "txBox") | ("cNvPicPr", "preferRelativeResize") => true,
         ("nvPr", "isPhoto" | "userDrawn") => true,
-        // A flipped object is held as a picture.
         ("xfrm", "rot" | "flipH" | "flipV") => true,
         ("off" | "chOff", "x" | "y") | ("ext" | "chExt", "cx" | "cy") | ("prstGeom", "prst") => {
             true
