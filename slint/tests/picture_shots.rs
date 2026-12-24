@@ -445,11 +445,12 @@ fn resizing(ui: &EditorWindow, dir: &Path, lang: &str) {
     let top = ui.get_workspace_y() + 90.;
     let (left, right) = (224., if ui.get_inspector_open() { 244. } else { 0. });
     let (w, h) = (1440. - left - right, 900. - top - 32. - 56.);
-    let unit = ((w - (w * 0.22f32).min(256.)) / 960.).min((h - 80.) / 540.);
+    let (page_w, page_h) = (ui.get_page_width(), ui.get_page_height());
+    let unit = ((w - (w * 0.22f32).min(256.)) / page_w).min((h - 80.) / page_h);
     let left = if lang == "ar" { right } else { left };
     let at = |x: f32, y: f32| {
-        let x = left + (w - 960. * unit) / 2. + x * unit;
-        LogicalPosition::new(x, top + (h - 540. * unit) / 2. + y * unit)
+        let x = left + (w - page_w * unit) / 2. + x * unit;
+        LogicalPosition::new(x, top + (h - page_h * unit) / 2. + y * unit)
     };
     let button = PointerEventButton::Left;
     let (from, to) = (at(820., 375.), at(858., 375.));
