@@ -423,7 +423,8 @@ fn a_height_that_nobody_can_change_is_no_step() {
 fn a_title_can_have_what_its_layout_does_not() {
     let title = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="571500" y="571500"/><a:ext cx="3810000" cy="1905000"/></a:xfrm></p:spPr></p:sp>"#;
     let page = Page {
-        name: "title",
+        // The slide goes by the layout that has a title.
+        name: "layout",
         objects: title.into(),
         ..Default::default()
     };
