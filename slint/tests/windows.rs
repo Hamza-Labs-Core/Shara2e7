@@ -166,6 +166,7 @@ fn window(root: &Path) {
     };
     let (another, rest) = launch::from_window(&args);
     let file = rest.first().map(PathBuf::from);
+    shara2e7_slint::keep_unsaved_work_in(Some(root.join("recovery")));
     let ui = start_window(
         &args,
         file.clone(),
@@ -173,6 +174,7 @@ fn window(root: &Path) {
         Some(updates),
     )
     .unwrap();
+    assert!(!ui.get_offer_open(), "saved before the update");
     // The files of the test are temporary ones, which the list leaves out.
     maktab_kit::recent::stand_in_temporary(root.join("none"));
     launch::remember_files(&ui, file.as_deref(), Some(root.join("data")));
@@ -540,6 +542,10 @@ fn every_window_comes_back_once_and_any_cancel_keeps_them_all() {
         assert_eq!(app.log(name).last().unwrap(), "closed for the update");
     }
     assert_eq!(lines(&app.root.join("replaced")).len(), 1);
+    let copies = fs::read_dir(app.root.join("recovery")).unwrap().flatten();
+    let mut copies = copies.map(|file| file.path());
+    let copy = copies.find(|path| path.extension().is_some_and(|e| e == "pptx"));
+    assert_eq!(copy, None, "the work is saved");
     // The empty window has nothing to bring back.
     assert_eq!(app.records(), 3);
 

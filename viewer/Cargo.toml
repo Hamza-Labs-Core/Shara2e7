@@ -2,12 +2,12 @@
 [package]
 name="shara2e7"
 edition="2024"
-version = "0.1.60"
+version = "0.1.61"
 license = "MPL-2.0"
 
 [dependencies]
 anyhow.workspace=true
-maktab-kit={workspace=true,features=["console"]}
+maktab-kit={workspace=true,features=["console","winit"]}
 shara2e7-slint={path="../slint"}
 shara2e7-core={path="../core"}
 slint.workspace=true

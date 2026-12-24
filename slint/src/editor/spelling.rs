@@ -96,6 +96,17 @@ impl Drop for Underway {
     }
 }
 
+impl Speller {
+    /// Write the words that wait for the dictionary. It waits this long for another app, and
+    /// tries once when that is nothing.
+    pub(super) fn keep_words(&mut self, patience: Duration) -> Result<(), Trouble> {
+        if !self.leave.words.waits() {
+            return Ok(());
+        }
+        Arc::make_mut(&mut self.leave).words.keep(patience)
+    }
+}
+
 enum Answer {
     Words(Vec<String>),
     Found(Option<Mistake>),
@@ -1121,6 +1132,70 @@ mod tests {
         drop(other);
         ui.window().dispatch_event(WindowEvent::CloseRequested);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "harbuor\ntide\n");
+    }
+
+    /// The session of the computer ends while another app has the dictionary. The copy of
+    /// the work does not wait for a word, and the word is kept when there is time.
+    #[test]
+    fn the_end_of_the_session_keeps_the_words_that_wait() {
+        i_slint_backend_testing::init_no_event_loop();
+        Language::English.load();
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().to_path_buf();
+        let kept = folder.join("recovery");
+        std::fs::create_dir(&kept).unwrap();
+        crate::words::FOLDER.set(Some(folder.clone()));
+        crate::keep_unsaved_work_in(Some(kept.clone()));
+        let mut deck = deck("The harbuor is wiide");
+        deck.mark_clean();
+        let ui = editor(deck, None).unwrap();
+        crate::words::FOLDER.set(None);
+        crate::keep_no_unsaved_work();
+        ui.set_ui_rtl(false);
+        ui.show().unwrap();
+        ui.invoke_focus_canvas();
+        let copies = || {
+            let files = std::fs::read_dir(&kept).unwrap().flatten();
+            files
+                .filter(|file| file.path().extension().is_some_and(|e| e == "pptx"))
+                .count()
+        };
+        let written = || std::fs::read_to_string(folder.join("words.txt")).unwrap_or_default();
+        let hold = || {
+            let other = std::fs::File::create(folder.join("words.lock")).unwrap();
+            other.lock().unwrap();
+            other
+        };
+        let tools = ui.global::<crate::Spelling>();
+        let add = |word: &str| {
+            tools.invoke_run("next".into(), "".into());
+            wait(&ui);
+            assert_eq!(tools.get_card().word, word);
+            tools.invoke_run("add".into(), "".into());
+        };
+
+        // Nothing is unsaved, and only the word waits.
+        let other = hold();
+        add("harbuor");
+        assert!(!ui.get_dirty() && !ui.invoke_keep_now(0));
+        drop(other);
+        assert!(ui.invoke_keep_now(60_000));
+        assert_eq!(written(), "harbuor\n");
+        assert_eq!(copies(), 0);
+
+        // The dictionary stays in use, and the work is not saved.
+        let other = hold();
+        add("wiide");
+        ui.invoke_action(crate::Command::TextBox);
+        assert!(ui.get_dirty() && !ui.invoke_keep_now(5_000));
+        assert_eq!(copies(), 1);
+        assert_eq!(written(), "harbuor\n");
+        drop(other);
+        assert!(ui.invoke_keep_now(60_000));
+        assert_eq!(written(), "harbuor\nwiide\n");
+        assert_eq!(copies(), 1);
+        ui.invoke_discard();
+        assert_eq!(copies(), 0);
     }
 
     #[test]

@@ -142,8 +142,9 @@ pub fn with_original_slides(
         return None;
     }
     let bytes = dst.finish().ok()?.into_inner();
-    crate::open(&bytes).ok()?;
-    Some(bytes)
+    // Read back: a file without all slides is none.
+    let again = crate::open(&bytes).ok()?;
+    (again.len() == edited.slides().len()).then_some(bytes)
 }
 
 const EMU_PER_PX: f64 = 9525.0;
@@ -171,6 +172,11 @@ const REL_TABLE_STYLES: &str =
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
     pack(session, &assemble(session)?)
+}
+
+/// The presentation for a recovery copy: put together like a save, whatever its size.
+pub(crate) fn write_roomy(session: &DeckSession) -> Result<Vec<u8>> {
+    zip_parts(&assemble(session)?, CompressionMethod::Deflated)
 }
 
 /// Whether the slides of a session can be saved and drawn, by the limits for

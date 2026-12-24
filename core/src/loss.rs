@@ -62,7 +62,7 @@ pub enum LossKind {
 }
 
 impl LossKind {
-    const ALL: [Self; 41] = {
+    pub(crate) const ALL: [Self; 41] = {
         use LossKind::*;
         [
             Picture,
@@ -120,7 +120,7 @@ impl LossKind {
         Self::ALL.get(code).copied().unwrap_or(Self::Other)
     }
 
-    fn name(self, rtl: bool) -> &'static str {
+    pub(crate) fn name(self, rtl: bool) -> &'static str {
         use LossKind::*;
         let (en, ar) = match self {
             Picture => ("Slides as pictures", "شرائح محوّلة إلى صور"),

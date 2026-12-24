@@ -164,6 +164,13 @@ fn parse(view: &str) -> Option<View> {
     })
 }
 
+/// Go back to the view that [`view`] wrote down.
+pub(crate) fn restore_view(ui: &EditorWindow, text: &str) {
+    if let Some(view) = parse(text) {
+        restore(ui, view);
+    }
+}
+
 /// The presentation may have changed since: a slide or a place that is not
 /// there any more gives the nearest one.
 fn restore(ui: &EditorWindow, view: View) {

@@ -351,6 +351,8 @@ enum Start {
 }
 
 fn run(args: Vec<OsString>) -> Result<()> {
+    let folder = shara2e7_slint::launch::data_folder();
+    shara2e7_slint::keep_unsaved_work_in(folder.map(|folder| folder.join("recovery")));
     match start(&args, shara2e7_slint::update::default_update_config)? {
         Start::Done => Ok(()),
         Start::Window {
@@ -364,7 +366,15 @@ fn run(args: Vec<OsString>) -> Result<()> {
             let folder = shara2e7_slint::launch::data_folder();
             shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
             ui.set_app_menu(cfg!(target_os = "macos"));
-            ui.run()?;
+            // The computer shuts down, or the user signs out: the window gets no time to ask.
+            maktab_kit::session::install(
+                &ui,
+                |ui, left| ui.invoke_keep_now(left.as_millis() as i64),
+                |ui| ui.get_unsaved_open(),
+            );
+            let run = ui.run();
+            shara2e7_slint::keep_last_copy(&ui);
+            run?;
             Ok(())
         }
         Start::Window {
@@ -418,6 +428,7 @@ fn start(
     }
     shara2e7_core::use_installed_fonts();
     if picture.is_some() {
+        shara2e7_slint::keep_no_unsaved_work();
         shara2e7_core::wait_for_fonts();
     }
     let ui = shara2e7_slint::reopen::start_window(args, file.clone(), updates, None)?;
