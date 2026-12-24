@@ -3,11 +3,11 @@
 use super::{ElementOrigin, patch::Patch};
 use crate::{
     Box2, Element, N,
-    edit::{ElementKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
+    edit::{ElementKind, Flip, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
     lists,
     loss::LossKind,
     paragraph,
-    write::{append_paragraphs_xml, append_srgb_clr, px_to_emu},
+    write::{append_paragraphs_xml, append_srgb_clr, flip_attrs, px_to_emu},
 };
 use anyhow::{Context, Result};
 use roxmltree::Node;
@@ -86,12 +86,15 @@ fn size(px: f32) -> i64 {
     if px <= 0.01 { 0 } else { px_to_emu(px) }
 }
 
-pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Box2, turn: f32) {
+/// Where an object is, its angle, and how it is mirrored.
+type Place = (Box2, f32, Flip);
+
+pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<Place>, (b, turn, flip): Place) {
     let (holder, xf) = frame(n);
     if !holder.is_element() {
         return;
     }
-    let turned = was.is_none_or(|(_, old)| old != turn);
+    let turned = was.is_none_or(|(_, old, _)| old != turn);
     let turn = (turn.rem_euclid(360.) * 60000.).round() as i64;
     let (off, ext) = (xf.child("off"), xf.child("ext"));
     if !xf.is_element() || !off.is_element() || !ext.is_element() {
@@ -100,11 +103,12 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
         } else {
             "a:xfrm"
         };
-        let rot = if turn == 0 {
+        let mut rot = if turn == 0 {
             String::new()
         } else {
             format!(r#" rot="{turn}""#)
         };
+        rot.push_str(&flip_attrs(flip));
         let ([x, y], [w, h]) = ([b.x, b.y].map(px_to_emu), [b.w, b.h].map(size));
         let xml =
             format!(r#"<{tag}{rot}><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></{tag}>"#);
@@ -124,7 +128,7 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
         }
         return;
     }
-    let old = was.map(|(b, _)| [b.x, b.y, b.w, b.h]);
+    let old = was.map(|(b, ..)| [b.x, b.y, b.w, b.h]);
     for (i, (n, name, value, emu)) in [
         (off, "x", b.x, px_to_emu(b.x)),
         (off, "y", b.y, px_to_emu(b.y)),
@@ -141,6 +145,15 @@ pub(super) fn set_place(patch: &mut Patch, n: N, was: Option<(Box2, f32)>, b: Bo
     if turned {
         let value = turn.to_string();
         patch.attr(xf, "rot", (turn != 0).then_some(value.as_str()));
+    }
+    let old = was.map(|(.., old)| old);
+    for (name, on, old) in [
+        ("flipH", flip.across, old.map(|old| old.across)),
+        ("flipV", flip.down, old.map(|old| old.down)),
+    ] {
+        if old != Some(on) {
+            patch.attr(xf, name, on.then_some("1"));
+        }
     }
 }
 
@@ -715,14 +728,16 @@ pub(super) fn write(
             }
         }
     }
+    let place = (el.bounds, el.rotation_deg, el.flip);
+    let before = (was.bounds, was.rotation_deg, was.flip);
     if !matches!(&el.kind, ElementKind::Kept { hidden: true, .. })
-        && (spell.place || (el.bounds, el.rotation_deg) != (was.bounds, was.rotation_deg))
+        && (spell.place || place != before)
     {
         let mut nodes = vec![];
         placed(object, &mut nodes);
-        let old = (!spell.place).then_some((was.bounds, was.rotation_deg));
+        let old = (!spell.place).then_some(before);
         for n in nodes {
-            set_place(&mut patch, n, old, el.bounds, el.rotation_deg);
+            set_place(&mut patch, n, old, place);
         }
     }
     let texts = Texts::new(text, object, &was.kind, spell.text);

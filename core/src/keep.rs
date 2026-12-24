@@ -4,6 +4,7 @@
 //! an object, so that the rest of the file survives.
 mod comments;
 mod content;
+mod guides;
 mod notes;
 mod package;
 mod patch;
@@ -22,6 +23,7 @@ use package::{Copies, Package, Rel, office};
 use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
+pub(crate) use guides::guides;
 pub(crate) use notes::{direction, spoken};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::{Patch, escape};
@@ -91,6 +93,7 @@ pub(crate) struct ElementOrigin {
     pub(crate) range: Range<usize>,
     pub(crate) bounds: Box2,
     pub(crate) rotation_deg: f32,
+    pub(crate) flip: crate::edit::Flip,
     pub(crate) kind: ElementKind,
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,
@@ -283,6 +286,7 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
     let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
     package.moved = moved.map(|(_, name)| name.clone()).collect();
+    guides::write(&mut package, &session.guides)?;
     package.close(&names)
 }
 

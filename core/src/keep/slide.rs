@@ -947,7 +947,7 @@ impl<'a> Writer<'a, '_> {
 }
 
 fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
-    (el.bounds, el.rotation_deg) == (was.bounds, was.rotation_deg)
+    (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

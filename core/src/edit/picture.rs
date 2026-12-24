@@ -287,6 +287,8 @@ impl DeckSession {
     pub fn crop_picture(&mut self, slide_index: usize, id: u64, next: Box2) -> Result<()> {
         validate_bounds(next)?;
         let (el, crop) = self.picture(slide_index, id)?;
+        let flip = el.flip;
+        let crop = crop.seen(flip);
         let b = el.bounds;
         let (fw, fh) = crop.whole(b.w, b.h);
         let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
@@ -304,7 +306,8 @@ impl DeckSession {
                 top: (y / fh).max(crop.top.min(0.)),
                 right: (1. - (x + next.w) / fw).max(crop.right.min(0.)),
                 bottom: (1. - (y + next.h) / fh).max(crop.bottom.min(0.)),
-            },
+            }
+            .seen(flip),
         )
     }
 
@@ -326,8 +329,9 @@ impl DeckSession {
             "nothing left of the picture"
         );
         // The middle of the visible part moves along the picture's own axes.
-        let mx = fw * (next.left - crop.left) + (w - b.w) / 2.;
-        let my = fh * (next.top - crop.top) + (h - b.h) / 2.;
+        let (was, now) = (crop.seen(el.flip), next.seen(el.flip));
+        let mx = fw * (now.left - was.left) + (w - b.w) / 2.;
+        let my = fh * (now.top - was.top) + (h - b.h) / 2.;
         let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
         let (cx, cy) = b.center();
         let bounds = Box2::new(
@@ -349,7 +353,9 @@ impl DeckSession {
     /// Move the picture behind its frame, as far as it still fills it.
     pub fn pan_picture(&mut self, slide_index: usize, id: u64, dx: f32, dy: f32) -> Result<()> {
         ensure!(dx.is_finite() && dy.is_finite(), "invalid translation");
-        let (el, mut crop) = self.picture(slide_index, id)?;
+        let (el, crop) = self.picture(slide_index, id)?;
+        let flip = el.flip;
+        let mut crop = crop.seen(flip);
         let (fw, fh) = crop.whole(el.bounds.w, el.bounds.h);
         let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
         let shift = |by: f32, before: f32, after: f32| {
@@ -368,7 +374,7 @@ impl DeckSession {
         if let ElementKind::Image { crop: old, .. } =
             &mut self.slides[slide_index].element_mut(id)?.kind
         {
-            *old = crop;
+            *old = crop.seen(flip);
         }
         Ok(())
     }
