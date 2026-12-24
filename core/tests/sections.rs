@@ -127,6 +127,64 @@ fn a_moved_slide_belongs_to_the_section_it_is_in() {
 }
 
 #[test]
+fn slides_nobody_moved_keep_their_section() {
+    // The last slide of the second section goes behind the only one of the last.
+    let mut s = read(&file());
+    s.move_slide(4, 5).unwrap();
+    let saved = save("sections-past-one.pptx", &s);
+    let expected = [&[301, 302][..], &[303, 304], &[], &[306, 305]];
+    assert_eq!(sections(&saved), expected);
+    // Moved back, it is in its own section again.
+    s.move_slide(5, 4).unwrap();
+    assert_eq!(save("sections-back.pptx", &s), file());
+
+    // Undone and done again, it is the same slide that was moved.
+    let mut s = read(&file());
+    s.move_slide(4, 5).unwrap();
+    s.undo();
+    assert_eq!(save("sections-undo.pptx", &s), file());
+    s.redo();
+    assert_eq!(sections(&save("sections-redo.pptx", &s)), expected);
+
+    // Two slides change places over a border: it matters which one moved.
+    for (from, to, expected) in [
+        (1, 2, [&[301][..], &[303, 302, 304, 305], &[], &[306]]),
+        (2, 1, [&[301, 303, 302][..], &[304, 305], &[], &[306]]),
+    ] {
+        let mut s = read(&file());
+        s.move_slide(from, to).unwrap();
+        let saved = save(&format!("sections-swap-{from}.pptx"), &s);
+        assert_eq!(sections(&saved), expected);
+    }
+
+    // Several at once, as with the keyboard.
+    let mut s = read(&file());
+    s.shift_slides(&[3, 4], false).unwrap();
+    let saved = save("sections-shifted.pptx", &s);
+    let expected = [&[301, 302][..], &[303], &[], &[306, 304, 305]];
+    assert_eq!(sections(&saved), expected);
+}
+
+#[test]
+fn a_slide_in_two_sections_or_in_none_is_in_one_afterwards() {
+    let mut parts = file();
+    let xml = text(&parts, MAIN);
+    // 302 is also in the second section, and 304 in none.
+    let odd = xml.replace(
+        r#"<p14:sldId id="303"/><p14:sldId id="304"/>"#,
+        r#"<p14:sldId id="302"/><p14:sldId id="303"/>"#,
+    );
+    assert_ne!(xml, odd);
+    parts.insert(MAIN.into(), odd.into());
+    let mut s = read(&parts);
+    assert_eq!(unzip(&write_pptx_bytes(&s).unwrap()), parts);
+    s.move_slide(5, 0).unwrap();
+    let saved = save("sections-odd.pptx", &s);
+    let expected = [&[306, 301, 302][..], &[303, 304, 305], &[], &[]];
+    assert_eq!(sections(&saved), expected);
+}
+
+#[test]
 fn new_and_copied_slides_join_the_section_before_them() {
     let mut s = read(&file());
     s.duplicate_slide(5).unwrap();

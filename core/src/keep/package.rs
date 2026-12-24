@@ -250,6 +250,8 @@ pub(super) struct Package<'a> {
     /// The slide that is being written, by its place.
     pub(super) slide: Option<usize>,
     pub(super) lost: Vec<Lost>,
+    /// The slides somebody has moved, by their part.
+    pub(super) moved: HashSet<String>,
 }
 
 fn reach(parts: &Parts) -> HashSet<String> {
@@ -293,6 +295,7 @@ impl<'a> Package<'a> {
             reachable,
             slide: None,
             lost: vec![],
+            moved: HashSet::new(),
         })
     }
 
@@ -732,7 +735,8 @@ impl<'a> Package<'a> {
             } else {
                 patch.insert(root, AFTER_SLIDES, &fresh);
             }
-            sections(&mut patch, root, &old, &order);
+            let moved: Vec<bool> = slides.iter().map(|path| self.moved.contains(path)).collect();
+            sections(&mut patch, root, &old, &order, &moved);
             for show in root.child("custShowLst").children() {
                 for slide in show.child("sldLst").children().filter(Node::is_element) {
                     if gone.contains(&rid(slide)) {
@@ -889,8 +893,9 @@ pub(super) fn next_id(rels: &[Rel]) -> u32 {
 }
 
 /// Sections list the numbers of their slides. A new or moved slide belongs to
-/// the section of the slide before it, so that sections stay in one piece.
-fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
+/// the section of the slide before it, so that sections stay in one piece. One
+/// that comes back between slides of its own section belongs to it again.
+fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String], moved: &[bool]) {
     let lists: Vec<_> = root
         .child("extLst")
         .descendants()
@@ -914,18 +919,23 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
         .iter()
         .map(|number| old.iter().position(|known| known == number))
         .collect();
-    // The longest run of slides whose sections are in order stays: of several,
-    // the one with the most slides that still follow each other as before.
-    let mut best: Vec<((usize, usize), Option<usize>)> = vec![];
+    // Slides nobody moved keep their section, and so do as many others as fit
+    // between them: of several ways, the one with the most slides that still
+    // follow each other as before.
+    let mut best: Vec<((usize, usize, usize), Option<usize>)> = vec![];
     for (i, section) in own.iter().enumerate() {
         let after = |j: usize| {
-            let (length, kept) = best[j].0;
-            (length + 1, kept + usize::from(was[j] < was[i]))
+            let (still, length, kept) = best[j].0;
+            let kept = kept + usize::from(was[j] < was[i]);
+            (still + usize::from(!moved[i]), length + 1, kept)
         };
         let before = (0..i)
             .filter(|j| section.is_some() && own[*j].is_some() && own[*j] <= *section)
             .max_by_key(|j| after(*j));
-        let alone = (usize::from(section.is_some()), 0);
+        let alone = match section {
+            Some(_) => (usize::from(!moved[i]), 1, 0),
+            None => (0, 0, 0),
+        };
         let score = before.map_or(alone, after);
         best.push((score, before));
     }
