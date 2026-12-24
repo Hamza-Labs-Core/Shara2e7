@@ -293,7 +293,11 @@ fn a_colour_from_the_tool_of_the_system() {
     let count = asked.clone();
     format.set_screen_follows(false);
     format.on_screen_pick(move |request| count.set(request));
-    let wait = || mock_elapsed_time(std::time::Duration::from_millis(200));
+    let wait = || {
+        // The timer starts between two events, and then it runs.
+        mock_elapsed_time(std::time::Duration::from_millis(1));
+        mock_elapsed_time(std::time::Duration::from_millis(200));
+    };
     let answer = |request, colour: Option<Color>, refused| {
         format.set_screen_answer(request);
         format.set_screen_taken(colour.is_some());
