@@ -4,6 +4,7 @@
 mod chrome;
 pub mod clipboard;
 pub mod dark;
+mod download_mark;
 mod editor;
 #[cfg(test)]
 mod icons_tests;

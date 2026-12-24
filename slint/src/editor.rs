@@ -689,7 +689,7 @@ impl State {
                 saving::first(path, &bytes, source, replace)?;
                 None
             }
-            Some(seen) => match saving::over(path, &bytes, &seen, rtl) {
+            Some(seen) => match saving::over(path, &bytes, &seen, source, rtl) {
                 Ok(()) => None,
                 // It was saved, and another version is beside it.
                 Err(kept @ Refused::Kept(_)) => Some(kept),

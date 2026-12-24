@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
+use crate::download_mark::{settle, settle_replaced};
 use crate::store::{Stop, replace};
 use shara2e7_core::write::{with_original_slides, write_bytes_atomic, write_pptx_bytes};
 
@@ -171,7 +172,7 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
 }
 
 /// Write a file at `path`, where none was. One that another program put there
-/// meanwhile stays.
+/// meanwhile stays. It is a copy of `source`, the open file.
 pub(super) fn first(
     path: &Path,
     bytes: &[u8],
@@ -186,19 +187,25 @@ pub(super) fn first(
         } else {
             SaveFailure::Other
         }
-    })
+    })?;
+    settle(source, path);
+    Ok(())
 }
 
 /// Put `bytes` in the place of the file at `path` that held `seen`. What
-/// another program saved there meanwhile stays, until the last moment.
+/// another program saved there meanwhile stays, until the last moment. It is a
+/// copy of `source`, the open file.
 pub(super) fn over(
     path: &Path,
     bytes: &[u8],
     seen: &[u8],
+    source: Option<&Path>,
     rtl: bool,
 ) -> std::result::Result<(), Refused> {
     // The writer itself compares what it reads back with `bytes`.
-    replace(path, bytes, |now| now == seen, |_| true, rtl)
+    let done = replace(path, bytes, |now| now == seen, |_| true, rtl);
+    settle_replaced(source, path, bytes, &done);
+    done
 }
 
 /// Why the file in the place that was chosen was not replaced.
@@ -234,11 +241,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("deck.pptx");
         fs::write(&path, "theirs").unwrap();
-        let refusal = over(&path, b"ours", b"before", false).unwrap_err();
+        let refusal = over(&path, b"ours", b"before", None, false).unwrap_err();
         assert!(matches!(refusal, Refused::Changed));
         assert!(refused(&refusal, false).contains("not replaced"));
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
-        over(&path, b"ours", b"theirs", false).unwrap();
+        over(&path, b"ours", b"theirs", None, false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"ours");
     }
 
@@ -279,9 +286,50 @@ mod tests {
                 theirs.write_all(b"theirs").unwrap();
                 drop(theirs);
             });
-            assert!(over(&path, b"ours", b"before", false).is_err());
+            assert!(over(&path, b"ours", b"before", None, false).is_err());
         });
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    }
+
+    /// PowerPoint opens a downloaded file in Protected View, and a copy too. A
+    /// presentation of one's own does not get the mark of the file it replaces.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn only_a_copy_of_a_downloaded_presentation_is_marked() {
+        use crate::download_mark::tests::{marked, put};
+        i_slint_backend_testing::init_no_event_loop();
+        for downloaded in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let [source, fresh, old, last] =
+                ["source", "fresh", "old", "last"].map(|n| folder.path().join(format!("{n}.pptx")));
+            for file in [&source, &old, &last] {
+                fs::write(file, "before").unwrap();
+            }
+            if downloaded {
+                put(&source);
+            } else {
+                put(&old);
+                put(&last);
+            }
+            let deck = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9);
+            let ui = editor(deck.unwrap(), Some(source.clone())).unwrap();
+            let name = |path: &Path| SharedString::from(path.to_str().unwrap());
+            // Two exports, to a new name and over a file, and Save as.
+            assert!(ui.invoke_save_to(name(&fresh), true), "{}", ui.get_error());
+            assert!(ui.invoke_save_over(name(&old), true), "{}", ui.get_error());
+            assert!(
+                ui.invoke_save_over(name(&last), false),
+                "{}",
+                ui.get_error()
+            );
+            for file in [&source, &fresh, &old, &last] {
+                assert_eq!(marked(file), downloaded, "{file:?}");
+            }
+            // The open file is the one that it was saved to.
+            let again = folder.path().join("again.pptx");
+            assert!(ui.invoke_save_to(name(&again), false), "{}", ui.get_error());
+            assert_eq!(marked(&again), downloaded);
+        }
     }
 
     #[test]
