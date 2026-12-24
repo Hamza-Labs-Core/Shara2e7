@@ -272,6 +272,7 @@ fn text_format(dir: &Path, docs: &Path) {
         shoot(&ui, dir, &format!("spacing-ligatures-{lang}"));
         lists(&ui, dir, lang);
         paragraphs(&ui, dir, lang);
+        spelling(&ui, dir, lang);
         ui.hide().unwrap();
     }
 }
@@ -575,6 +576,48 @@ fn lists(ui: &EditorWindow, dir: &Path, lang: &str) {
     shoot(ui, dir, &format!("lists-{lang}"));
     escape(ui);
     ui.set_inline_open(false);
+}
+
+/// Lines under misspelled words, the card with what was meant, and the menu
+/// with the language.
+fn spelling(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use nosos_spell::Language;
+    use shara2e7_slint::{Command, Spelling, TextFormat};
+    Language::Arabic.load();
+    Language::English.load();
+    let (title, text, menu) = match lang {
+        "ar" => (
+            "مواعيد السفن في المينااء",
+            "تصل السفن الكبيرة مع المدّ العالي.\nراجع جدول Tuesday وTursday قبل الإبحاار.",
+            "الإملاء واللغة",
+        ),
+        _ => (
+            "Ship times in the harbuor",
+            "Large ships arrive with the high tide.\nAsk the pilot in ميناء المدينة befor you leave.",
+            "Spelling and language",
+        ),
+    };
+    ui.invoke_action(Command::Blank);
+    for (text, y, size) in [(title, 110., "44"), (text, 260., "28")] {
+        ui.invoke_action(Command::TextBox);
+        ui.invoke_text_changed(text.into());
+        ui.invoke_bounds(120., y, 1000., 110.);
+        let format = TextFormat::get(ui);
+        assert_eq!(format.invoke_apply("size".into(), size.into()), "");
+    }
+    settle(ui);
+    shoot(ui, dir, &format!("spelling-marks-{lang}"));
+    assert_ne!(Spelling::get(ui).get_wave(), "");
+    // From the title on.
+    ui.invoke_hit(if lang == "ar" { 1000. } else { 200. }, 150.);
+    ui.invoke_palette_run(140);
+    settle(ui);
+    assert!(Spelling::get(ui).get_card().shown);
+    shoot(ui, dir, &format!("spelling-card-{lang}"));
+    escape(ui);
+    click(ui, menu);
+    shoot(ui, dir, &format!("spelling-menu-{lang}"));
+    escape(ui);
 }
 
 /// Two texts, one with more space between its lines and paragraphs, and the

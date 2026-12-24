@@ -353,14 +353,12 @@ impl State {
             return (self.index, None, 0);
         };
         let place = self.part.as_ref().and_then(|part| {
-            let (paragraph, mut at) = place_in(self.first_text()?, part.end);
-            // The word with the caret is the first one.
-            if part.is_empty() {
-                let text = self.first_text()?.get(paragraph)?.plain_text();
-                let own = words(&text).find(|w| w.range.start <= at && at <= w.range.end);
-                at = own.map_or(at, |word| word.range.start);
-            }
-            Some((paragraph, at))
+            // The word with the caret, or with the start of what is chosen, is
+            // the first one.
+            let (paragraph, at) = place_in(self.first_text()?, part.start);
+            let text = self.first_text()?.get(paragraph)?.plain_text();
+            let own = words(&text).find(|w| w.range.start <= at && at <= w.range.end);
+            Some((paragraph, own.map_or(at, |word| word.range.start)))
         });
         let (paragraph, at) = place.unwrap_or((0, 0));
         (self.index, Some((spot, paragraph)), at)

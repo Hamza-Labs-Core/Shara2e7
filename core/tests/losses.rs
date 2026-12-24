@@ -243,7 +243,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "language",
-        p().swap(S1, "<a:rPr ", r#"<a:rPr lang="ar-SA" noProof="1" "#),
+        p().swap(S1, r#"lang="ar-SA""#, r#"lang="ar-EG" noProof="1""#),
         &[],
     );
     check(
