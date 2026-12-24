@@ -72,12 +72,14 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return true;
         };
         // This can come in the middle of a command. The last copy has to do then.
-        match shared.try_borrow_mut() {
-            Err(_) => return false,
-            // An update has asked about the changes already.
-            Ok(mut s) if s.work_may_go(&ui) => return true,
-            Ok(_) => {}
+        let Ok(mut s) = shared.try_borrow_mut() else {
+            return false;
+        };
+        // An update has asked about the changes already.
+        if s.work_may_go(&ui) {
+            return true;
         }
+        drop(s);
         let start = Instant::now();
         // A number that is typed and can be used belongs to the work.
         ui.invoke_settle_typed();
