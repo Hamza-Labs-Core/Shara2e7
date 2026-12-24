@@ -42,7 +42,7 @@ Export writes a copy of the presentation as it is now. The presentation keeps it
 
 ## What a saved file loses
 
-A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
+A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. When you delete an object, only its own steps leave the animation. Slides you move or copy keep their transition, animations and timings. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
 
 These are lost:
 

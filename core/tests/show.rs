@@ -257,11 +257,14 @@ fn a_copied_object_leaves_the_steps_to_the_first_one() {
     let names: Vec<_> = xml.split("<p:cNvPr id=\"").skip(2).collect();
     assert_eq!(names.len(), 4);
     assert!(!names[0].starts_with("2\""), "the copy has a new number");
-    // Without the first one, the copy does not take its steps.
-    s.delete_element(0, id).unwrap();
-    let (_, xml) = &slides(&save("show-twin-left.pptx", &s))[0];
-    sound(xml);
-    assert_eq!(xml.matches("<p:spTgt ").count(), 2);
+    // Without the first one, the copy stands in for it, as after a cut and a
+    // paste. Without both, their steps go.
+    for (gone, left) in [(id, 3), (copy[0], 2)] {
+        s.delete_element(0, gone).unwrap();
+        let (_, xml) = &slides(&save(&format!("show-twin-{left}.pptx"), &s))[0];
+        sound(xml);
+        assert_eq!(xml.matches("<p:spTgt ").count(), left, "{xml}");
+    }
 }
 
 /// Box 3 appears at a bookmark of the film in box 2, or at a click on box 4.
