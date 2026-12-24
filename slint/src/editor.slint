@@ -707,8 +707,8 @@ export component EditorWindow inherits Window {
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S", enabled: !root.locked },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S", enabled: !root.locked },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
-        { id: 110, ar: "طباعة…", en: "Print…", keys: "Ctrl+P", enabled: true },
-        { id: 111, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
+        { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P", enabled: true },
+        { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
@@ -721,8 +721,8 @@ export component EditorWindow inherits Window {
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
-        { id: 110, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
-        { id: 111, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
+        { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
+        { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -844,7 +844,7 @@ export component EditorWindow inherits Window {
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
-        else if id == 110 || id == 111 { root.request-print(id == 111); }
+        else if id == 200 || id == 201 { root.request-print(id == 201); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
         else if id == 6 { run(Command.blank); } else if id == 7 { run(Command.title); }
