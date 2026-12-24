@@ -627,6 +627,21 @@ fn arrows_in_arabic_text() {
     press(&ui, &[Key::Shift.into(), left.clone()]);
     write(&ui, "4");
     assert_eq!(ui.get_body(), "ميناء34حر");
+    // A key that is held stops where the next line is read the other way.
+    let ui = start("ميناء\nPort");
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
+    for _ in 0..20 {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressRepeated { text: left.clone() });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
+    write(&ui, "6");
+    assert_eq!(ui.get_body(), "ميناء6\nPort");
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "7");
+    assert_eq!(ui.get_body(), "ميناء6\n7Port");
     // Slint goes on by itself in other text.
     let ui = start("Port");
     press(&ui, &[right]);
