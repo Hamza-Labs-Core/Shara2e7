@@ -1022,6 +1022,10 @@ export component EditorWindow inherits Window {
             height: parent.height - Tokens.titlebar-height - update-banner.height;
             // Without the keyboard, the field is only in the way of the slide.
             changed has-focus => { if self.has-focus { root.inline-open = false; root.end-writing(); } }
+            capture-key-released(e) => {
+                if e.text == Key.Tab || e.text == Key.Backtab { ListFormat.tabbed = false; }
+                return reject;
+            }
             capture-key-pressed(e) => {
                 if e.text != Key.Shift { ListFormat.tabbed = e.text == Key.Tab || e.text == Key.Backtab; }
                 if root.update-installing {

@@ -42,6 +42,6 @@ export global ListFormat {
     callback apply(string);
     /// Count from this number. False when it is none.
     callback begin(string) -> bool;
-    /// The last key was Tab: who only passes by a text changes nothing in it.
+    /// Tab is held down: who only passes by a text changes nothing in it.
     in-out property <bool> tabbed;
 }

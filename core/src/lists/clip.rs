@@ -2,12 +2,14 @@
 //! Lists on the clipboard. Other apps get them as HTML and as text with the
 //! numbers in it, and theirs come in from HTML: that of Word, of PowerPoint
 //! and of web pages.
-use super::{Counts, Mark, Scheme, letters, number_label, roman, toggle};
+use super::{ABJAD, ALPHABET, Counts, DEEPEST, Mark, Scheme, letters, number_label, roman, toggle};
 use crate::edit::{
     MAX_PARAGRAPHS_PER_BOX, MAX_SLIDE_BODY_TEXT_BYTES, TextAlign, TextParagraph, Typed, type_text,
 };
 use anyhow::Result;
 use std::{fmt::Write as _, ops::Range};
+
+mod names;
 
 // Out.
 
@@ -34,6 +36,10 @@ pub(crate) fn text_of(lines: &[TextParagraph]) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
+/// Spaces, tabs and blank lines count.
+const EXACT: &str = "white-space:pre-wrap";
+
+/// The text of a line. The last break of one shows only with another after it.
 fn escape(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
@@ -43,6 +49,9 @@ fn escape(out: &mut String, text: &str) {
             '\n' => out.push_str("<br>"),
             c => out.push(c),
         }
+    }
+    if text.ends_with('\n') {
+        out.push_str("<br>");
     }
 }
 
@@ -95,7 +104,18 @@ pub(crate) fn html_of(lines: &[TextParagraph]) -> String {
         let mark = line.list.mark();
         if mark == Mark::None {
             close(&mut out, &mut open, 0);
-            let _ = write!(out, r#"<p dir="{dir}">"#);
+            let side = if line.rtl { "right" } else { "left" };
+            let deep = match line.list.level() {
+                0 => String::new(),
+                level => format!(";margin-{side}:{}in", f32::from(level) / 2.),
+            };
+            let _ = write!(out, r#"<p dir="{dir}" style="{EXACT}{deep}">"#);
+            // One without text would have no height.
+            out.push_str(if line.plain_text().is_empty() {
+                "<br>"
+            } else {
+                ""
+            });
             escape(&mut out, &line.plain_text());
             out.push_str("</p>");
             continue;
@@ -123,7 +143,7 @@ pub(crate) fn html_of(lines: &[TextParagraph]) -> String {
             out.push_str(if *item { "</li>" } else { "" });
             *item = true;
         }
-        let _ = write!(out, r#"<li dir="{dir}">"#);
+        let _ = write!(out, r#"<li dir="{dir}" style="{EXACT}">"#);
         escape(&mut out, &line.plain_text());
     }
     close(&mut out, &mut open, 0);
@@ -150,6 +170,11 @@ pub struct ForeignLine {
     pub rtl: Option<bool>,
     /// Its number, to tell where a list starts.
     count: Option<u32>,
+    /// The number is an Arabic letter, whose place in the list is not known
+    /// before the others are.
+    letter: bool,
+    /// It counts without text too.
+    blank: bool,
 }
 
 /// A list of a page, or the part of an element that is a label.
@@ -170,6 +195,15 @@ struct Reader {
     /// White space that counts only when text follows.
     space: bool,
     rtl: Option<bool>,
+    /// The elements that say what white space is: their name, how many of
+    /// that name are open, and whether it counts as it is.
+    spaces: Vec<(String, usize, bool)>,
+    /// Such an element starts here.
+    started: bool,
+    /// The row of a table has a cell.
+    cell: bool,
+    /// Something was not understood, and text could get lost.
+    lost: bool,
 }
 
 /// The value of an attribute in a start tag.
@@ -212,64 +246,41 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
             return None;
         }
         if key.eq_ignore_ascii_case(name) {
-            return Some(decoded(value));
+            return Some(decoded(value).unwrap_or_else(|| value.to_owned()));
         }
     }
     None
 }
 
-/// Text with the signs that HTML writes as names or numbers.
-fn decoded(text: &str) -> String {
+/// Text with the letters that HTML writes as names or numbers. None when it
+/// has one that nobody knows.
+fn decoded(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let end = rest.bytes().take(12).position(|c| c == b';');
-        let sign = end.and_then(|end| {
-            let name = &rest[1..end];
-            let code = match name.strip_prefix('#') {
-                Some(code) => match code.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                    None => code.parse().ok(),
-                },
-                None => None,
-            };
-            let sign = match name {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                "nbsp" => '\u{a0}',
-                "bull" => '•',
-                "middot" => '·',
-                "sect" => '§',
-                "uuml" => 'ü',
-                "Oslash" => 'Ø',
-                "ndash" => '–',
-                "mdash" => '—',
-                "hellip" => '…',
-                "lsquo" => '‘',
-                "rsquo" => '’',
-                "ldquo" => '“',
-                "rdquo" => '”',
-                "laquo" => '«',
-                "raquo" => '»',
-                "rlm" => '\u{200f}',
-                "lrm" => '\u{200e}',
-                "zwnj" => '\u{200c}',
-                "zwj" => '\u{200d}',
-                _ => char::from_u32(code?)?,
-            };
-            Some((sign, end + 1))
-        });
-        let (sign, length) = sign.unwrap_or(('&', 1));
-        out.push(sign);
-        rest = &rest[length..];
+        rest = &rest[at + 1..];
+        if !rest.starts_with(|c: char| c == '#' || c.is_ascii_alphabetic()) {
+            out.push('&');
+            continue;
+        }
+        let end = rest.bytes().take(12).position(|c| c == b';')?;
+        let name = &rest[..end];
+        let letter = match name.strip_prefix('#') {
+            Some(code) => {
+                let code = match code.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                    None => code.parse().ok()?,
+                };
+                char::from_u32(code).filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+            }
+            None => names::letter(name),
+        };
+        out.push(letter?);
+        rest = &rest[end + 1..];
     }
     out.push_str(rest);
-    out
+    Some(out)
 }
 
 /// A value of a style, in small letters.
@@ -364,14 +375,19 @@ fn of_roman(text: &str) -> Option<u32> {
 }
 
 /// The mark and the number of a label that is written as text. `roman`: the
-/// item before it counts with Roman numbers.
-fn label_mark(label: &str, font: &str, roman: bool) -> (Mark, Option<u32>) {
+/// item before it counts with Roman numbers. None for one that says more than
+/// a sign or a number.
+fn label_mark(label: &str, font: &str, roman: bool) -> Option<(Mark, Option<u32>)> {
     let label = label.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, '\u{a0}' | '\u{200e}' | '\u{200f}')
     });
+    // A picture has none.
+    if label.is_empty() {
+        return Some((Mark::Sign('•'), None));
+    }
     let mut letters = label.chars();
     if let (Some(c), None) = (letters.next(), letters.next())
-        && !c.is_ascii_digit()
+        && !c.is_numeric()
     {
         let font = font.to_ascii_lowercase();
         let sign = match c {
@@ -385,11 +401,11 @@ fn label_mark(label: &str, font: &str, roman: bool) -> (Mark, Option<u32>) {
             c => c,
         };
         if !sign.is_alphabetic() {
-            return (Mark::Sign(sign), None);
+            return Some((Mark::Sign(sign), None));
         }
     }
     let both = label.starts_with('(') && label.ends_with(')');
-    let inside = label.trim_matches(['(', ')', '.', '-', '،', '．']);
+    let inside = label.trim_matches(['(', ')', '.', '-', '،', '．', 'ـ']);
     // Of 1.2.3, the last one is the number of the item.
     let inside = inside.rsplit('.').next().unwrap_or(inside);
     let end = if both {
@@ -409,14 +425,13 @@ fn label_mark(label: &str, font: &str, roman: bool) -> (Mark, Option<u32>) {
     if let Some(count) = digits.and_then(|digits| digits.parse().ok()) {
         let plain = !both && !label.ends_with([')', '.', '-', '．']);
         let end = if plain { "Plain" } else { end };
-        return (scheme(&format!("arabic{end}")), Some(count));
+        return Some((scheme(&format!("arabic{end}")), Some(count)));
     }
     let mut letters = inside.chars();
     if let (Some(c), None) = (letters.next(), letters.next()) {
         let c = if c == 'ا' { 'أ' } else { c };
-        if let Some(at) = super::ALPHABET.chars().position(|known| known == c) {
-            // The two ways to count start alike, and part at the third one.
-            return (scheme("arabic1Minus"), u32::try_from(at + 1).ok());
+        if let Some(at) = ALPHABET.chars().position(|known| known == c) {
+            return Some((scheme("arabic1Minus"), u32::try_from(at + 1).ok()));
         }
     }
     if !inside.is_empty() && inside.bytes().all(|c| c.is_ascii_alphabetic()) {
@@ -430,13 +445,46 @@ fn label_mark(label: &str, font: &str, roman: bool) -> (Mark, Option<u32>) {
         if (roman || one)
             && let Some(count) = of_roman(inside)
         {
-            return (scheme(&format!("roman{case}{end}")), Some(count));
+            return Some((scheme(&format!("roman{case}{end}")), Some(count)));
         }
         if let Some(count) = of_letters(inside) {
-            return (scheme(&format!("alpha{case}{end}")), Some(count));
+            return Some((scheme(&format!("alpha{case}{end}")), Some(count)));
         }
     }
-    (Mark::Sign('•'), None)
+    None
+}
+
+/// Tell the two ways to count with Arabic letters apart, which start alike: the
+/// one that goes on without a gap is it.
+fn arabic_orders(lines: &mut [ForeignLine]) {
+    let place = |line: &ForeignLine| {
+        let letter = ALPHABET.chars().nth(line.count? as usize - 1)?;
+        let at = ABJAD.chars().position(|known| known == letter)?;
+        u32::try_from(at + 1).ok()
+    };
+    let gaps = |counts: &[u32]| counts.windows(2).filter(|w| w[1] != w[0] + 1).count();
+    for level in 0..=DEEPEST {
+        let mut run: Vec<usize> = vec![];
+        for i in 0..=lines.len() {
+            match lines.get(i) {
+                Some(line) if line.level > level => continue,
+                Some(line) if line.level == level && line.letter => {
+                    run.push(i);
+                    continue;
+                }
+                _ => {}
+            }
+            let usual: Vec<u32> = run.iter().filter_map(|i| lines[*i].count).collect();
+            let other: Vec<u32> = run.iter().filter_map(|i| place(&lines[*i])).collect();
+            if gaps(&other) < gaps(&usual) {
+                for (i, count) in run.iter().zip(other) {
+                    lines[*i].mark = scheme("arabic2Minus");
+                    lines[*i].count = Some(count);
+                }
+            }
+            run.clear();
+        }
+    }
 }
 
 fn direction(tag: &str) -> Option<bool> {
@@ -449,16 +497,82 @@ fn direction(tag: &str) -> Option<bool> {
     }
 }
 
+/// What stands on lines of its own.
+const BLOCKS: [&str; 41] = [
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "caption",
+    "center",
+    "dd",
+    "details",
+    "dialog",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hgroup",
+    "legend",
+    "listing",
+    "main",
+    "nav",
+    "optgroup",
+    "option",
+    "p",
+    "pre",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "tfoot",
+    "thead",
+    "tr",
+];
+
+/// What has no end tag.
+const EMPTY: [&str; 13] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+];
+
+/// Whether the first letter of a text is one that is read from right to left.
+fn starts_rtl(text: &str) -> bool {
+    let first = text.chars().find(|c| c.is_alphabetic());
+    first.is_some_and(
+        |c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'),
+    )
+}
+
 impl Reader {
     fn end(&mut self) {
         self.space = false;
-        self.label = None;
+        // Without its end nobody knows where the label ends and the text is.
+        self.lost |= self.label.take().is_some();
         let Some(mut line) = self.now.take() else {
             return;
         };
-        line.text
-            .truncate(line.text.trim_end_matches([' ', '\n', '\t']).len());
-        if !line.text.is_empty() || line.mark != Mark::None {
+        // The last break of a line makes room for nothing.
+        if line.text.ends_with('\n') {
+            line.text.pop();
+        }
+        // A blank line of Word.
+        if line.blank && line.text == " " {
+            line.text.clear();
+        }
+        if line.blank || !line.text.is_empty() || line.mark != Mark::None {
             self.out.push(line);
         }
     }
@@ -468,35 +582,101 @@ impl Reader {
         self.now = Some(item);
     }
 
+    /// The line that text comes to.
+    fn line(&mut self) -> &mut ForeignLine {
+        let rtl = self.rtl;
+        self.now.get_or_insert_with(|| ForeignLine {
+            rtl,
+            ..ForeignLine::default()
+        })
+    }
+
+    /// Whether white space counts here as it is.
+    fn exact(&self) -> bool {
+        self.spaces.last().is_some_and(|(_, _, exact)| *exact)
+    }
+
+    /// Follow what an element says about white space, until it ends.
+    fn white_space(&mut self, name: &str, ends: bool, looks: &str) {
+        let same = self.spaces.last_mut().filter(|(of, ..)| of == name);
+        if ends {
+            if let Some((_, depth, _)) = same {
+                *depth -= 1;
+                if *depth == 0 {
+                    self.spaces.pop();
+                }
+            }
+            return;
+        }
+        let exact = match style(looks, "white-space").as_deref() {
+            Some("pre" | "pre-wrap" | "pre-line" | "break-spaces") => Some(true),
+            Some("normal" | "nowrap") => Some(false),
+            _ => matches!(name, "pre" | "listing" | "textarea").then_some(true),
+        };
+        match (exact, same) {
+            // One paragraph ends where the next one starts.
+            (exact, Some(now)) if name == "p" => match exact {
+                Some(exact) => now.2 = exact,
+                None => drop(self.spaces.pop()),
+            },
+            (Some(exact), _) => self.spaces.push((name.to_owned(), 1, exact)),
+            (None, Some((_, depth, _))) => *depth += 1,
+            (None, None) => {}
+        }
+    }
+
     fn text(&mut self, text: &str) {
-        let text = decoded(text);
+        let Some(text) = decoded(text) else {
+            self.lost = true;
+            return;
+        };
         if let Some((_, label, _)) = &mut self.label {
             label.push_str(&text);
             return;
         }
         let blank = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}');
-        if self.now.is_none() {
-            if text.chars().all(blank) {
-                return;
-            }
-            self.now = Some(ForeignLine {
-                rtl: self.rtl,
-                ..ForeignLine::default()
-            });
+        let exact = self.exact();
+        // The first break of such an element only starts it.
+        let text = match std::mem::take(&mut self.started) {
+            true => text
+                .trim_start_matches('\r')
+                .strip_prefix('\n')
+                .unwrap_or(&text),
+            false => &text,
+        };
+        if self.now.is_none() && text.chars().all(blank) {
+            return;
         }
-        let Some(line) = &mut self.now else { return };
         for c in text.chars() {
-            if blank(c) {
+            if !exact && blank(c) {
                 self.space = true;
                 continue;
             }
-            if std::mem::take(&mut self.space)
-                && !line.text.is_empty()
-                && !line.text.ends_with(['\n', '\t'])
-            {
+            let space = std::mem::take(&mut self.space);
+            let alone = self.lists.is_empty();
+            let line = self.line();
+            if space && !line.text.is_empty() && !line.text.ends_with(['\n', '\t']) {
                 line.text.push(' ');
             }
-            line.text.push(if c == '\u{a0}' { ' ' } else { c });
+            match c {
+                '\r' if exact => {}
+                '\n' if alone && line.mark == Mark::None => {
+                    // Lines of a text that is laid out by hand.
+                    let next = ForeignLine {
+                        text: String::new(),
+                        blank: false,
+                        ..line.clone()
+                    };
+                    let mut line = std::mem::replace(line, next);
+                    line.blank = true;
+                    self.out.push(line);
+                }
+                '\u{a0}' if !exact => {
+                    line.blank = true;
+                    line.text.push(' ');
+                }
+                c => line.text.push(c),
+            }
         }
     }
 
@@ -504,7 +684,11 @@ impl Reader {
     /// item.
     fn paragraph(&mut self, tag: &str) {
         // The paragraph of an item is the item.
-        if !self.lists.is_empty() && self.now.as_ref().is_some_and(|line| line.text.is_empty()) {
+        if !self.lists.is_empty()
+            && let Some(line) = &mut self.now
+            && line.text.is_empty()
+        {
+            line.rtl = direction(tag).or(line.rtl);
             return;
         }
         let looks = attribute(tag, "style").unwrap_or_default();
@@ -527,7 +711,7 @@ impl Reader {
         let level = word.map(|level| level.saturating_sub(1)).or(slide);
         let inside = (self.lists.len().min(9) as u8).checked_sub(1);
         let level = level.or(inside).or_else(from_side);
-        let level = level.unwrap_or(0).min(super::DEEPEST);
+        let level = level.unwrap_or(0).min(DEEPEST);
         self.begin(ForeignLine {
             level,
             rtl: direction(tag).or(self.rtl),
@@ -562,6 +746,7 @@ impl Reader {
             level,
             rtl,
             count,
+            ..ForeignLine::default()
         });
     }
 
@@ -573,7 +758,16 @@ impl Reader {
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        let closed = tag.ends_with('/') || matches!(name.as_str(), "br" | "img" | "hr" | "wbr");
+        let closed = tag.ends_with('/') || EMPTY.contains(&name.as_str());
+        let block = BLOCKS.contains(&name.as_str());
+        let looks = match ends {
+            true => String::new(),
+            false => attribute(tag, "style").unwrap_or_default(),
+        };
+        // People do not see it, and the plain text does not have it.
+        self.lost |= style(&looks, "display").is_some_and(|how| how == "none");
+        self.lost |= self.label.is_some() && block;
+        self.started = false;
         if let Some((depth, ..)) = &mut self.label
             && !closed
         {
@@ -587,14 +781,20 @@ impl Reader {
             }
             return;
         }
+        if !closed {
+            self.white_space(&name, ends, &looks);
+        }
         match (name.as_str(), ends) {
+            // Browsers put one after a part of a page.
+            ("br", _) if attribute(tag, "class").is_some_and(|c| c.starts_with("Apple-")) => {}
             ("br", _) => {
                 self.space = false;
-                if let Some(line) = &mut self.now {
-                    line.text.push('\n');
-                }
+                let line = self.line();
+                line.text.push('\n');
+                line.blank = true;
             }
-            ("ul" | "ol", false) => {
+            ("hr", _) => self.end(),
+            ("ul" | "ol" | "menu" | "dir", false) => {
                 self.end();
                 let start = attribute(tag, "start").and_then(|start| start.parse().ok());
                 self.lists.push(Open {
@@ -603,29 +803,34 @@ impl Reader {
                     rtl: direction(tag).or_else(|| self.lists.last().and_then(|list| list.rtl)),
                 });
             }
-            ("ul" | "ol", true) => {
+            ("ul" | "ol" | "menu" | "dir", true) => {
                 self.end();
                 self.lists.pop();
             }
             ("li", false) => self.item(tag),
             ("html" | "body", false) => self.rtl = direction(tag).or(self.rtl),
-            (
-                "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "blockquote",
-                false,
-            ) => {
+            ("li", true) => self.end(),
+            (_, false) if block => {
                 self.paragraph(tag);
+                self.cell = false;
+                self.started = matches!(name.as_str(), "pre" | "listing");
             }
-            (
-                "li" | "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "blockquote",
-                true,
-            ) => self.end(),
-            ("td" | "th", true) => {
-                if let Some(line) = &mut self.now {
+            (_, true) if block => {
+                // The text of an item can come after an element without any.
+                let waits = |line: &ForeignLine| line.mark != Mark::None && line.text.is_empty();
+                if self.lists.is_empty() || !self.now.as_ref().is_some_and(waits) {
+                    self.end();
+                }
+            }
+            ("td" | "th", false) => {
+                if std::mem::replace(&mut self.cell, true)
+                    && let Some(line) = &mut self.now
+                {
+                    self.space = false;
                     line.text.push('\t');
                 }
             }
             ("span", false) => {
-                let looks = attribute(tag, "style").unwrap_or_default();
                 let word = style(&looks, "mso-list").is_some_and(|list| list == "ignore");
                 let slide =
                     style(&looks, "mso-special-format").is_some_and(|kind| kind.contains("bullet"));
@@ -650,18 +855,31 @@ impl Reader {
             line.level == level
                 && matches!(line.mark, Mark::Number(scheme, _) if scheme.name().starts_with("roman"))
         });
-        let (mark, count) = label_mark(&label, &font, roman);
-        let line = self.now.get_or_insert_default();
+        let Some((mark, count)) = label_mark(&label, &font, roman) else {
+            self.lost = true;
+            return;
+        };
+        let line = self.line();
         (line.mark, line.count) = (mark, count);
+        line.letter = mark == scheme("arabic1Minus");
     }
 
     /// Say where the lists start: that is what a file knows, and not the
     /// number of each item.
-    fn started(mut self) -> Vec<ForeignLine> {
+    fn finish(mut self) -> Option<Vec<ForeignLine>> {
         self.end();
+        if self.lost {
+            return None;
+        }
+        arabic_orders(&mut self.out);
         let mut counts = Counts::default();
         let mut starts = [None; 9];
         for line in &mut self.out {
+            // An Arabic line stands on the right, also where the app does not
+            // say so.
+            if line.rtl.is_none() && starts_rtl(&line.text) {
+                line.rtl = Some(true);
+            }
             let level = usize::from(line.level);
             counts.line(level);
             starts[level + 1..].fill(None);
@@ -679,12 +897,12 @@ impl Reader {
             let start = starts[level].and_then(|start| u16::try_from(start).ok());
             line.mark = Mark::Number(scheme, start);
         }
-        self.out
+        Some(self.out)
     }
 }
 
 /// The lines of some HTML when it has a list. None for anything else, which
-/// comes in as plain text.
+/// comes in as plain text, and for a list of which some text could get lost.
 pub fn in_html(html: &str) -> Option<Vec<ForeignLine>> {
     if html.len() > 4 * MAX_SLIDE_BODY_TEXT_BYTES.max(1 << 20) {
         return None;
@@ -692,8 +910,6 @@ pub fn in_html(html: &str) -> Option<Vec<ForeignLine>> {
     let mut reader = Reader::default();
     // Windows puts a few lines about the copy before it.
     let mut rest = &html[html.find('<')?..];
-    // Once a quote does not end, none is trusted.
-    let mut quotes = true;
     while !rest.is_empty() {
         if reader.out.len() > MAX_PARAGRAPHS_PER_BOX {
             return None;
@@ -705,10 +921,10 @@ pub fn in_html(html: &str) -> Option<Vec<ForeignLine>> {
         reader.text(&rest[..open]);
         rest = &rest[open..];
         if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
+            rest = &comment[comment.find("-->")? + 3..];
             continue;
         }
-        let end = tag_end(rest, &mut quotes);
+        let end = tag_end(rest)?;
         let tag = &rest[1..end];
         rest = rest.get(end + 1..).unwrap_or("");
         // What is no text of the page.
@@ -720,46 +936,51 @@ pub fn in_html(html: &str) -> Option<Vec<ForeignLine>> {
                     && !tag[name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
             });
         if let Some(name) = hidden.filter(|_| !tag.ends_with('/')) {
-            rest = after(rest, name);
+            rest = after(rest, name)?;
             continue;
         }
         if !tag.starts_with(['!', '?']) {
             reader.tag(tag);
         }
     }
-    let lines = reader.started();
+    let lines = reader.finish()?;
     lines
         .iter()
         .any(|line| line.mark != Mark::None)
         .then_some(lines)
 }
 
-/// Where the tag at the start ends. A bracket in quotes does not end it.
-fn tag_end(text: &str, quotes: &mut bool) -> usize {
-    let mut quote = None;
-    for (at, c) in text.bytes().enumerate().take_while(|_| *quotes) {
+/// Where the tag at the start ends. A bracket in a quoted value does not end
+/// it.
+fn tag_end(text: &str) -> Option<usize> {
+    if !text[1..].starts_with(|c: char| matches!(c, '/' | '!' | '?') || c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let (mut quote, mut value) = (None, false);
+    for (at, c) in text.bytes().enumerate() {
         match (quote, c) {
             (Some(open), c) if c == open => quote = None,
-            (None, b'"' | b'\'') => quote = Some(c),
-            (None, b'>') => return at,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') if value => quote = Some(c),
+            (None, b'>') => return Some(at),
             _ => {}
         }
+        value = quote.is_none() && (c == b'=' || (value && c.is_ascii_whitespace()));
     }
-    *quotes = false;
-    text.find('>').unwrap_or(text.len())
+    None
 }
 
 /// The text after the end of an element.
-fn after<'a>(text: &'a str, name: &str) -> &'a str {
+fn after<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let mut at = 0;
     while let Some(next) = text[at..].find("</") {
         at += next + 2;
         let found = text.get(at..at + name.len());
         if found.is_some_and(|found| found.eq_ignore_ascii_case(name)) {
-            return text[at..].find('>').map_or("", |end| &text[at + end + 1..]);
+            return text[at..].find('>').map(|end| &text[at + end + 1..]);
         }
     }
-    ""
+    None
 }
 
 /// Put lines of another app in place of a part of a text. Gives the text and

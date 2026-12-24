@@ -29,15 +29,26 @@ export component Typing inherits TextInput {
     callback paste-list() -> bool;
     /// Tab brought the keyboard here, and nothing else was pressed yet.
     private property <bool> passing;
+    private property <bool> pressed-here;
     public function tell() {
         if root.formats && self.has-focus { root.placed(self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
     }
-    changed has-focus => { root.passing = self.has-focus && ListFormat.tabbed; root.tell(); }
+    changed has-focus => {
+        if !self.has-focus { root.passing = false; root.pressed-here = false; }
+        else if ListFormat.tabbed { root.passing = true; }
+        root.tell();
+    }
+    // A Tab that was pressed in another field ends here. A click brings none.
+    key-released(e) => {
+        if !root.pressed-here && (e.text == Key.Tab || e.text == Key.Backtab) { root.passing = true; }
+        return reject;
+    }
     changed anchor-position-byte-offset => { root.tell(); }
     changed cursor-position-byte-offset => { root.tell(); }
     selection-foreground-color: white;
     key-pressed(e) => {
         root.tell();
+        root.pressed-here = true;
         if root.formats && !self.read-only && !e.modifiers.control && !e.modifiers.meta {
             if e.text == Key.Tab || e.text == Key.Backtab {
                 return !e.modifiers.alt && !root.passing && root.tab-level(e.text == Key.Tab && !e.modifiers.shift) ? accept : reject;

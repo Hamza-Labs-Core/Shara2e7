@@ -26,7 +26,7 @@ These things do not work in this version of Shara2e7.
 - **Formatting speaker notes.** They are plain text.
 - **An exact letter spacing.** You can choose from five. Another one in the file stays as it is.
 
-- **A picture as the sign of a list, and a color or size only for the sign.** Those in the file stay as they are.
+- **A picture as the sign of a list, and a color or size only for the sign.** Those in the file stay as they are. The slide does not show such a picture.
 
 ## Other
 

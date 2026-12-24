@@ -178,6 +178,8 @@ impl ListItem {
             return;
         }
         let (text, first) = self.place();
+        let numbered = |mark| matches!(mark, Mark::Number(..));
+        let inherits = self.place.is_none() && !(numbered(mark) && !numbered(self.mark));
         self.mark = mark;
         self.own = true;
         if mark == Mark::None {
@@ -189,7 +191,7 @@ impl ListItem {
         let gap = gap(mark, size);
         if first >= 0 {
             self.place = Some((text + gap, -gap));
-        } else if self.place.is_some() && -first < gap {
+        } else if !inherits && -first < gap {
             self.place = Some((text + first + gap, -gap));
         }
     }
@@ -587,6 +589,17 @@ pub(crate) fn patch(patch: &mut Patch, pr: N, now: &ListItem, was: &ListItem, sp
     let changes = Changes::new(now, was, spell, kind_of(&pr).is_some());
     for (name, value) in &changes.attributes {
         patch.attr(pr, name, value.as_deref());
+    }
+    // Only the number to start at: its font stays.
+    if let (Mark::Number(one, start), Mark::Number(other, _)) = (now.mark, was.mark)
+        && one == other
+        && now.own
+        && let Some(kind) = kind_of(&pr)
+        && changes.mark.is_some()
+    {
+        let start = start.map(|start| start.to_string());
+        patch.attr(kind, "startAt", start.as_deref());
+        return;
     }
     if let Some(mark) = changes.mark {
         let old = |n: &N| KINDS.contains(&n.tag()) || matches!(n.tag(), "buFont" | "buFontTx");

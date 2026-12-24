@@ -251,6 +251,19 @@ fn tab_changes_the_level_and_is_no_trap() {
     assert!(!writes(&ui), "Tab leads out");
 }
 
+/// Who comes to a text with Tab goes on with it. After a click it is a key of
+/// the text.
+#[test]
+fn tab_before_a_click_is_forgotten() {
+    let ui = window(&Memory::default(), "One");
+    ui.invoke_palette_run(120);
+    press(&ui, &[Key::Tab.into()]);
+    ui.invoke_write_here();
+    settle();
+    press(&ui, &[Key::Tab.into()]);
+    assert_eq!(seen(&ui), ["-1.One"]);
+}
+
 #[test]
 fn a_line_that_is_no_item_keeps_its_tab() {
     let ui = window(&Memory::default(), "One\nTwo");

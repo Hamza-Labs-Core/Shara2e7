@@ -509,6 +509,174 @@ fn lists_come_in_from_a_page() {
 }
 
 #[test]
+fn a_copied_list_keeps_all_its_text() {
+    let texts = [
+        "A  B",
+        "C\tD",
+        "",
+        "E",
+        "  ",
+        " F ",
+        "G\nH",
+        "I\n",
+        "&lt; <b> &",
+        "\u{a0}J",
+    ];
+    for marked in [&[0, 1, 3][..], &[3], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]] {
+        let mut lines = plain(&texts);
+        for i in marked {
+            toggle(&mut lines[*i..=*i], number("arabicPeriod"));
+        }
+        let html = copied(&lines).html;
+        let (now, _) = put_in(&plain(&[""]), 0..0, &in_html(&html).unwrap()).unwrap();
+        let seen: Vec<_> = now.iter().map(TextParagraph::plain_text).collect();
+        assert_eq!(seen, texts, "{html}");
+        assert_eq!(looks(&now), looks(&lines));
+        assert_eq!(counted(&now), counted(&lines));
+    }
+}
+
+#[test]
+fn text_of_other_apps_stays_whole() {
+    let texts = |html: &str| -> Option<Vec<String>> {
+        let lines = in_html(&format!("{html}<ul><li>x</li></ul>"))?;
+        let mut texts: Vec<_> = lines.into_iter().map(|line| line.text).collect();
+        assert_eq!(texts.pop().as_deref(), Some("x"));
+        Some(texts)
+    };
+    let some = |texts: &[&str]| Some(texts.iter().map(|t| (*t).to_string()).collect());
+    assert_eq!(
+        texts("<p>Caf&eacute; 5&deg; &Omega;&#8364;"),
+        some(&["Café 5° Ω€"])
+    );
+    assert_eq!(texts("<p>R & D &amp; more"), some(&["R & D & more"]));
+    // Nobody knows these, so the plain text comes in.
+    for unknown in ["&bogus;", "&copy 5", "&#0;", "&#xffffffff;"] {
+        assert_eq!(texts(&format!("<p>One {unknown} two</p>")), None);
+    }
+    for block in [
+        "section",
+        "article",
+        "dt",
+        "dd",
+        "pre",
+        "figcaption",
+        "summary",
+        "main",
+    ] {
+        let html = format!("<{block}>One</{block}><{block}>Two</{block}>");
+        assert_eq!(texts(&html), some(&["One", "Two"]), "{block}");
+    }
+    assert_eq!(
+        texts("<pre>\nOne\n  Two\r\n\nThree\n</pre>"),
+        some(&["One", "  Two", "", "Three"])
+    );
+    assert_eq!(
+        texts("<p>One</p><p><br></p><p>&nbsp;</p><p>Two</p>"),
+        some(&["One", "", "", "Two"])
+    );
+    assert_eq!(
+        texts("<p>One</p><br><p>Two<br>more"),
+        some(&["One", "", "Two\nmore"])
+    );
+    let cells = "<table><tr><td>a</td><td></td><td>b</td></tr><tr><td>c</td></tr></table>";
+    assert_eq!(texts(cells), some(&["a\t\tb", "c"]));
+    assert_eq!(
+        texts("<span style='white-space: pre'>a  b</span> \n c"),
+        some(&["a  b c"])
+    );
+    // An item with something before its text.
+    let icon = in_html("<ul><li><div></div>One</li><li><section>Two</section></li></ul>").unwrap();
+    assert_eq!(icon.len(), 2);
+    assert!(icon.iter().all(|line| line.mark == Mark::Sign('•')));
+}
+
+#[test]
+fn html_that_could_lose_text_is_left_alone() {
+    let label = |label: &str| {
+        format!("<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>{label}")
+    };
+    assert!(in_html(&(label("1.</span>One</p>") + "<p>Two</p>")).is_some());
+    for html in [
+        label("1.<p>One</p><p>Two</p>"),
+        label("1. One and all the rest"),
+        label("Chapter 1:</span>One</p>"),
+        "<ul><li>One</li></ul><p title='x>Two</p>".into(),
+        "<ul><li>One < two</li></ul>".into(),
+        "<ul><li>One</li></ul><!-- Two".into(),
+        "<ul><li>One</li><li style='display: none'>Two</li></ul>".into(),
+    ] {
+        assert!(in_html(&html).is_none(), "{html}");
+    }
+}
+
+#[test]
+fn arabic_lists_come_in() {
+    let items = in_html("<ol><li>الموانئ</li><li>«السفن» 2</li><li>Ships</li></ol>").unwrap();
+    let ways: Vec<_> = items.iter().map(|line| line.rtl).collect();
+    assert_eq!(ways, [Some(true), Some(true), None]);
+    let (now, _) = put_in(&plain(&[""]), 0..0, &items).unwrap();
+    assert!(now[0].rtl && now[1].rtl && !now[2].rtl);
+    let word = |labels: &[&str]| -> Vec<(Mark, u8)> {
+        let item = |label: &&str| {
+            let (label, level) = label
+                .strip_prefix('>')
+                .map_or((*label, 1), |label| (label, 2));
+            format!(
+                "<p dir=RTL style='mso-list:l0 level{level} lfo1'><span style='mso-list:Ignore'>{label}<span>&nbsp; </span></span>I</p>"
+            )
+        };
+        let html: String = labels.iter().map(item).collect();
+        let lines = in_html(&html).unwrap();
+        lines.iter().map(|line| (line.mark, line.level)).collect()
+    };
+    let (usual, other) = (number("arabic1Minus"), number("arabic2Minus"));
+    assert_eq!(word(&["أ-", "ب-", "ت-", "ث-"]), [(usual, 0); 4]);
+    assert_eq!(word(&["أ-", "ب-", "ج-", "د-", "هـ-"]), [(other, 0); 5]);
+    let deep = word(&["أ-", ">أ-", ">ب-", ">ت-", "ب-", "ج-"]);
+    assert_eq!(deep[0], (other, 0));
+    assert_eq!(deep[1..4], [(usual, 1); 3]);
+    assert_eq!(deep[4..], [(other, 0); 2]);
+    // Part of a list says where it starts.
+    let from = |scheme: &str, start| Mark::Number(Scheme::find(scheme).unwrap(), Some(start));
+    assert_eq!(word(&["ج-", "د-"]), [(from("arabic2Minus", 3), 0); 2]);
+    assert_eq!(word(&["٣."]), [(from("arabicPeriod", 3), 0)]);
+}
+
+#[test]
+fn a_number_keeps_its_font_and_gets_room() {
+    let own = r#"<a:buClr><a:srgbClr val="C00000"/></a:buClr><a:buFont typeface="Georgia"/><a:buAutoNum type="arabicPeriod"/>"#;
+    let mut s = read(&file(&item(
+        r#" marL="457200" indent="-457200""#,
+        own,
+        "One",
+    )));
+    edit(&mut s, |lines| begin_at(lines, 0..1, 7));
+    let xml = text(&save("lists-start.pptx", &s), SLIDE);
+    let want = own.replace("/>\"", "").replace(
+        r#"type="arabicPeriod""#,
+        r#"type="arabicPeriod" startAt="7""#,
+    );
+    assert!(xml.contains(&want), "{xml}");
+    // The layout has 0.1 inches before the text: enough for a sign.
+    let style = r#"<a:lvl1pPr marL="91440" indent="-91440"><a:buChar char="•"/></a:lvl1pPr>"#;
+    let mut parts = file(&item("", "", "One"));
+    let slide = parts[SLIDE].clone();
+    let slide = String::from_utf8(slide).unwrap();
+    assert!(slide.contains("<a:lstStyle/>"), "{slide}");
+    let slide = slide.replace(
+        "<a:lstStyle/>",
+        &format!("<a:lstStyle>{style}</a:lstStyle>"),
+    );
+    parts.insert(SLIDE.into(), slide.into_bytes());
+    let mut s = read(&parts);
+    assert_eq!(lines(&s)[0].list.mark(), Mark::Sign('•'));
+    edit(&mut s, |lines| toggle(lines, number("arabicPeriod")));
+    let xml = text(&save("lists-narrow.pptx", &s), SLIDE);
+    assert!(xml.contains(r#"marL="342900" indent="-342900""#), "{xml}");
+}
+
+#[test]
 fn broken_html_ends() {
     for html in [
         "<",

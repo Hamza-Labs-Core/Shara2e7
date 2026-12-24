@@ -137,9 +137,13 @@ Select the text, or write in it and select some lines. Then click **List styles*
 While you write in a list:
 
 - <kbd>Enter</kbd> starts the next line of the list. On an empty line it goes one level out, and at the first level it ends the list.
-- At the start of a line, <kbd>Tab</kbd> moves it one level in and <kbd>Shift+Tab</kbd> one level out. To leave the text with the keyboard, press <kbd>Esc</kbd>.
+- At the start of a line, <kbd>Tab</kbd> moves it one level in and <kbd>Shift+Tab</kbd> one level out. In a cell of a table, <kbd>Tab</kbd> does not change the level: use **List styles**, or <kbd>Alt+Shift</kbd> with an arrow key.
+- <kbd>Backspace</kbd> at the start of a line joins it with the line before. To take only its sign or number away, click **No list**.
+- To leave the text with the keyboard, press <kbd>Esc</kbd>.
 
-Lists that you copy to Word, PowerPoint or a web page, or bring from there, stay lists. A sign with its own color or size, or a picture as a sign, stays in the file until you choose another one.
+Lists that you copy to Word, PowerPoint or a web page, or bring from there, stay lists. Other apps do not know every way to count: أ ب ت and (1) can arrive there as 1.
+
+When you choose another sign or number, it keeps the color and size that the old one had. A picture as a sign stays in the file until you choose another sign, but the slide does not show it.
 
 ## Colors
 
