@@ -198,20 +198,28 @@ fn text_format(dir: &Path, docs: &Path) {
         shoot(&ui, dir, &format!("colour-screen-{lang}"));
         // The first one stops looking for a colour.
         escape(&ui);
-        // Text above the line beside text on it, without the dialog.
+        // A raised number in a text, without the dialog.
         escape(&ui);
         assert_eq!(ui.get_colouring(), "");
         ui.invoke_action(Command::Blank);
-        for (text, x, raised) in [("120 km", 100., false), ("2", 262., true)] {
-            ui.invoke_action(Command::TextBox);
-            ui.invoke_text_changed(text.into());
-            ui.invoke_bounds(x, 180., 200., 90.);
-            let format = TextFormat::get(&ui);
-            assert_eq!(format.invoke_apply("size".into(), "40".into()), "");
-            if raised {
-                ui.invoke_action(Command::Superscript);
-            }
-        }
+        // Another slide ends the writing, but only after this.
+        settle(&ui);
+        let area = if lang == "ar" { "120 كم2" } else { "120 km2" };
+        ui.invoke_action(Command::TextBox);
+        ui.invoke_text_changed(area.into());
+        ui.invoke_bounds(100., 180., 400., 90.);
+        let format = TextFormat::get(&ui);
+        assert_eq!(format.invoke_apply("size".into(), "40".into()), "");
+        ui.invoke_write_here();
+        settle(&ui);
+        let end = area.len() as i32;
+        ui.set_part_from(end - 1);
+        ui.set_part_to(end);
+        ui.invoke_choose_part(end - 1, end);
+        ui.invoke_action(Command::Superscript);
+        escape(&ui);
+        settle(&ui);
+        assert!(!ui.get_inline_open());
         shoot(&ui, dir, &format!("raised-{lang}"));
         part_of_text(&ui, dir, lang);
         ui.hide().unwrap();

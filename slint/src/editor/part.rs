@@ -12,6 +12,27 @@ pub(super) fn body(lines: &[TextParagraph]) -> String {
     lines.join("\n")
 }
 
+/// Text with the line breaks that a slide has, and a place in it. Windows
+/// pastes two signs for one break, and PowerPoint has one of its own inside a
+/// paragraph.
+pub(super) fn with_breaks(text: &str, at: usize) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut place = None;
+    let mut signs = text.char_indices().peekable();
+    while let Some((i, c)) = signs.next() {
+        if i >= at {
+            place.get_or_insert(out.len());
+        }
+        match c {
+            '\r' if signs.peek().is_some_and(|(_, next)| *next == '\n') => {}
+            '\r' | '\u{b}' => out.push('\n'),
+            c => out.push(c),
+        }
+    }
+    let place = place.unwrap_or(out.len());
+    (out, place)
+}
+
 /// Whether all are this, and whether only some are.
 fn all_or_some<T>(of: &[T], is: impl Fn(&T) -> bool) -> (bool, bool) {
     let count = of.iter().filter(|one| is(one)).count();
@@ -159,6 +180,10 @@ impl State {
 
     /// Text was typed, pasted or taken out, and the caret is at `caret` now.
     pub(super) fn type_in(&mut self, text: &str, caret: usize, rtl: bool) -> Result<()> {
+        let (clean, caret) = with_breaks(text, caret);
+        // The field gets this text, and its caret with it.
+        self.shown.moved = clean != text;
+        let text = clean.as_str();
         let (id, lines) = self.written(rtl)?;
         let was = body(&lines);
         let part = self.part.replace(caret..caret);

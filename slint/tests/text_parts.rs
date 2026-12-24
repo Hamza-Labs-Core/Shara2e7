@@ -351,6 +351,47 @@ fn writing_on_the_slide_itself() {
     assert!(!ui.get_on_slide() && ui.get_chosen_areas().row_count() == 0);
 }
 
+#[test]
+fn pasted_lines_of_windows() {
+    let ui = window("ab");
+    choose(&ui, 1, 0);
+    ui.set_body("ax\r\nyb".into());
+    ui.invoke_typed("ax\r\nyb".into(), 5);
+    settle();
+    assert_eq!(ui.get_body(), "ax\nyb");
+    assert_eq!((ui.get_part_from(), ui.get_part_to()), (4, 4));
+    assert!(ui.get_written_on_slide());
+    assert_eq!(marked(&saved(&ui), |_| false), "ax|yb");
+    write(&ui, "z");
+    assert_eq!(ui.get_body(), "ax\nyzb");
+    // The break inside a paragraph of PowerPoint, and that of an old Mac.
+    ui.set_body("ax\nyz\u{b}p\rqb".into());
+    ui.invoke_typed("ax\nyz\u{b}p\rqb".into(), 9);
+    settle();
+    assert_eq!(ui.get_body(), "ax\nyz\np\nqb");
+    assert!(ui.get_written_on_slide());
+    assert_eq!(marked(&saved(&ui), |_| false), "ax|yz|p|qb");
+}
+
+/// The view changes and the writing goes on. What takes the keyboard to the
+/// slide ends it, and never leaves a plain field on it.
+#[test]
+fn commands_of_the_view_while_people_write() {
+    let ui = window("The ferry leaves");
+    choose(&ui, 4, 5);
+    for id in [36, 37, 38, 39, 40, 41, 42, 74] {
+        ui.invoke_palette_run(id);
+        settle();
+        settle();
+        assert!(ui.get_written_on_slide(), "{id}");
+        assert_eq!((ui.get_part_from(), ui.get_part_to()), (4, 9), "{id}");
+    }
+    ui.invoke_palette_run(49);
+    settle();
+    settle();
+    assert!(!ui.get_inline_open());
+}
+
 /// A turned text is written in a plain field, as before.
 #[test]
 fn a_turned_text_has_a_field() {
