@@ -337,9 +337,20 @@ fn a_picture_behind_a_table_is_left_out_and_named() {
             _ => {}
         }
         let from = read(&parts);
+        for (slides, design) in [
+            (false, Design::Keep),
+            (false, Design::Target),
+            (true, Design::Keep),
+            (true, Design::Target),
+        ] {
+            let mut s = read(&elsewhere(None));
+            s.paste(0, &copied(&from, slides), design).unwrap();
+            assert_eq!(names_the_loss(&s), there, "{name} {slides} {design:?}");
+            assert!(s.undo());
+            assert!(!names_the_loss(&s));
+        }
         let mut s = read(&elsewhere(None));
         s.paste(0, &copied(&from, false), Design::Target).unwrap();
-        assert_eq!(names_the_loss(&s), there, "{name}");
         let saved = save(&format!("table-picture-{name}.pptx"), &s);
         let style = described(&saved, OWN).unwrap();
         assert!(!style.contains("blip") && !style.contains("r:embed"));
