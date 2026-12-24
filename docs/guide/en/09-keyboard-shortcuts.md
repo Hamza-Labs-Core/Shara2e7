@@ -23,7 +23,9 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 
 | Keys | Action |
 | --- | --- |
-| <kbd>Enter</kbd> | New paragraph in the text |
+| <kbd>Enter</kbd> | New paragraph in the text, or the next line of a list |
+| <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | At the start of a line of a list: one level in, out |
+| <kbd>Alt+Shift+→</kbd>, <kbd>Alt+Shift+←</kbd> | Change the level of the selected lines of a list, not on a Mac |
 | <kbd>→</kbd>, <kbd>←</kbd> | Move the caret to that side, in Arabic text too |
 | <kbd>Ctrl+→</kbd>, <kbd>Ctrl+←</kbd> | Move the caret by a word. On a Mac: <kbd>⌥</kbd> and the arrow |
 | <kbd>Home</kbd>, <kbd>End</kbd> | Start, end of the line. In text with Arabic letters: of the paragraph |
