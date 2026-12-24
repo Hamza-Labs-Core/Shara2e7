@@ -22,7 +22,7 @@ use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
-pub(crate) use patch::escape;
+pub(crate) use patch::{Patch, escape};
 pub(crate) use slide::same_texts;
 pub(crate) use worn::{Worn, worn};
 

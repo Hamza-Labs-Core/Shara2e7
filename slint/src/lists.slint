@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MPL-2.0
+// The signs, the numbers and the levels of a list.
+import { Tokens } from "@maktab-kit/kit.slint";
+import { Tool, Strip, Caption } from "editor-controls.slint";
+import { Entry } from "text-format.slint";
+
+component Mark inherits Tool {
+    in property <string> mark;
+    in property <string> chosen;
+    in property <string> name;
+    callback picked(string);
+    height: 30px; size: 14px;
+    description: root.name;
+    active: root.mark == root.chosen;
+    details: root.active ? (Tokens.rtl ? "النمط الحالي" : "Current style") : "";
+    trigger => { root.picked(root.mark); }
+}
+
+export component ListMenu inherits VerticalLayout {
+    /// "sign:•" or "number:arabicPeriod", as the lines have it.
+    in property <string> chosen;
+    in property <int> number;
+    in property <bool> numbered;
+    in property <bool> can-sink;
+    in property <bool> can-rise;
+    in property <bool> enabled: true;
+    /// One of these, or "none", "deeper" or "higher".
+    callback picked(string);
+    /// The list counts from this number. False when it is none.
+    callback begin(string) -> bool;
+    private property <bool> refused;
+    padding: 8px; spacing: 4px;
+    Caption { text: Tokens.rtl ? "العلامات" : "Signs"; }
+    Strip {
+        height: 30px;
+        for m in [
+            { mark: "sign:•", text: "•", ar: "نقطة", en: "Bullet" },
+            { mark: "sign:○", text: "○", ar: "دائرة", en: "Circle" },
+            { mark: "sign:▪", text: "▪", ar: "مربع", en: "Square" },
+            { mark: "sign:✓", text: "✓", ar: "علامة صح", en: "Check mark" },
+            { mark: "sign:➢", text: "➢", ar: "سهم", en: "Arrow" },
+            { mark: "sign:–", text: "–", ar: "شَرطة", en: "Dash" },
+        ]: Mark {
+            width: 38px; mark: m.mark; chosen: root.chosen; label: m.text; name: Tokens.rtl ? m.ar : m.en;
+            enabled: root.enabled; picked(what) => { root.picked(what); }
+        }
+    }
+    Caption { text: Tokens.rtl ? "الأرقام والحروف" : "Numbers and letters"; }
+    for row in [
+        [
+            { mark: "number:arabicPeriod", text: "1.", ar: "1. 2. 3.", en: "1. 2. 3." },
+            { mark: "number:arabicParenR", text: "1)", ar: "1) 2) 3)", en: "1) 2) 3)" },
+            { mark: "number:arabicParenBoth", text: "(1)", ar: "(1) (2) (3)", en: "(1) (2) (3)" },
+            { mark: "number:arabic1Minus", text: "أ ب ت", ar: "أ ب ت", en: "Arabic letters, أ ب ت" },
+            { mark: "number:arabic2Minus", text: "أ ب ج", ar: "أ ب ج", en: "Arabic letters, أ ب ج" },
+        ],
+        [
+            { mark: "number:alphaUcPeriod", text: "A.", ar: "A. B. C.", en: "A. B. C." },
+            { mark: "number:alphaLcPeriod", text: "a.", ar: "a. b. c.", en: "a. b. c." },
+            { mark: "number:alphaLcParenR", text: "a)", ar: "a) b) c)", en: "a) b) c)" },
+            { mark: "number:romanUcPeriod", text: "I.", ar: "I. II. III.", en: "I. II. III." },
+            { mark: "number:romanLcPeriod", text: "i.", ar: "i. ii. iii.", en: "i. ii. iii." },
+        ],
+    ]: Strip {
+        height: 30px;
+        for m in row: Mark {
+            width: 46px; mark: m.mark; chosen: root.chosen; label: m.text; name: Tokens.rtl ? m.ar : m.en;
+            enabled: root.enabled; picked(what) => { root.picked(what); }
+        }
+    }
+    Strip {
+        height: 30px; gap: 8px;
+        Text {
+            width: 172px; height: 30px; vertical-alignment: center; font-size: 12.5px;
+            color: root.refused ? Tokens.err-ink : Tokens.ink;
+            opacity: root.numbered ? 1 : 0.45;
+            text: root.refused ? (Tokens.rtl ? "رقم من 1 إلى 32767" : "A number from 1 to 32767")
+                : (Tokens.rtl ? "البدء من" : "Start at");
+            horizontal-alignment: Tokens.rtl ? right : left;
+            accessible-live-region: polite;
+        }
+        Entry {
+            width: 66px; align: center; enabled: root.enabled && root.numbered;
+            opacity: self.enabled ? 1 : 0.45;
+            name: Tokens.rtl ? "البدء من" : "Start at";
+            text: root.number;
+            edited => { root.refused = false; }
+            accepted => { root.refused = !root.begin(self.text); }
+        }
+    }
+    Tool { width: 246px; label: Tokens.rtl ? "زيادة مستوى القائمة" : "Increase list level"; enabled: root.enabled && root.can-sink; trigger => { root.picked("deeper"); } }
+    Tool { width: 246px; label: Tokens.rtl ? "إنقاص مستوى القائمة" : "Decrease list level"; enabled: root.enabled && root.can-rise; trigger => { root.picked("higher"); } }
+    Tool { width: 246px; label: Tokens.rtl ? "بلا قائمة" : "No list"; enabled: root.enabled && root.chosen != ""; trigger => { root.picked("none"); } }
+}
