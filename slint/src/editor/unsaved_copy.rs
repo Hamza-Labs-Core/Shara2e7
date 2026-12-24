@@ -157,21 +157,23 @@ fn kinds(lost: Option<&[String]>) -> Vec<LossKind> {
 }
 
 fn answer_offer(ui: &EditorWindow, state: &SharedState, answer: RecoveredAnswer) {
+    if state.borrow().copies.found.offers.is_empty() {
+        return;
+    }
+    let restored = answer == RecoveredAnswer::Restore && restore(ui, state);
+    let mut s = state.borrow_mut();
+    if restored {
+        // The others wait for the next start.
+        s.copies.found.offers.clear();
+        return;
+    }
+    let found = s.copies.found.offers.remove(0);
+    drop(s);
     match answer {
-        RecoveredAnswer::Restore => {
-            if !restore(ui, state) {
-                ui.set_error(unread(ui.get_ui_rtl()).into());
-            }
-            // The others wait for the next start.
-            state.borrow_mut().copies.found.offers.clear();
-        }
-        RecoveredAnswer::Later => state.borrow_mut().copies.found.offers.clear(),
-        RecoveredAnswer::Delete => {
-            let offers = &mut state.borrow_mut().copies.found.offers;
-            if !offers.is_empty() {
-                offers.remove(0).discard();
-            }
-        }
+        // The copy stays for the next start.
+        RecoveredAnswer::Restore => ui.set_error(unread(ui.get_ui_rtl()).into()),
+        RecoveredAnswer::Later => {}
+        RecoveredAnswer::Delete => found.discard(),
     }
     offer(ui, state);
 }

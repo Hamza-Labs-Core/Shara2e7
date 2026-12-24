@@ -558,7 +558,8 @@ export component EditorWindow inherits Window {
         if root.dirty { root.focus-canvas(); } else { root.discard(); }
     }
     public function close-dialogs() {
-        if recovered.open { recovered.open = false; root.end-offer(RecoveredAnswer.later); }
+        // Work on offer was not answered. It is on offer again when nothing else is asked.
+        recovered.open = false;
         root.link = ""; root.help-waits = ""; root.about-open = false; root.writing = false;
         root.confirm-close = false; root.closing = false; root.inline-open = false; root.losing = ""; root.colouring = "";
         // The offer of a recovered version is made once: it waits for its answer.
