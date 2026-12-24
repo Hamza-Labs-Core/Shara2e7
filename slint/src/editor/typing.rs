@@ -6,10 +6,12 @@
 //! the place of the text that is still selected.
 //!
 //! The left and the right arrow too: Slint steps back and on in the text, so in
-//! an Arabic word each goes to the other side.
+//! an Arabic word each goes to the other side. A text that the slide shows has
+//! its own steps, along the letters as they are drawn: see `on_slide.rs`.
 use crate::{EditorWindow, Letters};
-use slint::Global;
-use unicode_bidi::{BidiInfo, Direction, Level, get_base_direction};
+use slint::{Global, SharedString};
+use std::cell::RefCell;
+use unicode_bidi::{BidiClass, BidiInfo, Direction, Level, get_base_direction};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The keys, as `letters.slint` numbers them.
@@ -17,17 +19,27 @@ const HOME: i32 = 0;
 const LEFT: i32 = 2;
 const RIGHT: i32 = 3;
 
+/// Where the last arrow left the caret of which text, and whether the left
+/// arrow goes down from there.
+type Way = (SharedString, usize, bool);
+
 pub(super) fn install(ui: &EditorWindow) {
+    let way = RefCell::new(None::<Way>);
     Letters::get(ui).on_line_edge(|text, at, key| {
         line_edge(&text, usize::try_from(at).unwrap_or(0), key)
             .and_then(|at| i32::try_from(at).ok())
             .unwrap_or(-1)
     });
-    Letters::get(ui).on_step(|text, at, anchor, right, word, keep| {
+    Letters::get(ui).on_step(move |text, at, anchor, right, word, keep| {
         let place = |at| usize::try_from(at).unwrap_or(0);
-        step(&text, place(at), place(anchor), Step { right, word, keep })
-            .and_then(|at| i32::try_from(at).ok())
-            .unwrap_or(-1)
+        let (at, anchor) = (place(at), place(anchor));
+        let key = Step { right, word, keep };
+        let before = way.take().filter(|way| way.0 == text && way.1 == at);
+        let Some((to, left_down)) = step(&text, at, anchor, key, before.map(|way| way.2)) else {
+            return -1;
+        };
+        way.replace(left_down.map(|down| (text, to, down)));
+        i32::try_from(to).unwrap_or(-1)
     });
 }
 
@@ -109,7 +121,32 @@ struct Line {
 
 impl Line {
     fn new(line: &str) -> Self {
-        let bidi = BidiInfo::new(line, None);
+        Self::of(line, BidiInfo::new(line, None))
+    }
+
+    /// A line that is read from right to left, as words are passed in it: a
+    /// number comes after the word before it, and ends on its left side.
+    fn for_words(line: &str) -> Self {
+        let blank = get_base_direction(line) == Direction::Mixed;
+        let mut bidi = BidiInfo::new(line, blank.then(Level::rtl));
+        // A number beside Latin letters goes with them, but not one in Arabic
+        // digits.
+        let mut latin = false;
+        for (class, level) in bidi.original_classes.iter().zip(&mut bidi.levels) {
+            match class {
+                BidiClass::L => latin = true,
+                BidiClass::R | BidiClass::AL => latin = false,
+                _ => {}
+            }
+            let passed = !latin || *class == BidiClass::AN;
+            if passed && level.is_ltr() && level.number() >= 2 {
+                *level = Level::rtl();
+            }
+        }
+        Self::of(line, bidi)
+    }
+
+    fn of(line: &str, bidi: BidiInfo) -> Self {
         let letters: Vec<(usize, Level)> = line
             .grapheme_indices(true)
             .map(|(i, _)| (i, bidi.levels[i]))
@@ -157,10 +194,20 @@ impl Line {
 ///
 /// Where the two directions meet, one place in the text has two on the screen,
 /// and Slint draws the caret in one of them. A step goes to the next place
-/// where it can be, so in a line each one goes the right way. Between a line
-/// from right to left and one from left to right a key that is held can go
-/// back and forth.
-fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
+/// where it can be, so in a line each one goes the right way.
+///
+/// Between a line from right to left and one from left to right the way on
+/// turns around, and a key would go back and forth. So `left_down` goes from
+/// step to step: whether the left arrow goes to the line below, once an arrow
+/// came to another line. One key gets through all lines, and the other one
+/// goes back the same way.
+fn step(
+    text: &str,
+    at: usize,
+    anchor: usize,
+    key: Step,
+    left_down: Option<bool>,
+) -> Option<(usize, Option<bool>)> {
     let (start, end) = line_at(text, at);
     let line = &text[start..end];
     let ends = !key.keep && !key.word && anchor != at;
@@ -169,16 +216,22 @@ fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
     let near = |yes: bool, to: usize| line_at(text, if yes { to } else { at });
     let before = near(at == start && start > 0, start.saturating_sub(1));
     let after = near(at == end && end < text.len(), end + 1);
-    if ![(start, end), (first, last), before, after]
-        .into_iter()
-        .any(|line| text[line.0..line.1].contains(from_right) || runs_left(text, line))
+    if left_down.is_none()
+        && ![(start, end), (first, last), before, after]
+            .into_iter()
+            .any(|line| text[line.0..line.1].contains(from_right) || runs_left(text, line))
     {
         return None;
     }
-    let seen = Line::new(line);
-    // On in the text, or back.
     let rtl = runs_left(text, (start, end));
-    let on = key.right != rtl;
+    let shown = |line: &str, rtl: bool| {
+        if key.word && rtl {
+            Line::for_words(line)
+        } else {
+            Line::new(line)
+        }
+    };
+    let seen = shown(line, rtl);
     let from = at.clamp(start, end) - start;
     let now = seen.left_of(from);
     if ends {
@@ -186,9 +239,9 @@ fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
             let other = seen.left_of(anchor.clamp(start, end) - start);
             (other > now) == key.right
         } else {
-            (anchor > at) == on
+            (anchor > at) == (key.right != rtl)
         };
-        return Some(if to_anchor { anchor } else { at });
+        return Some((if to_anchor { anchor } else { at }, None));
     }
     // The letters on the way to a place, and none when it is the other way.
     let way = |left: usize| {
@@ -215,18 +268,19 @@ fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
     } else {
         next(&seen.stops)
     };
-    // The next line starts after the break, and the one before ends there.
-    let edge = match found {
-        Some((_, stop)) => return Some(start + stop),
-        None if on && end < text.len() => end + 1,
-        None if !on && start > 0 => start - 1,
-        None => return Some(at.min(text.len())),
+    if let Some((_, stop)) = found {
+        return Some((start + stop, left_down));
+    }
+    // On in the text, or back. The next line starts after the break, and the
+    // one before ends there.
+    let left_down = left_down.unwrap_or(rtl);
+    let edge = match key.right != left_down {
+        true if end < text.len() => end + 1,
+        false if start > 0 => start - 1,
+        _ => return Some((at.min(text.len()), Some(left_down))),
     };
     let (start, end) = line_at(text, edge);
-    let other = Line::new(&text[start..end]);
-    if runs_left(text, (start, end)) != rtl {
-        return Some(edge);
-    }
+    let other = shown(&text[start..end], runs_left(text, (start, end)));
     // From the side where the key comes in, so that a part which runs the
     // other way is not passed over.
     let first = other.stops.iter().min_by_key(|(stop, left)| {
@@ -237,7 +291,7 @@ fn step(text: &str, at: usize, anchor: usize, key: Step) -> Option<usize> {
         };
         (way, stop.abs_diff(edge - start))
     });
-    first.map(|(stop, _)| start + stop)
+    first.map(|(stop, _)| (start + stop, Some(left_down)))
 }
 
 #[test]
@@ -265,25 +319,29 @@ fn a_line_ends_where_it_is_read_to_the_end() {
 
 #[cfg(test)]
 fn walk(text: &str, from: usize, right: bool, word: bool) -> Vec<usize> {
+    walk_on(text, from, right, word, &mut None)
+}
+
+#[cfg(test)]
+fn walk_on(
+    text: &str,
+    from: usize,
+    right: bool,
+    word: bool,
+    left_down: &mut Option<bool>,
+) -> Vec<usize> {
     let mut at = from;
     let mut way = Vec::new();
+    let keep = false;
     // It ends: each step is on the way to one side.
-    while let Some(next) = step(
-        text,
-        at,
-        at,
-        Step {
-            right,
-            word,
-            keep: false,
-        },
-    ) {
+    while let Some((next, down)) = step(text, at, at, Step { right, word, keep }, *left_down) {
+        *left_down = down;
         if next == at {
             break;
         }
         way.push(next);
         at = next;
-        assert!(way.len() <= text.len(), "{text}: {way:?}");
+        assert!(way.len() <= 2 * text.len(), "{text}: {way:?}");
     }
     way
 }
@@ -354,60 +412,106 @@ fn an_arrow_goes_to_its_side() {
         word: false,
         keep: true,
     };
-    assert_eq!(step("ميناء 12\nبحر", 14, 16, key), Some(11));
+    let to = step("ميناء 12\nبحر", 14, 16, key, None);
+    assert_eq!(to, Some((11, Some(true))));
 }
 
-/// Where all the lines with letters run the same way, a key that is held gets
-/// from the first line to the last one, or back.
+/// One key gets from the first line to the last one, whatever way the lines
+/// run, and the other key gets back.
 #[test]
-fn an_arrow_that_is_held_gets_through() {
-    let arabic = ["ميناء", "", "12", "ميناء 12", "12 بحر", "بحر Port", "..."];
-    let latin = ["Port", "", "12", "Port ميناء", "Port ميناء 12", "..."];
-    for (lines, on) in [(&arabic[..], false), (&latin[..], true)] {
-        for a in lines {
-            for b in lines {
-                for c in lines {
-                    let text = format!("{a}\n{b}\n\n{c}");
-                    let first = 0..=a.len();
-                    let last = text.len() - c.len()..=text.len();
-                    // Slint takes the steps where there is nothing to do here.
-                    if !text.contains(from_right) {
-                        continue;
-                    }
-                    let to =
-                        |mut at: usize, right: bool, goal: &std::ops::RangeInclusive<usize>| {
-                            let key = Step {
-                                right,
-                                word: false,
-                                keep: true,
-                            };
-                            for _ in 0..=text.len() {
-                                if goal.contains(&at) {
-                                    return true;
-                                }
-                                at = step(&text, at, at, key).unwrap_or(if right == on {
-                                    at + 1
-                                } else {
-                                    at - 1
-                                });
-                            }
-                            false
-                        };
-                    assert!(to(0, on, &last), "{text}");
-                    assert!(to(text.len(), !on, &first), "{text}");
+fn an_arrow_gets_through_all_lines() {
+    let lines = [
+        "ميناء",
+        "",
+        "12",
+        "ميناء 12",
+        "12 بحر",
+        "بحر Port",
+        "...",
+        "Port",
+        "Port ميناء",
+        "Port ميناء 12",
+    ];
+    let lines = || lines.iter();
+    for (a, b, c) in
+        lines().flat_map(|a| lines().flat_map(move |b| lines().map(move |c| (a, b, c))))
+    {
+        let text = format!("{a}\n{b}\n\n{c}");
+        // Slint takes the steps where there is nothing to do here.
+        if !text.contains(from_right) {
+            continue;
+        }
+        let mut at = 0;
+        let mut left_down = None;
+        let left = runs_left(&text, (0, a.len()));
+        let last = text.len() - c.len()..=text.len();
+        for (right, goal) in [(!left, last), (left, 0..=a.len())] {
+            let key = Step {
+                right,
+                word: false,
+                keep: true,
+            };
+            for _ in 0..=2 * text.len() {
+                if goal.contains(&at) {
+                    break;
                 }
+                let to = step(&text, at, at, key, left_down);
+                (at, left_down) = to.unwrap_or_else(|| {
+                    assert!(right, "{text}");
+                    (at + 1, None)
+                });
             }
+            assert!(goal.contains(&at), "{text} {right}");
         }
     }
+}
+
+/// From a line to one that is read the other way: over its letters and on to
+/// the next one, and all the way back with the other key.
+#[test]
+fn an_arrow_does_not_go_back_and_forth() {
+    let text = "ميناء 12\nPort";
+    let mut left_down = None;
+    assert_eq!(
+        walk_on(text, 0, false, false, &mut left_down),
+        [2, 4, 6, 8, 10, 13, 12, 11, 18, 17, 16, 15, 14]
+    );
+    assert_eq!(
+        walk_on(text, 14, true, false, &mut left_down),
+        [15, 16, 17, 18, 11, 12, 13, 10, 8, 6, 4, 2, 0]
+    );
+    let text = "ميناء\nPort\nبحر";
+    let mut left_down = None;
+    assert_eq!(
+        walk_on(text, 0, false, true, &mut left_down),
+        [10, 15, 11, 16, 22]
+    );
+    assert_eq!(
+        walk_on(text, 22, true, true, &mut left_down),
+        [16, 11, 15, 10, 0]
+    );
 }
 
 #[test]
 fn an_arrow_goes_over_words() {
     let number = "ميناء 12.";
     assert_eq!(walk(number, 0, false, true)[..1], [10]);
-    assert_eq!(walk("ميناء 12", 0, false, true), [10, 11]);
-    assert_eq!(walk("ميناء 12", 11, true, true), [13, 0]);
+    // A number in an Arabic line is passed like a word.
+    assert_eq!(walk("ميناء 12", 0, false, true), [10, 13]);
+    assert_eq!(walk("ميناء 12", 13, true, true), [11, 0]);
+    assert_eq!(walk("ميناء 12", 12, false, true), [13]);
+    assert_eq!(walk("ميناء 1.5 بحر", 0, false, true), [10, 14, 21]);
+    assert_eq!(walk("12 بحر", 0, false, true), [2, 9]);
+    assert_eq!(walk("بحر\n12\nبر", 0, false, true), [6, 7, 9, 10, 14]);
+    assert_eq!(walk("بحر\n12\nبر", 14, true, true), [10, 9, 7, 6, 0]);
+    // One beside Latin letters goes with them.
+    let latin = "ميناء Port 12";
+    assert_eq!(walk(latin, 0, false, true)[0], 10);
+    assert_eq!(walk(latin, 11, true, true), [15, 18, 0]);
     assert_eq!(walk("abc ميناء xyz", 0, true, true), [3, 4, 18]);
+    // But for one in Arabic digits.
+    assert_eq!(walk("ميناء ١٢", 0, false, true), [10, 15]);
+    assert_eq!(walk("ميناء Port ١٢", 0, false, true), [10, 11, 20]);
     assert_eq!(walk("ميناء بحر.", 0, false, true), [10, 17, 18]);
 }
 
@@ -419,7 +523,7 @@ fn an_arrow_ends_a_selection_on_its_side() {
             word: false,
             keep: false,
         };
-        step(text, at, anchor, key)
+        step(text, at, anchor, key, None).map(|(at, _)| at)
     };
     for (at, anchor) in [(4, 8), (8, 4)] {
         assert_eq!(end("ميناء", at, anchor, false), Some(8));
@@ -434,7 +538,7 @@ fn an_arrow_ends_a_selection_on_its_side() {
         word: false,
         keep: true,
     };
-    assert_eq!(step("ميناء", 4, 0, key), Some(6));
+    assert_eq!(step("ميناء", 4, 0, key, None), Some((6, None)));
     // Slint does the rest.
     assert_eq!(end(lines, 2, 2, true), None);
     assert_eq!(end("", 0, 0, true), None);
