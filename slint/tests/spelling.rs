@@ -302,6 +302,30 @@ fn keys_for_the_slide_do_nothing_while_the_card_is_open() {
 }
 
 #[test]
+fn british_text_has_british_words() {
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let frame = Box2::new(60., 60., 700., 120.);
+    let line = "The colour of my favorite harbuor";
+    deck.add_element(0, frame, text(line, false)).unwrap();
+    let ui = show(deck);
+    // Without a language both ways to write are right.
+    press(&ui, &[Key::F7.into()]);
+    assert_eq!(word(&ui), "harbuor");
+    press(&ui, &[Key::Escape.into()]);
+
+    ui.invoke_hit(100., 80.);
+    ui.invoke_palette_run(143);
+    settle(&ui);
+    press(&ui, &[Key::F7.into()]);
+    assert_eq!(word(&ui), "favorite");
+    press(&ui, &[Key::F7.into()]);
+    assert_eq!(word(&ui), "harbuor");
+    let words: Vec<_> = card(&ui).words.iter().collect();
+    assert!(words.iter().any(|word| word == "harbour"), "{words:?}");
+    assert!(words.iter().all(|word| word != "harbor"), "{words:?}");
+}
+
+#[test]
 fn the_language_of_text_is_chosen_from_the_menu() {
     let ui = window();
     ui.invoke_hit(100., 80.);
