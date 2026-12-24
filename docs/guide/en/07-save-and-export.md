@@ -103,9 +103,9 @@ When something is lost, Shara2e7 says so before it saves or exports, with the sl
 
 ## Get unsaved work back
 
-While you work, Shara2e7 keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out. Shutting down does not wait for a question.
+While you work, Shara2e7 keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out. Shutting down does not wait for a question. A number you are still typing in the inspector is in the copy too.
 
-The next time you start Shara2e7 without a file, or open the same file, it says **Unsaved work was found**, with the name of the file and the age of the copy.
+The next time you start Shara2e7 without a file, or open the same file, it says **Unsaved work was found**, with the name of the file, the age of the copy and the folder of the file.
 
 - **Restore** shows the work again as unsaved changes. Your file stays as it is until you save. If another program changed the file in the meantime, Shara2e7 asks before it replaces it.
 - **Later** keeps the copy. Shara2e7 asks again the next time.

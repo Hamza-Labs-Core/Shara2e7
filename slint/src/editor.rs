@@ -43,7 +43,7 @@ mod spelling;
 mod text_box;
 mod unsaved_copy;
 pub(crate) use saving::not_saved;
-pub use unsaved_copy::{keep_no_unsaved_work, keep_unsaved_work_in};
+pub use unsaved_copy::{keep_last_copy, keep_no_unsaved_work, keep_unsaved_work_in};
 #[cfg(test)]
 mod tests;
 

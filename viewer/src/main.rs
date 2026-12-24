@@ -372,7 +372,9 @@ fn run(args: Vec<OsString>) -> Result<()> {
                 |ui, left| ui.invoke_keep_now(left.as_millis() as i64),
                 |ui| ui.get_unsaved_open(),
             );
-            ui.run()?;
+            let run = ui.run();
+            shara2e7_slint::keep_last_copy(&ui);
+            run?;
             Ok(())
         }
         Start::Window {

@@ -3,8 +3,8 @@
 //! it is saved or discarded.
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{
-    Command, EditorWindow, Geometry, PrintState, RecoveredAnswer, editor, keep_unsaved_work_in,
-    open_editor,
+    Command, EditorWindow, Geometry, PrintState, RecoveredAnswer, editor, keep_last_copy,
+    keep_unsaved_work_in, open_editor,
 };
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
@@ -274,6 +274,75 @@ fn restored_work_keeps_the_download_mark() {
     assert_eq!(std::fs::read(&stream).unwrap(), MARK);
 }
 
+/// The work is all there is then, and a save says so before it writes anything.
+#[test]
+fn work_comes_back_when_its_file_is_gone() {
+    for moved in [true, false] {
+        let (dir, file, left) = crashed();
+        let other = dir.path().join("moved.pptx");
+        if moved {
+            std::fs::rename(&file, &other).unwrap();
+        } else {
+            std::fs::remove_file(&file).unwrap();
+        }
+        let ui = window(&left.path(), None);
+        assert_eq!(ui.get_offer_name(), "plan.pptx");
+        press(&ui, Key::Return);
+        assert_eq!(ui.get_notes(), "Not saved yet");
+        ui.invoke_quick_save(false);
+        let told = ui.get_save_warning();
+        assert!(told.contains("moved or deleted"), "{told}");
+        assert!(ui.get_dirty() && !file.exists());
+        assert_eq!(copies(&left.path()).len(), 1);
+        assert!(!moved || std::fs::read(&other).unwrap() == DECK);
+
+        let new = dir.path().join("new.pptx");
+        let name = new.to_string_lossy().as_ref().into();
+        assert!(ui.invoke_save_over(name, false), "{}", ui.get_error());
+        assert!(!ui.get_dirty() && new.is_file());
+        assert!(copies(&left.path()).is_empty());
+    }
+}
+
+/// Two files can have the same name.
+#[test]
+fn the_offer_names_the_folder_of_the_file() {
+    let (dir, _file, left) = crashed();
+    let ui = window(&left.path(), None);
+    let place = dir.path().to_string_lossy().into_owned();
+    let told = ui.get_offer_when();
+    assert!(told.contains("Folder: ") && told.contains(&place), "{told}");
+    ui.set_ui_rtl(true);
+    wait(1);
+    let told = ui.get_offer_when();
+    assert!(told.contains("المجلد: ") && told.contains(&place), "{told}");
+}
+
+/// A crash comes without a warning, so the regular copy has to have it.
+#[test]
+fn a_number_that_is_still_typed_is_in_the_regular_copy() {
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    ui.invoke_action(Command::TextBox);
+    let before = ui.get_selection().left;
+    assert_ne!(ui.invoke_draft(Geometry::Left, "123".into()), 0);
+    until_copied(&folder.path());
+    assert!(ui.get_pending_edit(), "it is still typed");
+    assert_eq!(ui.get_selection().left, before);
+    let deck = shara2e7_core::open(&std::fs::read(&copies(&folder.path())[0]).unwrap()).unwrap();
+    let (kept, _) = shara2e7_slint::import_deck(&deck).unwrap();
+    let elements = &kept.slides()[0].elements;
+    assert!(elements.iter().any(|e| (e.bounds.x - 123.).abs() < 0.1));
+
+    // This is no number. The rest is kept, and the window has to say it.
+    assert_ne!(ui.invoke_draft(Geometry::Left, "12x".into()), 0);
+    assert!(!ui.invoke_keep_now(60_000));
+    assert_eq!(copies(&folder.path()).len(), 1);
+    assert!(ui.get_pending_edit());
+    ui.invoke_discard();
+    assert!(copies(&folder.path()).is_empty());
+}
+
 #[test]
 fn a_file_that_changed_since_is_not_replaced_without_a_question() {
     let (_dir, file, left) = crashed();
@@ -411,4 +480,54 @@ fn a_folder_that_cannot_be_written_is_told_once() {
     change(&ui);
     wait(20_000);
     assert_eq!(ui.get_error(), "");
+}
+
+#[test]
+fn work_without_a_place_for_a_copy_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let ui = window(&file.join("recovery"), None);
+    change(&ui);
+    assert!(!ui.invoke_keep_now(60_000));
+}
+
+#[test]
+fn copies_that_fail_again_are_told_again() {
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    let mut files = std::fs::read_dir(folder.path()).unwrap().flatten();
+    // Something is where the note of the copy goes.
+    let taken = files.next().unwrap().path().with_extension("txt");
+    for _ in 0..2 {
+        std::fs::create_dir(&taken).unwrap();
+        ui.invoke_action(Command::TextBox);
+        for _ in 0..2 {
+            assert!(!ui.invoke_keep_now(60_000));
+            wait(2_000);
+        }
+        let told = ui.get_error();
+        assert!(told.starts_with("No recovery copy can be kept"), "{told}");
+        ui.set_error("".into());
+        wait(2_000);
+        assert_eq!(ui.get_error(), "", "once is enough");
+        std::fs::remove_dir(&taken).unwrap();
+        assert!(ui.invoke_keep_now(60_000));
+        wait(2_000);
+        std::fs::remove_file(&taken).unwrap();
+    }
+    ui.invoke_discard();
+}
+
+/// A desktop can take the display away, and nobody is asked.
+#[test]
+fn a_window_that_ends_by_itself_leaves_a_last_copy() {
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    change(&ui);
+    keep_last_copy(&ui);
+    assert_eq!(copies(&folder.path()).len(), 1);
+    ui.invoke_discard();
+    keep_last_copy(&ui);
+    assert!(copies(&folder.path()).is_empty(), "it was discarded");
 }

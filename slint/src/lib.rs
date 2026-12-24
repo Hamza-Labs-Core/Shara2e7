@@ -23,8 +23,8 @@ mod titlebar_tests;
 pub mod update;
 mod words;
 pub use editor::{
-    editor, editor_with_clipboard, editor_with_updater, import_deck, keep_no_unsaved_work,
-    keep_unsaved_work_in, open_deck, open_editor, open_file, print,
+    editor, editor_with_clipboard, editor_with_updater, import_deck, keep_last_copy,
+    keep_no_unsaved_work, keep_unsaved_work_in, open_deck, open_editor, open_file, print,
 };
 
 use anyhow::Result;

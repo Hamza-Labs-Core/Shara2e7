@@ -94,11 +94,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
         }
         let count = s.deck.slide_count();
         let stamp = maktab_kit::recovery::stamp(&bytes);
+        let give_mark = s.mark_giver(&path, &bytes);
         let result = s
             .document
             .save(&path, bytes, &loss, rtl, confirmed, |data| {
                 shara2e7_core::open(data).is_ok_and(|deck| deck.len() == count)
             });
+        give_mark();
         match result {
             Ok(()) => {
                 if kept {
