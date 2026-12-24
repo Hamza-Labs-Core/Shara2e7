@@ -206,6 +206,43 @@ fn steps_follow_their_paragraphs() {
 }
 
 #[test]
+fn a_build_goes_with_its_paragraphs_and_leaves_the_other_one() {
+    // The last line appears with the list, and a second time by itself.
+    let mut parts = animated(&[0, 1, 2, 3, 3].map(|i| paragraph(i, i)));
+    let effect = |group: u32| {
+        format!(
+            r#"<p:cTn id="25" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="{group}""#
+        )
+    };
+    swap(&mut parts, SLIDE, &effect(0), &effect(1));
+    let build = r#"<p:bldP spid="3" grpId="1" build="p"/></p:bldLst>"#;
+    swap(&mut parts, SLIDE, "</p:bldLst>", build);
+    let builds = |parts: &Parts| -> Vec<String> {
+        let xml = text(parts, SLIDE);
+        let all = xml.split("<p:bldP ").skip(1);
+        all.map(|rest| rest.split("/>").next().unwrap().to_owned())
+            .collect()
+    };
+    for (name, new, expected, left) in [
+        (
+            "gone",
+            "Tides\nالميناء\nFerries",
+            vec![(0, 0), (1, 1), (2, 2)],
+            2,
+        ),
+        ("there", "Tides\nالجدول", vec![(0, 0), (1, 1), (1, 1)], 3),
+    ] {
+        let mut s = kept(&parts);
+        write_text(&mut s, 0, new);
+        assert_eq!(s.losses(), [], "{name}");
+        let saved = save(&format!("second-build-{name}.pptx"), &s);
+        assert_eq!(steps(&saved, SLIDE), expected, "{name}");
+        assert_eq!(builds(&saved), builds(&parts)[..left], "{name}");
+        assert_eq!(text(&saved, SLIDE).contains(r#"grpId="1""#), left == 3);
+    }
+}
+
+#[test]
 fn replaced_words_keep_their_steps() {
     let mut s = kept(&by_paragraph());
     let find = |text: &str| shara2e7_core::find::Find {
