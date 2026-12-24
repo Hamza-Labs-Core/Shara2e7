@@ -157,6 +157,14 @@ fn compare_pptx(name: &str, table: bool) {
         .zip(expected.data())
         .filter(|(a, b)| a.abs_diff(**b) > 2)
         .count();
+    // What was drawn is with the pictures of CI, to look at the difference.
+    if changed >= 100
+        && let Some(dir) = std::env::var_os("EDITOR_SNAPSHOTS")
+    {
+        std::fs::create_dir_all(&dir).unwrap();
+        let drawn = std::path::Path::new(&dir).join(format!("golden-{name}.png"));
+        frame.save_png(drawn).unwrap();
+    }
     assert!(changed < 100, "{changed} channel samples differ")
 }
 #[test]

@@ -459,6 +459,7 @@ fn the_keys_work_in_menus() {
         (apps.as_str(), format!("Bareed · {missing}")),
         ("New slide layout", "Title + content".into()),
         ("Change case", "UPPERCASE".into()),
+        ("Letter spacing", "Very loose".into()),
         ("Shape", "Rounded rectangle".into()),
     ] {
         let there = || {

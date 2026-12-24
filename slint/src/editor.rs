@@ -299,6 +299,7 @@ impl State {
         ui.set_body(text.into());
         ui.set_description(description.into());
         s.cased = self.has_case();
+        s.spaceable = self.can_space();
         self.show_part(ui);
         if std::mem::take(&mut self.shown.moved) {
             ui.invoke_resume();
@@ -495,6 +496,10 @@ impl State {
                 }
                 // The text gets the opposite of what the controls show.
                 let mut now = Selection::default();
+                let spacing = Self::spacing_of(cmd);
+                if spacing.is_some() && !self.can_space() {
+                    return Ok(());
+                }
                 self.describe_text(&mut now);
                 let change = |lines: &mut Vec<TextParagraph>| {
                     for p in lines {
@@ -514,6 +519,7 @@ impl State {
                             Bullet => p.bullet = !now.bullet,
                             _ => {
                                 for run in &mut p.runs {
+                                    run.spacing = spacing.unwrap_or(run.spacing);
                                     match cmd {
                                         Alexandria => run.font.set("Alexandria"),
                                         Naskh => run.font.set("Noto Naskh Arabic"),

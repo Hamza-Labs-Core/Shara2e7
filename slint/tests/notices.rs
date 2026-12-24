@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The licenses of the icons and fonts inside the app come with it, and the guide
 //! promises no more than the apps do.
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 fn read(path: impl AsRef<Path>) -> String {
     let path = path.as_ref();
@@ -120,4 +120,55 @@ fn the_guide_does_not_promise_settings_for_every_app() {
         assert!(found.peek().is_some(), "{file}");
         assert!(found.all(|rest| rest.starts_with(which)), "{file}");
     }
+}
+
+/// The packages of Cargo.lock that are in the app on any system are the ones
+/// in the list.
+#[test]
+fn every_package_in_the_app_is_in_the_list() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut used = BTreeSet::new();
+    for target in [
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+    ] {
+        let run = std::process::Command::new(env!("CARGO"))
+            .args(["tree", "-p", "shara2e7", "-e", "normal", "--prefix", "none"])
+            .args(["--locked", "--target", target])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let wrong = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{wrong}");
+        for line in String::from_utf8(run.stdout).unwrap().lines() {
+            // A macro runs in the compiler and is not in the app.
+            if let Some((name, _)) = line.split_once(" v")
+                && !line.contains("(proc-macro)")
+            {
+                used.insert(name.to_owned());
+            }
+        }
+    }
+    let notices = read(root.join("THIRD-PARTY-NOTICES.txt"));
+    let mut listed = BTreeSet::new();
+    for part in notices.split(&format!("\n{}\n", "=".repeat(72))) {
+        let mut lines = part.lines();
+        let first = lines.next().unwrap_or_default();
+        if let Some(names) = first.strip_prefix("Used by: ") {
+            listed.extend(names.split(", ").map(str::to_owned));
+        } else if first == "Slint" {
+            listed.extend(lines.skip(1).map(str::to_owned));
+        } else if first.starts_with("Under the MPL-2.0") {
+            let names = lines.filter_map(|line| line.split_once(": "));
+            listed.extend(names.map(|(name, _)| name.to_owned()));
+        }
+    }
+    let missing: Vec<_> = used.difference(&listed).collect();
+    let gone: Vec<_> = listed.difference(&used).collect();
+    assert!(
+        missing.is_empty() && gone.is_empty(),
+        "run packaging/notices.py: missing {missing:?}, no longer used {gone:?}"
+    );
 }

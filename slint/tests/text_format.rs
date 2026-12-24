@@ -405,6 +405,39 @@ fn text_above_and_below_the_line() {
 }
 
 #[test]
+fn room_between_the_letters() {
+    let ui = window();
+    let spacing = || ui.get_selection().spacing;
+    ui.invoke_text_changed("Port ميناء".into());
+    for (command, room) in [(94, -300), (95, -150), (97, 300), (98, 600), (96, 0)] {
+        ui.invoke_palette_run(command);
+        assert_eq!(spacing(), room);
+    }
+    ui.invoke_action(Command::Undo);
+    assert_eq!(spacing(), 600);
+    // From the menu.
+    let button = || find(&ui, "Letter spacing");
+    button().invoke_accessible_default_action();
+    let current = find(&ui, "Very loose");
+    assert_eq!(
+        current.accessible_description().as_deref(),
+        Some("Current spacing")
+    );
+    find(&ui, "Tight").invoke_accessible_default_action();
+    assert_eq!(spacing(), -150);
+    // Arabic letters are joined, so there is nothing to change.
+    assert_eq!(button().accessible_enabled(), Some(true));
+    ui.invoke_text_changed("ميناء".into());
+    assert_eq!(button().accessible_enabled(), Some(false));
+    // Nor from the commands: the step to undo is still the typing.
+    let before = spacing();
+    ui.invoke_palette_run(98);
+    assert_eq!(spacing(), before);
+    ui.invoke_action(Command::Undo);
+    assert_ne!(ui.get_body(), "ميناء");
+}
+
+#[test]
 fn small_and_capital_letters() {
     let ui = window();
     let next = || press(&ui, &[Key::Shift.into(), Key::F3.into()]);

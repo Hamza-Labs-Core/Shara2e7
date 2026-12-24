@@ -771,6 +771,9 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     if run.baseline != 0 {
         let _ = write!(out, r#" baseline="{}""#, run.baseline);
     }
+    if run.spacing != 0 {
+        let _ = write!(out, r#" spc="{}""#, run.spacing);
+    }
     out.push_str("><a:solidFill>");
     append_srgb_clr(&mut out, run.color);
     out.push_str("</a:solidFill>");
@@ -1077,6 +1080,7 @@ mod tests {
                     underline: false,
                     strike: false,
                     baseline: 0,
+                    spacing: 0,
                     highlight: None,
                     color: [0, 0, 0, 255],
                 })

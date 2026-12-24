@@ -94,6 +94,13 @@ impl Paragraph {
             *last = marks;
         }
     }
+
+    /// Move the letters of the text that was added last apart.
+    pub fn space(&mut self, gap: f32) {
+        if let Some(last) = self.spans.last_mut() {
+            last.style.letter_spacing = gap;
+        }
+    }
 }
 struct Pen<'a>(&'a mut PathBuilder, f32, f32, f32);
 impl OutlineBuilder for Pen<'_> {
