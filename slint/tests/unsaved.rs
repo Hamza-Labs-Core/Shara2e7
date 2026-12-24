@@ -129,6 +129,9 @@ fn quitting_asks_like_the_close_button() {
 #[test]
 fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     let (_dir, ui) = changed("plan.pptx");
+    // The button of the menu is the last of the text in the inspector. In a
+    // lower window it is scrolled out of sight, where the test cannot find it.
+    ui.window().set_size(LogicalSize::new(1360., 900.));
     ui.set_inspector_open(true);
     ui.invoke_quick_save(false);
     wait(1);
