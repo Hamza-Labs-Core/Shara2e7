@@ -192,3 +192,94 @@ fn the_slide_shows_the_spaces() {
     let (moved, _) = second(|line| line.list.indent(720_000));
     assert!(near(moved - side, 720_000. / 9525.), "{side} {moved}");
 }
+
+#[test]
+fn an_indent_that_stays_follows_the_layout() {
+    let mut parts = file(&line("", "One"));
+    // A box that is no title or list gets its look from here.
+    let name = "ppt/slideMasters/slideMaster1.xml";
+    let style = r#"<p:otherStyle><a:lvl1pPr marL="228600" indent="-228600"/></p:otherStyle>"#;
+    let master = text(&parts, name);
+    assert!(master.contains("<p:otherStyle/>"));
+    let master = master.replace("<p:otherStyle/>", style);
+    parts.insert(name.into(), master.into_bytes());
+    let mut s = read(&parts);
+    assert_eq!(seen(&s)[0].1, (228_600, -228_600));
+    edit(&mut s, |lines| lines[0].list.indent_first(0));
+    let saved = save("paragraphs-one-indent.pptx", &s);
+    let xml = text(&saved, SLIDE);
+    assert!(
+        xml.contains(r#"indent="0""#) && !xml.contains("marL="),
+        "{xml}"
+    );
+    assert_eq!(seen(&read(&saved))[0].1, (228_600, 0));
+}
+
+#[test]
+fn a_line_that_turns_around_keeps_its_indent() {
+    use shara2e7_core::edit::TextAlign;
+    let right = r#"<a:pPr marL="0" marR="457200" indent="0" algn="r" rtl="1"/>"#;
+    let left = r#"<a:pPr marL="457200" marR="90000" indent="0" algn="l"/>"#;
+    for (name, props, rtl) in [("left", right, false), ("right", left, true)] {
+        let mut s = read(&file(&line(props, "I")));
+        assert_eq!(seen(&s)[0].1, (457_200, 0), "{name}");
+        edit(&mut s, |lines| {
+            lines[0].rtl = rtl;
+            lines[0].align = if rtl {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            };
+        });
+        let again = read(&save(&format!("paragraphs-turned-{name}.pptx"), &s));
+        assert_eq!(lines(&again)[0].rtl, rtl);
+        assert_eq!(seen(&again)[0].1, (457_200, 0), "{name}");
+    }
+}
+
+/// One line as the slide shows it.
+fn written(line: TextParagraph) -> shara2e7_core::writing::Written {
+    let texts = [line.plain_text()];
+    let slide = blank_with(vec![line]).to_deck().unwrap().slide(0);
+    slide.unwrap().written(&texts).unwrap()
+}
+
+#[test]
+fn a_first_line_that_hangs_out_has_the_whole_width() {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let step = 360_000. / 9525.;
+    for (word, rtl) in [("I ", false), ("ا ", true)] {
+        let plain = TextParagraph::plain(word.repeat(200), 18., rtl);
+        let mut hanging = plain.clone();
+        hanging.list.indent_first(-360_000);
+        let all = [plain, hanging].map(written);
+        let turn = |text: &shara2e7_core::writing::Written| {
+            let mut places = text.text().char_indices().map(|(at, _)| at);
+            let top = text.caret(0).y;
+            places.find(|at| text.caret(*at).y > top + 5.).unwrap()
+        };
+        let [plain, hanging] = &all;
+        let next = turn(hanging);
+        assert_eq!(turn(plain), next, "{word}");
+        assert!(near(plain.caret(0).x, hanging.caret(0).x), "{word}");
+        let further = if rtl { -step } else { step };
+        // Past the start of the line, where a caret can be on either one.
+        let word = word.len();
+        let (was, now) = (plain.caret(next + word).x, hanging.caret(next + word).x);
+        assert!(near(now - was, further), "{was} {now}");
+    }
+}
+
+#[test]
+fn an_empty_line_has_its_caret_at_the_first_indent() {
+    for rtl in [false, true] {
+        let x = |first: i32| {
+            let mut line = TextParagraph::plain("", 18., rtl);
+            line.list.indent_first(first);
+            written(line).caret(0).x
+        };
+        let moved = x(360_000) - x(0);
+        let step = if rtl { -1. } else { 1. } * 360_000. / 9525.;
+        assert!((moved - step).abs() < 0.5, "{moved}");
+    }
+}

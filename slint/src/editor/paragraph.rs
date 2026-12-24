@@ -62,8 +62,12 @@ impl Kind {
                 "Type a number of lines such as 1.5, or a height such as 18 pt."
             }
             (Self::Lines, true) => "اكتب عدد أسطر مثل 1.5، أو ارتفاعًا مثل 18 نقطة.",
-            (Self::Before | Self::After, false) => "Type points from 0 to 1584.",
-            (Self::Before | Self::After, true) => "اكتب عدد النقاط من 0 إلى 1584.",
+            (Self::Before | Self::After, false) => {
+                "Type points from 0 to 1584, or percent of a line such as 50%."
+            }
+            (Self::Before | Self::After, true) => {
+                "اكتب عدد النقاط من 0 إلى 1584، أو نسبة من ارتفاع السطر مثل 50%."
+            }
             (Self::Indent, false) => "Type centimeters from 0 to 55.88.",
             (Self::Indent, true) => "اكتب المسافة بالسنتيمتر من 0 إلى 55.88.",
             (Self::First, false) => {
@@ -80,10 +84,25 @@ enum Amount {
     Emu(i32),
 }
 
+/// A number without its commas: 1,000 is a thousand, and 1,5 is one and a half.
+fn grouped(number: &str) -> Option<String> {
+    let whole = number.split('.').next()?;
+    let mut parts = whole.trim_start_matches(['-', '+']).split(',');
+    let first = parts.next()?;
+    let thousands = (1..=3).contains(&first.len()) && first != "0";
+    match number.matches(',').count() {
+        0 => Some(number.to_owned()),
+        _ if thousands && parts.all(|part| part.len() == 3) => Some(number.replace(',', "")),
+        1 if !number.contains('.') => Some(number.replace(',', ".")),
+        _ => None,
+    }
+}
+
 /// The number and the unit after it, in the digits of any keyboard.
 fn number(text: &str) -> Option<(f32, String)> {
     let clean = |c| match c {
-        '٫' | ',' => '.',
+        '٫' => '.',
+        '٬' => ',',
         '−' => '-',
         '٪' => '%',
         c => lists::western(c).to_ascii_lowercase(),
@@ -97,9 +116,9 @@ fn number(text: &str) -> Option<(f32, String)> {
         .map(clean)
         .collect();
     let end = text
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+')))
         .unwrap_or(text.len());
-    let value: f32 = text[..end].parse().ok()?;
+    let value: f32 = grouped(&text[..end])?.parse().ok()?;
     Some((value, text[end..].trim().to_owned()))
 }
 
@@ -160,7 +179,11 @@ pub(super) fn describe(lines: &[&TextParagraph], s: &mut Selection) {
             SharedString::default()
         }
     };
-    s.lines = common(Kind::Lines);
+    let lines = common(Kind::Lines);
+    // The window has its own word for points.
+    let exact = lines.strip_suffix(" pt");
+    s.lines_exact = exact.is_some();
+    s.lines = exact.unwrap_or(&lines).into();
     s.before = common(Kind::Before);
     s.after = common(Kind::After);
     s.indent = common(Kind::Indent);
@@ -207,6 +230,12 @@ fn amounts_as_people_type_them() {
         (Kind::Lines, "18 pt", points(1800)),
         (Kind::Lines, "18 نقطة", points(1800)),
         (Kind::Lines, "18", None),
+        (Kind::Lines, "1,000", None),
+        (Kind::Before, "1,000", points(100_000)),
+        (Kind::Before, "١٬٠٠٠", points(100_000)),
+        (Kind::Before, "0,125", points(13)),
+        (Kind::Before, "1,5", points(150)),
+        (Kind::Before, "1,00,5", None),
         (Kind::Lines, "0", None),
         (Kind::Before, "6", points(600)),
         (Kind::After, " 4.5PT ", points(450)),

@@ -60,7 +60,8 @@ export struct Selection {
     // The space between the lines, before and after a paragraph, and how far
     // it and its first line are from the side, as the menu shows them. Empty
     // when it is not the same for all.
-    lines: string, before: string, after: string, indent: string, first-line: string,
+    // Lines can be of a height in points.
+    lines: string, lines-exact: bool, before: string, after: string, indent: string, first-line: string,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
     // Between the letters, in hundredths of a point, if they are not all joined.
@@ -651,6 +652,15 @@ export component EditorWindow inherits Window {
         ListFormat.apply(what);
         if root.writing-in != 0 { root.resume(); }
     }
+    /// A click outside of the menu applies what is typed in it.
+    private property <bool> paragraph-open: paragraphs.is-open;
+    changed paragraph-open => {
+        if root.paragraph-open || ParagraphFormat.waiting-kind == "" { return; }
+        root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
+        ParagraphFormat.waiting-kind = "";
+        if root.paragraph-wrong != "" { root.error = root.paragraph-wrong; }
+    }
+    private property <string> paragraph-wrong;
     function space-lines(value: string) {
         if !root.formattable { root.read-only-notice = root.read-only; return; }
         inline-input.tell();
@@ -1266,7 +1276,7 @@ export component EditorWindow inherits Window {
                         PopupKeys {
                             close => { paragraphs.close(); }
                             ParagraphMenu {
-                                lines: root.selection.lines; before: root.selection.before; after: root.selection.after;
+                                lines: root.selection.lines; exact: root.selection.lines-exact; before: root.selection.before; after: root.selection.after;
                                 indent: root.selection.indent; first-line: root.selection.first-line;
                                 enabled: root.formattable;
                             }

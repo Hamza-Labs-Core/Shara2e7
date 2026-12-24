@@ -5,8 +5,8 @@ use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{Command, EditorWindow, ParagraphFormat, editor};
 use slint::{
-    ComponentHandle, LogicalSize, SharedString,
-    platform::{Key, WindowEvent},
+    ComponentHandle, LogicalPosition, LogicalSize, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
 };
 
 fn settle() {
@@ -63,7 +63,12 @@ fn window(text: &str) -> EditorWindow {
 
 fn seen(ui: &EditorWindow) -> [String; 5] {
     let s = ui.get_selection();
-    [s.lines, s.before, s.after, s.indent, s.first_line].map(Into::into)
+    let lines: SharedString = if s.lines_exact {
+        format!("{} pt", s.lines).into()
+    } else {
+        s.lines
+    };
+    [lines, s.before, s.after, s.indent, s.first_line].map(Into::into)
 }
 
 #[test]
@@ -97,6 +102,46 @@ fn the_menu_sets_the_spaces_with_the_keyboard() {
     // Each value is a step of its own.
     ui.invoke_action(Command::Undo);
     assert_eq!(seen(&ui)[4], "0");
+}
+
+#[test]
+fn what_is_typed_counts_when_the_menu_is_left() {
+    let ui = window("One");
+    let start = |text: &str| {
+        click(&ui, "Paragraph");
+        for _ in 0..5 {
+            press(&ui, &[Key::Tab.into()]);
+        }
+        write(&ui, text);
+    };
+    let field = || find(&ui, "Lines").unwrap().accessible_value().unwrap();
+    // A refused value is not left in the box.
+    start("18");
+    press(&ui, &[Key::Tab.into()]);
+    assert_eq!(field(), "1");
+    press(&ui, &[Key::Tab.into()]);
+    assert_eq!(field(), "1");
+    press(&ui, &[Key::Escape.into()]);
+    // Escape takes no value, and a click beside the menu does.
+    start("3");
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(seen(&ui)[0], "1");
+    start("18 pt");
+    let position = LogicalPosition::new(700., 850.);
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
+    assert!(find(&ui, "Space before (pt)").is_none());
+    assert_eq!(seen(&ui)[0], "18 pt");
+    // The Arabic window says it in Arabic.
+    ui.set_ui_rtl(true);
+    settle();
+    click(&ui, "الفقرة");
+    let field = find(&ui, "الأسطر").unwrap();
+    assert_eq!(field.accessible_value().unwrap(), "18 نقطة");
 }
 
 #[test]

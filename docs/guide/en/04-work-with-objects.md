@@ -149,7 +149,7 @@ Select the text, or write in it and select some paragraphs. Then click **Paragra
 
 - **Line spacing** is the space between the lines. Click **1**, **1.15**, **1.5** or **2**, or type another number under **Lines**. For lines of one exact height, type points, such as `18 pt`.
 - **Space before** and **Space after** put space above and below each paragraph, in points. You can also type percent of a line, such as `50%`.
-- **Before text** is how far the paragraph is from the side of the box, in centimeters. Arabic text counts from the right.
+- **Before text** is how far the paragraph is from the side of the box, in centimeters. Arabic text counts from the right. In a list, a number smaller than the room for the sign makes that room smaller too.
 - **First line** moves only the first line. With a minus, such as `-1`, it hangs out and the other lines stand further in.
 
 A dash means that the selected paragraphs do not all have the same value. Type one to give it to all of them. The values are saved in the presentation, so other apps use them too.

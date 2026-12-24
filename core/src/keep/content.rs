@@ -361,6 +361,7 @@ impl<'a> Texts<'a> {
         };
         let align = (self.spell || p.align != old.align).then_some(align);
         let rtl = (self.spell || p.rtl != old.rtl).then_some(if p.rtl { "1" } else { "0" });
+        let turned = p.rtl != old.rtl;
         let pr = n.child("pPr");
         if pr.is_element() {
             let mut patch = Patch::new(self.text);
@@ -370,10 +371,10 @@ impl<'a> Texts<'a> {
                 }
             }
             paragraph::patch(&mut patch, pr, p.space, old.space);
-            lists::patch(&mut patch, pr, &p.list, &old.list, self.spell);
+            lists::patch(&mut patch, pr, &p.list, &old.list, self.spell, turned);
             out.push_str(&patch.finish(pr.range()));
         } else {
-            let (mut attributes, mark) = lists::fresh(&p.list, &old.list, self.spell);
+            let (mut attributes, mark) = lists::fresh(&p.list, &old.list, self.spell, turned);
             for (name, value) in [("algn", align), ("rtl", rtl)] {
                 if let Some(value) = value {
                     let _ = write!(attributes, r#" {name}="{value}""#);
