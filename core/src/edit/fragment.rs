@@ -75,6 +75,15 @@ fn read_missed(tag: &str) -> Missed {
         .collect()
 }
 
+/// What an object can leave behind when it goes to another slide.
+fn left_behind(kind: LossKind) -> bool {
+    use LossKind::{Animations, Lists, TableStyles, TextAnimations, TextEffects};
+    matches!(
+        kind,
+        Animations | TextAnimations | TableStyles | Lists | TextEffects
+    )
+}
+
 /// What other apps get: as HTML, and as text.
 fn texts(slide: &EditableSlide) -> Vec<(String, String)> {
     let mut lines = vec![];
@@ -317,9 +326,9 @@ impl DeckSession {
         let whole = kind == "slides";
         for (i, slide) in slides.iter().enumerate() {
             let opened = |(_, from): &&Found| from.is_some() && *from == slide.opened;
-            // Which of its tables that is about is not known.
+            // Which of its objects these are about is not known.
             let losses = self.losses.iter().filter(opened);
-            let losses = losses.filter(|(kind, _)| whole || *kind != LossKind::TableStyles);
+            let losses = losses.filter(|(kind, _)| whole || !left_behind(*kind));
             told.extend(losses.map(|(kind, _)| (i, *kind)));
         }
         told.sort_unstable();
@@ -427,10 +436,9 @@ impl DeckSession {
             }
         }
         if objects {
-            // Animations and comments were not copied with them.
+            // Comments and the rest of the slide were not copied with them.
             missed.retain(|(_, kind)| {
-                use LossKind::{Fields, Links, TableStyles};
-                matches!(kind, Links | Fields | TableStyles)
+                matches!(kind, LossKind::Links | LossKind::Fields) || left_behind(*kind)
             });
         }
         missed.extend(self.replaced(own.as_deref().filter(|_| !objects).unwrap_or(&[])));

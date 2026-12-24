@@ -625,7 +625,20 @@ impl<'a> Writer<'a, '_> {
             free: own && detached,
         };
         let object = content::at(doc.root(), &origin.range)?;
-        let (mut xml, lost) = content::write(text, object, origin, el, spell)?;
+        let worn = if loose && object.child("txBody").is_element() {
+            let parts = origin.deck.parts().context("no parts")?;
+            let lines = match &el.kind {
+                ElementKind::Shape { paragraphs, .. } => Some(&paragraphs[..]),
+                _ => None,
+            };
+            Some(crate::ppt::worn(parts, &origin.path, object, lines)?)
+        } else {
+            None
+        };
+        for kind in worn.iter().flat_map(|worn| &worn.lost) {
+            self.package.lose(*kind, format!("style {}", el.id));
+        }
+        let (mut xml, lost) = content::write(text, object, origin, el, spell, worn.as_ref())?;
         for (kind, count) in lost.into_iter().filter(|(_, count)| *count > 0) {
             let what = format!("text {} {count}", el.id);
             self.package.lose(kind, what);
@@ -765,6 +778,12 @@ impl<'a> Writer<'a, '_> {
                 "ph" => patch.remove(n),
                 _ => {}
             }
+        }
+        // On another slide it comes without its animation. A copy beside the
+        // original takes nothing away from it.
+        if self.own != Some((deck.key(), path)) && timing::animated(from.root_element(), &ids) {
+            self.package
+                .lose(LossKind::Animations, format!("object {}", self.adopted));
         }
         for (old, new) in ids {
             self.renumbered
