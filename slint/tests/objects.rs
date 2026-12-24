@@ -203,7 +203,15 @@ fn objects_are_mirrored_and_get_one_size() {
     }
     ui.invoke_hit(900., 500.);
     ui.invoke_action(Command::TextBox);
+    assert!(ui.get_selection().flippable);
+    let offered = |ui: &EditorWindow, id: i32| {
+        let items = ui.invoke_fitting_commands(ui.get_palette(), ui.get_selection());
+        items.iter().any(|item| item.id == id)
+    };
+    assert!(offered(&ui, 130) && !offered(&ui, 134));
+    ui.invoke_action(Command::Table);
     assert!(!ui.get_selection().flippable);
+    assert!(!offered(&ui, 130) && offered(&ui, 24));
 }
 
 /// Where the guides are, the upright ones first.
@@ -219,7 +227,13 @@ fn guides_of_the_user_with_the_pointer_and_the_keyboard() {
     three(&ui);
     let f9 = || press(&ui, &[Key::Alt.into(), Key::F9.into()]);
     f9();
-    assert!(ui.get_guides_shown());
+    assert!(ui.get_guides_shown() && ui.get_dirty());
+    // A step of its own, not one with the last move.
+    ctrl(&ui, "z");
+    assert!(guides(&ui).is_empty());
+    ui.invoke_hit(150., 130.);
+    assert_eq!(ui.get_selection().left, 100.);
+    ctrl(&ui, "y");
     assert_eq!(guides(&ui), [(true, 480.), (false, 270.)]);
     // They pull the objects that are dragged.
     drag(&ui, 150., 130., 0., 144.);
@@ -240,6 +254,34 @@ fn guides_of_the_user_with_the_pointer_and_the_keyboard() {
     assert_eq!(guides(&ui), [(true, 547.)]);
     ctrl(&ui, "z");
     assert_eq!(guides(&ui).len(), 2);
+    // The third one has the keyboard when an undo takes it away.
+    ui.invoke_palette_run(136);
+    ctrl(&ui, "z");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    press(&ui, &[Key::DownArrow.into()]);
+    assert_eq!(ui.get_error(), "");
+    ctrl(&ui, "z");
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
+    // Escape ends a drag before the button does.
+    let at = |x: f32| LogicalPosition::new(352. + x, 549.);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position: at(547.) },
+        WindowEvent::PointerPressed {
+            position: at(547.),
+            button,
+        },
+        WindowEvent::PointerMoved { position: at(700.) },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    press(&ui, &[Key::Escape.into()]);
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at(700.),
+        button,
+    });
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(1));
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
     // Off the slide, a guide goes.
     drag(&ui, 547., 400., 440., 0.);
     assert_eq!(guides(&ui), [(false, 278.)]);

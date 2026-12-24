@@ -5,7 +5,7 @@
 use super::*;
 use crate::{GuideLine, Measure, Snap};
 use shara2e7_core::edit::EditableSlide;
-use slint::{ModelRc, VecModel};
+use slint::{Model, ModelRc, VecModel};
 
 /// Start and length along one direction, and the same across it.
 #[derive(Clone, Copy)]
@@ -440,6 +440,16 @@ impl State {
 }
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
+    ui.on_fitting_commands(|items, s| {
+        let fits = |id: i32| match id {
+            130 | 131 => s.flippable,
+            132 => s.same_width,
+            133 => s.same_height,
+            134 => s.same_size,
+            _ => true,
+        };
+        ModelRc::new(VecModel::from_iter(items.iter().filter(|c| fits(c.id))))
+    });
     let shared = state.clone();
     ui.on_snap(move |dx, dy, within| shared.borrow().snap(dx, dy, within));
     let shared = state.clone();

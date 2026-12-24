@@ -74,6 +74,8 @@ export struct Selection {
     // A picture, and the parts cut from it as fractions of the whole.
     // Several objects: their box, how many, and what can be done with them.
     several: bool, objects: int, grouped: bool, groupable: bool, flippable: bool,
+    // The first one is of another width, height, or either than the others.
+    same-width: bool, same-height: bool, same-size: bool,
     picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
     // Something kept as it was opened: what it is, and its name in the file.
@@ -364,6 +366,14 @@ export component EditorWindow inherits Window {
     callback chrome(string);
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
+    /// Without those that can do nothing with what is chosen.
+    pure callback fitting-commands([PaletteItem], Selection) -> [PaletteItem];
+    // After an undo, the guide with the keyboard may be gone.
+    changed guides => {
+        if guide-scope.held < root.guides.length { return; }
+        guide-scope.held = max(0, root.guides.length - 1);
+        if root.guides.length == 0 && guide-scope.has-focus { keys.focus(); }
+    }
 
     // Signed in-app self-update banner state, freeze guard, and keyboard focus.
     in property <UpdatePhase> update-phase: UpdatePhase.idle;
@@ -1033,7 +1043,7 @@ export component EditorWindow inherits Window {
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             launch(i) => { root.launch(i); }
             command(id) => { root.palette-run(id); }
-            filter(items, query) => { return root.filter-commands(items, query); }
+            filter(items, query) => { return root.filter-commands(root.fitting-commands(items, root.selection), query); }
         }
         banner-scope := FocusScope {
             x: 0px;
@@ -1145,6 +1155,11 @@ export component EditorWindow inherits Window {
                 // searched for. A field that is not on the slide keeps it.
                 if e.text == Key.F3 && e.modifiers.shift && !root.finding && root.formattable { return reject; }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
+                if e.text == Key.Escape && (drag.guide >= 0 || ruler-top.pulling || ruler-side.pulling) {
+                    drag.guide = -1; drag.let-go = true;
+                    ruler-top.give-up(); ruler-side.give-up();
+                    return accept;
+                }
                 if e.text == Key.Escape && guide-scope.has-focus { keys.focus(); return accept; }
                 if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.fonts-open = 0; root.cropping = false; root.leave-text(); return accept; }
@@ -1565,6 +1580,8 @@ export component EditorWindow inherits Window {
                             // The guide that is dragged, where it goes, and the
                             // one that a press would take.
                             property <int> guide: -1;
+                            // Escape ended the drag, and the button is still down.
+                            property <bool> let-go;
                             property <bool> guide-upright;
                             property <bool> guide-moved: guide >= 0
                                 && abs(guide-upright ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) > 2px;
@@ -1623,7 +1640,7 @@ export component EditorWindow inherits Window {
                                 if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; guide = -1; return; }
                                 loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down {
-                                    sweeping = false; adding = false; self.lining.which = 0; guide = -1;
+                                    sweeping = false; adding = false; self.lining.which = 0; guide = -1; let-go = false;
                                     if !root.flush() { return; }
                                     keys.focus(); root.inline-open = false;
                                     self.start-x = root.pan-x; self.start-y = root.pan-y;
@@ -1702,7 +1719,7 @@ export component EditorWindow inherits Window {
                                 if e.kind == PointerEventKind.cancel { guide = -1; self.lining.which = 0; sweeping = false; moving = false; hx = 0; hy = 0; }
                             }
                             moved => {
-                                if self.pressed && !moving && !sweeping && guide < 0 && self.lining.which == 0 && root.zoom > 100 {
+                                if self.pressed && !moving && !sweeping && !let-go && guide < 0 && self.lining.which == 0 && root.zoom > 100 {
                                     root.pan-x = start-x + (self.mouse-x - self.pressed-x) / stage.unit;
                                     root.pan-y = start-y + (self.mouse-y - self.pressed-y) / stage.unit;
                                 }
@@ -2015,9 +2032,9 @@ export component EditorWindow inherits Window {
                                         height: 30px;
                                         IconButton { icon: SlideIcons.flip-across; text: root.ui-rtl ? "قلب أفقي" : "Flip horizontally"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-across); } }
                                         IconButton { icon: SlideIcons.flip-down; text: root.ui-rtl ? "قلب عمودي" : "Flip vertically"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-down); } }
-                                        IconButton { icon: SlideIcons.same-width; text: root.ui-rtl ? "العرض نفسه" : "Same width"; enabled: !root.locked && root.selection.objects > 1; clicked => { root.run(Command.same-width); } }
-                                        IconButton { icon: SlideIcons.same-height; text: root.ui-rtl ? "الارتفاع نفسه" : "Same height"; enabled: !root.locked && root.selection.objects > 1; clicked => { root.run(Command.same-height); } }
-                                        IconButton { icon: SlideIcons.same-size; text: root.ui-rtl ? "الحجم نفسه" : "Same size"; enabled: !root.locked && root.selection.objects > 1; clicked => { root.run(Command.same-size); } }
+                                        IconButton { icon: SlideIcons.same-width; text: root.ui-rtl ? "العرض نفسه" : "Same width"; enabled: !root.locked && root.selection.same-width; clicked => { root.run(Command.same-width); } }
+                                        IconButton { icon: SlideIcons.same-height; text: root.ui-rtl ? "الارتفاع نفسه" : "Same height"; enabled: !root.locked && root.selection.same-height; clicked => { root.run(Command.same-height); } }
+                                        IconButton { icon: SlideIcons.same-size; text: root.ui-rtl ? "الحجم نفسه" : "Same size"; enabled: !root.locked && root.selection.same-size; clicked => { root.run(Command.same-size); } }
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }

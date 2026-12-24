@@ -311,6 +311,11 @@ impl State {
         ui.set_body(text.into());
         ui.set_description(description.into());
         s.flippable = self.current().can_flip(&self.chosen);
+        if let (Some(lead), slide) = (self.lead, self.current()) {
+            let fits = |sides| slide.can_match(&self.chosen, lead, sides);
+            (s.same_width, s.same_height) = (fits((true, false)), fits((false, true)));
+            s.same_size = fits((true, true));
+        }
         self.sync_guides(ui);
         s.cased = self.has_case();
         s.spaceable = self.can_space();

@@ -61,11 +61,11 @@ Select the objects. In the inspector, click a button to line up their sides or c
 
 ## Make objects the same size
 
-Select the object with the right size first, then hold <kbd>Shift</kbd> and click the others. In the inspector, click **Same width**, **Same height** or **Same size**. The upper left corner of each object stays where it is. A picture with locked proportions keeps them.
+Select the object with the right size first, then hold <kbd>Shift</kbd> and click the others. In the inspector, click **Same width**, **Same height** or **Same size**. If you select them all at once, with <kbd>Ctrl+A</kbd> or a box, the size comes from the object at the very back, or from the one that was already selected. The upper left corner of each object stays where it is. A picture with locked proportions keeps them.
 
 ## Flip objects
 
-Select an object and click **Flip horizontally** or **Flip vertically** in the inspector. A group flips as one object. As in PowerPoint, a vertical flip turns the text of a shape upside down. Text boxes, tables, charts and diagrams cannot be flipped.
+Select an object and click **Flip horizontally** or **Flip vertically** in the inspector. A group flips as one object. As in PowerPoint, a vertical flip turns the text upside down, and a horizontal flip leaves it readable. Tables, charts and diagrams cannot be flipped.
 
 ## Guides and the ruler
 

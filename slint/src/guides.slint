@@ -26,11 +26,14 @@ export component Ruler inherits Rectangle {
     out property <length> along: root.down ? area.mouse-y : area.mouse-x;
     in property <bool> enabled: true;
     /// A guide is on its way, this far from the outer side of the ruler.
-    out property <bool> pulling: area.pressed && root.reach > root.thick;
+    out property <bool> pulling: area.pressed && !root.given-up && root.reach > root.thick;
     out property <length> reach: root.down ? area.mouse-x : area.mouse-y;
     /// Where it lands on the slide.
     in property <float> landing;
     callback pulled();
+    /// Escape: this drag makes no guide.
+    public function give-up() { root.given-up = true; }
+    private property <bool> given-up;
 
     private property <length> thick: root.down ? root.width : root.height;
     private property <float> step: root.unit * 10 >= 46px ? 10 : root.unit * 20 >= 46px ? 20 : root.unit * 50 >= 46px ? 50
@@ -81,7 +84,8 @@ export component Ruler inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.down ? col-resize : row-resize;
         pointer-event(e) => {
-            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.reach > root.thick {
+            if e.kind == PointerEventKind.down { root.given-up = false; }
+            if e.kind == PointerEventKind.up && !root.given-up && e.button == PointerEventButton.left && root.reach > root.thick {
                 root.pulled();
             }
         }

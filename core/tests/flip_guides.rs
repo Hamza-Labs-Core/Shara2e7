@@ -141,20 +141,18 @@ fn a_group_is_mirrored_as_one_object() {
     let b = shape(&mut s, ShapeKind::TextBox, [300., 200., 200., 60.]);
     s.group_elements(0, &[a, b]).unwrap();
     s.flip_elements(0, &[a, b], true).unwrap();
-    // The writing changes its place, and can still be read.
     assert_eq!(place(&s, a), ([400., 100., 100., 60., 0.], [true, false]));
-    assert_eq!(place(&s, b), ([100., 200., 200., 60., 0.], [false, false]));
+    assert_eq!(place(&s, b), ([100., 200., 200., 60., 0.], [true, false]));
     s.flip_elements(0, &[a, b], false).unwrap();
     assert_eq!(place(&s, a), ([400., 200., 100., 60., 0.], [true, true]));
-    assert_eq!(place(&s, b), ([100., 100., 200., 60., 0.], [false, false]));
+    assert_eq!(place(&s, b), ([100., 100., 200., 60., 0.], [true, true]));
     let saved = save(&s, "mirrored-group.pptx");
     same(&places(&read(&saved)), &places(&s));
 }
 
 #[test]
-fn tables_and_text_boxes_are_not_mirrored() {
+fn tables_are_not_mirrored() {
     let mut s = blank();
-    let text = shape(&mut s, ShapeKind::TextBox, [100., 100., 100., 60.]);
     let rows = vec![TableRow {
         origin: Default::default(),
         height: 40.,
@@ -168,8 +166,8 @@ fn tables_and_text_boxes_are_not_mirrored() {
     let table = s
         .add_element(0, Box2::new(300., 100., 200., 40.), kind)
         .unwrap();
-    assert!(!s.slides()[0].can_flip(&[text, table]));
-    assert!(s.flip_elements(0, &[text, table], true).is_err());
+    assert!(!s.slides()[0].can_flip(&[table]));
+    assert!(s.flip_elements(0, &[table], true).is_err());
 }
 
 #[test]
@@ -229,6 +227,12 @@ fn objects_get_the_size_of_the_first_one() {
     s.match_sizes(0, &[a, b], b, (true, true)).unwrap();
     assert_eq!(place(&s, a).0, [100., 100., 50., 60., 0.]);
     assert!(s.match_sizes(0, &[a], a, (true, true)).is_err());
+    let fits = |s: &DeckSession, ids: &[u64], sides| s.slides()[0].can_match(ids, a, sides);
+    assert!(!fits(&s, &[a, b], (true, true)), "they are the same now");
+    // A level line has no height to give or to get.
+    let line = shape(&mut s, ShapeKind::Line, [100., 400., 300., 0.3]);
+    assert!(!fits(&s, &[a, line], (false, true)));
+    assert!(fits(&s, &[a, line], (true, false)));
 }
 
 #[test]
@@ -288,6 +292,29 @@ fn guides_are_saved_where_powerpoint_keeps_them() {
             .unwrap()
             .contains("showGuides")
     );
+}
+
+#[test]
+fn two_guides_can_be_one_step() {
+    let mut s = blank();
+    s.mark_clean();
+    s.together(|s| {
+        s.add_guide(true, 480.)?;
+        s.add_guide(false, 270.)
+    })
+    .unwrap();
+    assert!(s.is_dirty());
+    assert!(s.undo());
+    assert!(s.guides().is_empty() && !s.is_dirty());
+    assert!(s.redo());
+    assert_eq!(s.guides().len(), 2);
+    // When the second one fails, the first one doesn't stay either.
+    let failed = s.together(|s| {
+        s.add_guide(true, 100.)?;
+        s.add_guide(true, 5000.)
+    });
+    assert!(failed.is_err());
+    assert_eq!(s.guides().len(), 2);
 }
 
 #[test]

@@ -31,12 +31,10 @@ impl Crop {
     }
 }
 
-/// An object with sides of its own: a mirrored text box looks the same, and
 /// PowerPoint doesn't mirror tables, charts and diagrams.
 fn flips(el: &SlideElement) -> bool {
     match &el.kind {
-        ElementKind::Shape { shape, .. } => *shape != ShapeKind::TextBox,
-        ElementKind::Image { .. } => true,
+        ElementKind::Shape { .. } | ElementKind::Image { .. } => true,
         ElementKind::Table { .. } => false,
         ElementKind::Kept { what, hidden, .. } => {
             !hidden
@@ -59,6 +57,9 @@ fn sides(el: &SlideElement) -> (f32, f32) {
     if on_side(el) { (b.h, b.w) } else { (b.w, b.h) }
 }
 
+/// Objects that belong together, and how wide and high they get.
+type Resized = (Vec<u64>, (f32, f32));
+
 /// A line has no height, and gets none.
 const FLAT: f32 = 0.5;
 
@@ -75,6 +76,63 @@ impl EditableSlide {
             [one] => self.element(*one).map(sides),
             _ => self.frame(unit).map(|b| (b.w, b.h)),
         }
+    }
+
+    /// Whether the size of the object `lead` changes one of the others.
+    pub fn can_match(&self, ids: &[u64], lead: u64, sides: (bool, bool)) -> bool {
+        self.matched(ids, lead, sides)
+            .is_ok_and(|sizes| !sizes.is_empty())
+    }
+
+    /// The objects and groups whose size changes, with the new one.
+    fn matched(
+        &self,
+        ids: &[u64],
+        lead: u64,
+        (width, height): (bool, bool),
+    ) -> Result<Vec<Resized>> {
+        let units = self.units(ids);
+        ensure!(units.len() > 1, "one size needs two objects");
+        let first = units.iter().position(|unit| unit.contains(&lead));
+        let first = first.unwrap_or(0);
+        let want = self.size_of(&units[first]).context("nothing chosen")?;
+        let mut sizes = vec![];
+        for (i, unit) in units.into_iter().enumerate() {
+            if i == first {
+                continue;
+            }
+            let old = self.size_of(&unit).context("nothing chosen")?;
+            let side = |on: bool, want: f32, old: f32| {
+                if on && want >= FLAT && old >= FLAT {
+                    want
+                } else {
+                    old
+                }
+            };
+            let mut new = (side(width, want.0, old.0), side(height, want.1, old.1));
+            let locked = unit.iter().filter_map(|id| self.element(*id)).any(|el| {
+                matches!(
+                    el.kind,
+                    ElementKind::Image {
+                        lock_ratio: true,
+                        ..
+                    }
+                )
+            });
+            if locked {
+                let (sx, sy) = (new.0 / old.0, new.1 / old.1);
+                let by = match (width, height) {
+                    (true, false) => sx,
+                    (false, true) => sy,
+                    _ => sx.min(sy),
+                };
+                new = (old.0 * by, old.1 * by);
+            }
+            if (new.0 - old.0).abs() > 1e-3 || (new.1 - old.1).abs() > 1e-3 {
+                sizes.push((unit, new));
+            }
+        }
+        Ok(sizes)
     }
 }
 
@@ -127,50 +185,10 @@ impl DeckSession {
         index: usize,
         ids: &[u64],
         lead: u64,
-        (width, height): (bool, bool),
+        sides: (bool, bool),
     ) -> Result<()> {
         let slide = self.slide(index).context("slide index out of range")?;
-        let units = slide.units(ids);
-        ensure!(units.len() > 1, "one size needs two objects");
-        let first = units.iter().position(|unit| unit.contains(&lead));
-        let first = first.unwrap_or(0);
-        let want = slide.size_of(&units[first]).context("nothing chosen")?;
-        let mut sizes = vec![];
-        for (i, unit) in units.into_iter().enumerate() {
-            if i == first {
-                continue;
-            }
-            let old = slide.size_of(&unit).context("nothing chosen")?;
-            let side = |on: bool, want: f32, old: f32| {
-                if on && want >= FLAT && old >= FLAT {
-                    want
-                } else {
-                    old
-                }
-            };
-            let mut new = (side(width, want.0, old.0), side(height, want.1, old.1));
-            let locked = unit.iter().filter_map(|id| slide.element(*id)).any(|el| {
-                matches!(
-                    el.kind,
-                    ElementKind::Image {
-                        lock_ratio: true,
-                        ..
-                    }
-                )
-            });
-            if locked {
-                let (sx, sy) = (new.0 / old.0, new.1 / old.1);
-                let by = match (width, height) {
-                    (true, false) => sx,
-                    (false, true) => sy,
-                    _ => sx.min(sy),
-                };
-                new = (old.0 * by, old.1 * by);
-            }
-            if (new.0 - old.0).abs() > 1e-3 || (new.1 - old.1).abs() > 1e-3 {
-                sizes.push((unit, new));
-            }
-        }
+        let sizes = slide.matched(ids, lead, sides)?;
         self.together(|s| {
             for (unit, (w, h)) in sizes {
                 let slide = &s.slides[index];
