@@ -170,8 +170,20 @@ impl State {
         let Some(typed) = typed else {
             return self.edit_text(text.to_owned(), rtl);
         };
+        let goes_on = typed.new.ends_with('\n').then(|| {
+            let replaced = was[typed.gone.clone()].chars().next();
+            let at = typed.gone.start + replaced.map_or(0, char::len_utf8);
+            look.clone().or_else(|| look_at(&lines, at))
+        });
         let lines = type_text(&lines, &typed, look)?;
-        self.write_back(id, lines)
+        // A new line goes on in the look of the one before, also when it
+        // starts with letters of another look. A blank one has it already.
+        let blank = lines[lines_of(&lines, &(caret..caret))]
+            .iter()
+            .all(|line| line.plain_text().is_empty());
+        self.write_back(id, lines)?;
+        self.next = goes_on.flatten().filter(|_| !blank);
+        Ok(())
     }
 
     /// What the text controls show: the look of the chosen letters, or of what

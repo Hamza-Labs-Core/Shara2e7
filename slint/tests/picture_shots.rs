@@ -213,8 +213,60 @@ fn text_format(dir: &Path, docs: &Path) {
             }
         }
         shoot(&ui, dir, &format!("raised-{lang}"));
+        part_of_text(&ui, dir, lang);
         ui.hide().unwrap();
     }
+}
+
+/// Words with a look of their own, and one that is chosen while people write.
+fn part_of_text(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::{Command, TextFormat};
+    let (words, strong, area, chosen) = match lang {
+        "ar" => (
+            "أعلى مدّ في Tideline عند 11:50\nومساحة الرصيف 420 m2",
+            "أعلى مدّ",
+            "m2",
+            "الرصيف",
+        ),
+        _ => (
+            "High water at مرافئ comes at 11:50\nThe quay has 420 m2",
+            "High water",
+            "m2",
+            "quay",
+        ),
+    };
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed(words.into());
+    ui.invoke_bounds(100., 160., 760., 170.);
+    let apply = |kind: &str, value: &str| {
+        let format = TextFormat::get(ui);
+        assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
+    };
+    apply("size", "36");
+    ui.invoke_write_here();
+    settle(ui);
+    let choose = |from: usize, to: usize| {
+        ui.set_part_from(from as i32);
+        ui.set_part_to(to as i32);
+        ui.invoke_choose_part(from as i32, to as i32);
+    };
+    let word = |word: &str| (words.find(word).unwrap(), word.len());
+    let (from, count) = word(strong);
+    choose(from, from + count);
+    ui.invoke_action(Command::Bold);
+    apply("ink", "#0E5A6B");
+    let (from, count) = word(area);
+    choose(from + count - 1, from + count);
+    ui.invoke_action(Command::Superscript);
+    let (from, count) = word(chosen);
+    choose(from, from + count);
+    apply("highlight", "#FFE27A");
+    assert!(ui.get_written_on_slide());
+    shoot(ui, dir, &format!("part-{lang}"));
+    // All of it: the buttons say what only some letters have.
+    choose(0, words.len());
+    shoot(ui, dir, &format!("part-mixed-{lang}"));
 }
 
 /// A table with a formatted heading and a chosen column.

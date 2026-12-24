@@ -200,7 +200,6 @@ fn a_dialog_goes_back_to_the_letters() {
     settle();
     assert_eq!(ui.get_colouring(), "ink");
     press(&ui, &[Key::Return.into()]);
-    press(&ui, &[Key::Escape.into()]);
     assert_eq!(ui.get_colouring(), "");
     assert!(ui.get_inline_open() && !ui.get_canvas_has_focus());
     write(&ui, "boat");
@@ -320,7 +319,10 @@ fn letters_of_a_cell() {
 fn writing_on_the_slide_itself() {
     let ui = window("The ferry leaves\nat noon");
     assert!(!ui.get_on_slide());
+    choose(&ui, 0, 0);
+    press(&ui, &[Key::UpArrow.into()]);
     choose(&ui, 4, 5);
+    assert_eq!((ui.get_part_from(), ui.get_part_to()), (4, 9));
     assert!(ui.get_written_on_slide());
     let areas = ui.get_chosen_areas();
     assert_eq!(areas.row_count(), 1);
