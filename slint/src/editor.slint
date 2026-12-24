@@ -25,7 +25,8 @@ export enum Command {
     duplicate-element, group, ungroup, object-left, object-center, object-right,
     object-top, object-middle, object-bottom, spread-across, spread-down,
     justify, strikethrough, superscript, subscript,
-    sentence-case, lower-case, upper-case, word-case, toggle-case, next-case
+    sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
+    very-tight, tight, normal-spacing, loose, very-loose
 }
 export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom }
 /// Found text on the slide.
@@ -47,11 +48,13 @@ export struct Selection {
     latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool, alignment: int,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
+    // Between the letters, in hundredths of a point, if they are not all joined.
+    spacing: int, spaceable: bool,
     // Only some of the chosen letters look like this. A value that is not the
     // same for all is that of the first ones.
     mixed-bold: bool, mixed-italic: bool, mixed-underline: bool, mixed-strike: bool,
     mixed-raised: bool, mixed-lowered: bool, mixed-latin: bool, mixed-arabic: bool,
-    mixed-size: bool, mixed-ink: bool, mixed-highlight: bool,
+    mixed-size: bool, mixed-ink: bool, mixed-highlight: bool, mixed-spacing: bool,
     // The start of the text, for the field it is written in.
     box-size: float, box-bold: bool, box-italic: bool, box-alignment: int, box-rtl: bool,
     // Transparent for none.
@@ -573,6 +576,7 @@ export component EditorWindow inherits Window {
     // with the menu, and the command would get lost.
     function choose(cmd: Command) { layouts.close(); shapes.close(); root.run(cmd); }
     function choose-case(cmd: Command) { cases.close(); root.format(cmd); }
+    function choose-spacing(cmd: Command) { spacings.close(); root.format(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
         if root.read-only { root.read-only-notice = true; return; }
@@ -729,6 +733,11 @@ export component EditorWindow inherits Window {
         { id: 91, ar: "الأحرف اللاتينية: كبيرة", en: "Uppercase", keys: "" },
         { id: 92, ar: "الأحرف اللاتينية: أول كل كلمة كبير", en: "Capitalize each word", keys: "" },
         { id: 93, ar: "الأحرف اللاتينية: عكس الحالة", en: "Toggle case", keys: "" },
+        { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
+        { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
+        { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
+        { id: 97, ar: "تباعد الأحرف: متباعد", en: "Letter spacing: loose", keys: "" },
+        { id: 98, ar: "تباعد الأحرف: متباعد جدًا", en: "Letter spacing: very loose", keys: "" },
         { id: 74, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
@@ -825,6 +834,9 @@ export component EditorWindow inherits Window {
         else if id == 89 { format(Command.sentence-case); } else if id == 90 { format(Command.lower-case); }
         else if id == 91 { format(Command.upper-case); } else if id == 92 { format(Command.word-case); }
         else if id == 93 { format(Command.toggle-case); }
+        else if id == 94 { format(Command.very-tight); } else if id == 95 { format(Command.tight); }
+        else if id == 96 { format(Command.normal-spacing); }
+        else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
         else if id == 47 { format(Command.alexandria); }
         else if id == 48 { format(Command.naskh); }
         else if id == 45 { keys.focus(); if current > 0 { navigate(current - 1); } }
@@ -1099,6 +1111,7 @@ export component EditorWindow inherits Window {
                     LetterButton { mixed: root.selection.mixed-raised; icon: SlideIcons.superscript; text: root.ui-rtl ? "نص مرتفع" : "Superscript"; checked: root.selection.raised > 0; enabled: root.formattable; clicked => { root.format(Command.superscript); } }
                     LetterButton { mixed: root.selection.mixed-lowered; icon: SlideIcons.subscript; text: root.ui-rtl ? "نص منخفض" : "Subscript"; checked: root.selection.raised < 0; enabled: root.formattable; clicked => { root.format(Command.subscript); } }
                     case-button := IconButton { icon: SlideIcons.letter-case; text: root.ui-rtl ? "حالة الأحرف اللاتينية" : "Change case"; enabled: root.formattable && root.selection.cased; clicked => { cases.show(); } }
+                    spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { spacings.show(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.format(Command.bullet); } }
                     Separator {}
                     IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.rtl); } }
@@ -1108,6 +1121,18 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
                     IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
+                    spacings := PopupWindow {
+                        x: root.ui-rtl ? spacing-button.x + spacing-button.width - self.width : spacing-button.x; y: 40px; width: 158px; height: 162px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        VerticalLayout {
+                            padding: 6px;
+                            Tool { width: 146px; active: root.selection.spacing == -300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متقارب جدًا" : "Very tight"; trigger => { root.choose-spacing(Command.very-tight); } }
+                            Tool { width: 146px; active: root.selection.spacing == -150 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متقارب" : "Tight"; trigger => { root.choose-spacing(Command.tight); } }
+                            Tool { width: 146px; active: root.selection.spacing == 0 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "عادي" : "Normal"; trigger => { root.choose-spacing(Command.normal-spacing); } }
+                            Tool { width: 146px; active: root.selection.spacing == 300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متباعد" : "Loose"; trigger => { root.choose-spacing(Command.loose); } }
+                            Tool { width: 146px; active: root.selection.spacing == 600 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متباعد جدًا" : "Very loose"; trigger => { root.choose-spacing(Command.very-loose); } }
+                        }
+                    }
                     cases := PopupWindow {
                         x: root.ui-rtl ? case-button.x + case-button.width - self.width : case-button.x; y: 40px; width: 198px; height: 162px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }

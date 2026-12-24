@@ -164,6 +164,11 @@ fn each_kind_of_content_is_named_with_its_slide() {
         &[],
     );
     check(
+        "letter spacing",
+        p().swap(S1, "<a:rPr ", r#"<a:rPr spc="-1.5pt" "#),
+        &[],
+    );
+    check(
         "line break",
         p().swap(S1, "</a:r></a:p>", "</a:r><a:br/></a:p>"),
         &[],

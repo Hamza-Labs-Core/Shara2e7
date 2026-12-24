@@ -1925,6 +1925,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
+
+[[package]]
 name = "htmlparser"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2874,8 +2880,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.23"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1#b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1"
+version = "0.9.25"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=9fc4d3b94920514ae0f09c0b634108a92cfb24ef#9fc4d3b94920514ae0f09c0b634108a92cfb24ef"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -2901,7 +2907,7 @@ dependencies = [
 [[package]]
 name = "maktab-print"
 version = "0.9.13"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1#b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=9fc4d3b94920514ae0f09c0b634108a92cfb24ef#9fc4d3b94920514ae0f09c0b634108a92cfb24ef"
 dependencies = [
  "hayro",
  "image",
@@ -3100,8 +3106,8 @@ dependencies = [
 
 [[package]]
 name = "nosos-text"
-version = "0.1.9"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=dd99505fecb474f29cdb7685ac7dfb56e2e451c0#dd99505fecb474f29cdb7685ac7dfb56e2e451c0"
+version = "0.1.40"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=8ad9f051067a2a753cafa001ed0b2bd99e054d9d#8ad9f051067a2a753cafa001ed0b2bd99e054d9d"
 dependencies = [
  "fontdb",
  "hyphenation",
@@ -4158,27 +4164,36 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.7"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=b9cbd6d7de8b90932977eb56d622368c66a1b7b8#b9cbd6d7de8b90932977eb56d622368c66a1b7b8"
+version = "0.1.41"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=4702fa18a7811bb337f57749eaa27d1f5977282f#4702fa18a7811bb337f57749eaa27d1f5977282f"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "betteroffice-drawingml",
  "crc32fast",
  "flate2",
+ "html-escape",
+ "image",
+ "libc",
+ "nosos-text",
  "percent-encoding",
+ "png",
  "roxmltree",
+ "serde_json",
  "svgtypes",
+ "tiny-skia 0.12.0",
  "usvg",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.7"
-source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=b9cbd6d7de8b90932977eb56d622368c66a1b7b8#b9cbd6d7de8b90932977eb56d622368c66a1b7b8"
+version = "0.1.41"
+source = "git+https://github.com/Hamza-Labs-Core/Rosoom?rev=4702fa18a7811bb337f57749eaa27d1f5977282f#4702fa18a7811bb337f57749eaa27d1f5977282f"
 dependencies = [
  "anyhow",
+ "flate2",
  "nosos-text",
  "resvg",
  "rosoom-core",
@@ -4465,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4478,7 +4493,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4497,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4507,7 +4522,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "arboard",
