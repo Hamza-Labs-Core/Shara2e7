@@ -104,16 +104,19 @@ impl DeckSession {
             return Ok(());
         }
         self.push_undo();
+        let slide = &mut self.slides[index];
         for (id, to) in next {
+            let was = slide.element(id).context("element not found")?.clone();
             if let ElementKind::Shape {
                 shape,
                 fill,
                 stroke,
                 ..
-            } = &mut self.slides[index].element_mut(id)?.kind
+            } = &mut slide.element_mut(id)?.kind
             {
                 *shape = ShapeKind::of(to, fill.is_none() && stroke.is_none());
             }
+            slide.refit(&was);
         }
         Ok(())
     }

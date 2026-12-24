@@ -6,8 +6,8 @@ use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
     edit::{
-        Anchor, DeckSession, ElementKind, Ready, ShapeKind, SlideAspect, SlideElement, TextFrame,
-        TextParagraph, Turn, families,
+        Anchor, DeckSession, ElementKind, Fit, Ready, ShapeKind, SlideAspect, SlideElement,
+        TextFrame, TextParagraph, Turn, families,
     },
     open,
     write::write_pptx_bytes,
@@ -312,6 +312,69 @@ fn turned_text_with_margins_stays_in_the_area_of_its_shape() {
         ] {
             assert!((a - b).abs() < 0.5, "{own:?} {wanted:?}");
         }
+    }
+}
+
+/// Text gets smaller, and a shape higher, by the room inside of the shape: a
+/// diamond has half of its sides for text, and an ellipse 0.707 of them.
+#[test]
+fn text_and_shape_fit_each_other_by_the_area_inside() {
+    let words = |lines: usize| {
+        let line = TextParagraph::plain("Tide", 18., false);
+        vec![line; lines]
+    };
+    let inside = |s: &DeckSession, id: u64, part: f32| {
+        let el = s.slides()[0].element(id).unwrap();
+        let b = el.bounds;
+        let (w, h) = (b.w * part, b.h * part);
+        let (cx, cy) = b.center();
+        let room = Box2::new(cx - w / 2., cy - h / 2., w, h);
+        let slide = s.to_deck().unwrap().slide(0).unwrap();
+        for i in 0..slide.paragraphs.len() {
+            for line in slide.areas(i, &(0..4)) {
+                assert!(line.x > room.x && line.x + line.w < room.x + room.w);
+                assert!(line.y > room.y - 0.5, "{line:?} {room:?}");
+                let end = line.y + line.h;
+                assert!(end < room.y + room.h + 1., "{line:?} {room:?}");
+            }
+        }
+        room
+    };
+    for (name, part) in [
+        ("diamond", 0.5),
+        ("ellipse", std::f32::consts::FRAC_1_SQRT_2),
+    ] {
+        let mut s = blank();
+        let id = add(&mut s, 0, Box2::new(300., 100., 400., 300.), find(name));
+        // It needs less than the shape is high, and more than it has inside.
+        s.set_shape_paragraphs(0, id, words(9)).unwrap();
+        s.set_text_frame(0, &[id], |frame| frame.fit = Fit::SHRINK)
+            .unwrap();
+        let fit = s.slides()[0].elements[0].text_frame.fit;
+        let Fit::Shrink { scale, .. } = fit else {
+            panic!("{name}: {fit:?}")
+        };
+        assert!(scale < 100_000, "{name}: {scale}");
+        inside(&s, id, part);
+
+        s.set_text_frame(0, &[id], |frame| frame.fit = Fit::Grow)
+            .unwrap();
+        let nine = inside(&s, id, part);
+        let el = s.slides()[0].element(id).unwrap();
+        assert_eq!((el.bounds.y, el.bounds.w), (100., 400.), "{name}");
+        s.set_shape_paragraphs(0, id, words(12)).unwrap();
+        let twelve = inside(&s, id, part);
+        // The room has three lines more, and the margins of 9.6 stay.
+        let more = (nine.h - 9.6) / 3.;
+        assert!((twelve.h - nine.h - more).abs() < 1., "{nine:?} {twelve:?}");
+        s.set_shape_paragraphs(0, id, words(9)).unwrap();
+        assert!((inside(&s, id, part).h - nine.h).abs() < 0.1);
+
+        // The same text in a rectangle needs no more than that room.
+        s.change_shapes(0, &[id], find("rect")).unwrap();
+        let rect = s.slides()[0].element(id).unwrap().bounds;
+        assert!((rect.h - nine.h).abs() < 0.1, "{name}: {rect:?} {nine:?}");
+        save(&format!("ready-fit-{name}.pptx"), &s);
     }
 }
 
