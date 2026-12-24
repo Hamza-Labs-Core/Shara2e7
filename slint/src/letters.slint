@@ -8,11 +8,10 @@ export global Letters {
     pure callback line-edge(string, int, int) -> int;
     line-edge(text, at, key) => { return -1; }
     /// Where the left or the right arrow brings the caret of a text: from, the
-    /// other end of the selection, to the right, by a word, with Shift, and
-    /// whether the key is held down since an earlier step.
+    /// other end of the selection, to the right, by a word, and with Shift.
     /// -1: where the text field goes by itself.
-    pure callback step(string, int, int, bool, bool, bool, bool) -> int;
-    step(text, at, anchor, right, word, keep, held) => { return -1; }
+    callback step(string, int, int, bool, bool, bool) -> int;
+    step(text, at, anchor, right, word, keep) => { return -1; }
 
     /// The text that Shift with a key gave comes from the 9 key: "(" on an
     /// English keyboard, ")" on an Arabic one. The kit knows the keyboard.

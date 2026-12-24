@@ -60,6 +60,18 @@ export component Typing inherits TextInput {
             }
         }
         if e.text != Key.Shift { root.passing = false; }
+        // The left and the right arrow, by a letter or a word.
+        arrow = (e.text == Key.LeftArrow || e.text == Key.RightArrow) && !e.modifiers.meta
+            && !(Platform.os == OperatingSystemType.macos ? e.modifiers.control : e.modifiers.alt);
+        if root.drawn && arrow {
+            edge = root.along(8 + (e.text == Key.RightArrow ? 1 : 0)
+                + (e.modifiers.control || e.modifiers.alt ? 2 : 0) + (e.modifiers.shift ? 4 : 0),
+                self.cursor-position-byte-offset);
+            if edge >= 0 {
+                self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
+                return accept;
+            }
+        }
         if root.drawn && !e.modifiers.alt && !e.modifiers.meta {
             edge = e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
                     : e.text == Key.LeftArrow ? 4 : e.text == Key.RightArrow ? 5 : -1)
@@ -87,10 +99,9 @@ export component Typing inherits TextInput {
         // The case of the letters. While something is searched for, the key
         // goes to the place before and does not come here.
         if e.text == Key.F3 { return root.formats ? reject : accept; }
-        if (e.text == Key.LeftArrow || e.text == Key.RightArrow) && !e.modifiers.meta
-            && !(Platform.os == OperatingSystemType.macos ? e.modifiers.control : e.modifiers.alt) {
+        if arrow {
             edge = Letters.step(self.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset,
-                e.text == Key.RightArrow, e.modifiers.control || e.modifiers.alt, e.modifiers.shift, e.repeat);
+                e.text == Key.RightArrow, e.modifiers.control || e.modifiers.alt, e.modifiers.shift);
             if edge >= 0 {
                 self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
                 return accept;
@@ -118,6 +129,7 @@ export component Typing inherits TextInput {
     }
     private property <string> letter;
     private property <int> edge;
+    private property <bool> arrow;
 }
 
 export component Strip inherits Rectangle {
