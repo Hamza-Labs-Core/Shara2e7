@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Which letters of the new notes were there before. Words are compared, over
 //! all the notes, and the end of a line is a word of its own.
-use std::{collections::HashMap, hash::Hash, ops::Range};
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::Hash,
+    ops::Range,
+};
 
 /// How many pairs of words, or of lines, are compared at most.
 const MOST: usize = 4_000_000;
@@ -157,7 +161,7 @@ pub(super) fn same_words(old: &[char], new: &[char]) -> Vec<Option<usize>> {
 }
 
 /// What was replaced, and by what. One of both can be empty.
-pub(super) fn gaps(was: &[Option<usize>], old: usize) -> Vec<(Range<usize>, Range<usize>)> {
+fn gaps(was: &[Option<usize>], old: usize) -> Vec<(Range<usize>, Range<usize>)> {
     let mut out = vec![];
     let (mut i, mut j) = (0, 0);
     let end = std::iter::once((was.len(), Some(old)));
@@ -172,6 +176,119 @@ pub(super) fn gaps(was: &[Option<usize>], old: usize) -> Vec<(Range<usize>, Rang
     out
 }
 
+/// A place where the text changed.
+pub(super) struct Gap {
+    pub(super) old: Range<usize>,
+    pub(super) new: Range<usize>,
+    /// The parts of lines that were there, and those that are there now.
+    /// Lines that only moved are in neither.
+    pub(super) gone: Vec<Range<usize>>,
+    pub(super) fresh: Vec<Range<usize>>,
+}
+
+/// Whole lines that are at another place now.
+pub(super) struct Moves {
+    /// Where each starts in the old text and in the new one.
+    pub(super) all: Vec<(usize, Range<usize>)>,
+    away: Vec<bool>,
+    here: Vec<bool>,
+}
+
+impl Moves {
+    /// Each old line is used once. The letters of the lines found here are no
+    /// longer in `was`, where everything stays in its order.
+    pub(super) fn find(old: &[char], new: &[char], was: &mut [Option<usize>]) -> Self {
+        let mut moves = Self {
+            all: vec![],
+            away: vec![false; old.len()],
+            here: vec![false; new.len()],
+        };
+        let mut stays = vec![false; old.len()];
+        let mut open = vec![];
+        for line in lines(new, 0..new.len()) {
+            if !new[line.clone()].iter().any(|c| c.is_alphanumeric()) {
+                continue;
+            }
+            let from = was[line.start].map(|from| from..from + line.len());
+            let whole = from.filter(|from| {
+                let start = from.start == 0 || old[from.start - 1] == '\n';
+                let end = old.get(from.end).is_none_or(|c| *c == '\n');
+                let mut letters = from.clone().zip(line.clone());
+                start && end && letters.all(|(from, at)| was[at] == Some(from))
+            });
+            match whole {
+                Some(from) => stays[from.start] = true,
+                None => open.push(line),
+            }
+        }
+        let mut free: HashMap<&[char], VecDeque<Range<usize>>> = HashMap::new();
+        for line in lines(old, 0..old.len()) {
+            if !line.is_empty() && !stays[line.start] {
+                free.entry(&old[line.clone()]).or_default().push_back(line);
+            }
+        }
+        for line in open {
+            let found = free.get_mut(&new[line.clone()]);
+            if let Some(from) = found.and_then(VecDeque::pop_front) {
+                moves.away[from.clone()].fill(true);
+                moves.here[line.clone()].fill(true);
+                moves.all.push((from.start, line));
+            }
+        }
+        for (from, here) in was.iter_mut().zip(&moves.here) {
+            if *here || from.is_some_and(|from| moves.away[from]) {
+                *from = None;
+            }
+        }
+        moves
+    }
+
+    pub(super) fn gaps(&self, old: &[char], new: &[char], was: &[Option<usize>]) -> Vec<Gap> {
+        let parts = |text: &[char], at: &Range<usize>, moved: &[bool]| {
+            let mut parts = lines(text, at.clone());
+            parts.retain(|part| part.is_empty() || !moved[part.start]);
+            parts
+        };
+        let all = gaps(was, old.len()).into_iter();
+        all.map(|(a, b)| Gap {
+            gone: parts(old, &a, &self.away),
+            fresh: parts(new, &b, &self.here),
+            old: a,
+            new: b,
+        })
+        .collect()
+    }
+
+    /// A word that is spelled a little differently is still the same one. Only
+    /// letters that are `plain` in the old text can be found this way.
+    pub(super) fn spelled(
+        &self,
+        old: &[char],
+        new: &[char],
+        was: &mut [Option<usize>],
+        plain: impl Fn(usize) -> bool,
+    ) {
+        for gap in self.gaps(old, new, was) {
+            for (a, b) in gap.gone.into_iter().zip(gap.fresh) {
+                let same = |(i, j): &(usize, usize)| old[*i] == new[*j] && plain(*i);
+                let head = a.clone().zip(b.clone()).take_while(same).count();
+                let ends = (a.start + head..a.end).rev();
+                let ends = ends.zip((b.start + head..b.end).rev());
+                let tail = ends.take_while(same).count();
+                if (head + tail) * 2 < a.len().max(b.len()) {
+                    continue;
+                }
+                for k in 0..head {
+                    was[b.start + k] = Some(a.start + k);
+                }
+                for k in 1..=tail {
+                    was[b.end - k] = Some(a.end - k);
+                }
+            }
+        }
+    }
+}
+
 /// The parts of some text that are on lines of their own.
 pub(super) fn lines(text: &[char], at: Range<usize>) -> Vec<Range<usize>> {
     let mut start = at.start;
@@ -183,34 +300,6 @@ pub(super) fn lines(text: &[char], at: Range<usize>) -> Vec<Range<usize>> {
             line
         })
         .collect()
-}
-
-/// A word that is spelled a little differently is still the same one. Only
-/// letters that are `plain` in the old text can be found this way.
-pub(super) fn spelled(
-    old: &[char],
-    new: &[char],
-    was: &mut [Option<usize>],
-    plain: impl Fn(usize) -> bool,
-) {
-    for (a, b) in gaps(was, old.len()) {
-        for (a, b) in lines(old, a).into_iter().zip(lines(new, b)) {
-            let same = |(i, j): &(usize, usize)| old[*i] == new[*j] && plain(*i);
-            let head = a.clone().zip(b.clone()).take_while(same).count();
-            let ends = (a.start + head..a.end).rev();
-            let ends = ends.zip((b.start + head..b.end).rev());
-            let tail = ends.take_while(same).count();
-            if (head + tail) * 2 < a.len().max(b.len()) {
-                continue;
-            }
-            for k in 0..head {
-                was[b.start + k] = Some(a.start + k);
-            }
-            for k in 1..=tail {
-                was[b.end - k] = Some(a.end - k);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -247,6 +336,17 @@ mod tests {
         assert_eq!(kept("A\nB", "A B"), "A_B");
         assert_eq!(kept("", "A"), "_");
         assert_eq!(kept("A", ""), "");
+    }
+
+    #[test]
+    fn a_moved_line_is_found_once() {
+        let [old, new] =
+            ["One\nTwo a\n\nSix", "Six\nOne\nSix\n\nTwo b"].map(|s| s.chars().collect::<Vec<_>>());
+        let mut was = same_words(&old, &new);
+        let moves = Moves::find(&old, &new, &mut was);
+        assert_eq!(moves.all.len(), 1);
+        assert_eq!(moves.all[0].0, 11);
+        assert!(was.iter().flatten().is_sorted());
     }
 
     #[test]

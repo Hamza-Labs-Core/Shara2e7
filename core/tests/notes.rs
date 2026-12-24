@@ -197,12 +197,13 @@ fn a_new_line_goes_the_way_of_its_first_letter() {
     }
 }
 
-#[test]
-fn a_link_stays_with_its_own_words() {
+const LINK: &str = r#"<a:hlinkClick r:id="rId9"/>"#;
+
+/// The same with a link on "Tides".
+fn with_link() -> Parts {
     let mut parts = file();
     let plain = r#"<a:rPr lang="en-US"/><a:t>Tides"#;
-    let link = r#"<a:hlinkClick r:id="rId9"/>"#;
-    let linked = format!(r#"<a:rPr lang="en-US">{link}</a:rPr><a:t>Tides"#);
+    let linked = format!(r#"<a:rPr lang="en-US">{LINK}</a:rPr><a:t>Tides"#);
     let xml = text(&parts, NOTES);
     assert!(xml.contains(plain));
     parts.insert(NOTES.into(), xml.replace(plain, &linked).into_bytes());
@@ -212,6 +213,16 @@ fn a_link_stays_with_its_own_words() {
         r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/tides" TargetMode="External"/></Relationships>"#,
     );
     parts.insert(rels.into(), xml.into_bytes());
+    parts
+}
+
+fn kinds(s: &DeckSession) -> Vec<LossKind> {
+    s.losses().iter().map(|loss| loss.kind).collect()
+}
+
+#[test]
+fn a_link_stays_with_its_own_words() {
+    let parts = with_link();
     for (name, words, links) in [
         // Two edits around it, and a letter in it.
         ("link-two", "The Tides today", 1),
@@ -219,9 +230,67 @@ fn a_link_stays_with_its_own_words() {
         ("link-replaced", "Ferries", 0),
     ] {
         let new = TEXT.replace("Tides", words);
-        let (xml, _) = edited_in(&parts, name, &new);
-        assert_eq!(xml.matches(link).count(), links, "{name} {xml}");
+        let (xml, s) = edited_in(&parts, name, &new);
+        assert_eq!(xml.matches(LINK).count(), links, "{name} {xml}");
+        let lost: &[_] = if links == 0 { &[LossKind::Links] } else { &[] };
+        assert_eq!(kinds(&s), lost, "{name}");
     }
+    // Taken out, it is gone on purpose.
+    let (xml, s) = edited_in(&parts, "link-deleted", &TEXT.replace("Tides\n", ""));
+    assert!(!xml.contains(LINK));
+    assert_eq!(kinds(&s), []);
+}
+
+#[test]
+fn a_field_in_a_moved_or_replaced_line_is_kept_or_named() {
+    let rest = TEXT.strip_suffix("\nPage 7").unwrap();
+    let (xml, s) = edited("moved", &format!("Page 7\n{rest}"));
+    assert!(xml.find("<a:fld").unwrap() < xml.find("hello").unwrap());
+    assert_eq!(xml.matches("<a:p>").count(), 4, "{xml}");
+    assert_eq!(xml.matches(BREAK).count(), 1);
+    assert_eq!(kinds(&s), []);
+
+    // The words are somewhere else, in a line that is not the same.
+    for (name, new) in [
+        ("moved-edited", format!("See page 7\n{rest}")),
+        ("one-line", TEXT.replace("قل مرحبًا\nPage 7", "The end")),
+    ] {
+        let (xml, s) = edited(name, &new);
+        assert!(!xml.contains("<a:fld"), "{name} {xml}");
+        assert_eq!(kinds(&s), [LossKind::Fields], "{name}");
+    }
+}
+
+#[test]
+fn a_moved_line_keeps_bold_words_and_links() {
+    let new = "Tides\nBoats\nقل مرحبًا\nPage 7\nSay hello now";
+    let (xml, s) = edited("moved-bold", new);
+    assert!(xml.contains(&run(BOLD, "hello")), "{xml}");
+    assert_eq!(kinds(&s), []);
+    // The two lines of one paragraph change places.
+    let new = TEXT.replace("Tides\nBoats", "Boats\nTides");
+    let (xml, s) = edited_in(&with_link(), "moved-link", &new);
+    assert!(xml.contains(LINK), "{xml}");
+    assert_eq!(kinds(&s), []);
+    // Used twice, only one of them is the old one.
+    let (xml, s) = edited("twice", &format!("Page 7\n{TEXT}"));
+    assert_eq!(xml.matches("<a:fld").count(), 1, "{xml}");
+    assert_eq!(kinds(&s), []);
+}
+
+#[test]
+fn a_line_in_another_language_goes_the_other_way() {
+    let (xml, _) = edited("now-english", &TEXT.replace("قل مرحبًا", "Say welcome"));
+    assert!(!xml.contains("rtl=\"1\""), "{xml}");
+    let (xml, _) = edited("now-arabic", &TEXT.replace("Say hello now", "أهلًا بكم"));
+    assert_eq!(xml.matches(ARABIC).count(), 2, "{xml}");
+    // English text that somebody put on the right stays there.
+    let mut parts = file();
+    let xml = text(&parts, NOTES).replace("قل مرحبًا", "Welcome");
+    parts.insert(NOTES.into(), xml.into_bytes());
+    let new = TEXT.replace("قل مرحبًا", "Goodbye");
+    let (xml, _) = edited_in(&parts, "chosen", &new);
+    assert_eq!(xml.matches(ARABIC).count(), 1, "{xml}");
 }
 
 #[test]

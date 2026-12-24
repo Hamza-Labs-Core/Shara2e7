@@ -900,10 +900,14 @@ impl<'a> Writer<'a, '_> {
             let doc = super::parse(origin.deck.parts().context("no parts")?, &from)?;
             let text = doc.input_text();
             match notes::write(text, doc.root(), &slide.notes) {
-                Some((xml, fixed)) => {
-                    if fixed > 0 {
-                        self.package
-                            .lose(LossKind::Fields, format!("notes {fixed}"));
+                Some((xml, lost)) => {
+                    for (kind, count) in [
+                        (LossKind::Fields, lost.fields),
+                        (LossKind::Links, lost.links),
+                    ] {
+                        if count > 0 {
+                            self.package.lose(kind, format!("notes {count}"));
+                        }
                     }
                     Some(xml)
                 }
