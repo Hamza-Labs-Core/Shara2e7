@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The edits of one object, made in the XML it was opened with.
-use super::{
-    ElementOrigin,
-    patch::{Patch, escape},
-};
+use super::{ElementOrigin, patch::Patch};
 use crate::{
     Box2, Element, N,
     edit::{ElementKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
@@ -667,8 +664,24 @@ pub(super) fn write(
     was: &ElementOrigin,
     el: &SlideElement,
     spell: Spell,
+    worn: Option<&super::Worn>,
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    if let Some(worn) = worn {
+        let body = object.child("txBody");
+        let parts = [
+            ("bodyPr", &worn.frame, &["lstStyle", "p"][..]),
+            ("lstStyle", &worn.levels, &["p"][..]),
+        ];
+        for (tag, xml, later) in parts {
+            let old = body.child(tag);
+            if old.is_element() {
+                patch.replace(old.range(), xml.as_str());
+            } else {
+                patch.insert(body, later, xml);
+            }
+        }
+    }
     if spell.free {
         for n in object.descendants() {
             match n.tag() {
@@ -842,64 +855,4 @@ pub(super) fn set_paragraphs(patch: &mut Patch, body: N, xml: &str) {
         }
         None => patch.append(body, xml),
     }
-}
-
-/// The notes of a slide with other text. Lines that stay keep their look.
-pub(super) fn notes(text: &str, root: N, was: &str, notes: &str) -> Option<String> {
-    let bodies: Vec<N> = root
-        .descendants()
-        .filter(|n| n.tag() == "sp" && matches!(n.find("ph").a("type"), "" | "body"))
-        .map(|n| n.child("txBody"))
-        .filter(Node::is_element)
-        .collect();
-    let first = *bodies.first()?;
-    let paragraphs: Vec<N> = bodies
-        .iter()
-        .flat_map(|body| body.children().filter(|n| n.tag() == "p"))
-        .collect();
-    let old: Vec<&str> = was.split('\n').collect();
-    let new: Vec<&str> = notes.split('\n').collect();
-    let known = |i: usize| (old.len() == paragraphs.len()).then(|| paragraphs[i]);
-    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-    let tail = old[head..]
-        .iter()
-        .rev()
-        .zip(new[head..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut xml = String::new();
-    for (i, line) in new.iter().enumerate() {
-        let stays = if i < head {
-            known(i)
-        } else if i >= new.len() - tail {
-            known(i + old.len() - new.len())
-        } else {
-            None
-        };
-        match stays {
-            Some(n) => xml.push_str(&text[n.range()]),
-            None => {
-                let like = known(i.min(old.len() - 1));
-                let look = |n: N, tag: &str| {
-                    let n = n.child(tag);
-                    n.is_element().then(|| text[n.range()].to_owned())
-                };
-                xml.push_str("<a:p>");
-                xml.push_str(&like.and_then(|n| look(n, "pPr")).unwrap_or_default());
-                if !line.is_empty() {
-                    let _ = write!(xml, "<a:r><a:t>{}</a:t></a:r>", escape(line));
-                }
-                xml.push_str("</a:p>");
-            }
-        }
-    }
-    let mut patch = Patch::new(text);
-    set_paragraphs(&mut patch, first, &xml);
-    for other in &bodies[1..] {
-        // Its lines are in the first one now.
-        if let Some(object) = other.parent() {
-            patch.remove(object);
-        }
-    }
-    Some(patch.finish(0..text.len()))
 }

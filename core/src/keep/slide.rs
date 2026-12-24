@@ -4,7 +4,7 @@ use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     comments::{self, Remarks},
     content::{self, NEW_PICTURE, Spell},
-    link,
+    link, notes,
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
@@ -625,7 +625,20 @@ impl<'a> Writer<'a, '_> {
             free: own && detached,
         };
         let object = content::at(doc.root(), &origin.range)?;
-        let (mut xml, lost) = content::write(text, object, origin, el, spell)?;
+        let worn = if loose && object.child("txBody").is_element() {
+            let parts = origin.deck.parts().context("no parts")?;
+            let lines = match &el.kind {
+                ElementKind::Shape { paragraphs, .. } => Some(&paragraphs[..]),
+                _ => None,
+            };
+            Some(crate::ppt::worn(parts, &origin.path, object, lines)?)
+        } else {
+            None
+        };
+        for kind in worn.iter().flat_map(|worn| &worn.lost) {
+            self.package.lose(*kind, format!("style {}", el.id));
+        }
+        let (mut xml, lost) = content::write(text, object, origin, el, spell, worn.as_ref())?;
         for (kind, count) in lost.into_iter().filter(|(_, count)| *count > 0) {
             let what = format!("text {} {count}", el.id);
             self.package.lose(kind, what);
@@ -886,8 +899,18 @@ impl<'a> Writer<'a, '_> {
         } else {
             let doc = super::parse(origin.deck.parts().context("no parts")?, &from)?;
             let text = doc.input_text();
-            match content::notes(text, doc.root(), &origin.notes, &slide.notes) {
-                Some(xml) => Some(xml),
+            match notes::write(text, doc.root(), &slide.notes) {
+                Some((xml, lost)) => {
+                    for (kind, count) in [
+                        (LossKind::Fields, lost.fields),
+                        (LossKind::Links, lost.links),
+                    ] {
+                        if count > 0 {
+                            self.package.lose(kind, format!("notes {count}"));
+                        }
+                    }
+                    Some(xml)
+                }
                 None => return self.new_notes(&slide.notes, path),
             }
         };
