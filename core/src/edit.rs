@@ -18,6 +18,7 @@ mod find;
 mod fragment;
 mod part;
 mod picture;
+mod table;
 pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
     numbers, put_in, toggle,
@@ -31,6 +32,8 @@ pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
+pub(crate) use table::{Looks, relook};
+pub use table::{NARROWEST_COLUMN, TableEdit};
 
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
@@ -639,6 +642,9 @@ pub enum Merged {
 /// A single cell in a slide table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
+    pub origin: Source,
+    /// For a new cell, the one of the file it looks like.
+    pub like: Source,
     pub merged: Merged,
     pub fill: Option<[u8; 4]>,
     pub paragraphs: Vec<TextParagraph>,
@@ -647,6 +653,8 @@ pub struct TableCell {
 impl TableCell {
     pub fn text(text: impl Into<String>, rtl: bool) -> Self {
         Self {
+            origin: Source::default(),
+            like: Source::default(),
             merged: Merged::No,
             fill: None,
             paragraphs: vec![TextParagraph::plain(text, 14.0, rtl)],
@@ -1846,6 +1854,7 @@ impl DeckSession {
         );
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
+        let old = el.kind.clone();
         if let ElementKind::Table { rows, .. } = &mut el.kind {
             // In an opened table, it looks like the row above it.
             let above = rows.last().filter(|row| row.origin.at().is_some());
@@ -1855,6 +1864,8 @@ impl DeckSession {
                     return TableCell::text(text, rtl);
                 };
                 TableCell {
+                    origin: Source::default(),
+                    like: above.looks_like(),
                     merged: Merged::No,
                     fill: above.fill,
                     paragraphs: TextParagraph::reconcile(&above.paragraphs[..1], &text, 14., rtl)
@@ -1868,6 +1879,18 @@ impl DeckSession {
                 cells,
             });
             el.bounds.h = rows.iter().map(|r| r.height).sum();
+            // What was the last row may have looked like one.
+            let last = rows.len() - 1;
+            let from: Vec<Vec<_>> = (0..=last)
+                .map(|row| {
+                    (0..cols)
+                        .map(|col| (row.min(last.saturating_sub(1)), col))
+                        .collect()
+                })
+                .collect();
+            if let Some(origin) = el.origin.get().filter(|_| last > 0) {
+                table::restyle(&mut el.kind, &old, &from, origin)?;
+            }
         }
         Ok(())
     }

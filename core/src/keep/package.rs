@@ -21,7 +21,7 @@ pub(crate) const NS_P: &str = "http://schemas.openxmlformats.org/presentationml/
 pub(crate) const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const NS_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-pub(super) const PRESENTATION: &str = "ppt/presentation.xml";
+pub(crate) const PRESENTATION: &str = "ppt/presentation.xml";
 const TYPES: &str = "[Content_Types].xml";
 const MAIN_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
