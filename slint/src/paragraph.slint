@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MPL-2.0
+// The space between lines and around a paragraph, and how far it is from the
+// side.
+import { Tokens } from "@maktab-kit/kit.slint";
+import { Tool, Strip, Caption, Field, Typing, Front } from "editor-controls.slint";
+
+export global ParagraphFormat {
+    /// Set "lines", "before", "after", "indent" or "first-line". Gives what is
+    /// wrong with the value, or nothing.
+    callback apply(string, string) -> string;
+}
+
+/// A value with its name. Enter applies it, and so does going on to the next.
+component Value inherits Strip {
+    in property <string> kind;
+    in property <string> name;
+    in property <string> value;
+    in property <bool> enabled: true;
+    in-out property <string> message;
+    height: 30px;
+    opacity: root.enabled ? 1 : 0.45;
+    function apply() {
+        if input.text == root.value { root.message = ""; return; }
+        if input.text == "" { input.text = root.value; root.message = ""; return; }
+        root.message = ParagraphFormat.apply(root.kind, input.text);
+        if root.message == "" { input.text = root.value; }
+    }
+    changed value => { input.text = root.value; }
+    Text {
+        width: 164px; height: 30px; vertical-alignment: center; font-size: 12.5px; color: Tokens.ink;
+        text: root.name; overflow: elide;
+        horizontal-alignment: Tokens.rtl ? right : left;
+        accessible-role: none;
+    }
+    Field {
+        width: 116px; height: 30px; clip: true;
+        border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
+        if input.text == "": Text {
+            width: 100%; height: 100%; text: "—"; color: Tokens.ink-muted; font-size: 12px;
+            horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+        }
+        input := Typing {
+            x: 6px; width: parent.width - 12px; height: 100%;
+            init => { self.text = root.value; }
+            color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
+            enabled: root.enabled;
+            accessible-label: root.name;
+            accessible-description: root.value == "" ? (Tokens.rtl ? "ليست واحدة لكل الفقرات" : "Not the same for all paragraphs") : "";
+            accepted => { root.apply(); self.select-all(); }
+            changed has-focus => {
+                if self.has-focus { self.select-all(); }
+                // Another window in front does not end the typing.
+                else if Front.active { root.apply(); }
+            }
+        }
+    }
+}
+
+export component ParagraphMenu inherits VerticalLayout {
+    /// The values as they are shown. Empty when they are not all the same.
+    in property <string> lines;
+    in property <string> before;
+    in property <string> after;
+    in property <string> indent;
+    in property <string> first-line;
+    in property <bool> enabled: true;
+    private property <string> message;
+    padding: 8px; spacing: 4px; alignment: start;
+    Caption { text: Tokens.rtl ? "تباعد الأسطر" : "Line spacing"; }
+    Strip {
+        height: 30px;
+        for value in ["1", "1.15", "1.5", "2"]: Tool {
+            width: 68px; label: value; active: root.lines == value; enabled: root.enabled;
+            description: (Tokens.rtl ? "تباعد الأسطر " : "Line spacing ") + value;
+            details: self.active ? (Tokens.rtl ? "التباعد الحالي" : "Current spacing") : "";
+            trigger => { root.message = ParagraphFormat.apply("lines", value); }
+        }
+    }
+    Value { kind: "lines"; name: Tokens.rtl ? "الأسطر" : "Lines"; value: root.lines; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "before"; name: Tokens.rtl ? "المسافة قبلها (نقطة)" : "Space before (pt)"; value: root.before; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "after"; name: Tokens.rtl ? "المسافة بعدها (نقطة)" : "Space after (pt)"; value: root.after; enabled: root.enabled; message <=> root.message; }
+    Caption { text: Tokens.rtl ? "المسافة البادئة" : "Indents"; }
+    Value { kind: "indent"; name: Tokens.rtl ? "قبل النص (سم)" : "Before text (cm)"; value: root.indent; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "first-line"; name: Tokens.rtl ? "السطر الأول (سم)" : "First line (cm)"; value: root.first-line; enabled: root.enabled; message <=> root.message; }
+    Text {
+        width: 284px; height: 32px; wrap: word-wrap; font-size: 12px; color: Tokens.err-ink;
+        text: root.message;
+        horizontal-alignment: Tokens.rtl ? right : left;
+        accessible-live-region: polite;
+    }
+}

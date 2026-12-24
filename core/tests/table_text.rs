@@ -285,3 +285,18 @@ fn cells_are_where_they_are_drawn() {
         assert!(table(&s).cell_box((3, 0)).is_none());
     }
 }
+
+/// Space around a paragraph makes its row higher.
+#[test]
+fn a_row_has_room_for_the_spaces_of_its_text() {
+    use shara2e7_core::edit::Space;
+    let mut s = read(&file(false));
+    let was = heights(&s)[2];
+    let mut now = lines(&s, (2, 0)).clone();
+    now[0].space.after = Space::Points(9000);
+    let id = s.slides()[0].elements[0].id;
+    s.set_table_cells(0, id, vec![((2, 0), now)]).unwrap();
+    assert!(heights(&s)[2] > was + 50., "{was} {:?}", heights(&s));
+    let again = read(&save("table-spaces.pptx", &s));
+    assert_eq!(lines(&again, (2, 0))[0].space.after, Space::Points(9000));
+}

@@ -13,6 +13,8 @@ pub use edit::{begin_at, bullets, deeper, end_item, numbers, toggle};
 /// One level deeper, as PowerPoint has it: half an inch.
 const STEP: i32 = 457_200;
 const DEEPEST: u8 = 8;
+/// Four times as far as a slide can be wide.
+const FURTHEST: i32 = 51_206_400;
 const KINDS: [&str; 4] = ["buNone", "buAutoNum", "buChar", "buBlip"];
 
 /// All the ways of counting that the format has.
@@ -105,14 +107,16 @@ pub struct ListItem {
     /// How far the text and its first line are from the side, if the line
     /// says that itself.
     place: Option<(i32, i32)>,
+    /// A line from right to left says it with the margin at the right.
+    right: bool,
     styles: [Style; 9],
 }
 
-/// Two are the same when people see the same. Where that is said in the file
-/// makes no difference.
+/// Two are the same when people see the same, also in how far they are from
+/// the side. Where that is said in the file makes no difference.
 impl PartialEq for ListItem {
     fn eq(&self, other: &Self) -> bool {
-        (self.mark, self.level) == (other.mark, other.level)
+        (self.mark, self.level, self.place()) == (other.mark, other.level, other.place())
     }
 }
 
@@ -130,6 +134,7 @@ impl Default for ListItem {
             level: 0,
             own: false,
             place: None,
+            right: false,
             styles,
         }
     }
@@ -171,9 +176,24 @@ impl ListItem {
         self.mark != Mark::None
     }
 
-    pub(crate) fn place(&self) -> (i32, i32) {
+    /// How far the text is from the side, and its first line from the rest,
+    /// in EMU: 360000 to a centimeter. A first line that hangs out is negative.
+    pub fn place(&self) -> (i32, i32) {
         self.place
             .unwrap_or(self.styles[usize::from(self.level)].place)
+    }
+
+    /// Put the text this far from the side. Its first line stays in the box.
+    pub fn indent(&mut self, text: i32) {
+        let text = text.clamp(0, FURTHEST);
+        self.place = Some((text, self.place().1.max(-text)));
+    }
+
+    /// Put the first line this far from the rest. When it hangs out, the rest
+    /// makes room for it.
+    pub fn indent_first(&mut self, first: i32) {
+        let first = first.clamp(-FURTHEST, FURTHEST);
+        self.place = Some((self.place().0.max(-first), first));
     }
 
     /// Give the line another mark. What is written in letters of this size
@@ -246,8 +266,8 @@ pub(crate) fn styles<'a>(props: impl Fn(usize) -> Vec<N<'a>>) -> [Style; 9] {
 
 fn length(props: &[N], name: &str) -> Option<i32> {
     let value = props.iter().map(|n| n.a(name)).find(|v| !v.is_empty())?;
-    // Four times as far as a slide can be wide.
-    Some(number(value, 0.).clamp(-51_206_400., 51_206_400.) as i32)
+    let most = FURTHEST as f32;
+    Some(number(value, 0.).clamp(-most, most) as i32)
 }
 
 fn kind_of<'a>(n: &N<'a>) -> Option<N<'a>> {
@@ -325,15 +345,22 @@ pub(crate) fn read(props: &[N], styles: &[Style; 9]) -> ListItem {
     let own = &props[..1];
     let level = own[0].num("lvl", 0.).clamp(0., f32::from(DEEPEST)) as u8;
     let there = styles[usize::from(level)].place;
-    let place = match (length(own, "marL"), length(own, "indent")) {
-        (None, None) => None,
-        (text, first) => Some((text.unwrap_or(there.0), first.unwrap_or(there.1))),
+    let direction = props.iter().map(|n| n.a("rtl")).find(|v| !v.is_empty());
+    let right = matches!(direction, Some("1" | "true"))
+        .then(|| length(props, "marR"))
+        .flatten()
+        .filter(|text| *text != 0);
+    let place = match (right, length(own, "marL"), length(own, "indent")) {
+        (Some(text), ..) => Some((text, length(props, "indent").unwrap_or(0))),
+        (None, None, None) => None,
+        (None, text, first) => Some((text.unwrap_or(there.0), first.unwrap_or(there.1))),
     };
     ListItem {
         mark: mark_of(props),
         level,
         own: kind_of(&own[0]).is_some(),
         place,
+        right: right.is_some(),
         styles: *styles,
     }
 }
@@ -572,6 +599,9 @@ impl Changes {
             let place = now.place.or(spelled.then(|| now.place()));
             attributes.push(("marL", place.map(|(text, _)| text.to_string())));
             attributes.push(("indent", place.map(|(_, first)| first.to_string())));
+            if now.right {
+                attributes.push(("marR", place.map(|_| "0".into())));
+            }
         }
         let mark = if (now.mark, now.own) != (was.mark, was.own) {
             let own = now.own || (spell && now.mark != Mark::Other);

@@ -6,6 +6,7 @@ use crate::{
     edit::{ElementKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
     lists,
     loss::LossKind,
+    paragraph,
     write::{append_paragraphs_xml, append_srgb_clr, px_to_emu},
 };
 use anyhow::{Context, Result};
@@ -368,6 +369,7 @@ impl<'a> Texts<'a> {
                     patch.attr(pr, name, value);
                 }
             }
+            paragraph::patch(&mut patch, pr, p.space, old.space);
             lists::patch(&mut patch, pr, &p.list, &old.list, self.spell);
             out.push_str(&patch.finish(pr.range()));
         } else {
@@ -377,8 +379,9 @@ impl<'a> Texts<'a> {
                     let _ = write!(attributes, r#" {name}="{value}""#);
                 }
             }
-            if !mark.is_empty() {
-                let _ = write!(out, "<a:pPr{attributes}>{mark}</a:pPr>");
+            let inside = paragraph::fresh(p.space, old.space) + &mark;
+            if !inside.is_empty() {
+                let _ = write!(out, "<a:pPr{attributes}>{inside}</a:pPr>");
             } else if !attributes.is_empty() {
                 let _ = write!(out, "<a:pPr{attributes}/>");
             }

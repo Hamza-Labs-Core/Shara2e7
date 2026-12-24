@@ -158,6 +158,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
             "<a:buNone/>",
             r#"<a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:buNone/>"#,
         ),
+        &[],
+    );
+    check(
+        "tab stops",
+        p().swap(
+            S1,
+            "<a:buNone/>",
+            r#"<a:buNone/><a:tabLst><a:tab pos="914400" algn="l"/></a:tabLst>"#,
+        ),
         &[(Spacing, &[1])],
     );
     for effect in [r#"strike="dblStrike""#, r#"cap="all""#, r#"u="dbl""#] {
