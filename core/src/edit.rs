@@ -21,7 +21,7 @@ mod picture;
 mod table;
 pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
-    numbers, put_in, toggle,
+    numbers, put_in, same_words, toggle,
 };
 pub use crate::spacing::can_space;
 pub(crate) use arrange::frame_of;
