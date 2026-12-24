@@ -252,10 +252,10 @@ export component Swatches inherits Strip {
     private property <[string]> names: root.marker
         ? (Tokens.rtl
             ? ["أصفر", "أخضر فاتح", "فيروزي", "وردي", "برتقالي", "أحمر", "رمادي", "بلا تمييز"]
-            : ["Yellow", "Bright green", "Turquoise", "Pink", "Orange", "Red", "Grey", "No highlight"])
+            : ["Yellow", "Bright green", "Turquoise", "Pink", "Orange", "Red", "Gray", "No highlight"])
         : Tokens.rtl
         ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا لون"]
-        : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No colour"];
+        : ["Black", "Gray", "Blue", "Purple", "Green", "Orange", "White", "No color"];
     for c[i] in root.colours: Rectangle {
         width: 20px; height: 20px; border-radius: 10px;
         visible: root.clearable || c != #00000000;
