@@ -229,7 +229,21 @@ fn the_update_question_saves_lets_go_or_cancels_in_both_languages() {
         let label = |en: &'static str, ar: &'static str| if rtl { ar } else { en };
         ui.invoke_action(Command::TextBox);
         assert!(ui.get_dirty());
-        ui.set_update_asking(true);
+        let wait = |ms| {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        };
+        // The updater takes the question back with each answer. The pointer waits until
+        // the question can be read.
+        let ask = || {
+            ui.set_update_asking(false);
+            wait(1);
+            assert!(!ui.get_unsaved_open());
+            ui.set_update_asking(true);
+            wait(1);
+            wait(600);
+            assert!(ui.get_unsaved_open());
+        };
+        ask();
         ui.invoke_focus_canvas();
 
         // The window's close button does not get past the question.
@@ -242,15 +256,22 @@ fn the_update_question_saves_lets_go_or_cancels_in_both_languages() {
 
         press_key(ui.window(), Key::Escape);
         assert_eq!(answers.take(), [false]);
-        click_label(&ui, label("Cancel", "إلغاء"));
+        ask();
+        click_label(&ui, label("Cancel update", "إلغاء التحديث"));
         assert_eq!(answers.take(), [false]);
-        click_label(&ui, label("Don’t save", "عدم الحفظ"));
+        ask();
+        click_label(&ui, label("Discard changes", "تجاهل التغييرات"));
         assert_eq!(answers.take(), [true]);
         assert!(ui.get_dirty());
 
         // Leaving the file name goes back to the question.
+        ask();
         click_label(&ui, label("Save", "حفظ"));
+        assert!(ui.get_writing());
         press_key(ui.window(), Key::Escape);
+        wait(1);
+        wait(600);
+        assert!(ui.get_unsaved_open());
         assert!(answers.borrow().is_empty());
         // A name that cannot be used gives no answer, a good one does.
         click_label(&ui, label("Save", "حفظ"));
@@ -259,6 +280,8 @@ fn the_update_question_saves_lets_go_or_cancels_in_both_languages() {
         assert!(answers.borrow().is_empty() && !ui.get_error().is_empty());
         let file = dir.join(format!("{rtl}.pptx"));
         press_key(ui.window(), Key::Escape);
+        wait(1);
+        wait(600);
         click_label(&ui, label("Save", "حفظ"));
         type_text(ui.window(), &file.to_string_lossy());
         press_key(ui.window(), Key::Return);

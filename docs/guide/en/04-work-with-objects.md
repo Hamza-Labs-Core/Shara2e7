@@ -5,9 +5,27 @@ An object is a text box, a shape, a table or a picture on the slide.
 ## Insert an object
 
 - In the **More** row, click **Text box** or **Table**.
-- Click **Shape**, then choose **Rectangle**, **Rounded rectangle**, **Ellipse**, **Diamond** or **Arrow**.
+- Click **Shape**, then click the shape you want. See [Choose a shape](04-work-with-objects.md#choose-a-shape).
 
 The new object is placed in the middle of the slide and is selected. A text box holds the words **New text**. A table has 3 rows and 3 columns, with **Column 1**, **Column 2** and **Column 3** in the first row.
+
+## Choose a shape
+
+**Shape** opens a list of all the ready shapes: basic shapes, arrows, stars, callouts, flowchart shapes and more. The shapes you used last are at the top until you close Shara2e7.
+
+- To find a shape, type a part of its name, in English or in Arabic. <kbd>Enter</kbd> inserts the first one found.
+- With the keyboard, press <kbd>↓</kbd> to go from the search to the shapes. The arrow keys go from shape to shape, and <kbd>Enter</kbd> inserts one. <kbd>Esc</kbd> closes the list.
+
+To give a shape another form, select it and click **Change shape** in the inspector. Its text, colors, place and size stay. This also works for a text box and for several shapes together.
+
+### Yellow handles
+
+Some shapes have yellow handles that change their form, such as how round a corner is or how long the head of an arrow is.
+
+- Drag a yellow handle. A line shows the new form before you let go. <kbd>Esc</kbd> leaves the shape as it was.
+- With the keyboard, press <kbd>Ctrl+K</kbd> and run **Go to the yellow handles of the shape**. The arrow keys move the handle by 8 pixels, or by 1 with <kbd>Ctrl</kbd>. <kbd>Tab</kbd> goes to the next handle, and <kbd>Esc</kbd> goes back to the slide.
+
+An arrow keeps its direction when you work in Arabic. To turn it around, [flip it](04-work-with-objects.md#flip-objects).
 
 ## Insert a picture
 
@@ -171,13 +189,23 @@ Select the text, or write in it and select some paragraphs. Then click **Paragra
 
 A dash means that the selected paragraphs do not all have the same value. Type one to give it to all of them. The values are saved in the presentation, so other apps use them too.
 
+## Text in its box
+
+Select a text box or a shape, or several of them. The buttons under **Text in its box** in the inspector put the text at the top, in the middle or at the bottom. **Text box settings** beside them opens the rest:
+
+- **Margins** are the space between each side of the box and the text, in centimeters.
+- **When the text does not fit** has three choices. **Overflow** lets the text go on outside the box. **Shrink text** makes it smaller until it fits, and larger again when there is room. **Resize box** makes the box as high as its text.
+- **Wrap lines in the box** starts a new line at the side of the box. When it is off, a line ends only where you press <kbd>Enter</kbd>.
+- **Columns** divide the text into as many as 16 columns, with a gap between them. In Arabic text the first column is on the right.
+- **Text rotation** turns the text by 90 or 270 degrees while the box stays as it is.
+
 ## Lists
 
 Select the text, or write in it and select some lines. Then click **List styles** beside **Bulleted list**.
 
 - **Signs** are for lists without an order: •, ○, ▪, ✓, ➢ and –.
 - **Numbers and letters** count the lines: 1 2 3, Arabic letters, Latin letters or Roman numbers. The numbers follow when you add, move or delete a line.
-- **Start at** is the first number. Type it and press <kbd>Enter</kbd>.
+- **Start at** is the first number. Type it and press <kbd>Enter</kbd>, or click outside the menu.
 - **Increase list level** and **Decrease list level** move the lines in or out. A list has up to 9 levels, and each level counts by itself.
 - **No list** makes them plain lines again.
 
@@ -191,6 +219,21 @@ While you write in a list:
 Lists that you copy to Word, PowerPoint or a web page, or bring from there, stay lists. Other apps do not know every way to count: أ ب ت and (1) can arrive there as 1.
 
 When you choose another sign or number, it keeps the color and size that the old one had. A picture as a sign stays in the file until you choose another sign, but the slide does not show it.
+
+## Check the spelling
+
+A wavy red line stands under each word that may be misspelled, in Arabic and in English, also when both are in one line. The word you are typing gets its line when you go on.
+
+- **Right-click a word with a line** to see up to five words that may have been meant. Click one to put it in. While you write on the slide, <kbd>Shift+F10</kbd> or the menu key does the same for the word with the cursor.
+- Press <kbd>F7</kbd> to go through the whole presentation, from where you are, with the tables and the speaker notes. The arrow keys choose, <kbd>Enter</kbd> puts the word in and goes on to the next one, <kbd>F7</kbd> passes over a word, and <kbd>Esc</kbd> stops.
+- **Ignore in this presentation** takes the line away until you close the presentation.
+- **Add to my dictionary** is for names and other words that are right. Right-click the word and click **Remove from my dictionary** to take it out again.
+
+Click **Spelling and language**, beside **Export**, to turn the lines on or off, or to say in which language the selected text is: American or British English, or Arabic. Text without a language is checked in the language of the text around it. If that has none either, both ways to write English are right, and the suggestions are American. For code or a list of names, choose **Do not check**. The language is saved in the presentation, where PowerPoint reads it too.
+
+The lines are only in this window. They are not in the show, in the presenter view, on the small slides at the side, or in a file you save or export. All of this works without the internet, and your text stays on your computer.
+
+The words you added in Nosos are right here too. To take such a word out, use Nosos. The words you add here are in the folder `Maktab/Dictionary` of your settings, which is for all the Maktab apps, but Nosos does not read it yet.
 
 ## Colors
 

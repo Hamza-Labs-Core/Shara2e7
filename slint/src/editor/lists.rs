@@ -210,6 +210,21 @@ impl State {
     }
 }
 
+/// Let the list count from this number. Gives what is wrong with it, or nothing.
+pub(super) fn begin(ui: &EditorWindow, state: &SharedState, text: &str) -> SharedString {
+    let rtl = ui.get_ui_rtl();
+    let digits: String = text.trim().chars().map(western).collect();
+    let Some(start) = digits.parse().ok().filter(|n| (1..=32_767).contains(n)) else {
+        return if rtl {
+            "اكتب رقمًا من 1 إلى 32767."
+        } else {
+            "Type a number from 1 to 32767."
+        }
+        .into();
+    };
+    try_update(ui, state, |s| s.begin_list(start, rtl))
+}
+
 pub(super) fn install(
     ui: &EditorWindow,
     state: &SharedState,
@@ -234,12 +249,7 @@ pub(super) fn install(
         let Some(ui) = weak.upgrade().filter(open) else {
             return false;
         };
-        let digits: String = text.trim().chars().map(western).collect();
-        let Some(start) = digits.parse().ok().filter(|n| (1..=32_767).contains(n)) else {
-            return false;
-        };
-        let rtl = ui.get_ui_rtl();
-        update(&ui, &shared, true, |s| s.begin_list(start, rtl))
+        begin(&ui, &shared, &text).is_empty()
     });
     let shared = state.clone();
     let weak = ui.as_weak();

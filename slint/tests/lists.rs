@@ -6,7 +6,7 @@ use shara2e7_core::edit::{
     Copied, DeckSession, ElementKind, Mark, SlideAspect, TextParagraph, numbers,
 };
 use shara2e7_slint::{
-    Command, EditorWindow, ListFormat,
+    Command, EditorWindow, ListFormat, ParagraphFormat,
     clipboard::{Clipboard, Pasted},
     editor_with_clipboard,
 };
@@ -158,6 +158,49 @@ fn the_menu_gives_and_takes_a_list() {
     assert_eq!(seen(&ui), ["-1.One", "-2.Two", "-3.Three"]);
     ui.invoke_palette_run(122);
     assert_eq!(seen(&ui)[0], "1.One");
+}
+
+/// Open the menu and type a digit where the list starts. Gives what is there now.
+fn type_start(ui: &EditorWindow) -> String {
+    let format = ui.global::<ParagraphFormat>();
+    click(ui, "List styles");
+    for _ in 0..40 {
+        press(ui, &[Key::Tab.into()]);
+        write(ui, "5");
+        if format.get_waiting_kind() == "start" {
+            return format.get_waiting().into();
+        }
+    }
+    panic!("the field is not reached");
+}
+
+#[test]
+fn a_start_that_is_typed_counts_when_the_menu_or_the_window_closes() {
+    let ui = window(&Memory::default(), "One\nTwo");
+    ui.global::<ListFormat>()
+        .invoke_apply("number:arabicPeriod".into());
+    settle();
+    // Escape leaves the menu without it.
+    type_start(&ui);
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(seen(&ui), ["1.One", "2.Two"]);
+    // The window closes over the open menu.
+    let start: u32 = type_start(&ui).parse().unwrap();
+    assert!(start > 1);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    settle();
+    assert!(ui.get_unsaved_open() && ui.window().is_visible());
+    press(&ui, &[Key::Escape.into()]);
+    let one = format!("{start}.One");
+    assert_eq!(seen(&ui)[0], one);
+    // One that is none holds the window, and says why.
+    type_start(&ui);
+    write(&ui, "x");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    settle();
+    assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+    assert_eq!(ui.get_error(), "Type a number from 1 to 32767.");
+    assert_eq!(seen(&ui)[0], one);
 }
 
 #[test]

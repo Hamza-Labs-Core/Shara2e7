@@ -26,11 +26,13 @@ These things do not work in this version of Shara2e7.
 - **Finding text on a slide that opened as a picture.** The search finds only its notes.
 - **Formatting speaker notes.** They are plain text.
 - **An exact letter spacing.** You can choose from five. Another one in the file stays as it is.
-- **Tab stops and columns in a text box.** Those in the file stay, and you cannot change them.
+- **Checking the spelling of other languages, and grammar.** Only words in Arabic and English are checked.
+- **Lines under misspelled words in the speaker notes, and in a line with the slide number or date.** <kbd>F7</kbd> finds these words.
+- **Tab stops in a text box.** Those in the file stay, and you cannot change them.
+- **Letters that stand upright one below the other.** Such text stays in the file as it is, and the slide may show it as horizontal text.
 
 - **A picture as the sign of a list, and a color or size only for the sign.** Those in the file stay as they are. The slide does not show such a picture.
 
 ## Other
 
-- **A save button in the close box.** When you close with unsaved changes, the box offers **Discard changes** and **Cancel** only. Save before you close.
 - **Accessibility tags in a PDF.** A PDF made from the print window has none.

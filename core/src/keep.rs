@@ -17,14 +17,24 @@ use crate::{
     Box2, Deck, Element, Parts,
     edit::{DeckSession, ElementKind},
     loss::LossKind,
+    paint::Theme,
 };
 use anyhow::{Context, Result};
 use package::{Copies, Package, Rel, office};
-use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
+use std::{
+    collections::HashSet,
+    fmt,
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 pub(crate) use content::{frame, placed};
 pub(crate) use guides::guides;
-pub(crate) use notes::{direction, spoken};
+pub(crate) use notes::{
+    direction,
+    languages::{self, Languages},
+    spoken,
+};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::{Patch, escape};
 pub(crate) use slide::same_texts;
@@ -68,17 +78,33 @@ impl<T> fmt::Debug for Origin<T> {
     }
 }
 
+/// The theme a part goes by, read once.
+#[derive(Default)]
+pub(crate) struct ThemeCell(OnceLock<Option<Theme>>);
+
+impl ThemeCell {
+    pub(crate) fn get(&self, read: impl FnOnce() -> Option<Theme>) -> Option<Theme> {
+        self.0.get_or_init(read).clone()
+    }
+}
+
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
+    pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,
     pub(crate) hidden: bool,
     pub(crate) background: [u8; 4],
     pub(crate) notes: String,
+    /// The languages of the notes.
+    pub(crate) languages: Languages,
+    /// The language of new text in this presentation.
+    pub(crate) language: Option<Arc<str>>,
 }
 
 /// The layout a slide goes by.
 pub(crate) struct Layout {
+    pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,
     pub(crate) background: [u8; 4],
@@ -94,10 +120,19 @@ pub(crate) struct ElementOrigin {
     pub(crate) bounds: Box2,
     pub(crate) rotation_deg: f32,
     pub(crate) flip: crate::edit::Flip,
+    pub(crate) text_frame: crate::edit::TextFrame,
     pub(crate) kind: ElementKind,
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,
     pub(crate) placeholder: bool,
+    /// Its number on the slide.
+    pub(crate) number: String,
+    /// What the start and the end of a connector hold on to: the number of the
+    /// object, and which of its joints.
+    pub(crate) holds: [Option<(String, usize)>; 2],
+    /// The file does not want its form changed, or its handles used.
+    pub(crate) one_form: bool,
+    pub(crate) no_handles: bool,
 }
 
 /// A group as it was opened.

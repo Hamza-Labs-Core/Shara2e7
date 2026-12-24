@@ -5,16 +5,20 @@
 import {
     Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase,
     PrintState, PrintRow, PrintRowKind,
-    PageView, PageSample, CaretKeys, MaktabSettings, SettingsWindow,
+    FileNames, UnsavedAnswer, UnsavedOccasion, PageView, PageSample, CaretKeys, MaktabSettings, SettingsWindow,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit,
 } from "@maktab-kit/kit.slint";
-export { Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase, PrintState, PrintRow, PrintRowKind }
+export { Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase }
+export { FileNames, UnsavedAnswer, UnsavedOccasion }
+export { PrintState, PrintRow, PrintRowKind }
 // The Settings and help windows of the Kit, and what fills them.
 export { PageView, PageSample, CaretKeys, MaktabSettings, SettingsWindow }
 export { MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 export { TextFormat, TypedColour, ScreenPoint } from "text-format.slint";
 export { Letters, ListFormat } from "letters.slint";
 export { ParagraphFormat } from "paragraph.slint";
+export { ReadyShapes, ReadyRow, ReadyShape, ShapeHandle, PulledShape } from "shapes.slint";
+export { Spelling, SpellingState } from "spelling.slint";
 export { EditorWindow, Command, Selection, Kept, Snap, TableLine, Paint, Geometry, FoundMark } from "editor.slint";
 export { GuideLine, Measure } from "guides.slint";
 

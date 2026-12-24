@@ -36,6 +36,9 @@ mod pictures;
 mod preview;
 pub mod print;
 mod saving;
+mod shapes;
+mod spelling;
+mod text_box;
 pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
@@ -51,6 +54,7 @@ pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
 /// The longer edge of the picture that stands for an unsupported slide.
 const IMPORT_EDGE: u32 = 1280;
 
+#[derive(Clone)]
 struct InspectorEdit {
     index: usize,
     elements: Vec<u64>,
@@ -58,6 +62,7 @@ struct InspectorEdit {
     value: EditValue,
 }
 
+#[derive(Clone)]
 enum EditValue {
     Number(Geometry, SharedString),
     Text(SharedString, bool),
@@ -93,6 +98,7 @@ struct State {
     /// What an edit that was made has to say, in Arabic and in English.
     hint: Option<(&'static str, &'static str)>,
     finder: Option<finder::Finder>,
+    spelling: spelling::Speller,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
     importing: Option<opened::Stop>,
@@ -324,6 +330,9 @@ impl State {
             s.same_size = fits((true, true));
         }
         self.sync_guides(ui);
+        self.describe_form(&mut s);
+        self.sync_handles(ui);
+        text_box::describe(&self.text_frames(), &mut s);
         s.cased = self.has_case();
         s.spaceable = self.can_space();
         s.list_number = self.list_number();
@@ -334,6 +343,7 @@ impl State {
         self.show_on_slide(ui);
         ui.set_selection(s);
         self.sync_finder(ui);
+        self.sync_spelling(ui);
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
@@ -395,6 +405,12 @@ impl State {
                 },
             )
         };
+        self.place_new(bw, bh, kind)
+    }
+
+    /// Put a new object in the middle of the slide, beside those before it.
+    fn place_new(&mut self, bw: f32, bh: f32, kind: ElementKind) -> Result<()> {
+        let (w, h) = (self.deck.width(), self.deck.height());
         let stagger = (self.current().elements.len() % 7) as f32 * w.min(h) * 0.025;
         let b = Box2::new((w - bw) / 2. + stagger, (h - bh) / 2. + stagger, bw, bh);
         let id = self.deck.add_element(self.index, b, kind)?;
@@ -711,6 +727,19 @@ fn update(
     result.is_ok()
 }
 
+/// Change it like `update`. Gives what is wrong, or nothing.
+fn try_update(
+    ui: &EditorWindow,
+    state: &SharedState,
+    change: impl FnOnce(&mut State) -> Result<()>,
+) -> SharedString {
+    if update(ui, state, true, change) {
+        SharedString::default()
+    } else {
+        ui.get_error()
+    }
+}
+
 /// Open a file with its editable session ready. Saving compares the file on
 /// disk with these bytes.
 pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
@@ -890,6 +919,7 @@ fn editor_internal(
         shown: Default::default(),
         hint: None,
         finder: None,
+        spelling: Default::default(),
         source,
         original: original.clone().map(opened::Original::new),
         importing: None,
@@ -922,6 +952,29 @@ fn editor_internal(
         ui.set_completed(s.ticket);
         drop(s);
         update(&ui, &shared, true, |s| s.apply(edit))
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_settle_typed(move || {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        let Some(edit) = shared.borrow_mut().pending.take() else {
+            return true;
+        };
+        let typed = edit.clone();
+        let applied = update(&ui, &shared, true, |s| s.apply(edit));
+        if applied {
+            ui.set_pending_edit(false);
+            ui.set_completed(shared.borrow().ticket);
+        } else {
+            // It is still typed, and can be put right.
+            shared.borrow_mut().pending = Some(typed);
+            ui.set_pending_edit(true);
+            ui.set_dirty(true);
+            ui.set_can_undo(true);
+        }
+        applied
     });
     let shared = state.clone();
     let weak = ui.as_weak();
@@ -1102,8 +1155,10 @@ fn editor_internal(
     let clipboard = Rc::new(RefCell::new(clipboard));
     lists::install(&ui, &state, &clipboard);
     paragraph::install(&ui, &state);
+    spelling::install(&ui, &state);
     objects::install(&ui, &state, clipboard);
     guides::install(&ui, &state);
+    shapes::install(&ui, &state);
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     crate::dark::install(&ui);
@@ -1136,23 +1191,20 @@ fn editor_internal(
             if ui.get_update_asking() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
-            // A job on its way to the printer: the print window asks first.
-            if print_window::hold_close(&ui) {
+            // A job on its way to the printer: the print window asks first. So
+            // does the window that asks where to save the PDF.
+            if print_window::hold_close(&ui) || print_window::busy(&ui) {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
+            // The question must not end up under the print window.
+            print_window::dismiss(&ui);
             ui.invoke_end_show();
-            if !ui.invoke_flush() {
+            if !ui.invoke_flush() || !ui.invoke_settle_menus() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
             if ui.get_dirty() {
-                // The question must not end up under the print window.
-                let print = ui.global::<crate::PrintState>();
-                if print.get_open() {
-                    print.invoke_close();
-                }
-                ui.set_save_warning(SharedString::new());
                 ui.invoke_focus_canvas();
-                ui.set_confirm_close(true);
+                ui.invoke_ask_close();
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
         }
@@ -1175,6 +1227,7 @@ fn editor_internal(
         }
     });
     ui.invoke_refresh();
+    maktab_kit::install_unsaved! { ui: ui, types: crate }
     saving::offer(&ui, offer);
     Ok(ui)
 }

@@ -1,0 +1,183 @@
+# Basic shapes|أشكال أساسية
+rect|Rectangle|مستطيل
+roundRect|Rounded rectangle|مستطيل مستدير الزوايا
+ellipse|Ellipse|شكل بيضاوي
+triangle|Triangle|مثلث
+rtTriangle|Right triangle|مثلث قائم الزاوية
+diamond|Diamond|معيّن
+parallelogram|Parallelogram|متوازي أضلاع
+trapezoid|Trapezoid|شبه منحرف
+nonIsoscelesTrapezoid|Uneven trapezoid|شبه منحرف غير متساوي الساقين
+pentagon|Pentagon|خماسي أضلاع
+hexagon|Hexagon|سداسي أضلاع
+heptagon|Heptagon|سباعي أضلاع
+octagon|Octagon|ثماني أضلاع
+decagon|Decagon|عشاري أضلاع
+dodecagon|Dodecagon|شكل من اثني عشر ضلعًا
+plus|Cross|صليب
+frame|Frame|إطار
+halfFrame|Half frame|نصف إطار
+corner|L shape|زاوية
+diagStripe|Diagonal stripe|شريط مائل
+cube|Cube|مكعّب
+can|Cylinder|أسطوانة
+bevel|Bevel|إطار بارز
+donut|Ring|حلقة
+noSmoking|No symbol|علامة منع
+blockArc|Thick arc|قوس سميك
+arc|Arc|قوس
+chord|Chord|وتر دائرة
+pie|Pie|دائرة ناقصة
+pieWedge|Quarter circle|ربع دائرة
+teardrop|Teardrop|قطرة
+smileyFace|Smiley face|وجه مبتسم
+heart|Heart|قلب
+lightningBolt|Lightning bolt|برق
+sun|Sun|شمس
+moon|Moon|هلال
+cloud|Cloud|سحابة
+funnel|Funnel|قِمع
+gear6|Gear with 6 teeth|ترس بستة أسنان
+gear9|Gear with 9 teeth|ترس بتسعة أسنان
+plaque|Plaque|لوحة بزوايا مقعّرة
+foldedCorner|Folded corner|ورقة مطوية الزاوية
+round1Rect|One rounded corner|مستطيل بزاوية مستديرة واحدة
+round2SameRect|Two rounded corners, one side|مستطيل بزاويتين مستديرتين في جهة واحدة
+round2DiagRect|Two rounded corners, opposite|مستطيل بزاويتين مستديرتين متقابلتين
+snip1Rect|One cut corner|مستطيل بزاوية مقصوصة واحدة
+snip2SameRect|Two cut corners, one side|مستطيل بزاويتين مقصوصتين في جهة واحدة
+snip2DiagRect|Two cut corners, opposite|مستطيل بزاويتين مقصوصتين متقابلتين
+snipRoundRect|One cut and one rounded corner|مستطيل بزاوية مقصوصة وأخرى مستديرة
+bracketPair|Pair of brackets|قوسان مستديران
+bracePair|Pair of braces|قوسان متعرجان
+leftBracket|Left bracket|قوس أيسر
+rightBracket|Right bracket|قوس أيمن
+leftBrace|Left brace|قوس متعرج أيسر
+rightBrace|Right brace|قوس متعرج أيمن
+cornerTabs|Corner tabs|مثلثات في الزوايا
+squareTabs|Square tabs|مربعات في الزوايا
+plaqueTabs|Round tabs|أرباع دوائر في الزوايا
+chartPlus|Square with a plus|مربع فيه علامة زائد
+chartStar|Square with a star|مربع فيه نجمة
+chartX|Square with an X|مربع فيه علامة ×
+# Arrows|أسهم
+rightArrow|Right arrow|سهم إلى اليمين
+leftArrow|Left arrow|سهم إلى اليسار
+upArrow|Up arrow|سهم إلى الأعلى
+downArrow|Down arrow|سهم إلى الأسفل
+leftRightArrow|Left and right arrow|سهم إلى اليسار واليمين
+upDownArrow|Up and down arrow|سهم إلى الأعلى والأسفل
+quadArrow|Four-way arrow|سهم إلى الجهات الأربع
+leftRightUpArrow|Left, right and up arrow|سهم إلى اليسار واليمين والأعلى
+bentArrow|Bent arrow|سهم منحنٍ
+uturnArrow|U-turn arrow|سهم رجوع
+leftUpArrow|Left and up arrow|سهم إلى اليسار والأعلى
+bentUpArrow|Arrow bent up|سهم منعطف إلى الأعلى
+curvedRightArrow|Curved right arrow|سهم مقوّس إلى اليمين
+curvedLeftArrow|Curved left arrow|سهم مقوّس إلى اليسار
+curvedUpArrow|Curved up arrow|سهم مقوّس إلى الأعلى
+curvedDownArrow|Curved down arrow|سهم مقوّس إلى الأسفل
+stripedRightArrow|Striped arrow|سهم مخطط
+notchedRightArrow|Notched arrow|سهم مشقوق الذيل
+homePlate|Pentagon arrow|سهم خماسي
+chevron|Chevron|سهم زاوية
+circularArrow|Circular arrow|سهم دائري
+leftCircularArrow|Circular arrow, counterclockwise|سهم دائري عكس عقارب الساعة
+leftRightCircularArrow|Circular arrow, both ways|سهم دائري في الاتجاهين
+swooshArrow|Swoosh arrow|سهم منساب
+rightArrowCallout|Box with right arrow|مربع بسهم إلى اليمين
+leftArrowCallout|Box with left arrow|مربع بسهم إلى اليسار
+upArrowCallout|Box with up arrow|مربع بسهم إلى الأعلى
+downArrowCallout|Box with down arrow|مربع بسهم إلى الأسفل
+leftRightArrowCallout|Box with left and right arrows|مربع بسهمين إلى اليسار واليمين
+upDownArrowCallout|Box with up and down arrows|مربع بسهمين إلى الأعلى والأسفل
+quadArrowCallout|Box with four arrows|مربع بأربعة أسهم
+# Math|رياضيات
+mathPlus|Plus sign|علامة زائد
+mathMinus|Minus sign|علامة ناقص
+mathMultiply|Multiplication sign|علامة ضرب
+mathDivide|Division sign|علامة قسمة
+mathEqual|Equal sign|علامة يساوي
+mathNotEqual|Not equal sign|علامة لا يساوي
+# Flowchart|مخطط انسيابي
+flowChartProcess|Process|عملية
+flowChartAlternateProcess|Alternate process|عملية بديلة
+flowChartDecision|Decision|قرار
+flowChartInputOutput|Data|بيانات
+flowChartPredefinedProcess|Predefined process|عملية معرّفة مسبقًا
+flowChartInternalStorage|Internal storage|تخزين داخلي
+flowChartDocument|Document|مستند
+flowChartMultidocument|Several documents|عدة مستندات
+flowChartTerminator|Start or end|بداية أو نهاية
+flowChartPreparation|Preparation|إعداد
+flowChartManualInput|Manual input|إدخال يدوي
+flowChartManualOperation|Manual operation|عملية يدوية
+flowChartConnector|Connector|نقطة وصل
+flowChartOffpageConnector|Off-page connector|وصل بصفحة أخرى
+flowChartPunchedCard|Card|بطاقة مثقّبة
+flowChartPunchedTape|Punched tape|شريط مثقّب
+flowChartSummingJunction|Summing junction|نقطة جمع
+flowChartOr|Or|أو
+flowChartCollate|Collate|تجميع
+flowChartSort|Sort|فرز
+flowChartExtract|Extract|استخراج
+flowChartMerge|Merge|دمج
+flowChartOnlineStorage|Stored data|بيانات مخزّنة
+flowChartOfflineStorage|Offline storage|تخزين غير متصل
+flowChartDelay|Delay|تأخير
+flowChartMagneticTape|Magnetic tape|شريط ممغنط
+flowChartMagneticDisk|Magnetic disk|قرص ممغنط
+flowChartMagneticDrum|Direct access storage|تخزين بوصول مباشر
+flowChartDisplay|Display|شاشة عرض
+# Stars and banners|نجوم ولافتات
+irregularSeal1|Explosion 1|انفجار 1
+irregularSeal2|Explosion 2|انفجار 2
+star4|Star with 4 points|نجمة رباعية
+star5|Star with 5 points|نجمة خماسية
+star6|Star with 6 points|نجمة سداسية
+star7|Star with 7 points|نجمة سباعية
+star8|Star with 8 points|نجمة ثمانية
+star10|Star with 10 points|نجمة بعشرة رؤوس
+star12|Star with 12 points|نجمة باثني عشر رأسًا
+star16|Star with 16 points|نجمة بستة عشر رأسًا
+star24|Star with 24 points|نجمة بأربعة وعشرين رأسًا
+star32|Star with 32 points|نجمة باثنين وثلاثين رأسًا
+ribbon2|Ribbon up|شريط مرفوع الوسط
+ribbon|Ribbon down|شريط منخفض الوسط
+ellipseRibbon2|Curved ribbon up|شريط مقوّس إلى الأعلى
+ellipseRibbon|Curved ribbon down|شريط مقوّس إلى الأسفل
+leftRightRibbon|Ribbon with two arrows|شريط بسهمين
+verticalScroll|Vertical scroll|لفافة عمودية
+horizontalScroll|Horizontal scroll|لفافة أفقية
+wave|Wave|موجة
+doubleWave|Double wave|موجة مزدوجة
+# Callouts|وسائل شرح
+wedgeRectCallout|Speech bubble, rectangle|فقاعة كلام مستطيلة
+wedgeRoundRectCallout|Speech bubble, rounded|فقاعة كلام مستديرة الزوايا
+wedgeEllipseCallout|Speech bubble, ellipse|فقاعة كلام بيضاوية
+cloudCallout|Thought bubble|فقاعة تفكير
+borderCallout1|Callout with a line|شرح بخط
+borderCallout2|Callout with a bent line|شرح بخط منكسر
+borderCallout3|Callout with a line bent twice|شرح بخط منكسر مرتين
+accentCallout1|Callout with a bar|شرح بشريط جانبي
+accentCallout2|Callout with a bar and a bent line|شرح بشريط جانبي وخط منكسر
+accentCallout3|Callout with a bar and a line bent twice|شرح بشريط جانبي وخط منكسر مرتين
+callout1|Callout without a border|شرح بلا حدود
+callout2|Callout without a border, bent line|شرح بلا حدود وخط منكسر
+callout3|Callout without a border, line bent twice|شرح بلا حدود وخط منكسر مرتين
+accentBorderCallout1|Callout with a border and a bar|شرح بحدود وشريط جانبي
+accentBorderCallout2|Callout with a border, a bar and a bent line|شرح بحدود وشريط جانبي وخط منكسر
+accentBorderCallout3|Callout with a border, a bar and a line bent twice|شرح بحدود وشريط جانبي وخط منكسر مرتين
+# Buttons|أزرار
+actionButtonBackPrevious|Back button|زر السابق
+actionButtonForwardNext|Next button|زر التالي
+actionButtonBeginning|Beginning button|زر البداية
+actionButtonEnd|End button|زر النهاية
+actionButtonHome|Home button|زر الصفحة الرئيسية
+actionButtonInformation|Information button|زر معلومات
+actionButtonReturn|Return button|زر العودة
+actionButtonMovie|Video button|زر فيديو
+actionButtonDocument|Document button|زر مستند
+actionButtonSound|Sound button|زر صوت
+actionButtonHelp|Help button|زر مساعدة
+actionButtonBlank|Blank button|زر فارغ

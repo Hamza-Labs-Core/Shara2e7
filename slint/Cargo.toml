@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-slint"
 edition="2024"
-version = "0.1.54"
+version = "0.1.55"
 license = "MPL-2.0"
 
 [features]
@@ -27,6 +27,8 @@ tracing.workspace=true
 url="2"
 # The words of a text. Slint has it already.
 unicode-segmentation="1"
+# Word lists for Arabic and English, and what they know. The same as in Nosos.
+nosos-spell={git="https://github.com/Hamza-Labs-Core/Nosos",rev="b0f89f03507a5ba295c4bcd3806e58c2b0c945d4"}
 
 # A colour from the screen, with the tool that the system has for it.
 [target.'cfg(target_os = "macos")'.dependencies]

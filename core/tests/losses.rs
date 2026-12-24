@@ -57,6 +57,16 @@ fn each_kind_of_content_is_named_with_its_slide() {
         ),
         &[],
     );
+    // The slide becomes a picture.
+    check(
+        "a picture with round corners",
+        p().swap(
+            S2,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+            r#"<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 30000"/></a:avLst></a:prstGeom></p:spPr></p:pic>"#,
+        ),
+        &[(Picture, &[2])],
+    );
     check("animation", after(S3, steps), &[(Animations, &[3])]);
     check(
         "an empty root step",
@@ -205,7 +215,16 @@ fn each_kind_of_content_is_named_with_its_slide() {
         p().swap(
             S1,
             r#"<a:bodyPr wrap="square"/>"#,
-            r#"<a:bodyPr wrap="square" anchor="ctr"/>"#,
+            r#"<a:bodyPr wrap="none" lIns="0" numCol="2" rtlCol="1" anchor="ctr" vert="vert"><a:spAutoFit/></a:bodyPr>"#,
+        ),
+        &[],
+    );
+    check(
+        "text turned as a whole",
+        p().swap(
+            S1,
+            r#"<a:bodyPr wrap="square"/>"#,
+            r#"<a:bodyPr wrap="square" rot="900000"/>"#,
         ),
         &[(BoxSettings, &[1])],
     );
@@ -243,7 +262,12 @@ fn each_kind_of_content_is_named_with_its_slide() {
     );
     check(
         "language",
-        p().swap(S1, "<a:rPr ", r#"<a:rPr lang="ar-SA" "#),
+        p().swap(S1, r#"lang="ar-SA""#, r#"lang="ar-EG" noProof="1""#),
+        &[],
+    );
+    check(
+        "second language",
+        p().swap(S1, "<a:rPr ", r#"<a:rPr altLang="en-US" "#),
         &[(Language, &[1])],
     );
     check(

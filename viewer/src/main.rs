@@ -362,6 +362,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
             console::detach();
             let folder = shara2e7_slint::launch::data_folder();
             shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
+            ui.set_app_menu(cfg!(target_os = "macos"));
             ui.run()?;
             Ok(())
         }

@@ -664,7 +664,8 @@ impl Scan<'_> {
             }
             "lnSpc" | "spcBef" | "spcAft" if crate::paragraph::is_written(n) => return,
             "lnSpc" | "spcBef" | "spcAft" | "tabLst" | "defRPr" => return self.lost(Spacing),
-            "normAutofit" | "spAutoFit" | "flatTx" => return self.lost(BoxSettings),
+            "normAutofit" | "spAutoFit" => return,
+            "flatTx" => return self.lost(BoxSettings),
             "prstTxWarp" => {
                 if n.a("prst") != "textNoShape" {
                     self.lost(TextEffects);
@@ -674,6 +675,16 @@ impl Scan<'_> {
             tag if tag.starts_with("bu") => {
                 if !crate::lists::is_written(n) {
                     self.lost(Lists);
+                }
+                return;
+            }
+            "gd" if parent == "avLst" => {
+                // Pictures and connectors get the usual outline.
+                let own = |shape: &N| shape.ancestors().nth(2).is_some_and(|n| n.tag() == "sp");
+                let shape = n.ancestors().nth(2).filter(|n| n.tag() == "prstGeom");
+                let shape = shape.filter(own);
+                if !shape.is_some_and(crate::edit::Ready::reads_all) {
+                    self.lost(ShapeDetails);
                 }
                 return;
             }
@@ -725,6 +736,8 @@ impl Scan<'_> {
                 "u" | "strike" | "cap" | "baseline" | "spc" | "normalizeH" => {
                     self.lost(TextEffects)
                 }
+                "lang" if crate::proofing::sane(value) => {}
+                "noProof" if matches!(value, "0" | "1" | "true" | "false") => {}
                 "lang" | "altLang" | "noProof" => {
                     if !value.is_empty() {
                         self.lost(Language);
@@ -1016,13 +1029,10 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("ln", "algn") => return (value != "ctr").then_some(ShapeDetails),
         ("bodyPr", name) => {
             let plain = match name {
-                "wrap" => value == "square",
-                "lIns" | "rIns" => value == "91440",
-                "tIns" | "bIns" => value == "45720",
-                "anchor" => value == "t",
-                "vert" => value == "horz",
-                "numCol" => value == "1",
+                "anchor" => matches!(value, "t" | "ctr" | "b"),
+                "vert" => matches!(value, "horz" | "vert" | "vert270"),
                 "vertOverflow" | "horzOverflow" => value == "overflow",
+                "wrap" | "lIns" | "rIns" | "tIns" | "bIns" | "numCol" | "rtlCol" => true,
                 "compatLnSpc" | "spcCol" => true,
                 _ => off,
             };

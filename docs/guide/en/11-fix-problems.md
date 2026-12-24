@@ -8,7 +8,8 @@ Shara2e7 looks for a new version by itself. You can also check at any time.
 2. When a new version is ready, a bar under the title bar says **Version x.y.z is available.** Click **Update now**.
 3. Nothing is installed until you choose it. Each update is checked against the publisher's signature before it runs.
 
-- With unsaved changes in any window, Shara2e7 asks whether to save first. **Cancel** in any window keeps them all open.
+- With unsaved changes in any window, Shara2e7 asks whether to save first. **Cancel update** in any window keeps them all open.
+- If a number you typed can't be used, the update stops and the number stays in its field. Correct it, then update again. If you typed it in an open menu, the menu closes: open it and type the number again.
 - While the check runs, click **Cancel** in the bar to stop it.
 - While the update installs, you cannot edit.
 - To close the bar, click **Dismiss update notice**.
@@ -24,7 +25,7 @@ Shara2e7 closes all its windows to update. Then it opens every saved presentatio
 ## Remove Shara2e7
 
 - On Windows, open **Settings**, then **Apps**, then **Installed apps**. Choose Shara2e7 and uninstall it. Your presentations are not touched.
-- To delete the app's data too, tick **Delete my data** in the window that opens, then click **Uninstall Shara2e7**. This deletes the whole data folder and everything in it, such as the list of recent files. The language, the theme and the dark page stay, because the other Maktab apps use them too. It is off unless you tick it. The window shows the folder. You cannot undo this.
+- To delete the app's data too, tick **Delete my data** in the window that opens, then click **Uninstall Shara2e7**. This deletes the whole data folder and everything in it, such as the list of recent files. The language, the theme and the dark page stay, because the other Maktab apps use them too. The words in your dictionary stay as well. It is off unless you tick it. The window shows the folder. You cannot undo this.
 - The other version that an interrupted save leaves is in the same folder as your presentation, not in the data folder. It is not deleted.
 - Keep your presentations outside the program folder.
 

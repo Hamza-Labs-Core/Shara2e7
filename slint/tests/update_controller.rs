@@ -10,7 +10,7 @@
 //!    handoff, and failed handoff recovery
 //! 3. Safe default Save As / Export paths, and rejecting Save/Export inside the managed
 //!    install dir (bilingual error, deck stays dirty)
-//! 4. The question about unsaved changes: Save, Don't save and Cancel, and what each
+//! 4. The question about unsaved changes: Save, Cancel update and Discard changes, and what each
 //!    leaves for the new version to open
 //! 5. Pending inspector draft applied before that question
 //! 6. Calling the update off from the banner while the question is open
@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use maktab_kit::update::{
     AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, TransferCause, TransferError,
     UpdateConfig, UpdateError,
@@ -38,7 +38,8 @@ use shara2e7_slint::update::{
     parse_release_public_key,
 };
 use shara2e7_slint::{
-    Command, EditorWindow, Geometry, KitText, Paint, UpdatePhase, editor_with_updater,
+    Command, EditorWindow, Geometry, KitText, Paint, ParagraphFormat, UpdatePhase,
+    editor_with_updater,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{Color, ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -124,6 +125,21 @@ fn click_label(component: &impl ComponentHandle, label: &str) {
         at.x + size.width / 2.,
         at.y + size.height / 2.,
     );
+}
+
+/// Answers the question about unsaved changes, as a screen reader does it.
+fn answer(ui: &shara2e7_slint::EditorWindow, label: &str) {
+    pump_until("the question", || {
+        // An event brings the question up on a window that is not drawn.
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.get_unsaved_open() && has_visible_label(ui, "Discard changes")
+    });
+    ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        // The toolbar has a Save too.
+        .last()
+        .unwrap()
+        .invoke_accessible_default_action();
 }
 
 fn has_visible_label(component: &impl ComponentHandle, label: &str) -> bool {
@@ -596,7 +612,7 @@ fn saving_brings_the_new_file_back_at_the_same_place() {
     ui.set_pan_x(40.);
     ui.invoke_install_update();
     pump_until("the question", || ui.get_update_asking());
-    click_label(&ui, "Save");
+    answer(&ui, "Save");
     let file = dir.path().join("saved.pptx");
     type_text(ui.window(), &file.to_string_lossy());
     press_key(ui.window(), Key::Return);
@@ -618,7 +634,7 @@ fn not_saving_brings_back_only_what_was_saved() {
         let (ui, dir, exits, backend) = unsaved_editor(source);
         ui.invoke_install_update();
         pump_until("the question", || ui.get_update_asking());
-        click_label(&ui, "Don’t save");
+        answer(&ui, "Discard changes");
         backend.wait_for_handoff_entered();
         let saved = records(dir.path());
         assert_eq!(saved.len(), usize::from(named));
@@ -652,6 +668,64 @@ fn a_typed_value_is_applied_before_the_question() {
     assert_eq!(ui.get_selection().left, 240.0);
     assert!(!ui.get_pending_edit() && ui.get_dirty());
     assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    press_key(ui.window(), Key::Escape);
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+}
+
+fn a_number_that_cannot_be_used_stops_the_update() {
+    let (ui, _dir, exits, backend) = unsaved_editor(None);
+    let left = ui.get_selection().left;
+    assert!(ui.invoke_draft(Geometry::Left, "12,x".into()) > 0);
+    ui.invoke_install_update();
+    pump_until("the reason", || !ui.get_error().is_empty());
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+    assert!(ui.get_error().contains("a number you typed"));
+    assert!(ui.get_pending_edit(), "it is still in its field");
+    assert!(!ui.get_update_asking() && ui.window().is_visible());
+    assert_eq!(ui.get_selection().left, left);
+    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(exits.load(Ordering::SeqCst), 0);
+    // Put right, it counts, and the question comes.
+    ui.invoke_draft(Geometry::Left, "240".into());
+    ui.invoke_install_update();
+    pump_until("the question", || ui.get_update_asking());
+    assert_eq!(ui.get_selection().left, 240.);
+    press_key(ui.window(), Key::Escape);
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+}
+
+fn a_value_that_waits_in_a_menu_counts_before_the_update() {
+    let (ui, _dir, exits, backend) = unsaved_editor(None);
+    let format = ui.global::<ParagraphFormat>();
+    let was = ui.get_selection().margin_top;
+    format.set_waiting_kind("box-top".into());
+    format.set_waiting("far".into());
+    ui.invoke_install_update();
+    pump_until("the reason", || !ui.get_error().is_empty());
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+    assert_eq!(
+        ui.get_error(),
+        "The update stopped. Type centimeters from 0 to 55.88."
+    );
+    assert!(format.get_waiting_kind().is_empty());
+    assert!(!ui.get_update_asking() && ui.window().is_visible());
+    assert_eq!(ui.get_selection().margin_top, was);
+    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(exits.load(Ordering::SeqCst), 0);
+    // One that can be used is there before the question.
+    format.set_waiting_kind("box-top".into());
+    format.set_waiting("1".into());
+    ui.invoke_install_update();
+    pump_until("the question", || ui.get_update_asking());
+    assert_eq!(ui.get_selection().margin_top, "1");
     press_key(ui.window(), Key::Escape);
     pump_until("the update is offered again", || {
         ui.get_update_phase() == UpdatePhase::Available
@@ -885,6 +959,8 @@ fn production_update_controller_hardening_guarantees() {
     saving_brings_the_new_file_back_at_the_same_place();
     not_saving_brings_back_only_what_was_saved();
     a_typed_value_is_applied_before_the_question();
+    a_number_that_cannot_be_used_stops_the_update();
+    a_value_that_waits_in_a_menu_counts_before_the_update();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor();
     in_place_post_replacement_relaunch_failure_disables_superseded_controller();

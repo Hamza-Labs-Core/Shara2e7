@@ -22,7 +22,10 @@ mod odp;
 mod paint;
 mod paragraph;
 mod ppt;
+pub mod proofing;
+mod ready_shapes;
 mod spacing;
+pub mod text_frame;
 mod typography;
 pub mod write;
 #[doc(hidden)]
@@ -349,6 +352,9 @@ impl Deck {
 pub struct Slide {
     pub page: Page,
     pub notes: String,
+    /// The languages of the notes, each with where it ends.
+    #[doc(hidden)]
+    pub languages: Vec<(usize, edit::Proofing)>,
     pub hidden: bool,
     pub paragraphs: Vec<Paragraph>,
     /// The text behind the outlines on the page.
@@ -369,6 +375,7 @@ impl Slide {
             page: Page::new("", w, h),
             hidden,
             notes: String::new(),
+            languages: vec![],
             paragraphs: vec![],
             runs: vec![],
             jumps: vec![],

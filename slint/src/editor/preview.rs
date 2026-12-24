@@ -206,6 +206,16 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> I
     })
 }
 
+/// A slide to draw, and what to mark on it.
+struct Job {
+    epoch: i32,
+    page: Page,
+    edge: u32,
+    dark: i32,
+    marking: Option<finder::Marking>,
+    checking: Option<spelling::Checking>,
+}
+
 pub(super) fn install(
     ui: &EditorWindow,
     state: SharedState,
@@ -251,8 +261,9 @@ pub(super) fn install(
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = latest::<(i32, Page, u32, i32, Option<finder::Marking>)>();
+    let (send, recv) = latest::<Job>();
     let weak = ui.as_weak();
+    let mut lists = spelling::Lists::default();
     // How long the last sharp frame took, and since when this slide is shown.
     let pace = Arc::new(AtomicU32::new(u32::MAX));
     let since = Arc::new(AtomicI32::new(0));
@@ -260,7 +271,15 @@ pub(super) fn install(
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
-            while let Some((epoch, page, edge, dark, marking)) = recv() {
+            while let Some(job) = recv() {
+                let Job {
+                    epoch,
+                    page,
+                    edge,
+                    dark,
+                    marking,
+                    checking,
+                } = job;
                 let began = std::time::Instant::now();
                 let source = page.slide();
                 // On the dark page the slide itself is not on screen.
@@ -278,6 +297,12 @@ pub(super) fn install(
                 let areas = match (&marking, &source) {
                     (Some(marking), Ok(slide)) => marking.areas(slide),
                     _ => vec![],
+                };
+                let wave = match (&checking, &source) {
+                    (Some(checking), Ok(slide)) => {
+                        checking.wave(slide, &mut |language| lists.ready(language, &weak))
+                    }
+                    _ => String::new(),
                 };
                 // The opened slide brings its size and notes with it.
                 let facts = match (&page, &source) {
@@ -309,6 +334,7 @@ pub(super) fn install(
                             ui.set_notes(notes.into());
                         }
                         finder::show(&ui, areas);
+                        spelling::show(&ui, &wave);
                         match frame {
                             Ok(buf) => {
                                 ui.set_frame(Image::from_rgba8_premultiplied(buf));
@@ -373,6 +399,7 @@ pub(super) fn install(
             since.store(epoch, Ordering::Relaxed);
             ui.set_frame(Image::default());
             finder::show(&ui, vec![]);
+            spelling::show(&ui, "");
             ui.set_night_frame(Image::default());
         }
         let shared = shared.clone();
@@ -380,7 +407,14 @@ pub(super) fn install(
         let request = move |edge| {
             let s = shared.borrow();
             if let Ok(page) = s.page(s.index) {
-                send((epoch, page, edge, dark, s.marking()));
+                send(Job {
+                    epoch,
+                    page,
+                    edge,
+                    dark,
+                    marking: s.marking(),
+                    checking: s.checking(),
+                });
             }
         };
         let writing = ui.get_inline_open();

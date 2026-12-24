@@ -243,6 +243,18 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     ui.on_picture_chosen(move |path, replace, typed| {
         answered.set(false);
         let Some(ui) = weak.upgrade() else { return };
+        if ui.get_modal() && (typed || !path.is_empty()) {
+            // Nothing changes behind a question.
+            ui.set_error(
+                if ui.get_ui_rtl() {
+                    "لم تُضف الصورة لأن سؤالًا كان مفتوحًا. أجب عنه ثم اخترها مرة أخرى."
+                } else {
+                    "The picture was not added because a question was open. Answer it, then choose the picture again."
+                }
+                .into(),
+            );
+            return;
+        }
         if typed {
             ui.set_picking(if replace { 2 } else { 1 });
             ui.invoke_ask_path();
@@ -291,17 +303,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return EventResult::Propagate;
         };
         match event {
-            // The slides are as they are printed until that window closes.
-            WindowEvent::HoveredFile(_) | WindowEvent::DroppedFile(_)
-                if ui.global::<crate::PrintState>().get_open() =>
-            {
-                ui.set_dropping(false);
-            }
-            WindowEvent::HoveredFile(_) => ui.set_dropping(!ui.get_read_only()),
+            WindowEvent::HoveredFile(_) => ui.set_dropping(!ui.get_read_only() && !ui.get_modal()),
             WindowEvent::HoveredFileCancelled => ui.set_dropping(false),
             WindowEvent::DroppedFile(path) => {
                 ui.set_dropping(false);
-                insert_files(&ui, &shared, std::slice::from_ref(path));
+                if !ui.get_modal() {
+                    insert_files(&ui, &shared, std::slice::from_ref(path));
+                }
             }
             WindowEvent::Focused(active) => ui.set_window_active(*active),
             _ => {}

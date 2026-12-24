@@ -166,8 +166,7 @@ fn recent_files(ui: &EditorWindow, arabic: bool) {
             name: (*name).into(),
             folder: format!("/home/me/{}", folders[i % 2]).into(),
             pinned: i == 0,
-            gone: false,
-            opening: false,
+            ..Default::default()
         })
         .collect();
     let recent = ui.global::<RecentFiles>();

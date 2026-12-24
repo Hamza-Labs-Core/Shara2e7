@@ -3,7 +3,9 @@
 use super::{ElementOrigin, patch::Patch};
 use crate::{
     Box2, Element, N,
-    edit::{ElementKind, Flip, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
+    edit::{
+        ElementKind, Flip, ShapeKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun,
+    },
     lists,
     loss::LossKind,
     paragraph,
@@ -512,7 +514,9 @@ impl<'a> Texts<'a> {
         let pr = n.child(if empty { "endParaRPr" } else { "rPr" });
         if !pr.is_element() {
             let mut bare = String::from("<a:rPr");
-            for (name, value) in self.marks(run, old) {
+            let marks = self.marks(run, old).into_iter();
+            let language = self.language(run, old).flatten().map(str::to_owned);
+            for (name, value) in marks.chain([("lang", language)]) {
                 if let Some(value) = value {
                     let _ = write!(bare, r#" {name}="{value}""#);
                 }
@@ -544,6 +548,14 @@ impl<'a> Texts<'a> {
             if value.is_some() {
                 patch.attr(pr, name, value.as_deref());
             }
+        }
+        if let Some(language) = self.language(run, old) {
+            patch.attr(pr, "lang", language);
+        }
+        if run.text != old.text || run.proofing != old.proofing {
+            // What a check found in other words says nothing about these.
+            patch.attr(pr, "dirty", None);
+            patch.attr(pr, "err", None);
         }
         if self.spell || run.color != old.color {
             repaint(&mut patch, pr, &color(run.color), AFTER_TEXT_PAINT);
@@ -583,7 +595,7 @@ impl<'a> Texts<'a> {
         patch.finish(pr.range())
     }
 
-    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 7] {
+    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 8] {
         let all = self.spell;
         let on = |yes: bool| if yes { "1" } else { "0" }.to_owned();
         [
@@ -615,7 +627,22 @@ impl<'a> Texts<'a> {
                 "spc",
                 (all || run.spacing != old.spacing).then(|| run.spacing.to_string()),
             ),
+            (
+                "noProof",
+                (run.proofing.off != old.proofing.off).then(|| on(run.proofing.off)),
+            ),
         ]
+    }
+
+    /// The language to say, or to say no more. None when it stays as it is: a
+    /// text that nobody changed keeps what its file says.
+    fn language<'r>(&self, run: &'r TextRun, old: &TextRun) -> Option<Option<&'r str>> {
+        let own = &run.proofing;
+        if !self.spell && run.text == old.text && own.language == old.proofing.language {
+            return None;
+        }
+        let now = own.saved(&run.text);
+        (self.spell || now != old.proofing.language.as_deref()).then_some(now)
     }
 }
 
@@ -682,8 +709,16 @@ pub(super) fn write(
     el: &SlideElement,
     spell: Spell,
     worn: Option<&super::Worn>,
+    joints: [Option<usize>; 2],
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    for (tag, joint) in ["stCxn", "endCxn"].into_iter().zip(joints) {
+        if let Some(joint) = joint {
+            for n in object.descendants().filter(|n| n.tag() == tag) {
+                patch.attr(n, "idx", Some(&joint.to_string()));
+            }
+        }
+    }
     if let Some(worn) = worn {
         let body = object.child("txBody");
         let parts = [
@@ -724,20 +759,35 @@ pub(super) fn write(
     match (&el.kind, &was.kind) {
         (
             ElementKind::Shape {
+                shape,
                 fill,
                 stroke,
                 paragraphs,
-                ..
             },
             ElementKind::Shape {
+                shape: old_shape,
                 fill: old_fill,
                 stroke: old_stroke,
                 paragraphs: old,
-                ..
             },
         ) => {
             let pr = object.child("spPr");
             let after_line = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
+            let own = pr
+                .children()
+                .find(|n| matches!(n.tag(), "custGeom" | "prstGeom"));
+            let (ready, old_ready) = (shape.ready(), old_shape.ready());
+            // What its layout gave it does not come along either.
+            let given = spell.paint && own.is_none() && ready != ShapeKind::Rect.ready();
+            if let Some(ready) = ready.filter(|_| given || ready != old_ready) {
+                match own {
+                    Some(n) => patch.replace(n.range(), ready.xml()),
+                    None => {
+                        let later = [&PAINTS[..], &["ln"], &after_line[..]].concat();
+                        patch.insert(pr, &later, &ready.xml());
+                    }
+                }
+            }
             if spell.paint || fill != old_fill {
                 let paint = fill.map_or("<a:noFill/>".into(), color);
                 let later = [&["ln"], &after_line[..]].concat();
@@ -746,20 +796,42 @@ pub(super) fn write(
             if spell.paint || stroke != old_stroke {
                 line(&mut patch, pr, *stroke, &after_line);
             }
-            if !texts.same(paragraphs, old) {
-                let body = object.child("txBody");
-                if body.is_element() {
+            let body = object.child("txBody");
+            let framed = el.text_frame != was.text_frame;
+            if body.is_element() {
+                if !texts.same(paragraphs, old) {
                     set_paragraphs(&mut patch, body, &texts.write(paragraphs)?);
-                } else if !paragraphs.is_empty() {
-                    patch.insert(
-                        object,
-                        &["extLst"],
-                        &format!(
-                            r#"<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{}</p:txBody>"#,
-                            texts.write(paragraphs)?
-                        ),
-                    );
                 }
+                if framed && worn.is_none() {
+                    let frame = body.child("bodyPr");
+                    if frame.is_element() {
+                        el.text_frame.patch(&was.text_frame, &mut patch, frame);
+                    } else {
+                        let frame = if was.placeholder {
+                            el.text_frame.xml_over(&was.text_frame)
+                        } else {
+                            el.text_frame.xml()
+                        };
+                        patch.insert(body, &["lstStyle", "p"], &frame);
+                    }
+                }
+            } else if !(texts.same(paragraphs, old) || paragraphs.is_empty())
+                || (framed && object.tag() == "sp")
+            {
+                let mut lines = texts.write(paragraphs)?;
+                if lines.is_empty() {
+                    lines.push_str("<a:p/>");
+                }
+                let frame = if was.placeholder && worn.is_none() {
+                    el.text_frame.xml_over(&was.text_frame)
+                } else {
+                    el.text_frame.xml()
+                };
+                patch.insert(
+                    object,
+                    &["extLst"],
+                    &format!("<p:txBody>{frame}<a:lstStyle/>{lines}</p:txBody>"),
+                );
             }
         }
         (ElementKind::Table { .. }, ElementKind::Table { .. }) => {

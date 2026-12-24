@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // The space between lines and around a paragraph, and how far it is from the
-// side.
+// side. Its values are for the box of a text too.
 import { Tokens } from "@maktab-kit/kit.slint";
 import { Tool, Strip, Caption, Field, Typing, Front } from "editor-controls.slint";
 
 export global ParagraphFormat {
-    /// Set "lines", "before", "after", "indent" or "first-line". Gives what is
+    /// Set "lines", "before", "after", "indent" or "first-line", the "start" of
+    /// a list, or something of the box, which starts with "box-". Gives what is
     /// wrong with the value, or nothing.
     callback apply(string, string) -> string;
     /// What is typed and not applied yet, for a menu that closes.
@@ -14,9 +15,15 @@ export global ParagraphFormat {
 }
 
 /// A value with its name. Enter applies it, and so does going on to the next.
-component Value inherits Strip {
+export component Value inherits Strip {
     in property <string> kind;
     in property <string> name;
+    /// What a screen reader calls it.
+    in property <string> label: name;
+    /// What it says of a value that is not the same for all.
+    in property <string> mixed: Tokens.rtl ? "ليست واحدة لكل الفقرات" : "Not the same for all paragraphs";
+    in property <length> name-width: 164px;
+    in property <length> field-width: 116px;
     in property <string> value;
     in property <bool> enabled: true;
     in-out property <string> message;
@@ -31,13 +38,13 @@ component Value inherits Strip {
     }
     changed value => { input.text = root.value; }
     Text {
-        width: 164px; height: 30px; vertical-alignment: center; font-size: 12.5px; color: Tokens.ink;
+        width: root.name-width; height: 30px; vertical-alignment: center; font-size: 12.5px; color: Tokens.ink;
         text: root.name; overflow: elide;
         horizontal-alignment: Tokens.rtl ? right : left;
         accessible-role: none;
     }
     Field {
-        width: 116px; height: 30px; clip: true;
+        width: root.field-width; height: 30px; clip: true;
         border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
         if input.text == "": Text {
             width: 100%; height: 100%; text: "—"; color: Tokens.ink-muted; font-size: 12px;
@@ -48,8 +55,8 @@ component Value inherits Strip {
             init => { self.text = root.value; }
             color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
             enabled: root.enabled;
-            accessible-label: root.name;
-            accessible-description: root.value == "" ? (Tokens.rtl ? "ليست واحدة لكل الفقرات" : "Not the same for all paragraphs") : "";
+            accessible-label: root.label;
+            accessible-description: root.value == "" ? root.mixed : "";
             edited => { ParagraphFormat.waiting-kind = root.kind; ParagraphFormat.waiting = self.text; }
             // Escape closes the menu without what is typed.
             pressed(e) => {

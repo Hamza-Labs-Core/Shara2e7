@@ -10,7 +10,7 @@ use shara2e7_core::{
     Deck,
     edit::{DeckSession, SlideAspect},
 };
-use shara2e7_slint::{EditorWindow, RecentFiles, editor, launch, open_deck, open_file};
+use shara2e7_slint::{Command, EditorWindow, RecentFiles, editor, launch, open_deck, open_file};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
 use std::{
@@ -95,6 +95,11 @@ fn shown(ui: EditorWindow, answer: bool) -> (EditorWindow, Rc<Cell<usize>>) {
         answer
     });
     (ui, count)
+}
+
+/// The files of a test are temporary ones, which the list leaves out.
+fn forget_temporary(dir: &tempfile::TempDir) {
+    maktab_kit::recent::stand_in_temporary(dir.path().join("none"));
 }
 
 fn blank() -> DeckSession {
@@ -187,17 +192,11 @@ fn kept(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The list of recent files leaves out what is in the folder for temporary
-/// files, where those of a test are.
-fn kept_files_are_here(folder: &Path) {
-    maktab_kit::recent::stand_in_temporary(folder.join("none"));
-}
-
 #[test]
 fn open_asks_the_system_or_takes_a_typed_path() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
-    kept_files_are_here(dir.path());
+    forget_temporary(&dir);
     let opened = dir.path().join("عرض.pptx");
     std::fs::write(&opened, "x").unwrap();
     let ui = editor(blank(), None).unwrap();
@@ -242,7 +241,7 @@ fn open_asks_the_system_or_takes_a_typed_path() {
 fn save_as_asks_the_system_and_remembers_the_new_name() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
-    kept_files_are_here(dir.path());
+    forget_temporary(&dir);
     let data = dir.path().join("data");
     let ui = editor(blank(), None).unwrap();
     ui.set_ui_rtl(false);
@@ -301,7 +300,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
     i_slint_backend_testing::init_no_event_loop();
     for rtl in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        kept_files_are_here(dir.path());
+        forget_temporary(&dir);
         let data = dir.path().join("data");
         let bytes = shara2e7_core::write::write_pptx_bytes(&blank()).unwrap();
         let path = |name: &str| -> PathBuf { dir.path().join(name) };
@@ -365,7 +364,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
 fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
-    kept_files_are_here(dir.path());
+    forget_temporary(&dir);
     let ui = editor(blank(), None).unwrap();
     ui.show().unwrap();
     launch::remember_files(&ui, None, Some(dir.path().join("data")));
@@ -399,7 +398,7 @@ fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
 fn the_system_is_asked_only_after_the_list_of_losses() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
-    kept_files_are_here(dir.path());
+    forget_temporary(&dir);
     // OpenDocument slides become pictures in a new file.
     let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
@@ -459,4 +458,67 @@ fn a_loss_that_came_while_the_system_asked_is_named() {
     press(&ui, &[], Key::Return);
     ui.invoke_place_chosen(path.to_string_lossy().as_ref().into(), false);
     assert!(ui.get_losing().is_empty() && path.is_file());
+}
+
+#[test]
+fn save_before_closing_waits_for_the_place_and_the_file() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let place = |name: &str| SharedString::from(dir.path().join(name).to_string_lossy().as_ref());
+    let window = || {
+        let ui = editor(blank(), None).unwrap();
+        ui.show().unwrap();
+        ui.invoke_action(Command::TextBox);
+        ui
+    };
+    let close = |ui: &EditorWindow| {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(ui.get_confirm_close());
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        press(ui, &[], Key::Return);
+    };
+    let ui = window();
+    ui.on_ask_place(|_| true);
+    // No place, and a place that does not work: the window stays, with everything in it.
+    for name in ["".into(), place("no folder/new.pptx")] {
+        close(&ui);
+        assert!(ui.get_closing() && ui.window().is_visible());
+        ui.invoke_place_chosen(name, false);
+        assert!(ui.window().is_visible() && ui.get_dirty() && !ui.get_closing());
+    }
+    assert!(!ui.get_error().is_empty(), "it says what went wrong");
+    // Saving later closes nothing.
+    press(&ui, &[], Key::F12);
+    ui.invoke_place_chosen(place("later.pptx"), false);
+    assert!(ui.window().is_visible() && !ui.get_dirty());
+
+    let ui = window();
+    ui.on_ask_place(|_| true);
+    close(&ui);
+    ui.invoke_place_chosen(place("new.pptx"), false);
+    assert!(!ui.window().is_visible() && !ui.get_dirty());
+    assert!(dir.path().join("new.pptx").is_file());
+
+    // What the file loses is named first. Without a window of the system the path is typed.
+    let ui = window();
+    ui.on_ask_place(|_| false);
+    ui.on_save_losses(|_| "a video".into());
+    close(&ui);
+    assert_eq!(ui.get_losing(), "a video");
+    press(&ui, &[], Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_dirty() && !ui.get_closing());
+    close(&ui);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    press(&ui, &[], Key::Return);
+    assert!(ui.get_writing() && ui.get_closing());
+    let text = Key::Return.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text });
+    assert!(ui.get_writing(), "a key that is held down accepts no path");
+    for letter in place("typed.pptx").chars() {
+        press(&ui, &[], letter.to_string());
+    }
+    press(&ui, &[], Key::Return);
+    assert!(!ui.window().is_visible(), "{}", ui.get_error());
+    assert!(dir.path().join("typed.pptx").is_file());
 }

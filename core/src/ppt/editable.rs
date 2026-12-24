@@ -5,8 +5,8 @@ use super::*;
 use crate::edit::{
     Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX,
-    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, ShapeKind,
-    SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, Proofing, Ready,
+    ShapeKind, SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
 use crate::{lists, paragraph};
 
@@ -249,7 +249,16 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         "noFill" => n
             .parent()
             .is_some_and(|p| matches!(p.tag(), "rPr" | "defRPr")),
-        "avLst" => n.children().any(|c| c.is_element()),
+        "avLst" => {
+            let shape = n.parent().filter(|shape| shape.tag() == "prstGeom");
+            let own = |shape: &N| {
+                shape
+                    .ancestors()
+                    .nth(2)
+                    .is_some_and(|object| object.tag() == "sp")
+            };
+            n.children().any(|c| c.is_element()) && !shape.filter(own).is_some_and(Ready::reads_all)
+        }
         "fillRect" => n.attributes().len() != 0,
         "pic" => {
             let pr = n.child("spPr");
@@ -391,6 +400,7 @@ pub(super) fn paragraphs(
                 baseline: baseline(&end),
                 spacing: spacing(&end),
                 highlight: highlight(theme, &end),
+                proofing: Proofing::read(attr(&end, "lang"), attr(&end, "noProof")),
                 font_size: (number(attr(&end, "sz"), 1800.) / 100.).clamp(4., 400.),
                 color: end
                     .into_iter()
@@ -437,6 +447,7 @@ pub(super) fn paragraphs(
                             baseline: baseline(&pr),
                             spacing: spacing(&pr),
                             highlight: highlight(theme, &pr),
+                            proofing: Proofing::read(attr(&pr, "lang"), attr(&pr, "noProof")),
                             font_size: (number(attr(&pr, "sz"), 1800.) / 100.).clamp(4., 400.),
                             color: pr
                                 .into_iter()
@@ -808,16 +819,14 @@ impl PptxSource {
                     let line = pr.child("ln");
                     let fill = paint_of(theme, pr);
                     let stroke = theme.line(line).map(|s| (s.color, s.width));
-                    let shape = match pr.child("prstGeom").a("prst") {
-                        "" if n.child("txBody").is_element() => ShapeKind::TextBox,
-                        "rect" if fill.is_none() && stroke.is_none() => ShapeKind::TextBox,
-                        "rect" => ShapeKind::Rect,
-                        "ellipse" => ShapeKind::Ellipse,
-                        "roundRect" => ShapeKind::RoundRect,
-                        "diamond" => ShapeKind::Diamond,
-                        "line" => ShapeKind::Line,
-                        "rightArrow" => ShapeKind::Arrow,
-                        _ => return Ok(None),
+                    let bare = fill.is_none() && stroke.is_none();
+                    let ready = pr.child("prstGeom");
+                    let shape = if ready.a("prst").is_empty() && n.child("txBody").is_element() {
+                        ShapeKind::TextBox
+                    } else if let Some(shape) = Ready::read(ready) {
+                        ShapeKind::of(shape, bare)
+                    } else {
+                        return Ok(None);
                     };
                     ElementKind::Shape {
                         shape,
@@ -875,6 +884,9 @@ impl PptxSource {
                     rotation_deg.rem_euclid(360.)
                 },
                 flip: Default::default(),
+                text_frame: crate::text_frame::TextFrame::read(
+                    &chain.map(|n| n.child("txBody").child("bodyPr")),
+                ),
                 groups,
                 kind,
                 origin: Default::default(),
