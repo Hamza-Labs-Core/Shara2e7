@@ -2,7 +2,7 @@
 //! Settings and help in the window: how they open, that language, theme and
 //! dark page are one choice for all Maktab apps, and that help asks before it
 //! opens a web page.
-use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use maktab_kit::{
     paper::THEMES,
     settings,
@@ -291,9 +291,24 @@ const PLACES: [Place; 4] = [
     (
         "a table cell",
         |ui| {
+            ui.window().set_size(LogicalSize::new(1440., 1400.));
+            ui.set_inspector_open(true);
             ui.invoke_action(Command::Table);
             wait(1);
-            ui.invoke_write_here();
+            // A cell is written in the inspector, at the right.
+            let text = ui.get_body();
+            let field = ui
+                .root_element()
+                .query_descendants()
+                .match_predicate(move |e| {
+                    e.accessible_role() == Some(AccessibleRole::TextInput)
+                        && e.accessible_value().as_ref() == Some(&text)
+                        && e.absolute_position().x > 1100.
+                })
+                .find_first()
+                .expect("the text of the cell");
+            let (at, size) = (field.absolute_position(), field.size());
+            click_at(ui, at.x + size.width / 2., at.y + size.height / 2.);
         },
         |ui| ui.get_body().to_string(),
     ),
