@@ -2,7 +2,9 @@
 //! The caret and the chosen letters are where the slide shows the text.
 use shara2e7_core::{
     Box2,
-    edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, TextParagraph, TextRun},
+    edit::{
+        DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextParagraph, TextRun,
+    },
     writing::{Unit, Written},
 };
 
@@ -147,4 +149,41 @@ fn from_the_right_and_on_its_side() {
     assert_eq!(text.place(caret.x + caret.w / 2., caret.y), 2);
     // Neither upright nor on its side: people write in a plain field.
     assert!(turned(vec![line("III")], 30.).is_none());
+}
+
+/// A new text in a presentation of PowerPoint, whose layouts have texts too.
+#[test]
+fn on_a_slide_of_a_file() {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    for file in ["Tideline.pptx", "مرافئ.pptx"] {
+        let deck = shara2e7_core::open(&std::fs::read(docs.join(file)).unwrap()).unwrap();
+        let (mut s, _) = DeckSession::import(&deck, |_| panic!("a slide is a picture")).unwrap();
+        let at = s.add_slide(Some(0), SlideLayoutKind::Blank, true).unwrap();
+        for lines in [
+            ["III", "II"],
+            ["أعلى مدّ في Tideline عند 11:50", "ومساحة 420 m2"],
+        ] {
+            let kind = ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: lines.map(|l| TextParagraph::plain(l, 24., true)).into(),
+            };
+            let id = s.add_element(at, FRAME, kind).unwrap();
+            let slide = s.only(at, id).unwrap().to_deck().unwrap().slide(0).unwrap();
+            let drawn: Vec<_> = slide
+                .paragraphs
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let rows = slide.lines.iter().filter(|l| l.paragraph == i).count();
+                    (&p.text, p.bullet_end, rows)
+                })
+                .collect();
+            let written = slide.written(&lines.map(str::to_owned));
+            assert!(written.is_some(), "{file}: {drawn:?} {}", slide.truncated);
+        }
+    }
 }
