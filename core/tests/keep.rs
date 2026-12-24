@@ -135,7 +135,7 @@ fn objects_are_known_for_what_they_are() {
     assert_eq!((title.bounds.x, title.bounds.w), (60., 840.));
     let run = &lines(&s, 0, 0)[0].runs[0];
     assert_eq!((run.font_size, run.color), (40., [28, 32, 38, 255]));
-    assert!(lines(&s, 0, 1)[0].bullet);
+    assert!(lines(&s, 0, 1)[0].list.shows());
     // The colour of the style is the colour of the shape.
     let ElementKind::Shape { fill, stroke, .. } =
         &s.slides()[at("connector and style")].elements[0].kind
@@ -441,6 +441,35 @@ fn slides_move_and_go_with_their_sections_and_links() {
     let xml = text(&saved, "ppt/slides/slide1.xml");
     assert!(!xml.contains("hlinksldjump") && xml.contains(r#"r:id="rId2""#));
     read(&saved);
+}
+
+/// Not every app takes such a file, so a save does not pass it on.
+#[test]
+fn a_link_to_a_slide_that_was_never_there_goes_with_a_save() {
+    const RELS: &str = "ppt/slides/_rels/slide1.xml.rels";
+    let mut parts = file(&pages()[..2]);
+    let rels = text(&parts, RELS);
+    assert!(rels.contains(r#"Target="slide2.xml""#), "{rels}");
+    let rels = rels.replace(r#"Target="slide2.xml""#, r#"Target="slide9.xml""#);
+    parts.insert(RELS.into(), rels.into_bytes());
+    let mut s = read(&parts);
+    for (name, edited) in [
+        ("broken-link.pptx", false),
+        ("broken-link-edited.pptx", true),
+    ] {
+        if edited {
+            write_text(&mut s, 0, 1, "See the tides now\nالجدول الجديد");
+        }
+        let saved = save(&s);
+        publish(name, &zip_up(&saved));
+        assert!(!text(&saved, RELS).contains("slide9"));
+        let xml = text(&saved, "ppt/slides/slide1.xml");
+        assert!(
+            !xml.contains("hlinksldjump") && xml.contains("الجدول"),
+            "{xml}"
+        );
+        assert!(xml.contains(r#"<a:hlinkClick r:id="rId2"/>"#), "{xml}");
+    }
 }
 
 #[test]

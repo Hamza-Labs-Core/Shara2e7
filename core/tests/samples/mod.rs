@@ -480,6 +480,12 @@ pub fn deck(generated: &[u8], pages: &[Page]) -> Parts {
             false,
         )];
         links.extend(page.links.iter().cloned());
+        // With fewer slides, a link leads to the last one.
+        for (kind, target, _) in &mut links {
+            if *kind == "slide" && !(1..=pages.len()).any(|n| *target == format!("slide{n}.xml")) {
+                *target = format!("slide{}.xml", pages.len());
+            }
+        }
         if !page.notes.is_empty() {
             // Written by the app itself, with the master they need.
             links.push((

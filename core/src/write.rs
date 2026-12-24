@@ -819,12 +819,12 @@ pub(crate) fn append_paragraphs_xml(
             TextAlign::Justify => "just",
         };
         let rtl_attr = if p.rtl { r#" rtl="1""# } else { "" };
-        let _ = write!(out, r#"<a:p><a:pPr algn="{algn}"{rtl_attr}>"#);
-        if p.bullet {
-            out.push_str(r#"<a:buChar char="&#x2022;"/>"#);
-        } else {
-            out.push_str("<a:buNone/>");
-        }
+        let _ = write!(
+            out,
+            r#"<a:p><a:pPr algn="{algn}"{rtl_attr}{}>"#,
+            crate::lists::whole_attributes(&p.list)
+        );
+        out.push_str(&crate::lists::whole_mark(&p.list));
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
         if let Some(run) = p.runs.first()
@@ -1086,7 +1086,7 @@ mod tests {
                 })
                 .collect(),
             rtl: false,
-            bullet: true,
+            list: crate::edit::ListItem::bullet(18.),
             align: TextAlign::Left,
         };
         let too_many_runs = rs.add_element(
