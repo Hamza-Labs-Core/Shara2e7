@@ -416,6 +416,8 @@ export component EditorWindow inherits Window {
     callback focus-update-banner();
     public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-canvas() {
+        // The slides rest behind the print window.
+        if PrintState.open { return; }
         if root.save-warning != "" { save-dialog.take-focus(); } else { keys.focus(); }
     }
     public function close-dialogs() {
@@ -486,6 +488,7 @@ export component EditorWindow inherits Window {
     /// Go on where people wrote, with the same letters chosen, or else to the
     /// slide.
     public function resume() {
+        if PrintState.open { return; }
         if root.writing-in == 1 && root.inline-open {
             inline-input.focus();
             inline-input.set-selection-offsets(root.part-from, root.part-to);

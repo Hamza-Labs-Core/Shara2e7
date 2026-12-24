@@ -1015,6 +1015,8 @@ impl UpdateModel {
 
 trait UpdateHost: ComponentHandle + 'static {
     fn is_rtl(&self) -> bool;
+    /// Something is on its way to a printer or a PDF file.
+    fn is_printing(&self) -> bool;
     /// Ends the slide show, closes the dialogs and applies a typed value.
     fn settle(&self);
     fn is_dirty(&self) -> bool;
@@ -1035,7 +1037,12 @@ impl UpdateHost for EditorWindow {
     fn is_rtl(&self) -> bool {
         self.get_ui_rtl()
     }
+    fn is_printing(&self) -> bool {
+        crate::editor::print_window::busy(self)
+    }
     fn settle(&self) {
+        // The question must not end up under the print window.
+        crate::editor::print_window::dismiss(self);
         self.invoke_end_show();
         self.invoke_close_dialogs();
         // An invalid number is dropped here, as it is when the window closes.
@@ -1200,7 +1207,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         let Some(ui) = self.window.upgrade() else {
             return;
         };
-        if (self.choosing)() {
+        if (self.choosing)() || ui.is_printing() {
             let runtime = Rc::downgrade(self);
             slint::Timer::single_shot(CHOOSING_TICK, move || {
                 if let Some(runtime) = runtime.upgrade() {

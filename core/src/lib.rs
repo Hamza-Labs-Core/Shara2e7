@@ -393,6 +393,21 @@ impl Slide {
     fn canvas(&self) -> Box2 {
         Box2::new(0., 0., self.page.width, self.page.height)
     }
+    /// About how many bytes of memory the slide takes, with its pictures.
+    pub fn weight(&self) -> usize {
+        fn pictures(items: &[Item]) -> usize {
+            let of = |item: &Item| match item {
+                Item::Shape(shape) => match &shape.fill {
+                    Some(Fill::Image { rgba, .. }) => rgba.len(),
+                    _ => 0,
+                },
+                Item::Group { items, .. } => pictures(items),
+                _ => 0,
+            };
+            items.iter().map(of).sum()
+        }
+        Budget::cost(self) + pictures(&self.page.items)
+    }
 }
 const MIB: usize = 1024 * 1024;
 pub const MAX_INPUT: usize = 32 * MIB;

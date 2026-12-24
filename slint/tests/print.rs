@@ -9,9 +9,10 @@ use maktab_kit::print::{
     system::{JobOptions, Printer},
 };
 use shara2e7_core::{
-    Deck,
+    Box2, Color, Deck, Item, Path as Shape, TextRun, Transform,
     edit::{DeckSession, SlideAspect, SlideLayoutKind, TextParagraph},
 };
+use shara2e7_render::{Ink, Pen, Surface, draw_slide};
 use shara2e7_slint::print::{self, Desktop, Paper};
 use shara2e7_slint::{EditorWindow, PrintState, editor, open_deck};
 use slint::platform::{Key, WindowEvent};
@@ -183,17 +184,153 @@ fn notes_pages_hold_all_that_is_said() {
     }
 }
 
+/// Titles are "Slide A", "Slide B" and so on.
+fn lettered(count: u8) -> DeckSession {
+    shara2e7_slint::document_fonts().unwrap();
+    let mut deck = spoken("Said", false);
+    for index in 1..usize::from(count) {
+        deck.duplicate_slide(index - 1).unwrap();
+    }
+    for index in 0..count {
+        let at = usize::from(index);
+        let title = deck.slides()[at].elements[0].id;
+        let text = format!("Slide {}", char::from(b'A' + index % 26));
+        let line = TextParagraph::plain(&text, 32., false);
+        deck.set_shape_paragraphs(at, title, vec![line]).unwrap();
+    }
+    deck
+}
+
+fn texts(sheets: &[&[&str]]) -> Vec<Vec<String>> {
+    let sheet = |lines: &&[&str]| lines.iter().map(|&line| line.into()).collect();
+    sheets.iter().map(sheet).collect()
+}
+
 #[test]
-fn hidden_slides_are_a_choice() {
-    let mut deck = spoken("", false);
-    deck.duplicate_slide(0).unwrap();
+fn hidden_slides_come_out_only_when_asked_for() {
+    let mut deck = lettered(12);
+    let label = |deck: &DeckSession| {
+        let paper = Paper::of(&deck.to_deck().unwrap(), "hidden");
+        let config = paper.config(false, false);
+        let extra = config.extras.iter().find(|extra| extra.id == "hidden");
+        (extra.map(|e| e.label), config.setup.option("hidden"))
+    };
+    assert_eq!(label(&deck), (None, 0));
+    for (count, english, arabic) in [
+        (1, "Print the hidden slide", "طباعة الشريحة المخفية"),
+        (2, "Print 2 hidden slides", "طباعة الشريحتين المخفيتين"),
+        (3, "Print 3 hidden slides", "طباعة 3 شرائح مخفية"),
+        (11, "Print 11 hidden slides", "طباعة 11 شريحة مخفية"),
+    ] {
+        for index in 0..count {
+            deck.set_slide_hidden(index, true).unwrap();
+        }
+        assert_eq!(label(&deck), (Some((english, arabic)), 0));
+        let paper = Paper::of(&deck.to_deck().unwrap(), "hidden");
+        // For paper and for a PDF.
+        for pdf in [false, true] {
+            let mut setup = paper.config(false, pdf).setup;
+            assert_eq!(build(&paper, &setup).sheets.len(), 12 - count);
+            setup.options.insert("hidden", 1);
+            assert_eq!(build(&paper, &setup).sheets.len(), 12);
+        }
+    }
+    // There is nothing else to print.
+    deck.set_slide_hidden(11, true).unwrap();
+    assert_eq!(label(&deck).1, 1);
+}
+
+/// The numbers a user writes, and those on paper, are those of the slides.
+#[test]
+fn pages_are_named_by_their_slides() {
+    let mut deck = lettered(6);
     deck.set_slide_hidden(1, true).unwrap();
-    let deck = deck.to_deck().unwrap();
-    let paper = Paper::of(&deck, "hidden");
+    let paper = Paper::of(&deck.to_deck().unwrap(), "numbers").at(4);
     let mut setup = paper.config(false, false).setup;
-    assert_eq!(build(&paper, &setup).sheets.len(), 2);
-    setup.options.insert("hidden", 0);
-    assert_eq!(build(&paper, &setup).sheets.len(), 1);
+    setup.pages = "2-4, 6".into();
+    let cases: [(usize, &str, &[&[&str]]); 3] = [
+        (0, "slides", &[&["Slide C"], &["Slide D"], &["Slide F"]]),
+        (
+            1,
+            "notes",
+            &[
+                &["Slide C", "Said", "3"],
+                &["Slide D", "Said", "4"],
+                &["Slide F", "Said", "6"],
+            ],
+        ),
+        (
+            2,
+            "handouts",
+            &[&["Slide C", "3", "Slide D", "4"], &["Slide F", "6"]],
+        ),
+    ];
+    for (what, name, text) in cases {
+        setup.options.insert("what", what);
+        let job = build(&paper, &setup);
+        assert_eq!(job.sheets.len(), text.len(), "{name}");
+        assert!(!job.partial && job.notes.is_empty());
+        keep(&format!("numbers-{name}"), &job, &texts(text));
+    }
+    // Only a hidden one was named.
+    setup.pages = "2".into();
+    let none = paper.build(&setup, &Cancel::default());
+    assert_eq!(none, Err(Error::NoPages));
+
+    setup.options.insert("what", 1);
+    setup.options.insert("which", 1);
+    let job = build(&paper, &setup);
+    assert_eq!(job.sheets.len(), 1);
+    keep(
+        "numbers-current",
+        &job,
+        &texts(&[&["Slide E", "Said", "5"]]),
+    );
+}
+
+/// A slide that was changed is written and read again to be drawn. That
+/// happens once, and not for every choice in the window.
+#[test]
+fn a_large_edited_deck_is_built_once() {
+    let paper = Paper::of_edited(&lettered(200), "large").unwrap();
+    let mut setup = paper.config(false, true).setup;
+    let mut times = Vec::new();
+    for what in [0, 1, 6, 0] {
+        setup.options.insert("what", what);
+        let start = Instant::now();
+        build(&paper, &setup);
+        times.push(start.elapsed());
+    }
+    if let Some(folder) = std::env::var_os("SHARA2E7_PRINT_OUT") {
+        std::fs::create_dir_all(&folder).unwrap();
+        let text = format!("200 edited slides, then notes, handouts and slides: {times:?}\n");
+        std::fs::write(PathBuf::from(folder).join("times.log"), text).unwrap();
+    }
+    assert!(times[3] < times[0], "{times:?}");
+}
+
+struct Nowhere;
+impl Surface for Nowhere {
+    fn push_transform(&mut self, _: Transform) {}
+    fn push_clip(&mut self, _: &Shape, _: bool) {}
+    fn push_opacity(&mut self, _: f32) {}
+    fn pop(&mut self) {}
+    fn fill(&mut self, _: &Shape, _: &Ink, _: bool) {}
+    fn stroke(&mut self, _: &Shape, _: &Ink, _: &Pen) {}
+    fn text(&mut self, _: &TextRun, _: Color) {}
+    fn pixels(&mut self, _: &Arc<[u8]>, _: (u32, u32), _: Box2) {}
+}
+
+/// Hatching in place of a picture is told before printing.
+#[test]
+fn a_missing_picture_is_told() {
+    let mut slide = (*deck(TIDELINE).slide(0).unwrap()).clone();
+    assert!(!draw_slide(&slide, &mut Nowhere, &|| false).unwrap());
+    slide.page.items.push(Item::Placeholder {
+        bounds: Box2::new(10., 10., 100., 80.),
+        reference: "picture".into(),
+    });
+    assert!(draw_slide(&slide, &mut Nowhere, &|| false).unwrap());
 }
 
 static JOBS: Mutex<Vec<(usize, JobOptions)>> = Mutex::new(vec![]);
@@ -289,7 +426,9 @@ fn ctrl_p_prints_and_saves() {
     wait(&ui, |s| {
         !s.get_busy() && s.get_can_print() && s.get_preview().size().width > 0
     });
-    // Keys go to the window and not to the slides.
+    // Keys go to the window and not to the slides, whoever asks for them.
+    ui.invoke_focus_canvas();
+    ui.invoke_resume();
     let count = ui.get_count();
     ui.set_dirty(false);
     ui.window().dispatch_event(WindowEvent::KeyPressed {

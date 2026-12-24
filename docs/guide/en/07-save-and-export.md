@@ -45,8 +45,12 @@ Export writes a copy of the presentation as it is now. The presentation keeps it
 1. Press <kbd>Ctrl+P</kbd>, click **Print** in the toolbar, or click **File** and then **Print…** or **Save as PDF…**.
 2. Look at the pages. They are the pages that will come out.
 3. Under **Print**, choose what goes on the paper: slides, notes pages or handouts.
-4. Choose the printer, copies, pages, paper, scale, sides and color. When the presentation has hidden slides, choose whether they are printed too.
+4. Choose the printer, copies, pages, paper, scale, sides and color. To print only the slide you see, choose **Current slide** under **Slides**.
 5. Click **Print**, or click **Save as PDF** and choose a name.
+
+Under **Pages**, write the numbers of slides, such as `2-4, 6`. This is so for notes pages and handouts too, and the numbers printed on them are those of the slides.
+
+Hidden slides are left out, on paper and in a PDF. To include them, turn on **Print 3 hidden slides**, which names how many there are.
 
 What goes on the paper:
 
@@ -58,6 +62,8 @@ What goes on the paper:
 
 Limits of printing:
 
+- A picture that is not in the file is printed as a striped box. The print window tells you when part of a slide could not be drawn. An embedded object without a preview picture is left out, as on the screen.
+- Slide numbers and dates are printed as they are stored in the file.
 - On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
 - On macOS and Linux, a print job uses one paper size: that of the first page, or the usual paper of the printer if it does not have that size. A larger page becomes smaller to fit.
 - The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a heading, a list or a table.

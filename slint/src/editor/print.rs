@@ -10,11 +10,13 @@ use maktab_kit::print::{
     session::{Config, Extra, Outcome, Printers, System},
     setup::{Orientation, Paper as Sized, Scale},
 };
+use shara2e7_core::edit::DeckSession;
 use shara2e7_core::{Box2, Color, Path as Shape, Slide, TextRun, Transform, plain_lines};
 use shara2e7_render::{Ink, Pen, Surface, draw_slide};
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Points in one pixel of a slide.
 const POINTS: f32 = 0.75;
@@ -25,6 +27,11 @@ const PAGE_EDGE: f32 = 54.;
 const NOTES: f32 = 12.;
 const INK: Paint = Paint::Solid([31, 41, 55, 255]);
 const FRAME: Paint = Paint::Solid([107, 114, 128, 255]);
+/// Below a slide of a handout, for its number.
+const CAPTION: f32 = 16.;
+/// Slides are kept for the next choice up to this much memory. The rest is
+/// built again when it is drawn.
+const KEPT: usize = 256 * 1024 * 1024;
 /// More sheets than this are a mistake.
 const SHEETS: usize = 5000;
 
@@ -53,38 +60,64 @@ struct Outline {
     arabic: bool,
 }
 
+/// The slides that are built already, and their size in memory.
+#[derive(Default)]
+struct Kept {
+    slides: HashMap<usize, Arc<Slide>>,
+    bytes: usize,
+}
+
 /// The slides as they were when the print window opened.
 pub struct Paper {
     pages: Vec<Page>,
     hidden: Vec<bool>,
+    /// The slide on screen.
+    current: usize,
     title: String,
     outlines: Vec<OnceLock<Outline>>,
+    kept: Mutex<Kept>,
 }
 
 impl Paper {
     pub(super) fn new(state: &State, title: impl Into<String>) -> anyhow::Result<Self> {
         let count = state.count();
-        Ok(Self {
-            pages: (0..count)
-                .map(|i| state.page(i))
-                .collect::<anyhow::Result<_>>()?,
-            hidden: (0..count).map(|i| state.is_hidden(i)).collect(),
-            title: title.into(),
-            outlines: (0..count).map(|_| OnceLock::new()).collect(),
-        })
+        let pages: anyhow::Result<_> = (0..count).map(|i| state.page(i)).collect();
+        let hidden = (0..count).map(|i| state.is_hidden(i)).collect();
+        Ok(Self::from(pages?, hidden, title.into()).at(state.index))
+    }
+
+    fn from(pages: Vec<Page>, hidden: Vec<bool>, title: String) -> Self {
+        Self {
+            outlines: pages.iter().map(|_| OnceLock::new()).collect(),
+            pages,
+            hidden,
+            current: 0,
+            title,
+            kept: Mutex::default(),
+        }
+    }
+
+    /// With this slide, counted from 0, on screen.
+    #[must_use]
+    pub fn at(self, current: usize) -> Self {
+        Self { current, ..self }
+    }
+
+    /// Every slide of a presentation as if all of them were edited.
+    #[doc(hidden)]
+    pub fn of_edited(deck: &DeckSession, title: impl Into<String>) -> anyhow::Result<Self> {
+        let page = |i| Ok(Page::Edited(Box::new(deck.single_slide(i)?)));
+        let pages: anyhow::Result<_> = (0..deck.slide_count()).map(page).collect();
+        let hidden = deck.slides().iter().map(|slide| slide.hidden).collect();
+        Ok(Self::from(pages?, hidden, title.into()))
     }
 
     /// Every slide of a presentation as it was opened.
     pub fn of(deck: &shara2e7_core::Deck, title: impl Into<String>) -> Self {
         let count = deck.len();
-        Self {
-            pages: (0..count)
-                .map(|i| Page::Original(deck.clone(), i))
-                .collect(),
-            hidden: (0..count).map(|i| deck.is_hidden(i)).collect(),
-            title: title.into(),
-            outlines: (0..count).map(|_| OnceLock::new()).collect(),
-        }
+        let page = |i| Page::Original(deck.clone(), i);
+        let hidden = (0..count).map(|i| deck.is_hidden(i)).collect();
+        Self::from((0..count).map(page).collect(), hidden, title.into())
     }
 
     /// What the print window offers. A PDF starts with sheets as large as the
@@ -108,21 +141,63 @@ impl Paper {
                 ("Handouts, 9 slides", "نشرات، 9 شرائح في الصفحة"),
             ],
         });
-        if self.hidden.contains(&true) {
+        if self.pages.len() > 1 {
+            config.extras.push(Extra {
+                id: "which",
+                label: ("Slides", "الشرائح"),
+                choices: vec![
+                    ("All slides", "كل الشرائح"),
+                    ("Current slide", "الشريحة الحالية"),
+                ],
+            });
+        }
+        let hidden = self.hidden.iter().filter(|&&hidden| hidden).count();
+        if hidden > 0 {
             config.extras.push(Extra {
                 id: "hidden",
-                label: ("Hidden slides", "الشرائح المخفية"),
+                label: hidden_label(hidden),
                 choices: Vec::new(),
             });
-            config.setup.options.insert("hidden", 1);
+            // What was hidden from the audience comes out only when asked for,
+            // unless there is nothing else.
+            let only = usize::from(hidden == self.pages.len());
+            config.setup.options.insert("hidden", only);
         }
         config
     }
 
+    /// A slide, built once while the window is open. An edited one takes a
+    /// while, since its part of the presentation is written and read again.
     fn slide(&self, index: usize) -> Result<Arc<Slide>> {
-        self.pages[index]
+        let kept = || self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slide) = kept().slides.get(&index) {
+            return Ok(Arc::clone(slide));
+        }
+        let slide = self.pages[index]
             .slide()
-            .map_err(|error| Error::Document(format!("{error:#}")))
+            .map_err(|error| Error::Document(format!("{error:#}")))?;
+        let bytes = slide.weight();
+        let mut kept = kept();
+        if kept.bytes + bytes <= KEPT && kept.slides.insert(index, Arc::clone(&slide)).is_none() {
+            kept.bytes += bytes;
+        }
+        Ok(slide)
+    }
+
+    /// The slides to print, in the order they were asked for. The numbers the
+    /// user writes are those of the slides, whatever goes on a sheet.
+    fn chosen(&self, setup: &Setup) -> Result<Vec<usize>> {
+        if setup.option("which") == 1 {
+            return Ok(vec![self.current]);
+        }
+        let mut chosen = setup.selected(self.pages.len())?;
+        if setup.option("hidden") == 0 {
+            chosen.retain(|&index| !self.hidden[index]);
+        }
+        if chosen.is_empty() {
+            return Err(Error::NoPages);
+        }
+        Ok(chosen)
     }
 
     fn outline(&self, index: usize) -> Result<&Outline> {
@@ -172,13 +247,61 @@ struct Leaf {
     parts: Vec<Part>,
 }
 
-/// The number at the foot of notes and handouts.
-fn numbered(parts: &mut Vec<Part>, number: usize, size: (f32, f32)) {
-    let (lines, _) = plain_lines(&number.to_string(), 9., size.0);
+/// The number of a slide, in the middle around `x` and below `y`.
+fn numbered(parts: &mut Vec<Part>, index: usize, (x, y): (f32, f32)) {
+    let (lines, _) = plain_lines(&(index + 1).to_string(), 9., 100.);
     if let Some(line) = lines.into_iter().next() {
         let width: f32 = line.run.line.glyphs.iter().map(|g| g.advance).sum();
-        let at = ((size.0 - width) / 2. - line.run.x, size.1 - EDGE - 9.);
-        parts.push(Part::Text(line.run, at));
+        parts.push(Part::Text(line.run, (x - width / 2. - line.run.x, y)));
+    }
+}
+
+/// How many hidden slides the switch adds. The words of the print window last
+/// as long as the app, and there are only as many as there are slides.
+fn hidden_label(count: usize) -> (&'static str, &'static str) {
+    static KNOWN: Mutex<Vec<(usize, (&'static str, &'static str))>> = Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, label)) = known.iter().find(|(n, _)| *n == count) {
+        return *label;
+    }
+    let english = match count {
+        1 => "Print the hidden slide".to_string(),
+        n => format!("Print {n} hidden slides"),
+    };
+    let arabic = match (count, count % 100) {
+        (1, _) => "طباعة الشريحة المخفية".to_string(),
+        (2, _) => "طباعة الشريحتين المخفيتين".into(),
+        (n, 3..=10) => format!("طباعة {n} شرائح مخفية"),
+        (n, _) => format!("طباعة {n} شريحة مخفية"),
+    };
+    let label: (&'static str, &'static str) = (english.leak(), arabic.leak());
+    known.push((count, label));
+    label
+}
+
+/// What to tell when slides are missing, in English and Arabic.
+fn left_out(missing: &[usize]) -> Option<(String, String)> {
+    // More would fill the window.
+    const SHOWN: usize = 12;
+    let list = |comma: &str| {
+        let shown = missing.iter().take(SHOWN);
+        let numbers: Vec<_> = shown.map(|index| (index + 1).to_string()).collect();
+        let more = if missing.len() > SHOWN { "…" } else { "" };
+        numbers.join(comma) + more
+    };
+    match missing {
+        [] => None,
+        [_] => Some((
+            format!("Slide {} could not be prepared and is left out.", list("")),
+            format!("تعذّر تجهيز الشريحة {}، فتُركت.", list("")),
+        )),
+        _ => Some((
+            format!(
+                "Slides that could not be prepared are left out: {}.",
+                list(", ")
+            ),
+            format!("تعذّر تجهيز هذه الشرائح، فتُركت: {}.", list("، ")),
+        )),
     }
 }
 
@@ -285,7 +408,7 @@ impl Sheets<'_> {
             self.partial.set(self.partial.get() | !whole);
             let mut end = |parts: &mut Vec<Part>| {
                 let mut parts = std::mem::take(parts);
-                numbered(&mut parts, leaves.len() + 1, size);
+                numbered(&mut parts, index, (size.0 / 2., size.1 - EDGE - 9.));
                 leaves.push(Leaf { size, parts });
             };
             for line in lines {
@@ -330,7 +453,7 @@ impl Sheets<'_> {
             (size.1 - top - bottom - GAP * (rows - 1) as f32) / rows as f32,
         );
         let mut leaves = Vec::new();
-        for (number, slides) in self.chosen.chunks(each).enumerate() {
+        for slides in self.chosen.chunks(each) {
             let mut parts = Vec::new();
             for (place, &index) in slides.iter().enumerate() {
                 cancel.check()?;
@@ -340,21 +463,22 @@ impl Sheets<'_> {
                 let side = |col: usize| if self.arabic { columns - 1 - col } else { col };
                 let x = |col: usize| left + side(col) as f32 * (cell.0 + GAP);
                 let y = top + row as f32 * (cell.1 + GAP);
-                let fit = scaled(slide, cell, Scale::Fit);
-                let scale = scaled(slide, cell, self.setup.scale).min(fit);
+                let room = (cell.0, cell.1 - CAPTION);
+                let fit = scaled(slide, room, Scale::Fit);
+                let scale = scaled(slide, room, self.setup.scale).min(fit);
                 let drawn = (slide.0 * scale, slide.1 * scale);
+                let above = y + (room.1 - drawn.1) / 2.;
                 parts.push(Part::Slide {
                     index,
-                    at: (
-                        x(col) + (cell.0 - drawn.0) / 2.,
-                        y + (cell.1 - drawn.1) / 2.,
-                    ),
+                    at: (x(col) + (cell.0 - drawn.0) / 2., above),
                     scale: scale * POINTS,
                     framed: true,
                 });
+                let below = (x(col) + cell.0 / 2., above + drawn.1 + 3.);
+                numbered(&mut parts, index, below);
                 if lined {
                     let step = 24.;
-                    let first = y + (cell.1 - drawn.1) / 2. + step;
+                    let first = above + step;
                     let mut at = first;
                     while at <= (first + drawn.1 - step).max(first + 4. * step) && at < y + cell.1 {
                         parts.push(Part::Rule((x(1), at), cell.0));
@@ -362,7 +486,6 @@ impl Sheets<'_> {
                     }
                 }
             }
-            numbered(&mut parts, number + 1, size);
             leaves.push(Leaf { size, parts });
         }
         Ok(leaves)
@@ -417,6 +540,8 @@ impl Pages for Laid<'_> {
 
     fn bookmarks(&self) -> Vec<Bookmark> {
         let mut marks = Vec::new();
+        // Long notes and a slide that is printed twice are there once.
+        let mut seen = HashSet::new();
         for (page, leaf) in self.leaves.iter().enumerate() {
             for part in &leaf.parts {
                 let Part::Slide {
@@ -427,6 +552,9 @@ impl Pages for Laid<'_> {
                 else {
                     continue;
                 };
+                if !seen.insert(*index) {
+                    continue;
+                }
                 let title = match self.sheets.paper.outline(*index) {
                     Ok(o) if !o.title.is_empty() => o.title.clone(),
                     _ if self.sheets.arabic => format!("شريحة {}", index + 1),
@@ -495,17 +623,28 @@ impl Laid<'_> {
 
 impl Source for Paper {
     fn build(&self, setup: &Setup, cancel: &Cancel) -> Result<Printout> {
-        let with_hidden = setup.option("hidden") == 1;
-        let chosen: Vec<usize> = (0..self.pages.len())
-            .filter(|&i| with_hidden || !self.hidden[i])
-            .collect();
-        if chosen.is_empty() {
-            return Err(Error::NoPages);
-        }
+        let mut chosen = self.chosen(setup)?;
+        cancel.check()?;
+        // Paper must not show the fonts that stand in at the start.
+        shara2e7_core::wait_for_fonts();
         let mut votes = 0;
+        let mut missing = Vec::new();
+        let mut failed = None;
         for &index in &chosen {
             cancel.check()?;
-            votes += if self.outline(index)?.arabic { 1 } else { -1 };
+            match self.outline(index) {
+                Ok(outline) => votes += if outline.arabic { 1 } else { -1 },
+                // One damaged slide does not keep the others from the paper.
+                Err(error) => {
+                    tracing::warn!(slide = index + 1, %error, "a slide is left out");
+                    missing.push(index);
+                    failed = Some(error);
+                }
+            }
+        }
+        chosen.retain(|index| !missing.contains(index));
+        if let Some(error) = failed.filter(|_| chosen.is_empty()) {
+            return Err(error);
         }
         let arabic = votes > 0;
         let sheets = Sheets {
@@ -530,17 +669,15 @@ impl Source for Paper {
             language: arabic.then(|| "ar".into()),
             app: "Shara2e7".into(),
         };
-        // The sheets have their size and margins already.
-        let whole = Setup {
-            pages: setup.pages.clone(),
-            ..Setup::default()
-        };
+        // The sheets have their slides, size and margins already.
+        let whole = Setup::default();
         let laid = Laid {
             sheets: &sheets,
             leaves,
         };
         let mut printout = compose(&info, &laid, &whole, cancel)?;
-        printout.partial |= sheets.partial.get();
+        printout.partial |= sheets.partial.get() || !missing.is_empty();
+        printout.notes.extend(left_out(&missing));
         Ok(printout)
     }
 }

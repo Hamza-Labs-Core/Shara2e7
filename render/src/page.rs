@@ -135,7 +135,9 @@ impl Walker<'_> {
             Item::Text(t) => self.items(&LocalText.layout(t)?, depth + 1)?,
             // Slides hold their pictures as pixels.
             Item::Svg(_) => self.partial = true,
+            // Hatching stands for a picture that is not in the file.
             Item::Placeholder { bounds, .. } => {
+                self.partial = true;
                 let hatch = Fill::Hatch {
                     foreground: [176, 185, 196, 255],
                     background: [240, 243, 247, 255],
