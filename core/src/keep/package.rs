@@ -896,8 +896,10 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
         .descendants()
         .filter(|n| n.tag() == "section")
         .map(|n| n.child("sldIdLst"))
+        // One without a list has no slides.
+        .filter(Node::is_element)
         .collect();
-    if lists.is_empty() || lists.iter().any(|n| !n.is_element()) || old == order {
+    if lists.is_empty() || old == order {
         return;
     }
     let own: Vec<Option<usize>> = order
@@ -908,14 +910,24 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
                 .position(|list| list.children().any(|n| plain(n, "id") == number))
         })
         .collect();
-    // The longest run of slides whose sections are in order stays.
-    let mut best: Vec<(usize, Option<usize>)> = vec![];
+    let was: Vec<Option<usize>> = order
+        .iter()
+        .map(|number| old.iter().position(|known| known == number))
+        .collect();
+    // The longest run of slides whose sections are in order stays: of several,
+    // the one with the most slides that still follow each other as before.
+    let mut best: Vec<((usize, usize), Option<usize>)> = vec![];
     for (i, section) in own.iter().enumerate() {
+        let after = |j: usize| {
+            let (length, kept) = best[j].0;
+            (length + 1, kept + usize::from(was[j] < was[i]))
+        };
         let before = (0..i)
             .filter(|j| section.is_some() && own[*j].is_some() && own[*j] <= *section)
-            .max_by_key(|j| best[*j].0);
-        let length = usize::from(section.is_some()) + before.map_or(0, |j| best[j].0);
-        best.push((length, before));
+            .max_by_key(|j| after(*j));
+        let alone = (usize::from(section.is_some()), 0);
+        let score = before.map_or(alone, after);
+        best.push((score, before));
     }
     let mut stays = vec![false; own.len()];
     let mut at = (0..own.len())
