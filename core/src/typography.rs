@@ -170,13 +170,30 @@ pub struct TextLine {
     /// bullet or number.
     pub paragraph: usize,
     pub start: usize,
-    x: f32,
-    top: f32,
-    height: f32,
-    line: nosos_text::Line,
-    turned: Transform,
+    pub(crate) x: f32,
+    pub(crate) top: f32,
+    pub(crate) height: f32,
+    pub(crate) line: nosos_text::Line,
+    pub(crate) turned: Transform,
 }
 impl TextLine {
+    /// A box on the slide, from its distance to the left of the line.
+    pub(crate) fn placed(&self, x: f32, top: f32, w: f32, h: f32) -> Box2 {
+        let mut ends = [(x, top), (x + w, top + h)]
+            .map(|(x, y)| usvg::tiny_skia_path::Point::from_xy(self.x + x, y));
+        self.turned.map_points(&mut ends);
+        let [a, b] = ends;
+        let (left, top) = (a.x.min(b.x), a.y.min(b.y));
+        Box2::new(left, top, a.x.max(b.x) - left, a.y.max(b.y) - top)
+    }
+
+    /// A point of the slide from the left of the line, before it was turned.
+    pub(crate) fn inside(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let mut at = usvg::tiny_skia_path::Point::from_xy(x, y);
+        self.turned.invert()?.map_point(&mut at);
+        Some((at.x - self.x, at.y))
+    }
+
     /// Where a part of the text is on the slide. Turned text gets the upright
     /// box around it.
     pub fn areas(&self, part: std::ops::Range<usize>) -> impl Iterator<Item = Box2> {
@@ -329,6 +346,19 @@ impl PlacedLine {
     }
 }
 
+/// Where a line without letters is, for the caret in it.
+fn blank_line(size: f32, rtl: bool) -> nosos_text::Line {
+    nosos_text::Line {
+        metrics: nosos_text::Metrics {
+            ascent: size * 0.9,
+            descent: size * 0.25,
+            ..Default::default()
+        },
+        rtl,
+        ..Default::default()
+    }
+}
+
 fn space_advance(style: Style) -> f32 {
     let Some(face) = style.font.try_face() else {
         return style.size * 0.28;
@@ -363,6 +393,24 @@ pub fn layout(
         let text = &p.text;
         budget.spend(text.len() * 256 + 128)?;
         if text.is_empty() {
+            let line = blank_line(p.size, p.rtl);
+            let side = match p.align.as_str() {
+                "ctr" | "center" => 0.5,
+                "r" | "right" => 1.,
+                "l" | "left" => 0.,
+                "end" if !p.rtl => 1.,
+                "end" => 0.,
+                _ if p.rtl => 1.,
+                _ => 0.,
+            };
+            lines.push(PlacedLine {
+                para: i,
+                x: b.x + col as f32 * width + p.margin + available * side,
+                y: h + line.metrics.ascent,
+                span_offset: 0,
+                start: Some(0),
+                line,
+            });
             h += p.spacing.unwrap_or(p.size * p.leading) + p.after;
             continue;
         }
@@ -496,6 +544,7 @@ pub fn layout(
                 } else {
                     col_left + p.margin + p.indent
                 };
+                let end = if p.rtl { bx } else { bx + visible_w };
                 lines.push(PlacedLine {
                     para: i,
                     x: bx,
@@ -503,6 +552,19 @@ pub fn layout(
                     span_offset: 0,
                     start: None,
                     line: b_line,
+                });
+                // What is typed beside the bullet starts there.
+                let gap = space_advance(Style {
+                    size: p.size,
+                    ..Default::default()
+                });
+                lines.push(PlacedLine {
+                    para: i,
+                    x: if p.rtl { end - gap } else { end + gap },
+                    y: h + ascent,
+                    span_offset: 0,
+                    start: Some(p.bullet_end),
+                    line: blank_line(p.size, p.rtl),
                 });
                 h += advance;
             }

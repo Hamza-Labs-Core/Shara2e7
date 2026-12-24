@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-core"
 edition="2024"
-version = "0.1.30"
+version = "0.1.31"
 license = "MPL-2.0"
 
 [features]
@@ -20,6 +20,7 @@ base64="0.22"
 image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp","webp"]}
 
 svgtypes="0.16"
+unicode-segmentation="1"
 png="0.18"
 jpeg-decoder={version="0.3",default-features=false}
 
