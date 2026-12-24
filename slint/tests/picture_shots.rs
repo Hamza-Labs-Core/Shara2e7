@@ -249,6 +249,27 @@ fn text_format(dir: &Path, docs: &Path) {
             },
         );
         shoot(&ui, dir, &format!("spacing-{lang}"));
+        escape(&ui);
+        ui.invoke_action(Command::Blank);
+        settle(&ui);
+        // Letters that Calibri's stand-in draws as one, and a number beside
+        // joined letters. Each is normal and very loose.
+        for (text, spacing, y) in [
+            ("Presentation titles", 96, 60.),
+            ("Presentation titles", 98, 150.),
+            ("ميناء 2026", 96, 240.),
+            ("ميناء 2026", 98, 330.),
+        ] {
+            ui.invoke_action(Command::TextBox);
+            ui.invoke_text_changed(text.into());
+            ui.invoke_bounds(100., y, 640., 80.);
+            let format = TextFormat::get(&ui);
+            for (kind, value) in [("size", "32"), ("latin", "Calibri")] {
+                assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
+            }
+            ui.invoke_palette_run(spacing);
+        }
+        shoot(&ui, dir, &format!("spacing-ligatures-{lang}"));
         ui.hide().unwrap();
     }
 }
