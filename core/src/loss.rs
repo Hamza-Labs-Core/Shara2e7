@@ -556,14 +556,26 @@ impl Scan<'_> {
                     continue;
                 }
             }
-            let formatted = n.child("txBody").descendants().any(|n| {
-                matches!(n.tag(), "fld" | "br")
-                    || (matches!(n.tag(), "pPr" | "rPr")
-                        && (elements(n).next().is_some()
-                            || n.attributes().any(|a| {
-                                !matches!(a.name(), "lang" | "altLang" | "dirty" | "err")
-                            })))
-            });
+            // The writer gives a line in Arabic its direction again.
+            let own = |n: N| {
+                n.tag() == "pPr"
+                    && n.parent().is_some_and(|line| {
+                        let direction = crate::keep::direction(&crate::keep::spoken(line));
+                        n.document().input_text()[n.range()] == *direction
+                    })
+            };
+            let formatted = n
+                .child("txBody")
+                .descendants()
+                .filter(|n| !own(*n))
+                .any(|n| {
+                    matches!(n.tag(), "fld" | "br")
+                        || (matches!(n.tag(), "pPr" | "rPr")
+                            && (elements(n).next().is_some()
+                                || n.attributes().any(|a| {
+                                    !matches!(a.name(), "lang" | "altLang" | "dirty" | "err")
+                                })))
+                });
             if formatted {
                 self.lost(LossKind::NotesFormat);
             }

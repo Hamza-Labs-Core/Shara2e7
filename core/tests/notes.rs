@@ -78,7 +78,11 @@ fn save(name: &str, s: &DeckSession) -> Parts {
 
 /// The notes in the file after they were changed to this.
 fn edited(name: &str, notes: &str) -> (String, DeckSession) {
-    let mut s = read(&file());
+    edited_in(&file(), name, notes)
+}
+
+fn edited_in(parts: &Parts, name: &str, notes: &str) -> (String, DeckSession) {
+    let mut s = read(parts);
     s.set_slide_notes(0, notes.into()).unwrap();
     let saved = save(&format!("notes-{name}.pptx"), &s);
     assert_eq!(read(&saved).slides()[0].notes, notes, "{name}");
@@ -143,6 +147,98 @@ fn new_and_deleted_lines_leave_the_others_alone() {
 
     let (xml, s) = edited("empty", "");
     assert!(!xml.contains("<a:r>") && !xml.contains("<a:fld"));
+    assert_eq!(s.losses(), []);
+}
+
+#[test]
+fn words_between_two_edits_keep_their_look() {
+    let new = TEXT.replace("Say hello now", "Please say hello today");
+    let (xml, s) = edited("two", &new);
+    assert!(xml.contains(&run(BOLD, "hello")), "{xml}");
+    assert_eq!(s.losses(), []);
+    // Every other line changes, and the second one is joined to the third.
+    let new = "We say hello today\nTides Boats\nقل مرحبًا الآن\nOn page 7 again";
+    let (xml, s) = edited("every", new);
+    assert!(xml.contains(&run(BOLD, "hello")), "{xml}");
+    assert_eq!(xml.matches(LIST).count(), 1);
+    assert_eq!(xml.matches(ARABIC).count(), 1);
+    assert!(!xml.contains("<a:br>") && xml.contains("type=\"slidenum\""));
+    assert_eq!(s.losses(), []);
+}
+
+#[test]
+fn a_new_line_between_two_of_a_paragraph_is_in_it_too() {
+    let (xml, _) = edited("between", &TEXT.replace("Tides\n", "Tides\nNets\n"));
+    assert_eq!(xml.matches(LIST).count(), 1, "{xml}");
+    assert_eq!(xml.matches(BREAK).count(), 2);
+    assert_eq!(xml.matches("<a:p>").count(), 4);
+}
+
+#[test]
+fn a_new_line_goes_the_way_of_its_first_letter() {
+    let list = r#"<a:pPr marL="171450" indent="-171450" "#;
+    for (name, after, line, starts) in [
+        ("arabic-in-list", "Boats\n", "شباك", Some(list)),
+        ("english-in-arabic", "قل مرحبًا\n", "Nets", None),
+        ("number-in-arabic", "قل مرحبًا\n", "12", Some(ARABIC)),
+    ] {
+        let new = TEXT.replace(after, &format!("{after}{line}\n"));
+        let (xml, _) = edited(name, &new);
+        let paragraph = xml
+            .split("<a:p>")
+            .find(|p| p.contains(&format!(">{line}<")))
+            .unwrap();
+        let right = paragraph.contains(r#"rtl="1""#);
+        assert_eq!(right, starts.is_some(), "{name} {paragraph}");
+        assert_eq!(right, paragraph.contains(r#"algn="r""#), "{name}");
+        if let Some(starts) = starts {
+            assert!(paragraph.starts_with(starts), "{name} {paragraph}");
+        }
+    }
+}
+
+#[test]
+fn a_link_stays_with_its_own_words() {
+    let mut parts = file();
+    let plain = r#"<a:rPr lang="en-US"/><a:t>Tides"#;
+    let link = r#"<a:hlinkClick r:id="rId9"/>"#;
+    let linked = format!(r#"<a:rPr lang="en-US">{link}</a:rPr><a:t>Tides"#);
+    let xml = text(&parts, NOTES);
+    assert!(xml.contains(plain));
+    parts.insert(NOTES.into(), xml.replace(plain, &linked).into_bytes());
+    let rels = "ppt/notesSlides/_rels/notesSlide1.xml.rels";
+    let xml = text(&parts, rels).replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/tides" TargetMode="External"/></Relationships>"#,
+    );
+    parts.insert(rels.into(), xml.into_bytes());
+    for (name, words, links) in [
+        // Two edits around it, and a letter in it.
+        ("link-two", "The Tides today", 1),
+        ("link-letter", "Tide", 1),
+        ("link-replaced", "Ferries", 0),
+    ] {
+        let new = TEXT.replace("Tides", words);
+        let (xml, _) = edited_in(&parts, name, &new);
+        assert_eq!(xml.matches(link).count(), links, "{name} {xml}");
+    }
+}
+
+#[test]
+fn a_field_stays_only_as_a_whole() {
+    for (name, new) in [
+        ("slide", "Slide 8"),
+        ("longer", "Page 17"),
+        ("point", "Page 1.7"),
+    ] {
+        let (xml, s) = edited(&format!("field-{name}"), &TEXT.replace("Page 7", new));
+        assert!(!xml.contains("<a:fld"), "{name} {xml}");
+        let losses = s.losses();
+        assert_eq!(losses.len(), 1, "{name}");
+        assert_eq!(losses[0].kind, LossKind::Fields);
+    }
+    let (xml, s) = edited("field-joined", &TEXT.replace("\nPage 7", " Page 7"));
+    assert!(xml.contains("type=\"slidenum\""), "{xml}");
     assert_eq!(s.losses(), []);
 }
 

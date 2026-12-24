@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Which letters of the new notes were there before. Words are compared, over
+//! all the notes, and the end of a line is a word of its own.
+use std::{collections::HashMap, hash::Hash, ops::Range};
+
+/// How many pairs of words, or of lines, are compared at most.
+const MOST: usize = 4_000_000;
+
+struct Word {
+    at: Range<usize>,
+    id: usize,
+    weight: u32,
+}
+
+/// A number for each different thing.
+fn number<T: Hash + Eq>(known: &mut HashMap<T, usize>, thing: T) -> usize {
+    let next = known.len();
+    *known.entry(thing).or_insert(next)
+}
+
+fn words<'a>(text: &'a [char], known: &mut HashMap<&'a [char], usize>) -> Vec<Word> {
+    let mut out = vec![];
+    let mut start = 0;
+    while start < text.len() {
+        let letters = text[start..].iter().take_while(|c| c.is_alphanumeric());
+        let long = letters.count();
+        let at = start..start + long.max(1);
+        start = at.end;
+        out.push(Word {
+            id: number(known, &text[at.clone()]),
+            // A space that is the same says little.
+            weight: match text[at.start] {
+                _ if long > 0 => 64,
+                '\n' => 8,
+                _ => 1,
+            },
+            at,
+        });
+    }
+    out
+}
+
+/// The things that both have in the same order, as many as possible.
+fn common(a: &[usize], b: &[usize], weight: impl Fn(usize) -> u32) -> Vec<(usize, usize)> {
+    let width = b.len() + 1;
+    let mut best = vec![0_u32; (a.len() + 1) * width];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            best[i * width + j] = if a[i] == b[j] {
+                best[(i + 1) * width + j + 1].saturating_add(weight(i))
+            } else {
+                best[(i + 1) * width + j].max(best[i * width + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut out = vec![];
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            out.push((i, j));
+            (i, j) = (i + 1, j + 1);
+        } else if best[(i + 1) * width + j] >= best[i * width + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+struct Follow {
+    /// Where each new letter was before.
+    was: Vec<Option<usize>>,
+    /// How many pairs may still be compared.
+    left: usize,
+}
+
+impl Follow {
+    fn found(&mut self, a: &[Word], b: &[Word]) {
+        for (a, b) in a.iter().zip(b) {
+            for (from, to) in a.at.clone().zip(b.at.clone()) {
+                self.was[to] = Some(from);
+            }
+        }
+    }
+
+    fn may(&mut self, a: usize, b: usize) -> bool {
+        let left = self.left.checked_sub(a.saturating_mul(b));
+        self.left = left.unwrap_or(self.left);
+        left.is_some()
+    }
+
+    fn compare(&mut self, a: &[Word], b: &[Word], lines: bool) {
+        let same = |(a, b): &(&Word, &Word)| a.id == b.id;
+        let head = a.iter().zip(b).take_while(same).count();
+        self.found(&a[..head], &b[..head]);
+        let (a, b) = (&a[head..], &b[head..]);
+        let ends = a.iter().rev().zip(b.iter().rev());
+        let tail = ends.take_while(same).count();
+        let (a, more_a) = a.split_at(a.len() - tail);
+        let (b, more_b) = b.split_at(b.len() - tail);
+        self.found(more_a, more_b);
+        if a.is_empty() || b.is_empty() {
+            return;
+        }
+        if self.may(a.len(), b.len()) {
+            let ids = |words: &[Word]| words.iter().map(|w| w.id).collect::<Vec<_>>();
+            for (i, j) in common(&ids(a), &ids(b), |i| a[i].weight) {
+                self.found(&a[i..=i], &b[j..=j]);
+            }
+        } else if lines {
+            self.compare_lines(a, b);
+        }
+    }
+
+    /// For long notes: whole lines first, and words only between them.
+    fn compare_lines(&mut self, a: &[Word], b: &[Word]) {
+        let mut known = HashMap::new();
+        // Its number, and its words.
+        let mut split = |words: &[Word]| -> (Vec<usize>, Vec<Range<usize>>) {
+            let mut end = 0;
+            let lines = words.split_inclusive(|word| word.weight == 8);
+            lines
+                .map(|line| {
+                    end += line.len();
+                    let ids: Vec<_> = line.iter().map(|word| word.id).collect();
+                    (number(&mut known, ids), end - line.len()..end)
+                })
+                .unzip()
+        };
+        let ((a_ids, a_at), (b_ids, b_at)) = (split(a), split(b));
+        if !self.may(a_ids.len(), b_ids.len()) {
+            return;
+        }
+        let long = |i: usize| u32::try_from(a_at[i].len()).unwrap_or(u32::MAX);
+        let (mut i, mut j) = (0, 0);
+        for (x, y) in common(&a_ids, &b_ids, long) {
+            let (x, y) = (a_at[x].clone(), b_at[y].clone());
+            self.compare(&a[i..x.start], &b[j..y.start], false);
+            (i, j) = (x.end, y.end);
+            self.found(&a[x], &b[y]);
+        }
+        self.compare(&a[i..], &b[j..], false);
+    }
+}
+
+/// Where each letter of the new text was in the old one, by whole words.
+pub(super) fn same_words(old: &[char], new: &[char]) -> Vec<Option<usize>> {
+    let mut known = HashMap::new();
+    let (a, b) = (words(old, &mut known), words(new, &mut known));
+    let mut follow = Follow {
+        was: vec![None; new.len()],
+        left: MOST,
+    };
+    follow.compare(&a, &b, true);
+    follow.was
+}
+
+/// What was replaced, and by what. One of both can be empty.
+pub(super) fn gaps(was: &[Option<usize>], old: usize) -> Vec<(Range<usize>, Range<usize>)> {
+    let mut out = vec![];
+    let (mut i, mut j) = (0, 0);
+    let end = std::iter::once((was.len(), Some(old)));
+    for (at, from) in was.iter().copied().enumerate().chain(end) {
+        if let Some(from) = from {
+            if from > i || at > j {
+                out.push((i..from, j..at));
+            }
+            (i, j) = (from + 1, at + 1);
+        }
+    }
+    out
+}
+
+/// The parts of some text that are on lines of their own.
+pub(super) fn lines(text: &[char], at: Range<usize>) -> Vec<Range<usize>> {
+    let mut start = at.start;
+    let parts = text[at].split(|c| *c == '\n');
+    parts
+        .map(|part| {
+            let line = start..start + part.len();
+            start = line.end + 1;
+            line
+        })
+        .collect()
+}
+
+/// A word that is spelled a little differently is still the same one. Only
+/// letters that are `plain` in the old text can be found this way.
+pub(super) fn spelled(
+    old: &[char],
+    new: &[char],
+    was: &mut [Option<usize>],
+    plain: impl Fn(usize) -> bool,
+) {
+    for (a, b) in gaps(was, old.len()) {
+        for (a, b) in lines(old, a).into_iter().zip(lines(new, b)) {
+            let same = |(i, j): &(usize, usize)| old[*i] == new[*j] && plain(*i);
+            let head = a.clone().zip(b.clone()).take_while(same).count();
+            let ends = (a.start + head..a.end).rev();
+            let ends = ends.zip((b.start + head..b.end).rev());
+            let tail = ends.take_while(same).count();
+            if (head + tail) * 2 < a.len().max(b.len()) {
+                continue;
+            }
+            for k in 0..head {
+                was[b.start + k] = Some(a.start + k);
+            }
+            for k in 1..=tail {
+                was[b.end - k] = Some(a.end - k);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(old: &str, new: &str) -> String {
+        let [old, new] = [old, new].map(|s| s.chars().collect::<Vec<_>>());
+        let was = same_words(&old, &new);
+        let mut last = None;
+        for from in was.iter().flatten() {
+            assert!(last < Some(*from));
+            last = Some(*from);
+        }
+        let letters = new.iter().zip(&was);
+        letters
+            .map(|(c, was)| match was {
+                Some(from) => {
+                    assert_eq!(old[*from], *c);
+                    *c
+                }
+                None => '_',
+            })
+            .collect()
+    }
+
+    #[test]
+    fn words_are_found_between_others() {
+        assert_eq!(
+            kept("Say hello now", "Please say hello today"),
+            "______ ____hello _____"
+        );
+        assert_eq!(kept("Page 7", "Page 17"), "Page __");
+        assert_eq!(kept("A\nB", "A B"), "A_B");
+        assert_eq!(kept("", "A"), "_");
+        assert_eq!(kept("A", ""), "");
+    }
+
+    #[test]
+    fn long_notes_are_compared_by_lines() {
+        let line = |i: usize| format!("Line {i} of the tides\n");
+        let old: String = (0..1500).map(line).collect();
+        // Something else at the start, in the middle and at the end.
+        let new: String = (0..1500)
+            .map(|i| match i {
+                0 | 750 | 1499 => format!("Row {i} of the tides\n"),
+                _ => line(i),
+            })
+            .collect();
+        assert_eq!(kept(&old, &new), new.replace("Row", "___"));
+        // Nothing in common, and far too much to compare.
+        let old: String = (0..9000).map(|i| format!("a{i}\n\n")).collect();
+        let new: String = (0..9000).map(|i| format!("b{i}\n.\n")).collect();
+        assert_eq!(kept(&old, &new).len(), new.len());
+    }
+}
