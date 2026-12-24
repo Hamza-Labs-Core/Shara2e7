@@ -142,7 +142,7 @@ fn editor_buttons_are_named_in_both_languages() {
 }
 
 #[test]
-fn editor_close_dialog_cancel_is_an_icon() {
+fn editor_close_dialog_cancel_closes_it() {
     let ui = editor_window();
     ui.set_more_open(true);
     ui.set_ui_rtl(false);

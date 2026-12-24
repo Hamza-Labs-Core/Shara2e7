@@ -1969,8 +1969,7 @@ export component EditorWindow inherits Window {
                                 trigger => { if !root.update-installing { if root.save-question { root.quick-save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
-                            if root.save-question: Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
-                            if !root.save-question: IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; clicked => { root.cancel-dialog(); } }
+                            Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
                         }
                     }
                 }
@@ -2087,7 +2086,8 @@ export component EditorWindow inherits Window {
                             height: 30px; gap: 8px;
                             if root.link != "": Tool { primary: true; label: root.ui-rtl ? "فتح في المتصفح" : "Open in browser"; trigger => { root.answer(true); } }
                             if root.link == "": Tool { ghost: true; label: root.ui-rtl ? "الشيفرة المصدرية والرخص" : "Source code and licenses"; trigger => { root.link = "https://github.com/Hamza-Labs-Core/Shara2e7"; } }
-                            IconButton { icon: AppIcons.close; text: root.link != "" ? (root.ui-rtl ? "إلغاء" : "Cancel") : (root.ui-rtl ? "إغلاق" : "Close"); clicked => { root.answer(false); } }
+                            if root.link != "": Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.answer(false); } }
+                            if root.link == "": IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إغلاق" : "Close"; clicked => { root.answer(false); } }
                         }
                     }
                 }
