@@ -8,6 +8,7 @@ use slint::{ComponentHandle, Global, ModelRc, VecModel};
 const SIZES: std::ops::RangeInclusive<f32> = 4.0..=400.0;
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
+    crate::screen::install(ui);
     let format = TextFormat::get(ui);
     format.on_hex(|c| hex(c).into());
     format.on_typed(|text| match colour(&text) {
@@ -109,7 +110,7 @@ impl State {
         if let Change::Colour(kind, colour) = change {
             return self.recolour(kind, colour);
         }
-        self.paragraphs(false, |lines| {
+        self.letters(false, |lines| {
             for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
                 match &change {
                     Change::Latin(name) => run.font.latin = Some(name.as_str().into()),
@@ -136,7 +137,7 @@ impl State {
                 let value = like(Some(slide.background));
                 self.deck.set_slide_background(index, value)
             }
-            Paint::Ink | Paint::Highlight => self.paragraphs(false, |lines| {
+            Paint::Ink | Paint::Highlight => self.letters(false, |lines| {
                 for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
                     match kind {
                         Paint::Ink => run.color = like(Some(run.color)),

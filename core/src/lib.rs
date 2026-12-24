@@ -23,6 +23,8 @@ mod ppt;
 mod spacing;
 mod typography;
 pub mod write;
+#[doc(hidden)]
+pub mod writing;
 pub use fonts::font_names;
 #[cfg(not(target_arch = "wasm32"))]
 pub use fonts::{

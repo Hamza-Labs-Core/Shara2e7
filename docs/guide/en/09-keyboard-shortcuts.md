@@ -24,6 +24,8 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | Keys | Action |
 | --- | --- |
 | <kbd>Enter</kbd> | New paragraph in the text |
+| <kbd>→</kbd>, <kbd>←</kbd> | Move the caret to that side, in Arabic text too |
+| <kbd>Ctrl+→</kbd>, <kbd>Ctrl+←</kbd> | Move the caret by a word. On a Mac: <kbd>⌥</kbd> and the arrow |
 | <kbd>Home</kbd>, <kbd>End</kbd> | Start, end of the line. In text with Arabic letters: of the paragraph |
 
 ## Edit
@@ -40,7 +42,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd> | Bold, italic, underline |
 | <kbd>Ctrl+L</kbd>, <kbd>Ctrl+E</kbd>, <kbd>Ctrl+R</kbd>, <kbd>Ctrl+J</kbd> | Align left, center, right, justify |
 | <kbd>Ctrl+Shift+=</kbd>, <kbd>Ctrl+=</kbd> | Superscript, subscript |
-| <kbd>Shift+F3</kbd> | Change the case of the selected text, while the search is closed |
+| <kbd>Shift+F3</kbd> | Change the case of the selected letters, or of the word with the cursor, while the search is closed |
 | <kbd>Ctrl+F</kbd> | Find |
 | <kbd>Ctrl+H</kbd> | Find and replace |
 | <kbd>F3</kbd>, <kbd>Shift+F3</kbd> | Next place, previous place of the search |

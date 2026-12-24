@@ -433,7 +433,11 @@ pub(super) fn paragraphs(
                         pr.push(r.child("rPr"));
                         pr.extend_from_slice(&defaults);
                         TextRun {
-                            origin: origin(r),
+                            origin: if r.tag() == "fld" {
+                                origin(r).as_field()
+                            } else {
+                                origin(r)
+                            },
                             font: fonts::names(theme, &pr),
                             text: if r.tag() == "br" {
                                 "\n"

@@ -76,7 +76,7 @@ Select the picture. These are under **Picture** in the inspector.
 
 ## Write text
 
-- Double-click a text box or a shape to type on the slide. Press <kbd>Esc</kbd> to finish.
+- Double-click a text box or a shape to type on the slide. You see the text with its real look while you write. A text that is turned by an angle, such as 30 degrees, opens in a plain field instead. Press <kbd>Esc</kbd> to finish.
 - Or select the object and type in the box under **Text** in the inspector.
 - For a table, click a cell first. The inspector shows its row and column, such as **Cell 1 × 2**, and you type there. You cannot add or delete rows and columns.
 
@@ -84,7 +84,16 @@ Press <kbd>Enter</kbd> in the text for a new paragraph.
 
 ## Format text
 
-Select a text box, a shape or a cell of a table first.
+Select a text box, a shape or a cell of a table first. What you choose then applies to all of its text.
+
+To format only a part, such as one word, write in the text and select the part:
+
+- Drag over the letters, or hold <kbd>Shift</kbd> and press the arrow keys. Double-click a word to select it, and click three times for the whole paragraph.
+- Everything below works on the selected letters. They stay selected, so you can make them bold and then give them a colour.
+- With nothing selected, a format is for what you type next.
+- The direction, the alignment and the bullets are for whole paragraphs: the one with the cursor, or all the selected ones.
+
+A small line under a button, such as **Bold**, means that only some of the letters have that format. A plus after the size means that some letters are larger.
 
 In a table, choose what to format. The chosen cells have a frame.
 
@@ -94,9 +103,9 @@ In a table, choose what to format. The chosen cells have a frame.
 
 A row becomes higher when its text needs more room. When a table is selected together with other objects, all of its text is formatted.
 
-- **Bold**, **Italic**, **Underline** and **Strikethrough** are in the **More** row. They apply to all the text of the object, or of the chosen cells.
-- **Superscript** puts the text above the line and makes it smaller, and **Subscript** puts it below the line. Click the same button again to go back. They also apply to all the text, so a small 2 beside a word needs a text box of its own.
-- **Change case** makes Latin letters small or capital: **Sentence case**, **lowercase**, **UPPERCASE**, **Capitalize Each Word** and **tOGGLE cASE**. Arabic letters do not change.
+- **Bold**, **Italic**, **Underline** and **Strikethrough** are in the **More** row.
+- **Superscript** puts the text above the line and makes it smaller, and **Subscript** puts it below the line. Click the same button again to go back. For a small 2 beside a word, select only the 2.
+- **Change case** makes Latin letters small or capital: **Sentence case**, **lowercase**, **UPPERCASE**, **Capitalize Each Word** and **tOGGLE cASE**. Arabic letters do not change. With only the cursor in a word, that word changes.
 - **Letter spacing** moves the letters closer together or further apart: **Very tight**, **Tight**, **Normal**, **Loose** and **Very loose**. Arabic letters are joined, so the slide shows them as they are.
 - To set an exact size, click the number in the **More** row, type a size from 4 to 400, such as `10.5`, and press <kbd>Enter</kbd>. **Larger text** and **Smaller text** change the size by 2 pt.
 - Latin and Arabic letters each have their own font. Click the name under **Latin font** or **Arabic font** in the inspector. All the fonts of this computer are in the list. Type a part of the name to find one, then click it, or choose it with the arrow keys and press <kbd>Enter</kbd>. To use a name that is not in the list, type all of it and press <kbd>Enter</kbd>. A font for Chinese, Japanese or Korean text stays as it is.
@@ -118,7 +127,8 @@ For any other colour, click the palette button beside the heading. The box that 
 - the ten colours of the theme of this slide, in the first row,
 - sixty other colours,
 - a field and a strip to mix a colour, with the mouse or the arrow keys,
-- a box for a code such as `#1D4ED8`.
+- a box for a code such as `#1D4ED8`,
+- **Pick a color from the screen**, the button beside the code. On Windows, point at any colour on the screen and press <kbd>Enter</kbd>, or press the button, drag to the colour and let go. <kbd>Esc</kbd> or a right click goes back to the colour from before. On macOS and Linux, click the colour with the tool that the system shows, or press <kbd>Esc</kbd> to go back. Linux needs a desktop portal for this, as GNOME and KDE have.
 
 Click **Apply** to use the colour. A transparent fill, outline or text stays as transparent as it was. A theme colour is used as it is now: it does not change when the theme changes later.
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Small and capital letters of the chosen text, and the room between them.
 use super::*;
-use shara2e7_core::edit::{Case, can_space, has_case, next_case};
+use shara2e7_core::edit::{can_space, has_case, next_case};
 
 impl State {
     /// The texts of the chosen objects and cells.
-    fn texts(&self) -> Vec<&[TextParagraph]> {
+    pub(super) fn texts(&self) -> Vec<&[TextParagraph]> {
         let slide = self.current();
         slide
             .elements
@@ -23,16 +23,24 @@ impl State {
             .collect()
     }
 
-    /// Whether a letter of the chosen objects or cells can be small or
-    /// capital. Arabic letters can't.
+    /// Whether a letter of the chosen text can be small or capital. Arabic
+    /// letters can't.
     pub(super) fn has_case(&self) -> bool {
-        self.texts().into_iter().any(has_case)
+        match self.cased_part() {
+            Some(part) => has_case(&self.letters_of(&part)),
+            None => self.texts().into_iter().any(has_case),
+        }
     }
 
     /// Whether the chosen text has letters that can stand further apart.
     /// Arabic letters are joined.
     pub(super) fn can_space(&self) -> bool {
-        self.texts().into_iter().any(can_space)
+        match &self.part {
+            // What is typed next can.
+            Some(part) if part.is_empty() => true,
+            Some(part) => can_space(&self.letters_of(part)),
+            None => self.texts().into_iter().any(can_space),
+        }
     }
 
     /// The room between the letters that a command gives, as in PowerPoint, in
@@ -56,7 +64,10 @@ impl State {
             Command::UpperCase => Case::Upper,
             Command::WordCase => Case::Words,
             Command::ToggleCase => Case::Toggle,
-            Command::NextCase => next_case(&self.texts()),
+            Command::NextCase => match self.cased_part() {
+                Some(part) => next_case(&[&self.letters_of(&part)]),
+                None => next_case(&self.texts()),
+            },
             _ => return None,
         })
     }

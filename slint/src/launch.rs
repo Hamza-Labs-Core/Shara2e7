@@ -6,7 +6,7 @@
 //! New, Open and the recent files all lead here.
 use crate::EditorWindow;
 use maktab_kit::files::{self, Answer, Ask, Save};
-use shara2e7_core::write::same_file_identity;
+use shara2e7_core::write::same_path;
 use slint::ComponentHandle;
 use std::{
     ffi::OsString,
@@ -111,7 +111,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
     let recent =
         maktab_kit::install_recent_files!(ui, crate, folder, |ui: &EditorWindow, path: PathBuf| {
             // The open file is here already.
-            if same_file_identity(Path::new(ui.get_document_path().as_str()), &path) {
+            if same_path(Path::new(ui.get_document_path().as_str()), &path) {
                 ui.invoke_focus_canvas();
             } else if !open(ui, Some(&path)) {
                 ui.invoke_window_failed();
@@ -239,8 +239,7 @@ fn choose_place(ui: &EditorWindow, path: Option<&PathBuf>, export: bool) {
     };
     // Over the open file it is an ordinary save, which has its own questions.
     let open = ui.get_document_path();
-    if !export && !path.is_empty() && same_file_identity(Path::new(open.as_str()), Path::new(path))
-    {
+    if !export && !path.is_empty() && same_path(Path::new(open.as_str()), Path::new(path)) {
         ui.invoke_quick_save(false);
     } else {
         ui.invoke_place_chosen(path.into(), export);

@@ -19,6 +19,7 @@ impl State {
         self.held = false;
         self.cell = (0, 0);
         self.cells = None;
+        self.choose_part(None);
     }
 
     /// Forget objects and slides that are gone, after an undo for example.
@@ -91,6 +92,7 @@ impl State {
         if self.selected.is_some() {
             self.cell = cell;
             self.cells = None;
+            self.choose_part(None);
         }
     }
 
@@ -225,9 +227,7 @@ impl State {
             _ => None,
         });
         s.table = chosen().any(|el| matches!(el.kind, ElementKind::Table { .. }));
-        if let Some(lines) = self.first_text() {
-            text_style(lines, s);
-        }
+        self.describe_text(s);
         if let Some((fill, stroke)) = first {
             s.shape = true;
             s.fill = fill.map(color).unwrap_or_default();
