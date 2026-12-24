@@ -296,8 +296,10 @@ fn a_presentation_without_a_list_gets_one() {
     assert!(text(&saved, "[Content_Types].xml").contains("/ppt/tableStyles.xml"));
 }
 
-#[test]
-fn a_picture_behind_a_table_comes_with_its_style() {
+const LIST_RELS: &str = "ppt/_rels/tableStyles.xml.rels";
+
+/// A table with a picture behind it.
+fn pictured() -> Parts {
     let back = r#"styleName="Harbour"><a:tblBg><a:fill><a:blipFill xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:blip r:embed="rId7"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:fill></a:tblBg>"#;
     let mut parts = file(
         OWN,
@@ -306,7 +308,7 @@ fn a_picture_behind_a_table_comes_with_its_style() {
     );
     parts.insert("ppt/media/image9.png".into(), png(9));
     parts.insert(
-        "ppt/_rels/tableStyles.xml.rels".into(),
+        LIST_RELS.into(),
         br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image9.png"/></Relationships>"#.to_vec(),
     );
     let types = text(&parts, "[Content_Types].xml");
@@ -317,14 +319,19 @@ fn a_picture_behind_a_table_comes_with_its_style() {
         );
         parts.insert("[Content_Types].xml".into(), types.into_bytes());
     }
-    let from = read(&parts);
+    parts
+}
+
+#[test]
+fn a_picture_behind_a_table_comes_with_its_style() {
+    let from = read(&pictured());
     let mut s = read(&elsewhere(None));
     s.paste(0, &copied(&from, false), Design::Target).unwrap();
     let saved = save("table-picture.pptx", &s);
     let style = described(&saved, OWN).unwrap();
     let id = style.split(r#"r:embed=""#).nth(1).unwrap();
     let id = id.split('"').next().unwrap();
-    let rels = text(&saved, "ppt/_rels/tableStyles.xml.rels");
+    let rels = text(&saved, LIST_RELS);
     assert!(rels.contains(&format!(r#"Id="{id}""#)));
     let picture = png(9);
     assert!(
@@ -353,4 +360,86 @@ fn a_style_the_file_does_not_describe_is_named_when_its_colours_change() {
         s.delete_elements(0, &ids).unwrap();
         assert!(!names_the_loss(&s));
     }
+}
+
+#[test]
+fn a_picture_the_file_does_not_have_is_left_out() {
+    for damaged in [false, true] {
+        let mut parts = pictured();
+        if damaged {
+            parts.insert(LIST_RELS.into(), b"<Relationships".to_vec());
+        } else {
+            parts.remove("ppt/media/image9.png");
+        }
+        let from = read(&parts);
+        let mut s = read(&elsewhere(None));
+        s.paste(0, &copied(&from, false), Design::Target).unwrap();
+        let saved = save(&format!("table-no-picture-{damaged}.pptx"), &s);
+        let style = described(&saved, OWN).unwrap();
+        assert!(!style.contains("blip") && !style.contains("r:embed"));
+        assert!(style.contains("<a:tblBg></a:tblBg>") && style.contains(ACCENT));
+        assert!(!saved.contains_key(LIST_RELS));
+    }
+}
+
+#[test]
+fn a_damaged_list_of_relationships_does_not_stop_the_save() {
+    let broken = b"<Relationships".to_vec();
+    let mut parts = elsewhere(Some(
+        list("{A1B2C3D4-0000-4000-8000-00000000CAFE}", ACCENT).replace("Harbour", "rId1"),
+    ));
+    parts.insert(LIST_RELS.into(), broken.clone());
+
+    // Nothing to put in, so it stays as it is.
+    let mut s = read(&parts);
+    let plain = read(&file(OWN, Some(list(OWN, ACCENT)), false));
+    s.paste(0, &copied(&plain, false), Design::Target).unwrap();
+    let saved = written(&s);
+    assert!(described(&saved, OWN).is_some());
+    assert_eq!(saved[LIST_RELS], broken);
+
+    // The new picture gets a number the other style does not use.
+    let mut s = read(&parts);
+    s.paste(0, &copied(&read(&pictured()), false), Design::Target)
+        .unwrap();
+    let saved = written(&s);
+    assert!(
+        described(&saved, OWN)
+            .unwrap()
+            .contains(r#"r:embed="rId2""#)
+    );
+    assert!(text(&saved, LIST_RELS).contains(r#"Id="rId2""#));
+}
+
+#[test]
+fn a_table_that_is_undone_leaves_nothing_behind() {
+    let from = read(&pictured());
+    for slides in [false, true] {
+        for design in [Design::Keep, Design::Target] {
+            let mut s = read(&elsewhere(None));
+            let was = written(&s);
+            s.paste(0, &copied(&from, slides), design).unwrap();
+            assert!(written(&s) != was);
+            assert!(s.undo());
+            assert!(written(&s) == was);
+        }
+    }
+}
+
+#[test]
+fn a_table_that_comes_back_finds_its_style() {
+    let mut home = read(&pictured());
+    let mut away = read(&elsewhere(None));
+    away.paste(0, &copied(&home, false), Design::Target)
+        .unwrap();
+    let away = read(&written(&away));
+    home.paste(0, &copied(&away, false), Design::Target)
+        .unwrap();
+    let saved = save("table-back.pptx", &home);
+    assert_eq!(styles(&saved), 1);
+    assert_eq!(text(&saved, SLIDE).matches(OWN).count(), 2);
+}
+
+fn written(s: &DeckSession) -> Parts {
+    unzip(&write_pptx_bytes(s).unwrap())
 }

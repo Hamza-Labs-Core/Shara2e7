@@ -32,6 +32,10 @@ pub trait Clipboard {
     fn html(&mut self) -> Result<Option<String>> {
         Ok(None)
     }
+    /// The plain text that came with it.
+    fn text(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 /// The clipboard of the computer. It is opened by the first copy or paste.
@@ -91,6 +95,14 @@ impl Clipboard for System {
     fn html(&mut self) -> Result<Option<String>> {
         match self.open()?.get().html() {
             Ok(html) => Ok(Some(html)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn text(&mut self) -> Result<Option<String>> {
+        match self.open()?.get_text() {
+            Ok(text) => Ok(Some(text)),
             Err(arboard::Error::ContentNotAvailable) => Ok(None),
             Err(error) => Err(error.into()),
         }

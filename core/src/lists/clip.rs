@@ -2,7 +2,10 @@
 //! Lists on the clipboard. Other apps get them as HTML and as text with the
 //! numbers in it, and theirs come in from HTML: that of Word, of PowerPoint
 //! and of web pages.
-use super::{ABJAD, ALPHABET, Counts, DEEPEST, Mark, Scheme, letters, number_label, roman, toggle};
+use super::{
+    ABJAD, ALPHABET, Counts, DEEPEST, Mark, Scheme, letters, number_label, roman, sign_label,
+    toggle,
+};
 use crate::edit::{
     MAX_PARAGRAPHS_PER_BOX, MAX_SLIDE_BODY_TEXT_BYTES, TextAlign, TextParagraph, Typed, type_text,
 };
@@ -192,6 +195,8 @@ struct Reader {
     /// In the number that Word writes as text: how many elements deep, its
     /// text, and its font.
     label: Option<(usize, String, String)>,
+    /// The font around a label: Word has it there.
+    font: String,
     /// White space that counts only when text follows.
     space: bool,
     rtl: Option<bool>,
@@ -381,6 +386,15 @@ fn label_mark(label: &str, font: &str, roman: bool) -> Option<(Mark, Option<u32>
     let label = label.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, '\u{a0}' | '\u{200e}' | '\u{200f}')
     });
+    let font = font.to_ascii_lowercase();
+    // In these fonts, a letter is a sign too.
+    let symbols = ["wingdings", "webdings", "symbol"]
+        .iter()
+        .any(|name| font.contains(name));
+    if symbols && label.chars().count() == 1 {
+        let sign = sign_label(label, "Wingdings").chars().next()?;
+        return Some((Mark::Sign(sign), None));
+    }
     // A picture has none.
     if label.is_empty() {
         return Some((Mark::Sign('•'), None));
@@ -389,11 +403,7 @@ fn label_mark(label: &str, font: &str, roman: bool) -> Option<(Mark, Option<u32>
     if let (Some(c), None) = (letters.next(), letters.next())
         && !c.is_numeric()
     {
-        let font = font.to_ascii_lowercase();
         let sign = match c {
-            '§' | '\u{f0a7}' if font.contains("wingdings") => '▪',
-            'ü' | '\u{f0fc}' if font.contains("wingdings") => '✓',
-            'Ø' | '\u{f0d8}' if font.contains("wingdings") => '➢',
             'o' if !roman || font.contains("courier") => '○',
             '·' | '\u{f0b7}' => '•',
             '-' => '–',
@@ -559,6 +569,7 @@ fn starts_rtl(text: &str) -> bool {
 impl Reader {
     fn end(&mut self) {
         self.space = false;
+        self.font.clear();
         // Without its end nobody knows where the label ends and the text is.
         self.lost |= self.label.take().is_some();
         let Some(mut line) = self.now.take() else {
@@ -766,6 +777,17 @@ impl Reader {
         };
         // People do not see it, and the plain text does not have it.
         self.lost |= style(&looks, "display").is_some_and(|how| how == "none");
+        // An element that is no block for HTML, and looks like one.
+        let known = block
+            || matches!(
+                name.as_str(),
+                "li" | "ul" | "ol" | "menu" | "dir" | "td" | "th"
+            );
+        self.lost |= !known
+            && style(&looks, "display").is_some_and(|how| {
+                let blocks = ["block", "flex", "grid", "table", "list-item"];
+                blocks.iter().any(|kind| how.starts_with(kind))
+            });
         self.lost |= self.label.is_some() && block;
         self.started = false;
         if let Some((depth, ..)) = &mut self.label
@@ -836,8 +858,11 @@ impl Reader {
                     style(&looks, "mso-special-format").is_some_and(|kind| kind.contains("bullet"));
                 let first = |line: &ForeignLine| line.mark == Mark::None && line.text.is_empty();
                 if (word || slide) && self.now.as_ref().is_none_or(first) {
-                    let font = style(&looks, "font-family").unwrap_or_default();
+                    let font = std::mem::take(&mut self.font);
+                    let font = style(&looks, "font-family").unwrap_or(font);
                     self.label = Some((1, String::new(), font));
+                } else if let Some(font) = style(&looks, "font-family") {
+                    self.font = font;
                 }
             }
             _ => {}
@@ -948,6 +973,48 @@ pub fn in_html(html: &str) -> Option<Vec<ForeignLine>> {
         .iter()
         .any(|line| line.mark != Mark::None)
         .then_some(lines)
+}
+
+/// A word without the signs that only say which way it is read.
+fn word(text: &str) -> String {
+    let hidden = |c: &char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+    text.chars().filter(|c| !hidden(c)).collect()
+}
+
+/// Whether a word at the start of a line can be the sign or the number of an
+/// item.
+fn is_label(word: &str) -> bool {
+    let inside: String = word.chars().filter(|c| c.is_alphanumeric()).collect();
+    inside.chars().count() < 2
+        || inside.chars().all(char::is_numeric)
+        || (inside != word
+            && (of_roman(&inside).is_some() || (inside.len() < 5 && of_letters(&inside).is_some())))
+}
+
+/// Whether these lines have the words of the plain text that came with them,
+/// and no others. Only the labels of the items can be missing.
+pub fn same_words(items: &[ForeignLine], text: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let words = text.split_whitespace().map(word);
+        words.filter(|word| !word.is_empty()).collect()
+    };
+    let have: Vec<String> = items.iter().flat_map(|item| words(&item.text)).collect();
+    let mut have = &have[..];
+    for line in text.lines() {
+        let line = words(line);
+        let rest = match line.split_first() {
+            Some((label, rest)) if is_label(label) => rest,
+            _ => &line,
+        };
+        let Some(next) = have
+            .strip_prefix(&line[..])
+            .or_else(|| have.strip_prefix(rest))
+        else {
+            return false;
+        };
+        have = next;
+    }
+    have.is_empty()
 }
 
 /// Where the tag at the start ends. A bracket in a quoted value does not end

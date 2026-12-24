@@ -5,7 +5,7 @@ use samples::{Page, Parts, deck, shape, text, unzip, zip_up};
 use shara2e7_core::{
     edit::{
         DeckSession, ElementKind, Mark, Scheme, SlideAspect, TextParagraph, Typed, begin_at,
-        bullets, copied, deeper, end_item, in_html, numbers, put_in, toggle, type_text,
+        bullets, copied, deeper, end_item, in_html, numbers, put_in, same_words, toggle, type_text,
     },
     open,
     write::write_pptx_bytes,
@@ -596,6 +596,14 @@ fn html_that_could_lose_text_is_left_alone() {
     let label = |label: &str| {
         format!("<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>{label}")
     };
+    let look = |how: &str| {
+        format!(
+            "<ul><li><a style='display:{how}'>Harbor</a><span style='display: {how};'>Open daily</span></li></ul>"
+        )
+    };
+    let inline = in_html(&look("inline-block")).unwrap();
+    assert_eq!(inline[0].text, "HarborOpen daily");
+    assert!(!same_words(&inline, "Harbor\nOpen daily"));
     assert!(in_html(&(label("1.</span>One</p>") + "<p>Two</p>")).is_some());
     for html in [
         label("1.<p>One</p><p>Two</p>"),
@@ -603,10 +611,83 @@ fn html_that_could_lose_text_is_left_alone() {
         label("Chapter 1:</span>One</p>"),
         "<ul><li>One</li></ul><p title='x>Two</p>".into(),
         "<ul><li>One < two</li></ul>".into(),
+        look("block"),
+        look("flex"),
+        look("grid"),
+        look("table"),
+        look("list-item"),
         "<ul><li>One</li></ul><!-- Two".into(),
         "<ul><li>One</li><li style='display: none'>Two</li></ul>".into(),
     ] {
         assert!(in_html(&html).is_none(), "{html}");
+    }
+}
+
+#[test]
+fn a_page_has_the_words_of_its_text() {
+    let word = in_html(WORD).unwrap();
+    let whole = "3.\tShips and harbors\r\na)\tTides\r\n\u{200f}4.\tالموانئ\r\n§\tQuay\r\nThe end – really\r\n";
+    assert!(same_words(&word, whole));
+    assert!(same_words(
+        &word,
+        "Ships and harbors\nTides\nالموانئ\nQuay\nThe end – really"
+    ));
+    assert!(!same_words(
+        &word,
+        "Ships and harbors\nTides\nالموانئ\nQuay"
+    ));
+    assert!(!same_words(&word, &whole.replace("Tides", "High tides")));
+    assert!(!same_words(
+        &word,
+        &whole.replace("and harbors", "andharbors")
+    ));
+    // The text of an item can look like a number.
+    let items = in_html("<ol><li>1. a</li><li>1 1</li><li>b</li><li></li></ol>").unwrap();
+    assert!(same_words(&items, "1. 1. a\n2. 1 1\n3. b\n4. "));
+    assert!(same_words(&items, "1. a\n1 1\nb"));
+    assert!(!same_words(&items, "1. a\n1 1 2.\nb"));
+    // What this app copies itself is always the same.
+    for kind in [
+        "alphaLcParenR",
+        "romanUcPeriod",
+        "arabic2Minus",
+        "hindiNumPeriod",
+        "arabicPlain",
+    ] {
+        for start in [1, 28, 2026] {
+            let mut lines = list(number(kind), &["A  B", "-C\tD", "E\nF", "3 G"]);
+            begin_at(&mut lines, 0..4, start);
+            let out = copied(&lines);
+            let items = in_html(&out.html).unwrap();
+            assert!(same_words(&items, &out.text), "{}", out.text);
+        }
+    }
+}
+
+#[test]
+fn signs_of_word_have_their_font_around_them() {
+    let word = |font: &str, sign: &str| {
+        let html = format!(
+            "<p style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='font-family:{font};mso-bidi-font-family:{font}'><span style='mso-list:Ignore'>{sign}<span style='font:7.0pt \"Times New Roman\"'>&nbsp; </span></span></span><![endif]><span style='font-family:Arial'>Quay</span></p><p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>v.</span>End</p>"
+        );
+        let lines = in_html(&html).unwrap();
+        assert_eq!(lines[0].text, "Quay");
+        assert_eq!(
+            lines[1].mark,
+            Mark::Number(Scheme::find("alphaLcPeriod").unwrap(), Some(22))
+        );
+        lines[0].mark
+    };
+    for (font, sign, want) in [
+        ("Wingdings", "§", '▪'),
+        ("Wingdings", "ü", '✓'),
+        ("Wingdings", "Ø", '➢'),
+        ("Wingdings", "v", '•'),
+        ("Wingdings", "&#61607;", '▪'),
+        ("Symbol", "·", '•'),
+        ("\"Courier New\"", "o", '○'),
+    ] {
+        assert_eq!(word(font, sign), Mark::Sign(want), "{font} {sign}");
     }
 }
 
