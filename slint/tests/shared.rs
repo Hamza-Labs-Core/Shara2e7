@@ -10,8 +10,8 @@ use maktab_kit::{
 };
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{
-    Command, EditorWindow, HelpWindow, KitText, MaktabHelp, Paint, RecentFiles, SettingsWindow,
-    UpdatePhase, editor,
+    Command, EditorWindow, HelpWindow, KitText, MaktabHelp, Paint, PrintState, RecentFiles,
+    SettingsWindow, UpdatePhase, editor,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -307,7 +307,7 @@ fn help_asks_before_it_opens_the_website() {
 /// Dialogs and questions of the window: how they open, and whether they are.
 type Dialog = (&'static str, fn(&EditorWindow), fn(&EditorWindow) -> bool);
 
-const DIALOGS: [Dialog; 7] = [
+const DIALOGS: [Dialog; 8] = [
     (
         "unsaved changes",
         |ui| ui.window().dispatch_event(WindowEvent::CloseRequested),
@@ -353,6 +353,11 @@ const DIALOGS: [Dialog; 7] = [
             recent.set_missing("plan.pptx".into());
         },
         |ui| ui.global::<RecentFiles>().get_missing() == "plan.pptx",
+    ),
+    (
+        "the print window",
+        |ui| ui.invoke_palette_run(200),
+        |ui| ui.global::<PrintState>().get_open(),
     ),
 ];
 

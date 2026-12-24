@@ -56,6 +56,11 @@ What goes on the paper:
 
 **Save as PDF…** makes pages as large as the slides. **Print…** starts with A4 paper. The PDF keeps the text, so you can search and copy it, in Arabic too. Web links work in it. Links from one slide to another do not.
 
+Limits of printing:
+
+- On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
+- The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a heading, a list or a table.
+
 You can print a presentation that is open for reading only.
 
 ## What a saved file loses

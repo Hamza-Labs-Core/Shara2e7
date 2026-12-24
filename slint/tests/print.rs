@@ -313,6 +313,14 @@ fn ctrl_p_prints_and_saves() {
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(ui.get_told().starts_with("Saved as "));
 
+    // A question about a link stays in front, and is answered first.
+    ui.invoke_focus_canvas();
+    ui.set_link("https://example.com/".into());
+    ctrl_p(&ui);
+    assert!(!state.get_open() && !ui.get_link().is_empty());
+    escape(&ui);
+    assert!(ui.get_link().is_empty());
+
     // Closing with unsaved changes asks where the question can be seen.
     ui.set_dirty(true);
     ctrl_p(&ui);

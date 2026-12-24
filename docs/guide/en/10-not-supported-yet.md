@@ -31,3 +31,4 @@ These things do not work in this version of Shara2e7.
 ## Other
 
 - **A save button in the close box.** When you close with unsaved changes, the box offers **Discard changes** and **Cancel** only. Save before you close.
+- **Accessibility tags in a PDF.** A PDF made from the print window has none.
