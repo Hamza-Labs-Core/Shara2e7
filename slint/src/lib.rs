@@ -11,6 +11,7 @@ pub mod launch;
 mod picker;
 pub mod reopen;
 mod screen;
+mod shared;
 #[cfg(test)]
 mod shots_tests;
 use maktab_kit::store;

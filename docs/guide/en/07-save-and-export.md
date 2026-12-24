@@ -1,12 +1,12 @@
 # Save and export
 
-Shara2e7 saves PowerPoint files only, as `.pptx`. When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint files only, as `.pptx`. When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Save
 
 Press <kbd>Ctrl+S</kbd>, or click **Save** in the title bar. Shara2e7 writes to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
 
-A new presentation has no file yet, and an OpenDocument file cannot be saved in its own format. For these, Shara2e7 asks where to save, as in [Save as](#save-as).
+A new presentation has no file yet, and an OpenDocument file cannot be saved in its own format. For these, Shara2e7 asks where to save, as in [Save as](07-save-and-export.md#save-as).
 
 A question opens first in these cases:
 
@@ -44,12 +44,15 @@ Export writes a copy of the presentation as it is now. The presentation keeps it
 
 1. Press <kbd>Ctrl+P</kbd>, click **Print** in the toolbar, or click **File** and then **Print…** or **Save as PDF…**.
 2. Look at the pages. They are the pages that will come out.
-3. Under **Print**, choose what goes on the paper:
-   - **Slides**: one slide on each page.
-   - **Notes pages**: the slide with your notes below it. Long notes continue on the next page.
-   - **Handouts**: 2, 3, 4, 6 or 9 slides on each page. With 3 slides there are lines to write on.
+3. Under **Print**, choose what goes on the paper: slides, notes pages or handouts.
 4. Choose the printer, copies, pages, paper, scale, sides and color. When the presentation has hidden slides, choose whether they are printed too.
 5. Click **Print**, or click **Save as PDF** and choose a name.
+
+What goes on the paper:
+
+- **Slides**: one slide on each page.
+- **Notes pages**: the slide with your notes below it. Long notes continue on the next page.
+- **Handouts**: 2, 3, 4, 6 or 9 slides on each page. With 3 slides there are lines to write on.
 
 **Save as PDF…** makes pages as large as the slides. **Print…** starts with A4 paper. The PDF keeps the text, so you can search and copy it, in Arabic too. Web links work in it. Links from one slide to another do not.
 

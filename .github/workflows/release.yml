@@ -27,11 +27,11 @@ permissions:
 jobs:
   release:
     # kit-ref must name the same Maktab-Kit ref as `uses:`.
-    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.19
+    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.22
     permissions:
       contents: write
     with:
-      kit-ref: v0.9.19
+      kit-ref: v0.9.22
       app-name: Shara2e7
       app-name-ar: شرائح
       package: shara2e7
@@ -40,6 +40,10 @@ jobs:
       icon: assets/shara2e7.ico
       logo: assets/logo.png
       accent: '#f97316'
+      # slint/tests/notices.rs checks what is in the second one.
+      extra-files: |
+        LICENSE
+        THIRD-PARTY-NOTICES.txt
       publish-feed: true
       feed-public-key: packaging/release.pub
       publish: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}

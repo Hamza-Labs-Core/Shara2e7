@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Another window of the app: a process of its own, as when a presentation is
-//! opened on the desktop. It starts in the language and the appearance of the
-//! window it was opened from, and never touches that window.
+//! opened on the desktop. It reads the shared settings like every start, and
+//! never touches the window it was opened from.
 //!
 //! New, Open and the recent files all lead here.
 use crate::EditorWindow;
@@ -16,52 +16,25 @@ use std::{
 };
 
 /// The first argument of such a start. The desktop never gives it.
-const FLAG: &str = "--window=";
+const FLAG: &str = "--window";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Look {
-    arabic: bool,
-    dark: bool,
-}
-
-impl Look {
-    fn of(ui: &EditorWindow) -> Self {
-        Self {
-            arabic: ui.get_ui_rtl(),
-            dark: ui.get_dark(),
-        }
-    }
-
-    fn argument(self) -> String {
-        let language = if self.arabic { "ar" } else { "en" };
-        let appearance = if self.dark { "dark" } else { "light" };
-        format!("{FLAG}{language}-{appearance}")
-    }
-
-    pub(crate) fn apply(self, ui: &EditorWindow) {
-        ui.set_ui_rtl(self.arabic);
-        ui.set_dark(self.dark);
-    }
-}
-
-/// The look a start takes over, and the arguments after it.
-pub fn look(args: &[OsString]) -> (Option<Look>, &[OsString]) {
+/// Whether another window of the app made this start, and the arguments after
+/// that. A window from before 0.1.34 also names its language and theme, as in
+/// `--window=ar-dark`: they are in the shared settings now.
+pub fn from_window(args: &[OsString]) -> (bool, &[OsString]) {
     if let [first, rest @ ..] = args
         && let Some(look) = first.to_str().and_then(|a| a.strip_prefix(FLAG))
+        && (look.is_empty() || look.starts_with('='))
     {
-        let look = Look {
-            arabic: !look.starts_with("en-"),
-            dark: look.ends_with("-dark"),
-        };
-        return (Some(look), rest);
+        return (true, rest);
     }
-    (None, args)
+    (false, args)
 }
 
 /// Start a window on `file`, or on a new presentation.
-fn start(look: Look, file: Option<&Path>) -> io::Result<()> {
+fn start(file: Option<&Path>) -> io::Result<()> {
     let mut child = Command::new(std::env::current_exe()?)
-        .arg(look.argument())
+        .arg(FLAG)
         .args(file)
         .stdin(Stdio::null())
         .spawn()?;
@@ -72,20 +45,15 @@ fn start(look: Look, file: Option<&Path>) -> io::Result<()> {
     Ok(())
 }
 
-fn open(ui: &EditorWindow, file: Option<&Path>) -> bool {
-    start(Look::of(ui), file)
+fn open(file: Option<&Path>) -> bool {
+    start(file)
         .inspect_err(|error| tracing::warn!(%error, "could not start another window"))
         .is_ok()
 }
 
 pub(crate) fn install(ui: &EditorWindow) {
-    let weak = ui.as_weak();
-    ui.on_open_file(move |path| {
-        weak.upgrade()
-            .is_some_and(|ui| open(&ui, Some(Path::new(path.as_str()))))
-    });
-    let weak = ui.as_weak();
-    ui.on_new_presentation(move || weak.upgrade().is_some_and(|ui| open(&ui, None)));
+    ui.on_open_file(|path| open(Some(Path::new(path.as_str()))));
+    ui.on_new_presentation(|| open(None));
 }
 
 /// The folder of this app's own data, the one that "Delete my data" removes.
@@ -113,7 +81,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
             // The open file is here already.
             if same_path(Path::new(ui.get_document_path().as_str()), &path) {
                 ui.invoke_focus_canvas();
-            } else if !open(ui, Some(&path)) {
+            } else if !open(Some(&path)) {
                 ui.invoke_window_failed();
             }
         });
@@ -155,7 +123,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
             match answer {
                 Answer::Files(paths) => {
                     // Every file is tried, also after one that failed.
-                    let failed = paths.iter().filter(|path| !open(&ui, Some(path))).count();
+                    let failed = paths.iter().filter(|path| !open(Some(path))).count();
                     if failed > 0 {
                         ui.invoke_window_failed();
                     }
@@ -183,7 +151,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
             return false;
         }
         ui.set_error("".into());
-        if !open(&ui, Some(path)) {
+        if !open(Some(path)) {
             ui.invoke_window_failed();
         }
         true
@@ -265,17 +233,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_look_is_read_back_and_other_arguments_are_left_alone() {
-        for arabic in [true, false] {
-            for dark in [true, false] {
-                let was = Look { arabic, dark };
-                let args = [was.argument().into(), OsString::from("عرض.pptx")];
-                assert_eq!(look(&args), (Some(was), &args[1..]));
-                assert_eq!(look(&args[..1]), (Some(was), &[][..]));
-            }
+    fn a_start_from_a_window_is_told_from_the_others() {
+        // As now, and as a window from before 0.1.34 still does it.
+        for flag in ["--window", "--window=ar-light", "--window=en-dark"] {
+            let args = [flag.into(), OsString::from("عرض.pptx")];
+            assert_eq!(from_window(&args), (true, &args[1..]));
+            assert_eq!(from_window(&args[..1]), (true, &[][..]));
         }
-        for args in [&[][..], &["deck.pptx".into()], &["edit".into()]] {
-            assert_eq!(look(args), (None, args));
+        for args in [
+            &[][..],
+            &["deck.pptx".into()],
+            &["edit".into()],
+            &["--windows.pptx".into()],
+        ] {
+            assert_eq!(from_window(args), (false, args));
         }
     }
 }
