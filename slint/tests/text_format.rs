@@ -637,11 +637,20 @@ fn arrows_in_arabic_text() {
     }
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
-    write(&ui, "6");
-    assert_eq!(ui.get_body(), "ميناء6\nPort");
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميناءب\nPort");
     press(&ui, std::slice::from_ref(&left));
+    write(&ui, "6");
+    assert_eq!(ui.get_body(), "ميناءب\n6Port");
+    // A number is written from left to right: the caret is on its right side,
+    // and the first press goes to its left side.
+    let ui = start("ميناء\nPort");
+    press(&ui, &[Key::End.into()]);
     write(&ui, "7");
-    assert_eq!(ui.get_body(), "ميناء6\n7Port");
+    press(&ui, std::slice::from_ref(&left));
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "8");
+    assert_eq!(ui.get_body(), "ميناء7\n8Port");
     // Slint goes on by itself in other text.
     let ui = start("Port");
     press(&ui, &[right]);

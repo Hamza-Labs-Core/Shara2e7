@@ -349,6 +349,17 @@ fn an_arrow_goes_to_its_side() {
     let number = "ميناء 12";
     assert_eq!(walk(number, 0, false, false), [2, 4, 6, 8, 10, 13, 12, 11]);
     assert_eq!(walk(number, 11, true, false), [12, 13, 10, 8, 6, 4, 2, 0]);
+    // Also at the end of a line, before a line that is read the other way.
+    let turn = "ميناء 12\nPort";
+    let left = Step {
+        right: false,
+        word: false,
+        keep: false,
+        held: false,
+    };
+    for (at, next) in [(13, 12), (12, 11), (11, 14)] {
+        assert_eq!(step(turn, at, at, left), Some(next));
+    }
     // On to the next line, and back.
     let lines = "ميناء\nبحر";
     assert_eq!(walk(lines, 8, false, false), [10, 11, 13, 15, 17]);
