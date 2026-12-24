@@ -52,6 +52,8 @@ Under **Pages**, write the numbers of slides, such as `2-4, 6`. This is so for n
 
 Hidden slides are left out, on paper and in a PDF. To include them, turn on **Print 3 hidden slides**, which names how many there are.
 
+At **Actual size**, or with a large percentage, a slide can be larger than the paper. The window then says that its edges are cut off.
+
 What goes on the paper:
 
 - **Slides**: one slide on each page.

@@ -13,7 +13,7 @@ use maktab_kit::print::{
 use shara2e7_core::edit::DeckSession;
 use shara2e7_core::{Box2, Color, Path as Shape, Slide, TextRun, Transform, plain_lines};
 use shara2e7_render::{Ink, Pen, Surface, draw_slide};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -118,6 +118,13 @@ impl Paper {
         let page = |i| Page::Original(deck.clone(), i);
         let hidden = (0..count).map(|i| deck.is_hidden(i)).collect();
         Self::from((0..count).map(page).collect(), hidden, title.into())
+    }
+
+    /// Another slide in the place of one, as if it came from the file.
+    #[doc(hidden)]
+    pub fn replace_slide(&self, index: usize, slide: Slide) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.slides.insert(index, Arc::new(slide));
     }
 
     /// What the print window offers. A PDF starts with sheets as large as the
@@ -322,6 +329,11 @@ struct Sheets<'a> {
     chosen: Vec<usize>,
     arabic: bool,
     partial: Cell<bool>,
+    /// A slide is larger than its paper.
+    cut: Cell<bool>,
+    /// The slides that failed while they were drawn, and why the last one did.
+    failed: RefCell<Vec<usize>>,
+    error: RefCell<Option<Error>>,
 }
 
 impl Sheets<'_> {
@@ -360,6 +372,9 @@ impl Sheets<'_> {
             let [top, right, bottom, left] = room(margins, EDGE, size);
             let room = (size.0 - left - right, size.1 - top - bottom);
             let scale = scaled(slide, room, self.setup.scale);
+            let over = |slide: f32, paper: f32| slide * scale > paper + 0.5;
+            let cut = over(slide.0, size.0) || over(slide.1, size.1);
+            self.cut.set(self.cut.get() | cut);
             leaves.push(Leaf {
                 size,
                 parts: vec![Part::Slide {
@@ -525,7 +540,15 @@ impl Pages for Laid<'_> {
                     at: (x, y),
                     scale,
                     framed,
-                } => self.slide(*index, (*x, *y), *scale, *framed, canvas, cancel)?,
+                } => {
+                    let drawn = self.slide(*index, (*x, *y), *scale, *framed, canvas, cancel);
+                    if let Err(error) = drawn {
+                        cancel.check()?;
+                        // The sheets are laid out again without it.
+                        self.sheets.failed.borrow_mut().push(*index);
+                        *self.sheets.error.borrow_mut() = Some(error);
+                    }
+                }
                 Part::Text(run, (x, y)) => {
                     canvas.push_transform([1., 0., 0., 1., *x, *y]);
                     write(canvas, run, &INK);
@@ -602,6 +625,8 @@ impl Laid<'_> {
         }
         canvas.pop();
         canvas.pop();
+        cancel.check()?;
+        let partial = drawn.map_err(|error| Error::Document(format!("{error:#}")))?;
         if framed {
             let (r, b) = (x + w * scale, y + h * scale);
             let line = Stroke::new(0.5);
@@ -614,8 +639,6 @@ impl Laid<'_> {
                 canvas.line(from, to, &FRAME, &line);
             }
         }
-        cancel.check()?;
-        let partial = drawn.map_err(|error| Error::Document(format!("{error:#}")))?;
         let before = self.sheets.partial.get();
         self.sheets.partial.set(before | partial);
         Ok(())
@@ -648,24 +671,61 @@ impl Source for Paper {
             return Err(error);
         }
         let arabic = votes > 0;
-        let sheets = Sheets {
-            paper: self,
-            setup,
-            chosen,
-            arabic,
-            partial: Cell::new(false),
-        };
+        loop {
+            let sheets = Sheets {
+                paper: self,
+                setup,
+                chosen: chosen.clone(),
+                arabic,
+                partial: Cell::new(false),
+                cut: Cell::new(false),
+                failed: RefCell::default(),
+                error: RefCell::default(),
+            };
+            let mut printout = sheets.build(cancel)?;
+            let failed = sheets.failed.take();
+            if let Some(error) = sheets.error.take() {
+                tracing::warn!(slides = ?failed, %error, "slides are left out");
+                chosen.retain(|index| !failed.contains(index));
+                if chosen.is_empty() {
+                    return Err(error);
+                }
+                missing.extend(failed);
+                continue;
+            }
+            // A slide can be there twice.
+            missing.sort_unstable();
+            missing.dedup();
+            printout.partial |= sheets.partial.get() || !missing.is_empty();
+            printout.notes.extend(left_out(&missing));
+            if sheets.cut.get() {
+                let (english, arabic) = CUT;
+                printout.notes.push((english.into(), arabic.into()));
+            }
+            return Ok(printout);
+        }
+    }
+}
+
+const CUT: (&str, &str) = (
+    "The slide is larger than the paper. Its edges are cut off.",
+    "الشريحة أكبر من الورق، فتُقصّ حوافها.",
+);
+
+impl Sheets<'_> {
+    fn build(&self, cancel: &Cancel) -> Result<Printout> {
+        let (setup, arabic) = (self.setup, self.arabic);
         let leaves = match setup.option("what") {
-            0 => sheets.slides(cancel)?,
-            1 => sheets.notes(cancel)?,
-            2 => sheets.handouts(2, cancel)?,
-            3 => sheets.handouts(3, cancel)?,
-            4 => sheets.handouts(4, cancel)?,
-            5 => sheets.handouts(6, cancel)?,
-            _ => sheets.handouts(9, cancel)?,
+            0 => self.slides(cancel)?,
+            1 => self.notes(cancel)?,
+            2 => self.handouts(2, cancel)?,
+            3 => self.handouts(3, cancel)?,
+            4 => self.handouts(4, cancel)?,
+            5 => self.handouts(6, cancel)?,
+            _ => self.handouts(9, cancel)?,
         };
         let info = Info {
-            title: self.title.clone(),
+            title: self.paper.title.clone(),
             // Latin letters are the letters of many languages.
             language: arabic.then(|| "ar".into()),
             app: "Shara2e7".into(),
@@ -673,13 +733,10 @@ impl Source for Paper {
         // The sheets have their slides, size and margins already.
         let whole = Setup::default();
         let laid = Laid {
-            sheets: &sheets,
+            sheets: self,
             leaves,
         };
-        let mut printout = compose(&info, &laid, &whole, cancel)?;
-        printout.partial |= sheets.partial.get() || !missing.is_empty();
-        printout.notes.extend(left_out(&missing));
-        Ok(printout)
+        compose(&info, &laid, &whole, cancel)
     }
 }
 

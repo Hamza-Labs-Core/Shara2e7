@@ -5,7 +5,7 @@ use maktab_kit::print::{
     Cancel, Error, Printout, Result, Setup, Source,
     preview::Preview,
     session::Printers,
-    setup::{Orientation, Paper as Sized},
+    setup::{Orientation, Paper as Sized, Scale},
     system::{JobOptions, Printer},
 };
 use shara2e7_core::{
@@ -307,6 +307,77 @@ fn a_large_edited_deck_is_built_once() {
         std::fs::write(PathBuf::from(folder).join("times.log"), text).unwrap();
     }
     assert!(times[3] < times[0], "{times:?}");
+}
+
+/// At its real size a wide slide is larger than A4. That is told, and not when
+/// it fits.
+#[test]
+fn cut_edges_are_told() {
+    let paper = Paper::of(&deck(TIDELINE), "cut");
+    let mut setup = paper.config(false, false).setup;
+    let told = |setup: &Setup| {
+        let notes = build(&paper, setup).notes;
+        notes.iter().any(|(en, ar)| {
+            en == "The slide is larger than the paper. Its edges are cut off." && ar.contains("تُقصّ")
+        })
+    };
+    assert!(!told(&setup));
+    for (scale, cut) in [
+        (Scale::Actual, true),
+        (Scale::Percent(300), true),
+        (Scale::Percent(20), false),
+    ] {
+        setup.scale = scale;
+        assert_eq!(told(&setup), cut, "{scale:?}");
+    }
+    // Handouts always fit, and so do sheets as large as the slides.
+    setup.scale = Scale::Actual;
+    setup.options.insert("what", 4);
+    assert!(!told(&setup));
+    let mut setup = paper.config(false, true).setup;
+    setup.scale = Scale::Percent(300);
+    assert!(!told(&setup));
+}
+
+/// A slide that fails while it is drawn is left out with its number, and the
+/// others are printed.
+#[test]
+fn a_slide_that_cannot_be_drawn_is_left_out() {
+    let deck = lettered(3).to_deck().unwrap();
+    let sound = Paper::of(&deck, "damaged");
+    let paper = Paper::of(&deck, "damaged");
+    // Deeper than anything that is drawn.
+    let mut slide = (*deck.slide(1).unwrap()).clone();
+    let mut item = Item::Placeholder {
+        bounds: Box2::new(0., 0., 10., 10.),
+        reference: "deep".into(),
+    };
+    for _ in 0..70 {
+        item = Item::Group {
+            opacity: 1.,
+            transform: Transform::identity(),
+            clip: None,
+            items: vec![item],
+        };
+    }
+    slide.page.items.push(item);
+    paper.replace_slide(1, slide);
+    for (what, sheets) in [(0, 2), (1, 2), (2, 1)] {
+        let mut setup = paper.config(false, false).setup;
+        setup.options.insert("what", what);
+        let job = build(&paper, &setup);
+        assert_eq!(job.sheets.len(), sheets, "{what}");
+        assert!(job.partial);
+        let (english, arabic) = &job.notes[0];
+        assert_eq!(english, "Slide 2 could not be prepared and is left out.");
+        assert!(arabic.contains('2'));
+        assert!(build(&sound, &setup).notes.is_empty());
+    }
+    // Alone it is an error.
+    let mut setup = paper.config(false, false).setup;
+    setup.pages = "2".into();
+    let alone = paper.build(&setup, &Cancel::default());
+    assert!(matches!(alone, Err(Error::Document(_))));
 }
 
 struct Nowhere;
