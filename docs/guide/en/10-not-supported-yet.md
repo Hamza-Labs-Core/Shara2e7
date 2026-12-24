@@ -24,7 +24,7 @@ These things do not work in this version of Shara2e7.
 
 - **Finding text on a slide that opened as a picture.** The search finds only its notes.
 - **Formatting speaker notes.** They are plain text.
-- **Letter spacing.** Text that has it keeps it.
+- **An exact letter spacing.** You can choose from five. Another one in the file stays as it is.
 
 ## Other
 

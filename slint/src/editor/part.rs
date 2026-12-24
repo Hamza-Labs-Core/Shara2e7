@@ -56,6 +56,8 @@ fn describe_runs(runs: &[&TextRun], s: &mut Selection) {
     let (lowered, some_lowered) = all_or_some(runs, |run| run.baseline < 0);
     s.raised = i32::from(raised) - i32::from(lowered);
     (s.mixed_raised, s.mixed_lowered) = (some_raised, some_lowered);
+    s.spacing = first.spacing;
+    s.mixed_spacing = differ(runs, |run| run.spacing);
     s.latin_font = first.font.latin.as_deref().unwrap_or_default().into();
     s.mixed_latin = differ(runs, |run| run.font.latin.clone());
     s.arabic_font = first.font.arabic.as_deref().unwrap_or_default().into();
