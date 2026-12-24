@@ -5,7 +5,7 @@
 //! answers.
 use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{DeckSession, Design, SlideAspect},
+    edit::{DeckSession, Design, ElementKind, SlideAspect, TextParagraph},
     loss::LossKind,
     open,
     write::write_pptx_bytes,
@@ -120,6 +120,14 @@ fn older() -> Parts {
     parts
 }
 
+/// How MS-ODRAWXML 1.3.9.1 makes a number of a text.
+fn hash(text: &str) -> u32 {
+    let units = text.encode_utf16();
+    units.fold(0, |n: u32, unit| {
+        n.wrapping_mul(33).wrapping_add(unit.into())
+    })
+}
+
 /// A comment on the first box, answered and resolved, and one on a word in
 /// the second box.
 fn newer() -> Parts {
@@ -133,9 +141,10 @@ fn newer() -> Parts {
     parts.insert(
         NEW.into(),
         format!(
-            r#"{HEAD}<p188:cmLst xmlns:a="{NS_A}" xmlns:r="{OFFICE}" xmlns:p188="{P188}"><p188:cm id="{ONE}" authorId="{SALMA}" status="resolved" created="2026-01-01T10:00:00.000"><ac:deMkLst xmlns:ac="{AC}"><pc:docMk xmlns:pc="{PC}"/><pc:sldMk xmlns:pc="{PC}" cId="987654" sldId="301"/><ac:spMk id="2" creationId="{{00000000-0000-0000-0000-000000000000}}"/></ac:deMkLst><p188:replyLst><p188:reply id="{ANSWER}" authorId="{OMAR}" created="2026-01-02T10:00:00.000">{}</p188:reply></p188:replyLst>{}</p188:cm><p188:cm id="{TWO}" authorId="{OMAR}" created="2026-01-03T10:00:00.000"><ac:txMkLst xmlns:ac="{AC}" xmlns:pc="{PC}">{page}<ac:spMk id="3" creationId="{{00000000-0000-0000-0000-000000000000}}"/><ac:txMk cp="0" len="4"><ac:context len="12" hash="77"/></ac:txMk></ac:txMkLst><p188:pos x="100" y="200"/>{}</p188:cm></p188:cmLst>"#,
+            r#"{HEAD}<p188:cmLst xmlns:a="{NS_A}" xmlns:r="{OFFICE}" xmlns:p188="{P188}"><p188:cm id="{ONE}" authorId="{SALMA}" status="resolved" created="2026-01-01T10:00:00.000"><ac:deMkLst xmlns:ac="{AC}"><pc:docMk xmlns:pc="{PC}"/><pc:sldMk xmlns:pc="{PC}" cId="987654" sldId="301"/><ac:spMk id="2" creationId="{{00000000-0000-0000-0000-000000000000}}"/></ac:deMkLst><p188:replyLst><p188:reply id="{ANSWER}" authorId="{OMAR}" created="2026-01-02T10:00:00.000">{}</p188:reply></p188:replyLst>{}</p188:cm><p188:cm id="{TWO}" authorId="{OMAR}" created="2026-01-03T10:00:00.000"><ac:txMkLst xmlns:ac="{AC}" xmlns:pc="{PC}">{page}<ac:spMk id="3" creationId="{{00000000-0000-0000-0000-000000000000}}"/><ac:txMk cp="0" len="4"><ac:context len="12" hash="{}"/></ac:txMk></ac:txMkLst><p188:pos x="100" y="200"/>{}</p188:cm></p188:cmLst>"#,
             body("تمّ"),
             body("هل هذا صحيح؟"),
+            hash("المدّ والجزر"),
             body("Which word?")
         )
         .into(),
@@ -357,6 +366,153 @@ fn a_comment_on_a_deleted_object_stays_on_the_slide() {
     assert!(xml.contains(r#"<ac:spMk id="3""#));
     while s.undo() {}
     assert_eq!(save("comments-undone.pptx", &s), parts);
+}
+
+fn say(s: &mut DeckSession, slide: usize, id: u64, text: &str) {
+    let object = s.slides()[slide].element(id).unwrap();
+    let ElementKind::Shape { paragraphs, .. } = &object.kind else {
+        panic!("no text")
+    };
+    let new = TextParagraph::reconcile(paragraphs, text, 18., true).unwrap();
+    s.set_shape_paragraphs(slide, id, new).unwrap();
+}
+
+/// The comment on a word of the second box, which has this text now.
+fn on_word(text: &str, copied: bool) -> String {
+    let parts = newer();
+    let mut s = read(&parts);
+    let at = if copied {
+        s.duplicate_slide(0).unwrap()
+    } else {
+        0
+    };
+    let id = s.slides()[at].elements[1].id;
+    say(&mut s, at, id, text);
+    let saved = save("comments-word.pptx", &s);
+    assert_eq!(named(&s), []);
+    let xml = if copied {
+        assert_eq!(saved[NEW], parts[NEW]);
+        copy_of(&saved, NEW).0
+    } else {
+        self::text(&saved, NEW)
+    };
+    assert!(xml.contains("Which word?") && xml.contains(r#"<ac:spMk id="3""#));
+    xml.split("<p188:cm ").nth(2).unwrap().to_owned()
+}
+
+#[test]
+fn a_comment_on_a_word_follows_it() {
+    for copied in [false, true] {
+        // Typing behind the word, and before it.
+        for (text, cp) in [("المدّ والجزر غدًا", 0), ("غدًا المدّ والجزر", 5)] {
+            let xml = on_word(text, copied);
+            let len = text.encode_utf16().count();
+            let mark = format!(
+                r#"<ac:txMk cp="{cp}" len="4"><ac:context len="{len}" hash="{}"/></ac:txMk></ac:txMkLst>"#,
+                hash(text)
+            );
+            assert!(xml.contains(&mark), "{mark} {xml}");
+        }
+        // The word itself is another one, or gone: the comment is about the
+        // object now, and says nothing about its text.
+        for text in ["البحر والجزر", "والجزر", "م", ""] {
+            let xml = on_word(text, copied);
+            assert!(!xml.contains("txMk") && !xml.contains("context"), "{xml}");
+            assert!(xml.contains("</ac:deMkLst><p188:pos "), "{xml}");
+        }
+    }
+}
+
+#[test]
+fn a_comment_that_counts_in_an_unknown_way_goes_to_its_object() {
+    let mut parts = newer();
+    let xml = text(&parts, NEW).replace(&format!(r#"hash="{}""#, hash("المدّ والجزر")), r#"hash="77""#);
+    parts.insert(NEW.into(), xml.into());
+    let mut s = read(&parts);
+    let [first, second] = [0, 1].map(|i| s.slides()[0].elements[i].id);
+    // Another object leaves it alone.
+    say(&mut s, 0, first, "Tide tables");
+    assert_eq!(save("comments-odd.pptx", &s)[NEW], parts[NEW]);
+    say(&mut s, 0, second, "المدّ والجزر غدًا");
+    assert!(!text(&save("comments-odd-2.pptx", &s), NEW).contains("txMk"));
+}
+
+#[test]
+fn a_wrong_list_of_writers_gives_no_number_twice() {
+    let mut parts = older();
+    // The second slide has a higher number than the list says.
+    let other = "ppt/comments/comment2.xml";
+    let xml = text(&parts, OLD).replace(r#"idx="4""#, r#"idx="40""#);
+    parts.insert(other.into(), xml.into());
+    lead(
+        &mut parts,
+        "ppt/slides/slide2.xml",
+        "rIdC",
+        &format!("{OFFICE}/comments"),
+        other,
+        "application/vnd.openxmlformats-officedocument.presentationml.comments+xml",
+    );
+    let mut s = read(&parts);
+    s.duplicate_slide(0).unwrap();
+    let saved = save("comments-old-wrong-list.pptx", &s);
+    assert!(text(&saved, "ppt/comments/comment3.xml").contains(r#"idx="41""#));
+    assert!(text(&saved, "ppt/commentAuthors.xml").contains(r#"lastIdx="41""#));
+}
+
+#[test]
+fn numbers_no_writer_can_have_do_no_harm() {
+    for (list, comment) in [
+        ("4294967295", "4"),
+        ("6", "18446744073709551615"),
+        ("6", "4294967295"),
+        ("-1", "x"),
+    ] {
+        let mut parts = older();
+        let authors = text(&parts, "ppt/commentAuthors.xml");
+        let authors = authors.replace(r#"lastIdx="6""#, &format!(r#"lastIdx="{list}""#));
+        parts.insert("ppt/commentAuthors.xml".into(), authors.into());
+        let xml = text(&parts, OLD).replace(r#"idx="4""#, &format!(r#"idx="{comment}""#));
+        parts.insert(OLD.into(), xml.into());
+        let mut s = read(&parts);
+        s.duplicate_slide(0).unwrap();
+        // It was not valid before, so it is not kept for the check of files.
+        let saved = unzip(&write_pptx_bytes(&s).unwrap());
+        let (copy, _) = copy_of(&saved, OLD);
+        let new: u32 = values(&copy, " idx=\"")[0].parse().unwrap();
+        assert_ne!(new.to_string(), comment);
+    }
+}
+
+#[test]
+fn a_copied_task_has_changes_of_its_own() {
+    let p223 = "http://schemas.microsoft.com/office/powerpoint/2022/08/main";
+    let [made, undone] = [
+        "{0A1B2C3D-0000-4000-8000-0000000000E1}",
+        "{0A1B2C3D-0000-4000-8000-0000000000E2}",
+    ];
+    let mut parts = newer();
+    let task = format!(
+        r#"</p188:replyLst><p188:extLst><p:ext xmlns:p="{NS_P}" uri="{{504A1905-F514-4f6f-8877-14C23A59335A}}"><p223:taskDetails xmlns:p223="{p223}"><p223:history><p223:event time="2026-01-01T10:00:00.000" id="{made}"><p223:atrbtn authorId="{SALMA}"/><p223:anchr><p223:comment id="{ONE}"/></p223:anchr><p223:add/></p223:event><p223:event time="2026-01-01T11:00:00.000" id="{undone}"><p223:atrbtn authorId="{OMAR}"/><p223:undo id="{made}"/></p223:event></p223:history></p223:taskDetails></p:ext></p188:extLst>"#
+    );
+    let xml = text(&parts, NEW);
+    let (head, rest) = xml.split_once("</p188:replyLst>").unwrap();
+    let (words, rest) = rest.split_once("</p188:txBody>").unwrap();
+    let task = task.replace("</p188:replyLst>", "");
+    let xml = format!("{head}</p188:replyLst>{words}</p188:txBody>{task}{rest}");
+    parts.insert(NEW.into(), xml.into());
+    let mut s = read(&parts);
+    s.duplicate_slide(0).unwrap();
+    let saved = save("comments-task.pptx", &s);
+    assert_eq!(saved[NEW], parts[NEW]);
+    let (copy, _) = copy_of(&saved, NEW);
+    for id in [made, undone, ONE] {
+        assert!(!copy.contains(id), "{copy}");
+    }
+    let event = values(&copy, r#"<p223:event time="2026-01-01T10:00:00.000" id=""#)[0];
+    assert_eq!(values(&copy, "<p223:undo id=\""), [event]);
+    let comment = values(&copy, "<p188:cm id=\"")[0];
+    assert_eq!(values(&copy, "<p223:comment id=\""), [comment]);
+    assert_eq!(values(&copy, "<p223:atrbtn authorId=\""), [SALMA, OMAR]);
 }
 
 #[test]

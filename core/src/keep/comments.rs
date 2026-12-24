@@ -21,6 +21,110 @@ pub(super) struct Remarks {
     pub(super) copied: bool,
     /// The numbers of what is on the slide now.
     pub(super) shapes: HashSet<String>,
+    /// The objects with other text than before.
+    pub(super) retold: HashMap<String, Retold>,
+}
+
+/// The text of an object before and after an edit, as comments count it: in
+/// UTF-16, with a return after each paragraph and a line break as `\v`.
+pub(super) struct Retold {
+    was: Vec<u16>,
+    now: Vec<u16>,
+}
+
+/// The text of each object of a slide.
+fn words(slide: N) -> HashMap<String, Vec<u16>> {
+    let mut out = HashMap::new();
+    for n in slide.descendants() {
+        if !matches!(n.tag(), "sp" | "graphicFrame") {
+            continue;
+        }
+        let mut text = vec![];
+        for (i, p) in n.descendants().filter(|n| n.tag() == "p").enumerate() {
+            if i > 0 {
+                text.push(0x0d);
+            }
+            for run in p.children() {
+                match run.tag() {
+                    "r" | "fld" => {
+                        text.extend(run.child("t").text().unwrap_or("").encode_utf16());
+                    }
+                    "br" => text.push(0x0b),
+                    _ => {}
+                }
+            }
+        }
+        let id = plain(n.find("cNvPr"), "id");
+        out.entry(id.to_owned()).or_insert(text);
+    }
+    out
+}
+
+pub(super) fn retold(was: N, now: N) -> HashMap<String, Retold> {
+    let mut now = words(now);
+    let was = words(was).into_iter();
+    was.filter_map(|(id, was)| {
+        let now = now.remove(&id)?;
+        (was != now).then_some((id, Retold { was, now }))
+    })
+    .collect()
+}
+
+/// The number a comment has for the text around it (MS-ODRAWXML 1.3.9.1).
+fn hash(text: &[u16]) -> u32 {
+    text.iter().fold(0, |hash: u32, unit| {
+        hash.wrapping_mul(33).wrapping_add(u32::from(*unit))
+    })
+}
+
+impl Retold {
+    /// Where these characters are now. None when they were edited, or when
+    /// the comment counts in a way that is not known.
+    fn follow(&self, mark: N, patch: &mut Patch) -> Option<()> {
+        let cp: usize = plain(mark, "cp").parse().ok()?;
+        let len: usize = match plain(mark, "len") {
+            "" => 0,
+            len => len.parse().ok()?,
+        };
+        let end = cp.checked_add(len).filter(|end| *end <= self.was.len())?;
+        let context = mark.child("context");
+        let mut told = None;
+        if context.is_element() {
+            // Some count the end of the last paragraph too.
+            let ways = [&[][..], &[0x0d][..]];
+            let known = |text: &[u16], tail: &[u16]| {
+                let all = [text, tail].concat();
+                (all.len().to_string(), hash(&all).to_string())
+            };
+            let tail = ways.into_iter().find(|tail| {
+                let (len, hash) = known(&self.was, tail);
+                let counted = plain(context, "len");
+                plain(context, "hash") == hash && (matches!(counted, "" | "0") || counted == len)
+            })?;
+            told = Some(known(&self.now, tail));
+        }
+        let both = self.was.len().min(self.now.len());
+        let same = |a: &mut dyn Iterator<Item = (&u16, &u16)>| a.take_while(|(a, b)| a == b).count();
+        let before = same(&mut self.was.iter().zip(&self.now));
+        let after = same(&mut self.was.iter().rev().zip(self.now.iter().rev())).min(both - before);
+        let at = if end <= before {
+            cp
+        } else if cp >= self.was.len() - after {
+            cp + self.now.len() - self.was.len()
+        } else {
+            return None;
+        };
+        if at != cp {
+            patch.attr(mark, "cp", Some(&at.to_string()));
+        }
+        if let Some((len, hash)) = told {
+            if !matches!(plain(context, "len"), "" | "0") {
+                patch.attr(context, "len", Some(&len));
+            }
+            patch.attr(context, "hash", Some(&hash));
+        }
+        Some(())
+    }
 }
 
 /// A number that is always the same for the same words, and another one for
@@ -82,15 +186,36 @@ pub(super) fn fit(package: &mut Package, all: Vec<Remarks>) -> Result<()> {
         .find(|rel| role(&rel.kind) == "commentAuthors")
         .and_then(|rel| rel.part)
         .filter(|path| parts.contains_key(path));
-    // The last number each writer has used.
-    let mut last: HashMap<String, u64> = HashMap::new();
+    // The last number each writer has used, as the list of writers says.
+    let mut before: HashMap<String, u32> = HashMap::new();
     if let Some(path) = &authors {
         for author in parse(&parts, path)?.root_element().children() {
             let used = plain(author, "lastIdx").parse().unwrap_or(0);
-            last.insert(plain(author, "id").to_owned(), used);
+            before.insert(plain(author, "id").to_owned(), used);
         }
     }
-    let before = last.clone();
+    let mut last: HashMap<String, Used> = HashMap::new();
+    for (id, used) in &before {
+        last.entry(id.clone()).or_default().last = *used;
+    }
+    // The list can be wrong, and then the comments know better.
+    if all.iter().any(|remarks| remarks.copied) {
+        for slide in numbers.keys() {
+            for rel in relations(&parts, slide)? {
+                let part = rel.part.filter(|_| role(&rel.kind) == "comments");
+                let Some(Ok(doc)) = part.map(|part| parse(&parts, &part)) else {
+                    continue;
+                };
+                for n in doc.root_element().children().filter(|n| n.tag() == "cm") {
+                    if let Ok(index) = plain(n, "idx").parse() {
+                        let author = plain(n, "authorId").to_owned();
+                        last.entry(author).or_default().add(index);
+                    }
+                }
+            }
+        }
+    }
+    let mut counted = HashSet::new();
     for remarks in all {
         // What can't be read stays as it is.
         let Ok(doc) = parse(&parts, &remarks.part) else {
@@ -100,7 +225,7 @@ pub(super) fn fit(package: &mut Package, all: Vec<Remarks>) -> Result<()> {
         let mut patch = Patch::new(doc.input_text());
         if root.tag_name().namespace() == Some(NS_P) {
             if remarks.copied {
-                renumber(root, &mut last, &mut patch);
+                renumber(root, &mut last, &mut counted, &mut patch);
             }
         } else {
             let own = parse(&parts, &remarks.slide)?;
@@ -116,13 +241,13 @@ pub(super) fn fit(package: &mut Package, all: Vec<Remarks>) -> Result<()> {
             package.parts.insert(remarks.part, xml.into_bytes().into());
         }
     }
-    if let Some(path) = authors.filter(|_| last != before) {
+    if let Some(path) = authors.filter(|_| !counted.is_empty()) {
         let doc = parse(&parts, &path)?;
         let mut patch = Patch::new(doc.input_text());
         for author in doc.root_element().children().filter(Node::is_element) {
             let id = plain(author, "id");
-            if last.get(id) != before.get(id) {
-                patch.attr(author, "lastIdx", Some(&last[id].to_string()));
+            if counted.contains(id) && last[id].last != before[id] {
+                patch.attr(author, "lastIdx", Some(&last[id].last.to_string()));
             }
         }
         let xml = patch.finish(0..doc.input_text().len());
@@ -145,23 +270,44 @@ fn slide_numbers(parts: &Parts) -> Result<HashMap<String, String>> {
         .collect())
 }
 
-/// Two older comments of one writer can't have the same number.
-fn renumber<'a>(root: N<'a>, last: &mut HashMap<String, u64>, patch: &mut Patch) {
-    let comments = || root.children().filter(|n| n.tag() == "cm");
-    let index = |n: N| plain(n, "idx").parse::<u64>().unwrap_or(0);
-    for n in comments() {
-        let used = last.entry(plain(n, "authorId").to_owned()).or_default();
-        *used = index(n).max(*used);
+/// The numbers one writer has used.
+#[derive(Default)]
+struct Used {
+    last: u32,
+    all: HashSet<u32>,
+}
+
+impl Used {
+    fn add(&mut self, index: u32) {
+        self.last = self.last.max(index);
+        self.all.insert(index);
     }
+
+    fn next(&mut self) -> u32 {
+        let next = match self.last.checked_add(1) {
+            Some(next) => next,
+            // A damaged file can have the highest number there is.
+            None => (1..).find(|n| !self.all.contains(n)).unwrap_or(1),
+        };
+        self.add(next);
+        next
+    }
+}
+
+/// Two older comments of one writer can't have the same number.
+fn renumber<'a>(
+    root: N<'a>,
+    last: &mut HashMap<String, Used>,
+    counted: &mut HashSet<String>,
+    patch: &mut Patch,
+) {
     let mut new: HashMap<(&'a str, &'a str), String> = HashMap::new();
-    for n in comments() {
+    for n in root.children().filter(|n| n.tag() == "cm") {
         let author = plain(n, "authorId");
-        if let Some(used) = last.get_mut(author) {
-            *used += 1;
-            let value = used.to_string();
-            patch.attr(n, "idx", Some(&value));
-            new.insert((author, plain(n, "idx")), value);
-        }
+        let value = last.entry(author.to_owned()).or_default().next();
+        counted.insert(author.to_owned());
+        patch.attr(n, "idx", Some(&value.to_string()));
+        new.insert((author, plain(n, "idx")), value.to_string());
     }
     for n in root.descendants().filter(|n| n.tag() == "parentCm") {
         if let Some(value) = new.get(&(plain(n, "authorId"), plain(n, "idx"))) {
@@ -170,18 +316,34 @@ fn renumber<'a>(root: N<'a>, last: &mut HashMap<String, u64>, patch: &mut Patch)
     }
 }
 
+/// A comment on words that were edited is about their object now: it must not
+/// point at other words, or beyond the text.
+fn on_object(list: N, object: N, patch: &mut Patch) {
+    let prefix = list
+        .tag_name()
+        .namespace()
+        .and_then(|ns| list.lookup_prefix(ns))
+        .map_or(String::new(), |prefix| format!("{prefix}:"));
+    patch.rename(list, &format!("{prefix}deMkLst"));
+    let after = object.next_siblings().skip(1);
+    after
+        .filter(Node::is_element)
+        .for_each(|n| patch.remove(n));
+}
+
 /// `slide` has the numbers of a copy: its own, and the one in the list.
 fn anchor(root: N, remarks: &Remarks, slide: Option<(&str, &str)>, patch: &mut Patch) {
     let mut ids: HashMap<&str, String> = HashMap::new();
     if slide.is_some() {
         for n in root
             .descendants()
-            .filter(|n| matches!(n.tag(), "cm" | "reply"))
+            .filter(|n| matches!(n.tag(), "cm" | "reply" | "event"))
         {
             let id = plain(n, "id");
             ids.insert(id, guid(&[&remarks.part, id]));
         }
-        // Tasks name their comment too.
+        // Tasks name their comment, and a change that takes back another one
+        // names that.
         for n in root.descendants() {
             if let Some(new) = ids.get(plain(n, "id")) {
                 patch.attr(n, "id", Some(new));
@@ -212,10 +374,20 @@ fn anchor(root: N, remarks: &Remarks, slide: Option<(&str, &str)>, patch: &mut P
             .collect();
         let here = |n: &N| remarks.shapes.contains(plain(*n, "id"));
         if marks.last().is_none_or(here) {
+            let object = marks.last().copied();
             marks
-                .into_iter()
+                .iter()
                 .filter(|n| !here(n))
-                .for_each(|n| patch.remove(n));
+                .for_each(|n| patch.remove(*n));
+            let retold = object.and_then(|n| Some((n, remarks.retold.get(plain(n, "id"))?)));
+            if let Some((object, retold)) = retold.filter(|_| list.tag() == "txMkLst") {
+                // Where the cells of a table are, the format does not say.
+                let mark = list.child("txMk");
+                let known = object.tag() == "spMk" && mark.is_element();
+                if !known || retold.follow(mark, patch).is_none() {
+                    on_object(list, object, patch);
+                }
+            }
         } else if page.is_element() {
             // Without its object, a comment is about the slide.
             let (own, number) = slide.unwrap_or((plain(page, "cId"), plain(page, "sldId")));
@@ -232,6 +404,26 @@ fn anchor(root: N, remarks: &Remarks, slide: Option<(&str, &str)>, patch: &mut P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_has_the_number_of_the_specification() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        assert_eq!(hash(&units("")), 0);
+        assert_eq!(hash(&units("ab")), 97 * 33 + 98);
+        // It goes on past 32 bits.
+        assert_eq!(hash(&units("Harbor boats")), {
+            let all = units("Harbor boats").into_iter();
+            all.fold(0_u64, |h, c| (h * 33 + u64::from(c)) % (1 << 32)) as u32
+        });
+    }
+
+    #[test]
+    fn numbers_run_out_without_harm() {
+        let mut used = Used::default();
+        used.add(1);
+        used.add(u32::MAX);
+        assert_eq!([used.next(), used.next()], [2, 3]);
+    }
 
     #[test]
     fn new_ids_are_guids_and_differ() {

@@ -253,11 +253,18 @@ pub(super) fn write<'a>(
         if changed || !in_place {
             let doc = parse_text(&xml)?;
             let objects = doc.descendants().filter(|n| n.tag() == "cNvPr");
+            let retold = match &raw {
+                Some(raw) => {
+                    comments::retold(parse_text(raw)?.root_element(), doc.root_element())
+                }
+                None => HashMap::new(),
+            };
             writer.package.remarks.push(Remarks {
                 part,
                 slide: path.to_owned(),
                 copied: !in_place,
                 shapes: objects.map(|n| plain(n, "id").to_owned()).collect(),
+                retold,
             });
         }
     }
