@@ -131,7 +131,7 @@ fn a_shape_without_text_has_a_caret() {
     assert!(inside(text.caret(0)));
     assert_eq!(text.place(200., 200.), 0);
     let mut bullet = line("");
-    bullet.bullet = true;
+    bullet.list = shara2e7_core::edit::ListItem::bullet(18.);
     let text = written(vec![bullet]);
     assert!(inside(text.caret(0)) && text.caret(0).x > FRAME.x + 5.);
 }

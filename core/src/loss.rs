@@ -597,10 +597,10 @@ impl Scan<'_> {
             | "pic" | "graphicFrame" | "nvSpPr" | "nvPicPr" | "nvGraphicFramePr" | "cNvPr"
             | "cNvSpPr" | "cNvPicPr" | "cNvGraphicFramePr" | "nvPr" | "spPr" | "xfrm" | "off"
             | "ext" | "prstGeom" | "avLst" | "solidFill" | "ln" | "txBody" | "bodyPr" | "p"
-            | "pPr" | "r" | "t" | "buNone" | "buChar" | "graphic" | "graphicData" | "tbl"
-            | "tblPr" | "tblGrid" | "gridCol" | "tr" | "tc" | "tcPr" | "blipFill" | "blip"
-            | "srcRect" | "stretch" | "fillRect" | "effectLst" | "noAutofit"
-            | "AlternateContent" | "Choice" | "Fallback" => {}
+            | "pPr" | "r" | "t" | "graphic" | "graphicData" | "tbl" | "tblPr" | "tblGrid"
+            | "gridCol" | "tr" | "tc" | "tcPr" | "blipFill" | "blip" | "srcRect" | "stretch"
+            | "fillRect" | "effectLst" | "noAutofit" | "AlternateContent" | "Choice"
+            | "Fallback" => {}
             "noFill" if matches!(parent, "spPr" | "ln") => {}
             // The whole slide's own frame, always the same.
             "grpSpPr" if parent == "spTree" => return,
@@ -658,7 +658,12 @@ impl Scan<'_> {
                 }
                 return;
             }
-            tag if tag.starts_with("bu") => return self.lost(Lists),
+            tag if tag.starts_with("bu") => {
+                if !crate::lists::is_written(n) {
+                    self.lost(Lists);
+                }
+                return;
+            }
             "miter" | "round" | "bevel" => return self.lost(ShapeDetails),
             "tableStyleId" | "tableStyle" => return self.lost(TableStyles),
             "noFill" => return self.lost(TableStyles),
@@ -1018,8 +1023,8 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("pPr", "fontAlgn") => {
             return (!matches!(value, "auto" | "base")).then_some(Spacing);
         }
-        ("pPr", "marL" | "marR" | "indent" | "lvl") => return (!off).then_some(Lists),
-        ("buChar", "char") => return (value != "•").then_some(Lists),
+        ("pPr", "marL" | "indent" | "lvl") => true,
+        ("pPr", "marR") => return (!off).then_some(Lists),
         ("graphicData", "uri") | ("gridCol", "w") | ("tr", "h") => true,
         ("tblPr", "rtl") => true,
         // Written as switched on.
