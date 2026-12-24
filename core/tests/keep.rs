@@ -135,7 +135,7 @@ fn objects_are_known_for_what_they_are() {
     assert_eq!((title.bounds.x, title.bounds.w), (60., 840.));
     let run = &lines(&s, 0, 0)[0].runs[0];
     assert_eq!((run.font_size, run.color), (40., [28, 32, 38, 255]));
-    assert!(lines(&s, 0, 1)[0].bullet);
+    assert!(lines(&s, 0, 1)[0].list.shows());
     // The colour of the style is the colour of the shape.
     let ElementKind::Shape { fill, stroke, .. } =
         &s.slides()[at("connector and style")].elements[0].kind

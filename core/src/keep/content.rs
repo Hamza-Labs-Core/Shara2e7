@@ -4,6 +4,7 @@ use super::{ElementOrigin, patch::Patch};
 use crate::{
     Box2, Element, N,
     edit::{ElementKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
+    lists,
     loss::LossKind,
     write::{append_paragraphs_xml, append_srgb_clr, px_to_emu},
 };
@@ -359,11 +360,6 @@ impl<'a> Texts<'a> {
         };
         let align = (self.spell || p.align != old.align).then_some(align);
         let rtl = (self.spell || p.rtl != old.rtl).then_some(if p.rtl { "1" } else { "0" });
-        let bullet = (self.spell || p.bullet != old.bullet).then_some(if p.bullet {
-            r#"<a:buChar char="&#x2022;"/>"#
-        } else {
-            "<a:buNone/>"
-        });
         let pr = n.child("pPr");
         if pr.is_element() {
             let mut patch = Patch::new(self.text);
@@ -372,31 +368,19 @@ impl<'a> Texts<'a> {
                     patch.attr(pr, name, value);
                 }
             }
-            if let Some(bullet) = bullet {
-                let kinds = ["buNone", "buAutoNum", "buChar", "buBlip"];
-                let known = pr.children().find(|c| kinds.contains(&c.tag()));
-                match known {
-                    // Spelled out, its own bullet stays.
-                    Some(known) if p.bullet != old.bullet => {
-                        patch.replace(known.range(), bullet);
-                    }
-                    Some(_) => {}
-                    None => patch.insert(pr, &["tabLst", "defRPr", "extLst"], bullet),
-                }
-            }
+            lists::patch(&mut patch, pr, &p.list, &old.list, self.spell);
             out.push_str(&patch.finish(pr.range()));
-        } else if align.is_some() || rtl.is_some() || bullet.is_some() {
-            out.push_str("<a:pPr");
+        } else {
+            let (mut attributes, mark) = lists::fresh(&p.list, &old.list, self.spell);
             for (name, value) in [("algn", align), ("rtl", rtl)] {
                 if let Some(value) = value {
-                    let _ = write!(out, r#" {name}="{value}""#);
+                    let _ = write!(attributes, r#" {name}="{value}""#);
                 }
             }
-            match bullet {
-                Some(bullet) => {
-                    let _ = write!(out, ">{bullet}</a:pPr>");
-                }
-                None => out.push_str("/>"),
+            if !mark.is_empty() {
+                let _ = write!(out, "<a:pPr{attributes}>{mark}</a:pPr>");
+            } else if !attributes.is_empty() {
+                let _ = write!(out, "<a:pPr{attributes}/>");
             }
         }
         let blank = self.blank(p);

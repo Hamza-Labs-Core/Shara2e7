@@ -603,13 +603,6 @@ fn table_styles<'a>(root: N<'a>) -> HashMap<&'a str, N<'a>> {
         .collect()
 }
 
-#[derive(Default, Clone, Copy)]
-struct ListState<'a> {
-    count: u32,
-    kind: &'a str,
-    start_at: Option<u32>,
-}
-
 impl ContextP<'_> {
     fn links(&self, n: N, b: Box2, s: &mut Slide, budget: &mut Budget) -> Result<()> {
         for link in n.descendants().filter(|v| v.tag() == "hlinkClick") {
@@ -1005,7 +998,7 @@ impl ContextP<'_> {
         b.y += t;
         b.w -= l + inset("rIns", 91440.);
         b.h -= t + inset("bIns", 45720.);
-        let mut lists = [ListState::default(); 9];
+        let mut counts = lists::Counts::default();
         let mut paras = vec![];
         for para in bodies[0].children().filter(|p| p.tag() == "p") {
             budget.spend(512)?;
@@ -1049,7 +1042,8 @@ impl ContextP<'_> {
             let mar_r = attr(&attrs, "marR");
             let default_mar = level as f32 * p.size;
             if p.rtl {
-                if !mar_r.is_empty() {
+                // PowerPoint writes a zero there, and then the other one counts.
+                if number(mar_r, 0.) != 0. || (!mar_r.is_empty() && mar_l.is_empty()) {
                     p.margin_right = number(mar_r, 0.) / 9525.;
                     p.margin = number(mar_l, 0.) / 9525.;
                 } else if !mar_l.is_empty() {
@@ -1083,7 +1077,7 @@ impl ContextP<'_> {
                 p.spacing = Some(space("lnSpc").max(1.))
             }
             p.leading = (ln.child("spcPct").num("val", 100000.) / 100000.).clamp(0.1, 10.);
-            lists[level + 1..].fill(ListState::default());
+            counts.line(level);
             budget.spend(attr(&attrs, "algn").len())?;
             p.align = attr(&attrs, "algn").into();
             p.reduction = (auto.num("lnSpcReduction", 0.) / 100000.).clamp(0., 0.9);
@@ -1101,120 +1095,19 @@ impl ContextP<'_> {
                 matches!(r.tag(), "r" | "fld")
                     && r.child("t").text().is_some_and(|v| !v.trim().is_empty())
             });
-            if !has_text || !bullet.is_some_and(|bu| bu.tag() == "buAutoNum") {
-                lists[level] = ListState::default();
+            // An item without text has no number, and the next one counts on.
+            if !bullet.is_some_and(|bu| bu.tag() == "buAutoNum") {
+                counts.stop(level);
             }
             if let Some(bu) = bullet.filter(|_| has_text) {
                 let family = first(&attrs, "buFont").a("typeface");
                 let label = match bu.tag() {
-                    "buChar" => {
-                        let ch = bu.a("char");
-                        let label = if matches!(family, "Wingdings" | "Symbol" | "Wingdings 2") {
-                            match ch.chars().next().map(|c| (c as u32) & 255) {
-                                Some(252 | 254) => "✓",
-                                Some(216 | 232) => "➢",
-                                Some(167) => "▪",
-                                Some(111) => "○",
-                                Some(224) => "→",
-                                _ => "•",
-                            }
-                        } else {
-                            ch
-                        };
-                        format!("{label} ")
-                    }
+                    "buChar" => format!("{} ", lists::sign_label(bu.a("char"), family)),
                     "buAutoNum" => {
                         let kind = bu.a("type");
-                        let start_attr = (!bu.a("startAt").is_empty())
+                        let start = (!bu.a("startAt").is_empty())
                             .then(|| bu.num("startAt", 1.).clamp(1., 32767.) as u32);
-                        let st = &mut lists[level];
-                        if st.count == 0
-                            || st.kind != kind
-                            || (start_attr.is_some() && start_attr != st.start_at)
-                        {
-                            st.count = start_attr.unwrap_or(1);
-                            st.kind = kind;
-                            st.start_at = start_attr;
-                        } else {
-                            st.count = st.count.saturating_add(1);
-                        }
-                        let count = st.count;
-                        let mut digits = count.to_string();
-                        if kind.starts_with("alpha") {
-                            let mut n = count;
-                            digits.clear();
-                            while n > 0 {
-                                n -= 1;
-                                digits.insert(
-                                    0,
-                                    ((if kind.starts_with("alphaUc") {
-                                        b'A'
-                                    } else {
-                                        b'a'
-                                    }) + (n % 26) as u8)
-                                        as char,
-                                );
-                                n /= 26;
-                            }
-                        } else if kind.starts_with("roman") && count <= 3999 {
-                            digits.clear();
-                            let mut n = count;
-                            for (k, s) in [
-                                (1000, "M"),
-                                (900, "CM"),
-                                (500, "D"),
-                                (400, "CD"),
-                                (100, "C"),
-                                (90, "XC"),
-                                (50, "L"),
-                                (40, "XL"),
-                                (10, "X"),
-                                (9, "IX"),
-                                (5, "V"),
-                                (4, "IV"),
-                                (1, "I"),
-                            ] {
-                                while n >= k {
-                                    digits.push_str(s);
-                                    n -= k;
-                                }
-                            }
-                            if kind.starts_with("romanLc") {
-                                digits.make_ascii_lowercase();
-                            }
-                        } else if kind.starts_with("arabicDb") || kind.starts_with("hindiNum") {
-                            let zero = if kind.starts_with("arabicDb") {
-                                0xff10
-                            } else {
-                                0x660
-                            };
-                            digits = digits
-                                .chars()
-                                .filter_map(|c| char::from_u32(zero + c.to_digit(10)?))
-                                .collect()
-                        } else if kind.starts_with("arabicAlpha") || kind.starts_with("arabicAbjad")
-                        {
-                            let chars = if kind.starts_with("arabicAlpha") {
-                                "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"
-                            } else {
-                                "أبجدهوزحطيكلمنسعفصقرشتثخذضظغ"
-                            };
-                            digits = chars
-                                .chars()
-                                .nth(count.saturating_sub(1) as usize % 28)
-                                .unwrap_or('ا')
-                                .to_string();
-                        }
-                        match kind {
-                            "arabicDbPeriod" => format!("{digits}． "),
-                            v if v.ends_with("ParenBoth") => format!("({digits}) "),
-                            v if v.ends_with("ParenR") => {
-                                format!("{digits}) ")
-                            }
-                            "arabicPlain" | "arabicDbPlain" => format!("{digits} "),
-                            "arabicAlphaDash" | "arabicAbjadDash" => format!("{digits}- "),
-                            _ => format!("{digits}. "),
-                        }
+                        lists::number_label(kind, counts.next(level, kind, start))
                     }
                     _ => String::new(),
                 };
