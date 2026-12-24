@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: MPL-2.0
+#![cfg(not(target_arch = "wasm32"))]
+//! Sections of a presentation keep their names and their slides.
+use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
+use shara2e7_core::{
+    edit::{DeckSession, Design, SlideAspect, SlideLayoutKind},
+    open,
+    write::write_pptx_bytes,
+};
+
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+#[allow(dead_code)]
+mod samples;
+
+const MAIN: &str = "ppt/presentation.xml";
+const NAMES: [&str; 4] = ["المقدمة", "Tides", "Empty", "Harbor"];
+
+/// Six slides, numbers 301 to 306: two in the first section, three in the
+/// second, none in the third and one in the last.
+fn file() -> Parts {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let pages: Vec<Page> = ["1", "2", "3", "4", "5", "6"]
+        .into_iter()
+        .map(|name| Page {
+            name,
+            objects: shape(2, [60, 60, 200, 80], "", &line(name)),
+            ..Default::default()
+        })
+        .collect();
+    let mut parts = deck(&write_pptx_bytes(&blank).unwrap(), &pages);
+    let slides = [&[301, 302][..], &[303, 304, 305], &[], &[306]];
+    let sections: String = NAMES
+        .iter()
+        .zip(slides)
+        .enumerate()
+        .map(|(i, (name, slides))| {
+            let slides: String = slides
+                .iter()
+                .map(|id| format!(r#"<p14:sldId id="{id}"/>"#))
+                .collect();
+            format!(r#"<p14:section name="{name}" id="{{11111111-2222-3333-4444-00000000000{i}}}"><p14:sldIdLst>{slides}</p14:sldIdLst></p14:section>"#)
+        })
+        .collect();
+    let xml = text(&parts, MAIN);
+    let start = xml.find("<p14:section ").unwrap();
+    let end = xml.find("</p14:sectionLst>").unwrap();
+    let xml = format!("{}{sections}{}", &xml[..start], &xml[end..]);
+    parts.insert(MAIN.into(), xml.into());
+    parts
+}
+
+fn read(parts: &Parts) -> DeckSession {
+    let deck = open(&zip_up(parts)).unwrap();
+    let (s, _) = DeckSession::import(&deck, |_| panic!("a slide became a picture")).unwrap();
+    s
+}
+
+/// With `PPTX_OUT` set, CI checks it with the Open XML SDK.
+fn save(name: &str, s: &DeckSession) -> Parts {
+    let bytes = write_pptx_bytes(s).unwrap();
+    if let Some(dir) = std::env::var_os("PPTX_OUT") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(name), &bytes).unwrap();
+    }
+    unzip(&bytes)
+}
+
+fn numbers(xml: &str, tag: &str) -> Vec<u32> {
+    let start = format!("<{tag} id=\"");
+    xml.split(&start)
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().parse().unwrap())
+        .collect()
+}
+
+/// The slides of each section. Every slide is in one of them, in order, and
+/// the sections have their names and ids.
+fn sections(parts: &Parts) -> Vec<Vec<u32>> {
+    let xml = text(parts, MAIN);
+    assert_eq!(
+        numbers(&xml, "p:sldId"),
+        numbers(&xml, "p14:sldId"),
+        "{xml}"
+    );
+    let all: Vec<&str> = xml.split("<p14:section ").skip(1).collect();
+    assert_eq!(all.len(), NAMES.len());
+    for (i, (section, name)) in all.iter().zip(NAMES).enumerate() {
+        let start = format!(r#"name="{name}" id="{{11111111-2222-3333-4444-00000000000{i}}}">"#);
+        assert!(section.starts_with(&start), "{section}");
+    }
+    all.into_iter()
+        .map(|section| numbers(section, "p14:sldId"))
+        .collect()
+}
+
+#[test]
+fn an_edit_or_a_new_order_inside_a_section_changes_no_section() {
+    let parts = file();
+    let mut s = read(&parts);
+    assert_eq!(save("sections-same.pptx", &s), parts);
+    let id = s.slides()[0].elements[0].id;
+    s.move_element(0, id, 10., 10.).unwrap();
+    assert_eq!(save("sections-edited.pptx", &s)[MAIN], parts[MAIN]);
+    s.move_slide(4, 2).unwrap();
+    let saved = save("sections-order.pptx", &s);
+    let expected = [&[301, 302][..], &[305, 303, 304], &[], &[306]];
+    assert_eq!(sections(&saved), expected);
+    assert!(s.losses().is_empty());
+}
+
+#[test]
+fn a_moved_slide_belongs_to_the_section_it_is_in() {
+    let mut s = read(&file());
+    // The first slide goes between those of the second section.
+    s.move_slide(0, 2).unwrap();
+    let saved = save("sections-moved.pptx", &s);
+    let expected = [&[302][..], &[303, 301, 304, 305], &[], &[306]];
+    assert_eq!(sections(&saved), expected);
+    // The last one goes to the very front.
+    s.move_slide(5, 0).unwrap();
+    let saved = save("sections-front.pptx", &s);
+    let expected = [&[306, 302][..], &[303, 301, 304, 305], &[], &[]];
+    assert_eq!(sections(&saved), expected);
+}
+
+#[test]
+fn new_and_copied_slides_join_the_section_before_them() {
+    let mut s = read(&file());
+    s.duplicate_slide(5).unwrap();
+    s.add_slide(Some(4), SlideLayoutKind::Blank, false).unwrap();
+    let html = read(&file()).copy_slides(&[3]).unwrap().html;
+    s.paste(1, &html, Design::Keep).unwrap();
+    let all = sections(&save("sections-more.pptx", &s));
+    let count: Vec<_> = all.iter().map(Vec::len).collect();
+    assert_eq!(count, [3, 4, 0, 2]);
+    assert_eq!(all[0][..2], [301, 302]);
+    assert_eq!(all[1][..3], [303, 304, 305]);
+    assert_eq!(all[3][0], 306);
+    assert!(all.concat().iter().filter(|id| **id > 306).count() == 3);
+    assert!(s.losses().is_empty());
+}
+
+#[test]
+fn a_section_stays_when_its_slides_are_deleted() {
+    let parts = file();
+    let mut s = read(&parts);
+    for _ in 0..3 {
+        s.delete_slide(2).unwrap();
+    }
+    let saved = save("sections-emptied.pptx", &s);
+    assert_eq!(sections(&saved), [&[301, 302][..], &[], &[], &[306]]);
+    // The slides come back into their section.
+    while s.undo() {}
+    assert_eq!(save("sections-undone.pptx", &s), parts);
+    let html = s.copy_slides(&[2]).unwrap().html;
+    s.delete_slide(2).unwrap();
+    s.paste(4, &html, Design::Keep).unwrap();
+    let saved = save("sections-cut.pptx", &s);
+    let expected = [&[301, 302][..], &[304, 305], &[], &[306, 303]];
+    assert_eq!(sections(&saved), expected);
+}
+
+#[test]
+fn a_section_without_a_list_does_not_stop_the_others() {
+    let mut parts = file();
+    let xml = text(&parts, MAIN);
+    let bare = xml.replacen("<p14:sldIdLst></p14:sldIdLst>", "", 1);
+    assert_ne!(xml, bare);
+    parts.insert(MAIN.into(), bare.into());
+    let mut s = read(&parts);
+    assert_eq!(save("sections-bare.pptx", &s), parts);
+    s.delete_slide(3).unwrap();
+    s.duplicate_slide(4).unwrap();
+    let xml = text(&unzip(&write_pptx_bytes(&s).unwrap()), MAIN);
+    assert_eq!(
+        numbers(&xml, "p:sldId"),
+        numbers(&xml, "p14:sldId"),
+        "{xml}"
+    );
+    assert!(!xml.contains(r#"id="304""#) && xml.contains(r#"name="Empty""#));
+}
