@@ -309,11 +309,11 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         launch::remember_files(&ui, Some(&now), Some(data.clone()));
         assert_eq!(kept(&data), ["now.pptx", "old.pptx", "قديم.pptx"]);
 
-        // New, Open, Save, Save as, Export, then the files.
+        // New, Open, Save, Save as, Export, Settings, Help, then the files.
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        down(6);
+        down(8);
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);
         assert_eq!(kept(&data), ["*old.pptx", "now.pptx", "قديم.pptx"]);

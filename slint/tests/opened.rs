@@ -3,6 +3,10 @@
 //! window, on its original slides, then editable. One that the editor cannot
 //! hold stays open for reading and the window says why.
 use i_slint_backend_testing::ElementHandle;
+use maktab_kit::{
+    settings,
+    shared::{Choices, Language, Theme},
+};
 use shara2e7_core::{Box2, Deck, Page, Slide};
 use shara2e7_slint::{Command, EditorWindow, UpdatePhase, open_deck};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -36,6 +40,15 @@ fn show(deck: Deck) -> EditorWindow {
     ui.window().set_size(LogicalSize::new(1360., 840.));
     ui.show().unwrap();
     ui
+}
+
+/// The user chooses this theme in Settings, and English.
+fn look(theme: Theme) {
+    settings::change(Choices {
+        language: Some(Language::English),
+        theme: Some(theme),
+        ..Choices::default()
+    });
 }
 
 fn settled(ui: &EditorWindow) {
@@ -179,7 +192,7 @@ fn the_dark_page_is_only_in_the_editor() {
     let light = export("light.pptx");
     assert_eq!(night(&ui), 0);
 
-    ui.set_dark(true);
+    look(Theme::Dark);
     until("the dark page", || night(&ui) == 1600);
     assert_eq!(corner(ui.get_night_frame()), graphite);
     // The current slide in the slides pane, and the others.
@@ -246,9 +259,26 @@ fn the_dark_page_is_only_in_the_editor() {
         flip(key);
         assert_eq!(ui.get_white_page() != before, flips, "{key} {rtl}");
     }
-    ui.set_ui_rtl(false);
-    ui.set_white_page(false);
+    look(Theme::Dark);
+    settings::choose_page(1);
     until("the dark page after the keys", || night(&ui) == 1600);
+
+    // Every dark page of Settings, in the slides pane too.
+    for number in [3, 2, 1] {
+        let paper = maktab_kit::paper::THEMES[number - 1];
+        settings::choose_page(number as i32);
+        until("the chosen page", || {
+            night(&ui) == 1600 && corner(ui.get_night_frame()) == paper.page
+        });
+        until("its thumbnails", || {
+            [pane(0), pane(1), pane(2)] == [Some(paper.page), Some(paper.page), Some(blue)]
+        });
+        assert_eq!(corner(ui.get_frame()), white);
+        assert!(
+            export(&format!("paper-{number}.pptx")) == light,
+            "the file changed"
+        );
+    }
 
     // A slide with a background of its own keeps it.
     ui.invoke_navigate(2);
@@ -257,13 +287,13 @@ fn the_dark_page_is_only_in_the_editor() {
     // In the light appearance nothing is dark, and there is no button.
     ui.invoke_navigate(1);
     until("the title slide", || night(&ui) == 1600);
-    ui.set_dark(false);
+    look(Theme::Light);
     until("the light appearance", || night(&ui) == 0);
     assert!(!labelled(&ui, "White page") && !labelled(&ui, "Dark page"));
     until("light thumbnails", || pane(0) == Some(white));
 
     // An edited slide is drawn anew, and follows the page as well.
-    ui.set_dark(true);
+    look(Theme::Dark);
     ui.invoke_action(Command::Rectangle);
     assert!(ui.get_dirty());
     ui.invoke_navigate(0);

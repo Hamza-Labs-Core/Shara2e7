@@ -101,6 +101,18 @@ jobs:
           SLINT_EMIT_DEBUG_INFO: "1"
           ONE_WINDOW_SHOTS: ${{ runner.temp }}/editor
         run: cargo test --release --locked -j 2 -p shara2e7-slint --test shots -- --ignored
+      - name: Draw Settings, help and the title bar at 2x
+        if: runner.os == 'Linux'
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+          SHARED_SHOTS: ${{ runner.temp }}/shared
+        run: cargo test --release --locked -j 2 -p shara2e7-slint --test shared_shots -- --ignored
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: shara2e7-settings-and-help
+          path: ${{ runner.temp }}/shared/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os == 'Linux'
         with:
