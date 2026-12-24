@@ -5,7 +5,7 @@ use shara2e7_core::{
     edit::{
         DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextParagraph, TextRun,
     },
-    writing::{Unit, Written},
+    writing::{Spot, Unit, Written},
 };
 
 #[cfg(not(feature = "bundled-fonts"))]
@@ -186,4 +186,173 @@ fn on_a_slide_of_a_file() {
             assert!(written.is_some(), "{file}: {drawn:?} {}", slide.truncated);
         }
     }
+}
+
+/// All the steps of an arrow, to where it does not go on.
+fn walk(text: &Written, from: Spot, right: bool, left_down: &mut Option<bool>) -> Vec<Spot> {
+    let mut way = vec![from];
+    loop {
+        let now = way[way.len() - 1];
+        let (next, down) = text.beside(now, right, *left_down, None);
+        *left_down = down;
+        if next == now {
+            return way;
+        }
+        way.push(next);
+        assert!(way.len() < 1000);
+    }
+}
+
+#[test]
+fn arrows_go_from_row_to_row() {
+    let words = ["IIII"; 40].join(" ");
+    let text = written(vec![line(&words)]);
+    let mut down = None;
+    let on = walk(&text, text.spot(0), true, &mut down);
+    let places: Vec<_> = on.iter().map(|spot| spot.at).collect();
+    assert_eq!(places, (0..=words.len()).collect::<Vec<_>>());
+    let rows = on.iter().map(|spot| text.caret_in(*spot).y);
+    assert!(rows.is_sorted());
+    let back = walk(&text, on[on.len() - 1], false, &mut down);
+    assert_eq!(back.len(), on.len());
+    assert_eq!(back[back.len() - 1].at, 0);
+    // A space at the end is a letter to pass, and so is a blank line.
+    let text = written(vec![line("I "), line(""), line("I")]);
+    let places = walk(&text, text.spot(0), true, &mut None);
+    let places: Vec<_> = places.iter().map(|spot| spot.at).collect();
+    assert_eq!(places, [0, 1, 2, 3, 4, 5]);
+}
+
+/// One arrow gets through paragraphs of both directions, and the other back.
+#[test]
+fn arrows_go_through_both_directions() {
+    let rtl = |text: &str| TextParagraph::plain(text, 24., true);
+    let text = written(vec![rtl("مرفأ"), line("III"), rtl("بحر")]);
+    let mut down = None;
+    let on = walk(&text, text.spot(0), false, &mut down);
+    let places: Vec<_> = on.iter().map(|spot| spot.at).collect();
+    assert_eq!(
+        places,
+        [0, 2, 4, 6, 8, 12, 11, 10, 9, 13, 15, 17, 19],
+        "{on:?}"
+    );
+    let back = walk(&text, on[on.len() - 1], true, &mut down);
+    let places: Vec<_> = back.iter().map(|spot| spot.at).collect();
+    assert_eq!(places, [19, 17, 15, 13, 9, 10, 11, 12, 8, 6, 4, 2, 0]);
+}
+
+/// Each step passes one letter, and the caret stands beside it.
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn the_caret_stands_beside_the_letter_it_passed() {
+    let long = ["ميناء Port 12 بحر"; 12].join(" ");
+    for source in [
+        "ميناء 12",
+        "ميناء Port بحر",
+        "Port ميناء",
+        "Portميناء ١٢",
+        &long,
+    ] {
+        for rtl in [true, false] {
+            let text = written(vec![TextParagraph::plain(source, 24., rtl)]);
+            let mut down = None;
+            let begin = walk(&text, text.spot(0), !rtl, &mut down);
+            // To the start of the first row, and from there to the end.
+            let begin = walk(&text, begin[begin.len() - 1], rtl, &mut down);
+            let way = walk(&text, begin[begin.len() - 1], !rtl, &mut down);
+            assert_eq!(way.len(), source.chars().count() + 1, "{source} {rtl}");
+            for steps in way.windows(2) {
+                let [was, now] = [steps[0], steps[1]].map(|spot| text.caret_in(spot));
+                if now.y > was.y {
+                    continue;
+                }
+                assert_eq!(now.y, was.y);
+                let passed = if rtl { was.x - now.x } else { now.x - was.x };
+                assert!(passed > -0.1, "{source} {rtl} {steps:?}");
+                let at = steps[1].at;
+                // At the sides of a row it is where the row starts or ends.
+                if [false, true].iter().any(|end| text.edge(at, *end) == at) {
+                    continue;
+                }
+                let before = source[..at].char_indices().next_back();
+                let after = source[at..].chars().next();
+                let letters = [
+                    before.map(|(start, _)| start..at),
+                    after.map(|c| at..at + c.len_utf8()),
+                ];
+                let beside = letters.into_iter().flatten().any(|letter| {
+                    let sides = |b: &Box2| [b.x, b.x + b.w].map(|x| (x - now.x).abs() < 0.1);
+                    let areas = text.areas(&letter);
+                    let mut areas = areas.iter().filter(|b| (b.y - now.y).abs() < 0.1);
+                    areas.any(|area| sides(area).contains(&true))
+                });
+                assert!(beside, "{source} {rtl} {steps:?}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn arrows_go_over_words_as_they_are_drawn() {
+    let walk = |source: &str, right: bool| {
+        let text = written(vec![TextParagraph::plain(source, 24., true)]);
+        let mut now = text.spot(if right { source.len() } else { 0 });
+        let mut way = vec![];
+        loop {
+            let (next, _) = text.beside_word(now, right, None, None);
+            if next == now {
+                return way;
+            }
+            way.push(next.at);
+            now = next;
+            assert!(way.len() < 20);
+        }
+    };
+    let text = "ميناء Port 12 بحر";
+    assert_eq!(walk(text, false), [10, 16, 11, 25]);
+    assert_eq!(walk(text, true), [19, 15, 18, 0]);
+    // On the left side of the number the text ends.
+    assert_eq!(walk("ميناء 12", false), [10, 13]);
+    assert_eq!(walk("ميناء ١٢", false), [10, 15]);
+}
+
+/// At the outer sides of a row it starts and ends, whatever way the letters
+/// there run. A press of the pointer finds the same.
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn the_sides_of_a_row_are_its_start_and_end() {
+    for (source, rtl, left, right) in [
+        ("ميناء 12", true, 13, 0),
+        ("ميناء Port", true, 15, 0),
+        ("Port ميناء", true, 15, 0),
+        ("Port ميناء", false, 0, 15),
+        ("ميناء Port", false, 0, 15),
+        // One word runs its own way.
+        ("ميناء", false, 10, 0),
+        ("Port", true, 0, 4),
+    ] {
+        let text = written(vec![TextParagraph::plain(source, 24., rtl)]);
+        let start = text.spot(0);
+        // There and back, so that the caret comes to each side with a step.
+        let one = walk(&text, start, true, &mut None);
+        let one = walk(&text, one[one.len() - 1], false, &mut None);
+        let two = walk(&text, one[one.len() - 1], true, &mut None);
+        for (way, at) in [(one, left), (two, right)] {
+            let spot = way[way.len() - 1];
+            assert_eq!(spot.at, at, "{source} {rtl} {way:?}");
+            let caret = text.caret_in(spot);
+            let found = text.spot_near(caret.x, caret.y + caret.h / 2.);
+            assert_eq!(found, spot, "{source} {rtl}");
+        }
+    }
+    // All that the caret passed is chosen, from both ends.
+    let text = written(vec![TextParagraph::plain("ميناء 12", 24., true)]);
+    let reach = |from: usize, steps: usize| {
+        (0..steps).fold(text.spot(from), |now, _| {
+            text.beside(now, false, None, Some(from)).0
+        })
+    };
+    assert_eq!(reach(0, 8).at, 13);
+    assert_eq!(reach(13, 2).at, 11);
 }

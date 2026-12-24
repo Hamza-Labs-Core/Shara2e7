@@ -735,7 +735,10 @@ impl<'a> Package<'a> {
             } else {
                 patch.insert(root, AFTER_SLIDES, &fresh);
             }
-            let moved: Vec<bool> = slides.iter().map(|path| self.moved.contains(path)).collect();
+            let moved: Vec<bool> = slides
+                .iter()
+                .map(|path| self.moved.contains(path))
+                .collect();
             sections(&mut patch, root, &old, &order, &moved);
             for show in root.child("custShowLst").children() {
                 for slide in show.child("sldLst").children().filter(Node::is_element) {
