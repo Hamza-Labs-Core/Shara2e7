@@ -25,7 +25,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | --- | --- |
 | <kbd>Enter</kbd> | New paragraph in the text |
 | <kbd>→</kbd>, <kbd>←</kbd> | Move the caret to that side, in Arabic text too. Held down, it stops where the next line is read the other way; press again to go on |
-| <kbd>Ctrl+→</kbd>, <kbd>Ctrl+←</kbd> | Move the caret by a word. On a Mac: <kbd>⌥</kbd> and the arrow |
+| <kbd>Ctrl+→</kbd>, <kbd>Ctrl+←</kbd> | Move the caret by a word, or by a number. On a Mac: <kbd>⌥</kbd> and the arrow |
 | <kbd>Home</kbd>, <kbd>End</kbd> | Start, end of the line. In text with Arabic letters: of the paragraph |
 
 ## Edit
