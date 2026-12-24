@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-core"
 edition="2024"
-version = "0.1.58"
+version = "0.1.59"
 license = "MPL-2.0"
 
 [features]
@@ -29,6 +29,8 @@ jpeg-decoder={version="0.3",default-features=false}
 [target.'cfg(windows)'.dependencies]
 # Two hard links to one file.
 same-file="1"
+# Gives a new file its name without replacing one.
+windows-sys={version="0.61",features=["Win32_Storage_FileSystem"]}
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Finds the fonts of the computer. Mapped, since they are hundreds of megabytes.
