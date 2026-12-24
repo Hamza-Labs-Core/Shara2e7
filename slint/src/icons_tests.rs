@@ -69,8 +69,8 @@ fn editor_buttons_are_named_in_both_languages() {
             "Export",
             "File",
             "Save",
-            "Appearance",
-            "Language",
+            "Help",
+            "Settings",
             "New slide layout",
             "More",
             "Undo",
@@ -109,8 +109,8 @@ fn editor_buttons_are_named_in_both_languages() {
             "تصدير",
             "ملف",
             "حفظ",
-            "المظهر",
-            "اللغة",
+            "المساعدة",
+            "الإعدادات",
             "شريحة جديدة",
             "تخطيط الشريحة الجديدة",
             "المزيد",
@@ -177,6 +177,13 @@ fn editor_tooltip_follows_the_pointer() {
     ui.window().dispatch_event(WindowEvent::PointerExited);
     wait(1);
     assert!(!tip(&ui).0, "hidden when the pointer leaves");
+
+    // The shortcut is for screen readers.
+    for label in ["Help", "Settings"] {
+        point_at(&ui, &shown(&ui, label).remove(0));
+        wait(700);
+        assert_eq!(tip(&ui), (true, label.into()));
+    }
 
     // In Arabic too; a click on the icon still runs the action.
     ui.set_ui_rtl(true);
@@ -270,6 +277,11 @@ fn ribbon_preserves_quick_commands() {
         (91, "Uppercase"),
         (92, "Capitalize each word"),
         (93, "Toggle case"),
+        (94, "Letter spacing: very tight"),
+        (95, "Letter spacing: tight"),
+        (96, "Letter spacing: normal"),
+        (97, "Letter spacing: loose"),
+        (98, "Letter spacing: very loose"),
         (104, "Insert row above in the table"),
         (105, "Insert row below in the table"),
         (106, "Insert column left in the table"),

@@ -6,6 +6,7 @@ use crate::{
     Budget, Slide,
     fonts::{self, Script},
     paint::{Pictures, Theme},
+    spacing,
     typography::{self, Paragraph},
 };
 
@@ -215,19 +216,20 @@ pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>)
                 p.bullet_end = p.text.len();
             }
             for (i, run) in line.runs.iter().enumerate() {
-                for (range, script) in fonts::parts(&run.text, line.rtl) {
+                for (range, script) in spacing::parts(&run.text, line.rtl, run.spacing) {
                     let name = match (run.font.of(script), theme) {
                         (None, Some(theme)) if script == Script::Complex => theme.minor.as_str(),
                         (name, _) => name.unwrap_or_default(),
                     };
                     let font = fonts::resolve(name, run.bold, run.italic);
                     p.push(
-                        &run.text[range],
+                        &run.text[range.clone()],
                         font,
                         typography::raised(px(run.font_size), run.baseline).0,
                         black,
                         i as u32 + 1,
                     );
+                    p.space(spacing::drawn(&run.text[range], run.spacing, 1.));
                 }
             }
             p

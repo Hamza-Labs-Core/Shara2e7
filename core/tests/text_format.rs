@@ -86,7 +86,11 @@ fn letters(s: &DeckSession) -> Vec<[f32; 4]> {
 }
 
 fn change(s: &mut DeckSession, edit: impl Fn(&mut TextRun)) {
-    let element = &s.slides()[0].elements[0];
+    change_in(s, 0, edit);
+}
+
+fn change_in(s: &mut DeckSession, element: usize, edit: impl Fn(&mut TextRun)) {
+    let element = &s.slides()[0].elements[element];
     let id = element.id;
     let ElementKind::Shape { paragraphs, .. } = &element.kind else {
         panic!()
@@ -209,6 +213,138 @@ fn raised_and_lowered_text() {
     change(&mut s, |run| run.baseline = -25_000);
     let saved = save("raised-apart.pptx", &s);
     assert_eq!(runs(&read(&saved), 0)[0].baseline, -25_000);
+}
+
+/// Letters further apart or closer. Arabic ones keep the value of the file.
+#[test]
+fn room_between_the_letters() {
+    let line = |spacing: &str, text: &str| {
+        format!(
+            r#"<a:p><a:r><a:rPr lang="en-US" sz="2400"{spacing}/><a:t>{text}</a:t></a:r></a:p>"#
+        )
+    };
+    let objects = [
+        ("", "IIII"),
+        (r#" spc="600""#, "IIII"),
+        (r#" spc="-150""#, "IIII"),
+        ("", "ميناء"),
+        (r#" spc="600""#, "ميناء"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (spacing, text))| {
+        let at = [60, 20 + 100 * i as i32, 600, 80];
+        shape(i as u32 + 2, at, "", &line(spacing, text))
+    })
+    .collect::<String>();
+    let open = |objects| {
+        let page = Page {
+            name: "spacing",
+            objects,
+            ..Default::default()
+        };
+        read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]))
+    };
+    // The standard has a value with a unit too, which the validator does not
+    // know. It is read, and stays as it is.
+    let mut unit = open(objects.replace(r#"spc="-150""#, r#"spc="-1.5pt""#));
+    assert_eq!(runs(&unit, 2)[0].spacing, -150);
+    change_in(&mut unit, 2, |run| run.italic = true);
+    let saved = unzip(&write_pptx_bytes(&unit).unwrap());
+    let xml = text(&saved, SLIDE).to_owned();
+    assert!(xml.contains(r#"spc="-1.5pt""#), "{xml}");
+
+    let mut s = open(objects);
+    let gaps = |s: &DeckSession| {
+        (0..5)
+            .map(|object| runs(s, object)[0].spacing)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(gaps(&s), [0, 600, -150, 0, 600]);
+
+    // Three gaps between four letters: 6 points are 8 pixels.
+    let letters = letters(&s);
+    let [plain, loose, tight, ..] = &letters[..] else {
+        panic!("{letters:?}")
+    };
+    let width = |[left, _, right, _]: &[f32; 4]| right - left;
+    assert!(
+        (width(loose) - width(plain) - 24.).abs() < 0.1,
+        "{letters:?}"
+    );
+    assert!(
+        (width(tight) - width(plain) + 6.).abs() < 0.1,
+        "{letters:?}"
+    );
+
+    change_in(&mut s, 2, |run| run.italic = true);
+    let xml = text(&save("spacing-italic.pptx", &s), SLIDE).to_owned();
+    assert!(xml.contains(r#"spc="-150""#), "{xml}");
+    change(&mut s, |run| run.spacing = -300);
+    let saved = save("spacing-tight.pptx", &s);
+    assert!(text(&saved, SLIDE).contains(r#"spc="-300""#));
+    assert_eq!(runs(&read(&saved), 0)[0].spacing, -300);
+    change(&mut s, |run| run.spacing = 0);
+    assert_eq!(runs(&read(&save("spacing-none.pptx", &s)), 0)[0].spacing, 0);
+
+    // In a file that is built again.
+    let mut s = Package::plain().import_apart();
+    change(&mut s, |run| run.spacing = 300);
+    let saved = save("spacing-apart.pptx", &s);
+    assert_eq!(runs(&read(&saved), 0)[0].spacing, 300);
+}
+
+/// Calibri's stand-in draws "ti" as one letter, which has no room inside.
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn spaced_letters_are_all_apart() {
+    let objects = ["", r#" spc="600""#]
+        .iter()
+        .enumerate()
+        .map(|(i, spacing)| {
+            let line = format!(
+                r#"<a:p><a:r><a:rPr lang="en-US" sz="2400"{spacing}><a:latin typeface="Carlito"/></a:rPr><a:t>titi</a:t></a:r></a:p>"#
+            );
+            shape(i as u32 + 2, [60, 20 + 100 * i as i32, 600, 80], "", &line)
+        })
+        .collect();
+    let page = Page {
+        name: "ligatures",
+        objects,
+        ..Default::default()
+    };
+    let s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+    let letters = letters(&s);
+    let [plain, wide] = &letters[..] else {
+        panic!("{letters:?}")
+    };
+    let grown = (wide[2] - wide[0]) - (plain[2] - plain[0]);
+    assert!((grown - 24.).abs() < 3., "{letters:?}");
+}
+
+/// A copy of a title is not a title, so it has the spacing of the layout.
+#[test]
+fn a_copied_title_keeps_its_spacing() {
+    let mut parts = file();
+    let (master, slide) = ("ppt/slideMasters/slideMaster1.xml", SLIDE);
+    let xml = text(&parts, master).to_owned();
+    let (start, title) = xml.split_once("<p:titleStyle>").unwrap();
+    let title = title.replacen("<a:defRPr ", r#"<a:defRPr spc="-150" "#, 1);
+    parts.insert(
+        master.into(),
+        format!("{start}<p:titleStyle>{title}").into_bytes(),
+    );
+    let xml = text(&parts, slide).to_owned();
+    let (start, object) = xml.split_once("<p:sp>").unwrap();
+    let object = object.replacen("<p:nvPr/>", r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#, 1);
+    assert!(object.contains("<p:ph "), "{xml}");
+    parts.insert(slide.into(), format!("{start}<p:sp>{object}").into_bytes());
+    let mut s = read(&parts);
+    assert_eq!(runs(&s, 0)[0].spacing, -150);
+    let title = s.slides()[0].elements[0].id;
+    s.duplicate_elements(0, &[title]).unwrap();
+    let copy = runs(&read(&save("spacing-copy.pptx", &s)), 1);
+    assert!(copy.iter().all(|run| run.spacing == -150), "{copy:?}");
 }
 
 /// A file that can't be put together again is written from its objects.

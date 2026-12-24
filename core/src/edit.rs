@@ -19,6 +19,7 @@ mod fragment;
 mod part;
 mod picture;
 mod table;
+pub use crate::spacing::can_space;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
 pub use case::{Case, change_case, has_case, next_case};
@@ -27,8 +28,8 @@ pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
-pub use table::TableEdit;
 pub(crate) use table::{Looks, relook};
+pub use table::TableEdit;
 
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
@@ -191,6 +192,9 @@ pub struct TextRun {
     /// How far the letters are above the line, or below it, in thousandths of
     /// a percent of their size. They are smaller then. 0 for other text.
     pub baseline: i32,
+    /// How much further apart the letters are, or closer when it is below 0,
+    /// in hundredths of a point.
+    pub spacing: i32,
     /// The colour behind the letters.
     pub highlight: Option<[u8; 4]>,
     /// Font size in typographic points (e.g. `18.0`, `36.0`).
@@ -210,6 +214,7 @@ impl TextRun {
             underline: false,
             strike: false,
             baseline: 0,
+            spacing: 0,
             highlight: None,
             font_size: font_size.clamp(4.0, 400.0),
             color: [28, 32, 38, 255],

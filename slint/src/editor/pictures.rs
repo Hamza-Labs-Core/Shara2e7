@@ -287,6 +287,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 ui.set_dropping(false);
                 insert_files(&ui, &shared, std::slice::from_ref(path));
             }
+            WindowEvent::Focused(active) => ui.set_window_active(*active),
             _ => {}
         }
         EventResult::Propagate

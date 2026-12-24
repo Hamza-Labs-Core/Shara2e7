@@ -191,6 +191,21 @@ fn a_font_a_size_and_colours_for_a_part() {
     assert_eq!(all.size, was.size.min(31.5));
 }
 
+/// Room between the letters of one word.
+#[test]
+fn letters_of_a_part_further_apart() {
+    let ui = window("The ferry leaves");
+    choose(&ui, 4, 5);
+    ui.invoke_palette_run(98);
+    settle();
+    assert_eq!(ui.get_selection().spacing, 600);
+    assert!(ui.get_inline_open());
+    let wide = |run: &TextRun| run.spacing == 600;
+    assert_eq!(marked(&saved(&ui), wide), "The [ferry] leaves");
+    control(&ui, "a");
+    assert!(ui.get_selection().mixed_spacing);
+}
+
 /// The colour dialog takes the keyboard and gives it back.
 #[test]
 fn a_dialog_goes_back_to_the_letters() {

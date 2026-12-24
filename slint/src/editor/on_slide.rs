@@ -118,7 +118,8 @@ impl State {
         let highlight = look.as_ref().and_then(|run| run.highlight);
         let [r, g, b, _] = look.map_or([8, 8, 8, 255], |run| run.color);
         let behind = highlight.or_else(|| self.behind(caret.center()));
-        let [nr, ng, nb] = crate::dark::on_page([r, g, b], behind);
+        let paper = crate::dark::paper(ui.get_dark_page());
+        let [nr, ng, nb] = crate::dark::on_page(paper, [r, g, b], behind);
         ui.set_slide_caret(SlideCaret {
             left: caret.x,
             top: caret.y,

@@ -4,7 +4,7 @@
 //! `maktab_kit::update::reopen` keeps one record for each window an update
 //! closed: its file, and the view written by [`view`].
 use crate::{
-    EditorWindow, editor, editor::open_deck_with, editor_with_updater, launch,
+    EditorWindow, editor, editor::open_deck_with, editor_with_updater, launch, shared,
     update::UpdateInjection,
 };
 use anyhow::Result;
@@ -22,8 +22,7 @@ use std::{
 };
 
 /// The window of a start of the app with `args`: on `file`, on a presentation
-/// an update closed, or on a blank one, with the look that [`launch::look`]
-/// finds in the arguments. Only a start without arguments brings
+/// an update closed, or on a blank one. Only a start without arguments brings
 /// presentations back; the Kit starts the app again for each further one.
 ///
 /// A file that cannot be read gives a blank window that says so: whoever
@@ -59,9 +58,6 @@ pub fn start_window(
         },
         None => bring_back(closed, failed, updates)?,
     };
-    if let (Some(look), _) = launch::look(args) {
-        look.apply(&ui);
-    }
     launch::install(&ui);
     Ok(ui)
 }
@@ -76,17 +72,23 @@ fn bring_back(
         ui.set_lost_windows(failed);
         return Ok(ui);
     };
+    // Before the window, which already says something in its language.
+    let view = parse(&view);
+    if let Some((rtl, dark)) = view.as_ref().and_then(|view| view.look) {
+        shared::hand_over(rtl, dark);
+    }
     // Read it before the window takes `updates`.
     let ui = match read(&path) {
         Ok((deck, document)) => {
             let ui = open_deck_with(deck, Some(path), document, updates)?;
-            restore(&ui, &view);
+            if let Some(view) = view {
+                restore(&ui, view);
+            }
             ui
         }
         Err(error) => {
             tracing::warn!(%error, "a presentation did not come back after the update");
             let ui = blank(updates)?;
-            restore_look(&ui, &view);
             ui.set_lost_document(name(&path));
             ui
         }
@@ -123,16 +125,15 @@ fn read(path: &Path) -> Result<(shara2e7_core::Deck, Document)> {
     Ok((deck, Document::from_input(path, data)))
 }
 
-/// The slide, zoom, scroll, language and appearance of the window.
+/// The slide, zoom and scroll of the window. Language and theme are in the
+/// shared settings.
 pub(crate) fn view(ui: &EditorWindow) -> String {
     format!(
-        "1 {} {} {} {} {} {}",
+        "2 {} {} {} {}",
         ui.get_current(),
         ui.get_zoom(),
         ui.get_pan_x(),
-        ui.get_pan_y(),
-        ui.get_ui_rtl(),
-        ui.get_dark()
+        ui.get_pan_y()
     )
 }
 
@@ -140,37 +141,32 @@ struct View {
     slide: i32,
     zoom: i32,
     pan: [f32; 2],
-    rtl: bool,
-    dark: bool,
+    /// Whether the window was in Arabic, and dark: from a version before the
+    /// shared settings.
+    look: Option<(bool, bool)>,
 }
 
 fn parse(view: &str) -> Option<View> {
     let parts: Vec<&str> = view.split(' ').collect();
-    let ["1", slide, zoom, x, y, rtl, dark] = parts[..] else {
+    let (place, look) = match parts[..] {
+        ["1", ref place @ .., rtl, dark] => (place, Some((rtl.parse().ok()?, dark.parse().ok()?))),
+        ["2", ref place @ ..] => (place, None),
+        _ => return None,
+    };
+    let [slide, zoom, x, y] = *place else {
         return None;
     };
     Some(View {
         slide: slide.parse().ok()?,
         zoom: zoom.parse().ok()?,
         pan: [x.parse().ok()?, y.parse().ok()?],
-        rtl: rtl.parse().ok()?,
-        dark: dark.parse().ok()?,
+        look,
     })
-}
-
-fn restore_look(ui: &EditorWindow, text: &str) -> Option<View> {
-    let view = parse(text)?;
-    ui.set_ui_rtl(view.rtl);
-    ui.set_dark(view.dark);
-    Some(view)
 }
 
 /// The presentation may have changed since: a slide or a place that is not
 /// there any more gives the nearest one.
-fn restore(ui: &EditorWindow, text: &str) {
-    let Some(view) = restore_look(ui, text) else {
-        return;
-    };
+fn restore(ui: &EditorWindow, view: View) {
     ui.set_zoom(view.zoom.clamp(25, 300));
     let limit = |value: f32, size: f32| {
         if value.is_finite() {
@@ -196,6 +192,10 @@ pub(crate) fn raise(window: &slint::Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use maktab_kit::{
+        settings,
+        shared::{Choices, Language, Store, Theme},
+    };
 
     #[test]
     fn a_view_comes_back_and_a_damaged_one_is_ignored() {
@@ -212,30 +212,98 @@ mod tests {
         ui.set_zoom(175);
         ui.set_pan_x(-120.5);
         ui.set_pan_y(33.25);
-        ui.set_ui_rtl(false);
-        ui.set_dark(true);
         let saved = view(&ui);
         let back = open();
-        back.set_ui_rtl(true);
-        restore(&back, &saved);
+        restore(&back, parse(&saved).unwrap());
         assert_eq!(back.get_current(), 3);
         assert_eq!(back.get_zoom(), 175);
         assert_eq!((back.get_pan_x(), back.get_pan_y()), (-120.5, 33.25));
-        assert!(!back.get_ui_rtl() && back.get_dark() && !back.get_dirty());
+        assert!(!back.get_dirty());
 
         // The presentation got shorter, or the text is not one of ours.
-        restore(&back, "1 900 9000 1e30 NaN true false");
+        let old = parse("1 900 9000 1e30 NaN true false").unwrap();
+        assert_eq!(old.look, Some((true, false)));
+        restore(&back, old);
         assert_eq!((back.get_current(), back.get_zoom()), (4, 300));
         assert_eq!((back.get_pan_x(), back.get_pan_y()), (960., 0.));
-        let before = view(&back);
         for text in [
             "",
             "2 0 100 0 0 true true",
+            "3 0 100 0 0",
+            "2 0 100 0",
             "1 0 100 0 0 true",
             "1 x 1 1 1 1 1",
         ] {
-            restore(&back, text);
-            assert_eq!(view(&back), before, "{text:?}");
+            assert!(parse(text).is_none(), "{text:?}");
         }
+    }
+
+    /// Start after an update, with `chosen` in the shared settings and `view`
+    /// from the window the old version closed. Returns whether the window is
+    /// in Arabic, whether it is dark, and what the settings say then.
+    fn start_after_update(name: &str, chosen: Choices, view: &str) -> (bool, bool, Choices) {
+        let home = std::env::temp_dir().join(format!("shara2e7-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (folder, view) = (home.clone(), view.to_string());
+        // Settings are kept per thread, so each start is a thread of its own.
+        let seen = std::thread::spawn(move || {
+            i_slint_backend_testing::init_no_event_loop();
+            let store = Store::at(&folder);
+            if !chosen.is_empty() {
+                store.change(&chosen).unwrap();
+            }
+            settings::start_in(Some(Store::at(&folder)), Choices::default());
+            // The file is gone: its window also says something.
+            let ui = bring_back(Some((folder.join("gone.pptx"), view)), false, None).unwrap();
+            assert_eq!(ui.get_lost_document(), "gone.pptx");
+            let kept = store.read().unwrap_or_default();
+            (ui.get_ui_rtl(), ui.get_dark(), kept)
+        })
+        .join()
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        seen
+    }
+
+    fn choices(language: Option<Language>, theme: Option<Theme>) -> Choices {
+        Choices {
+            language,
+            theme,
+            ..Choices::default()
+        }
+    }
+
+    #[test]
+    fn only_what_differs_from_the_old_defaults_is_handed_over() {
+        let none = Choices::default();
+        let (rtl, dark, kept) = start_after_update("both", none, "1 0 100 0 0 false true");
+        assert!(!rtl && dark);
+        assert_eq!(kept, choices(Some(Language::English), Some(Theme::Dark)));
+        // Arabic and light were on screen whatever the system said.
+        let (_, _, kept) = start_after_update("neither", none, "1 0 100 0 0 true false");
+        assert_eq!(kept, none);
+        let (_, dark, kept) = start_after_update("dark", none, "1 0 100 0 0 true true");
+        assert!(dark);
+        assert_eq!(kept, choices(None, Some(Theme::Dark)));
+        // From this version on, a window on screen says nothing about choices.
+        let (_, _, kept) = start_after_update("later", none, "2 0 100 0 0");
+        assert_eq!(kept, none);
+    }
+
+    #[test]
+    fn a_shared_choice_wins_over_an_older_version() {
+        let chosen = choices(Some(Language::Arabic), Some(Theme::Light));
+        let old = "1 0 100 0 0 false true";
+        assert_eq!(
+            start_after_update("chosen", chosen, old),
+            (true, false, chosen)
+        );
+        // Only one of the two is chosen: the other is handed over.
+        let light = choices(None, Some(Theme::Light));
+        let both = choices(Some(Language::English), Some(Theme::Light));
+        assert_eq!(
+            start_after_update("light", light, old),
+            (false, false, both)
+        );
     }
 }

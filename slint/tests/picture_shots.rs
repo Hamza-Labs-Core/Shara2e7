@@ -35,6 +35,13 @@ fn settle(ui: &EditorWindow) {
     }
 }
 
+fn click(ui: &EditorWindow, label: &str) {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.size().width > 0.)
+        .unwrap_or_else(|| panic!("no {label}"))
+        .invoke_accessible_default_action();
+}
+
 fn escape(ui: &EditorWindow) {
     let text: slint::SharedString = slint::platform::Key::Escape.into();
     ui.window()
@@ -222,6 +229,47 @@ fn text_format(dir: &Path, docs: &Path) {
         assert!(!ui.get_inline_open());
         shoot(&ui, dir, &format!("raised-{lang}"));
         part_of_text(&ui, dir, lang);
+        ui.set_inline_open(false);
+        // The letters of a title from tight to very loose.
+        ui.invoke_action(Command::Blank);
+        for (spacing, y) in [(95, 60.), (96, 150.), (97, 240.), (98, 330.)] {
+            ui.invoke_action(Command::TextBox);
+            ui.invoke_text_changed("PORT 2026 ميناء".into());
+            ui.invoke_bounds(100., y, 640., 80.);
+            let format = TextFormat::get(&ui);
+            assert_eq!(format.invoke_apply("size".into(), "32".into()), "");
+            ui.invoke_palette_run(spacing);
+        }
+        click(
+            &ui,
+            if lang == "ar" {
+                "تباعد الأحرف"
+            } else {
+                "Letter spacing"
+            },
+        );
+        shoot(&ui, dir, &format!("spacing-{lang}"));
+        escape(&ui);
+        ui.invoke_action(Command::Blank);
+        settle(&ui);
+        // Letters that Calibri's stand-in draws as one, and a number beside
+        // joined letters. Each is normal and very loose.
+        for (text, spacing, y) in [
+            ("Presentation titles", 96, 60.),
+            ("Presentation titles", 98, 150.),
+            ("ميناء 2026", 96, 240.),
+            ("ميناء 2026", 98, 330.),
+        ] {
+            ui.invoke_action(Command::TextBox);
+            ui.invoke_text_changed(text.into());
+            ui.invoke_bounds(100., y, 640., 80.);
+            let format = TextFormat::get(&ui);
+            for (kind, value) in [("size", "32"), ("latin", "Calibri")] {
+                assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
+            }
+            ui.invoke_palette_run(spacing);
+        }
+        shoot(&ui, dir, &format!("spacing-ligatures-{lang}"));
         ui.hide().unwrap();
     }
 }

@@ -4,6 +4,10 @@
 //! Arabic and English.
 use crate::{EditorWindow, KitText, Tokens, chrome::APP};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use maktab_kit::{
+    settings,
+    shared::{Choices, Language},
+};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -83,7 +87,7 @@ fn click<C: ComponentHandle>(ui: &C, label: &str) {
     tap(ui, (l + r) / 2., (t + b) / 2.);
 }
 
-/// The controls every suite window has: window buttons, theme pill, command
+/// The controls every suite window has: window buttons, command
 /// field, suite switcher and empty bar space.
 fn shared_controls<C: ComponentHandle>(ui: &C, log: &Log, rtl: bool)
 where
@@ -125,12 +129,13 @@ where
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     assert_eq!(take(log), ["close-requested"], "rtl={rtl}");
 
-    // Theme pill.
-    let dark = tokens.get_dark();
-    click(ui, if rtl { "المظهر" } else { "Appearance" });
-    assert_eq!(tokens.get_dark(), !dark, "theme pill, rtl={rtl}");
+    // Language and theme are in Settings, not here.
+    for label in ["المظهر", "Appearance", "اللغة", "Language"] {
+        assert!(!present(ui, label), "{label}, rtl={rtl}");
+    }
 
     // The command field opens the palette; typing filters; Return runs.
+    let dark = tokens.get_dark();
     click(ui, &t.get_command_field_label());
     assert!(present(ui, &t.get_type_command()), "palette, rtl={rtl}");
     type_text(
@@ -142,7 +147,7 @@ where
         },
     );
     key(ui, Key::Return);
-    assert_eq!(tokens.get_dark(), dark, "palette command, rtl={rtl}");
+    assert_eq!(tokens.get_dark(), !dark, "palette command, rtl={rtl}");
     assert!(!present(ui, &t.get_type_command()), "palette closed");
 
     // The app button opens the switcher; a pick goes to the launch callback.
@@ -203,14 +208,17 @@ fn every_editor_title_bar_control_answers_the_pointer() {
     ui.window().set_size(LogicalSize::new(WIDTH, HEIGHT));
     assert_eq!(ui.global::<Tokens>().get_accent(), APP.accent());
     for rtl in [true, false] {
-        ui.set_ui_rtl(rtl);
+        settings::change(Choices {
+            language: Some(if rtl {
+                Language::Arabic
+            } else {
+                Language::English
+            }),
+            ..Choices::default()
+        });
+        assert_eq!(ui.get_ui_rtl(), rtl);
         shared_controls(&ui, &log, rtl);
         let t = ui.global::<KitText>();
-
-        // Language pill.
-        click(&ui, if rtl { "اللغة" } else { "Language" });
-        assert_eq!(ui.get_ui_rtl(), !rtl, "language pill, rtl={rtl}");
-        ui.set_ui_rtl(rtl);
 
         // Quick save opens the editor's own Save As dialog with a safe absolute
         // default path ending in Presentation.pptx; Escape closes it.
