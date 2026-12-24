@@ -562,10 +562,7 @@ impl<'a> Writer<'a, '_> {
                 for (at, _) in &origin.members {
                     self.used.insert(*at);
                 }
-                return Ok(Piece {
-                    xml: raw,
-                    same: Some(origin.range.start),
-                });
+                return self.stay(raw, deck, origin.range.start);
             }
             let look = members.iter().any(|el| el.keep_look);
             let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, look)?;
@@ -618,10 +615,8 @@ impl<'a> Writer<'a, '_> {
         // On its own slide, it has the look of the slide anyway.
         if own && !place && unchanged(el, origin) {
             self.used.insert(origin.range.start);
-            return Ok(Piece {
-                xml: text[origin.range.clone()].to_owned(),
-                same: Some(origin.range.start),
-            });
+            let xml = text[origin.range.clone()].to_owned();
+            return self.stay(xml, &origin.deck, origin.range.start);
         }
         let spell = Spell {
             place,
@@ -648,6 +643,7 @@ impl<'a> Writer<'a, '_> {
                 self.moved
                     .insert(id.to_owned(), Moved::between(old, paragraphs));
             }
+            xml = self.package.dress_tables(xml, &origin.deck, None)?;
         } else {
             xml = self.adopt(
                 &xml,
@@ -665,6 +661,13 @@ impl<'a> Writer<'a, '_> {
             xml = xml.replace(NEW_PICTURE, &id);
         }
         Ok(Piece { xml, same: None })
+    }
+
+    /// An object nobody changed, on its own slide.
+    fn stay(&mut self, raw: String, deck: &'a Deck, at: usize) -> Result<Piece> {
+        let xml = self.package.dress_tables(raw.clone(), deck, None)?;
+        let same = (xml == raw).then_some(at);
+        Ok(Piece { xml, same })
     }
 
     fn picture(
@@ -794,8 +797,11 @@ impl<'a> Writer<'a, '_> {
         if look {
             let theme = self.theme(deck, path)?;
             recolor(&mut patch, object, &theme);
+            let xml = patch.finish(object.range());
+            return self.package.dress_tables(xml, deck, Some((path, &theme)));
         }
-        Ok(patch.finish(object.range()))
+        let xml = patch.finish(object.range());
+        self.package.dress_tables(xml, deck, None)
     }
 
     fn bring(&mut self, deck: &'a Deck, rel: &Rel, copies: &mut Copies) -> Result<Option<String>> {
@@ -986,7 +992,7 @@ fn regroup(doc: &Document, origin: &GroupOrigin, [x, y, w, h]: [i64; 4]) -> Resu
 }
 
 /// Colours and fonts by name become those of the theme they had.
-fn recolor(patch: &mut Patch, object: N, theme: &crate::paint::Theme) {
+pub(super) fn recolor(patch: &mut Patch, object: N, theme: &crate::paint::Theme) {
     for n in object.descendants() {
         match n.tag() {
             "schemeClr" if plain(n, "val") != "phClr" => {
