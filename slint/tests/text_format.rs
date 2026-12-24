@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Fonts by name, exact sizes and any colour, from the controls that people
 //! use, with the keyboard and by the names a screen reader says.
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::{Command, EditorWindow, Paint, TextFormat, editor};
+use shara2e7_slint::{Command, EditorWindow, Paint, ScreenPoint, TextFormat, editor};
 use slint::{
     Color, ComponentHandle, Global, LogicalSize, Model, SharedString,
-    platform::{Key, WindowEvent},
+    platform::{Key, PointerEventButton, WindowEvent},
 };
 
 fn press(ui: &EditorWindow, keys: &[SharedString]) {
@@ -166,6 +166,191 @@ fn any_colour_for_the_text_and_behind_it() {
     assert_eq!(ui.get_selection(), before);
 }
 
+const FROM_SCREEN: &str = "Pick a color from the screen";
+
+/// Close the colour dialog with its colour. It is gone before the next one
+/// opens, as in the app, where the window is drawn in between.
+fn apply(ui: &EditorWindow) {
+    find(ui, "Apply").invoke_accessible_default_action();
+    assert!(!shown(ui, FROM_SCREEN));
+}
+
+/// As on Windows: the dialog shows what is below the pointer.
+#[test]
+fn a_colour_below_the_pointer() {
+    let ui = window();
+    let format = TextFormat::get(&ui);
+    let screen = std::rc::Rc::new(std::cell::RefCell::new(ScreenPoint::default()));
+    let below = screen.clone();
+    format.set_screen_follows(true);
+    format.on_screen_point(move || below.borrow().clone());
+    let seen = |state, colour| {
+        *screen.borrow_mut() = ScreenPoint { state, colour };
+        mock_elapsed_time(std::time::Duration::from_millis(100));
+    };
+    let (red, green) = (
+        Color::from_rgb_u8(200, 20, 30),
+        Color::from_rgb_u8(20, 200, 30),
+    );
+    let was = ui.get_selection().ink;
+    let look = || {
+        ui.invoke_palette_run(77);
+        find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+        assert!(shown(&ui, "Point at a color and press Enter."));
+    };
+    let hint = || shown(&ui, "Point at a color and press Enter.");
+
+    // Escape goes back to the colour from before, and then closes.
+    look();
+    seen(1, red);
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+    apply(&ui);
+    assert_eq!(ui.get_selection().ink, was);
+
+    // Enter takes the colour that is there now, and the pointer is not
+    // followed any more.
+    look();
+    seen(1, green);
+    *screen.borrow_mut() = ScreenPoint {
+        state: 1,
+        colour: red,
+    };
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+    seen(1, green);
+    apply(&ui);
+    assert_eq!(ui.get_selection().ink, red);
+
+    // A click takes it too, and one with the right button goes back.
+    let mouse = |event: WindowEvent| ui.window().dispatch_event(event);
+    let click = |button| {
+        let position = slint::LogicalPosition::new(40., 700.);
+        mouse(WindowEvent::PointerMoved { position });
+        mouse(WindowEvent::PointerPressed { position, button });
+        mouse(WindowEvent::PointerReleased { position, button });
+        mock_elapsed_time(std::time::Duration::from_millis(1));
+    };
+    for (button, taken) in [
+        (PointerEventButton::Left, green),
+        (PointerEventButton::Right, red),
+    ] {
+        look();
+        seen(1, green);
+        click(button);
+        assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+        apply(&ui);
+        assert_eq!(ui.get_selection().ink, taken);
+        ui.invoke_paint(Paint::Ink, red);
+    }
+
+    // In one go: press the button, drag to the colour and let go. When another
+    // app comes to the front on the way, nothing is taken.
+    for (state, taken) in [(1, green), (2, red)] {
+        ui.invoke_palette_run(77);
+        let button = find(&ui, FROM_SCREEN);
+        let (at, size) = (button.absolute_position(), button.size());
+        let from = slint::LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+        let left = PointerEventButton::Left;
+        mouse(WindowEvent::PointerMoved { position: from });
+        mouse(WindowEvent::PointerPressed {
+            position: from,
+            button: left,
+        });
+        assert!(hint());
+        // Out of the window, to a screen on the left.
+        let position = slint::LogicalPosition::new(-500., 300.);
+        mouse(WindowEvent::PointerMoved { position });
+        seen(state, green);
+        mouse(WindowEvent::PointerReleased {
+            position,
+            button: left,
+        });
+        assert_eq!((hint(), ui.get_colouring().as_str()), (false, "ink"));
+        apply(&ui);
+        assert_eq!(ui.get_selection().ink, taken);
+        ui.invoke_paint(Paint::Ink, red);
+    }
+
+    // Another app in front ends it, and a screen that can't be read says so.
+    let refused = "The system does not let Shara2e7 read the screen.";
+    for (state, says) in [(2, false), (0, true)] {
+        look();
+        seen(1, green);
+        seen(state, green);
+        assert_eq!((hint(), shown(&ui, refused)), (false, says));
+        apply(&ui);
+        assert_eq!(ui.get_selection().ink, red);
+    }
+}
+
+/// As on macOS and Linux: the system has a tool, and answers later.
+#[test]
+fn a_colour_from_the_tool_of_the_system() {
+    let ui = window();
+    let format = TextFormat::get(&ui);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    format.set_screen_follows(false);
+    format.on_screen_pick(move |request| count.set(request));
+    let wait = || {
+        // The timer starts between two events, and then it runs.
+        mock_elapsed_time(std::time::Duration::from_millis(1));
+        mock_elapsed_time(std::time::Duration::from_millis(200));
+    };
+    let answer = |request, colour: Option<Color>, refused| {
+        format.set_screen_answer(request);
+        format.set_screen_taken(colour.is_some());
+        if let Some(colour) = colour {
+            format.set_screen_colour(colour);
+        }
+        format.set_screen_refused(refused);
+        format.set_screen_answers(format.get_screen_answers() + 1);
+        mock_elapsed_time(std::time::Duration::from_millis(1));
+    };
+    let red = Color::from_rgb_u8(200, 20, 30);
+    let waits = || shown(&ui, "Click a color on the screen.");
+    ui.invoke_palette_run(77);
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    // The window is drawn without its shade first.
+    assert!(waits() && asked.get() == 0);
+    wait();
+    assert!(waits() && asked.get() == 1);
+    answer(1, Some(red), false);
+    assert!(!waits());
+    apply(&ui);
+    assert_eq!(ui.get_selection().ink, red);
+
+    ui.invoke_palette_run(77);
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    wait();
+    answer(2, None, true);
+    assert!(shown(
+        &ui,
+        "The system does not let Shara2e7 read the screen."
+    ));
+    // An answer that comes after Escape changes nothing.
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    wait();
+    press(&ui, &[Key::Escape.into()]);
+    let late = Color::from_rgb_u8(1, 2, 3);
+    answer(3, Some(late), false);
+    // Nor when the next request waits for its own.
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    answer(3, Some(late), false);
+    wait();
+    answer(3, Some(late), false);
+    assert!(waits() && asked.get() == 4);
+    press(&ui, &[Key::Escape.into()]);
+    // One that is cancelled at once is not made.
+    find(&ui, FROM_SCREEN).invoke_accessible_default_action();
+    press(&ui, &[Key::Escape.into()]);
+    wait();
+    assert_eq!(asked.get(), 4);
+    apply(&ui);
+    assert_eq!(ui.get_selection().ink, red);
+}
+
 #[test]
 fn letters_of_both_keyboards_format_the_text() {
     let ui = window();
@@ -190,6 +375,83 @@ fn letters_of_both_keyboards_format_the_text() {
     assert!(ui.get_selection().strike);
     find(&ui, "Justify").invoke_accessible_default_action();
     assert_eq!(ui.get_selection().alignment, 3);
+}
+
+#[test]
+fn text_above_and_below_the_line() {
+    let ui = window();
+    let control = |keys: &[&str]| {
+        let mut all: Vec<SharedString> = vec![Key::Control.into()];
+        all.extend(keys.iter().map(|key| SharedString::from(*key)));
+        press(&ui, &all);
+    };
+    let raised = || ui.get_selection().raised;
+    find(&ui, "Superscript").invoke_accessible_default_action();
+    assert_eq!(raised(), 1);
+    // The other one takes its place, and the same one again ends it.
+    find(&ui, "Subscript").invoke_accessible_default_action();
+    assert_eq!(raised(), -1);
+    control(&["="]);
+    assert_eq!(raised(), 0);
+    control(&["+"]);
+    assert_eq!(raised(), 1);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(raised(), 0);
+    // In the notes the keys do nothing to the slide.
+    ui.invoke_focus_notes();
+    control(&["="]);
+    control(&["+"]);
+    assert_eq!(raised(), 0);
+}
+
+#[test]
+fn small_and_capital_letters() {
+    let ui = window();
+    let next = || press(&ui, &[Key::Shift.into(), Key::F3.into()]);
+    ui.invoke_text_changed("don't stop AT ميناء. open".into());
+    for (command, done) in [
+        (89, "Don't stop at ميناء. Open"),
+        (90, "don't stop at ميناء. open"),
+        (91, "DON'T STOP AT ميناء. OPEN"),
+        (92, "Don't Stop At ميناء. Open"),
+        (93, "dON'T sTOP aT ميناء. oPEN"),
+    ] {
+        ui.invoke_palette_run(command);
+        assert_eq!(ui.get_body(), done);
+    }
+    press(&ui, &[Key::Escape.into()]);
+    for done in [
+        "DON'T STOP AT ميناء. OPEN",
+        "don't stop at ميناء. open",
+        "Don't Stop At ميناء. Open",
+    ] {
+        next();
+        assert_eq!(ui.get_body(), done);
+    }
+    // While it is written, the letters change in place.
+    ui.invoke_write_here();
+    press(&ui, &[Key::End.into()]);
+    next();
+    write(&ui, "!");
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    press(&ui, &[Key::Escape.into()]);
+    // In the notes the key does nothing to the slide, nor in another field.
+    ui.invoke_focus_notes();
+    next();
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    press(&ui, &[Key::Escape.into()]);
+    next();
+    assert_eq!(ui.get_body(), "don't stop at ميناء. open!");
+    next();
+    next();
+    // With a search open the key goes to the place before.
+    ui.invoke_start_finding(false);
+    next();
+    assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
+    // Text without such letters has nothing to change.
+    assert_eq!(find(&ui, "Change case").accessible_enabled(), Some(true));
+    ui.invoke_text_changed("ميناء 12".into());
+    assert_eq!(find(&ui, "Change case").accessible_enabled(), Some(false));
 }
 
 /// The colour dialog changes the colour and not how much shows through it.

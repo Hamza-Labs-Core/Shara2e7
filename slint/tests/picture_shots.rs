@@ -2,7 +2,7 @@
 //! Pictures of the picture tools, at twice the size, drawn by the software
 //! renderer without opening a window:
 //! `PICTURE_SHOTS=<folder> cargo test -p shara2e7-slint --test picture_shots -- --ignored`
-use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
 use shara2e7_slint::{EditorWindow, open_deck};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Global, LogicalSize};
@@ -33,6 +33,14 @@ fn settle(ui: &EditorWindow) {
         assert!(Instant::now() < end, "the window did not settle");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn escape(ui: &EditorWindow) {
+    let text: slint::SharedString = slint::platform::Key::Escape.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
 fn shoot(ui: &EditorWindow, dir: &Path, name: &str) {
@@ -171,6 +179,40 @@ fn text_format(dir: &Path, docs: &Path) {
         shoot(&ui, dir, &format!("font-list-{lang}"));
         ui.invoke_palette_run(77);
         shoot(&ui, dir, &format!("colour-{lang}"));
+        // The colour below the pointer, as on Windows.
+        let format = TextFormat::get(&ui);
+        format.set_screen_follows(true);
+        format.on_screen_point(|| shara2e7_slint::ScreenPoint {
+            state: 1,
+            colour: slint::Color::from_rgb_u8(0x0e, 0x74, 0x90),
+        });
+        let button = if lang == "ar" {
+            "أخذ لون من الشاشة"
+        } else {
+            "Pick a color from the screen"
+        };
+        ElementHandle::find_by_accessible_label(&ui, button)
+            .find(|e| e.size().width > 0.)
+            .unwrap()
+            .invoke_accessible_default_action();
+        shoot(&ui, dir, &format!("colour-screen-{lang}"));
+        // The first one stops looking for a colour.
+        escape(&ui);
+        // Text above the line beside text on it, without the dialog.
+        escape(&ui);
+        assert_eq!(ui.get_colouring(), "");
+        ui.invoke_action(Command::Blank);
+        for (text, x, raised) in [("120 km", 100., false), ("2", 262., true)] {
+            ui.invoke_action(Command::TextBox);
+            ui.invoke_text_changed(text.into());
+            ui.invoke_bounds(x, 180., 200., 90.);
+            let format = TextFormat::get(&ui);
+            assert_eq!(format.invoke_apply("size".into(), "40".into()), "");
+            if raised {
+                ui.invoke_action(Command::Superscript);
+            }
+        }
+        shoot(&ui, dir, &format!("raised-{lang}"));
         ui.hide().unwrap();
     }
 }

@@ -224,7 +224,7 @@ pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>)
                     p.push(
                         &run.text[range],
                         font,
-                        px(run.font_size),
+                        typography::raised(px(run.font_size), run.baseline).0,
                         black,
                         i as u32 + 1,
                     );

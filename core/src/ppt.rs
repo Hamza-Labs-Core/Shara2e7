@@ -1254,7 +1254,9 @@ impl ContextP<'_> {
                     value => matches!(value, "1" | "true"),
                 };
                 let italic = matches!(attr(&props, "i"), "1" | "true");
+                let (letters, raised) = typography::raised(size(r), editable::baseline(&props));
                 let marks = typography::Marks {
+                    raised,
                     underline: !matches!(attr(&props, "u"), "" | "none"),
                     strike: editable::struck(&props),
                     highlight: editable::highlight(self.theme, &props),
@@ -1282,7 +1284,7 @@ impl ContextP<'_> {
                     p.push(
                         &text[range],
                         fonts::resolve(name, bold, italic),
-                        size(r),
+                        letters,
                         self.theme.color(r.child("solidFill")).unwrap_or(color),
                         i as u32 + 1,
                     );

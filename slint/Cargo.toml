@@ -25,6 +25,14 @@ url="2"
 unicode-bidi="0.3"
 unicode-segmentation="1"
 
+# A colour from the screen, with the tool that the system has for it.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2="0.6"
+objc2-app-kit={version="0.3",default-features=false,features=["std","NSColor","NSColorSampler","NSColorSpace","block2","objc2-core-foundation"]}
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus="5"
+
 [build-dependencies]
 slint-build="=1.19.1"
 

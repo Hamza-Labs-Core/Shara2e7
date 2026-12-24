@@ -151,18 +151,18 @@ fn each_kind_of_content_is_named_with_its_slide() {
         ),
         &[(Spacing, &[1])],
     );
-    for effect in [
-        r#"strike="dblStrike""#,
-        r#"baseline="30000""#,
-        r#"cap="all""#,
-        r#"u="dbl""#,
-    ] {
+    for effect in [r#"strike="dblStrike""#, r#"cap="all""#, r#"u="dbl""#] {
         check(
             effect,
             p().swap(S1, "<a:rPr ", &format!("<a:rPr {effect} ")),
             &[(TextEffects, &[1])],
         );
     }
+    check(
+        "superscript",
+        p().swap(S1, "<a:rPr ", r#"<a:rPr baseline="30000" "#),
+        &[],
+    );
     check(
         "line break",
         p().swap(S1, "</a:r></a:p>", "</a:r><a:br/></a:p>"),

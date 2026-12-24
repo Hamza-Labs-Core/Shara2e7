@@ -33,6 +33,17 @@ pub struct Marks {
     pub underline: bool,
     pub strike: bool,
     pub highlight: Option<Color>,
+    /// How far the letters are above the line.
+    pub raised: f32,
+}
+
+/// The size of letters that are above or below the line, and how far they are,
+/// from their size and `baseline` in thousandths of a percent of it.
+pub(crate) fn raised(size: f32, baseline: i32) -> (f32, f32) {
+    if baseline == 0 {
+        return (size, 0.);
+    }
+    (size * 2. / 3., size * baseline as f32 / 100_000.)
 }
 impl Paragraph {
     pub fn new(size: f32, rtl: bool) -> Self {
@@ -274,7 +285,7 @@ impl PlacedLine {
                 // Some fonts have a zero there, which is no place for it.
                 let up = through(style.size);
                 let up = if up > 0. { up } else { style.size * 0.28 };
-                line(y - up, style.size / 20.);
+                line(y - marks.raised - up, style.size / 20.);
             }
         }
         out
@@ -607,6 +618,9 @@ pub fn layout(
         let mut glyphs = glyphs.into_iter().peekable();
         while let Some(first) = glyphs.peek() {
             let span = first.span;
+            let color_idx = placed.span_offset + span.unwrap_or(0);
+            let marks = paras[placed.para].marks.get(color_idx);
+            let raised = marks.map_or(0., |marks| marks.raised);
             let mut pb = PathBuilder::new();
             while let Some(g) = glyphs.next_if(|g| g.span == span) {
                 let face = g.font.try_face().context("missing glyph font")?;
@@ -615,13 +629,12 @@ pub fn layout(
                     &mut Pen(
                         &mut pb,
                         placed.x + g.x,
-                        b.y + dy + placed.y + g.y,
+                        b.y + dy + placed.y + g.y - raised,
                         g.size / face.units_per_em() as f32,
                     ),
                 );
             }
             if let Some(path) = pb.finish() {
-                let color_idx = placed.span_offset + span.unwrap_or(0);
                 s.page.items.push(Item::Shape(Shape {
                     // Text is no layer of a preset shape. The dark page of
                     // the editor tells it apart by this.
