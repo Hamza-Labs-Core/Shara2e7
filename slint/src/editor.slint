@@ -1939,14 +1939,14 @@ export component EditorWindow inherits Window {
                         if root.link == "": Text {
                             text: root.ui-rtl
                                 ? "الإصدار " + root.version + "\nعارض ومحرّر عروض تقديمية من مجموعة مكتب.\nبرنامج حر مفتوح المصدر برخصة MPL-2.0.\nخطوط OFL: Alexandria وCarlito وCaladea وLiberation وNoto.\nMade with Slint"
-                                : "Version " + root.version + "\nPresentation viewer and editor from the Maktab suite.\nFree and open source under the MPL-2.0 licence.\nFonts: Alexandria, Carlito, Caladea, Liberation and Noto, under the OFL.\nMade with Slint";
+                                : "Version " + root.version + "\nPresentation viewer and editor from the Maktab suite.\nFree and open source under the MPL-2.0 license.\nFonts: Alexandria, Carlito, Caladea, Liberation and Noto, under the OFL.\nMade with Slint";
                             color: Tokens.ink-body; font-size: 13px; wrap: word-wrap; vertical-stretch: 1;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }
                         Strip {
                             height: 30px; gap: 8px;
                             if root.link != "": Tool { primary: true; label: root.ui-rtl ? "فتح في المتصفح" : "Open in browser"; trigger => { root.answer(true); } }
-                            if root.link == "": Tool { ghost: true; label: root.ui-rtl ? "الشيفرة المصدرية والرخص" : "Source code and licences"; trigger => { root.link = "https://github.com/Hamza-Labs-Core/Shara2e7"; } }
+                            if root.link == "": Tool { ghost: true; label: root.ui-rtl ? "الشيفرة المصدرية والرخص" : "Source code and licenses"; trigger => { root.link = "https://github.com/Hamza-Labs-Core/Shara2e7"; } }
                             IconButton { icon: AppIcons.close; text: root.link != "" ? (root.ui-rtl ? "إلغاء" : "Cancel") : (root.ui-rtl ? "إغلاق" : "Close"); clicked => { root.answer(false); } }
                         }
                     }

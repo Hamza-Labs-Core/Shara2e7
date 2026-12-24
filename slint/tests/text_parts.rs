@@ -377,39 +377,64 @@ fn a_turned_text_has_a_field() {
     assert_eq!(marked(&saved(&ui), |run| run.bold), "The [ferry] leaves");
 }
 
-/// The same in a presentation of PowerPoint, in Arabic and with a list of the
-/// side pane open.
+/// The same in a presentation of PowerPoint, in both directions and with a list
+/// of the side pane open.
 #[test]
 fn writing_on_a_slide_of_a_file() {
     drop(window(""));
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/مرافئ.pptx");
-    let deck = shara2e7_core::open(&std::fs::read(&file).unwrap()).unwrap();
-    let ui = editor(shara2e7_slint::import_deck(&deck).unwrap().0, Some(file)).unwrap();
-    ui.set_ui_rtl(true);
-    ui.window().set_size(LogicalSize::new(1440., 1400.));
-    ui.show().unwrap();
-    ui.set_inspector_open(true);
-    ui.invoke_action(Command::Blank);
-    for (list, text) in [
-        (false, "أعلى مدّ في Tideline عند 11:50\nومساحة الرصيف 420 m2"),
-        (true, "بحر"),
+    let ar = "أعلى مدّ في Tideline عند 11:50\nومساحة الرصيف 420 m2";
+    let en = "High water\nat 11:50";
+    let mut wrong = vec![];
+    for (file, rtl, text, list) in [
+        ("مرافئ.pptx", true, ar, false),
+        ("مرافئ.pptx", true, "بحر", true),
+        ("مرافئ.pptx", false, en, false),
+        ("Tideline.pptx", false, en, false),
+        ("", true, ar, false),
     ] {
+        let (deck, path) = if file.is_empty() {
+            let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+            (deck, None)
+        } else {
+            let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            let deck = std::fs::read(docs.join(file)).unwrap();
+            let deck = shara2e7_core::open(&deck).unwrap();
+            (
+                shara2e7_slint::import_deck(&deck).unwrap().0,
+                Some(docs.join(file)),
+            )
+        };
+        let ui = editor(deck, path).unwrap();
+        ui.set_ui_rtl(rtl);
+        ui.window().set_size(LogicalSize::new(1440., 1400.));
+        ui.show().unwrap();
+        ui.set_inspector_open(true);
+        ui.invoke_action(Command::Blank);
         ui.invoke_action(Command::TextBox);
         ui.invoke_text_changed(text.into());
         if list {
             ui.invoke_palette_run(83);
-            settle();
         }
+        let mut check = |step: &str| {
+            let place = (ui.get_part_from(), ui.get_part_to());
+            let open = (ui.get_inline_open(), ui.get_writing_in(), ui.get_on_slide());
+            if !ui.get_written_on_slide() || open != (true, 1, true) {
+                let (locked, error) = (ui.get_read_only(), ui.get_error());
+                let can = ui.get_selection().writable;
+                wrong.push(format!(
+                    "{file} {rtl} {list} {step}: {open:?} {place:?} {locked} {can} {error}"
+                ));
+            }
+        };
         ui.invoke_write_here();
-        assert!(ui.get_on_slide() && ui.get_written_on_slide(), "{list}");
+        check("at once");
         settle();
-        assert_eq!(ui.get_writing_in(), 1, "{list}");
-        assert!(ui.get_written_on_slide(), "{list}");
+        check("then");
         ui.invoke_action(Command::Bold);
         settle();
-        assert!(ui.get_written_on_slide(), "{list}");
-        ui.set_inline_open(false);
+        check("bold");
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Press, drag, and press twice and three times.
