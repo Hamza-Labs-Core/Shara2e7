@@ -410,6 +410,8 @@ fn writing_on_a_slide_of_a_file() {
         ui.show().unwrap();
         ui.set_inspector_open(true);
         ui.invoke_action(Command::Blank);
+        // Another slide ends the writing, but only after this.
+        settle();
         ui.invoke_action(Command::TextBox);
         ui.invoke_text_changed(text.into());
         if list {
