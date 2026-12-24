@@ -149,6 +149,8 @@ impl State {
         ui.set_paper(Color::from_rgb_u8(255, 255, 255));
         ui.set_body(SharedString::default());
         ui.set_selection(Selection::default());
+        ui.set_guides_shown(false);
+        ui.set_guides(Default::default());
         // A slide that was not drawn yet brings its notes with its picture.
         let slide = original.deck.cached_slide(self.index);
         ui.set_notes(

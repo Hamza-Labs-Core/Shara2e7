@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Several objects or slides at once: choosing them, the clipboard, groups,
-//! alignment, and the guides that show while an object is dragged.
+//! alignment and equal sizes.
 use super::*;
 use crate::{
-    Snap, TableLine,
+    TableLine,
     clipboard::{Clipboard, Pasted},
 };
 use shara2e7_core::edit::{Align, Arrived, Copied, Design, EditableSlide, Picture, Stack};
@@ -15,6 +15,9 @@ impl State {
             [one] => Some(one),
             _ => None,
         };
+        if !self.lead.is_some_and(|lead| ids.contains(&lead)) {
+            self.lead = ids.first().copied();
+        }
         self.chosen = ids;
         self.held = false;
         self.cell = (0, 0);
@@ -276,6 +279,13 @@ impl State {
             ObjectBottom => deck.align_elements(i, &ids, Align::Bottom, on_slide),
             SpreadAcross => deck.distribute_elements(i, &ids, true, on_slide),
             SpreadDown => deck.distribute_elements(i, &ids, false, on_slide),
+            FlipAcross => deck.flip_elements(i, &ids, true),
+            FlipDown => deck.flip_elements(i, &ids, false),
+            SameWidth | SameHeight | SameSize => {
+                let lead = self.lead.context("select objects")?;
+                let sides = (cmd != SameHeight, cmd != SameWidth);
+                deck.match_sizes(i, &ids, lead, sides)
+            }
             RemoveElement => {
                 deck.delete_elements(i, &ids)?;
                 self.choose(vec![]);
@@ -350,50 +360,6 @@ impl State {
         let id = self.deck.add_element(self.index, b, kind)?;
         self.choose(vec![id]);
         Ok(())
-    }
-
-    /// The pull of the nearest lines on the chosen objects, moved by this
-    /// much: the edges and middles of the slide and of the other objects.
-    fn snap(&self, dx: f32, dy: f32, within: f32) -> Snap {
-        let slide: &EditableSlide = self.current();
-        let Some(b) = slide.frame(&self.chosen) else {
-            return Snap::default();
-        };
-        let page = Box2::new(0., 0., self.deck.width(), self.deck.height());
-        let all: Vec<u64> = slide.elements.iter().map(|el| el.id).collect();
-        let others = slide
-            .elements
-            .iter()
-            .filter(|el| !self.chosen.contains(&el.id))
-            .filter_map(|el| slide.frame(&[el.id]));
-        // A dense slide has a line everywhere; there only the page pulls.
-        let others = others.take(if all.len() > 200 { 0 } else { 200 });
-        let (mut across, mut down) = (None::<(f32, f32)>, None::<(f32, f32)>);
-        let near = |best: &mut Option<(f32, f32)>, lines: [f32; 3], own: [f32; 3]| {
-            for line in lines {
-                for edge in own {
-                    let pull = line - edge;
-                    if pull.abs() <= within && best.is_none_or(|(old, _)| pull.abs() < old.abs()) {
-                        *best = Some((pull, line));
-                    }
-                }
-            }
-        };
-        let columns = |b: Box2| [b.x, b.x + b.w / 2., b.x + b.w];
-        let rows = |b: Box2| [b.y, b.y + b.h / 2., b.y + b.h];
-        let moved = Box2::new(b.x + dx, b.y + dy, b.w, b.h);
-        for other in std::iter::once(page).chain(others) {
-            near(&mut across, columns(other), columns(moved));
-            near(&mut down, rows(other), rows(moved));
-        }
-        Snap {
-            across: across.is_some(),
-            dx: across.map_or(0., |a| a.0),
-            x: across.map_or(0., |a| a.1),
-            down: down.is_some(),
-            dy: down.map_or(0., |a| a.0),
-            y: down.map_or(0., |a| a.1),
-        }
     }
 }
 
@@ -473,9 +439,6 @@ pub(super) fn install(
         let all = shown(s.current());
         s.choose(all);
     });
-
-    let shared = state.clone();
-    ui.on_snap(move |dx, dy, within| shared.borrow().snap(dx, dy, within));
 
     let shared = state.clone();
     let weak = ui.as_weak();
