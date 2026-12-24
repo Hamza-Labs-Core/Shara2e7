@@ -3,7 +3,8 @@
 //! it is saved or discarded.
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{
-    Command, EditorWindow, Geometry, RecoveredAnswer, editor, keep_unsaved_work_in, open_editor,
+    Command, EditorWindow, Geometry, PrintState, RecoveredAnswer, editor, keep_unsaved_work_in,
+    open_editor,
 };
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
@@ -173,6 +174,21 @@ fn a_copy_is_made_after_a_pause_and_goes_with_a_save_or_a_discard() {
     assert_eq!(copies(&folder.path()).len(), 1);
     ui.invoke_discard();
     assert!(!ui.window().is_visible() && copies(&folder.path()).is_empty());
+}
+
+/// The print window rests on the work, and the computer may shut down behind it.
+#[test]
+fn the_end_of_the_session_does_not_wait_for_the_print_window() {
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    change(&ui);
+    ui.global::<PrintState>().set_open(true);
+    wait(1);
+    assert!(ui.invoke_keep_now(60_000));
+    assert_eq!(copies(&folder.path()).len(), 1);
+    assert!(ui.global::<PrintState>().get_open());
+    ui.invoke_discard();
+    assert!(copies(&folder.path()).is_empty());
 }
 
 #[test]
