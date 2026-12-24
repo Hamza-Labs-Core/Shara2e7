@@ -92,6 +92,15 @@ impl Proofing {
         }
     }
 
+    /// Whether it says Arabic, of any country.
+    pub fn is_arabic(&self) -> bool {
+        let of = self
+            .language
+            .as_deref()
+            .and_then(|tag| tag.split('-').next());
+        of.is_some_and(|of| of.eq_ignore_ascii_case("ar"))
+    }
+
     /// The language to save with a text. One that does not fit its letters is
     /// from the text that was there before. Arabic is known by its letters.
     /// English is not: nobody said of which country it is.
@@ -156,6 +165,16 @@ impl Slide {
         self.lines_of(paragraph)
             .flat_map(|line| line.areas(part.clone()).collect::<Vec<_>>())
             .collect()
+    }
+
+    /// The paragraph below a point, and the place in it.
+    pub fn letter_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        self.lines.iter().rev().find_map(|line| {
+            let (x, y) = line.inside(x, y)?;
+            let on = (0. ..=line.line.width).contains(&x)
+                && (line.top..=line.top + line.height).contains(&y);
+            on.then(|| (line.paragraph, line.line.hit(x).byte))
+        })
     }
 
     /// Add a wavy line under a part of a drawn paragraph to a path. It turns

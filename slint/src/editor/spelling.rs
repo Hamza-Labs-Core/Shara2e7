@@ -1,0 +1,908 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Spelling: the lines under words that may be wrong, and the card with what
+//! may have been meant.
+//!
+//! The slide on show is checked where it is drawn, on the thread of the
+//! preview, so that typing does not wait. The word lists are read on threads
+//! of their own.
+use super::*;
+use crate::{SpellingState, words::Dictionary};
+use nosos_spell::{Language, Tags, words};
+use shara2e7_core::{
+    Slide,
+    edit::{Found, Passage, Spot},
+    proofing::{has_arabic, has_latin},
+};
+use slint::{ModelRc, VecModel};
+use std::{
+    collections::HashMap,
+    ops::Range,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+/// How long the window may wait for the next word.
+const AT_ONCE: Duration = Duration::from_millis(20);
+/// Words to choose from.
+const MOST: usize = 5;
+/// Lines under words on one slide. More of them say nothing.
+const WAVES: usize = 400;
+/// Words whose answer is kept.
+const KEPT: usize = 60_000;
+
+/// Words that are right for the user.
+#[derive(Clone, Default)]
+struct Leave {
+    words: Dictionary,
+    /// Only in this presentation.
+    ignored: Dictionary,
+}
+
+/// A word that may be wrong.
+#[derive(Clone)]
+struct Mistake {
+    found: Found,
+    /// As it is in the text, and without the places where it may be divided.
+    raw: String,
+    word: String,
+    language: Language,
+}
+
+/// What the card is about.
+struct Card {
+    of: Mistake,
+    /// Words that may have been meant.
+    words: Vec<String>,
+    /// They are being looked for, by the question with this number.
+    waits: Option<u64>,
+    /// It is in the user's own dictionary.
+    own: bool,
+    /// The next word follows when this one is done.
+    walk: bool,
+    /// Where it is on the slide.
+    area: Box2,
+    /// The text, the slide and what is chosen while the card is open.
+    revision: u64,
+    chosen: (Vec<u64>, (usize, usize), Option<Range<usize>>),
+}
+
+enum Answer {
+    Words(Vec<String>),
+    Found(Option<Mistake>),
+}
+
+pub(super) struct Speller {
+    off: bool,
+    leave: Arc<Leave>,
+    card: Option<Card>,
+    /// Goes up with every word on the card.
+    turn: i32,
+    fresh: bool,
+    /// What other threads found, by the number of the question.
+    answers: Arc<Mutex<Vec<(u64, Answer)>>>,
+    asked: u64,
+    /// The search under way: its number, the edits and the slide it is for.
+    search: Option<(u64, u64, usize)>,
+    /// The caret is behind letters that were just typed: the word may go on.
+    pub(super) typing: bool,
+}
+
+/// The file that is there while words are not marked. Tests have none.
+fn off_file() -> Option<PathBuf> {
+    if cfg!(any(test, feature = "test-settings")) {
+        return None;
+    }
+    Some(crate::launch::data_folder()?.join("spelling-off.txt"))
+}
+
+impl Default for Speller {
+    fn default() -> Self {
+        Self {
+            off: off_file().is_some_and(|file| file.exists()),
+            leave: Arc::new(Leave {
+                words: Dictionary::user(),
+                ignored: Dictionary::default(),
+            }),
+            card: None,
+            turn: 0,
+            fresh: false,
+            answers: Arc::default(),
+            asked: 0,
+            search: None,
+            typing: false,
+        }
+    }
+}
+
+impl Leave {
+    fn has(&self, word: &str) -> bool {
+        self.words.knows(word) || self.ignored.knows(word)
+    }
+}
+
+/// Whether a word is spelled right. What is known of it is kept.
+fn is_right(word: &str, language: Language) -> bool {
+    thread_local!(static KNOWN: RefCell<HashMap<(Language, String), bool>> = RefCell::default());
+    KNOWN.with_borrow_mut(|known| {
+        if known.len() >= KEPT {
+            known.clear();
+        }
+        let right = known.entry((language, word.to_owned()));
+        *right.or_insert_with(|| language.knows(word))
+    })
+}
+
+/// The words of a text that can be checked, with their languages.
+fn checked(passage: &Passage) -> impl Iterator<Item = Mistake> {
+    words(&passage.text).filter_map(|word| {
+        let proofing = passage.language(&word.range);
+        if proofing.off {
+            return None;
+        }
+        let (latin, complex) = proofing.tags();
+        let language = Language::of(word.text, Tags { latin, complex })?;
+        Some(Mistake {
+            found: passage.found(word.range.clone()),
+            raw: word.text.to_owned(),
+            word: word.text.replace('\u{ad}', ""),
+            language,
+        })
+    })
+}
+
+/// What the preview needs to mark the words of a slide.
+pub(super) struct Checking {
+    passages: Vec<Passage>,
+    leave: Arc<Leave>,
+    /// Where someone types: this word may go on.
+    caret: Option<(Spot, usize, usize)>,
+}
+
+impl Checking {
+    /// Wavy lines under the words that may be wrong, as one path in the units
+    /// of the slide. `ready` says whether a word list can be asked.
+    pub(super) fn wave(&self, slide: &Slide, ready: &mut impl FnMut(Language) -> bool) -> String {
+        let texts: Vec<_> = self.passages.iter().map(|p| p.text.as_str()).collect();
+        let mut path = String::new();
+        let mut count = 0;
+        for (passage, place) in self.passages.iter().zip(slide.drawn(&texts)) {
+            let Some(place) = place else { continue };
+            for word in checked(passage) {
+                let Found {
+                    spot,
+                    paragraph,
+                    range,
+                    ..
+                } = &word.found;
+                if self.caret == Some((*spot, *paragraph, range.end))
+                    || !ready(word.language)
+                    || self.leave.has(&word.word)
+                    || is_right(&word.word, word.language)
+                {
+                    continue;
+                }
+                slide.wave(place, range, &mut path);
+                count += 1;
+                if count >= WAVES {
+                    return path;
+                }
+            }
+        }
+        path
+    }
+}
+
+/// Reads word lists on threads of their own, each once, and draws the slide
+/// again when one is there.
+#[derive(Default)]
+pub(super) struct Lists(Vec<Language>);
+
+impl Lists {
+    pub(super) fn ready(&mut self, language: Language, ui: &slint::Weak<EditorWindow>) -> bool {
+        if language.is_loaded() {
+            return true;
+        }
+        if !self.0.contains(&language) {
+            self.0.push(language);
+            let ui = ui.clone();
+            // Without a thread there are no lines, and nothing else is lost.
+            let _ = std::thread::Builder::new()
+                .name("spelling".into())
+                .spawn(move || {
+                    language.load();
+                    // The window may be closed meanwhile.
+                    let _ = ui.upgrade_in_event_loop(|ui| {
+                        if !ui.get_presenting() {
+                            ui.invoke_refresh();
+                        }
+                    });
+                });
+        }
+        false
+    }
+}
+
+/// Show these lines over the slide.
+pub(super) fn show(ui: &EditorWindow, wave: &str) {
+    let spelling = ui.global::<crate::Spelling>();
+    if spelling.get_wave() != wave {
+        spelling.set_wave(wave.into());
+    }
+}
+
+/// The search for the next word that may be wrong, from a place on and then
+/// from the beginning.
+struct Search {
+    passages: Vec<Passage>,
+    first: usize,
+    offset: usize,
+    leave: Arc<Leave>,
+}
+
+impl Search {
+    /// None when `stop` says so before a word is looked up.
+    fn run(&self, mut stop: impl FnMut(Language) -> bool) -> Option<Option<Mistake>> {
+        let count = self.passages.len();
+        for step in 0..=count {
+            let Some(passage) = self.passages.get((self.first + step) % count.max(1)) else {
+                break;
+            };
+            let within = match step {
+                0 => self.offset..usize::MAX,
+                _ if step == count => 0..self.offset,
+                _ => 0..usize::MAX,
+            };
+            for word in checked(passage) {
+                if !within.contains(&word.found.range.start) || self.leave.has(&word.word) {
+                    continue;
+                }
+                if stop(word.language) {
+                    return None;
+                }
+                if !is_right(&word.word, word.language) {
+                    return Some(Some(word));
+                }
+            }
+        }
+        Some(None)
+    }
+}
+
+/// A place to go on from: the slide, the paragraph of an object, and the place
+/// in it.
+type Place = (usize, Option<(Spot, usize)>, usize);
+
+/// The paragraph with a place of a text, and the place in it.
+fn place_in(lines: &[TextParagraph], mut at: usize) -> (usize, usize) {
+    for (i, line) in lines.iter().enumerate() {
+        let length = line.runs.iter().map(|run| run.text.len()).sum::<usize>();
+        if at <= length {
+            return (i, at);
+        }
+        at -= length + 1;
+    }
+    (0, 0)
+}
+
+/// The place of a paragraph in the text around it.
+fn start_of(lines: &[TextParagraph], paragraph: usize) -> usize {
+    let before = lines.iter().take(paragraph);
+    before.map(|line| line.plain_text().len() + 1).sum()
+}
+
+const DONE: (&str, &str) = (
+    "انتهى التدقيق الإملائي، ولا توجد كلمات أخرى للمراجعة.",
+    "The spelling check is complete. There are no more words to check.",
+);
+const SEARCHING: (&str, &str) = ("يجري التدقيق الإملائي…", "Checking the spelling…");
+const NOT_KEPT: (&str, &str) = ("تعذّر حفظ القاموس.", "Could not save the dictionary.");
+const NO_LATIN: (&str, &str) = (
+    "لا توجد أحرف لاتينية في النص المحدد.",
+    "The selected text has no Latin letters.",
+);
+const NO_ARABIC: (&str, &str) = (
+    "لا توجد أحرف عربية في النص المحدد.",
+    "The selected text has no Arabic letters.",
+);
+
+impl State {
+    /// What to check on the slide on show.
+    pub(super) fn checking(&self) -> Option<Checking> {
+        if self.reading() || self.spelling.off {
+            return None;
+        }
+        let mut passages = self.deck.passages(self.index);
+        passages.retain(|passage| passage.spot != Spot::Notes);
+        let caret = self.part.as_ref().filter(|part| part.is_empty());
+        let caret = caret.filter(|_| self.spelling.typing).and_then(|part| {
+            let (paragraph, at) = place_in(self.first_text()?, part.start);
+            Some((self.spot()?, paragraph, at))
+        });
+        Some(Checking {
+            passages,
+            leave: self.spelling.leave.clone(),
+            caret,
+        })
+    }
+
+    /// The one chosen object with text, or the chosen cell.
+    fn spot(&self) -> Option<Spot> {
+        let el = self.element().ok()?;
+        match &el.kind {
+            ElementKind::Shape { .. } => Some(Spot::Shape(el.id)),
+            ElementKind::Table { .. } => Some(Spot::Cell(el.id, self.cell.0, self.cell.1)),
+            _ => None,
+        }
+    }
+
+    /// Where a check starts. `notes`: the caret is in them.
+    fn here(&self, notes: Option<usize>) -> Place {
+        if let Some(card) = &self.spelling.card {
+            let Found {
+                slide,
+                spot,
+                paragraph,
+                range,
+            } = card.of.found.clone();
+            return (slide, Some((spot, paragraph)), range.end);
+        }
+        if let Some(at) = notes {
+            return (self.index, Some((Spot::Notes, 0)), at);
+        }
+        let Some(spot) = self.spot() else {
+            return (self.index, None, 0);
+        };
+        let place = self.part.as_ref().and_then(|part| {
+            let (paragraph, mut at) = place_in(self.first_text()?, part.end);
+            // The word with the caret is the first one.
+            if part.is_empty() {
+                let text = self.first_text()?.get(paragraph)?.plain_text();
+                let own = words(&text).find(|w| w.range.start <= at && at <= w.range.end);
+                at = own.map_or(at, |word| word.range.start);
+            }
+            Some((paragraph, at))
+        });
+        let (paragraph, at) = place.unwrap_or((0, 0));
+        (self.index, Some((spot, paragraph)), at)
+    }
+
+    /// Do some work on a thread. Gives the number of the question.
+    fn ask(
+        &mut self,
+        ui: &EditorWindow,
+        work: impl FnOnce() -> Answer + Send + 'static,
+    ) -> Option<u64> {
+        self.spelling.asked += 1;
+        let id = self.spelling.asked;
+        let answers = self.spelling.answers.clone();
+        let ui = ui.as_weak();
+        let started = std::thread::Builder::new()
+            .name("spelling".into())
+            .spawn(move || {
+                let answer = work();
+                answers.lock().unwrap().push((id, answer));
+                // The window may be closed meanwhile.
+                let _ = ui.upgrade_in_event_loop(|ui| {
+                    let spelling = ui.global::<crate::Spelling>();
+                    spelling.invoke_run("found".into(), "".into());
+                });
+            });
+        started.ok().map(|_| id)
+    }
+
+    /// Look for the next word that may be wrong, and open the card on it. When
+    /// that takes long it goes on without the window.
+    fn walk(&mut self, ui: &EditorWindow, (slide, here, offset): Place) {
+        self.spelling.card = None;
+        let count = self.deck.slide_count();
+        let passages: Vec<_> = (0..count).flat_map(|i| self.deck.passages(i)).collect();
+        let exact = here.and_then(|(spot, paragraph)| {
+            passages
+                .iter()
+                .position(|p| (p.slide, p.spot, p.paragraph) == (slide, spot, paragraph))
+        });
+        let (first, offset) = match exact {
+            Some(first) => (first, offset),
+            None => {
+                let next = passages.iter().position(|p| p.slide >= slide);
+                (next.unwrap_or(0), 0)
+            }
+        };
+        let search = Search {
+            passages,
+            first,
+            offset,
+            leave: self.spelling.leave.clone(),
+        };
+        let until = Instant::now() + AT_ONCE;
+        let late = |language: Language| !language.is_loaded() || Instant::now() > until;
+        if let Some(found) = search.run(late) {
+            self.arrive(ui, found);
+            return;
+        }
+        let id = self.ask(ui, move || Answer::Found(search.run(|_| false).flatten()));
+        self.spelling.search = id.map(|id| (id, self.deck.revision(), self.index));
+        self.hint = Some(SEARCHING);
+    }
+
+    fn arrive(&mut self, ui: &EditorWindow, found: Option<Mistake>) {
+        match found {
+            Some(word) => self.open_card(ui, word, false, true),
+            None => self.hint = Some(DONE),
+        }
+    }
+
+    /// Show the card on a word, with its slide and its object.
+    fn open_card(&mut self, ui: &EditorWindow, of: Mistake, own: bool, walk: bool) {
+        self.spelling.search = None;
+        let Found {
+            slide,
+            spot,
+            paragraph,
+            range,
+        } = of.found.clone();
+        if slide != self.index {
+            self.select_slide(slide);
+        }
+        if self.part.is_some() && self.spot() == Some(spot) {
+            // Whoever writes here goes on here.
+            let start = self
+                .first_text()
+                .map_or(0, |lines| start_of(lines, paragraph));
+            self.part = Some(start + range.start..start + range.end);
+            self.next = None;
+        } else {
+            ui.set_inline_open(false);
+            match spot {
+                Spot::Shape(id) => self.choose(vec![id]),
+                Spot::Cell(id, row, column) => {
+                    self.choose(vec![id]);
+                    self.cell = (row, column);
+                }
+                Spot::Notes => self.choose(vec![]),
+            }
+        }
+        self.spelling.typing = false;
+        let area = self.area_of(&of.found).unwrap_or_else(|| {
+            let whole = Box2::new(0., 0., self.deck.width(), 0.);
+            self.element().map_or(whole, |el| el.bounds)
+        });
+        let waits = (!own).then(|| {
+            let (language, word) = (of.language, of.word.clone());
+            self.ask(ui, move || Answer::Words(language.suggest(&word, MOST)))
+        });
+        self.spelling.turn = self.spelling.turn.wrapping_add(1);
+        self.spelling.fresh = true;
+        self.spelling.card = Some(Card {
+            of,
+            words: vec![],
+            waits: waits.flatten(),
+            own,
+            walk,
+            area,
+            revision: self.deck.revision(),
+            chosen: (self.chosen.clone(), self.cell, self.part.clone()),
+        });
+    }
+
+    /// An object by itself as it is drawn, with its texts.
+    fn alone(&self, id: u64) -> Option<(Arc<Slide>, Vec<Passage>)> {
+        let deck = self.deck.only(self.index, id).ok()?.to_deck().ok()?;
+        let mut passages = self.deck.passages(self.index);
+        passages.retain(
+            |p| matches!(p.spot, Spot::Shape(other) | Spot::Cell(other, ..) if other == id),
+        );
+        Some((deck.slide(0)?, passages))
+    }
+
+    /// Where a word is on the slide on show.
+    fn area_of(&self, found: &Found) -> Option<Box2> {
+        let (Spot::Shape(id) | Spot::Cell(id, ..)) = found.spot else {
+            return None;
+        };
+        let (slide, passages) = self.alone(id)?;
+        let texts: Vec<_> = passages.iter().map(|p| p.text.as_str()).collect();
+        let at = passages
+            .iter()
+            .position(|p| (p.spot, p.paragraph) == (found.spot, found.paragraph))?;
+        let place = slide.drawn(&texts)[at]?;
+        slide.areas(place, &found.range).first().copied()
+    }
+
+    /// Open the card on a word at a place, if there is something to say about
+    /// it.
+    fn open_at(&mut self, ui: &EditorWindow, passage: &Passage, at: usize) -> bool {
+        let leave = self.spelling.leave.clone();
+        let mut near =
+            checked(passage).filter(|w| w.found.range.start <= at && at <= w.found.range.end);
+        let Some(word) = near.next() else {
+            return false;
+        };
+        let own = leave.words.can_forget(&word.word);
+        let wrong = || {
+            word.language.is_loaded()
+                && !leave.has(&word.word)
+                && !is_right(&word.word, word.language)
+        };
+        if !own && !wrong() {
+            return false;
+        }
+        self.open_card(ui, word, own, false);
+        true
+    }
+
+    /// The word under a point of the slide.
+    fn open_under(&mut self, ui: &EditorWindow, x: f32, y: f32) -> bool {
+        let elements = self.current().elements.iter().rev();
+        let over = elements.filter(|el| {
+            let b = el.bounds;
+            let (dx, dy) = (x - b.x - b.w / 2., y - b.y - b.h / 2.);
+            let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
+            let (dx, dy) = (dx * cos + dy * sin, dy * cos - dx * sin);
+            dx.abs() <= b.w / 2. && dy.abs() <= b.h / 2.
+        });
+        let place = over.map(|el| el.id).find_map(|id| {
+            let (slide, passages) = self.alone(id)?;
+            let (paragraph, at) = slide.letter_at(x, y)?;
+            let texts: Vec<_> = passages.iter().map(|p| p.text.as_str()).collect();
+            let places = slide.drawn(&texts);
+            let own = places.iter().position(|place| *place == Some(paragraph))?;
+            Some((passages[own].clone(), at))
+        });
+        place.is_some_and(|(passage, at)| self.open_at(ui, &passage, at))
+    }
+
+    /// The word with the caret, for the keyboard.
+    fn open_here(&mut self, ui: &EditorWindow) {
+        let place = self.part.as_ref().and_then(|part| {
+            let (paragraph, at) = place_in(self.first_text()?, part.start);
+            let spot = self.spot()?;
+            let mut passages = self.deck.passages(self.index).into_iter();
+            let own = passages.find(|p| (p.spot, p.paragraph) == (spot, paragraph))?;
+            Some((own, at))
+        });
+        if let Some((passage, at)) = place {
+            self.open_at(ui, &passage, at);
+        }
+    }
+
+    /// Done with the word on the card: go on from a place, or close it.
+    fn go_on(&mut self, ui: &EditorWindow, card: &Card, end: usize) {
+        self.spelling.card = None;
+        if card.walk {
+            let Found {
+                slide,
+                spot,
+                paragraph,
+                ..
+            } = card.of.found;
+            self.walk(ui, (slide, Some((spot, paragraph)), end));
+        }
+    }
+
+    fn change_words(&mut self, change: impl FnOnce(&mut Leave) -> Result<()>) -> bool {
+        let kept = change(Arc::make_mut(&mut self.spelling.leave));
+        if let Err(error) = &kept {
+            tracing::warn!("dictionary: {error:#}");
+            self.hint = Some(NOT_KEPT);
+        }
+        kept.is_ok()
+    }
+
+    fn spelling_deed(&mut self, ui: &EditorWindow, deed: &str, value: &str) -> Result<()> {
+        match deed {
+            "next" => self.walk(ui, self.here(value.parse().ok())),
+            "here" => self.open_here(ui),
+            "close" => self.spelling.card = None,
+            "mark" => {
+                self.spelling.off = !self.spelling.off;
+                keep_off(self.spelling.off)?;
+            }
+            "language" => self.set_language(value, ui.get_ui_rtl())?,
+            "use" => {
+                let Some(card) = self.spelling.card.take() else {
+                    return Ok(());
+                };
+                let with = value.parse().ok().and_then(|i: usize| card.words.get(i));
+                let with = with.context("no such word")?;
+                self.deck.correct(&card.of.found, &card.of.raw, with)?;
+                if let Some(part) = &mut self.part {
+                    let end = part.start + with.len();
+                    *part = end..end;
+                }
+                self.go_on(ui, &card, card.of.found.range.start + with.len());
+            }
+            "ignore" | "add" | "forget" => {
+                let Some(card) = self.spelling.card.take() else {
+                    return Ok(());
+                };
+                let word = &card.of.word;
+                let kept = self.change_words(|leave| match deed {
+                    "ignore" => leave.ignored.add(word),
+                    "add" => leave.words.add(word),
+                    _ => leave.words.forget(word),
+                });
+                if kept {
+                    self.go_on(ui, &card, card.of.found.range.end);
+                } else {
+                    self.spelling.card = Some(card);
+                }
+            }
+            _ => bail!("no such command"),
+        }
+        Ok(())
+    }
+
+    /// Say in which language the chosen letters are, or that they are not to be
+    /// checked. Other letters keep their own language.
+    fn set_language(&mut self, tag: &str, rtl: bool) -> Result<()> {
+        let mut now = Selection::default();
+        self.describe_text(&mut now);
+        if tag == "off" {
+            let off = !now.unchecked;
+            return self.letters(rtl, |lines| {
+                for run in lines.iter_mut().flat_map(|line| &mut line.runs) {
+                    run.proofing.off = off;
+                }
+            });
+        }
+        ensure!(matches!(tag, "en-US" | "en-GB" | "ar-SA"), "language");
+        let arabic = tag == "ar-SA";
+        let fits = |text: &str| {
+            text.is_empty()
+                || if arabic {
+                    has_arabic(text)
+                } else {
+                    has_latin(text)
+                }
+        };
+        let chosen = match &self.part {
+            Some(part) => self.letters_of(part),
+            None => self.texts().into_iter().flatten().cloned().collect(),
+        };
+        let mut runs = chosen.iter().flat_map(|line| &line.runs);
+        if !runs.any(|run| fits(&run.text)) {
+            self.hint = Some(if arabic { NO_ARABIC } else { NO_LATIN });
+            return Ok(());
+        }
+        self.letters(rtl, |lines| {
+            let runs = lines.iter_mut().flat_map(|line| &mut line.runs);
+            for run in runs.filter(|run| fits(&run.text)) {
+                run.proofing.off = false;
+                // Arabic of a country stays that.
+                if !(arabic && run.proofing.is_arabic()) {
+                    run.proofing.language = Some(tag.into());
+                }
+            }
+        })
+    }
+
+    /// Take what other threads found. Gives whether a search came to its end.
+    fn answered(&mut self, ui: &EditorWindow) -> bool {
+        let answers = std::mem::take(&mut *self.spelling.answers.lock().unwrap());
+        let mut ended = false;
+        for (id, answer) in answers {
+            match answer {
+                Answer::Words(words) => {
+                    let card = self.spelling.card.as_mut();
+                    if let Some(card) = card.filter(|card| card.waits == Some(id)) {
+                        card.words = words;
+                        card.waits = None;
+                    }
+                }
+                Answer::Found(found) => {
+                    let of = Some((id, self.deck.revision(), self.index));
+                    if self.spelling.search == of {
+                        self.spelling.search = None;
+                        ended = true;
+                        self.arrive(ui, found);
+                    }
+                }
+            }
+        }
+        ended
+    }
+
+    /// Show the card. It closes when the text or what is chosen changes.
+    pub(super) fn sync_spelling(&mut self, ui: &EditorWindow) {
+        let tools = ui.global::<crate::Spelling>();
+        tools.set_marking(!self.spelling.off);
+        let here = (self.chosen.clone(), self.cell, self.part.clone());
+        let card = self.spelling.card.take_if(|card| {
+            card.revision != self.deck.revision()
+                || card.of.found.slide != self.index
+                || card.chosen != here
+        });
+        drop(card);
+        let turn = self.spelling.turn;
+        let was = tools.get_card();
+        let Some(card) = &self.spelling.card else {
+            if was.shown {
+                tools.set_card(SpellingState {
+                    shown: false,
+                    ..was
+                });
+            }
+            return;
+        };
+        let words: Vec<SharedString> = card.words.iter().map(|word| word.as_str().into()).collect();
+        let notes = card.of.found.spot == Spot::Notes;
+        tools.set_card(SpellingState {
+            shown: true,
+            turn,
+            word: card.of.word.as_str().into(),
+            words: ModelRc::new(VecModel::from(words)),
+            own: card.own,
+            waiting: card.waits.is_some(),
+            in_notes: notes,
+            x: card.area.x,
+            y: card.area.y,
+            w: card.area.w,
+            h: card.area.h,
+        });
+        let range = card.of.found.range.clone();
+        if std::mem::take(&mut self.spelling.fresh) && notes {
+            ui.invoke_mark_notes(range.start as i32, range.end as i32);
+        }
+    }
+}
+
+fn keep_off(off: bool) -> Result<()> {
+    let Some(file) = off_file() else {
+        return Ok(());
+    };
+    if off {
+        std::fs::create_dir_all(file.parent().context("no folder")?)?;
+        std::fs::write(file, "")?;
+    } else if file.exists() {
+        std::fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
+pub(super) fn describe(runs: &[&TextRun], s: &mut Selection) {
+    s.unchecked = !runs.is_empty() && runs.iter().all(|run| run.proofing.off);
+    let mut latin = runs
+        .iter()
+        .filter(|run| run.text.is_empty() || has_latin(&run.text))
+        .map(|run| run.proofing.tags().0.unwrap_or_default());
+    let first = latin.next().unwrap_or_default();
+    s.language = if latin.all(|tag| tag == first) {
+        first.into()
+    } else {
+        SharedString::default()
+    };
+    let mut arabic = runs
+        .iter()
+        .filter(|run| has_arabic(&run.text))
+        .map(|run| run.proofing.tags().1.is_none() || run.proofing.is_arabic())
+        .peekable();
+    s.arabic_text = arabic.peek().is_some() && arabic.all(|is| is);
+}
+
+pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
+    let tools = ui.global::<crate::Spelling>();
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    tools.on_run(move |deed, value| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_update_installing() || ui.get_read_only() || ui.get_presenting() {
+            return;
+        }
+        if deed == "found" {
+            let mut s = shared.borrow_mut();
+            let ended = s.answered(&ui);
+            let hint = s.hint.take();
+            s.sync(&ui);
+            if ended {
+                let rtl = ui.get_ui_rtl();
+                let hint = hint.map(|(ar, en)| if rtl { ar } else { en });
+                ui.set_error(hint.unwrap_or_default().into());
+            }
+            return;
+        }
+        if deed == "look" {
+            // Nothing to do while nothing changed.
+            let mut s = shared.borrow_mut();
+            let changed = Arc::make_mut(&mut s.spelling.leave).words.look();
+            drop(s);
+            if changed {
+                ui.invoke_refresh();
+            }
+            return;
+        }
+        if !ui.invoke_flush() {
+            return;
+        }
+        let redraw = !matches!(deed.as_str(), "here" | "close");
+        update(&ui, &shared, redraw, |s| {
+            s.spelling_deed(&ui, &deed, &value)
+        });
+    });
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    tools.on_at(move |x, y| {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        if ui.get_update_installing()
+            || ui.get_read_only()
+            || ui.get_presenting()
+            || !ui.invoke_flush()
+        {
+            return false;
+        }
+        let mut s = shared.borrow_mut();
+        let opened = s.open_under(&ui, x, y);
+        if opened {
+            s.sync(&ui);
+        }
+        opened
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deck(text: &str) -> DeckSession {
+        let mut deck =
+            DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9).unwrap();
+        let kind = ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: None,
+            paragraphs: vec![TextParagraph::plain(text, 24., false)],
+        };
+        deck.add_element(0, Box2::new(60., 60., 800., 80.), kind)
+            .unwrap();
+        deck
+    }
+
+    #[test]
+    fn only_wrong_words_get_a_line_and_not_the_one_being_typed() {
+        crate::document_fonts().unwrap();
+        for language in [Language::Arabic, Language::English] {
+            language.load();
+        }
+        let deck = deck("The harbuor and الميناا are wrogn");
+        let slide = deck.to_deck().unwrap().slide(0).unwrap();
+        let passages = deck.passages(0);
+        let end = passages[0].text.len();
+        let spot = passages[0].spot;
+        let mut checking = Checking {
+            passages,
+            leave: Arc::default(),
+            caret: None,
+        };
+        let count = |checking: &Checking| {
+            let wave = checking.wave(&slide, &mut |_| true);
+            wave.matches('M').count()
+        };
+        assert_eq!(count(&checking), 3);
+        checking.caret = Some((spot, 0, end));
+        assert_eq!(count(&checking), 2);
+        let mut leave = Leave::default();
+        leave.ignored.add("harbuor").unwrap();
+        checking.leave = Arc::new(leave);
+        assert_eq!(count(&checking), 1);
+        // Without its list, a word is not wrong.
+        assert_eq!(checking.wave(&slide, &mut |_| false), "");
+    }
+
+    #[test]
+    fn places_go_from_the_text_to_its_lines_and_back() {
+        let lines = ["ab", "", "cde"].map(|text| TextParagraph::plain(text, 18., false));
+        for (at, place) in [
+            (0, (0, 0)),
+            (2, (0, 2)),
+            (3, (1, 0)),
+            (4, (2, 0)),
+            (7, (2, 3)),
+        ] {
+            assert_eq!(place_in(&lines, at), place);
+            assert_eq!(start_of(&lines, place.0) + place.1, at);
+        }
+        assert_eq!(place_in(&lines, 90), (0, 0));
+    }
+}

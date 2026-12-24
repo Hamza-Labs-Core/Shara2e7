@@ -273,6 +273,7 @@ export component Memo inherits Field {
     /// Not editable, but still text to read, select and copy.
     in property <bool> reading;
     out property <bool> has-focus: input.has-focus;
+    out property <int> caret: input.cursor-position-byte-offset;
     callback edited(string);
     callback focus-changed(bool);
     /// As in `Typing`, and the text after typing with the caret in it.
