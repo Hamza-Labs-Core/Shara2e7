@@ -181,7 +181,9 @@ impl TextFrame {
     /// What is another one than in `was`.
     pub(crate) fn changes(&self, was: &Self) -> (Vec<(&'static str, String)>, Option<String>) {
         let pairs = self.attributes().into_iter().zip(was.attributes());
-        let changed = pairs.filter(|(now, was)| now != was);
+        // Another way to stand upright has no name here, but it is one.
+        let turned = self.turn != was.turn;
+        let changed = pairs.filter(|(now, was)| now != was || (turned && now.0 == "vert"));
         (
             changed.map(|(now, _)| now).collect(),
             (self.fit != was.fit).then(|| self.fit_xml()),
@@ -190,11 +192,21 @@ impl TextFrame {
 
     /// As the `bodyPr` of new text.
     pub(crate) fn xml(&self) -> String {
-        let (changed, fit) = self.changes(&Self::default());
         let mut out = String::from("<a:bodyPr");
         if self.wrap {
             out.push_str(r#" wrap="square""#);
         }
+        self.write(&Self::default(), out)
+    }
+
+    /// As the first `bodyPr` of a title or list, which has the rest from its
+    /// layout.
+    pub(crate) fn xml_over(&self, layout: &Self) -> String {
+        self.write(layout, "<a:bodyPr".into())
+    }
+
+    fn write(&self, was: &Self, mut out: String) -> String {
+        let (changed, fit) = self.changes(was);
         for (name, value) in changed {
             out.push_str(&format!(r#" {name}="{value}""#));
         }
@@ -303,6 +315,10 @@ mod tests {
             fit: Fit::Grow,
             ..was
         };
+        assert_eq!(
+            now.xml_over(&was),
+            r#"<a:bodyPr numCol="2"><a:spAutoFit/></a:bodyPr>"#
+        );
         let mut patch = Patch::new(&old);
         now.patch(&was, &mut patch, doc.root_element());
         let new = patch.finish(doc.root_element().range());

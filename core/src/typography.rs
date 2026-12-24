@@ -145,6 +145,8 @@ pub struct TextLine {
     pub(crate) height: f32,
     pub(crate) line: nosos_text::Line,
     pub(crate) turned: Transform,
+    /// The left side of its column, and how wide that is.
+    pub(crate) column: (f32, f32),
 }
 impl TextLine {
     /// A box on the slide, from its distance to the left of the line.
@@ -282,6 +284,7 @@ struct PlacedLine {
     /// Where the text starts in its paragraph; none for a bullet.
     start: Option<usize>,
     para: usize,
+    col: usize,
     x: f32,
     y: f32,
     span_offset: usize,
@@ -424,6 +427,63 @@ fn space_advance(style: Style) -> f32 {
         })
 }
 
+/// How high the lines of a text are, to find out how high its box has to be.
+#[derive(Debug, Default)]
+pub(crate) struct Heights {
+    /// The space before each line, and how high it is.
+    lines: Vec<(f32, f32)>,
+    /// The space that comes next.
+    space: f32,
+}
+
+impl Heights {
+    fn line(&mut self, high: f32) {
+        self.lines.push((std::mem::take(&mut self.space), high));
+    }
+
+    /// How high the last column is, when they are as high as this. It goes on
+    /// where [`layout`] does.
+    fn last(&self, count: usize, room: f32) -> f32 {
+        let (mut h, mut col) = (0_f32, 0);
+        for (space, high) in &self.lines {
+            h += space;
+            if h + high > room && col + 1 < count {
+                col += 1;
+                h = 0.;
+            }
+            h += high;
+        }
+        h + self.space
+    }
+
+    pub(crate) fn fit(&self, count: usize, room: f32) -> bool {
+        self.last(count, room) <= room + 0.5
+    }
+
+    /// How high the columns have to be.
+    pub(crate) fn needed(&self, count: usize) -> f32 {
+        let all = self.last(1, 0.);
+        if count < 2 {
+            return all;
+        }
+        let (mut low, mut high) = (0_f32, all);
+        // Each round halves what is left to look at.
+        for _ in 0..24 {
+            if high - low < 0.05 {
+                break;
+            }
+            let middle = (low + high) / 2.;
+            if self.last(count, middle) <= middle {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        // The last line must not go on because a number was rounded.
+        high + 0.05
+    }
+}
+
 /// Lay out and draw a text. Tells how high it is in its last column.
 pub fn layout(
     s: &mut Slide,
@@ -433,7 +493,28 @@ pub fn layout(
     anchor: &str,
     budget: &mut Budget,
 ) -> Result<f32> {
-    let columns: Columns = columns.into();
+    let columns = columns.into();
+    lay_out(
+        s,
+        b,
+        paras,
+        columns,
+        anchor,
+        budget,
+        &mut Heights::default(),
+    )
+}
+
+/// The same, which also tells how high each line is.
+pub(crate) fn lay_out(
+    s: &mut Slide,
+    b: Box2,
+    paras: Vec<Paragraph>,
+    columns: Columns,
+    anchor: &str,
+    budget: &mut Budget,
+    heights: &mut Heights,
+) -> Result<f32> {
     let cols = columns.count.max(1);
     let width = columns.width(b.w);
     if width < 1. || b.h <= 0. {
@@ -444,6 +525,7 @@ pub fn layout(
     let mut col = 0;
     for (i, p) in paras.iter().enumerate() {
         h += p.before;
+        heights.space += p.before;
         let available = (width - p.margin - p.margin_right).max(1.);
         let mut first = true;
         let text = &p.text;
@@ -462,15 +544,23 @@ pub fn layout(
                 _ if p.rtl => 1.,
                 _ => 0.,
             };
+            let advance = p.spacing.unwrap_or(p.size * p.leading);
+            if h + advance > b.h && col + 1 < cols {
+                col += 1;
+                h = 0.;
+            }
+            heights.line(advance);
+            heights.space += p.after;
             lines.push(PlacedLine {
                 para: i,
+                col,
                 x: columns.left(&b, col) + p.margin + indent + available * side,
                 y: h + line.metrics.ascent,
                 span_offset: 0,
                 start: Some(0),
                 line,
             });
-            h += p.spacing.unwrap_or(p.size * p.leading) + p.after;
+            h += advance + p.after;
             continue;
         }
         // Lay out bullets independently from body text so bidirectional resolution
@@ -609,6 +699,7 @@ pub fn layout(
                 let end = if p.rtl { bx } else { bx + visible_w };
                 lines.push(PlacedLine {
                     para: i,
+                    col,
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
@@ -622,6 +713,7 @@ pub fn layout(
                 });
                 lines.push(PlacedLine {
                     para: i,
+                    col,
                     x: if p.rtl { end - gap } else { end + gap },
                     y: h + ascent,
                     span_offset: 0,
@@ -629,8 +721,10 @@ pub fn layout(
                     line: blank_line(p.size, p.rtl),
                 });
                 h += advance;
+                heights.line(advance);
             }
             h += p.after;
+            heights.space += p.after;
             continue;
         }
 
@@ -720,6 +814,7 @@ pub fn layout(
                 };
                 lines.push(PlacedLine {
                     para: i,
+                    col,
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
@@ -729,6 +824,7 @@ pub fn layout(
             }
             lines.push(PlacedLine {
                 para: i,
+                col,
                 x,
                 y: h + ascent,
                 span_offset: body_span_offset,
@@ -736,9 +832,11 @@ pub fn layout(
                 line,
             });
             h += advance;
+            heights.line(advance);
             first = false;
         }
         h += p.after;
+        heights.space += p.after;
     }
     let dy = if col > 0 {
         0.
@@ -780,6 +878,7 @@ pub fn layout(
                 height: ascent + descent,
                 line: placed.line,
                 turned: Transform::identity(),
+                column: (columns.left(&b, placed.col), width),
             });
         }
         let mut glyphs = glyphs.into_iter().peekable();

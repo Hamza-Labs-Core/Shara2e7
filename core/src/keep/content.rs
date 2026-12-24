@@ -782,7 +782,12 @@ pub(super) fn write(
                     if frame.is_element() {
                         el.text_frame.patch(&was.text_frame, &mut patch, frame);
                     } else {
-                        patch.insert(body, &["lstStyle", "p"], &el.text_frame.xml());
+                        let frame = if was.placeholder {
+                            el.text_frame.xml_over(&was.text_frame)
+                        } else {
+                            el.text_frame.xml()
+                        };
+                        patch.insert(body, &["lstStyle", "p"], &frame);
                     }
                 }
             } else if !(texts.same(paragraphs, old) || paragraphs.is_empty())
@@ -792,7 +797,11 @@ pub(super) fn write(
                 if lines.is_empty() {
                     lines.push_str("<a:p/>");
                 }
-                let frame = el.text_frame.xml();
+                let frame = if was.placeholder && worn.is_none() {
+                    el.text_frame.xml_over(&was.text_frame)
+                } else {
+                    el.text_frame.xml()
+                };
                 patch.insert(
                     object,
                     &["extLst"],

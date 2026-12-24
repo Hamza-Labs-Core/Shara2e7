@@ -2,7 +2,10 @@
 //! The settings of text in its box, and text or boxes that fit themselves to
 //! each other when one of them changes.
 use super::{cells::measure, fragment::theme_behind, *};
-use crate::{paint::Theme, typography::Columns};
+use crate::{
+    paint::Theme,
+    typography::{Columns, Heights},
+};
 
 /// The sizes PowerPoint tries one after the other: the letters, and what is
 /// taken away between the lines.
@@ -29,20 +32,115 @@ fn text(el: &SlideElement) -> &[TextParagraph] {
     }
 }
 
-/// How wide and how high the text of an object is.
-fn needs(el: &SlideElement, theme: Option<&Theme>, step: (i32, i32)) -> (f32, f32) {
+/// How wide the text of an object is, and how high its lines are.
+fn needs(el: &SlideElement, theme: Option<&Theme>, step: (i32, i32)) -> (f32, Heights) {
     let frame = &el.text_frame;
-    let columns = Columns::of(frame);
-    let width = columns.width(frame.area(el.bounds).w);
-    let (w, h) = measure(text(el), width, theme, step, frame.wrap);
-    (w, h / columns.count as f32)
+    let width = Columns::of(frame).width(frame.area(el.bounds).w);
+    measure(text(el), width, theme, step, frame.wrap)
 }
 
-/// The first of the steps that fits.
-fn step(el: &SlideElement, theme: Option<&Theme>) -> usize {
-    let room = el.text_frame.area(el.bounds).h + 0.5;
-    let high = |step: &(i32, i32)| needs(el, theme, *step).1 > room;
-    STEPS.partition_point(high).min(STEPS.len() - 1)
+/// The step that is the closest to what a file says.
+fn nearest(scale: i32, less: i32) -> usize {
+    let far = |i: &usize| ((STEPS[*i].0 - scale).abs(), (STEPS[*i].1 - less).abs());
+    (0..STEPS.len()).min_by_key(far).unwrap_or(0)
+}
+
+/// The first of the steps that fits. It is looked for from the one where it is
+/// likely to be.
+fn step(el: &SlideElement, theme: Option<&Theme>, from: usize) -> usize {
+    let room = el.text_frame.area(el.bounds).h;
+    let count = usize::from(el.text_frame.columns);
+    let fits = |step: usize| needs(el, theme, STEPS[step]).1.fit(count, room);
+    let last = STEPS.len() - 1;
+    let mut at = from.min(last);
+    if fits(at) {
+        while at > 0 && fits(at - 1) {
+            at -= 1;
+        }
+    } else {
+        while at < last {
+            at += 1;
+            if fits(at) {
+                break;
+            }
+        }
+    }
+    at
+}
+
+/// What the step of a text goes by, and the step.
+struct Fitted {
+    kind: ElementKind,
+    frame: TextFrame,
+    size: (f32, f32),
+    font: Option<String>,
+    fonts: bool,
+    step: usize,
+}
+
+thread_local! {
+    /// Whoever types makes each text from the one before it, which does not
+    /// have to be measured again.
+    static LAST: std::cell::RefCell<Option<Fitted>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn fonts_are_read() -> bool {
+    crate::fonts_are_read()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn fonts_are_read() -> bool {
+    true
+}
+
+/// The same as [`step`], which remembers the last one.
+fn fitted(el: &SlideElement, theme: Option<&Theme>, from: usize) -> usize {
+    let size = (el.bounds.w, el.bounds.h);
+    let frame = TextFrame {
+        fit: Fit::SHRINK,
+        ..el.text_frame
+    };
+    let font = theme.map(|theme| theme.minor.clone());
+    let fonts = fonts_are_read();
+    let known = LAST.with_borrow(|last| {
+        let last = last.as_ref()?;
+        let same = (last.size, last.fonts) == (size, fonts)
+            && (last.frame, &last.font) == (frame, &font)
+            && last.kind == el.kind;
+        same.then_some(last.step)
+    });
+    if let Some(step) = known {
+        return step;
+    }
+    let step = step(el, theme, from);
+    LAST.set(Some(Fitted {
+        kind: el.kind.clone(),
+        frame,
+        size,
+        font,
+        fonts,
+        step,
+    }));
+    step
+}
+
+/// The size of text that changed. PowerPoint has measured the one of a file
+/// with other fonts, so it goes as many steps on as it would here.
+fn shrink(el: &SlideElement, was: &SlideElement, theme: Option<&Theme>) -> Fit {
+    let Fit::Shrink { scale, less } = was.text_frame.fit else {
+        let (scale, less) = STEPS[fitted(el, theme, 0)];
+        return Fit::Shrink { scale, less };
+    };
+    let old = nearest(scale, less);
+    let before = fitted(was, theme, old);
+    let now = fitted(el, theme, before);
+    if before == now {
+        return was.text_frame.fit;
+    }
+    let to = (old + now).saturating_sub(before).min(STEPS.len() - 1);
+    let (scale, less) = STEPS[to];
+    Fit::Shrink { scale, less }
 }
 
 /// Make the box as high as its text. How much its height changes is measured,
@@ -54,7 +152,8 @@ fn grow(el: &mut SlideElement, was: &SlideElement, theme: Option<&Theme>) {
     let along = |b: &Box2| if lies { b.w } else { b.h };
     let across = |b: &Box2| if lies { b.h } else { b.w };
     let whole = |el: &SlideElement| {
-        let (w, h) = needs(el, theme, STEPS[0]);
+        let (w, heights) = needs(el, theme, STEPS[0]);
+        let h = heights.needed(el.text_frame.columns.into());
         let area = el.text_frame.area(el.bounds);
         (
             w + across(&el.bounds) - area.w,
@@ -133,6 +232,17 @@ fn grow(el: &mut SlideElement, was: &SlideElement, theme: Option<&Theme>) {
 impl EditableSlide {
     /// Fit an object again that is another one than it was.
     pub(super) fn refit(&mut self, was: &SlideElement) {
+        let Ok(el) = self.element_mut(was.id) else {
+            return;
+        };
+        let first = |el: &SlideElement| text(el).first().map(|line| line.rtl);
+        if el.text_frame.columns > 1
+            && first(el) != first(was)
+            && let Some(rtl) = first(el)
+        {
+            // Whoever reads from the right starts there.
+            el.text_frame.columns_rtl = rtl;
+        }
         let Some(el) = self.element(was.id) else {
             return;
         };
@@ -145,13 +255,7 @@ impl EditableSlide {
         let theme = theme.as_ref();
         let mut new = el.clone();
         if new.text_frame.fit.shrinks() {
-            let now = step(&new, theme);
-            // PowerPoint has measured it with the fonts of the file. That
-            // counts as long as nothing changes here.
-            if !was.text_frame.fit.shrinks() || step(was, theme) != now {
-                let (scale, less) = STEPS[now];
-                new.text_frame.fit = Fit::Shrink { scale, less };
-            }
+            new.text_frame.fit = shrink(&new, was, theme);
         } else {
             grow(&mut new, was, theme);
         }

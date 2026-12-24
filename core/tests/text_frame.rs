@@ -11,6 +11,7 @@ use shara2e7_core::{
     },
     open,
     write::write_pptx_bytes,
+    writing::Written,
 };
 
 #[cfg(not(feature = "bundled-fonts"))]
@@ -304,6 +305,157 @@ fn text_gets_smaller_until_it_fits() {
     let was = frame(&s);
     say(&mut s, "Ships");
     assert_eq!(frame(&s), was);
+}
+
+/// The words of a text as it is drawn.
+fn drawn(s: &DeckSession, words: &str) -> Written {
+    let words: Vec<_> = words.split('\n').map(String::from).collect();
+    let slide = s.to_deck().unwrap().slide(0).unwrap();
+    slide.written(&words).unwrap()
+}
+
+#[test]
+fn columns_turn_around_with_their_text() {
+    let mut s = made("Tides", false);
+    set(&mut s, |frame| frame.columns = 2);
+    assert!(!frame(&s).columns_rtl);
+    let id = s.slides()[0].elements[0].id;
+    let arabic = vec![TextParagraph::plain("ميناء", 18., true); 12];
+    s.set_shape_paragraphs(0, id, arabic).unwrap();
+    assert!(frame(&s).columns_rtl);
+    let all = lines(&s);
+    assert!(all[0].x > all.last().unwrap().x, "{all:?}");
+    assert!(frame(&read(&save("frame-turned.pptx", &s))).columns_rtl);
+
+    // From no text at all, too.
+    let mut s = made("Tides", false);
+    let id = s.slides()[0].elements[0].id;
+    s.set_shape_paragraphs(0, id, vec![]).unwrap();
+    set(&mut s, |frame| frame.columns = 2);
+    let arabic = vec![TextParagraph::plain("ميناء", 18., true)];
+    s.set_shape_paragraphs(0, id, arabic).unwrap();
+    assert!(frame(&s).columns_rtl);
+
+    // A file can have it another way. Only a turn of the text changes that.
+    let own = r#"<a:bodyPr numCol="2" rtlCol="1"/>"#;
+    let mut s = read(&file(own, &line("Tides")));
+    say(&mut s, "Tides and ships");
+    set(&mut s, |frame| frame.margins[0] = CM);
+    assert!(frame(&s).columns_rtl);
+}
+
+#[test]
+fn text_that_stands_upright_can_lie_down_again() {
+    let mut s = read(&file(r#"<a:bodyPr vert="eaVert"/>"#, &line("Tides")));
+    assert_eq!(frame(&s).turn, Turn::Other);
+    set(&mut s, |frame| frame.turn = Turn::None);
+    let saved = save("frame-lying.pptx", &s);
+    let xml = text(&saved, SLIDE);
+    assert!(xml.contains(r#"vert="horz""#) && !xml.contains("eaVert"));
+    assert_eq!(frame(&read(&saved)).turn, Turn::None);
+}
+
+#[test]
+fn a_box_is_as_high_as_its_highest_column() {
+    let words = "a\nb\nc";
+    let mut s = made(words, false);
+    set(&mut s, |frame| {
+        frame.columns = 2;
+        frame.gap = CM;
+        frame.fit = Fit::Grow;
+    });
+    let (b, all) = (bounds(&s), lines(&s));
+    assert!(all[1].x == all[0].x && all[2].x > all[1].x, "{all:?}");
+    for line in &all {
+        assert!(line.y + line.h <= b.y + b.h + 0.5, "{line:?} {b:?}");
+    }
+    assert!(b.h < all[0].h * 3., "{b:?}");
+
+    // A press below the short column stays in it, and the keys go from one
+    // column to the other without going aside.
+    let text = drawn(&s, words);
+    let (first, last) = (all[0], all[2]);
+    assert_eq!(text.place(last.x + 80., b.y + b.h), words.len());
+    assert_eq!(text.place(first.x + 80., b.y + b.h), 3);
+    let (to, x) = text.step(2, true, None);
+    assert_eq!(to, 4);
+    assert_eq!(text.step(to, false, Some(x)).0, 2);
+}
+
+#[test]
+fn text_of_powerpoint_does_not_get_bigger_when_there_is_more_of_it() {
+    // PowerPoint made it smaller than the fonts here would.
+    let words = ["Tides"; 8];
+    let inside: String = words.map(line).concat();
+    let mut s = read(&file(
+        r#"<a:bodyPr><a:normAutofit fontScale="47500" lnSpcReduction="20000"/></a:bodyPr>"#,
+        &inside,
+    ));
+    let mut was = 47_500;
+    for count in [9, 12, 16, 20] {
+        say(&mut s, &vec!["Tides"; count].join("\n"));
+        let Fit::Shrink { scale, .. } = frame(&s).fit else {
+            panic!("another fit")
+        };
+        assert!(scale <= was, "{scale} {was}");
+        was = scale;
+    }
+    assert!(was < 47_500);
+}
+
+#[test]
+fn a_height_that_nobody_can_change_is_no_step() {
+    let mut s = made("Tides", false);
+    set(&mut s, |frame| frame.fit = Fit::Grow);
+    let id = s.slides()[0].elements[0].id;
+    s.mark_clean();
+    let b = bounds(&s);
+    s.resize_element(0, id, Box2::new(b.x, b.y, b.w, b.h + 90.))
+        .unwrap();
+    assert_eq!(bounds(&s), b);
+    assert!(!s.is_dirty());
+    s.undo();
+    // What was undone is the fit.
+    assert_eq!(frame(&s).fit, Fit::Overflow);
+}
+
+#[test]
+fn a_title_can_have_what_its_layout_does_not() {
+    let title = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="571500" y="571500"/><a:ext cx="3810000" cy="1905000"/></a:xfrm></p:spPr></p:sp>"#;
+    let page = Page {
+        name: "title",
+        objects: title.into(),
+        ..Default::default()
+    };
+    let mut parts = deck(&write_pptx_bytes(&blank()).unwrap(), &[page]);
+    let layout = "ppt/slideLayouts/slideLayout1.xml";
+    let xml = text(&parts, layout);
+    let xml = xml.replace("<a:bodyPr/>", r#"<a:bodyPr lIns="720000"/>"#);
+    parts.insert(layout.into(), xml.into_bytes());
+    let mut s = read(&parts);
+    assert_eq!(frame(&s).margins[0], 720_000);
+    // What is usual without a layout is a change here.
+    set(&mut s, |frame| frame.margins[0] = 91_440);
+    let saved = save("frame-title.pptx", &s);
+    assert!(text(&saved, SLIDE).contains(r#"lIns="91440""#));
+    assert_eq!(frame(&read(&saved)).margins[0], 91_440);
+}
+
+#[test]
+fn long_text_gets_smaller_as_fast_as_people_type() {
+    let words = ["The harbour is open to all ships that come with the tide."; 60].join(" ");
+    let mut s = read(&file("<a:bodyPr/>", &line(&words)));
+    set(&mut s, |frame| frame.fit = Fit::SHRINK);
+    let start = std::time::Instant::now();
+    let mut now = words;
+    for letter in "and then they leave again".chars() {
+        now.push(letter);
+        say(&mut s, &now);
+    }
+    let each = start.elapsed() / 25;
+    let most = if cfg!(debug_assertions) { 2_000 } else { 100 };
+    assert!(each.as_millis() < most, "{each:?}");
+    println!("{each:?} for each letter");
 }
 
 #[test]

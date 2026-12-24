@@ -175,6 +175,7 @@ pub(crate) fn layout(deck: &Deck, path: &str) -> Result<Layout> {
         .into_iter()
         .find(Node::is_element);
     Ok(Layout {
+        theme: Default::default(),
         deck: deck.clone(),
         path: path.into(),
         background: bg.map_or([255; 4], |bg| ground(&theme, bg)),
@@ -557,6 +558,7 @@ impl PptxSource {
             background,
             elements,
             origin: Origin::of(SlideOrigin {
+                theme: Default::default(),
                 deck: deck.clone(),
                 path: path.into(),
                 hidden,

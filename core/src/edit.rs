@@ -1691,11 +1691,21 @@ impl DeckSession {
             validate_bounds(final_bounds)?;
             Some((final_bounds, new_cols, new_heights))
         } else {
-            None
+            let slide = &mut self.slides[slide_index];
+            let el = slide.element_mut(id)?;
+            let was = el.clone();
+            el.bounds = bounds;
+            slide.refit(&was);
+            let now = std::mem::replace(slide.element_mut(id)?, was.clone());
+            // The height of a box that goes by its text is not up to anybody.
+            if now != was || bounds == was.bounds {
+                self.push_undo();
+                *self.slides[slide_index].element_mut(id)? = now;
+            }
+            return Ok(());
         };
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
-        let was = precomputed.is_none().then(|| el.clone());
         if let Some((final_bounds, new_cols, new_heights)) = precomputed {
             el.bounds = final_bounds;
             if let ElementKind::Table {
@@ -1707,11 +1717,6 @@ impl DeckSession {
                     row.height = h;
                 }
             }
-        } else {
-            el.bounds = bounds;
-        }
-        if let Some(was) = was {
-            self.slides[slide_index].refit(&was);
         }
         Ok(())
     }

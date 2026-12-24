@@ -198,10 +198,10 @@ fn put(
 
 /// How high a text is when its lines are this wide.
 pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
-    measure(lines, width, theme, (100_000, 0), true).1
+    measure(lines, width, theme, (100_000, 0), true).1.needed(1)
 }
 
-/// How wide and how high a text is in a column this wide, with letters of a
+/// How wide a text is, and how high its lines are, in a column this wide, with letters of a
 /// part of their size and less space between the lines, both in thousandths
 /// of a percent. Without `wrap`, lines go on beyond the column.
 pub(super) fn measure(
@@ -210,7 +210,7 @@ pub(super) fn measure(
     theme: Option<&Theme>,
     (scale, less): (i32, i32),
     wrap: bool,
-) -> (f32, f32) {
+) -> (f32, typography::Heights) {
     let scale = scale as f32 / 100_000.;
     let paragraphs: Vec<_> = lines
         .iter()
@@ -277,13 +277,23 @@ pub(super) fn measure(
         .map(|p| p.margin + p.margin_right + p.indent.max(0.))
         .collect();
     let Ok(mut page) = Slide::new(area.w, 1., false) else {
-        return (0., 0.);
+        return Default::default();
     };
-    let high = typography::layout(&mut page, area, paragraphs, column, "t", &mut budget);
+    let mut heights = typography::Heights::default();
+    // What is too much for a slide is not drawn either.
+    let _ = typography::lay_out(
+        &mut page,
+        area,
+        paragraphs,
+        column,
+        "t",
+        &mut budget,
+        &mut heights,
+    );
     let wide = page
         .lines
         .iter()
         .map(|line| line.line.width + beside.get(line.paragraph).copied().unwrap_or(0.))
         .fold(0., f32::max);
-    (wide, high.unwrap_or(0.))
+    (wide, heights)
 }
