@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MPL-2.0
+// F1 and Ctrl+, in the menus. The keys of the window do not reach a popup.
+import { MaktabSettings, MaktabHelp } from "@maktab-kit/kit.slint";
+
+export global SuiteKeys {
+    /// A slide show is running: neither window may come up over it.
+    in-out property <bool> showing;
+    /// 0: another key, 1: one of these that does nothing now, or F1 with
+    /// another key held, 2: help, 3: Settings, with the comma and what its key gives on an Arabic keyboard.
+    public pure function of(e: KeyEvent) -> int {
+        if e.text == Key.F1 {
+            return !root.showing && MaktabHelp.ready && !e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta ? 2 : 1;
+        }
+        return MaktabSettings.ready && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift
+            && (e.text == "," || e.text == "،" || e.text == "و") ? (root.showing ? 1 : 3) : 0;
+    }
+    public function open(window: int) {
+        if window == 2 { MaktabHelp.open(""); }
+        if window == 3 { MaktabSettings.open(); }
+    }
+}
+
+/// Put it around what a menu shows. `close`: close the menu.
+export component PopupKeys inherits FocusScope {
+    callback close();
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    init => { self.focus(); }
+    capture-key-pressed(e) => {
+        let window = SuiteKeys.of(e);
+        if window > 1 { root.close(); SuiteKeys.open(window); }
+        return window > 0 ? accept : reject;
+    }
+    @children
+}

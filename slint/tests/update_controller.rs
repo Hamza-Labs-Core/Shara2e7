@@ -605,10 +605,7 @@ fn saving_brings_the_new_file_back_at_the_same_place() {
     let saved = records(dir.path());
     assert_eq!(saved.len(), 1);
     assert!(saved[0].contains("saved.pptx"), "{saved:?}");
-    assert!(
-        saved[0].contains("\"1 1 150 40 0 false false\""),
-        "{saved:?}"
-    );
+    assert!(saved[0].contains("\"2 1 150 40 0\""), "{saved:?}");
     backend.release_handoff(Ok(()));
     pump_until("exit", || exits.load(Ordering::SeqCst) == 1);
     // The new version reads the record after this process.

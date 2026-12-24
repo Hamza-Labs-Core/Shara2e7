@@ -3,7 +3,14 @@
 //! whose `ui` folder Cargo hands over as `DEP_MAKTAB_KIT_UI_DIR`; the `.slint`
 //! files import it as `@maktab-kit/kit.slint`.
 fn main() {
+    // For the help window. A mistake in the guide stops the build here.
+    maktab_kit::guide::embed("../docs/guide");
     let kit = std::env::var_os("DEP_MAKTAB_KIT_UI_DIR").expect("maktab-kit is a dependency");
+    // For tests/notices.rs.
+    println!(
+        "cargo:rustc-env=MAKTAB_KIT_UI_DIR={}",
+        std::path::Path::new(&kit).display()
+    );
     let font_size = std::path::Path::new(&kit)
         .join("fonts/Alexandria-UI.ttf")
         .metadata()

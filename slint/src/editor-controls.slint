@@ -3,6 +3,10 @@ import { ScrollView } from "std-widgets.slint";
 import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
 import { Letters } from "letters.slint";
 
+/// Whether the window is the one in front. While it is not, a field has lost
+/// the keyboard but the user may come back to it and type on.
+export global Front { in-out property <bool> active: true; }
+
 /// Where people write. The shortcuts of the slide stay out of it, and those of
 /// a text work with an Arabic keyboard too.
 export component Typing inherits TextInput {
@@ -214,9 +218,14 @@ export component NumberField inherits Field {
         accepted => { root.apply(); }
         changed has-focus => {
             root.focus-changed(self.has-focus);
-            if !self.has-focus { root.apply(); }
+            root.left = !self.has-focus && !root.front;
+            if !self.has-focus && root.front { root.apply(); }
         }
     }
+    // Another window came to the front: the number is not finished.
+    private property <bool> left;
+    private property <bool> front: Front.active;
+    changed front => { if root.front && root.left && !input.has-focus { root.left = false; root.apply(); } }
 }
 
 export component Memo inherits Field {

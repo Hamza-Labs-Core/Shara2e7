@@ -26,8 +26,6 @@ macro_rules! install {
         ui.global::<$crate::Tokens>().set_document_chrome(true);
         ui.global::<$crate::Tokens>()
             .set_accent($crate::chrome::APP.accent());
-        // The app opens in the light appearance, as before the kit.
-        ui.global::<$crate::Tokens>().set_dark(false);
         ui.set_installed(suite::installed_model($crate::chrome::APP));
         let weak = ui.as_weak();
         ui.on_chrome(move |action| {
