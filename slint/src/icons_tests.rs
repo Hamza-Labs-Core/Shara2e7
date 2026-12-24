@@ -4,7 +4,7 @@
 //! hover delay and hides when the pointer leaves. Pointer events go through
 //! the window event API, never the system cursor.
 use crate::{EditorWindow, TooltipState, editor};
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, LogicalSize};
@@ -142,7 +142,7 @@ fn editor_buttons_are_named_in_both_languages() {
 }
 
 #[test]
-fn editor_close_dialog_cancel_is_an_icon() {
+fn editor_close_dialog_cancel_closes_it() {
     let ui = editor_window();
     ui.set_more_open(true);
     ui.set_ui_rtl(false);
@@ -155,7 +155,9 @@ fn editor_close_dialog_cancel_is_an_icon() {
         wait(1);
     }
     assert!(ui.get_confirm_close());
-    let cancel = shown(&ui, "Cancel");
+    // Its caption has the same name and is not a button.
+    let mut cancel = shown(&ui, "Cancel");
+    cancel.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
     assert_eq!(cancel.len(), 1);
     cancel[0].invoke_accessible_default_action();
     wait(1);
