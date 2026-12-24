@@ -5,7 +5,7 @@
 //! title or list that leaves its place in the layout.
 use samples::{Page, Parts, deck, line, pages, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{Arrived, DeckSession, Design, ElementKind, SlideAspect, TextParagraph},
+    edit::{Arrived, DeckSession, Design, ElementKind, Mark, SlideAspect, TextParagraph},
     loss::LossKind,
     open,
     write::write_pptx_bytes,
@@ -267,8 +267,8 @@ fn its_own_settings_come_before_those_of_the_layout() {
     assert_eq!(save("title-gone.pptx", &s)[SLIDE], parts[SLIDE]);
 }
 
-#[test]
-fn a_picture_used_as_a_bullet_of_the_master_is_named() {
+/// The same with a picture as the bullet of the first level.
+fn with_picture_bullet() -> Parts {
     let mut parts = designed();
     let picture = r#"<a:buBlip><a:blip r:embed="rId9"/></a:buBlip>"#;
     swap(&mut parts, MASTER, r#"<a:buChar char="&#8226;"/>"#, picture);
@@ -284,17 +284,81 @@ fn a_picture_used_as_a_bullet_of_the_master_is_named() {
         let png = r#"<Default Extension="png" ContentType="image/png"/></Types>"#;
         swap(&mut parts, "[Content_Types].xml", "</Types>", png);
     }
-    let mut s = read(&parts);
-    let id = s.slides()[0].elements[1].id;
-    assert_eq!(s.losses(), []);
+    parts
+}
+
+fn named(s: &DeckSession) -> Vec<(LossKind, Vec<usize>)> {
+    let losses = s.losses().into_iter();
+    losses.map(|loss| (loss.kind, loss.slides)).collect()
+}
+
+#[test]
+fn a_picture_used_as_a_bullet_of_the_master_is_named() {
+    let parts = with_picture_bullet();
+    for design in [Design::Keep, Design::Target] {
+        let mut s = read(&parts);
+        let id = s.slides()[0].elements[1].id;
+        assert_eq!(s.losses(), []);
+        let html = s.copy_elements(0, &[id]).unwrap().html;
+        s.paste(1, &html, design).unwrap();
+        assert_eq!(named(&s), [(LossKind::Lists, vec![2])], "{design:?}");
+        let saved = save(&format!("bullet-picture-{design:?}.pptx"), &s);
+        // The usual one is there instead.
+        let xml = text(&saved, OTHER);
+        assert!(!xml.contains("buBlip"), "{xml}");
+        let list = object(&xml, "the tides");
+        assert!(list.contains(r#"<a:buFont typeface="Arial"/><a:buChar char="•"/>"#));
+    }
+}
+
+#[test]
+fn a_list_in_a_group_names_its_picture_bullet_in_another_window() {
+    let parts = with_picture_bullet();
+    let mut from = read(&parts);
+    let ids: Vec<_> = from.slides()[0].elements.iter().map(|el| el.id).collect();
+    from.group_elements(0, &ids).unwrap();
+    assert_eq!(named(&from), [(LossKind::Lists, vec![1])]);
+    let html = from.copy_elements(0, &ids).unwrap().html;
+    for design in [Design::Keep, Design::Target] {
+        let mut s = read(&parts);
+        s.paste(1, &html, design).unwrap();
+        assert_eq!(named(&s), [(LossKind::Lists, vec![2])], "{design:?}");
+    }
+}
+
+#[test]
+fn a_picture_bullet_no_line_shows_is_not_named() {
+    let mut s = read(&with_picture_bullet());
+    let list = &s.slides()[0].elements[1];
+    let id = list.id;
+    let ElementKind::Shape { paragraphs, .. } = &list.kind else {
+        panic!("no text")
+    };
+    let mut lines = paragraphs.clone();
+    for line in lines.iter_mut().filter(|line| line.list.level() == 0) {
+        line.list.set(Mark::Sign('✓'), 24.);
+    }
+    s.set_shape_paragraphs(0, id, lines).unwrap();
     let html = s.copy_elements(0, &[id]).unwrap().html;
     s.paste(1, &html, Design::Keep).unwrap();
-    let saved = save("bullet-picture.pptx", &s);
-    assert!(!text(&saved, OTHER).contains("buBlip"));
-    let losses = s.losses();
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        (losses[0].kind, &losses[0].slides[..]),
-        (LossKind::Lists, &[2][..])
-    );
+    assert_eq!(s.losses(), []);
+}
+
+#[test]
+fn a_special_bullet_of_the_master_stays() {
+    let mut parts = designed();
+    let usual = r#"<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>"#;
+    let arrow = "<a:buFont typeface=\"Wingdings 3\"/><a:buChar char=\"\u{f075}\"/>";
+    swap(&mut parts, MASTER, usual, arrow);
+    let mut s = read(&parts);
+    let id = s.slides()[0].elements[1].id;
+    let html = s.copy_elements(0, &[id]).unwrap().html;
+    s.paste(1, &html, Design::Keep).unwrap();
+    assert_eq!(s.losses(), []);
+    let xml = text(&save("bullet-arrow.pptx", &s), OTHER);
+    let list = object(&xml, "the tides");
+    let (levels, lines) = list.split_once("</a:lstStyle>").unwrap();
+    assert!(levels.contains(arrow), "{levels}");
+    // A line with a sign of its own would not show that one.
+    assert!(!lines.contains("<a:buChar"), "{lines}");
 }

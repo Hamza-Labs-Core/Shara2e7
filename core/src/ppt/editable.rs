@@ -341,7 +341,7 @@ fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
 }
 
 /// Where the lines on a level get their look from, the closest first.
-fn level_props<'a>(level: usize, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
+pub(super) fn level_props<'a>(level: usize, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
     let key = format!("lvl{}pPr", level + 1);
     let mut props = vec![];
     for (idx, b) in bodies.iter().enumerate() {

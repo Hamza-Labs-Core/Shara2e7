@@ -3,14 +3,14 @@
 //! tools for stay objects that can be moved and deleted, and each knows the
 //! XML it came from.
 use super::{
-    editable::{Placement, cell_look, crop_of, paragraphs, resolve_placeholder, table},
+    editable::{Placement, cell_look, crop_of, level_props, paragraphs, resolve_placeholder, table},
     *,
 };
 use crate::{
     edit::{
         EditableSlide, ElementKind, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
-        ShapeKind, SlideElement, valid_paragraphs,
+        ShapeKind, SlideElement, TextParagraph, valid_paragraphs,
     },
     keep::{
         ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
@@ -62,7 +62,13 @@ fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
 }
 
 /// What a title or list on this slide has from its layout and master.
-pub(crate) fn worn(parts: &Parts, slide: &str, object: N) -> Result<crate::keep::Worn> {
+/// `lines` is its text now, if the editor knows it.
+pub(crate) fn worn(
+    parts: &Parts,
+    slide: &str,
+    object: N,
+    lines: Option<&[TextParagraph]>,
+) -> Result<crate::keep::Worn> {
     let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
     let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
     let (layout, master) = (root(parts, &layout)?, root(parts, &master)?);
@@ -71,7 +77,9 @@ pub(crate) fn worn(parts: &Parts, slide: &str, object: N) -> Result<crate::keep:
     let styles = master.child("txStyles");
     let none = object.document().root();
     let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
-    Ok(crate::keep::worn(chain.map(|n| n.child("txBody")), style))
+    let bodies = chain.map(|n| n.child("txBody"));
+    let looks = |level| level_props(level, bodies, style);
+    Ok(crate::keep::worn(bodies, looks, lines))
 }
 
 /// The row and the column of a cell, and how many of them the table has.
