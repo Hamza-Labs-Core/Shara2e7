@@ -12,6 +12,10 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  # Rust for every job except fuzzing. Raise it on purpose, together with the
+  # fixes the new version needs.
+  STABLE_RUST: "1.100.1"
 jobs:
   wasm32-check:
     runs-on: ubuntu-latest
@@ -28,8 +32,9 @@ jobs:
           sources = [p.get("source", "local") for p in packages if p["name"] == "nosos-text"]
           if len(sources) != 1:
               raise SystemExit(f"Expected one nosos-text package, found {len(sources)}. Align the direct and Rosoom pins. {sources}")
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.STABLE_RUST }}
           components: clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
@@ -66,7 +71,9 @@ jobs:
       RUSTFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.STABLE_RUST }}
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
