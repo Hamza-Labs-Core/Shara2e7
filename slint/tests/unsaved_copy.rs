@@ -272,6 +272,23 @@ fn restored_work_keeps_the_download_mark() {
     assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
     assert_ne!(std::fs::read(&file).unwrap(), DECK);
     assert_eq!(std::fs::read(&stream).unwrap(), MARK);
+
+    // The user takes it away. Neither a save nor another crash brings it back.
+    std::fs::remove_file(&stream).unwrap();
+    ui.invoke_notes_changed("Second".into());
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    assert!(std::fs::read(&stream).is_err());
+    ui.invoke_notes_changed("Third".into());
+    assert!(ui.invoke_keep_now(60_000));
+    let left = after_crash(&left.path());
+    ui.invoke_discard();
+    let ui = window(&left.path(), None);
+    press(&ui, Key::Return);
+    assert!(ui.get_dirty());
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    assert!(std::fs::read(&stream).is_err());
 }
 
 /// The work is all there is then, and a save says so before it writes anything.

@@ -77,6 +77,8 @@ pub(super) struct Copies {
     missing: Vec<LossKind>,
     /// Restored work that was not saved yet. Its file may have lost the download mark.
     restored: bool,
+    /// The work was saved since it was opened or restored.
+    in_file: bool,
     /// The window was closed, and its changes are saved or discarded.
     closed: bool,
 }
@@ -95,8 +97,12 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let Ok(mut s) = shared.try_borrow_mut() else {
             return false;
         };
-        // An update has asked about the changes already, and so has a window that was closed.
-        if s.copies.closed || s.work_may_go(&ui) {
+        // A window that was closed has asked, and has tried its best with the words.
+        if s.copies.closed {
+            return true;
+        }
+        // An update has asked about the changes already.
+        if s.work_may_go(&ui) {
             return s.spelling.keep_words(rest()).is_ok();
         }
         drop(s);
@@ -239,6 +245,7 @@ fn restore(ui: &EditorWindow, state: &SharedState) -> bool {
     });
     s.copies.stamp = stamp;
     s.copies.restored = true;
+    s.copies.in_file = false;
     s.copies.seen = None;
     s.copies.recovery = Some(found.adopt());
     s.source = path;
@@ -369,7 +376,11 @@ impl State {
             path: (self.source.as_deref()).and_then(|path| std::path::absolute(path).ok()),
             stamp: self.copies.stamp.clone(),
             // The view, and the download mark in a line of its own.
-            more: format!("{}\n{}", crate::reopen::view(ui), self.mark.noted()),
+            more: format!(
+                "{}\n{}",
+                crate::reopen::view(ui),
+                self.mark_of_work().noted()
+            ),
         }
     }
 
@@ -481,20 +492,35 @@ impl State {
         self.copies.stamp = Some(stamp);
         self.copies.missing.clear();
         self.copies.restored = false;
+        self.copies.in_file = true;
         self.drop_needless_copy();
     }
 
-    /// Restored work goes to its own file, at `path`, with these bytes. Call what this gives
-    /// after the save, whatever became of it: the file may have lost the download mark since,
-    /// and gets it back if it has these bytes. Later saves leave the file as the user has it.
-    pub(super) fn mark_giver(&self, path: &Path, bytes: &[u8]) -> impl FnOnce() + use<> {
-        let restored = self.copies.restored;
-        let work = restored.then(|| (self.mark.clone(), path.to_owned(), bytes.to_vec()));
-        move || {
-            if let Some((mark, path, bytes)) = work {
-                mark.give_back(&path, &bytes, &Ok(()));
+    /// The bytes that restored work puts in its own file, for [`give_mark`](Self::give_mark)
+    /// after the save.
+    pub(super) fn restored_bytes(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        self.copies.restored.then(|| bytes.to_vec())
+    }
+
+    /// After a save over the own file at `path`, whatever became of it. The file of `restored`
+    /// work may have lost the download mark since, and gets it back if it has these bytes.
+    /// Later saves leave it as the user has it. If the file was deleted during the save, the
+    /// new version is beside its place and is marked as after Save as.
+    pub(super) fn give_mark(&self, path: &Path, restored: Option<Vec<u8>>) {
+        if let Some(bytes) = restored {
+            self.mark.give_back(path, &bytes, &Ok(()));
+        }
+        if !path.exists() {
+            for file in self.document.recovery_files() {
+                self.mark.add_to(&file);
             }
         }
+    }
+
+    /// The download mark for a copy. Once the work was saved, the file knows it better.
+    fn mark_of_work(&self) -> Mark {
+        let file = self.source.as_deref().filter(|_| self.copies.in_file);
+        file.map_or_else(|| self.mark.clone(), |file| self.mark.now(file))
     }
 
     /// What the file has and the copy that was restored had not.

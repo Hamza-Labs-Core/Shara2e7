@@ -6,9 +6,10 @@ use shara2e7_core::write::{with_original_slides, write_bytes_atomic, write_pptx_
 
 impl State {
     /// Whether Ctrl+S writes to the file as it was opened. Other formats, and
-    /// a file without its bytes, ask for a new name.
+    /// a new presentation, ask for a new name. A file that is gone counts too:
+    /// the save says so, and offers a copy.
     pub fn replaceable(&self) -> bool {
-        self.document.input().is_some()
+        self.document.imported()
             && self
                 .source
                 .as_ref()
@@ -94,13 +95,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
         }
         let count = s.deck.slide_count();
         let stamp = maktab_kit::recovery::stamp(&bytes);
-        let give_mark = s.mark_giver(&path, &bytes);
+        let restored = s.restored_bytes(&bytes);
         let result = s
             .document
             .save(&path, bytes, &loss, rtl, confirmed, |data| {
                 shara2e7_core::open(data).is_ok_and(|deck| deck.len() == count)
             });
-        give_mark();
+        s.give_mark(&path, restored);
         match result {
             Ok(()) => {
                 if kept {
