@@ -93,7 +93,8 @@ component EditorKeys inherits FocusScope {
     focus-on-click: false;
     focus-on-tab-navigation: false;
     capture-key-pressed(e) => { return root.first(e); }
-    chrome := ChromeKeys { @children }
+    // A click on an empty place would take the keyboard from the slide.
+    chrome := ChromeKeys { focus-on-click: false; @children }
 }
 
 export component EditorWindow inherits Window {
