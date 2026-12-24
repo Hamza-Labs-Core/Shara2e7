@@ -241,7 +241,7 @@ impl New {
                 } else {
                     let before = a.start.checked_sub(1).filter(|_| k == 0);
                     let before = before.and_then(|at| old.run_of[at]);
-                    let after = Some(a.end).filter(|_| k + 1 == fresh.len());
+                    let after = (k + 1 == fresh.len()).then_some(a.end);
                     let after = after.and_then(|at| *old.run_of.get(at)?);
                     before.or(after).map(|run| {
                         let between = before == after;
