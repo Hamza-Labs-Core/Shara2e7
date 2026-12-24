@@ -29,6 +29,9 @@ impl Clipboard for Memory {
     fn html(&mut self) -> anyhow::Result<Option<String>> {
         Ok(self.0.borrow().as_ref().map(|copied| copied.html.clone()))
     }
+    fn text(&mut self) -> anyhow::Result<Option<String>> {
+        Ok(self.0.borrow().as_ref().map(|copied| copied.text.clone()))
+    }
 }
 
 fn settle() {
