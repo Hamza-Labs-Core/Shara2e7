@@ -3,7 +3,7 @@
 //! computer stops, or the session ends. The next start offers them. The Kit keeps the files
 //! and makes them beside the window's thread; this says what is in them.
 use super::*;
-use crate::RecoveredAnswer;
+use crate::{RecoveredAnswer, words::Trouble};
 use maktab_kit::recovery::{self, About, Failure, Found, Kind, Made, Recovery, State as Edits};
 use shara2e7_core::{loss::LossKind, recovery as copy};
 use std::{
@@ -71,22 +71,33 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let Some(ui) = weak.upgrade() else {
             return true;
         };
+        let start = Instant::now();
+        let left = Duration::from_millis(left.try_into().unwrap_or_default());
+        let rest = || left.saturating_sub(start.elapsed());
         // This can come in the middle of a command. The last copy has to do then.
         let Ok(mut s) = shared.try_borrow_mut() else {
             return false;
         };
         // An update has asked about the changes already.
         if s.work_may_go(&ui) {
-            return true;
+            return s.spelling.keep_words(rest()).is_ok();
         }
         drop(s);
-        let start = Instant::now();
         // A number that is typed and can be used belongs to the work.
         ui.invoke_settle_typed();
         ui.invoke_settle_menus();
-        let left = Duration::from_millis(left.try_into().unwrap_or_default());
-        let left = left.saturating_sub(start.elapsed());
-        shared.borrow_mut().copy_now(&ui, left)
+        let mut s = shared.borrow_mut();
+        if !s.deck.is_dirty() {
+            return s.spelling.keep_words(rest()).is_ok();
+        }
+        // Another app can hold the dictionary for long, so the copy does not wait for the
+        // words: they get one try now, and the time that the copy leaves.
+        let mut words = s.spelling.keep_words(Duration::ZERO);
+        let kept = s.copy_now(&ui, rest());
+        if words == Err(Trouble::InUse) {
+            words = s.spelling.keep_words(rest());
+        }
+        kept && words.is_ok()
     });
     let weak = ui.as_weak();
     let shared = state.clone();

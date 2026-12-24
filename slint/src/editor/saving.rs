@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
-use crate::store::Stop;
+use crate::store::{Stop, replace};
 use shara2e7_core::write::{with_original_slides, write_pptx_bytes};
 
 impl State {
@@ -179,11 +179,98 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
     }
 }
 
+/// Put `bytes` in the place of the file at `path` that held `seen`. What
+/// another program saved there meanwhile stays, until the last moment.
+pub(super) fn over(
+    path: &Path,
+    bytes: &[u8],
+    seen: &[u8],
+    rtl: bool,
+) -> std::result::Result<(), Refused> {
+    // The writer itself compares what it reads back with `bytes`.
+    replace(path, bytes, |now| now == seen, |_| true, rtl)
+}
+
+/// Why the file in the place that was chosen was not replaced.
+pub(super) fn refused(why: &Refused, rtl: bool) -> String {
+    match (why, rtl) {
+        // There is no question here: the system's window asks the next time.
+        (Refused::Changed | Refused::Busy, false) => {
+            "Another program changed that file while you were saving, so it was not replaced. Save again to replace it, or choose another name.".into()
+        }
+        (Refused::Changed | Refused::Busy, true) => {
+            "غيّر برنامج آخر هذا الملف أثناء الحفظ، فلم يُستبدل. احفظ مرة أخرى لاستبداله، أو اختر اسمًا آخر.".into()
+        }
+        _ => why.message(rtl),
+    }
+}
+
 fn recovered_failed(opening: bool, rtl: bool) -> &'static str {
     match (opening, rtl) {
         (true, false) => "Could not open the other version. It is still beside the file.",
         (true, true) => "تعذّر فتح النسخة الأخرى. ما زالت بجوار الملف.",
         (false, false) => "Could not delete the other version. It is still beside the file.",
         (false, true) => "تعذّر حذف النسخة الأخرى. ما زالت بجوار الملف.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn only_the_file_that_was_seen_is_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("deck.pptx");
+        fs::write(&path, "theirs").unwrap();
+        let refusal = over(&path, b"ours", b"before", false).unwrap_err();
+        assert!(matches!(refusal, Refused::Changed));
+        assert!(refused(&refusal, false).contains("not replaced"));
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        over(&path, b"ours", b"theirs", false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"ours");
+    }
+
+    /// Another program holds the file when Save As starts, and finishes its own
+    /// save while Save As waits for it.
+    #[cfg(windows)]
+    #[test]
+    fn what_another_program_saves_meanwhile_stays() {
+        use std::{io::Write, os::windows::fs::OpenOptionsExt, time::Duration};
+        const FILE_SHARE_READ: u32 = 1;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("deck.pptx");
+        fs::write(&path, "before").unwrap();
+        let mut options = fs::File::options();
+        options.write(true).share_mode(FILE_SHARE_READ);
+        let mut theirs = options.open(&path).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                // Written before it lets go, so that nothing comes between.
+                theirs.write_all(b"theirs").unwrap();
+                drop(theirs);
+            });
+            assert!(over(&path, b"ours", b"before", false).is_err());
+        });
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn save_as_replaces_a_file_that_is_there() {
+        i_slint_backend_testing::init_no_event_loop();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("deck.pptx");
+        fs::write(&path, "before").unwrap();
+        let deck = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9);
+        let ui = editor(deck.unwrap(), None).unwrap();
+        let name = SharedString::from(path.to_str().unwrap());
+        // A path that was typed never replaces one.
+        assert!(!ui.invoke_save_to(name.clone(), false));
+        assert_eq!(fs::read(&path).unwrap(), b"before");
+        assert!(ui.invoke_save_over(name.clone(), false));
+        assert_eq!((ui.get_error(), ui.get_document_path()), ("".into(), name));
+        assert!(shara2e7_core::open(&fs::read(&path).unwrap()).is_ok());
     }
 }

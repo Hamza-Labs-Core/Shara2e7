@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone editor. Only this controller owns mutable document state.
+use crate::store::{Refused, retry_while_in_use};
 use crate::{Audience, Command, EditorWindow, Geometry, Kept, Paint, Selection, image, next};
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{
@@ -8,7 +9,7 @@ use shara2e7_core::{
         Case, DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind,
         TableCell, TableRow, TextAlign, TextParagraph, TextRun, change_case,
     },
-    write::write_bytes_atomic,
+    write::{same_file_identity, write_bytes_atomic},
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -113,6 +114,8 @@ fn rgba(c: Color) -> [u8; 4] {
 
 enum SaveFailure {
     InsideInstallDir,
+    /// The file that was to be replaced is as another program left it.
+    Refused(Refused),
     Other,
 }
 
@@ -646,7 +649,8 @@ impl State {
         export: bool,
         replace: bool,
         install_dir: Option<&Path>,
-    ) -> std::result::Result<(), SaveFailure> {
+        rtl: bool,
+    ) -> std::result::Result<Option<Refused>, SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
             tracing::warn!(
                 path = %path.display(),
@@ -661,12 +665,38 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
+        // The user agreed to replace the file as it is now, and nothing that
+        // another program writes from here on.
+        let seen = match replace.then(|| retry_while_in_use(|| std::fs::read(path))) {
+            Some(Ok(seen)) => Some(seen),
+            Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(SaveFailure::Other);
+            }
+            _ => None,
+        };
+        let source = self.source.as_deref();
+        if seen.is_some() && source.is_some_and(|source| same_file_identity(source, path)) {
+            return Err(SaveFailure::Other);
+        }
+
         let (bytes, retained) = self.packed().map_err(|_| SaveFailure::Other)?;
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }
-        write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
-            .map_err(|_| SaveFailure::Other)?;
+        let kept = match seen {
+            None => {
+                write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
+                    .map_err(|_| SaveFailure::Other)?;
+                None
+            }
+            Some(seen) => match saving::over(path, &bytes, &seen, rtl) {
+                Ok(()) => None,
+                // It was saved, and another version is beside it.
+                Err(kept @ Refused::Kept(_)) => Some(kept),
+                Err(Refused::Failed) => return Err(SaveFailure::Other),
+                Err(refused) => return Err(SaveFailure::Refused(refused)),
+            },
+        };
         if !export {
             let stamp = maktab_kit::recovery::stamp(&bytes);
             self.document.saved(path.to_owned(), bytes);
@@ -679,7 +709,7 @@ impl State {
             self.deck.mark_clean();
             self.is_in_file(stamp);
         }
-        Ok(())
+        Ok(kept)
     }
 }
 
@@ -692,6 +722,13 @@ fn label(path: &Path) -> SharedString {
 }
 
 type SharedState = Rc<RefCell<State>>;
+
+/// Words may wait for the dictionary. This is their last chance, and it can
+/// take two seconds: a window that closes is hidden before.
+pub(crate) fn keep_words(ui: &EditorWindow) {
+    ui.global::<crate::Spelling>()
+        .invoke_run("closed".into(), "".into());
+}
 
 fn update(
     ui: &EditorWindow,
@@ -1076,7 +1113,12 @@ fn editor_internal(
         }
         let path = Path::new(path.as_str());
         let mut s = shared.borrow_mut();
-        match s.save(path, export, replace, save_install_dir.as_deref()) {
+        let rtl = ui.get_ui_rtl();
+        let kept = match s.save(path, export, replace, save_install_dir.as_deref(), rtl) {
+            Err(SaveFailure::Refused(refused)) => {
+                ui.set_error(saving::refused(&refused, rtl).into());
+                return false;
+            }
             Err(SaveFailure::InsideInstallDir) => {
                 ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
                 return false;
@@ -1085,8 +1127,8 @@ fn editor_internal(
                 ui.set_error(saving::not_saved(replace, ui.get_ui_rtl()).into());
                 return false;
             }
-            Ok(()) => {}
-        }
+            Ok(kept) => kept,
+        };
         if !export {
             ui.set_can_replace(true);
             ui.set_flattened(s.document.imported() && ui.get_flattened());
@@ -1094,7 +1136,8 @@ fn editor_internal(
             ui.set_document_path(path.to_string_lossy().as_ref().into());
             ui.set_dirty(s.deck.is_dirty());
         }
-        ui.set_error(SharedString::default());
+        let note = kept.map(|kept| kept.message(rtl));
+        ui.set_error(note.unwrap_or_default().into());
         true
     });
     let save = save_to.clone();
@@ -1157,7 +1200,11 @@ fn editor_internal(
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
         }
-        closing.borrow_mut().close_copies();
+        if let Some(ui) = weak.upgrade() {
+            let _ = ui.hide();
+            closing.borrow_mut().close_copies();
+            keep_words(&ui);
+        }
         if let Some(updater) = &updater_close {
             updater.shutdown();
         }
@@ -1171,11 +1218,12 @@ fn editor_internal(
                 tracing::warn!("ignoring discard while update installation is in progress");
                 return;
             }
+            let _ = ui.hide();
             discarded.borrow_mut().close_copies();
+            keep_words(&ui);
             if let Some(updater) = &updater {
                 updater.shutdown();
             }
-            let _ = ui.hide();
         }
     });
     ui.invoke_refresh();
