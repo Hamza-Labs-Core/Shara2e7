@@ -201,7 +201,7 @@ A wavy red line stands under each word that may be misspelled, in Arabic and in 
 - **Ignore in this presentation** takes the line away until you close the presentation.
 - **Add to my dictionary** is for names and other words that are right. Right-click the word and click **Remove from my dictionary** to take it out again.
 
-Click **Spelling and language**, beside **Export**, to turn the lines on or off, or to say in which language the selected text is: American or British English, or Arabic. Text without a language is right in either English, and its suggestions are American. For code or a list of names, choose **Do not check**. The language is saved in the presentation, where PowerPoint reads it too.
+Click **Spelling and language**, beside **Export**, to turn the lines on or off, or to say in which language the selected text is: American or British English, or Arabic. Text without a language is checked in the language of the text around it. If that has none either, both ways to write English are right, and the suggestions are American. For code or a list of names, choose **Do not check**. The language is saved in the presentation, where PowerPoint reads it too.
 
 The lines are only in this window. They are not in the show, in the presenter view, on the small slides at the side, or in a file you save or export. All of this works without the internet, and your text stays on your computer.
 
