@@ -57,7 +57,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
         ),
         &[],
     );
-    // It is written back without its outline.
+    // The slide becomes a picture.
     check(
         "a picture with round corners",
         p().swap(
@@ -65,7 +65,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
             r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
             r#"<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 30000"/></a:avLst></a:prstGeom></p:spPr></p:pic>"#,
         ),
-        &[(ShapeDetails, &[2])],
+        &[(Picture, &[2])],
     );
     check("animation", after(S3, steps), &[(Animations, &[3])]);
     check(

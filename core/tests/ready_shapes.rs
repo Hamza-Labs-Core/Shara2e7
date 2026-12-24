@@ -349,10 +349,11 @@ fn text_and_shape_fit_each_other_by_the_area_inside() {
         s.set_text_frame(0, &[id], |frame| frame.fit = Fit::SHRINK)
             .unwrap();
         let fit = s.slides()[0].elements[0].text_frame.fit;
-        let Fit::Shrink { scale, .. } = fit else {
+        let Fit::Shrink { scale, less } = fit else {
             panic!("{name}: {fit:?}")
         };
-        assert!(scale < 100_000, "{name}: {scale}");
+        // At first, only the space between the lines gets smaller.
+        assert!((scale, less) != (100_000, 0), "{name}");
         inside(&s, id, part);
 
         s.set_text_frame(0, &[id], |frame| frame.fit = Fit::Grow)
@@ -410,12 +411,13 @@ fn letters(bytes: &[u8]) -> [f32; 4] {
 fn text_goes_where_a_mirrored_shape_has_room() {
     #[cfg(not(feature = "bundled-fonts"))]
     common::register_test_font();
-    let object = |form: &str, at: [i32; 4], flips: &str| {
+    let object = |form: &str, at: [i32; 4], flips: &str, turn: &str| {
         let look = format!(
             r#"<a:prstGeom prst="{form}"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln>"#
         );
         let xml = shape(2, at, &look, &line("Tide"));
         xml.replace("<a:xfrm>", &format!("<a:xfrm{flips}>"))
+            .replace("<a:bodyPr/>", &format!("<a:bodyPr{turn}/>"))
     };
     let group = |xml: String| {
         format!(
@@ -435,11 +437,14 @@ fn text_goes_where_a_mirrored_shape_has_room() {
         (down, [140, 100, 120, 80], true),
     ] {
         let file = |xml: String| zip_up(&file(if grouped { group(xml) } else { xml }));
-        let own = file(object("rtTriangle", triangle, flips));
-        let wanted = file(object("rect", room, flips));
-        let what = format!("{flips} {grouped}");
-        for (a, b) in letters(&own).into_iter().zip(letters(&wanted)) {
-            assert!((a - b).abs() < 0.5, "{what}: {a} {b}");
+        // Text on its side too.
+        for turn in ["", r#" vert="vert""#, r#" vert="vert270""#] {
+            let own = file(object("rtTriangle", triangle, flips, turn));
+            let wanted = file(object("rect", room, flips, turn));
+            let what = format!("{flips}{turn} {grouped}");
+            for (a, b) in letters(&own).into_iter().zip(letters(&wanted)) {
+                assert!((a - b).abs() < 0.5, "{what}: {a} {b}");
+            }
         }
         // The caret and what is chosen are there too.
         if flips == across && !grouped {
@@ -447,16 +452,16 @@ fn text_goes_where_a_mirrored_shape_has_room() {
                 let slide = open(bytes).unwrap().slide(0).unwrap();
                 slide.areas(0, &(0..4))[0]
             };
-            let (own, wanted) = (area(&own), area(&wanted));
+            let own = area(&file(object("rtTriangle", triangle, flips, "")));
+            let wanted = area(&file(object("rect", room, flips, "")));
             assert!((own.x - wanted.x).abs() < 0.5 && (own.y - wanted.y).abs() < 0.5);
         }
     }
 }
 
-/// A connector ends at the lower right of an ellipse, where a rectangle has no
-/// joint. It moves to the closest one, in the file and on the slide.
-#[test]
-fn a_connector_holds_on_to_another_shape() {
+/// An ellipse with a connector from its lower right to a rectangle: side by
+/// side, or the ellipse in one group and the connector in another.
+fn joined(grouped: bool) -> Vec<u8> {
     let look = |form: &str| format!(r#"<a:prstGeom prst="{form}"><a:avLst/></a:prstGeom>{FILL}"#);
     let emu = |px: f32| (px * 9525.).round() as i64;
     let corner = 80. * std::f32::consts::FRAC_1_SQRT_2;
@@ -468,10 +473,28 @@ fn a_connector_holds_on_to_another_shape() {
         emu(400. - x),
         emu(y - 140.)
     );
-    let objects = shape(2, [60, 100, 160, 160], &look("ellipse"), "")
-        + &shape(3, [400, 100, 160, 80], &look("rect"), "")
-        + &connector;
-    let mut s = read(&zip_up(&file(objects)));
+    let ellipse = shape(2, [60, 100, 160, 160], &look("ellipse"), "");
+    let rect = shape(3, [400, 100, 160, 80], &look("rect"), "");
+    if !grouped {
+        return zip_up(&file(ellipse + &rect + &connector));
+    }
+    let group = |id: u32, objects: String| {
+        let place = r#"<a:off x="0" y="0"/><a:ext cx="7620000" cy="3810000"/><a:chOff x="0" y="0"/><a:chExt cx="7620000" cy="3810000"/>"#;
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>{place}</a:xfrm></p:grpSpPr>{objects}</p:grpSp>"#
+        )
+    };
+    let more = shape(5, [60, 300, 80, 40], &look("rect"), "");
+    zip_up(&file(
+        group(6, ellipse + &more) + &group(7, connector + &rect),
+    ))
+}
+
+/// A connector ends at the lower right of an ellipse, where a rectangle has no
+/// joint. It moves to the closest one, in the file and on the slide.
+#[test]
+fn a_connector_holds_on_to_another_shape() {
+    let mut s = read(&joined(false));
     let id = s.slides()[0].elements[0].id;
     let was = s.slides()[0].elements[2].clone();
     s.change_shapes(0, &[id], find("rect")).unwrap();
@@ -505,6 +528,28 @@ fn a_connector_holds_on_to_another_shape() {
     let was = s.slides()[0].elements[2].bounds;
     s.change_shapes(0, &[id], find("rect")).unwrap();
     assert_eq!(s.slides()[0].elements[2].bounds, was);
+}
+
+/// The shape and the connector are in two groups, and change in one step.
+#[test]
+fn a_connector_in_another_group_goes_along() {
+    let mut s = read(&joined(true));
+    let was = s.slides()[0].elements.clone();
+    assert_eq!(was.len(), 4);
+    assert!(was[0].groups != was[2].groups && was[2].groups == was[3].groups);
+    s.change_shapes(0, &[was[0].id], find("rect")).unwrap();
+    let el = s.slides()[0].elements[2].clone();
+    assert!((el.bounds.x - was[2].bounds.x).abs() > 1. || el.bounds.h != was[2].bounds.h);
+    let bytes = save("ready-connector-groups.pptx", &s);
+    let xml = slide(&bytes);
+    assert!(!xml.contains(r#"<a:stCxn id="2" idx="5"/>"#));
+    assert!(xml.contains(r#"<a:stCxn id="2" idx=""#));
+    let (now, again) = (el.bounds, read(&bytes).slides()[0].elements[2].bounds);
+    assert!((now.x - again.x).abs() < 0.1 && (now.h - again.h).abs() < 0.1);
+    // One step back for both.
+    assert!(s.undo());
+    assert_eq!(s.slides()[0].elements, was);
+    assert!(!s.undo());
 }
 
 #[test]
