@@ -216,7 +216,7 @@ fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
                 p.bullet_end = p.text.len();
             }
             for (i, run) in line.runs.iter().enumerate() {
-                for (range, script) in fonts::parts(&run.text, line.rtl) {
+                for (range, script) in spacing::parts(&run.text, line.rtl, run.spacing) {
                     let name = match (run.font.of(script), theme) {
                         (None, Some(theme)) if script == Script::Complex => theme.minor.as_str(),
                         (name, _) => name.unwrap_or_default(),

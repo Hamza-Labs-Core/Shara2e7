@@ -429,6 +429,12 @@ fn room_between_the_letters() {
     assert_eq!(button().accessible_enabled(), Some(true));
     ui.invoke_text_changed("ميناء".into());
     assert_eq!(button().accessible_enabled(), Some(false));
+    // Nor from the commands: the step to undo is still the typing.
+    let before = spacing();
+    ui.invoke_palette_run(98);
+    assert_eq!(spacing(), before);
+    ui.invoke_action(Command::Undo);
+    assert_ne!(ui.get_body(), "ميناء");
 }
 
 #[test]

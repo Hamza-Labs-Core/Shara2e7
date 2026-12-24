@@ -592,7 +592,7 @@ impl<'a> Texts<'a> {
             ),
             (
                 "spc",
-                (run.spacing != old.spacing).then(|| run.spacing.to_string()),
+                (all || run.spacing != old.spacing).then(|| run.spacing.to_string()),
             ),
         ]
     }

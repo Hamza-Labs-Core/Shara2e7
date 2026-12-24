@@ -294,6 +294,58 @@ fn room_between_the_letters() {
     assert_eq!(runs(&read(&saved), 0)[0].spacing, 300);
 }
 
+/// Calibri's stand-in draws "ti" as one letter, which has no room inside.
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn spaced_letters_are_all_apart() {
+    let objects = ["", r#" spc="600""#]
+        .iter()
+        .enumerate()
+        .map(|(i, spacing)| {
+            let line = format!(
+                r#"<a:p><a:r><a:rPr lang="en-US" sz="2400"{spacing}><a:latin typeface="Carlito"/></a:rPr><a:t>titi</a:t></a:r></a:p>"#
+            );
+            shape(i as u32 + 2, [60, 20 + 100 * i as i32, 600, 80], "", &line)
+        })
+        .collect();
+    let page = Page {
+        name: "ligatures",
+        objects,
+        ..Default::default()
+    };
+    let s = read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]));
+    let letters = letters(&s);
+    let [plain, wide] = &letters[..] else {
+        panic!("{letters:?}")
+    };
+    let grown = (wide[2] - wide[0]) - (plain[2] - plain[0]);
+    assert!((grown - 24.).abs() < 3., "{letters:?}");
+}
+
+/// A copy of a title is not a title, so it has the spacing of the layout.
+#[test]
+fn a_copied_title_keeps_its_spacing() {
+    let mut parts = file();
+    let (master, slide) = ("ppt/slideMasters/slideMaster1.xml", SLIDE);
+    let xml = text(&parts, master).to_owned();
+    let (start, title) = xml.split_once("<p:titleStyle>").unwrap();
+    let title = title.replacen("<a:defRPr ", r#"<a:defRPr spc="-150" "#, 1);
+    parts.insert(
+        master.into(),
+        format!("{start}<p:titleStyle>{title}").into_bytes(),
+    );
+    let xml =
+        text(&parts, slide).replacen("<p:nvPr/>", r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#, 1);
+    assert!(xml.contains("<p:ph "), "{xml}");
+    parts.insert(slide.into(), xml.into_bytes());
+    let mut s = read(&parts);
+    assert_eq!(runs(&s, 0)[0].spacing, -150);
+    let title = s.slides()[0].elements[0].id;
+    s.duplicate_elements(0, &[title]).unwrap();
+    let copy = runs(&read(&save("spacing-copy.pptx", &s)), 1);
+    assert!(copy.iter().all(|run| run.spacing == -150), "{copy:?}");
+}
+
 /// A file that can't be put together again is written from its objects.
 #[test]
 fn a_file_built_again_has_the_same_marks() {

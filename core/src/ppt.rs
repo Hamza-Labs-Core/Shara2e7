@@ -1267,7 +1267,7 @@ impl ContextP<'_> {
                 } else {
                     run.child("t").text().unwrap_or("")
                 };
-                let mut parts = fonts::parts(text, p.rtl);
+                let mut parts = spacing::parts(text, p.rtl, spacing);
                 // The runs still to come need their room too.
                 if p.spans.len() + parts.len() + runs.len() - i > 256 {
                     parts = match parts.first() {

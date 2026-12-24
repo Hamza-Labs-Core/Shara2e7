@@ -497,6 +497,9 @@ impl State {
                 // The text gets the opposite of what the controls show.
                 let mut now = Selection::default();
                 let spacing = Self::spacing_of(cmd);
+                if spacing.is_some() && !self.can_space() {
+                    return Ok(());
+                }
                 self.describe_text(&mut now);
                 let change = |lines: &mut Vec<TextParagraph>| {
                     for p in lines {
