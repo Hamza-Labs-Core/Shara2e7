@@ -10,6 +10,7 @@ use shara2e7_core::{
     write::write_pptx_bytes,
 };
 
+#[allow(dead_code)]
 #[path = "common/package.rs"]
 mod package;
 use package::Package;
