@@ -9,7 +9,8 @@ import { SuiteKeys, PopupKeys } from "suite-keys.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
+    UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, OpeningFile, RecentFiles,
+    UnsavedAnswer, UnsavedDialog, UnsavedOccasion,
     MaktabSettings, MaktabHelp,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
@@ -20,7 +21,6 @@ import { ListMenu } from "lists.slint";
 import { ParagraphFormat, ParagraphMenu } from "paragraph.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
-import { UnsavedQuestion } from "unsaved.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
 export enum Command {
@@ -390,7 +390,7 @@ export component EditorWindow inherits Window {
     in property <bool> update-cancellable;
     /// An update waits until the user saves this presentation or lets it go.
     in property <bool> update-asking;
-    changed update-asking => { if root.update-asking { root.focus-canvas(); } }
+    changed update-asking => { root.why = ""; if root.update-asking { root.focus-canvas(); } }
     /// `true`: the window can close. `false`: no update.
     callback update-answer(bool);
     /// True once the window agreed to close for an update; freezes all presentation edits.
@@ -417,10 +417,32 @@ export component EditorWindow inherits Window {
     callback focus-update-banner();
     public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-canvas() {
-        if root.save-warning != "" { save-dialog.take-focus(); } else { keys.focus(); root.question-wanted += 1; }
+        // The question about unsaved changes keeps the keyboard.
+        if root.save-warning != "" { save-dialog.take-focus(); } else if !unsaved.open { keys.focus(); }
     }
-    /// The keyboard goes back to an open question about unsaved changes.
-    private property <int> question-wanted;
+    /// The question about unsaved changes shows.
+    out property <bool> unsaved-open: unsaved.open;
+    /// Why the last try before an update did not save.
+    private property <string> why;
+    /// The system asks where to save.
+    private property <bool> placing;
+    changed save-question => { if root.save-question { unsaved.ask(); } else if !root.confirm-close { root.leave-question(); } }
+    changed confirm-close => { if root.confirm-close { unsaved.ask(); } else if !root.save-question { root.leave-question(); } }
+    function leave-question() {
+        if unsaved.open { unsaved.open = false; root.resume(); }
+    }
+    /// The update still waits, and nothing is saved.
+    function ask-again(why: string) {
+        if root.save-question { root.why = why; unsaved.ask(); }
+    }
+    function answer-unsaved(chosen: UnsavedAnswer) {
+        if chosen == UnsavedAnswer.keep { root.cancel-dialog(); }
+        else if chosen == UnsavedAnswer.save {
+            if root.save-question { root.quick-save(false); } else { root.save-and-close(); }
+        }
+        else if root.save-question { root.update-answer(true); }
+        else { root.confirm-close = false; root.discard(); }
+    }
     /// Save was chosen in the question before the window closes. It closes once everything
     /// is saved. A save that is cancelled or fails goes back to the presentation.
     out property <bool> closing;
@@ -429,6 +451,8 @@ export component EditorWindow inherits Window {
     public function ask-close() {
         if root.asking { root.answer(false); }
         root.writing = false; root.picking = 0; root.losing = ""; root.colouring = ""; root.save-warning = "";
+        // Asked for once more: the pointer waits again.
+        if root.confirm-close { unsaved.ask(); }
         root.confirm-close = true;
     }
     function save-and-close() {
@@ -626,7 +650,7 @@ export component EditorWindow inherits Window {
     pure callback save-losses(bool) -> string;
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
-    private property <bool> save-question: update-asking && !writing && losing == "" && save-warning == "";
+    private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
     /// A question or a dialog is open. Files dropped then change nothing behind it.
     out property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "";
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
@@ -760,19 +784,27 @@ export component EditorWindow inherits Window {
     function ask-name() {
         root.losing = "";
         root.agreed = root.save-losses(root.ui-rtl);
-        if root.ask-place(exporting) { keys.focus(); return; }
+        // The answer can come at once.
+        root.placing = true;
+        if root.ask-place(exporting) { root.focus-canvas(); return; }
         root.ask-typed-place();
     }
     /// The path box, on a computer without the system's own window.
     public function ask-typed-place() {
+        root.placing = false;
         writing = true;
         target.text = root.default-save-target(exporting);
         target.focus(); target.select-all();
     }
     /// The answer of the system's window: where to save, or nothing.
     public function place-chosen(path: string, export-copy: bool) {
+        root.placing = false;
         keys.focus();
-        if path == "" || !flush() { if !export-copy { root.closing = false; } return; }
+        if path == "" || !flush() {
+            if !export-copy { root.closing = false; }
+            root.ask-again("");
+            return;
+        }
         // The presentation can change while that window is open.
         root.losing = root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
@@ -780,7 +812,7 @@ export component EditorWindow inherits Window {
         if root.save-over(path, export-copy) && !export-copy {
             root.saved-as(path);
             if root.update-asking { root.update-answer(true); }
-        }
+        } else { root.ask-again(root.error); }
         // The window stays open, with the reason, when it was not saved.
         if root.closing && !export-copy { root.close-saved(); }
     }
@@ -2382,17 +2414,6 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
-            if root.save-question || root.confirm-close: UnsavedQuestion {
-                y: 0px; height: parent.height;
-                heading: root.save-question ? (root.ui-rtl ? "هل تحفظ العرض قبل التحديث؟" : "Save the presentation before the update?")
-                    : (root.ui-rtl ? "هل تريد حفظ تغييراتك قبل الإغلاق؟" : "Save your changes before closing?");
-                note: root.save-question ? (root.ui-rtl ? "ستُغلق النافذة للتحديث، ثم يعود العرض كما حُفظ آخر مرة." : "The window closes, then the last saved version comes back.")
-                    : (root.ui-rtl ? "إذا لم تحفظ، فستفقد تغييراتك." : "If you do not save, your changes will be lost.");
-                wanted: root.question-wanted;
-                save => { if root.save-question { root.quick-save(false); } else { root.save-and-close(); } }
-                keep => { root.cancel-dialog(); }
-                discard => { if root.save-question { root.update-answer(true); } else { root.discard(); } }
-            }
             if root.losing != "": LossDialog {
                 y: 0px; height: parent.height;
                 text: root.losing;
@@ -2529,6 +2550,7 @@ export component EditorWindow inherits Window {
             delete-recovered => { root.end-warning(); root.answer-recovered(false); }
             dismissed => { root.end-warning(); }
         }
+        if RecentFiles.opening != "": OpeningFile { width: 100%; height: 100%; }
         if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
             width: 100%; height: 100%;
             answered => { keys.focus(); }
@@ -2539,6 +2561,13 @@ export component EditorWindow inherits Window {
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
     // The window's one tooltip bubble, above everything.
     TooltipLayer { width: 100%; height: 100%; }
+    // Last, over everything: before the window closes, and before an update.
+    unsaved := UnsavedDialog {
+        occasion: root.update-asking ? UnsavedOccasion.update : UnsavedOccasion.close;
+        name: root.document-name;
+        note: root.update-asking ? root.why : "";
+        answered(chosen) => { root.answer-unsaved(chosen); }
+    }
 
     // Saving over the open file.
     in property <bool> can-replace;
@@ -2593,6 +2622,7 @@ export component EditorWindow inherits Window {
         root.focus-canvas();
         if root.update-asking && root.save-warning == "" && !root.dirty { root.update-answer(true); }
         else if root.closing && root.save-warning == "" { root.close-saved(); }
+        else { root.ask-again(root.error); }
     }
     public function offer-recovered(text: string) {
         root.recovery = true;

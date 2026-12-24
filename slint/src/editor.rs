@@ -1112,6 +1112,7 @@ fn editor_internal(
         }
     });
     ui.invoke_refresh();
+    maktab_kit::install_unsaved! { ui: ui, types: crate }
     saving::offer(&ui, offer);
     Ok(ui)
 }

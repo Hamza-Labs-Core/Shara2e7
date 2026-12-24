@@ -10,7 +10,7 @@
 //!    handoff, and failed handoff recovery
 //! 3. Safe default Save As / Export paths, and rejecting Save/Export inside the managed
 //!    install dir (bilingual error, deck stays dirty)
-//! 4. The question about unsaved changes: Save, Keep editing and Discard changes, and what each
+//! 4. The question about unsaved changes: Save, Cancel update and Discard changes, and what each
 //!    leaves for the new version to open
 //! 5. Pending inspector draft applied before that question
 //! 6. Calling the update off from the banner while the question is open
@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use maktab_kit::update::{
     AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, TransferCause, TransferError,
     UpdateConfig, UpdateError,
@@ -124,6 +124,21 @@ fn click_label(component: &impl ComponentHandle, label: &str) {
         at.x + size.width / 2.,
         at.y + size.height / 2.,
     );
+}
+
+/// Answers the question about unsaved changes, as a screen reader does it.
+fn answer(ui: &shara2e7_slint::EditorWindow, label: &str) {
+    pump_until("the question", || {
+        // An event brings the question up on a window that is not drawn.
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.get_unsaved_open() && has_visible_label(ui, "Discard changes")
+    });
+    ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        // The toolbar has a Save too.
+        .last()
+        .unwrap()
+        .invoke_accessible_default_action();
 }
 
 fn has_visible_label(component: &impl ComponentHandle, label: &str) -> bool {
@@ -596,7 +611,7 @@ fn saving_brings_the_new_file_back_at_the_same_place() {
     ui.set_pan_x(40.);
     ui.invoke_install_update();
     pump_until("the question", || ui.get_update_asking());
-    click_label(&ui, "Save");
+    answer(&ui, "Save");
     let file = dir.path().join("saved.pptx");
     type_text(ui.window(), &file.to_string_lossy());
     press_key(ui.window(), Key::Return);
@@ -618,7 +633,7 @@ fn not_saving_brings_back_only_what_was_saved() {
         let (ui, dir, exits, backend) = unsaved_editor(source);
         ui.invoke_install_update();
         pump_until("the question", || ui.get_update_asking());
-        click_label(&ui, "Discard changes");
+        answer(&ui, "Discard changes");
         backend.wait_for_handoff_entered();
         let saved = records(dir.path());
         assert_eq!(saved.len(), usize::from(named));

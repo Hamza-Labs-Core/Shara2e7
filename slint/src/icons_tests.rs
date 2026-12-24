@@ -171,7 +171,7 @@ fn editor_close_dialog_keep_editing_closes_it() {
     wait(1);
     button("Keep editing").invoke_accessible_default_action();
     wait(1);
-    assert!(!ui.get_confirm_close(), "Keep editing closes the dialog");
+    assert!(!ui.get_confirm_close() && !ui.get_unsaved_open());
     assert!(ui.window().is_visible() && ui.get_dirty());
 }
 

@@ -309,12 +309,20 @@ fn arrows_go_over_words_as_they_are_drawn() {
             assert!(way.len() < 20);
         }
     };
+    // On a Mac to the far side of a word, and elsewhere to where a word starts.
+    let mac = cfg!(target_os = "macos");
     let text = "ميناء Port 12 بحر";
-    assert_eq!(walk(text, false), [10, 16, 11, 25]);
+    let left = if mac {
+        [10, 16, 11, 25]
+    } else {
+        [11, 15, 19, 25]
+    };
+    assert_eq!(walk(text, false), left);
     assert_eq!(walk(text, true), [19, 15, 18, 0]);
     // On the left side of the number the text ends.
-    assert_eq!(walk("ميناء 12", false), [10, 13]);
-    assert_eq!(walk("ميناء ١٢", false), [10, 15]);
+    let next = if mac { 10 } else { 11 };
+    assert_eq!(walk("ميناء 12", false), [next, 13]);
+    assert_eq!(walk("ميناء ١٢", false), [next, 15]);
 }
 
 /// At the outer sides of a row it starts and ends, whatever way the letters

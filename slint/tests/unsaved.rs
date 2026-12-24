@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The question about unsaved changes as the user meets it: with a pointer that is too
+//! fast, long names, another language while it is open, and a save that fails.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_slint::{Command, EditorWindow, editor};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+fn text(path: &Path) -> SharedString {
+    path.to_string_lossy().as_ref().into()
+}
+
+/// A window on a file of this name, with a change that is not saved.
+fn changed(name: &str) -> (tempfile::TempDir, EditorWindow) {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    assert!(ui.invoke_save_to(text(&dir.path().join(name)), false));
+    assert_eq!(ui.get_document_name(), name);
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_focus_canvas();
+    wait(1);
+    assert!(ui.get_dirty());
+    (dir, ui)
+}
+
+fn close(ui: &EditorWindow) {
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(ui.get_unsaved_open() && ui.window().is_visible());
+}
+
+fn press(ui: &EditorWindow, key: Key) {
+    let text = SharedString::from(key);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    wait(1);
+}
+
+/// The middle of an answer. The toolbar has a Save too, which is an icon.
+fn answer(ui: &EditorWindow, label: &str) -> LogicalPosition {
+    let button = ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .last()
+        .unwrap_or_else(|| panic!("no answer {label:?}"));
+    let (at, size) = (button.absolute_position(), button.size());
+    LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.)
+}
+
+fn click(ui: &EditorWindow, position: LogicalPosition) {
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    wait(1);
+}
+
+/// The box with this title, if it shows.
+fn question(ui: &EditorWindow, title: &str) -> Option<ElementHandle> {
+    ElementHandle::find_by_accessible_label(ui, title)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+}
+
+#[test]
+fn a_double_click_on_close_answers_nothing() {
+    let (_dir, ui) = changed("plan.pptx");
+    for place in ["Save", "Keep editing", "Discard changes", ""] {
+        close(&ui);
+        // The second click lands on whatever came up under the pointer.
+        let place = if place.is_empty() {
+            LogicalPosition::new(4., 820.)
+        } else {
+            answer(&ui, place)
+        };
+        click(&ui, place);
+        assert!(ui.get_unsaved_open() && ui.window().is_visible());
+        press(&ui, Key::Escape);
+        assert!(!ui.get_unsaved_open() && ui.get_dirty());
+        assert!(ui.get_canvas_has_focus());
+    }
+    close(&ui);
+    wait(600);
+    click(&ui, answer(&ui, "Discard changes"));
+    assert!(!ui.window().is_visible());
+}
+
+#[test]
+fn long_names_and_names_from_right_to_left_fit() {
+    let long = "a very long name of a presentation ".repeat(3);
+    for name in [
+        format!("{long}2026.pptx"),
+        format!("{}.pptx", "خطة المبيعات والفروع ".repeat(4).trim()),
+        "خطة 2026 (final).pptx".into(),
+    ] {
+        let (_dir, ui) = changed(&name);
+        let short = maktab_kit::names::short(&name);
+        assert!(short.ends_with(".pptx"));
+        close(&ui);
+        let title = format!("Save changes to “\u{2068}{short}\u{2069}” before closing?");
+        let shown = question(&ui, &title).unwrap_or_else(|| panic!("no question {title:?}"));
+        let (at, size) = (shown.absolute_position(), shown.size());
+        assert!(at.x >= 0. && at.x + size.width <= 1360.);
+        press(&ui, Key::Escape);
+        assert!(ui.get_dirty() && !ui.get_unsaved_open());
+    }
+}
+
+#[test]
+fn the_language_can_change_while_the_question_is_open() {
+    let (_dir, ui) = changed("plan.pptx");
+    close(&ui);
+    ui.set_ui_rtl(true);
+    wait(1);
+    let title = "أتريد حفظ التغييرات في «\u{2068}plan.pptx\u{2069}» قبل الإغلاق؟";
+    assert!(question(&ui, title).is_some());
+    // The keyboard is still in the question.
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert!(!ui.get_unsaved_open() && ui.get_dirty());
+    assert!(ui.window().is_visible() && ui.get_canvas_has_focus());
+}
+
+/// The update waits, and the question comes back with the reason.
+#[test]
+fn an_update_asks_again_after_a_save_that_failed_or_was_cancelled() {
+    let (dir, ui) = changed("plan.pptx");
+    let answers = Rc::new(RefCell::new(vec![]));
+    let given = answers.clone();
+    ui.on_update_answer(move |agreed| given.borrow_mut().push(agreed));
+    // The system's window asks for a place, now or at once.
+    ui.set_can_replace(false);
+    ui.on_ask_place(|_| true);
+    ui.set_update_asking(true);
+    wait(1);
+    for place in ["", "no folder/new.pptx"] {
+        assert!(ui.get_unsaved_open());
+        press(&ui, Key::Return);
+        assert!(!ui.get_unsaved_open(), "the system asks now");
+        let place = if place.is_empty() {
+            "".into()
+        } else {
+            text(&dir.path().join(place))
+        };
+        ui.invoke_place_chosen(place, false);
+        wait(1);
+        assert!(answers.borrow().is_empty() && ui.get_dirty());
+    }
+    assert!(ui.get_unsaved_open() && !ui.get_error().is_empty());
+    let weak = ui.as_weak();
+    let place = text(&dir.path().join("new.pptx"));
+    ui.on_ask_place(move |_| {
+        weak.unwrap().invoke_place_chosen("".into(), false);
+        true
+    });
+    press(&ui, Key::Return);
+    assert!(ui.get_unsaved_open(), "also when the answer came at once");
+    ui.on_ask_place(|_| true);
+    press(&ui, Key::Return);
+    ui.invoke_place_chosen(place, false);
+    assert_eq!(answers.take(), [true]);
+    assert!(!ui.get_dirty());
+}

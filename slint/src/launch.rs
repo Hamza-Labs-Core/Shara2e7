@@ -111,7 +111,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
         true
     });
     let saved = recent.clone();
-    ui.on_saved_as(move |path| saved.opened(Path::new(path.as_str())));
+    ui.on_saved_as(move |path| saved.saved(Path::new(path.as_str())));
     let weak = ui.as_weak();
     ui.on_ask_files(move || {
         let Some(ui) = weak.upgrade() else { return };

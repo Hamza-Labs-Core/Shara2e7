@@ -173,6 +173,8 @@ fn window(root: &Path) {
         Some(updates),
     )
     .unwrap();
+    // The files of the test are temporary ones, which the list leaves out.
+    maktab_kit::recent::stand_in_temporary(root.join("none"));
     launch::remember_files(&ui, file.as_deref(), Some(root.join("data")));
     if another {
         // Another window of the test started this one.
