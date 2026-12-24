@@ -483,14 +483,14 @@ mod tests {
     #[test]
     fn a_line_that_goes_leaves_the_next_one_alone() {
         let mut was = lines(&[&["ab"], &["cd"]]);
-        was[1].bullet = true;
+        was[1].list = crate::edit::ListItem::bullet(18.);
         let typed = Typed {
             gone: 0..3,
             new: "",
         };
         let now = type_text(&was, &typed, None).unwrap();
         assert_eq!(
-            (seen(&now), now[0].bullet),
+            (seen(&now), now[0].list.shows()),
             (vec![vec!["cd".to_owned()]], true)
         );
     }

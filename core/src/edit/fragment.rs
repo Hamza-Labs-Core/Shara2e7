@@ -5,13 +5,11 @@
 use super::{arrange::frame_of, *};
 use crate::{
     keep::{Lost, Places},
+    lists::{html_of, text_of},
     loss::{Found, LossKind},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::{
-    fmt::Write as _,
-    hash::{BuildHasher as _, RandomState},
-};
+use std::hash::{BuildHasher as _, RandomState};
 
 /// What pasted objects and slides look like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,24 +75,22 @@ fn read_missed(tag: &str) -> Missed {
         .collect()
 }
 
-fn escape(out: &mut String, text: &str) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\n' => out.push_str("<br>"),
-            c => out.push(c),
-        }
-    }
-}
-
-fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
+/// What other apps get: as HTML, and as text.
+fn texts(slide: &EditableSlide) -> Vec<(String, String)> {
     let mut lines = vec![];
+    let both = |lines: &[TextParagraph]| (html_of(lines), text_of(lines));
+    let plain = |rtl: bool, text: String| {
+        let line = TextParagraph::plain(text, 18., rtl);
+        (!line.plain_text().trim().is_empty()).then(|| both(&[line]))
+    };
     for el in &slide.elements {
         match &el.kind {
             ElementKind::Shape { paragraphs, .. } => {
-                lines.extend(paragraphs.iter().map(|p| (p.rtl, p.plain_text())));
+                let mut some = paragraphs.clone();
+                some.retain(|line| !line.plain_text().trim().is_empty());
+                if !some.is_empty() {
+                    lines.push(both(&some));
+                }
             }
             ElementKind::Table { rtl, rows, .. } => {
                 for row in rows {
@@ -109,7 +105,7 @@ fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
                                 .join(" ")
                         })
                         .collect();
-                    lines.push((*rtl, cells.join("\t")));
+                    lines.extend(plain(*rtl, cells.join("\t")));
                 }
             }
             ElementKind::Image { alt: name, .. }
@@ -117,11 +113,10 @@ fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
                 name,
                 hidden: false,
                 ..
-            } => lines.push((false, name.clone())),
+            } => lines.extend(plain(false, name.clone())),
             ElementKind::Kept { .. } => {}
         }
     }
-    lines.retain(|(_, line)| !line.trim().is_empty());
     lines
 }
 
@@ -303,11 +298,8 @@ impl DeckSession {
         })?;
         let mut html = String::new();
         let mut text = String::new();
-        for (rtl, line) in slides.iter().flat_map(texts) {
-            let dir = if rtl { "rtl" } else { "ltr" };
-            let _ = write!(html, r#"<p dir="{dir}">"#);
-            escape(&mut html, &line);
-            html.push_str("</p>");
+        for (tags, line) in slides.iter().flat_map(texts) {
+            html.push_str(&tags);
             text.push_str(&line);
             text.push('\n');
         }

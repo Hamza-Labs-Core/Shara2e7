@@ -270,6 +270,7 @@ fn text_format(dir: &Path, docs: &Path) {
             ui.invoke_palette_run(spacing);
         }
         shoot(&ui, dir, &format!("spacing-ligatures-{lang}"));
+        lists(&ui, dir, lang);
         ui.hide().unwrap();
     }
 }
@@ -502,4 +503,74 @@ fn picture_tools() {
     shara2e7_core::wait_for_fonts();
     text_format(Path::new(&dir), &docs);
     table_text(Path::new(&dir), &docs);
+}
+
+/// Lists with signs, numbers and levels, and the menu for them.
+fn lists(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::{Command, ListFormat, TextFormat};
+    escape(ui);
+    ui.invoke_action(Command::Blank);
+    settle(ui);
+    let (plan, bring) = if lang == "ar" {
+        (
+            [
+                "نجهّز العرض",
+                "نجمع الأرقام",
+                "نختار الصور",
+                "نراجع النص",
+                "نقدّمه للفريق",
+            ],
+            ["الحاسوب", "كتيّب المشروع", "بطاقات الأسماء"],
+        )
+    } else {
+        (
+            [
+                "Prepare the slides",
+                "Collect the figures",
+                "Choose the pictures",
+                "Check the text",
+                "Show it to the team",
+            ],
+            ["Laptop", "Project booklet", "Name cards"],
+        )
+    };
+    let format = TextFormat::get(ui);
+    let list = ListFormat::get(ui);
+    let letters = if lang == "ar" {
+        "number:arabic2Minus"
+    } else {
+        "number:alphaLcPeriod"
+    };
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed(bring.join("\n").into());
+    ui.invoke_bounds(60., 330., 640., 150.);
+    assert_eq!(format.invoke_apply("size".into(), "24".into()), "");
+    list.invoke_apply("sign:✓".into());
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed(plan.join("\n").into());
+    ui.invoke_bounds(60., 50., 640., 250.);
+    assert_eq!(format.invoke_apply("size".into(), "28".into()), "");
+    list.invoke_apply("number:arabicPeriod".into());
+    ui.invoke_write_here();
+    settle(ui);
+    // The second and the third line go one level down, with letters.
+    let from = plan[0].len() as i32 + 1;
+    let to = from + (plan[1].len() + 1 + plan[2].len()) as i32;
+    ui.set_part_from(from);
+    ui.set_part_to(to);
+    ui.invoke_choose_part(from, to);
+    list.invoke_apply("deeper".into());
+    list.invoke_apply(letters.into());
+    settle(ui);
+    click(
+        ui,
+        if lang == "ar" {
+            "أنماط القوائم"
+        } else {
+            "List styles"
+        },
+    );
+    shoot(ui, dir, &format!("lists-{lang}"));
+    escape(ui);
+    ui.set_inline_open(false);
 }
