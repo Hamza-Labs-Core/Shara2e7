@@ -1118,6 +1118,10 @@ fn editor_internal(
             if ui.get_update_asking() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
+            // A job on its way to the printer: the print window asks first.
+            if print_window::hold_close(&ui) {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             ui.invoke_end_show();
             if !ui.invoke_flush() {
                 return slint::CloseRequestResponse::KeepWindowShown;
