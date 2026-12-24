@@ -2,7 +2,7 @@
 //! The styles of tables that come from another presentation. A table only
 //! names its style, and the presentation has the list of them.
 use super::{
-    Copies, Package, office,
+    Package, office,
     package::{PRESENTATION, Rel, next_id, parse, plain, rel_ids, relations, role},
     patch::Patch,
     slide::recolor,
@@ -103,8 +103,8 @@ fn find<'a>(list: N<'a>, id: &str) -> Option<N<'a>> {
         .find(|n| n.tag() == "tblStyle" && plain(*n, "styleId").eq_ignore_ascii_case(id))
 }
 
-/// Take a picture the file does not have out of a style: the whole filling, or
-/// the part for other programs that names it.
+/// Take a picture out of a style: the whole filling, or the part for other
+/// programs that names it.
 fn without(patch: &mut Patch, n: N, style: N) {
     let outer = if n.tag() == "blip" { "fill" } else { "ext" };
     let whole = n
@@ -194,7 +194,7 @@ impl<'a> Package<'a> {
                 theme.map_or(String::new(), |(path, _)| path.to_owned()),
                 id.to_ascii_uppercase(),
             );
-            let new = match self.styles.get(&key) {
+            let (new, picture) = match self.styles.get(&key) {
                 Some(known) => known.clone(),
                 None => {
                     let new = self.bring_style(deck, id, theme.map(|(_, theme)| theme))?;
@@ -202,6 +202,9 @@ impl<'a> Package<'a> {
                     new
                 }
             };
+            if picture {
+                self.lose(LossKind::TableStyles, "picture behind a table".into());
+            }
             out.push_str(&xml[at..range.start]);
             match new {
                 Some(new) => out.push_str(&new),
@@ -221,27 +224,15 @@ impl<'a> Package<'a> {
         Ok(out)
     }
 
-    /// A number for a relationship of a part, which nothing in it names yet.
-    fn free_id(&self, path: &str, rels: &[Rel]) -> String {
-        let text = self.parts.get(path).map_or("".into(), |bytes| {
-            String::from_utf8_lossy(bytes).into_owned()
-        });
-        let used =
-            |id: &String| text.contains(&format!("\"{id}\"")) || text.contains(&format!("'{id}'"));
-        (next_id(rels)..)
-            .map(|n| format!("rId{n}"))
-            .find(|id| !used(id))
-            .unwrap_or_default()
-    }
-
     /// Put a style of `deck` into the list, and tell its number here. None when
-    /// the file does not say how it looks.
+    /// the file does not say how it looks. Also tells whether a picture in it
+    /// stays behind.
     fn bring_style(
         &mut self,
         deck: &'a Deck,
         id: &str,
         theme: Option<&Theme>,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, bool)> {
         let from = deck.parts().context("not a PowerPoint presentation")?;
         let list = relations(from, PRESENTATION)?
             .into_iter()
@@ -249,51 +240,35 @@ impl<'a> Package<'a> {
             .and_then(|rel| rel.part)
             .unwrap_or_else(|| "ppt/tableStyles.xml".into());
         if !from.contains_key(&list) {
-            return Ok(None);
+            return Ok((None, false));
         }
         let doc = self.doc(deck, &list)?;
         let Some(style) = find(doc.root_element(), id) else {
-            return Ok(None);
+            return Ok((None, false));
         };
         let here = self.style_list()?;
 
         let mut patch = Patch::new(doc.input_text());
         alone(doc.input_text(), style, &mut patch);
-        // The background of a table can be a picture. A damaged list of
-        // relationships leads nowhere.
-        let theirs = relations(from, &list).unwrap_or_default();
-        let mut rels = relations(&self.parts, &here).unwrap_or_default();
-        let base = self.is_base(deck);
-        for n in style.descendants() {
-            for (range, id) in rel_ids(n) {
-                let found = theirs.iter().find(|rel| rel.id == id);
-                let part = match found {
-                    Some(rel) => self.place(deck, rel, &mut Copies::new())?,
-                    None => None,
-                };
-                let Some(rel) = found.filter(|rel| rel.external || part.is_some()) else {
-                    // Here the number could lead to another picture.
-                    if !base {
-                        without(&mut patch, n, style);
-                    }
-                    continue;
-                };
-                let known = rels
-                    .iter()
-                    .find(|known| known.kind == rel.kind && known.part == part);
-                let id = match known {
-                    Some(known) if part.is_some() => known.id.clone(),
-                    _ => {
-                        let id = self.free_id(&here, &rels);
-                        rels.push(Rel {
-                            id: id.clone(),
-                            part,
-                            ..rel.clone()
-                        });
-                        id
-                    }
-                };
-                patch.replace(range, id);
+        // Some files have a picture behind a table. The format does not let a
+        // list of styles lead to other parts, so it is not brought along. In
+        // the same list its number stays right.
+        let mut picture = false;
+        if !self.is_base(deck) {
+            // A damaged list of relationships leads nowhere.
+            let theirs = relations(from, &list).unwrap_or_default();
+            for n in style.descendants() {
+                for (_, id) in rel_ids(n) {
+                    picture |= theirs.iter().any(|rel| {
+                        rel.id == id
+                            && (rel.external
+                                || rel
+                                    .part
+                                    .as_ref()
+                                    .is_some_and(|part| from.contains_key(part)))
+                    });
+                    without(&mut patch, n, style);
+                }
             }
         }
         if let Some(theme) = theme {
@@ -313,7 +288,7 @@ impl<'a> Package<'a> {
         let same = find(root, id);
         let (id, xml) = match same {
             Some(same) if alike(same, new) => {
-                return Ok(Some(plain(same, "styleId").to_owned()));
+                return Ok((Some(plain(same, "styleId").to_owned()), picture));
             }
             // PowerPoint has its own idea of the styles it knows by number, so
             // one in other colours needs another.
@@ -321,7 +296,7 @@ impl<'a> Package<'a> {
             _ => {
                 let number = number(&xml);
                 if find(root, &number).is_some() {
-                    return Ok(Some(number));
+                    return Ok((Some(number), picture));
                 }
                 let mut patch = Patch::new(&xml);
                 patch.attr(new, "styleId", Some(&number));
@@ -333,8 +308,7 @@ impl<'a> Package<'a> {
         patch.append(root, &xml);
         let list = patch.finish(0..own.input_text().len());
         self.write(&here, list, LIST_TYPE);
-        self.set_relations(&here, &rels)?;
-        Ok(Some(id))
+        Ok((Some(id), picture))
     }
 }
 

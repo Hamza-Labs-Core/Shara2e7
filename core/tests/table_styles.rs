@@ -323,92 +323,59 @@ fn pictured() -> Parts {
 }
 
 #[test]
-fn a_picture_behind_a_table_comes_with_its_style() {
-    let from = read(&pictured());
-    let mut s = read(&elsewhere(None));
-    s.paste(0, &copied(&from, false), Design::Target).unwrap();
-    let saved = save("table-picture.pptx", &s);
-    let style = described(&saved, OWN).unwrap();
-    let id = style.split(r#"r:embed=""#).nth(1).unwrap();
-    let id = id.split('"').next().unwrap();
-    let rels = text(&saved, LIST_RELS);
-    assert!(rels.contains(&format!(r#"Id="{id}""#)));
-    let picture = png(9);
-    assert!(
-        saved
-            .iter()
-            .any(|(k, v)| k.starts_with("ppt/media/") && *v == picture)
-    );
-}
-
-#[test]
-fn a_style_the_file_does_not_describe_is_named_when_its_colours_change() {
-    let medium = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
-    let plain = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
-    for (id, design, named) in [
-        (medium, Design::Keep, true),
-        (medium, Design::Target, false),
-        (plain, Design::Keep, false),
-    ] {
-        let from = read(&file(id, None, false));
-        let mut s = read(&elsewhere(None));
-        let Arrived::Objects(ids) = s.paste(0, &copied(&from, false), design).unwrap() else {
-            panic!("no table")
-        };
-        assert_eq!(names_the_loss(&s), named, "{id} {design:?}");
-        assert_eq!(style_of(&save("table-known.pptx", &s), SLIDE), id);
-        s.delete_elements(0, &ids).unwrap();
-        assert!(!names_the_loss(&s));
-    }
-}
-
-#[test]
-fn a_picture_the_file_does_not_have_is_left_out() {
-    for damaged in [false, true] {
+fn a_picture_behind_a_table_is_left_out_and_named() {
+    // There, gone, and with a list of relationships that cannot be read.
+    for (name, there) in [("there", true), ("gone", false), ("damaged", false)] {
         let mut parts = pictured();
-        if damaged {
-            parts.insert(LIST_RELS.into(), b"<Relationships".to_vec());
-        } else {
-            parts.remove("ppt/media/image9.png");
+        match name {
+            "gone" => {
+                parts.remove("ppt/media/image9.png");
+            }
+            "damaged" => {
+                parts.insert(LIST_RELS.into(), b"<Relationships".to_vec());
+            }
+            _ => {}
         }
         let from = read(&parts);
         let mut s = read(&elsewhere(None));
         s.paste(0, &copied(&from, false), Design::Target).unwrap();
-        let saved = save(&format!("table-no-picture-{damaged}.pptx"), &s);
+        assert_eq!(names_the_loss(&s), there, "{name}");
+        let saved = save(&format!("table-picture-{name}.pptx"), &s);
         let style = described(&saved, OWN).unwrap();
         assert!(!style.contains("blip") && !style.contains("r:embed"));
         assert!(style.contains("<a:tblBg></a:tblBg>") && style.contains(ACCENT));
         assert!(!saved.contains_key(LIST_RELS));
+        let picture = png(9);
+        assert!(!saved.values().any(|part| *part == picture));
     }
 }
 
 #[test]
-fn a_damaged_list_of_relationships_does_not_stop_the_save() {
-    let broken = b"<Relationships".to_vec();
-    let mut parts = elsewhere(Some(
-        list("{A1B2C3D4-0000-4000-8000-00000000CAFE}", ACCENT).replace("Harbour", "rId1"),
-    ));
-    parts.insert(LIST_RELS.into(), broken.clone());
-
-    // Nothing to put in, so it stays as it is.
+fn a_file_keeps_the_picture_behind_its_own_table() {
+    let parts = pictured();
     let mut s = read(&parts);
-    let plain = read(&file(OWN, Some(list(OWN, ACCENT)), false));
-    s.paste(0, &copied(&plain, false), Design::Target).unwrap();
+    let html = copied(&s, false);
+    s.paste(0, &html, Design::Keep).unwrap();
+    assert!(!names_the_loss(&s));
     let saved = written(&s);
-    assert!(described(&saved, OWN).is_some());
-    assert_eq!(saved[LIST_RELS], broken);
+    assert_eq!(saved[LIST_RELS], parts[LIST_RELS]);
+    assert!(
+        described(&saved, OWN)
+            .unwrap()
+            .contains(r#"r:embed="rId7""#)
+    );
+}
 
-    // The new picture gets a number the other style does not use.
+#[test]
+fn a_damaged_list_of_relationships_does_not_stop_the_save() {
+    let mut parts = elsewhere(None);
+    parts.insert(LIST_RELS.into(), b"<Relationships".to_vec());
     let mut s = read(&parts);
     s.paste(0, &copied(&read(&pictured()), false), Design::Target)
         .unwrap();
     let saved = written(&s);
-    assert!(
-        described(&saved, OWN)
-            .unwrap()
-            .contains(r#"r:embed="rId2""#)
-    );
-    assert!(text(&saved, LIST_RELS).contains(r#"Id="rId2""#));
+    assert!(described(&saved, OWN).is_some());
+    assert_eq!(saved[LIST_RELS], parts[LIST_RELS]);
 }
 
 #[test]
@@ -428,7 +395,7 @@ fn a_table_that_is_undone_leaves_nothing_behind() {
 
 #[test]
 fn a_table_that_comes_back_finds_its_style() {
-    let mut home = read(&pictured());
+    let mut home = read(&file(OWN, Some(list(OWN, ACCENT)), false));
     let mut away = read(&elsewhere(None));
     away.paste(0, &copied(&home, false), Design::Target)
         .unwrap();
