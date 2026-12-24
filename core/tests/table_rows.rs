@@ -365,6 +365,44 @@ fn a_new_cell_is_empty() {
 }
 
 #[test]
+fn a_new_cell_has_the_letter_spacing_of_the_one_beside_it() {
+    let mut parts = file(false);
+    let old = r#"sz="1400"/><a:t>May<"#;
+    let slide = text(&parts, SLIDE).replace(old, r#"sz="1400" spc="300"/><a:t>May<"#);
+    parts.insert(SLIDE.into(), slide.into_bytes());
+    let mut s = read(&parts);
+    let edit_row = TableEdit::AddRows {
+        at: 4,
+        count: 1,
+        like: 3,
+    };
+    edit(&mut s, edit_row);
+    assert_eq!(first_run(&s, (4, 1)).spacing, 300);
+    let xml = round_trip("new-cell-spaced.pptx", &s);
+    assert_eq!(xml.matches(r#"spc="300""#).count(), 2, "{xml}");
+}
+
+/// Some apps write a width for the table that is not that of its columns. The
+/// columns are what is drawn, from the left side of the table.
+#[test]
+fn the_right_side_stays_when_the_width_of_the_table_is_wrong() {
+    let mut parts = file(true);
+    let slide = text(&parts, SLIDE);
+    let wide = slide.replace(r#"cx="4572000""#, r#"cx="5715000""#);
+    assert_ne!(slide, wide);
+    parts.insert(SLIDE.into(), wide.into_bytes());
+    let mut s = read(&parts);
+    let right =
+        |s: &DeckSession| s.slides()[0].elements[0].bounds.x + sizes(s).1.iter().sum::<f32>();
+    let was = right(&s);
+    assert_eq!(was, 540.);
+    edit(&mut s, TableEdit::DeleteColumns(2..3));
+    assert!((right(&s) - was).abs() < 0.01);
+    let again = read(&save("column-deleted-wrong-width.pptx", &s));
+    assert!((right(&again) - was).abs() < 0.01);
+}
+
+#[test]
 fn what_cannot_be_is_refused() {
     let mut s = read(&file(false));
     let id = s.slides()[0].elements[0].id;

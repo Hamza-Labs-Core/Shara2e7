@@ -32,7 +32,7 @@ pub enum TableEdit {
 }
 
 /// The narrowest column that can be asked for.
-const NARROW: f32 = 16.;
+pub const NARROWEST_COLUMN: f32 = 16.;
 
 /// Where a row or column of the changed table comes from.
 #[derive(Clone, Copy)]
@@ -409,7 +409,7 @@ impl DeckSession {
             TableEdit::ColumnWidth(range, size) => {
                 let all = col_widths[range.clone()].iter().sum();
                 // Columns that are narrow already can be made equal.
-                let least = if size.is_some() { NARROW } else { 1. };
+                let least = if size.is_some() { NARROWEST_COLUMN } else { 1. };
                 let size = given(*size, least, all, range.len())?;
                 widths[range.clone()].fill(size);
             }
@@ -417,7 +417,7 @@ impl DeckSession {
                 // The table grows as far as the slide goes. From there on the
                 // columns become narrower.
                 let b = el.bounds;
-                let room = if *rtl { b.x + b.w } else { self.width - b.x };
+                let room = if *rtl { b.x + old_w } else { self.width - b.x };
                 let total: f32 = widths.iter().sum();
                 let most = old_w.max(room);
                 if total > most {
@@ -455,9 +455,10 @@ impl DeckSession {
         let mut b = el.bounds;
         if *widths != *col_widths {
             let w = widths.iter().sum();
-            // The first column of an Arabic table is at its right side.
+            // The first column of an Arabic table is at its right side. Some
+            // apps write another width for the table than that of its columns.
             if *rtl {
-                b.x += b.w - w;
+                b.x += old_w - w;
             }
             b.w = w;
         }

@@ -2,7 +2,10 @@
 //! Rows and columns of a table from the inspector, the commands and the
 //! number fields.
 use i_slint_backend_testing::ElementHandle;
-use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_core::{
+    Box2,
+    edit::{DeckSession, ElementKind, Merged, SlideAspect, TableCell, TableRow},
+};
 use shara2e7_slint::{Command, EditorWindow, Geometry, editor};
 use slint::{
     ComponentHandle, LogicalSize, SharedString,
@@ -165,6 +168,16 @@ fn heights_and_widths_are_typed() {
         (s.row_height, s.column_width),
         (was.row_height, was.column_width)
     );
+    // What cannot be as small as asked says why, and other edits do not.
+    number(&ui, Geometry::RowHeight, "3");
+    assert!(ui.get_selection().row_height > 3.);
+    assert_eq!(ui.get_error(), "A row can't be lower than its text needs.");
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_error(), "");
+    number(&ui, Geometry::ColumnWidth, "9");
+    assert_eq!(ui.get_selection().column_width, 16.);
+    assert_eq!(ui.get_error(), "A column can't be narrower than 16.");
+    ui.invoke_action(Command::Undo);
     // No row is 0 high.
     number(&ui, Geometry::RowHeight, "0");
     assert_ne!(ui.get_error(), "");
@@ -218,4 +231,36 @@ fn a_change_of_the_table_ends_the_writing() {
     ui.invoke_action(Command::Italic);
     assert_eq!(ui.get_error(), "");
     assert!(ui.get_selection().italic);
+}
+
+/// One merged cell is one cell, however many rows it is over.
+#[test]
+fn equal_heights_from_a_merged_cell_are_for_the_whole_table() {
+    let row = |height: f32, merged: Merged| {
+        let mut cells: Vec<_> = (0..2).map(|_| TableCell::text("Port", false)).collect();
+        cells[0].merged = merged;
+        TableRow {
+            origin: Default::default(),
+            height,
+            cells,
+        }
+    };
+    let kind = ElementKind::Table {
+        rtl: false,
+        col_widths: vec![150.; 2],
+        rows: vec![
+            row(60., Merged::No),
+            row(60., Merged::Above),
+            row(120., Merged::No),
+        ],
+    };
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.add_element(0, Box2::new(100., 100., 300., 240.), kind)
+        .unwrap();
+    let ui = open(deck, false);
+    ui.invoke_hit(110., 110.);
+    assert_eq!(ui.get_selection().cells, 1);
+    click(&ui, "Equal row heights");
+    let s = ui.get_selection();
+    assert_eq!((s.row_height, s.h), (80., 240.));
 }

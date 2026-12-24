@@ -88,8 +88,8 @@ Click a cell first. To work on several rows or columns at once, choose cells in 
 
 - **Insert row above**, **Insert row below**, **Insert column left** and **Insert column right** add empty cells that look like the ones beside them. You get as many rows or columns as you have chosen. The table becomes wider until it reaches the edge of the slide. After that, its columns become narrower.
 - **Delete row** and **Delete column** delete the chosen rows or columns with their text. If that is all of them, the table goes too.
-- **Row height** and **Column width** take an exact number. Press <kbd>Enter</kbd> or leave the field to apply. A row stays high enough for its text.
-- **Equal row heights** and **Equal column widths** make the chosen rows or columns the same size. With one cell chosen, they change the whole table.
+- **Row height** and **Column width** take a number. Press <kbd>Enter</kbd> or leave the field to apply. A row stays high enough for its text, and a column is at least 16 wide.
+- **Equal row heights** and **Equal column widths** make the chosen rows or columns the same size. With one cell chosen, or cells of only one row or column, they change the whole table.
 
 A merged cell stays merged when you add or delete rows and columns inside it. <kbd>Ctrl+Z</kbd> takes back each change in one step.
 

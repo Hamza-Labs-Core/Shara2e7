@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The cells of a table: which ones are chosen, and their text.
 use super::*;
-use shara2e7_core::edit::{CellText, TableEdit};
+use shara2e7_core::edit::{CellText, NARROWEST_COLUMN, TableEdit};
 
 /// Two corners of the chosen cells, each a row and a column.
 pub(super) type Range = [(usize, usize); 2];
@@ -235,10 +235,14 @@ impl State {
             }
             Command::DeleteRows => TableEdit::DeleteRows(down),
             Command::DeleteColumns => TableEdit::DeleteColumns(across),
-            // One alone is equal to itself: all of them are meant.
-            Command::EqualRows if down.len() == 1 => TableEdit::RowHeight(0..height, None),
+            // One cell, even a merged one, or one row alone: all are meant.
+            Command::EqualRows if self.cells.is_none() || down.len() == 1 => {
+                TableEdit::RowHeight(0..height, None)
+            }
             Command::EqualRows => TableEdit::RowHeight(down, None),
-            Command::EqualColumns if across.len() == 1 => TableEdit::ColumnWidth(0..width, None),
+            Command::EqualColumns if self.cells.is_none() || across.len() == 1 => {
+                TableEdit::ColumnWidth(0..width, None)
+            }
             Command::EqualColumns => TableEdit::ColumnWidth(across, None),
             _ => bail!("nothing to do with a table"),
         };
@@ -266,7 +270,23 @@ impl State {
         } else {
             TableEdit::ColumnWidth(top.1..end.1 + 1, Some(value))
         };
-        self.deck.edit_table(self.index, id, edit)
+        self.deck.edit_table(self.index, id, edit)?;
+        let ElementKind::Table { rows, .. } = &self.element()?.kind else {
+            return Ok(());
+        };
+        let mut chosen = rows.iter().take(end.0 + 1).skip(top.0);
+        self.hint = match field {
+            Geometry::RowHeight if chosen.any(|row| row.height > value + 0.05) => Some((
+                "لا يمكن أن يقل ارتفاع الصف عما يحتاجه نصه.",
+                "A row can't be lower than its text needs.",
+            )),
+            Geometry::ColumnWidth if value < NARROWEST_COLUMN => Some((
+                "أقل عرض للعمود هو 16.",
+                "A column can't be narrower than 16.",
+            )),
+            _ => None,
+        };
+        Ok(())
     }
 
     /// The chosen cells can be gone, for example after undo.

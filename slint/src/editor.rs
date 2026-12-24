@@ -80,6 +80,8 @@ struct State {
     /// The look of what is typed next, when it was chosen at the caret.
     next: Option<TextRun>,
     shown: on_slide::Shown,
+    /// What an edit that was made has to say, in Arabic and in English.
+    hint: Option<(&'static str, &'static str)>,
     finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -659,7 +661,9 @@ fn update(
     change: impl FnOnce(&mut State) -> Result<()>,
 ) -> bool {
     let mut s = state.borrow_mut();
+    s.hint = None;
     let result = change(&mut s);
+    let hint = s.hint.take();
     s.sync(ui);
     drop(s);
     if result.is_err() {
@@ -672,7 +676,9 @@ fn update(
             .into(),
         );
     } else {
-        ui.set_error(SharedString::default());
+        let rtl = ui.get_ui_rtl();
+        let hint = hint.map(|(ar, en)| if rtl { ar } else { en });
+        ui.set_error(hint.unwrap_or_default().into());
         if redraw {
             ui.invoke_refresh();
         }
@@ -810,6 +816,7 @@ fn editor_internal(
         part: None,
         next: None,
         shown: Default::default(),
+        hint: None,
         finder: None,
         source,
         original: original.clone().map(opened::Original::new),
