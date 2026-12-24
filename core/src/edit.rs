@@ -16,6 +16,7 @@ mod case;
 mod cells;
 mod find;
 mod fragment;
+mod part;
 mod picture;
 mod table;
 pub(crate) use arrange::frame_of;
@@ -24,6 +25,7 @@ pub use case::{Case, change_case, has_case, next_case};
 pub use cells::CellText;
 pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
+pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 pub use table::TableEdit;
 pub(crate) use table::{Looks, relook};
@@ -130,7 +132,11 @@ pub struct TextFont {
 /// no tools for stays with it. New text has none. It is no part of what a
 /// person sees, so it does not count when text is compared.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Source(Option<u32>);
+pub struct Source {
+    at: Option<u32>,
+    /// It was a field, as the number of the slide, that fills itself in.
+    field: bool,
+}
 
 impl PartialEq for Source {
     fn eq(&self, _: &Self) -> bool {
@@ -140,11 +146,32 @@ impl PartialEq for Source {
 
 impl Source {
     pub(crate) fn new(at: usize) -> Self {
-        Self(u32::try_from(at).ok())
+        Self {
+            at: u32::try_from(at).ok(),
+            field: false,
+        }
+    }
+
+    pub(crate) fn as_field(self) -> Self {
+        Self {
+            field: self.at.is_some(),
+            ..self
+        }
+    }
+
+    pub(crate) fn as_text(self) -> Self {
+        Self {
+            field: false,
+            ..self
+        }
+    }
+
+    pub(crate) fn is_field(self) -> bool {
+        self.field
     }
 
     pub(crate) fn at(self) -> Option<u32> {
-        self.0
+        self.at
     }
 }
 
@@ -400,25 +427,12 @@ impl TextParagraph {
         let old_mid_end = old_full.len() - suffix;
         let inserted = &text[prefix..text.len() - suffix];
 
-        let same_style = |a: &TextRun, b: &TextRun| {
-            a.bold == b.bold
-                && a.italic == b.italic
-                && a.underline == b.underline
-                && a.strike == b.strike
-                && a.baseline == b.baseline
-                && a.highlight == b.highlight
-                && a.font == b.font
-                && a.font_size == b.font_size
-                && a.color == b.color
-                && a.origin.at() == b.origin.at()
-        };
         let push_run = |runs: &mut Vec<TextRun>, run: TextRun| {
             if run.text.is_empty() {
                 return;
             }
             if let Some(last) = runs.last_mut()
-                && same_style(last, &run)
-                && last.origin.at() == run.origin.at()
+                && last.looks_like(&run)
             {
                 last.text.push_str(&run.text);
             } else {

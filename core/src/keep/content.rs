@@ -284,8 +284,11 @@ impl<'a> Texts<'a> {
     /// place. Where text was only taken out, they went on purpose.
     fn replaced(&self, paragraphs: &[TextParagraph]) {
         let runs = paragraphs.iter().flat_map(|p| &p.runs);
-        let here: HashSet<u32> = runs
-            .filter(|run| !run.text.is_empty())
+        let runs = runs.filter(|run| !run.text.is_empty());
+        let here: HashSet<u32> = runs.clone().filter_map(|run| run.origin.at()).collect();
+        // Text in the look of a field is not the field.
+        let fields: HashSet<u32> = runs
+            .filter(|run| run.origin.is_field())
             .filter_map(|run| run.origin.at())
             .collect();
         let link = |at: &u32| {
@@ -303,14 +306,18 @@ impl<'a> Texts<'a> {
                 continue;
             }
             for run in old.runs.iter().filter(|run| !run.text.is_empty()) {
-                let Some(at) = run.origin.at().filter(|at| !here.contains(at)) else {
+                let Some(at) = run.origin.at() else {
                     continue;
                 };
-                if !gone.insert(at) {
+                let field = run.origin.is_field() && !fields.contains(&at);
+                if (here.contains(&at) && !field) || !gone.insert(at) {
                     continue;
                 }
-                if self.nodes.get(&at).is_some_and(|n| n.tag() == "fld") {
+                if field {
                     self.fixed.set(self.fixed.get() + 1);
+                }
+                if here.contains(&at) {
+                    continue;
                 }
                 // The rest of its words can still have the link.
                 if let Some((_, id)) = link(&at)
@@ -462,7 +469,7 @@ impl<'a> Texts<'a> {
     /// Text that was a field is written as it is.
     fn fix(&self, run: &TextRun) {
         let from = run.origin.at().and_then(|at| self.nodes.get(&at));
-        if from.is_some_and(|n| n.tag() == "fld") && !run.text.is_empty() {
+        if run.origin.is_field() && from.is_some_and(|n| n.tag() == "fld") && !run.text.is_empty() {
             self.fixed.set(self.fixed.get() + 1);
         }
     }
@@ -476,12 +483,16 @@ impl<'a> Texts<'a> {
             crate::write::append_run_xml(out, run, &crate::write::run_style(run, "rPr"), breaks);
             return;
         };
-        if !self.spell && !self.copy && run == old && n.tag() != "p" {
+        // Text that was typed beside a field is not one, even when it says the
+        // same.
+        let field = n.tag() == "fld";
+        let itself = field == run.origin.is_field();
+        if !self.spell && !self.copy && run == old && n.tag() != "p" && itself {
             out.push_str(self.raw(n));
             return;
         }
         let style = self.style(run, n, old);
-        if n.tag() == "fld" && run.text == old.text && !self.copy {
+        if field && itself && !self.copy && run.text == old.text {
             // It goes on to show the number of the slide, or the date.
             let mut patch = Patch::new(self.text);
             let pr = n.child("rPr");

@@ -89,6 +89,7 @@ fn blank(cell: &TableCell, rtl: bool) -> TableCell {
         Some(p) if !p.runs.is_empty() => {
             p.runs.truncate(1);
             p.runs[0].text.clear();
+            p.runs[0].origin = p.runs[0].origin.as_text();
         }
         _ => paragraphs = TableCell::text("", rtl).paragraphs,
     }

@@ -5,8 +5,8 @@ use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{
     Box2, Deck,
     edit::{
-        DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind, TableCell,
-        TableRow, TextAlign, TextParagraph, change_case,
+        Case, DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind,
+        TableCell, TableRow, TextAlign, TextParagraph, TextRun, change_case,
     },
     write::write_bytes_atomic,
 };
@@ -23,7 +23,9 @@ mod finder;
 mod fonts;
 mod format;
 mod objects;
+mod on_slide;
 mod opened;
+mod part;
 mod pictures;
 mod preview;
 mod saving;
@@ -73,6 +75,11 @@ struct State {
     cell: (usize, usize),
     /// The cells that are formatted together, when they are more than it.
     cells: Option<cells::Range>,
+    /// The chosen letters while people write in a text, or the caret.
+    part: Option<std::ops::Range<usize>>,
+    /// The look of what is typed next, when it was chosen at the caret.
+    next: Option<TextRun>,
+    shown: on_slide::Shown,
     finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -86,32 +93,6 @@ fn color([r, g, b, a]: [u8; 4]) -> Color {
 }
 fn rgba(c: Color) -> [u8; 4] {
     [c.red(), c.green(), c.blue(), c.alpha()]
-}
-
-/// What the text controls show: the look of the first letters.
-fn text_style(lines: &[TextParagraph], s: &mut Selection) {
-    let Some(p) = lines.first() else { return };
-    s.rtl = p.rtl;
-    s.bullet = p.bullet;
-    s.alignment = match p.align {
-        TextAlign::Left => 0,
-        TextAlign::Center => 1,
-        TextAlign::Right => 2,
-        TextAlign::Justify => 3,
-    };
-    if let Some(r) = p.runs.first() {
-        let latin = r.font.latin.as_deref().unwrap_or_default();
-        s.latin_font = latin.into();
-        s.arabic_font = r.font.arabic.as_deref().unwrap_or_default().into();
-        s.bold = r.bold;
-        s.italic = r.italic;
-        s.underline = r.underline;
-        s.strike = r.strike;
-        s.raised = r.baseline.signum();
-        s.highlight = r.highlight.map(color).unwrap_or_default();
-        s.ink = color(r.color);
-        s.size = r.font_size;
-    }
 }
 
 enum SaveFailure {
@@ -315,17 +296,18 @@ impl State {
             };
             if let Some(lines) = lines {
                 s.writable = true;
-                text = lines
-                    .iter()
-                    .map(TextParagraph::plain_text)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                text_style(lines, &mut s);
+                text = part::body(lines);
+                self.describe_text(&mut s);
             }
         }
         ui.set_body(text.into());
         ui.set_description(description.into());
         s.cased = self.has_case();
+        self.show_part(ui);
+        if std::mem::take(&mut self.shown.moved) {
+            ui.invoke_resume();
+        }
+        self.show_on_slide(ui);
         ui.set_selection(s);
         self.sync_finder(ui);
     }
@@ -429,6 +411,7 @@ impl State {
     }
 
     fn edit_text(&mut self, text: String, rtl: bool) -> Result<()> {
+        let (text, _) = part::with_breaks(&text, 0);
         let el = self.element()?;
         if let ElementKind::Table { rtl, .. } = &el.kind {
             return self.deck.set_table_cell_text(
@@ -455,6 +438,7 @@ impl State {
         let i = self.index;
         match cmd {
             Undo | Redo => {
+                self.next = None;
                 let slide = self.current().id;
                 if cmd == Undo {
                     self.deck.undo();
@@ -511,16 +495,15 @@ impl State {
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
             | ObjectBottom | SpreadAcross | SpreadDown => self.arrange(cmd, on_slide)?,
             _ => {
-                // All the text gets the opposite of what the controls show.
+                self.first_text().context("expected text")?;
+                if let Some(case) = self.case_of(cmd) {
+                    return self.change_case(case, rtl);
+                }
+                // The text gets the opposite of what the controls show.
                 let mut now = Selection::default();
-                text_style(self.first_text().context("expected text")?, &mut now);
-                let case = self.case_of(cmd);
-                self.paragraphs(rtl, |lines| {
+                self.describe_text(&mut now);
+                let change = |lines: &mut Vec<TextParagraph>| {
                     for p in lines {
-                        if let Some(case) = case {
-                            change_case(p, case);
-                            continue;
-                        }
                         match cmd {
                             Ltr | Rtl => {
                                 p.rtl = cmd == Rtl;
@@ -559,7 +542,13 @@ impl State {
                             }
                         }
                     }
-                })?;
+                };
+                match cmd {
+                    Ltr | Rtl | Left | Center | Right | Justify | Bullet => {
+                        self.lines(rtl, change)?
+                    }
+                    _ => self.letters(rtl, change)?,
+                }
             }
         }
         Ok(())
@@ -572,7 +561,7 @@ impl State {
         }
         let next = (c.alpha() != 0).then_some(value);
         if matches!(kind, Paint::Ink | Paint::Highlight) {
-            return self.paragraphs(false, |lines| {
+            return self.letters(false, |lines| {
                 for r in lines.iter_mut().flat_map(|p| &mut p.runs) {
                     match kind {
                         Paint::Ink => r.color = value,
@@ -810,6 +799,9 @@ fn editor_internal(
         marks: vec![],
         cell: (0, 0),
         cells: None,
+        part: None,
+        next: None,
+        shown: Default::default(),
         finder: None,
         source,
         original: original.clone().map(opened::Original::new),
@@ -956,6 +948,9 @@ fn editor_internal(
     bind!(on_text_changed, true, |s, ui, text| {
         s.apply(s.edit(EditValue::Text(text, ui.get_ui_rtl())))
     });
+    bind!(on_typed, true, |s, ui, text, caret| {
+        s.type_in(&text, usize::try_from(caret)?, ui.get_ui_rtl())
+    });
     bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
 
     let shared = state.clone();
@@ -1013,6 +1008,8 @@ fn editor_internal(
     finder::install(&ui, &state);
     format::install(&ui, &state);
     typing::install(&ui);
+    part::install(&ui, &state);
+    on_slide::install(&ui, &state);
     pictures::install(&ui, &state);
     objects::install(
         &ui,

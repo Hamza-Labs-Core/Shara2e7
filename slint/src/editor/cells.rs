@@ -179,6 +179,7 @@ impl State {
         };
         self.cell = next;
         self.cells = None;
+        self.choose_part(None);
     }
 }
 
@@ -242,6 +243,7 @@ impl State {
             _ => bail!("nothing to do with a table"),
         };
         self.deck.edit_table(self.index, id, edit.clone())?;
+        self.choose_part(None);
         // The new ones are chosen, so that they can be filled in.
         let corners = match edit {
             TableEdit::AddRows { at, count, .. } => [(at, top.1), (at + count - 1, end.1)],
@@ -281,6 +283,9 @@ impl State {
         let (row, col) = inside(self.cell);
         let cell = el.kind.cell(row, col);
         let cells = self.cells.map(|corners| corners.map(inside));
+        if cell != self.cell {
+            self.choose_part(None);
+        }
         (self.cell, self.cells) = (cell, cells.filter(|[from, to]| from != to));
     }
 }

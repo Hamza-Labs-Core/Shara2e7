@@ -431,8 +431,12 @@ fn small_and_capital_letters() {
     // While it is written, the letters change in place.
     ui.invoke_write_here();
     press(&ui, &[Key::End.into()]);
+    // With only the caret it is the word there.
     next();
     write(&ui, "!");
+    assert_eq!(ui.get_body(), "Don't Stop At ميناء. OPEN!");
+    press(&ui, &[Key::Control.into(), "a".into()]);
+    next();
     assert_eq!(ui.get_body(), "DON'T STOP AT ميناء. OPEN!");
     press(&ui, &[Key::Escape.into()]);
     // In the notes the key does nothing to the slide, nor in another field.
