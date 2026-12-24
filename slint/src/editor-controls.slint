@@ -59,7 +59,7 @@ export component Typing inherits TextInput {
         if (e.text == Key.LeftArrow || e.text == Key.RightArrow) && !e.modifiers.meta
             && !(Platform.os == OperatingSystemType.macos ? e.modifiers.control : e.modifiers.alt) {
             edge = Letters.step(self.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset,
-                e.text == Key.RightArrow, e.modifiers.control || e.modifiers.alt, e.modifiers.shift);
+                e.text == Key.RightArrow, e.modifiers.control || e.modifiers.alt, e.modifiers.shift, e.repeat);
             if edge >= 0 {
                 self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
                 return accept;
