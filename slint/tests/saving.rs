@@ -216,6 +216,11 @@ fn save_before_closing_closes_only_after_the_save() {
     ui.window()
         .dispatch_event(WindowEvent::KeyPressRepeated { text });
     assert!(ui.get_confirm_close());
+    // Ctrl+S belongs to the presentation behind the question.
+    ctrl_s(&ui);
+    assert!(ui.get_unsaved_open() && ui.get_confirm_close() && ui.get_dirty());
+    assert!(ui.get_save_warning().is_empty() && !ui.get_closing());
+    assert_eq!(std::fs::read(&path).unwrap(), b"another program");
     press(&ui, Key::Escape);
     assert!(!ui.get_confirm_close() && ui.get_dirty());
 
@@ -379,12 +384,19 @@ fn saving_for_an_update_writes_the_open_file() {
     let answers = Rc::new(RefCell::new(vec![]));
     let given = answers.clone();
     ui.on_update_answer(move |go| given.borrow_mut().push(go));
+    // The question comes with the next turn of the event loop. Before that, the
+    // last Save is the icon in the title bar, which rests while the update asks.
     let save = || {
+        pump();
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        assert!(ui.get_unsaved_open());
         ElementHandle::find_by_accessible_label(&ui, "Save")
             .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
             .last()
             .unwrap()
-            .invoke_accessible_default_action()
+            .invoke_accessible_default_action();
+        pump();
+        assert!(!ui.get_unsaved_open());
     };
     ui.invoke_action(Command::Visibility);
     ui.set_update_asking(true);
@@ -395,6 +407,7 @@ fn saving_for_an_update_writes_the_open_file() {
     assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
     assert_eq!(files(dir.path()), 1);
     ui.set_update_asking(false);
+    pump();
 
     // Another program changed the file: that question comes first.
     ui.invoke_action(Command::Visibility);
