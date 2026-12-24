@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::edit::Ready;
 use paint::{Theme, picture, shape};
 use text_frame::{TextFrame, Turn};
 mod editable;
@@ -883,10 +884,11 @@ impl ContextP<'_> {
                             _ => "otherStyle",
                         });
                         text_start = Some(s.page.items.len());
+                        let area = Ready::read(geom).map_or(b, |shape| shape.text_area(b));
                         self.text(
                             chain.map(|c| c.child("txBody")),
                             style,
-                            b,
+                            area,
                             s,
                             budget,
                             n.child("style").child("fontRef"),

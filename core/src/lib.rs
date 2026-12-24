@@ -23,6 +23,7 @@ mod paint;
 mod paragraph;
 mod ppt;
 pub mod proofing;
+mod ready_shapes;
 mod spacing;
 pub mod text_frame;
 mod typography;

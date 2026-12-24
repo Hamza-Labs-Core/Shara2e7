@@ -22,6 +22,7 @@ mod guides;
 mod part;
 mod picture;
 mod proof;
+mod ready;
 mod table;
 mod text_box;
 pub use crate::lists::{
@@ -30,6 +31,7 @@ pub use crate::lists::{
 };
 pub use crate::paragraph::{Space, Spacing};
 pub use crate::proofing::Proofing;
+pub use crate::ready_shapes::{Family, Named, Ready, families};
 pub use crate::spacing::can_space;
 pub use crate::text_frame::{Anchor, Fit, TextFrame, Turn};
 pub(crate) use arrange::frame_of;
@@ -648,9 +650,44 @@ pub enum ShapeKind {
     Diamond,
     Line,
     Arrow,
+    /// Any other ready shape, or one of these after its handles were used.
+    Ready(Ready),
     /// An outline of the opened file this editor does not draw itself. Its
     /// colours and text can be changed.
     Other,
+}
+
+impl ShapeKind {
+    /// The ready shape it is. None for an outline of the opened file.
+    pub fn ready(self) -> Option<Ready> {
+        Ready::find(match self {
+            Self::TextBox | Self::Rect => "rect",
+            Self::RoundRect => "roundRect",
+            Self::Ellipse => "ellipse",
+            Self::Diamond => "diamond",
+            Self::Line => "line",
+            Self::Arrow => "rightArrow",
+            Self::Ready(shape) => return Some(shape),
+            Self::Other => return None,
+        })
+    }
+
+    /// `bare`: it has no fill and no outline, so a rectangle is a text box.
+    pub(crate) fn of(shape: Ready, bare: bool) -> Self {
+        if shape != shape.usual() {
+            return Self::Ready(shape);
+        }
+        match shape.id() {
+            "rect" if bare => Self::TextBox,
+            "rect" => Self::Rect,
+            "roundRect" => Self::RoundRect,
+            "ellipse" => Self::Ellipse,
+            "diamond" => Self::Diamond,
+            "line" => Self::Line,
+            "rightArrow" => Self::Arrow,
+            _ => Self::Ready(shape),
+        }
+    }
 }
 
 /// Which cell a cell of a table is merged into.

@@ -678,6 +678,13 @@ impl Scan<'_> {
                 }
                 return;
             }
+            "gd" if parent == "avLst" => {
+                let shape = n.ancestors().nth(2).filter(|n| n.tag() == "prstGeom");
+                if !shape.is_some_and(crate::edit::Ready::reads_all) {
+                    self.lost(ShapeDetails);
+                }
+                return;
+            }
             "miter" | "round" | "bevel" => return self.lost(ShapeDetails),
             "tableStyleId" | "tableStyle" => return self.lost(TableStyles),
             "noFill" => return self.lost(TableStyles),
