@@ -315,6 +315,13 @@ fn ribbon_preserves_quick_commands() {
         (125, "Line spacing: 1"),
         (126, "Line spacing: 1.5"),
         (127, "Line spacing: 2"),
+        (150, "Text box settings"),
+        (151, "Text at the top of the box"),
+        (152, "Text in the middle of the box"),
+        (153, "Text at the bottom of the box"),
+        (154, "Let the text overflow the box"),
+        (155, "Shrink the text to fit the box"),
+        (156, "Resize the box to fit the text"),
         (74, "White page"),
         (49, "About Shara2e7"),
         (50, "Insert picture"),
@@ -352,6 +359,9 @@ fn ribbon_preserves_quick_commands() {
         (132, "Same width"),
         (133, "Same height"),
         (134, "Same size"),
+        (160, "Change shape"),
+        (161, "Go to the yellow handles of the shape"),
+        (162, "Insert shape: all shapes"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

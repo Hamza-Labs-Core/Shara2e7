@@ -44,6 +44,8 @@ export global SlideIcons {
     /// Mirrored left to right, and top to bottom, about the middle line.
     out property <IconShape> flip-across: { path: "M10 2.5 V17.5 M7.5 5 V15 H2.5 Z M12.5 5 V15 H17.5 Z" };
     out property <IconShape> flip-down: { path: "M2.5 10 H17.5 M5 7.5 H15 V2.5 Z M5 12.5 H15 V17.5 Z" };
+    /// A square and a circle that take each other's place.
+    out property <IconShape> change-shape: { path: "M2.5 2.5 H9 V9 H2.5 Z M14 11 A3.25 3.25 0 1 0 14 17.5 A3.25 3.25 0 1 0 14 11 Z M12 4 H15 A1.5 1.5 0 0 1 16.5 5.5 V8.5 M14.5 6.5 L16.5 8.5 L18.5 6.5 M8.5 16 H5.5 A1.5 1.5 0 0 1 4 14.5 V11.5 M2 13.5 L4 11.5 L6 13.5" };
     /// Two objects of one width, one height, or both, as in Rosoom.
     out property <IconShape> same-width: { path: "M3.5 3.5 H16.5 V8 H3.5 Z M3.5 14 H16.5 M6 11.5 L3.5 14 L6 16.5 M14 11.5 L16.5 14 L14 16.5" };
     out property <IconShape> same-height: { path: "M3.5 3.5 H8 V16.5 H3.5 Z M14 3.5 V16.5 M11.5 6 L14 3.5 L16.5 6 M11.5 14 L14 16.5 L16.5 14" };
@@ -84,6 +86,11 @@ export global SlideIcons {
     out property <IconShape> letter-spacing: { path: "M2.5 11 L5.75 3 L9 11 M3.7 8.25 H7.8 M11 3 L14.25 11 L17.5 3 M3 15.5 H17 M5.5 13 L3 15.5 L5.5 18 M14.5 13 L17 15.5 L14.5 18" };
     /// Lines beside an arrow that points up and down.
     out property <IconShape> paragraph: { path: "M9 4 H17 M9 10 H17 M9 16 H17 M4.5 3.5 V16.5 M2.5 5.5 L4.5 3.5 L6.5 5.5 M2.5 14.5 L4.5 16.5 L6.5 14.5" };
+    /// Where text stands in its box, and all that is set for the box.
+    out property <IconShape> text-top: { path: "M3 3 H17 V17 H3 Z M6 6 H14 M7.5 9 H12.5" };
+    out property <IconShape> text-middle: { path: "M3 3 H17 V17 H3 Z M6 8.5 H14 M7.5 11.5 H12.5" };
+    out property <IconShape> text-bottom: { path: "M3 3 H17 V17 H3 Z M6 11 H14 M7.5 14 H12.5" };
+    out property <IconShape> text-margins: { path: "M3 3 H17 V17 H3 Z M6 10 H14 M8 8 L6 10 L8 12 M12 8 L14 10 L12 12" };
     /// More rows and columns of a table, fewer, and equal ones.
     out property <IconShape> row-above: { path: "M3 10 H17 V17 H3 Z M10 10 V17 M10 2 V7 M7.5 4.5 H12.5" };
     out property <IconShape> row-below: { path: "M3 3 H17 V10 H3 Z M10 3 V10 M10 13 V18 M7.5 15.5 H12.5" };

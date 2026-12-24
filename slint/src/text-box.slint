@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MPL-2.0
+// How text stands in its box: the margins, the fit, the columns and the
+// direction.
+import { Tokens } from "@maktab-kit/kit.slint";
+import { Tool, Strip, Caption } from "editor-controls.slint";
+import { ParagraphFormat, Value } from "paragraph.slint";
+
+/// One of a few, side by side.
+component Choice inherits Tool {
+    in property <bool> chosen;
+    active: root.chosen;
+    details: root.chosen ? (Tokens.rtl ? "الاختيار الحالي" : "Current choice") : "";
+}
+
+component Half inherits Value {
+    name-width: 66px; field-width: 70px;
+    mixed: Tokens.rtl ? "ليست واحدة لكل العناصر المحددة" : "Not the same for all selected objects";
+}
+
+export component TextBoxMenu inherits VerticalLayout {
+    /// The values as they are shown. Empty when they are not all the same.
+    in property <string> margin-left;
+    in property <string> margin-top;
+    in property <string> margin-right;
+    in property <string> margin-bottom;
+    in property <string> columns;
+    in property <string> gap;
+    /// -1 when they are not all the same.
+    in property <int> fit;
+    in property <int> wraps;
+    in property <int> turn;
+    in property <bool> enabled: true;
+    private property <string> message;
+    function set(kind: string, value: string) { root.message = ParagraphFormat.apply(kind, value); }
+    padding: 8px; spacing: 4px; alignment: start;
+    Caption { text: Tokens.rtl ? "الهوامش (سم)" : "Margins (cm)"; }
+    Strip {
+        height: 30px;
+        Half { kind: "box-top"; name: Tokens.rtl ? "الأعلى" : "Top"; label: Tokens.rtl ? "الهامش العلوي (سم)" : "Top margin (cm)"; value: root.margin-top; enabled: root.enabled; message <=> root.message; }
+        Half { kind: "box-bottom"; name: Tokens.rtl ? "الأسفل" : "Bottom"; label: Tokens.rtl ? "الهامش السفلي (سم)" : "Bottom margin (cm)"; value: root.margin-bottom; enabled: root.enabled; message <=> root.message; }
+    }
+    // Left and right are the sides of the box, whatever the language. The
+    // first one is where reading starts.
+    Strip {
+        height: 30px;
+        Half {
+            kind: Tokens.rtl ? "box-right" : "box-left"; name: Tokens.rtl ? "اليمين" : "Left";
+            label: Tokens.rtl ? "الهامش الأيمن (سم)" : "Left margin (cm)"; value: Tokens.rtl ? root.margin-right : root.margin-left;
+            enabled: root.enabled; message <=> root.message;
+        }
+        Half {
+            kind: Tokens.rtl ? "box-left" : "box-right"; name: Tokens.rtl ? "اليسار" : "Right";
+            label: Tokens.rtl ? "الهامش الأيسر (سم)" : "Right margin (cm)"; value: Tokens.rtl ? root.margin-left : root.margin-right;
+            enabled: root.enabled; message <=> root.message;
+        }
+    }
+    Caption { text: Tokens.rtl ? "إذا لم يتّسع المربع للنص" : "When the text does not fit"; }
+    Strip {
+        height: 30px;
+        Choice { width: 92px; label: Tokens.rtl ? "يتجاوزه" : "Overflow"; description: Tokens.rtl ? "يتجاوز النص المربع" : "Let the text overflow"; chosen: root.fit == 0; enabled: root.enabled; trigger => { root.set("box-fit", "0"); } }
+        Choice { width: 92px; label: Tokens.rtl ? "يصغر النص" : "Shrink text"; description: Tokens.rtl ? "تصغير النص ليتّسع له المربع" : "Shrink the text to fit"; chosen: root.fit == 1; enabled: root.enabled; trigger => { root.set("box-fit", "1"); } }
+        Choice { width: 92px; label: Tokens.rtl ? "يكبر المربع" : "Resize box"; description: Tokens.rtl ? "تغيير ارتفاع المربع ليناسب النص" : "Resize the box to fit the text"; chosen: root.fit == 2; enabled: root.enabled; trigger => { root.set("box-fit", "2"); } }
+    }
+    Choice {
+        width: 284px; label: Tokens.rtl ? "التفاف الأسطر داخل المربع" : "Wrap lines in the box"; chosen: root.wraps == 1; enabled: root.enabled;
+        details: root.wraps == 1 ? (Tokens.rtl ? "مفعّل" : "On") : root.wraps == 0 ? (Tokens.rtl ? "متوقف" : "Off") : (Tokens.rtl ? "ليس واحدًا لكل العناصر المحددة" : "Not the same for all selected objects");
+        trigger => { root.set("box-wrap", root.wraps == 1 ? "0" : "1"); }
+    }
+    Caption { text: Tokens.rtl ? "الأعمدة" : "Columns"; }
+    Strip {
+        height: 30px;
+        Half { kind: "box-columns"; name: Tokens.rtl ? "العدد" : "Number"; label: Tokens.rtl ? "عدد الأعمدة" : "Number of columns"; value: root.columns; enabled: root.enabled; message <=> root.message; }
+        Half { kind: "box-gap"; name: Tokens.rtl ? "بينها (سم)" : "Gap (cm)"; label: Tokens.rtl ? "المسافة بين الأعمدة (سم)" : "Gap between the columns (cm)"; value: root.gap; enabled: root.enabled; message <=> root.message; }
+    }
+    Caption { text: Tokens.rtl ? "دوران النص" : "Text rotation"; }
+    Strip {
+        height: 30px;
+        Choice { width: 92px; label: Tokens.rtl ? "أفقي" : "None"; description: Tokens.rtl ? "نص أفقي" : "No text rotation"; chosen: root.turn == 0; enabled: root.enabled; trigger => { root.set("box-turn", "0"); } }
+        Choice { width: 92px; label: "90°"; description: Tokens.rtl ? "تدوير النص 90 درجة" : "Rotate the text 90 degrees"; chosen: root.turn == 1; enabled: root.enabled; trigger => { root.set("box-turn", "1"); } }
+        Choice { width: 92px; label: "270°"; description: Tokens.rtl ? "تدوير النص 270 درجة" : "Rotate the text 270 degrees"; chosen: root.turn == 2; enabled: root.enabled; trigger => { root.set("box-turn", "2"); } }
+    }
+    if root.message != "": Text {
+        width: 284px; height: 32px; wrap: word-wrap; font-size: 12px; color: Tokens.err-ink;
+        text: root.message;
+        horizontal-alignment: Tokens.rtl ? right : left;
+        accessible-live-region: polite;
+    }
+}

@@ -5,9 +5,27 @@ An object is a text box, a shape, a table or a picture on the slide.
 ## Insert an object
 
 - In the **More** row, click **Text box** or **Table**.
-- Click **Shape**, then choose **Rectangle**, **Rounded rectangle**, **Ellipse**, **Diamond** or **Arrow**.
+- Click **Shape**, then click the shape you want. See [Choose a shape](04-work-with-objects.md#choose-a-shape).
 
 The new object is placed in the middle of the slide and is selected. A text box holds the words **New text**. A table has 3 rows and 3 columns, with **Column 1**, **Column 2** and **Column 3** in the first row.
+
+## Choose a shape
+
+**Shape** opens a list of all the ready shapes: basic shapes, arrows, stars, callouts, flowchart shapes and more. The shapes you used last are at the top until you close Shara2e7.
+
+- To find a shape, type a part of its name, in English or in Arabic. <kbd>Enter</kbd> inserts the first one found.
+- With the keyboard, press <kbd>↓</kbd> to go from the search to the shapes. The arrow keys go from shape to shape, and <kbd>Enter</kbd> inserts one. <kbd>Esc</kbd> closes the list.
+
+To give a shape another form, select it and click **Change shape** in the inspector. Its text, colors, place and size stay. This also works for a text box and for several shapes together.
+
+### Yellow handles
+
+Some shapes have yellow handles that change their form, such as how round a corner is or how long the head of an arrow is.
+
+- Drag a yellow handle. A line shows the new form before you let go. <kbd>Esc</kbd> leaves the shape as it was.
+- With the keyboard, press <kbd>Ctrl+K</kbd> and run **Go to the yellow handles of the shape**. The arrow keys move the handle by 8 pixels, or by 1 with <kbd>Ctrl</kbd>. <kbd>Tab</kbd> goes to the next handle, and <kbd>Esc</kbd> goes back to the slide.
+
+An arrow keeps its direction when you work in Arabic. To turn it around, [flip it](04-work-with-objects.md#flip-objects).
 
 ## Insert a picture
 
@@ -170,6 +188,16 @@ Select the text, or write in it and select some paragraphs. Then click **Paragra
 - **First line** moves only the first line. With a minus, such as `-1`, it hangs out and the other lines stand further in.
 
 A dash means that the selected paragraphs do not all have the same value. Type one to give it to all of them. The values are saved in the presentation, so other apps use them too.
+
+## Text in its box
+
+Select a text box or a shape, or several of them. The buttons under **Text in its box** in the inspector put the text at the top, in the middle or at the bottom. **Text box settings** beside them opens the rest:
+
+- **Margins** are the space between each side of the box and the text, in centimeters.
+- **When the text does not fit** has three choices. **Overflow** lets the text go on outside the box. **Shrink text** makes it smaller until it fits, and larger again when there is room. **Resize box** makes the box as high as its text.
+- **Wrap lines in the box** starts a new line at the side of the box. When it is off, a line ends only where you press <kbd>Enter</kbd>.
+- **Columns** divide the text into as many as 16 columns, with a gap between them. In Arabic text the first column is on the right.
+- **Text rotation** turns the text by 90 or 270 degrees while the box stays as it is.
 
 ## Lists
 
