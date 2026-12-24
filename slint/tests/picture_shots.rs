@@ -236,6 +236,8 @@ fn part_of_text(ui: &EditorWindow, dir: &Path, lang: &str) {
         ),
     };
     ui.invoke_action(Command::Blank);
+    // Another slide ends the writing, but only after this.
+    settle(ui);
     ui.invoke_action(Command::TextBox);
     ui.invoke_text_changed(words.into());
     ui.invoke_bounds(100., 160., 760., 170.);
@@ -278,6 +280,11 @@ fn part_of_text(ui: &EditorWindow, dir: &Path, lang: &str) {
     // All of it: the buttons say what only some letters have.
     choose(0, words.len());
     shoot(ui, dir, &format!("part-mixed-{lang}"));
+    // Nobody writes any more: the formats stay.
+    escape(ui);
+    settle(ui);
+    assert!(!ui.get_inline_open(), "{:?}", state());
+    shoot(ui, dir, &format!("part-after-{lang}"));
 }
 
 /// A table with a formatted heading and a chosen column.
