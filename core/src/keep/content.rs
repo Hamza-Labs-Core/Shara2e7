@@ -550,6 +550,11 @@ impl<'a> Texts<'a> {
         if let Some(language) = self.language(run, old) {
             patch.attr(pr, "lang", language);
         }
+        if run.text != old.text || run.proofing != old.proofing {
+            // What a check found in other words says nothing about these.
+            patch.attr(pr, "dirty", None);
+            patch.attr(pr, "err", None);
+        }
         if self.spell || run.color != old.color {
             repaint(&mut patch, pr, &color(run.color), AFTER_TEXT_PAINT);
         }

@@ -379,6 +379,11 @@ export component EditorWindow inherits Window {
         Spelling.run("language", tag);
         if root.writing-in != 0 { root.resume(); }
     }
+    /// Something is in front of the slides, so no card opens behind it.
+    out property <bool> covered: root.modal || root.presenting || root.update-installing;
+    changed covered => { if root.covered && Spelling.searching { Spelling.run("stop", ""); } }
+    // The key that was pressed on the card is down.
+    private property <bool> card-key;
     private property <int> spelling-turn: Spelling.card.turn;
     changed spelling-turn => { if Spelling.card.shown { spell-card.start(); } }
     private property <bool> spelling-open: Spelling.card.shown;
@@ -1080,6 +1085,15 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            let enter = e.text == Key.Return || e.text == " ";
+            if !e.repeat { root.card-key = enter && Spelling.card.shown; }
+            // The last word is done, and the slide must not get the rest.
+            else if enter && root.card-key { return accept; }
+            // Whoever goes on with something else keeps the keyboard.
+            if Spelling.searching && !e.repeat && e.text != Key.F7 {
+                Spelling.run("stop", "");
+                if e.text == Key.Escape { return accept; }
+            }
             let window = SuiteKeys.of(e);
             if window > 0 {
                 // The kit would take F1 with any key, and during a slide show.
@@ -1202,7 +1216,7 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
-                if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { root.check-spelling(); return accept; }
+                if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { if !e.repeat { root.check-spelling(); } return accept; }
                 if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && inline-input.has-focus && !root.locked {
                     inline-input.tell(); Spelling.run("here", ""); return accept;
                 }

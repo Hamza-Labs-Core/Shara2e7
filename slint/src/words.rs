@@ -9,7 +9,7 @@
 use anyhow::{Result, ensure};
 use shara2e7_core::write::write_bytes_atomic;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -18,11 +18,14 @@ use std::{
 
 const WORDS: &str = "words.txt";
 const LOCK: &str = "words.lock";
-/// The most words that are kept, and the longest file that is read.
+/// How long the window waits for another app that writes. That takes no time.
+const PATIENCE: Duration = Duration::from_millis(200);
+/// No word is added to a list with this many, and the longest file that is
+/// read.
 const MOST: usize = 50_000;
 const LONGEST: u64 = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Dictionary {
     /// Where the shared words are. None: only in memory.
     folder: Option<PathBuf>,
@@ -30,6 +33,19 @@ pub struct Dictionary {
     nosos: Option<PathBuf>,
     shared: HashSet<String>,
     others: HashSet<String>,
+    patience: Duration,
+}
+
+impl Default for Dictionary {
+    fn default() -> Self {
+        Self {
+            folder: None,
+            nosos: None,
+            shared: HashSet::new(),
+            others: HashSet::new(),
+            patience: PATIENCE,
+        }
+    }
 }
 
 /// A word as it is kept: vowel marks make no difference, and neither does the
@@ -46,10 +62,10 @@ fn has(words: &HashSet<String>, word: &str) -> bool {
     words.contains(word) || words.contains(&word.to_lowercase())
 }
 
-/// The words in a file. A file that is not there has none.
-fn read(path: &Path) -> Result<HashSet<String>> {
+/// The lines of a file, as they are. A file that is not there has none.
+fn read(path: &Path) -> Result<BTreeSet<String>> {
     let text = match fs::metadata(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => return Err(error.into()),
         Ok(file) => {
             ensure!(file.len() <= LONGEST, "the dictionary is too long");
@@ -61,21 +77,34 @@ fn read(path: &Path) -> Result<HashSet<String>> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .take(MOST)
         .map(str::to_owned)
         .collect())
 }
 
+/// What the lines say. Someone may have written them by hand.
+fn known(lines: &BTreeSet<String>) -> HashSet<String> {
+    let words = lines.iter().map(|line| plain(line));
+    words.filter(|word| !word.is_empty()).collect()
+}
+
+/// The file that is behind a link, which stays a link.
+fn behind(path: PathBuf) -> Result<PathBuf> {
+    match fs::symlink_metadata(&path) {
+        Ok(file) if file.is_symlink() => Ok(fs::canonicalize(&path)?),
+        _ => Ok(path),
+    }
+}
+
 /// Hold the file at `path` until the result is dropped. None when another app
-/// does not let go of it: a word takes no time to write.
-fn turn(path: &Path) -> Option<fs::File> {
+/// does not let go of it in time.
+fn turn(path: &Path, patience: Duration) -> Option<fs::File> {
     let mut options = fs::File::options();
     options.write(true).create(true).truncate(false);
     let file = options.open(path).ok()?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
-            Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(2) => {
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < patience => {
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(fs::TryLockError::WouldBlock) => return None,
@@ -136,11 +165,10 @@ impl Dictionary {
             (&self.nosos, &mut self.others),
         ] {
             let Some(folder) = folder else { continue };
-            if let Ok(now) = read(&folder.join(WORDS))
-                && now != *words
-            {
+            if let Ok(lines) = read(&folder.join(WORDS)) {
+                let now = known(&lines);
+                changed |= now != *words;
                 *words = now;
-                changed = true;
             }
         }
         changed
@@ -161,9 +189,11 @@ impl Dictionary {
     pub fn add(&mut self, word: &str) -> Result<()> {
         let word = plain(word);
         ensure!(!word.trim().is_empty(), "no word");
-        self.change(|words| {
-            ensure!(words.len() < MOST, "the dictionary is full");
-            words.insert(word);
+        self.change(|lines| {
+            if !known(lines).contains(&word) {
+                ensure!(lines.len() < MOST, "the dictionary is full");
+                lines.insert(word);
+            }
             Ok(())
         })
     }
@@ -171,30 +201,38 @@ impl Dictionary {
     pub fn forget(&mut self, word: &str) -> Result<()> {
         let word = plain(word);
         let small = word.to_lowercase();
-        self.change(|words| {
-            words.retain(|w| *w != word && *w != small);
+        self.change(|lines| {
+            lines.retain(|line| {
+                let line = plain(line);
+                line != word && line != small
+            });
             Ok(())
         })
     }
 
-    fn change(&mut self, change: impl FnOnce(&mut HashSet<String>) -> Result<()>) -> Result<()> {
+    fn change(&mut self, change: impl FnOnce(&mut BTreeSet<String>) -> Result<()>) -> Result<()> {
         let Some(folder) = &self.folder else {
-            return change(&mut self.shared);
+            let mut lines = self.shared.iter().cloned().collect();
+            change(&mut lines)?;
+            self.shared = known(&lines);
+            return Ok(());
         };
         fs::create_dir_all(folder)?;
         // Another window may add a word at this moment: one after the other.
-        let turn = turn(&folder.join(LOCK));
+        let turn = turn(&folder.join(LOCK), self.patience);
         ensure!(turn.is_some(), "another app holds the dictionary");
         // A file that is there and cannot be read is not written over.
-        let path = folder.join(WORDS);
-        let mut words = read(&path)?;
-        change(&mut words)?;
-        let mut lines: Vec<_> = words.iter().map(String::as_str).collect();
-        lines.sort_unstable();
-        let mut text = lines.join("\n");
-        text.push('\n');
+        let path = behind(folder.join(WORDS))?;
+        let mut lines = read(&path)?;
+        change(&mut lines)?;
+        let mut text = String::new();
+        for line in &lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        ensure!(text.len() as u64 <= LONGEST, "the dictionary is too long");
         write_bytes_atomic(text.as_bytes(), &path, None, true)?;
-        self.shared = words;
+        self.shared = known(&lines);
         Ok(())
     }
 }
@@ -276,6 +314,8 @@ mod tests {
                 let folder = folder.clone();
                 scope.spawn(move || {
                     let mut words = Dictionary::at(Some(folder), None);
+                    // A slow computer is not what this is about.
+                    words.patience = Duration::from_secs(60);
                     for i in 0..10 {
                         let letter = char::from(b'a' + i);
                         words.add(&format!("{name}{letter}")).unwrap();
@@ -284,6 +324,78 @@ mod tests {
             }
         });
         assert_eq!(read(&folder.join(WORDS)).unwrap().len(), 40);
+    }
+
+    #[test]
+    fn a_long_list_is_never_cut() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().to_path_buf();
+        let file = folder.join(WORDS);
+        let name = |i: usize| -> String {
+            let letter = |by: usize| char::from(b'a' + (i / by % 26) as u8);
+            [26 * 26 * 26, 26 * 26, 26, 1].map(letter).iter().collect()
+        };
+        let long: String = (0..=MOST).map(|i| name(i) + "\n").collect();
+        fs::write(&file, &long).unwrap();
+        let mut words = Dictionary::at(Some(folder), None);
+        assert!(words.knows(&name(MOST)));
+        assert!(words.add("harbour").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), long);
+        // One that is taken out is the only one that is gone.
+        words.forget(&name(7)).unwrap();
+        assert_eq!(read(&file).unwrap().len(), MOST);
+    }
+
+    #[test]
+    fn lines_that_were_written_by_hand_count_and_stay() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().to_path_buf();
+        let file = folder.join(WORDS);
+        fs::write(&file, "مَكتَب\r\n  o\u{2019}clocky \r\n\r\n").unwrap();
+        let mut words = Dictionary::at(Some(folder), None);
+        assert!(words.knows("مكتب") && words.knows("o'clocky"));
+        words.add("مكتب").unwrap();
+        words.add("tide").unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "o\u{2019}clocky\ntide\nمَكتَب\n"
+        );
+        words.forget("مكتب").unwrap();
+        assert!(!words.knows("مكتب") && words.knows("tide"));
+    }
+
+    #[test]
+    fn an_app_that_holds_the_list_does_not_hold_the_window() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().to_path_buf();
+        let held = turn(&folder.join(LOCK), PATIENCE).unwrap();
+        let mut words = Dictionary::at(Some(folder), None);
+        let start = Instant::now();
+        assert!(words.add("tide").is_err() && !words.knows("tide"));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(held);
+        words.add("tide").unwrap();
+        assert!(words.knows("tide"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_list_stays_a_link() {
+        let home = tempfile::tempdir().unwrap();
+        let [folder, other] = ["one", "two"].map(|name| home.path().join(name));
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let (link, file) = (folder.join(WORDS), other.join("mine.txt"));
+        fs::write(&file, "tide\n").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let mut words = Dictionary::at(Some(folder), None);
+        words.add("port").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "port\ntide\n");
+        // One that leads nowhere is left alone.
+        fs::remove_file(&file).unwrap();
+        assert!(words.add("quay").is_err());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     }
 
     #[test]

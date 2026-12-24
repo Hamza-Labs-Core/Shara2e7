@@ -17,12 +17,23 @@ use slint::{ModelRc, VecModel};
 use std::{
     collections::HashMap,
     ops::Range,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 /// How long the window may wait for the next word.
 const AT_ONCE: Duration = Duration::from_millis(20);
+#[cfg(test)]
+thread_local! {
+    /// The window does not wait at all.
+    static LATER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many questions other threads got.
+    static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Words to choose from.
 const MOST: usize = 5;
 /// Lines under words on one slide. More of them say nothing.
@@ -61,9 +72,25 @@ struct Card {
     walk: bool,
     /// Where it is on the slide.
     area: Box2,
-    /// The text, the slide and what is chosen while the card is open.
-    revision: u64,
-    chosen: (Vec<u64>, (usize, usize), Option<Range<usize>>),
+    /// What is on show while the card is open.
+    at: Place,
+}
+
+/// What is on show: the edits, the slide and what is chosen on it.
+type Place = (u64, usize, Vec<u64>, (usize, usize), Option<Range<usize>>);
+
+/// A search on a thread. It stops when nobody waits for it any more.
+struct Underway {
+    id: u64,
+    /// Where it was asked for.
+    at: Place,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 enum Answer {
@@ -81,8 +108,7 @@ pub(super) struct Speller {
     /// What other threads found, by the number of the question.
     answers: Arc<Mutex<Vec<(u64, Answer)>>>,
     asked: u64,
-    /// The search under way: its number, the edits and the slide it is for.
-    search: Option<(u64, u64, usize)>,
+    search: Option<Underway>,
     /// The caret is behind letters that were just typed: the word may go on.
     pub(super) typing: bool,
 }
@@ -139,7 +165,7 @@ fn checked(passage: &Passage) -> impl Iterator<Item = Mistake> {
         if proofing.off {
             return None;
         }
-        let (latin, complex) = proofing.tags();
+        let (latin, complex) = passage.tags(&proofing);
         let language = Language::of(word.text, Tags { latin, complex })?;
         Some(Mistake {
             found: passage.found(word.range.clone()),
@@ -270,7 +296,7 @@ impl Search {
 
 /// A place to go on from: the slide, the paragraph of an object, and the place
 /// in it.
-type Place = (usize, Option<(Spot, usize)>, usize);
+type Start = (usize, Option<(Spot, usize)>, usize);
 
 /// The paragraph with a place of a text, and the place in it.
 fn place_in(lines: &[TextParagraph], mut at: usize) -> (usize, usize) {
@@ -311,8 +337,7 @@ impl State {
         if self.reading() || self.spelling.off {
             return None;
         }
-        let mut passages = self.deck.passages(self.index);
-        passages.retain(|passage| passage.spot != Spot::Notes);
+        let passages = self.deck.shown_passages(self.index);
         let caret = self.part.as_ref().filter(|part| part.is_empty());
         let caret = caret.filter(|_| self.spelling.typing).and_then(|part| {
             let (paragraph, at) = place_in(self.first_text()?, part.start);
@@ -336,7 +361,7 @@ impl State {
     }
 
     /// Where a check starts. `notes`: the caret is in them.
-    fn here(&self, notes: Option<usize>) -> Place {
+    fn here(&self, notes: Option<usize>) -> Start {
         if let Some(card) = &self.spelling.card {
             let Found {
                 slide,
@@ -370,6 +395,8 @@ impl State {
         ui: &EditorWindow,
         work: impl FnOnce() -> Answer + Send + 'static,
     ) -> Option<u64> {
+        #[cfg(test)]
+        ASKED.set(ASKED.get() + 1);
         self.spelling.asked += 1;
         let id = self.spelling.asked;
         let answers = self.spelling.answers.clone();
@@ -390,10 +417,10 @@ impl State {
 
     /// Look for the next word that may be wrong, and open the card on it. When
     /// that takes long it goes on without the window.
-    fn walk(&mut self, ui: &EditorWindow, (slide, here, offset): Place) {
+    fn walk(&mut self, ui: &EditorWindow, (slide, here, offset): Start) {
         self.spelling.card = None;
-        let count = self.deck.slide_count();
-        let passages: Vec<_> = (0..count).flat_map(|i| self.deck.passages(i)).collect();
+        self.spelling.search = None;
+        let passages = self.deck.all_passages();
         let exact = here.and_then(|(spot, paragraph)| {
             passages
                 .iter()
@@ -413,14 +440,50 @@ impl State {
             leave: self.spelling.leave.clone(),
         };
         let until = Instant::now() + AT_ONCE;
-        let late = |language: Language| !language.is_loaded() || Instant::now() > until;
+        #[cfg(test)]
+        let until = if LATER.get() { Instant::now() } else { until };
+        let late = |language: Language| !language.is_loaded() || Instant::now() >= until;
         if let Some(found) = search.run(late) {
             self.found_mistake(ui, found);
             return;
         }
-        let id = self.ask(ui, move || Answer::Found(search.run(|_| false).flatten()));
-        self.spelling.search = id.map(|id| (id, self.deck.revision(), self.index));
-        self.hint = Some(SEARCHING);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let id = self.ask(ui, move || {
+            let found = search.run(|_| stopped.load(Ordering::Relaxed));
+            Answer::Found(found.flatten())
+        });
+        if let Some(id) = id {
+            let at = self.on_show();
+            self.spelling.search = Some(Underway { id, at, stop });
+            self.hint = Some(SEARCHING);
+        }
+    }
+
+    fn on_show(&self) -> Place {
+        (
+            self.deck.revision(),
+            self.index,
+            self.chosen.clone(),
+            self.cell,
+            self.part.clone(),
+        )
+    }
+
+    /// Whether the search under way is for what is on show.
+    fn searching(&self) -> bool {
+        let search = self.spelling.search.as_ref();
+        search.is_some_and(|search| search.at == self.on_show())
+    }
+
+    /// Nobody waits for the next word any more.
+    fn stop_search(&mut self, ui: &EditorWindow) {
+        if self.spelling.search.take().is_some() {
+            let told = ui.get_error();
+            if told == SEARCHING.0 || told == SEARCHING.1 {
+                ui.set_error("".into());
+            }
+        }
     }
 
     fn found_mistake(&mut self, ui: &EditorWindow, found: Option<Mistake>) {
@@ -478,15 +541,14 @@ impl State {
             own,
             walk,
             area,
-            revision: self.deck.revision(),
-            chosen: (self.chosen.clone(), self.cell, self.part.clone()),
+            at: self.on_show(),
         });
     }
 
     /// An object by itself as it is drawn, with its texts.
     fn alone(&self, id: u64) -> Option<(Arc<Slide>, Vec<Passage>)> {
         let deck = self.deck.only(self.index, id).ok()?.to_deck().ok()?;
-        let mut passages = self.deck.passages(self.index);
+        let mut passages = self.deck.shown_passages(self.index);
         passages.retain(
             |p| matches!(p.spot, Spot::Shape(other) | Spot::Cell(other, ..) if other == id),
         );
@@ -555,7 +617,7 @@ impl State {
         let place = self.part.as_ref().and_then(|part| {
             let (paragraph, at) = place_in(self.first_text()?, part.start);
             let spot = self.spot()?;
-            let mut passages = self.deck.passages(self.index).into_iter();
+            let mut passages = self.deck.shown_passages(self.index).into_iter();
             let own = passages.find(|p| (p.spot, p.paragraph) == (spot, paragraph))?;
             Some((own, at))
         });
@@ -589,6 +651,8 @@ impl State {
 
     fn spelling_deed(&mut self, ui: &EditorWindow, deed: &str, value: &str) -> Result<()> {
         match deed {
+            // The one that is under way will find it.
+            "next" if self.searching() => self.hint = Some(SEARCHING),
             "next" => self.walk(ui, self.here(value.parse().ok())),
             "here" => self.open_here(ui),
             "close" => self.spelling.card = None,
@@ -689,8 +753,8 @@ impl State {
                     }
                 }
                 Answer::Found(found) => {
-                    let of = Some((id, self.deck.revision(), self.index));
-                    if self.spelling.search == of {
+                    let of = self.spelling.search.as_ref().map(|search| search.id);
+                    if of == Some(id) && self.searching() {
                         self.spelling.search = None;
                         ended = true;
                         self.found_mistake(ui, found);
@@ -705,13 +769,12 @@ impl State {
     pub(super) fn sync_spelling(&mut self, ui: &EditorWindow) {
         let tools = ui.global::<crate::Spelling>();
         tools.set_marking(!self.spelling.off);
-        let here = (self.chosen.clone(), self.cell, self.part.clone());
-        let card = self.spelling.card.take_if(|card| {
-            card.revision != self.deck.revision()
-                || card.of.found.slide != self.index
-                || card.chosen != here
-        });
-        drop(card);
+        let here = self.on_show();
+        drop(self.spelling.card.take_if(|card| card.at != here));
+        if !self.searching() {
+            self.stop_search(ui);
+        }
+        tools.set_searching(self.spelling.search.is_some());
         let turn = self.spelling.turn;
         let was = tools.get_card();
         let Some(card) = &self.spelling.card else {
@@ -784,11 +847,20 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     let shared = state.clone();
     tools.on_run(move |deed, value| {
         let Some(ui) = weak.upgrade() else { return };
+        if deed == "stop" {
+            let mut s = shared.borrow_mut();
+            s.stop_search(&ui);
+            s.sync(&ui);
+            return;
+        }
         if ui.get_update_installing() || ui.get_read_only() || ui.get_presenting() {
             return;
         }
         if deed == "found" {
             let mut s = shared.borrow_mut();
+            if ui.get_covered() {
+                s.stop_search(&ui);
+            }
             let ended = s.answered(&ui);
             let hint = s.hint.take();
             s.sync(&ui);
@@ -886,6 +958,68 @@ mod tests {
         assert_eq!(count(&checking), 1);
         // Without its list, a word is not wrong.
         assert_eq!(checking.wave(&slide, &mut |_| false), "");
+    }
+
+    /// Take what other threads found, once they are done.
+    fn wait(ui: &EditorWindow) {
+        std::thread::sleep(Duration::from_millis(300));
+        let tools = ui.global::<crate::Spelling>();
+        tools.invoke_run("found".into(), "".into());
+    }
+
+    #[test]
+    fn a_search_that_nobody_waits_for_opens_no_card() {
+        use i_slint_backend_testing::mock_elapsed_time;
+        use slint::platform::{Key, WindowEvent};
+        i_slint_backend_testing::init_no_event_loop();
+        Language::English.load();
+        let ui = editor(deck("The harbuor is open"), None).unwrap();
+        ui.set_ui_rtl(false);
+        ui.show().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1440, 840));
+        ui.invoke_focus_canvas();
+        mock_elapsed_time(Duration::from_millis(1));
+        LATER.set(true);
+        let tools = ui.global::<crate::Spelling>();
+        let press = |key: Key| {
+            let text = SharedString::from(key);
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+            mock_elapsed_time(Duration::from_millis(1));
+        };
+        let start = || {
+            press(Key::F7);
+            assert!(tools.get_searching() && ui.get_error() == SEARCHING.1);
+        };
+        let nothing = |why: &str| {
+            mock_elapsed_time(Duration::from_millis(1));
+            assert!(!tools.get_searching() && ui.get_error().is_empty(), "{why}");
+            wait(&ui);
+            assert!(!tools.get_card().shown, "{why}");
+        };
+        start();
+        press(Key::Escape);
+        nothing("Escape");
+        start();
+        ui.invoke_hit(100., 90.);
+        assert!(ui.get_selection().active);
+        nothing("something else is chosen");
+        start();
+        ui.set_confirm_close(true);
+        nothing("a dialog is open");
+        ui.set_confirm_close(false);
+        mock_elapsed_time(Duration::from_millis(1));
+        ui.invoke_focus_canvas();
+        // The same key again waits for the same search.
+        start();
+        let asked = ASKED.get();
+        press(Key::F7);
+        assert!(tools.get_searching() && ASKED.get() == asked);
+        wait(&ui);
+        assert!(!tools.get_searching() && tools.get_card().shown);
+        assert_eq!(tools.get_card().word, "harbuor");
     }
 
     #[test]

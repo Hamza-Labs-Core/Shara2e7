@@ -24,6 +24,8 @@ export global Spelling {
     /// Words that may be wrong are marked.
     in property <bool> marking: true;
     in property <SpellingState> card;
+    /// The next word is being looked for, and the window does not wait.
+    in property <bool> searching;
     callback run(string, string);
     /// The word under a point of the slide. False when there is nothing to say
     /// about it.
@@ -74,7 +76,8 @@ export component SpellCard inherits Rectangle {
         key-pressed(e) => {
             if e.text == Key.DownArrow || (e.text == Key.Tab && !e.modifiers.shift) { root.to(mod(root.now + 1, root.all)); }
             else if e.text == Key.UpArrow || e.text == Key.Backtab || e.text == Key.Tab { root.to(root.now < 0 ? root.all - 1 : mod(root.now + root.all - 1, root.all)); }
-            else if e.text == Key.Return || e.text == " " { root.use(root.now); }
+            // One that is held down would go on to words nobody has seen.
+            else if (e.text == Key.Return || e.text == " ") && !e.repeat { root.use(root.now); }
             return accept;
         }
         Text {

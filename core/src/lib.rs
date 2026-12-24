@@ -347,6 +347,8 @@ impl Deck {
 pub struct Slide {
     pub page: Page,
     pub notes: String,
+    /// The languages of the notes.
+    pub(crate) languages: keep::Languages,
     pub hidden: bool,
     pub paragraphs: Vec<Paragraph>,
     pub jumps: Vec<(Box2, usize)>,
@@ -365,6 +367,7 @@ impl Slide {
             page: Page::new("", w, h),
             hidden,
             notes: String::new(),
+            languages: vec![],
             paragraphs: vec![],
             jumps: vec![],
             lines: vec![],

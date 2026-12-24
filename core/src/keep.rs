@@ -24,7 +24,11 @@ use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
 pub(crate) use guides::guides;
-pub(crate) use notes::{direction, spoken};
+pub(crate) use notes::{
+    direction,
+    languages::{self, Languages},
+    spoken,
+};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::{Patch, escape};
 pub(crate) use slide::same_texts;
@@ -75,6 +79,10 @@ pub(crate) struct SlideOrigin {
     pub(crate) hidden: bool,
     pub(crate) background: [u8; 4],
     pub(crate) notes: String,
+    /// The languages of the notes.
+    pub(crate) languages: Languages,
+    /// The language of new text in this presentation.
+    pub(crate) language: Option<Arc<str>>,
 }
 
 /// The layout a slide goes by.

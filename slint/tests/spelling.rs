@@ -17,23 +17,19 @@ use slint::{
 };
 use std::time::{Duration, Instant};
 
-/// A word on the first slide, one in a table and the notes of the second, and
-/// an Arabic one on the third.
-fn window() -> EditorWindow {
-    // A thread has one backend for all its windows.
-    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-    if !READY.replace(true) {
-        i_slint_backend_testing::init_no_event_loop();
-    }
-    Language::Arabic.load();
-    Language::English.load();
-    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
-    let text = |text: &str, rtl| ElementKind::Shape {
+fn text(text: &str, rtl: bool) -> ElementKind {
+    ElementKind::Shape {
         shape: ShapeKind::TextBox,
         fill: None,
         stroke: None,
         paragraphs: vec![TextParagraph::plain(text, 24., rtl)],
-    };
+    }
+}
+
+/// A word on the first slide, one in a table and the notes of the second, and
+/// an Arabic one on the third.
+fn window() -> EditorWindow {
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let frame = Box2::new(60., 60., 700., 120.);
     deck.add_element(0, frame, text("The harbuor is open", false))
         .unwrap();
@@ -54,6 +50,17 @@ fn window() -> EditorWindow {
     deck.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
     deck.add_element(2, frame, text("وصلت السفيننة إلى الميناء", true))
         .unwrap();
+    show(deck)
+}
+
+fn show(mut deck: DeckSession) -> EditorWindow {
+    // A thread has one backend for all its windows.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
+    Language::Arabic.load();
+    Language::English.load();
     deck.mark_clean();
     let ui = editor(deck, None).unwrap();
     ui.set_ui_rtl(false);
@@ -154,6 +161,64 @@ fn f7_goes_through_the_slides_the_tables_and_the_notes() {
     assert_eq!(ui.get_body(), "The harbour is open");
     ui.invoke_action(Command::Undo);
     assert_eq!(ui.get_body(), "The harbuor is open");
+}
+
+/// Press a key and keep it down for a while.
+fn hold(ui: &EditorWindow, key: Key) {
+    let text = SharedString::from(key);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    for _ in 0..5 {
+        settle(ui);
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    settle(ui);
+}
+
+#[test]
+fn a_key_that_is_held_down_changes_one_word() {
+    let ui = window();
+    press(&ui, &[Key::F7.into()]);
+    hold(&ui, Key::Return);
+    // The next word is shown, and it is as it was.
+    assert_eq!((word(&ui).as_str(), ui.get_current()), ("Beaufitul", 1));
+    press(&ui, &[Key::Escape.into()]);
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_can_undo());
+
+    // After the last word nothing gets to the text behind the card.
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let frame = Box2::new(60., 60., 700., 120.);
+    deck.add_element(0, frame, text("The harbuor is open", false))
+        .unwrap();
+    let ui = show(deck);
+    ui.invoke_hit(100., 80.);
+    ui.invoke_write_here();
+    settle(&ui);
+    press(&ui, &[Key::F7.into()]);
+    let first = card(&ui).words.row_data(0).unwrap();
+    hold(&ui, Key::Return);
+    assert_eq!(word(&ui), "");
+    assert_eq!(ui.get_body(), format!("The {first} is open").as_str());
+
+    // One that is down since before the card opened does nothing to it.
+    ui.invoke_action(Command::Undo);
+    settle(&ui);
+    let enter = SharedString::from(Key::Return);
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::F7.into(),
+    });
+    settle(&ui);
+    for _ in 0..3 {
+        ui.window().dispatch_event(WindowEvent::KeyPressRepeated {
+            text: enter.clone(),
+        });
+        settle(&ui);
+    }
+    assert_eq!(word(&ui), "harbuor");
 }
 
 #[test]

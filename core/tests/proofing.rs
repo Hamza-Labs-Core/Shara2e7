@@ -104,7 +104,7 @@ fn the_language_comes_back_from_both_ways_of_saving() {
 fn a_chosen_language_is_written_where_powerpoint_reads_it() {
     let mut s = read(&file(&format!(
         "<a:p>{}</a:p>",
-        run(r#" lang="en-US" dirty="0""#, "Harbour")
+        run(r#" lang="en-US" dirty="0" err="1""#, "Harbour")
     )));
     edit(&mut s, |lines| {
         lines[0].runs[0].proofing.language = Some("en-GB".into());
@@ -113,7 +113,8 @@ fn a_chosen_language_is_written_where_powerpoint_reads_it() {
     let xml = text(&save("proofing-chosen.pptx", &s), SLIDE);
     assert!(xml.contains(r#"lang="en-GB""#), "{xml}");
     assert!(xml.contains(r#"noProof="1""#), "{xml}");
-    assert!(xml.contains(r#"dirty="0""#), "{xml}");
+    // PowerPoint checks it again.
+    assert!(!xml.contains("dirty=") && !xml.contains("err="), "{xml}");
     assert!(!xml.contains("en-US"), "{xml}");
 }
 
@@ -186,6 +187,125 @@ fn a_word_is_corrected_in_one_step() {
     assert_eq!(s.slides()[0].notes, "A noet here");
     s.undo();
     assert_eq!(lines(&s)[0].plain_text(), "The harbuor is open");
+}
+
+#[test]
+fn letters_that_stay_right_keep_their_look() {
+    let mut s = read(&file(&format!(
+        "<a:p>{}{}{}</a:p>",
+        run(r#" b="1" lang="en-GB""#, "h"),
+        run(r#" lang="en-GB""#, "arbuor"),
+        run(r#" lang="en-GB" i="1""#, " wlal"),
+    )));
+    let looks = |s: &DeckSession| {
+        let runs = lines(s).into_iter().flat_map(|line| line.runs);
+        runs.map(|run| (run.text, run.bold, run.italic))
+            .collect::<Vec<_>>()
+    };
+    let word = s.passages(0)[0].found(0..7);
+    s.correct(&word, "harbuor", "harbour").unwrap();
+    let word = s.passages(0)[0].found(8..12);
+    s.correct(&word, "wlal", "wall").unwrap();
+    let now = [
+        ("h".to_owned(), true, false),
+        ("arbour".to_owned(), false, false),
+        (" wall".to_owned(), false, true),
+    ];
+    assert_eq!(looks(&s), now);
+    assert_eq!(looks(&read(&save("proofing-looks.pptx", &s))), now);
+}
+
+/// A slide with these notes, whose runs have these attributes.
+fn noted(runs: &[(&str, &str)]) -> DeckSession {
+    let page = Page {
+        name: "noted",
+        objects: shape(2, [60, 60, 600, 400], "", "<a:p/>"),
+        notes: "NOTES",
+        ..Default::default()
+    };
+    let mut parts = deck(&write_pptx_bytes(&blank()).unwrap(), &[page]);
+    let path = "ppt/notesSlides/notesSlide1.xml";
+    let xml = text(&parts, path);
+    let at = xml.find("NOTES").expect("the notes");
+    let start = xml[..at].rfind("<a:r>").unwrap();
+    let end = at + xml[at..].find("</a:r>").unwrap() + "</a:r>".len();
+    let runs: String = runs.iter().map(|(props, text)| run(props, text)).collect();
+    let xml = format!("{}{runs}{}", &xml[..start], &xml[end..]);
+    parts.insert(path.into(), xml.into_bytes());
+    read(&parts)
+}
+
+#[test]
+fn notes_are_checked_in_their_own_language() {
+    let mut s = noted(&[
+        (r#" lang="fr-FR""#, "Bonjour à tous "),
+        (r#" lang="fr-FR" noProof="1""#, "xyzzy"),
+    ]);
+    let language = |s: &DeckSession, word: &str| {
+        let passages = s.passages(0);
+        let notes = passages.last().unwrap();
+        assert_eq!(notes.spot, Spot::Notes);
+        let at = notes.text.find(word).unwrap();
+        let own = notes.language(&(at..at + word.len()));
+        (own.language.as_deref().map(str::to_owned), own.off)
+    };
+    let french = Some("fr-FR".to_owned());
+    assert_eq!(language(&s, "Bonjour"), (french.clone(), false));
+    assert_eq!(language(&s, "xyzzy"), (french.clone(), true));
+    // So are the words that are written there now.
+    s.set_slide_notes(0, "Bonjour à vous tous xyzzy".into())
+        .unwrap();
+    assert_eq!(language(&s, "vous"), (french.clone(), false));
+    assert_eq!(language(&s, "xyzzy"), (french, true));
+}
+
+#[test]
+fn new_text_is_in_the_language_of_the_text_around_it() {
+    let tags = |s: &DeckSession, slide: usize| {
+        let passage = s.passages(slide).pop().unwrap();
+        let own = passage.language(&(0..1));
+        let (latin, arabic) = passage.tags(&own);
+        [latin, arabic].map(|tag| tag.map(str::to_owned))
+    };
+    let add = |s: &mut DeckSession, slide: usize| {
+        let kind = ElementKind::Shape {
+            shape: shara2e7_core::edit::ShapeKind::TextBox,
+            fill: None,
+            stroke: None,
+            paragraphs: vec![TextParagraph::plain("Bonjour", 24., false)],
+        };
+        let frame = shara2e7_core::Box2::new(60., 500., 600., 80.);
+        s.add_element(slide, frame, kind).unwrap();
+    };
+    let some = |tag: &str| Some(tag.to_owned());
+    let lines = format!(
+        "<a:p>{}{}{}</a:p>",
+        run(r#" lang="fr-FR""#, "La marée est haute"),
+        run(r#" lang="en-GB""#, "tide"),
+        run(r#" lang="fa-IR""#, "دریا"),
+    );
+    let mut s = read(&file(&lines));
+    add(&mut s, 0);
+    assert_eq!(tags(&s, 0), [some("fr-FR"), some("fa-IR")]);
+    // A slide without any other text asks the others.
+    s.add_slide(None, shara2e7_core::edit::SlideLayoutKind::Blank, false)
+        .unwrap();
+    add(&mut s, 1);
+    assert_eq!(tags(&s, 1), [some("fr-FR"), some("fa-IR")]);
+    // And without any, the presentation says it.
+    let mut parts = file("<a:p/>");
+    let path = "ppt/presentation.xml";
+    let style =
+        r#"<p:defaultTextStyle><a:defPPr><a:defRPr lang="de-DE"/></a:defPPr></p:defaultTextStyle>"#;
+    let xml = text(&parts, path).replacen("<p:extLst>", &format!("{style}<p:extLst>"), 1);
+    assert!(xml.contains("de-DE"));
+    parts.insert(path.into(), xml.into_bytes());
+    let mut s = read(&parts);
+    add(&mut s, 0);
+    assert_eq!(tags(&s, 0), [some("de-DE"), None]);
+    let mut s = blank();
+    add(&mut s, 0);
+    assert_eq!(tags(&s, 0), [None, None]);
 }
 
 #[test]
