@@ -662,6 +662,7 @@ impl Scan<'_> {
                 }
                 return;
             }
+            "lnSpc" | "spcBef" | "spcAft" if crate::paragraph::is_written(n) => return,
             "lnSpc" | "spcBef" | "spcAft" | "tabLst" | "defRPr" => return self.lost(Spacing),
             "normAutofit" | "spAutoFit" | "flatTx" => return self.lost(BoxSettings),
             "prstTxWarp" => {

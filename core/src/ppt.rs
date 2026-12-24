@@ -1087,6 +1087,11 @@ impl ContextP<'_> {
             if !bullet.is_some_and(|bu| bu.tag() == "buAutoNum") {
                 counts.stop(level);
             }
+            // An item without text shows no sign, and what is typed into it does
+            // not start in the place of the sign.
+            if !has_text && lists::has_mark(&attrs) {
+                p.indent = p.indent.max(0.);
+            }
             if let Some(bu) = bullet.filter(|_| has_text) {
                 let family = first(&attrs, "buFont").a("typeface");
                 let label = match bu.tag() {

@@ -27,6 +27,7 @@ mod lists;
 mod objects;
 mod on_slide;
 mod opened;
+mod paragraph;
 mod part;
 mod pictures;
 mod preview;
@@ -1047,6 +1048,7 @@ fn editor_internal(
     let clipboard = clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default());
     let clipboard = Rc::new(RefCell::new(clipboard));
     lists::install(&ui, &state, &clipboard);
+    paragraph::install(&ui, &state);
     objects::install(&ui, &state, clipboard);
     guides::install(&ui, &state);
     preview::install(&ui, state, drawn)?;

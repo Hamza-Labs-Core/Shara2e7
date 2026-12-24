@@ -271,6 +271,7 @@ fn text_format(dir: &Path, docs: &Path) {
         }
         shoot(&ui, dir, &format!("spacing-ligatures-{lang}"));
         lists(&ui, dir, lang);
+        paragraphs(&ui, dir, lang);
         ui.hide().unwrap();
     }
 }
@@ -631,4 +632,39 @@ fn lists(ui: &EditorWindow, dir: &Path, lang: &str) {
     shoot(ui, dir, &format!("lists-{lang}"));
     escape(ui);
     ui.set_inline_open(false);
+}
+
+/// Two texts, one with more space between its lines and paragraphs, and the
+/// menu that gives it.
+fn paragraphs(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::{Command, ParagraphFormat, TextFormat};
+    let (text, menu) = match lang {
+        "ar" => (
+            "يفتح السوق أبوابه عند الفجر، ويصل أول القوارب مع المدّ.\nتُوزَّع الأكشاك قبل السابعة صباحًا.",
+            "الفقرة",
+        ),
+        _ => (
+            "The market opens at dawn, and the first boats arrive with the tide.\nStalls are given out before seven.",
+            "Paragraph",
+        ),
+    };
+    ui.invoke_action(Command::Blank);
+    for (x, spaced) in [(60., false), (660., true)] {
+        ui.invoke_action(Command::TextBox);
+        ui.invoke_text_changed(text.into());
+        ui.invoke_bounds(x, 330., 560., 340.);
+        assert_eq!(
+            TextFormat::get(ui).invoke_apply("size".into(), "24".into()),
+            ""
+        );
+        let values = [("lines", "1.5"), ("after", "18"), ("first-line", "1.27")];
+        for (kind, value) in values.into_iter().filter(|_| spaced) {
+            let wrong = ParagraphFormat::get(ui).invoke_apply(kind.into(), value.into());
+            assert_eq!(wrong, "");
+        }
+    }
+    settle(ui);
+    click(ui, menu);
+    shoot(ui, dir, &format!("paragraph-{lang}"));
+    escape(ui);
 }

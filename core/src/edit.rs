@@ -26,6 +26,7 @@ pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
     numbers, put_in, same_words, toggle,
 };
+pub use crate::paragraph::{Space, Spacing};
 pub use crate::spacing::can_space;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
@@ -259,6 +260,8 @@ pub struct TextParagraph {
     pub rtl: bool,
     pub list: ListItem,
     pub align: TextAlign,
+    /// Between its lines, and before and after it.
+    pub space: Spacing,
 }
 
 impl TextParagraph {
@@ -273,6 +276,7 @@ impl TextParagraph {
             } else {
                 TextAlign::Left
             },
+            space: Spacing::default(),
         }
     }
 
@@ -371,6 +375,7 @@ impl TextParagraph {
                                     },
                                     |p| p.align,
                                 ),
+                                space: template.map(|p| p.space).unwrap_or_default(),
                             }
                         })
                         .collect()
@@ -493,6 +498,7 @@ impl TextParagraph {
             rtl: old[0].rtl,
             list: old[0].list,
             align: old[0].align,
+            space: old[0].space,
         };
 
         // 1. Emit unchanged prefix (preserving existing hard & soft breaks and styles).
@@ -508,6 +514,7 @@ impl TextParagraph {
                         rtl: p.rtl,
                         list: p.list,
                         align: p.align,
+                        space: p.space,
                     };
                 } else {
                     break;
@@ -537,6 +544,7 @@ impl TextParagraph {
                         rtl: prev.rtl,
                         list: prev.list,
                         align: prev.align,
+                        space: prev.space,
                     };
                 }
                 if !piece.is_empty() {
@@ -558,6 +566,7 @@ impl TextParagraph {
             current.rtl = old[pi].rtl;
             current.list = old[pi].list;
             current.align = old[pi].align;
+            current.space = old[pi].space;
         }
         for (pi, p) in old.iter().enumerate() {
             if pi > 0 {
@@ -571,6 +580,7 @@ impl TextParagraph {
                         rtl: p.rtl,
                         list: p.list,
                         align: p.align,
+                        space: p.space,
                     };
                 }
             }
@@ -2018,6 +2028,7 @@ impl DeckSession {
                     } else {
                         TextAlign::Left
                     },
+                    space: Spacing::default(),
                 }],
             },
         };

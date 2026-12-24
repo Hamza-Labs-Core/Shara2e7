@@ -20,6 +20,7 @@ mod lists;
 pub mod loss;
 mod odp;
 mod paint;
+mod paragraph;
 mod ppt;
 mod spacing;
 mod typography;

@@ -214,6 +214,12 @@ pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>)
                 p.margin = from_side;
             }
             p.indent = first as f32 / 9525.;
+            p.before = line.space.before.px(p.size);
+            p.after = line.space.after.px(p.size);
+            match line.space.lines {
+                Space::Percent(part) => p.leading = (part as f32 / 100_000.).clamp(0.1, 10.),
+                exact => p.spacing = Some(exact.px(p.size).max(1.)),
+            }
             if !label.is_empty() {
                 p.push(
                     &label,
