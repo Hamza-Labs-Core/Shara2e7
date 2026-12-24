@@ -387,3 +387,82 @@ fn shortcuts_work_on_an_arabic_keyboard() {
     ctrl(&ui, "ش");
     assert_eq!(ui.get_selection().objects, 3, "pasted and duplicated");
 }
+
+/// A new table of three rows and three columns.
+fn new_table(rtl: bool) -> EditorWindow {
+    let ui = window(&Memory::default());
+    ui.set_ui_rtl(rtl);
+    ui.invoke_action(Command::Table);
+    ui.set_ui_rtl(false);
+    ui.set_inspector_open(false);
+    assert!(ui.get_selection().table);
+    ui
+}
+
+#[test]
+fn the_lines_of_a_table_are_dragged() {
+    let ui = new_table(false);
+    let was = ui.get_selection();
+    let (x, y) = (was.left, was.top);
+    let (column, row) = (was.w / 3., was.h / 3.);
+    // Between two columns: the table stays as wide as it is.
+    drag(&ui, x + column, y + 20., 30., 0.);
+    let s = ui.get_selection();
+    near(s.column_width, column + 30.);
+    assert_eq!((s.left, s.top, s.h), (was.left, was.top, was.h));
+    near(s.w, was.w);
+    // Below a row: the table gets higher.
+    drag(&ui, x + 20., y + row, 0., 25.);
+    let s = ui.get_selection();
+    near(s.row_height, row + 25.);
+    near(s.h, was.h + 25.);
+    // The last line: the table gets wider.
+    drag(&ui, x + was.w, y + 20., 40., 0.);
+    let s = ui.get_selection();
+    near(s.w, was.w + 40.);
+    assert_eq!(s.left, was.left);
+    // Each was one step.
+    for _ in 0..3 {
+        ui.invoke_action(Command::Undo);
+    }
+    let s = ui.get_selection();
+    assert_eq!((s.w, s.h, s.column_width), (was.w, was.h, was.column_width));
+    // No column gets narrower than it can be.
+    drag(&ui, x + column, y + 20., -400., 0.);
+    let s = ui.get_selection();
+    assert_eq!(s.column_width, 16.);
+    near(s.w, was.w);
+    assert_eq!(ui.get_error(), "");
+}
+
+#[test]
+fn the_lines_of_an_arabic_table_go_with_the_pointer() {
+    let ui = new_table(true);
+    let was = ui.get_selection();
+    let column = was.w / 3.;
+    // The first column is at the right side.
+    drag(&ui, was.left + 2. * column, was.top + 20., 30., 0.);
+    let s = ui.get_selection();
+    near(s.column_width, column - 30.);
+    near(s.w, was.w);
+    near(s.left, was.left);
+    // The last line is at the left side, and the right side stays.
+    drag(&ui, was.left, was.top + 20., -40., 0.);
+    let s = ui.get_selection();
+    near(s.w, was.w + 40.);
+    near(s.left, was.left - 40.);
+}
+
+#[test]
+fn a_click_on_a_line_chooses_the_cell_there() {
+    let ui = new_table(false);
+    let was = ui.get_selection();
+    drag(&ui, was.left + was.w / 3. + 2., was.top + 20., 0., 0.);
+    let s = ui.get_selection();
+    assert_eq!(s.cell, "1 × 2");
+    assert_eq!((s.left, s.w), (was.left, was.w));
+    // Away from the lines, the table itself moves.
+    drag(&ui, was.left + 40., was.top + 20., 33., 0.);
+    assert!(ui.get_selection().left > was.left + 20.);
+    assert_eq!(ui.get_selection().w, was.w);
+}

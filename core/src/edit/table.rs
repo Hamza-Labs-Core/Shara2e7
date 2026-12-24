@@ -29,6 +29,12 @@ pub enum TableEdit {
     /// The height of each of these rows, or the same for all of them.
     RowHeight(Range<usize>, Option<f32>),
     ColumnWidth(Range<usize>, Option<f32>),
+    /// Move the line before the column `line`: the column on one side gets what
+    /// the other one gives, and the table stays as wide as it is.
+    ColumnLine {
+        line: usize,
+        by: f32,
+    },
 }
 
 /// The narrowest column that can be asked for.
@@ -82,7 +88,7 @@ fn check(range: &Range<usize>, count: usize) -> Result<()> {
 }
 
 /// An empty cell that looks like `cell`.
-fn blank(cell: &TableCell, rtl: bool) -> TableCell {
+pub(super) fn blank(cell: &TableCell, rtl: bool) -> TableCell {
     let mut paragraphs = cell.paragraphs.clone();
     paragraphs.truncate(1);
     match paragraphs.first_mut() {
@@ -382,6 +388,10 @@ impl DeckSession {
             TableEdit::DeleteColumns(gone) => delete(&mut across, gone.clone())?,
             TableEdit::RowHeight(range, _) => check(range, down.len())?,
             TableEdit::ColumnWidth(range, _) => check(range, across.len())?,
+            TableEdit::ColumnLine { line, by } => ensure!(
+                *line > 0 && *line < across.len() && by.is_finite(),
+                "no such line in the table"
+            ),
         }
         let (mut kind, from) = rebuilt(&el.kind, &down, &across);
         let old_w: f32 = col_widths.iter().sum();
@@ -412,6 +422,14 @@ impl DeckSession {
                 let least = if size.is_some() { NARROWEST_COLUMN } else { 1. };
                 let size = given(*size, least, all, range.len())?;
                 widths[range.clone()].fill(size);
+            }
+            TableEdit::ColumnLine { line, by } => {
+                let (one, other) = (widths[line - 1], widths[*line]);
+                // A column that is narrow already becomes no narrower.
+                let give = |width: f32| (width - NARROWEST_COLUMN).max(0.);
+                let by = by.clamp(-give(one), give(other));
+                widths[line - 1] = one + by;
+                widths[*line] = other - by;
             }
             TableEdit::AddColumns { .. } => {
                 // The table grows as far as the slide goes. From there on the

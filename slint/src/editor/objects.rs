@@ -3,7 +3,7 @@
 //! alignment, and the guides that show while an object is dragged.
 use super::*;
 use crate::{
-    Snap,
+    Snap, TableLine,
     clipboard::{Clipboard, Pasted},
 };
 use shara2e7_core::edit::{Align, Arrived, Copied, Design, EditableSlide, Picture, Stack};
@@ -46,33 +46,8 @@ impl State {
             let b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
             !el.kind.is_hidden() && b.contains(x, y)
         })?;
-        let mut cell = (0, 0);
-        if let ElementKind::Table {
-            rows,
-            col_widths,
-            rtl,
-        } = &el.kind
-        {
-            let b = el.bounds;
-            let (x, y) = local(el, x, y);
-            let mut dx = if *rtl { b.x + b.w - x } else { x - b.x };
-            let mut dy = y - b.y;
-            for (i, w) in col_widths.iter().enumerate() {
-                dx -= w;
-                if dx <= 0. {
-                    cell.1 = i;
-                    break;
-                }
-            }
-            for (i, row) in rows.iter().enumerate() {
-                dy -= row.height;
-                if dy <= 0. {
-                    cell.0 = i;
-                    break;
-                }
-            }
-        }
-        Some((el.id, el.kind.cell(cell.0, cell.1)))
+        let (x, y) = local(el, x, y);
+        Some((el.id, cells::at(el, x, y)))
     }
 
     /// The pointer went down on the slide. What is chosen already stays, so
@@ -350,15 +325,12 @@ impl State {
     }
 
     /// Plain text from another app becomes a text box.
-    fn write_down(&mut self, text: &str, rtl: bool) -> Result<()> {
+    pub(super) fn write_down(&mut self, text: &str, rtl: bool) -> Result<()> {
         let text = text.replace("\r\n", "\n");
         let text = text.trim_end();
         ensure!(!text.is_empty(), "nothing to paste");
         let (w, h) = (self.deck.width(), self.deck.height());
-        let rtl = text
-            .chars()
-            .find(|c| c.is_alphabetic())
-            .map_or(rtl, |c| ('\u{590}'..='\u{8ff}').contains(&c));
+        let rtl = goes_left(text, rtl);
         let size = 18.;
         let lines = text
             .split('\n')
@@ -425,8 +397,16 @@ impl State {
     }
 }
 
+/// Whether a text goes from the right to the left, by its first letter. Digits
+/// alone go as the window does.
+pub(super) fn goes_left(text: &str, window: bool) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic())
+        .map_or(window, |c| ('\u{590}'..='\u{8ff}').contains(&c))
+}
+
 /// A point in the box of an object before it was turned.
-fn local(el: &SlideElement, x: f32, y: f32) -> (f32, f32) {
+pub(super) fn local(el: &SlideElement, x: f32, y: f32) -> (f32, f32) {
     let (cx, cy) = el.bounds.center();
     let (sin, cos) = el.rotation_deg.to_radians().sin_cos();
     (
@@ -435,7 +415,7 @@ fn local(el: &SlideElement, x: f32, y: f32) -> (f32, f32) {
     )
 }
 
-fn say(ui: &EditorWindow, ar: &str, en: &str) {
+pub(super) fn say(ui: &EditorWindow, ar: &str, en: &str) {
     ui.set_error(if ui.get_ui_rtl() { ar } else { en }.into());
 }
 
@@ -467,6 +447,21 @@ pub(super) fn install(
     });
     bind!(on_step_cell, |s, across, down| {
         s.step_cell(across, down);
+    });
+    let shared = state.clone();
+    ui.on_table_line(move |x, y, within| {
+        // While something changes, there is no line to take.
+        let state = shared.try_borrow();
+        state.map_or_else(|_| TableLine::default(), |s| s.table_line(x, y, within))
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_move_line(move |which, line, by| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_update_installing() || ui.get_read_only() || !ui.invoke_flush() {
+            return;
+        }
+        update(&ui, &shared, true, |s| s.move_line(which, line, by));
     });
     bind!(on_settle, |s, x, y| {
         s.settle(x, y);
@@ -540,8 +535,16 @@ pub(super) fn install(
         if !pictures::ready(&ui) {
             return;
         }
-        let pasted = clipboard.borrow_mut().read();
         let rtl = ui.get_ui_rtl();
+        // A spreadsheet brings a picture of its cells too.
+        let grid = cells::copied(clipboard.borrow_mut().as_mut());
+        if let Some(grid) = grid
+            && (grid.sure || shared.borrow().in_table())
+        {
+            cells::paste(&ui, &shared, &grid);
+            return;
+        }
+        let pasted = clipboard.borrow_mut().read();
         match pasted {
             Ok(Pasted::Objects(html)) => {
                 let design = if target { Design::Target } else { Design::Keep };

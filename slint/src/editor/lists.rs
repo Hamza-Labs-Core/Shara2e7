@@ -112,15 +112,15 @@ impl State {
     }
 
     /// Tab at the start of an item, or with whole items chosen, changes the
-    /// level. False when the key has something else to do: in a table, in any
-    /// other line, and on the last level, so that it always leads out in the
-    /// end.
+    /// level. In a table it goes to the next cell. False when the key has
+    /// something else to do: in any other line, and on the last level, so that
+    /// it always leads out in the end.
     fn tab(&mut self, more: bool, rtl: bool) -> Result<bool> {
         let Some(part) = self.part.clone() else {
             return Ok(false);
         };
-        if matches!(self.element()?.kind, ElementKind::Table { .. }) {
-            return Ok(false);
+        if self.in_table() {
+            return self.tab_cell(more);
         }
         let (id, mut lines) = self.written(rtl)?;
         let on = lines_of(&lines, &part);
@@ -283,6 +283,17 @@ pub(super) fn install(
         let Some(ui) = weak.upgrade().filter(open) else {
             return false;
         };
+        // Cells go into the cells of a table. One alone is only its text.
+        if shared.borrow().in_table() {
+            let grid = cells::copied(board.borrow_mut().as_mut());
+            if let Some(grid) = grid.filter(|grid| grid.sure && grid.single().is_none()) {
+                if cells::paste(&ui, &shared, &grid) {
+                    // The chosen cells show now, and nobody writes in one.
+                    ui.invoke_focus_canvas();
+                }
+                return true;
+            }
+        }
         let Ok(Some(html)) = board.borrow_mut().html() else {
             return false;
         };
