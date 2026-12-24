@@ -469,6 +469,7 @@ fn the_keys_work_in_menus() {
         assert!(!there(), "{menu} closes for the question");
         press(&ui, &[Key::Escape.into()]);
         assert!(ui.get_link().is_empty(), "the keys answer it");
+        assert!(shows::<HelpWindow>(), "help stays open behind it");
     }
 }
 
