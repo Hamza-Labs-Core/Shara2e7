@@ -336,6 +336,32 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_other_version_of_a_downloaded_presentation_is_marked() {
+        use crate::download_mark::tests::{marked, put};
+        i_slint_backend_testing::init_no_event_loop();
+        let deck = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9);
+        let bytes = write_pptx_bytes(&deck.unwrap()).unwrap();
+        for downloaded in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("deck.pptx");
+            crate::store::simulate_interrupted(&path, &bytes, b"other").unwrap();
+            if downloaded {
+                put(&path);
+            }
+            let _ui = open_editor(path, bytes.clone()).unwrap();
+            // The open file, and the other version under its new name.
+            let files = fs::read_dir(folder.path()).unwrap();
+            let marks: Vec<_> = files
+                .map(|file| file.unwrap().path())
+                .filter(|file| file.extension().is_some_and(|e| e == "pptx"))
+                .map(|file| marked(&file))
+                .collect();
+            assert_eq!(marks, [downloaded; 2]);
+        }
+    }
+
     #[test]
     fn save_as_replaces_a_file_that_is_there() {
         i_slint_backend_testing::init_no_event_loop();
