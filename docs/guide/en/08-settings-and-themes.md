@@ -20,7 +20,7 @@ The language of the interface does not change the direction of a paragraph. Set 
 
 Choose light, dark or **Same as system**. Until you choose, Shara2e7 follows the system.
 
-The command field also has **Switch dark and light appearance** and **Switch to English**.
+The command field also has **Switch dark and light appearance** and **التبديل إلى العربية** (switch to Arabic).
 
 ## Dark page
 
