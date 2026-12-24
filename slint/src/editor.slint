@@ -14,7 +14,8 @@ import {
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
-import { Letters } from "letters.slint";
+import { Letters, ListFormat } from "letters.slint";
+import { ListMenu } from "lists.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
@@ -50,7 +51,11 @@ export struct Selection {
     // Of the first chosen row and column.
     row-height: float, column-width: float,
     left: float, top: float, w: float, h: float, angle: float,
-    latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool, alignment: int,
+    latin-font: string, arabic-font: string, bold: bool, italic: bool, underline: bool, strike: bool, bullet: bool, rtl: bool,
+    // The mark of the list, as `ListFormat` has it, or "mixed", its level, and
+    // the number of the first line.
+    list: string, numbered: bool, list-level: int, list-can-sink: bool, list-can-rise: bool, list-number: int,
+    alignment: int,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
     // Between the letters, in hundredths of a point, if they are not all joined.
@@ -581,7 +586,7 @@ export component EditorWindow inherits Window {
         root.help-waits = "";
         if root.update-installing { root.help-refused = true; return; }
         titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close();
+        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close();
         if root.help-blocked { root.help-waits = address; return; }
         root.help-page = address;
         root.link = address;
@@ -627,6 +632,15 @@ export component EditorWindow inherits Window {
     // with the menu, and the command would get lost.
     function choose(cmd: Command) { layouts.close(); shapes.close(); root.run(cmd); }
     function choose-case(cmd: Command) { cases.close(); root.format(cmd); }
+    /// Give the lines with the caret, or all of them, another list.
+    function format-list(what: string) {
+        inline-input.tell();
+        ListFormat.apply(what);
+        if root.writing-in != 0 { root.resume(); }
+    }
+    callback tab-level(bool) -> bool;
+    callback copy-list(bool) -> bool;
+    callback paste-list() -> bool;
     function choose-spacing(cmd: Command) { spacings.close(); root.format(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
@@ -786,6 +800,10 @@ export component EditorWindow inherits Window {
         { id: 91, ar: "الأحرف اللاتينية: كبيرة", en: "Uppercase", keys: "" },
         { id: 92, ar: "الأحرف اللاتينية: أول كل كلمة كبير", en: "Capitalize each word", keys: "" },
         { id: 93, ar: "الأحرف اللاتينية: عكس الحالة", en: "Toggle case", keys: "" },
+        { id: 120, ar: "قائمة رقمية", en: "Numbered list", keys: "" },
+        { id: 121, ar: "زيادة مستوى القائمة", en: "Increase list level", keys: "" },
+        { id: 122, ar: "إنقاص مستوى القائمة", en: "Decrease list level", keys: "" },
+        { id: 123, ar: "أنماط القوائم", en: "List styles", keys: "" },
         { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
         { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
@@ -897,7 +915,10 @@ export component EditorWindow inherits Window {
         else if id == 89 { format(Command.sentence-case); } else if id == 90 { format(Command.lower-case); }
         else if id == 91 { format(Command.upper-case); } else if id == 92 { format(Command.word-case); }
         else if id == 93 { format(Command.toggle-case); }
-        else if id == 94 { format(Command.very-tight); } else if id == 95 { format(Command.tight); }
+        else if id == 94 { format(Command.very-tight); } else if id == 120 { format-list("number:arabicPeriod"); }
+        else if id == 121 { format-list("deeper"); } else if id == 122 { format-list("higher"); }
+        else if id == 123 { if root.formattable { root.more-open = true; lists.show(); } }
+        else if id == 95 { format(Command.tight); }
         else if id == 96 { format(Command.normal-spacing); }
         else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
         else if id == 47 { format(Command.alexandria); }
@@ -1019,7 +1040,12 @@ export component EditorWindow inherits Window {
             height: parent.height - Tokens.titlebar-height - update-banner.height;
             // Without the keyboard, the field is only in the way of the slide.
             changed has-focus => { if self.has-focus { root.inline-open = false; root.end-writing(); } }
+            capture-key-released(e) => {
+                if e.text == Key.Tab || e.text == Key.Backtab { ListFormat.tabbed = false; }
+                return reject;
+            }
             capture-key-pressed(e) => {
+                if e.text != Key.Shift { ListFormat.tabbed = e.text == Key.Tab || e.text == Key.Backtab; }
                 if root.update-installing {
                     if e.text == Key.Escape && update-banner.can-cancel { root.dismiss-update(); }
                     return accept;
@@ -1198,6 +1224,7 @@ export component EditorWindow inherits Window {
                     case-button := IconButton { icon: SlideIcons.letter-case; text: root.ui-rtl ? "حالة الأحرف اللاتينية" : "Change case"; enabled: root.formattable && root.selection.cased; clicked => { cases.show(); } }
                     spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { spacings.show(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.format(Command.bullet); } }
+                    list-button := IconButton { icon: FormatIcons.numbering; directional: true; text: root.ui-rtl ? "أنماط القوائم" : "List styles"; checked: root.selection.numbered; enabled: root.formattable; clicked => { lists.show(); } }
                     Separator {}
                     IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "نص من اليمين إلى اليسار" : "Text right to left"; checked: root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.rtl); } }
                     IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "نص من اليسار إلى اليمين" : "Text left to right"; checked: (root.selection.shape || root.selection.table) && !root.selection.rtl; enabled: root.formattable; clicked => { root.format(Command.ltr); } }
@@ -1206,6 +1233,26 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
                     IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
+                    lists := PopupWindow {
+                        x: root.ui-rtl ? list-button.x + list-button.width - self.width : list-button.x; y: 40px; width: 262px; height: 300px;
+                        close-policy: close-on-click-outside;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { lists.close(); }
+                            ListMenu {
+                                chosen: root.selection.list; numbered: root.selection.numbered; number: root.selection.list-number;
+                                can-sink: root.selection.list-can-sink; can-rise: root.selection.list-can-rise;
+                                enabled: root.formattable;
+                                picked(what) => { lists.close(); root.format-list(what); }
+                                begin(text) => {
+                                    if !ListFormat.begin(text) { return false; }
+                                    lists.close();
+                                    if root.writing-in != 0 { root.resume(); }
+                                    return true;
+                                }
+                            }
+                        }
+                    }
                     spacings := PopupWindow {
                         x: root.ui-rtl ? spacing-button.x + spacing-button.width - self.width : spacing-button.x; y: 40px; width: 158px; height: 162px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
@@ -1602,6 +1649,9 @@ export component EditorWindow inherits Window {
                                     text-cursor-width: root.written-on-slide ? 0px : 1px;
                                     drawn: root.written-on-slide;
                                     along(key, at) => { return root.along(key, at); }
+                                    tab-level(more) => { return root.tab-level(more); }
+                                    copy-list(cut) => { return root.copy-list(cut); }
+                                    paste-list => { return root.paste-list(); }
                                     enabled: !root.update-installing;
                                     read-only: root.update-installing;
                                     single-line: false; wrap: word-wrap; vertical-alignment: top;
@@ -1863,6 +1913,9 @@ export component EditorWindow inherits Window {
                                     Memo { height: 76px; formats: true; value <=> root.body; rtl: root.selection.box-rtl; enabled: !root.locked && root.selection.cells < 2; focus-changed(f) => { root.body-focused = f; }
                                         again: root.back-again; from: root.part-from; to: root.part-to; kept: root.writing-in == 2;
                                         placed(from, to) => { root.inline-open = false; root.placed(2, from, to); }
+                                        tab-level(more) => { return root.tab-level(more); }
+                                        copy-list(cut) => { return root.copy-list(cut); }
+                                        paste-list => { return root.paste-list(); }
                                         typed(text, caret) => { root.writing-in = 2; root.typed(text, caret); } }
                                     Field {
                                         height: 30px;
@@ -1989,8 +2042,7 @@ export component EditorWindow inherits Window {
                                 trigger => { if !root.update-installing { if root.save-question { root.quick-save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
                             }
                             if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
-                            if root.save-question: Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
-                            if !root.save-question: IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إلغاء" : "Cancel"; clicked => { root.cancel-dialog(); } }
+                            Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
                         }
                     }
                 }
@@ -2107,7 +2159,8 @@ export component EditorWindow inherits Window {
                             height: 30px; gap: 8px;
                             if root.link != "": Tool { primary: true; label: root.ui-rtl ? "فتح في المتصفح" : "Open in browser"; trigger => { root.answer(true); } }
                             if root.link == "": Tool { ghost: true; label: root.ui-rtl ? "الشيفرة المصدرية والرخص" : "Source code and licenses"; trigger => { root.link = "https://github.com/Hamza-Labs-Core/Shara2e7"; } }
-                            IconButton { icon: AppIcons.close; text: root.link != "" ? (root.ui-rtl ? "إلغاء" : "Cancel") : (root.ui-rtl ? "إغلاق" : "Close"); clicked => { root.answer(false); } }
+                            if root.link != "": Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.answer(false); } }
+                            if root.link == "": IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إغلاق" : "Close"; clicked => { root.answer(false); } }
                         }
                     }
                 }

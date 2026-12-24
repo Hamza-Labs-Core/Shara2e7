@@ -25,6 +25,7 @@ mod cells;
 mod finder;
 mod fonts;
 mod format;
+mod lists;
 mod objects;
 mod on_slide;
 mod opened;
@@ -312,6 +313,7 @@ impl State {
         ui.set_description(description.into());
         s.cased = self.has_case();
         s.spaceable = self.can_space();
+        s.list_number = self.list_number();
         self.show_part(ui);
         if std::mem::take(&mut self.shown.moved) {
             ui.invoke_resume();
@@ -510,6 +512,9 @@ impl State {
                 }
                 // The text gets the opposite of what the controls show.
                 let mut now = Selection::default();
+                if cmd == Bullet {
+                    return self.bullets(rtl);
+                }
                 let spacing = Self::spacing_of(cmd);
                 if spacing.is_some() && !self.can_space() {
                     return Ok(());
@@ -530,7 +535,6 @@ impl State {
                             Center => p.align = TextAlign::Center,
                             Right => p.align = TextAlign::Right,
                             Justify => p.align = TextAlign::Justify,
-                            Bullet => p.bullet = !now.bullet,
                             _ => {
                                 for run in &mut p.runs {
                                     run.spacing = spacing.unwrap_or(run.spacing);
@@ -558,9 +562,7 @@ impl State {
                     }
                 };
                 match cmd {
-                    Ltr | Rtl | Left | Center | Right | Justify | Bullet => {
-                        self.lines(rtl, change)?
-                    }
+                    Ltr | Rtl | Left | Center | Right | Justify => self.lines(rtl, change)?,
                     _ => self.letters(rtl, change)?,
                 }
             }
@@ -1079,11 +1081,10 @@ fn editor_internal(
     part::install(&ui, &state);
     on_slide::install(&ui, &state);
     pictures::install(&ui, &state);
-    objects::install(
-        &ui,
-        &state,
-        clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default()),
-    );
+    let clipboard = clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default());
+    let clipboard = Rc::new(RefCell::new(clipboard));
+    lists::install(&ui, &state, &clipboard);
+    objects::install(&ui, &state, clipboard);
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     crate::dark::install(&ui);
