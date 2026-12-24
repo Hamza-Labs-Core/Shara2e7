@@ -12,7 +12,7 @@ use shara2e7_slint::{
     editor_with_clipboard,
 };
 use slint::{
-    Color, ComponentHandle, LogicalPosition, PhysicalSize, SharedString,
+    Color, ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString,
     platform::{Key, PointerEventButton, WindowEvent},
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -162,6 +162,119 @@ fn guides_pull_a_dragged_object_to_the_others() {
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: alt });
     near(ui.get_selection().left, 104.);
+}
+
+#[test]
+fn guides_pull_the_side_that_is_dragged() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    // The right side, four pixels short of the left edge of the third one.
+    click(&ui, 350., 130.);
+    drag(&ui, 400., 130., 196., 0.);
+    let s = ui.get_selection();
+    assert_eq!((s.left, s.w, s.h), (300., 300., 60.));
+    // The left side of it, near the width of the others.
+    ui.invoke_action(Command::Undo);
+    ui.invoke_bounds(300., 300., 140., 60.);
+    drag(&ui, 300., 330., 37., 0.);
+    let s = ui.get_selection();
+    assert_eq!((s.left, s.w), (340., 100.), "the right side stays");
+}
+
+#[test]
+fn objects_are_mirrored_and_get_one_size() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    assert!(!ui.get_selection().flippable);
+    click(&ui, 650., 130.);
+    ui.invoke_bounds(600., 100., 150., 90.);
+    assert!(ui.get_selection().flippable);
+    ui.invoke_action(Command::FlipAcross);
+    assert!(ui.get_can_undo() && ui.get_error().is_empty());
+    // The one that was chosen first gives its size, wherever it is.
+    shift_click(&ui, 150., 130.);
+    shift_click(&ui, 350., 130.);
+    ui.invoke_action(Command::SameSize);
+    for (x, left) in [(150., 100.), (350., 300.), (650., 600.)] {
+        ui.invoke_hit(900., 500.);
+        ui.invoke_hit(x, 130.);
+        let s = ui.get_selection();
+        assert_eq!((s.left, s.top, s.w, s.h), (left, 100., 150., 90.));
+    }
+    ui.invoke_hit(900., 500.);
+    ui.invoke_action(Command::TextBox);
+    assert!(!ui.get_selection().flippable);
+}
+
+/// Where the guides are, the upright ones first.
+fn guides(ui: &EditorWindow) -> Vec<(bool, f32)> {
+    let mut guides: Vec<_> = ui.get_guides().iter().map(|g| (g.upright, g.at)).collect();
+    guides.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.total_cmp(&b.1)));
+    guides
+}
+
+#[test]
+fn guides_of_the_user_with_the_pointer_and_the_keyboard() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    let f9 = || press(&ui, &[Key::Alt.into(), Key::F9.into()]);
+    f9();
+    assert!(ui.get_guides_shown());
+    assert_eq!(guides(&ui), [(true, 480.), (false, 270.)]);
+    // They pull the objects that are dragged.
+    drag(&ui, 150., 130., 0., 144.);
+    assert_eq!(ui.get_selection().top, 240., "its middle is on the guide");
+    drag(&ui, 150., 270., 0., 26.);
+    assert_eq!(ui.get_selection().top, 270., "its top is on the guide");
+    // A guide is dragged where no object is, onto a whole number.
+    drag(&ui, 480., 400., 60.4, 30.);
+    assert_eq!(guides(&ui), [(true, 540.), (false, 270.)]);
+    // Now it has the keyboard.
+    press(&ui, &[Key::RightArrow.into()]);
+    ctrl(&ui, &SharedString::from(Key::LeftArrow));
+    assert_eq!(guides(&ui)[0], (true, 547.));
+    press(&ui, &[Key::Tab.into()]);
+    press(&ui, &[Key::DownArrow.into()]);
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
+    press(&ui, &[Key::Delete.into()]);
+    assert_eq!(guides(&ui), [(true, 547.)]);
+    ctrl(&ui, "z");
+    assert_eq!(guides(&ui).len(), 2);
+    // Off the slide, a guide goes.
+    drag(&ui, 547., 400., 440., 0.);
+    assert_eq!(guides(&ui), [(false, 278.)]);
+    f9();
+    assert!(!ui.get_guides_shown());
+    assert_eq!(guides(&ui).len(), 1, "hidden, not gone");
+    // Escape gives the keys back to the slide.
+    ui.invoke_palette_run(136);
+    assert!(ui.get_guides_shown());
+    assert_eq!(guides(&ui)[0], (true, 480.));
+    press(&ui, &[Key::Escape.into()]);
+    ui.invoke_action(Command::Blank);
+    press(&ui, &[Key::Home.into()]);
+    assert_eq!(ui.get_current(), 0);
+}
+
+#[test]
+fn a_guide_comes_out_of_the_ruler() {
+    let ui = window(&Memory::default());
+    let (alt, shift) = (Key::Alt.into(), Key::Shift.into());
+    press(&ui, &[alt, shift, Key::F9.into()]);
+    assert!(ui.get_ruler());
+    // The slides pane is 224 wide.
+    let (left, top) = (224., ui.get_workspace_y() + 46.);
+    // From the ruler above to 200 below the top of the slide.
+    let from = top + 10. - 149.;
+    drag(&ui, 300., from, 0., 200.3 - from);
+    assert_eq!(guides(&ui), [(false, 200.)]);
+    let from = left + 10. - 352.;
+    drag(&ui, from, 300., 120.2 - from, 0.);
+    assert_eq!(guides(&ui), [(true, 120.), (false, 200.)]);
+    // Let go beside the slide, there is none.
+    drag(&ui, from, 300., 40., 0.);
+    assert_eq!(guides(&ui).len(), 2);
+    assert!(ui.get_guides_shown());
 }
 
 #[test]

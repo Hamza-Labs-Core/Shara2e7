@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     edit::{
-        EditableSlide, ElementKind, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
+        EditableSlide, ElementKind, Flip, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
         ShapeKind, SlideElement, TextParagraph, valid_paragraphs,
     },
@@ -247,6 +247,10 @@ impl<'a> Reader<'a> {
             ext.px("cy").max(THIN),
         );
         let mut rotation_deg = xf.num("rot", 0.) / 60000.;
+        let flip = Flip {
+            across: !hidden && xf.yes("flipH"),
+            down: !hidden && xf.yes("flipV"),
+        };
         if hidden {
             bounds = Box2::new(0., 0., 1., 1.);
             rotation_deg = 0.;
@@ -282,6 +286,7 @@ impl<'a> Reader<'a> {
             id: 0,
             bounds,
             rotation_deg,
+            flip,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
                 deck: self.deck.clone(),
@@ -289,6 +294,7 @@ impl<'a> Reader<'a> {
                 range: n.range(),
                 bounds,
                 rotation_deg,
+                flip,
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),

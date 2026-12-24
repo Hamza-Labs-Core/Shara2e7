@@ -15,8 +15,10 @@ mod arrange;
 mod case;
 mod cells;
 mod find;
+mod flip;
 mod fragment;
 mod grid;
+mod guides;
 mod part;
 mod picture;
 mod table;
@@ -30,8 +32,11 @@ pub use arrange::{Align, Stack};
 pub use case::{Case, change_case, has_case, next_case};
 pub use cells::CellText;
 pub use find::{Found, Spot};
+pub use flip::Flip;
 pub use fragment::{Arrived, Copied, Design};
 pub use grid::{Grid, GridError};
+pub(crate) use guides::Guides;
+pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 pub(crate) use table::{Looks, relook};
@@ -895,6 +900,7 @@ pub struct SlideElement {
     pub id: u64,
     pub bounds: Box2,
     pub rotation_deg: f32,
+    pub flip: Flip,
     /// The groups the element is in, from the outermost to its own. Elements
     /// of a group are next to each other in the order of the slide.
     pub groups: Vec<u64>,
@@ -993,6 +999,7 @@ fn missed(number: u64) -> (Option<u64>, String) {
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
     slides: Vec<EditableSlide>,
+    guides: Vec<Guide>,
     revision: u64,
     bytes: usize,
 }
@@ -1005,6 +1012,7 @@ pub struct DeckSession {
     width: f32,
     height: f32,
     slides: Vec<EditableSlide>,
+    pub(crate) guides: Guides,
     next_id: u64,
     revision: u64,
     next_revision: u64,
@@ -1053,6 +1061,7 @@ impl DeckSession {
         copy.slides[0] = self.slide(index).context("invalid slide")?.clone();
         copy.next_id = self.next_id;
         copy.origin = self.origin.clone();
+        copy.guides = self.guides.clone();
         copy.group_origins = self.group_origins.clone();
         Ok(copy)
     }
@@ -1154,6 +1163,7 @@ impl DeckSession {
                     let id = session.add_element(i, el.bounds, el.kind)?;
                     let new = session.slides[i].element_mut(id)?;
                     new.rotation_deg = el.rotation_deg;
+                    new.flip = el.flip;
                     new.groups = el.groups;
                 }
                 Ok(())
@@ -1182,6 +1192,9 @@ impl DeckSession {
                     },
                 )?;
             }
+        }
+        if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
+            session.guides = crate::keep::guides(parts);
         }
         session.importing = false;
         session.import_flattened = held.contains(&Held::Picture);
@@ -1275,6 +1288,7 @@ impl DeckSession {
             width,
             height,
             slides: Vec::new(),
+            guides: Guides::default(),
             next_id: 1,
             revision: 0,
             next_revision: 1,
@@ -1347,6 +1361,7 @@ impl DeckSession {
             }
         }
         self.slides = prev.slides;
+        self.guides.lines = prev.guides;
         self.revision = prev.revision;
         self.trim_history();
         true
@@ -1368,6 +1383,7 @@ impl DeckSession {
             }
         }
         self.slides = next.slides;
+        self.guides.lines = next.guides;
         self.revision = next.revision;
         self.trim_history();
         true
@@ -1516,6 +1532,7 @@ impl DeckSession {
                 id: 0,
                 bounds,
                 rotation_deg: 0.,
+                flip: Flip::default(),
                 groups: vec![],
                 kind,
                 origin: Origin::default(),
@@ -1980,6 +1997,7 @@ impl DeckSession {
             id,
             bounds,
             rotation_deg: 0.0,
+            flip: Flip::default(),
             groups: vec![],
             origin: Origin::default(),
             keep_look: false,
@@ -2188,6 +2206,7 @@ impl DeckSession {
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
             slides: self.slides.clone(),
+            guides: self.guides.lines.clone(),
             revision: self.revision,
             bytes,
         }

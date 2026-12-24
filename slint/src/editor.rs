@@ -22,6 +22,7 @@ mod cells;
 mod finder;
 mod fonts;
 mod format;
+mod guides;
 mod lists;
 mod objects;
 mod on_slide;
@@ -67,6 +68,8 @@ struct State {
     /// The chosen objects, and the one of them when it is alone.
     chosen: Vec<u64>,
     selected: Option<u64>,
+    /// The one that was chosen first gives the size to the others.
+    lead: Option<u64>,
     /// The pointer went down on something that was already chosen.
     held: bool,
     /// Slides chosen together with the one on show.
@@ -275,7 +278,10 @@ impl State {
                 } => {
                     s.picture = true;
                     s.locked = *lock_ratio;
-                    s.picture_key = format!("{:p}", bytes.as_ptr()).into();
+                    let flip = el.flip;
+                    s.picture_key =
+                        format!("{:p} {} {}", bytes.as_ptr(), flip.across, flip.down).into();
+                    let crop = crop.seen(flip);
                     (s.crop_left, s.crop_top) = (crop.left, crop.top);
                     (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
                     description = alt;
@@ -304,6 +310,8 @@ impl State {
         }
         ui.set_body(text.into());
         ui.set_description(description.into());
+        s.flippable = self.current().can_flip(&self.chosen);
+        self.sync_guides(ui);
         s.cased = self.has_case();
         s.spaceable = self.can_space();
         s.list_number = self.list_number();
@@ -497,7 +505,8 @@ impl State {
             | EqualRows | EqualColumns => self.table_action(cmd)?,
             Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
-            | ObjectBottom | SpreadAcross | SpreadDown => self.arrange(cmd, on_slide)?,
+            | ObjectBottom | SpreadAcross | SpreadDown | FlipAcross | FlipDown | SameWidth
+            | SameHeight | SameSize => self.arrange(cmd, on_slide)?,
             _ => {
                 self.first_text().context("expected text")?;
                 if let Some(case) = self.case_of(cmd) {
@@ -813,6 +822,7 @@ fn editor_internal(
         index: 0,
         chosen: vec![],
         selected: None,
+        lead: None,
         held: false,
         marks: vec![],
         cell: (0, 0),
@@ -1033,6 +1043,7 @@ fn editor_internal(
     let clipboard = Rc::new(RefCell::new(clipboard));
     lists::install(&ui, &state, &clipboard);
     objects::install(&ui, &state, clipboard);
+    guides::install(&ui, &state);
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     crate::dark::install(&ui);

@@ -902,11 +902,17 @@ impl ContextP<'_> {
             // Text in mirrored shapes is not mirrored itself, so its lines are
             // not where the shape is taken.
             let mirrored = |tr: Transform| tr.sx * tr.sy - tr.kx * tr.ky < 0.;
-            if mirrored(tr) || mirrored(parent) {
+            // Left and right changed places: the text only turns with the shape.
+            let by = if n.tag() != "grpSp" && xf.yes("flipH") && !xf.yes("flipV") {
+                Transform::from_rotate_at(xf.num("rot", 0.) / 60000., cx, cy)
+            } else {
+                tr
+            };
+            if mirrored(by) || mirrored(parent) {
                 s.lines.truncate(line_start);
             }
             for line in &mut s.lines[line_start..] {
-                line.turn(tr);
+                line.turn(by);
             }
             if !tr.is_identity() {
                 if let Some(mid) = text_start.filter(|_| xf.yes("flipH") || xf.yes("flipV")) {
