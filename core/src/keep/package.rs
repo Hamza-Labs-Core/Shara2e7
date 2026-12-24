@@ -246,6 +246,9 @@ pub(super) struct Package<'a> {
     pub(super) sites: HashMap<(usize, String), String>,
     pub(super) away: super::Places,
     masters: Vec<String>,
+    /// The numbers the table styles of other presentations have in this one, by
+    /// the slide whose look they keep. None for those without a description.
+    pub(super) styles: HashMap<(usize, String, String), Option<String>>,
     reachable: HashSet<String>,
     /// The slide that is being written, by its place.
     pub(super) slide: Option<usize>,
@@ -290,6 +293,7 @@ impl<'a> Package<'a> {
             sites: HashMap::new(),
             away: super::Places::new(),
             masters: vec![],
+            styles: HashMap::new(),
             reachable,
             slide: None,
             lost: vec![],
@@ -468,6 +472,16 @@ impl<'a> Package<'a> {
         }
         if !rels.is_empty() {
             self.set_relations(&path, &rels)?;
+        }
+        if !self.is_base(deck)
+            && matches!(role, "slideMaster" | "slideLayout")
+            && let Ok(xml) = std::str::from_utf8(bytes)
+        {
+            // They can have tables too.
+            let dressed = self.dress_tables(xml.to_owned(), deck, None)?;
+            if dressed != xml {
+                self.parts.insert(path.clone(), dressed.into_bytes().into());
+            }
         }
         if role == "slideMaster" {
             self.masters.push(path.clone());
