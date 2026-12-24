@@ -334,10 +334,11 @@ fn a_copied_title_keeps_its_spacing() {
         master.into(),
         format!("{start}<p:titleStyle>{title}").into_bytes(),
     );
-    let xml =
-        text(&parts, slide).replacen("<p:nvPr/>", r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#, 1);
-    assert!(xml.contains("<p:ph "), "{xml}");
-    parts.insert(slide.into(), xml.into_bytes());
+    let xml = text(&parts, slide).to_owned();
+    let (start, object) = xml.split_once("<p:sp>").unwrap();
+    let object = object.replacen("<p:nvPr/>", r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#, 1);
+    assert!(object.contains("<p:ph "), "{xml}");
+    parts.insert(slide.into(), format!("{start}<p:sp>{object}").into_bytes());
     let mut s = read(&parts);
     assert_eq!(runs(&s, 0)[0].spacing, -150);
     let title = s.slides()[0].elements[0].id;
