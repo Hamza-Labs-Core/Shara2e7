@@ -53,7 +53,7 @@ fn list_tag(mark: Mark, count: Option<u32>) -> (String, &'static str) {
             Mark::Sign('•') | Mark::Other | Mark::None => "disc".into(),
             Mark::Sign('○') => "circle".into(),
             Mark::Sign('▪') => "square".into(),
-            Mark::Sign(c) if matches!(c, '"' | '\'' | '\\' | '<' | '>' | '&') => "disc".into(),
+            Mark::Sign('"' | '\'' | '\\' | '<' | '>' | '&') => "disc".into(),
             Mark::Sign(c) => format!("'{c} '"),
             Mark::Number(..) => unreachable!("handled above"),
         };

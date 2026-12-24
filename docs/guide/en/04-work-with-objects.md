@@ -122,7 +122,7 @@ A row becomes higher when its text needs more room. When a table is selected tog
 - Latin and Arabic letters each have their own font. Click the name under **Latin font** or **Arabic font** in the inspector. All the fonts of this computer are in the list. Type a part of the name to find one, then click it, or choose it with the arrow keys and press <kbd>Enter</kbd>. To use a name that is not in the list, type all of it and press <kbd>Enter</kbd>. A font for Chinese, Japanese or Korean text stays as it is.
 - Click **Text right to left** or **Text left to right** for the direction.
 - Click **Align right**, **Align center**, **Align left** or **Justify**. Justified text fills the whole width of its lines.
-- Click **Bulleted list** to turn bullets on or off. For numbers and other signs, see [Lists](#lists).
+- Click **Bulleted list** to turn bullets on or off. For numbers and other signs, see [Lists](04-work-with-objects.md#lists).
 
 ## Lists
 
