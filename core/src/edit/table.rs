@@ -65,9 +65,10 @@ fn add(slots: &mut Vec<Slot>, at: usize, count: usize, like: usize, limit: usize
         "no such place in the table"
     );
     ensure!(
-        count > 0 && count <= limit.saturating_sub(slots.len()),
-        "table size limit exceeded"
+        count == 0 || count <= limit.saturating_sub(slots.len()),
+        GridError::TooLarge
     );
+    ensure!(count > 0, "nothing to add");
     slots.splice(at..at, vec![Slot::New(like); count]);
     Ok(())
 }
@@ -359,8 +360,20 @@ impl ElementKind {
 }
 
 impl DeckSession {
-    /// Change the rows or columns of a table, as one step.
+    /// Change the rows or columns of a table, as one step. More of them than
+    /// the slide can hold are refused with [`GridError::TooLarge`].
     pub fn edit_table(&mut self, slide_index: usize, id: u64, edit: TableEdit) -> Result<()> {
+        let more = matches!(
+            edit,
+            TableEdit::AddRows { .. } | TableEdit::AddColumns { .. }
+        );
+        if !more {
+            return self.change_table(slide_index, id, edit);
+        }
+        self.sized(slide_index, |deck| deck.change_table(slide_index, id, edit))
+    }
+
+    fn change_table(&mut self, slide_index: usize, id: u64, edit: TableEdit) -> Result<()> {
         let slide = self
             .slide(slide_index)
             .context("slide index out of range")?;

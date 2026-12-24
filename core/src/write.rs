@@ -171,6 +171,24 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     pack(session, &assemble(session)?)
 }
 
+/// Whether a presentation is small enough to be saved and shown: the checks of
+/// a save, without the work of making a file.
+pub(crate) fn check_size(session: &DeckSession) -> Result<()> {
+    let parts = assemble(session)?;
+    let opened = session.origin.as_ref();
+    check_parts(&parts, opened.and_then(crate::Deck::parts))?;
+    // What could not be drawn when it was opened can't be drawn now either.
+    if opened.is_some_and(crate::Deck::any_truncated) {
+        return Ok(());
+    }
+    let deck = crate::from_parts(parts)?;
+    for idx in 0..deck.len() {
+        let slide = deck.slide(idx).context("the slide can't be read")?;
+        ensure!(!slide.truncated, "the slide is more than can be drawn");
+    }
+    Ok(())
+}
+
 /// The presentation for the clipboard: without the properties of the file,
 /// which are nobody else's business. Also tells what does not come along when
 /// the slides at `away` are not in it.

@@ -537,7 +537,13 @@ pub(super) fn install(
         }
         let rtl = ui.get_ui_rtl();
         // A spreadsheet brings a picture of its cells too.
-        let grid = cells::copied(clipboard.borrow_mut().as_mut());
+        let grid = match cells::copied(clipboard.borrow_mut().as_mut()) {
+            Ok(grid) => grid,
+            Err(error) => {
+                let (ar, en) = cells::refusal(error);
+                return say(&ui, ar, en);
+            }
+        };
         if let Some(grid) = grid
             && (grid.sure || shared.borrow().in_table())
         {

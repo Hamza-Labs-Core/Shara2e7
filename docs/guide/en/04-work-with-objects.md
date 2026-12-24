@@ -106,10 +106,10 @@ A merged cell stays merged when you add or delete rows and columns inside it. <k
 
 Copy the cells in Excel, LibreOffice Calc or Google Sheets, then press <kbd>Ctrl+V</kbd> on the slide.
 
-- With no table selected, you get a new table. If its first letter is Arabic, it starts at the right.
+- With no table selected, you get a new table. If its first letter is Arabic, it starts at the right. If it has only numbers, it follows the language of the window.
 - In a selected table, the text goes in from the chosen cell on and replaces what is there. The table gets the rows and columns that are missing.
 
-Only the text comes along. The cells of your table keep their look, and colors, formulas and column widths stay in the spreadsheet. A table can have up to 256 rows and 64 columns. Text cannot go into places that a merged cell covers.
+Only the text comes along. The cells of your table keep their look, and colors, formulas and column widths stay in the spreadsheet. A table has at most 256 rows and at most 64 columns, but a slide cannot hold a table that is that large both ways. What else is on the slide counts too. If it is too much, Shara2e7 says so and changes nothing. Text cannot go into places that a merged cell covers.
 
 ## Format text
 

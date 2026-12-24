@@ -6,6 +6,7 @@ use shara2e7_core::{
         DeckSession, ElementKind, Grid, GridError, Merged, NARROWEST_COLUMN, SlideAspect,
         TableCell, TableEdit, TableRow,
     },
+    write::write_pptx_bytes,
 };
 
 #[cfg(not(feature = "bundled-fonts"))]
@@ -18,7 +19,8 @@ fn page(rows: usize, cells: usize) -> String {
 }
 
 fn grid(html: Option<&str>, text: &str) -> Option<Vec<Vec<String>>> {
-    Grid::from_clipboard(html, text).map(|grid| grid.rows)
+    let grid = Grid::from_clipboard(html, text).unwrap();
+    grid.map(|grid| grid.rows)
 }
 
 #[test]
@@ -34,6 +36,35 @@ fn a_copy_from_a_spreadsheet_is_read() {
     assert_eq!(rows, [["\"5", "6"]]);
     // The last cell of all is empty.
     assert_eq!(grid(None, "a\t").unwrap(), [["a", ""]]);
+}
+
+/// A quote sign alone stands for "the same as above", or for inches.
+#[test]
+fn a_lone_quote_sign_is_one_of_the_text() {
+    let text = "Port\tDay\r\n\"\t2\r\n\"\t3\r\n";
+    let rows = grid(Some(&page(3, 2)), text).unwrap();
+    assert_eq!(rows, [["Port", "Day"], ["\"", "2"], ["\"", "3"]]);
+    // Without a table to compare with, rows of one length decide.
+    let rows = grid(None, "Port\tDay\n\"\t2\nx\t\"").unwrap();
+    assert_eq!(rows, [["Port", "Day"], ["\"", "2"], ["x", "\""]]);
+    // A cell in quotes is still one cell.
+    let rows = grid(Some(&page(2, 2)), "\"a\nb\"\t1\n\"\t2\n").unwrap();
+    assert_eq!(rows, [["a\nb", "1"], ["\"", "2"]]);
+    // Excel adds a row that does not show.
+    let html = page(2, 2).replace(
+        "</Table>",
+        "<tr height=0 style='display: none'></tr></Table>",
+    );
+    let rows = grid(Some(&html), "\"\t1\n\"\t2\n").unwrap();
+    assert_eq!(rows, [["\"", "1"], ["\"", "2"]]);
+}
+
+#[test]
+fn too_much_text_says_so() {
+    let text = "word\tword\n".repeat(40_000);
+    let error = Grid::from_clipboard(Some(&page(1, 2)), &text).unwrap_err();
+    assert_eq!(error, GridError::TooLarge);
+    assert_eq!(grid(None, &text), None);
 }
 
 #[test]
@@ -54,14 +85,11 @@ fn other_text_is_no_table() {
     // Text around the table of a page.
     assert_eq!(grid(Some(&page(1, 2)), "Title\na\tb\n"), None);
     // Tabs alone can be something else.
-    assert!(!Grid::from_clipboard(None, "a\tb").unwrap().sure);
-    assert!(
-        Grid::from_clipboard(Some(&page(1, 2)), "a\tb")
-            .unwrap()
-            .sure
-    );
+    let sure = |html| Grid::from_clipboard(html, "a\tb").unwrap().unwrap().sure;
+    assert!(!sure(None));
+    assert!(sure(Some(&page(1, 2))));
     // A tag that only starts like the one of a table.
-    assert!(!Grid::from_clipboard(Some("<tablet>"), "a\tb").unwrap().sure);
+    assert!(!sure(Some("<tablet>")));
 }
 
 /// Three rows of 40 and three columns of 100. "Both" is over the last two
@@ -217,4 +245,54 @@ fn a_line_between_two_columns_moves() {
             assert!(deck.edit_table(0, id, line(at, by)).is_err());
         }
     }
+}
+
+/// What a table takes in can be saved, or it is refused and nothing changes.
+#[test]
+fn a_table_is_never_too_large_to_be_saved() {
+    let large = cells(&[&["1"; 20] as &[&str]; 250]);
+    let refused = |error: anyhow::Error| {
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&GridError::TooLarge),
+            "{error:?}"
+        );
+    };
+    let (mut one, _) = deck(false);
+    if let Err(error) = one.add_grid(0, &large, false) {
+        refused(error);
+        assert_eq!(one.slides()[0].elements.len(), 1);
+    }
+    write_pptx_bytes(&one).unwrap();
+    let (mut other, id) = deck(false);
+    let was = words(&other, id);
+    if let Err(error) = other.fill_cells(0, id, (0, 0), &cells(&[&["1"; 20] as &[&str]; 250])) {
+        refused(error);
+        assert_eq!(words(&other, id), was);
+    }
+    write_pptx_bytes(&other).unwrap();
+
+    // The same for rows and columns that are added.
+    let (mut deck, id) = deck(false);
+    let rows = TableEdit::AddRows {
+        at: 3,
+        count: 247,
+        like: 2,
+    };
+    deck.edit_table(0, id, rows).unwrap();
+    let error = loop {
+        let count = table(&deck, id).0.len();
+        assert!(count < 60, "the slide is never full");
+        let more = TableEdit::AddColumns {
+            at: count,
+            count: 8,
+            like: 0,
+        };
+        if let Err(error) = deck.edit_table(0, id, more) {
+            assert_eq!(table(&deck, id).0.len(), count, "nothing changed");
+            break error;
+        }
+    };
+    refused(error);
+    write_pptx_bytes(&deck).unwrap();
 }

@@ -20,7 +20,8 @@ pub(super) fn at(el: &SlideElement, x: f32, y: f32) -> (usize, usize) {
     let b = el.bounds;
     let mut dx = if *rtl { b.x + b.w - x } else { x - b.x };
     let mut dy = y - b.y;
-    let mut cell = (0, 0);
+    // What is beyond the last line, by a rounding error, is in the last cell.
+    let mut cell = (rows.len().max(1) - 1, col_widths.len().max(1) - 1);
     for (i, w) in col_widths.iter().enumerate() {
         dx -= w;
         if dx <= 0. {
@@ -40,42 +41,48 @@ pub(super) fn at(el: &SlideElement, x: f32, y: f32) -> (usize, usize) {
 
 /// The cells on the clipboard, when a spreadsheet or a table of another app is
 /// there.
-pub(super) fn copied(clipboard: &mut dyn Clipboard) -> Option<Grid> {
+pub(super) fn copied(clipboard: &mut dyn Clipboard) -> Result<Option<Grid>, GridError> {
     let html = clipboard.html().ok().flatten();
     // Objects of this app come with all they have.
     if html.as_deref().is_some_and(DeckSession::is_copied) {
-        return None;
+        return Ok(None);
     }
-    let text = clipboard.text().ok().flatten()?;
+    let Some(text) = clipboard.text().ok().flatten() else {
+        return Ok(None);
+    };
     Grid::from_clipboard(html.as_deref(), &text)
+}
+
+/// Why cells do not go in, in Arabic and in English.
+pub(super) fn refusal(error: GridError) -> (&'static str, &'static str) {
+    match error {
+        GridError::Merged => (
+            "توجد خلية مدمجة في مكان اللصق. اختر خلية أخرى.",
+            "There is a merged cell in the way. Choose another cell.",
+        ),
+        GridError::TooLarge => (
+            "هذا أكثر مما تتسع له شريحة. جرّب عددًا أقل من الصفوف أو الأعمدة.",
+            "That is more than one slide can hold. Try fewer rows or columns.",
+        ),
+    }
 }
 
 /// Paste cells, and say why when they do not go in.
 pub(super) fn paste(ui: &EditorWindow, state: &SharedState, grid: &Grid) -> bool {
     let rtl = ui.get_ui_rtl();
-    let mut refused = None;
+    let mut known = true;
     let done = update(ui, state, true, |s| {
         s.paste_cells(grid, rtl).inspect_err(|error| {
             tracing::info!(%error, "cells refused");
-            refused = error.downcast_ref().copied();
+            known = error.downcast_ref::<GridError>().is_some();
         })
     });
-    if !done {
-        let (ar, en) = match refused {
-            Some(GridError::Merged) => (
-                "توجد خلية مدمجة في مكان اللصق. اختر خلية أخرى.",
-                "There is a merged cell in the way. Choose another cell.",
-            ),
-            Some(GridError::TooLarge) => (
-                "لا يتسع الجدول لأكثر من 256 صفًا و64 عمودًا.",
-                "A table can't have more than 256 rows and 64 columns.",
-            ),
-            None => (
-                "تعذّر اللصق. قد لا تتسع الشريحة أو العرض للمزيد.",
-                "Could not paste. The slide or the presentation may be full.",
-            ),
-        };
-        objects::say(ui, ar, en);
+    if !done && !known {
+        objects::say(
+            ui,
+            "تعذّر اللصق. قد لا تتسع الشريحة أو العرض للمزيد.",
+            "Could not paste. The slide or the presentation may be full.",
+        );
     }
     done
 }
@@ -405,7 +412,11 @@ impl State {
         ];
         let found = lines
             .into_iter()
-            .filter(|(_, line, _, far)| *line > 0 && *far <= within)
+            .filter(|(which, line, _, far)| {
+                // The middle of a small cell stays free to move the table.
+                let size = if *which == 1 { b.w } else { b.h };
+                *line > 0 && *far <= within.min(size / 4.)
+            })
             .min_by(|a, b| a.3.total_cmp(&b.3));
         let Some((which, line, place, _)) = found else {
             return none;

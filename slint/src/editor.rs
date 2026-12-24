@@ -668,15 +668,17 @@ fn update(
     let hint = s.hint.take();
     s.sync(ui);
     drop(s);
-    if result.is_err() {
-        ui.set_error(
-            if ui.get_ui_rtl() {
-                "تعذّر تطبيق التعديل. تحقّق من القيم وحدود الشريحة."
-            } else {
-                "Could not apply edit. Check the values and slide limits."
-            }
-            .into(),
-        );
+    if let Err(error) = &result {
+        let (ar, en) = error
+            .downcast_ref::<shara2e7_core::edit::GridError>()
+            .map_or(
+                (
+                    "تعذّر تطبيق التعديل. تحقّق من القيم وحدود الشريحة.",
+                    "Could not apply edit. Check the values and slide limits.",
+                ),
+                |error| cells::refusal(*error),
+            );
+        ui.set_error(if ui.get_ui_rtl() { ar } else { en }.into());
     } else {
         let rtl = ui.get_ui_rtl();
         let hint = hint.map(|(ar, en)| if rtl { ar } else { en });

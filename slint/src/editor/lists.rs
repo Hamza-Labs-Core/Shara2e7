@@ -285,7 +285,14 @@ pub(super) fn install(
         };
         // Cells go into the cells of a table. One alone is only its text.
         if shared.borrow().in_table() {
-            let grid = cells::copied(board.borrow_mut().as_mut());
+            let grid = match cells::copied(board.borrow_mut().as_mut()) {
+                Ok(grid) => grid,
+                Err(error) => {
+                    let (ar, en) = cells::refusal(error);
+                    objects::say(&ui, ar, en);
+                    return true;
+                }
+            };
             if let Some(grid) = grid.filter(|grid| grid.sure && grid.single().is_none()) {
                 if cells::paste(&ui, &shared, &grid) {
                     // The chosen cells show now, and nobody writes in one.

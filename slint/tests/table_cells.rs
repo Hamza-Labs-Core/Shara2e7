@@ -237,7 +237,7 @@ fn cells_go_into_the_chosen_table() {
     paste(&ui);
     assert_eq!(
         ui.get_error(),
-        "A table can't have more than 256 rows and 64 columns."
+        "That is more than one slide can hold. Try fewer rows or columns."
     );
     assert_eq!(read(&ui, 1, 1, (3, 3)), "");
 }

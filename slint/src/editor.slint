@@ -1463,7 +1463,11 @@ export component EditorWindow inherits Window {
                                 && !root.locked && !root.cropping && self.has-hover && !self.pressed
                                 ? root.table-line((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 4px / stage.unit)
                                 : { which: 0, line: 0, at: 0, least: 0, most: 0 };
-                            property <int> line-kind: self.pressed ? self.lining.which : self.near-line.which;
+                            // Over a handle, a press resizes the table.
+                            property <bool> on-handle: (abs(abs(self.rx) - root.selection.w / 2) * stage.unit <= 6px
+                                    && (abs(self.ry) * stage.unit <= 6px || abs(abs(self.ry) - root.selection.h / 2) * stage.unit <= 6px))
+                                || (abs(abs(self.ry) - root.selection.h / 2) * stage.unit <= 6px && abs(self.rx) * stage.unit <= 6px);
+                            property <int> line-kind: self.pressed ? self.lining.which : self.on-handle ? 0 : self.near-line.which;
                             property <float> lined: clamp(self.lining.at + (self.lining.which == 1 ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) / stage.unit,
                                 self.lining.least, self.lining.most);
                             property <bool> line-dragged: self.lining.which != 0

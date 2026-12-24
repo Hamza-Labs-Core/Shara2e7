@@ -15,6 +15,7 @@ const MOST_TEXT: usize = 4 * MAX_SLIDE_BODY_TEXT_BYTES;
 pub enum GridError {
     /// A merged cell is where some of the text would go.
     Merged,
+    /// More than a table or the slide it is on can hold.
     TooLarge,
 }
 
@@ -22,7 +23,7 @@ impl std::fmt::Display for GridError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Merged => "a merged cell is in the way",
-            Self::TooLarge => "table size limit exceeded",
+            Self::TooLarge => "more than the slide can hold",
         })
     }
 }
@@ -41,28 +42,51 @@ impl Grid {
     /// The cells of a copy from Excel, LibreOffice, Google Sheets or a table
     /// of a page. All of them write each row as a line with tabs in it, and a
     /// table as HTML. None when it is another text.
-    pub fn from_clipboard(html: Option<&str>, text: &str) -> Option<Self> {
-        if text.len() > MOST_TEXT {
-            return None;
-        }
-        let rows = cells(text);
-        let across = rows.first()?.len();
-        if rows.iter().any(|row| row.len() != across)
-            || rows.iter().flatten().all(|cell| cell.trim().is_empty())
-        {
-            return None;
-        }
+    pub fn from_clipboard(html: Option<&str>, text: &str) -> Result<Option<Self>, GridError> {
         let html = html.map(str::to_ascii_lowercase).unwrap_or_default();
+        let tables = tags(&html, "table").count();
+        if text.len() > MOST_TEXT {
+            // Without a table, it is only a long text.
+            return if tables > 0 {
+                Err(GridError::TooLarge)
+            } else {
+                Ok(None)
+            };
+        }
+        // Excel can add a row that does not show, and it can copy hidden ones.
+        let all = tags(&html, "tr").count();
+        let seen = tags(&html, "tr").filter(|tag| {
+            let tag: String = tag.chars().filter(|c| !c.is_whitespace()).collect();
+            !tag.contains("display:none")
+        });
+        let seen = seen.count();
+        let as_long = |rows: &[Vec<String>]| [all, seen].contains(&rows.len());
+        let mut rows = cells(text, true);
+        // A sign for inches or "the same as above" opens no cell in quotes.
+        if text.contains('"') {
+            let plain = cells(text, false);
+            let better = if tables == 1 {
+                !(even(&rows) && as_long(&rows)) && even(&plain) && as_long(&plain)
+            } else {
+                !even(&rows)
+            };
+            if better {
+                rows = plain;
+            }
+        }
+        if !even(&rows) || rows.iter().flatten().all(|cell| cell.trim().is_empty()) {
+            return Ok(None);
+        }
+        let across = rows[0].len();
         let sure = if across > 1 {
-            count(&html, "table") > 0
+            tables > 0
         } else {
             // Text around a table has lines too. In one column, every line is
             // a row of the table.
-            count(&html, "table") == 1
-                && count(&html, "tr") == rows.len()
-                && count(&html, "td") + count(&html, "th") == rows.len()
+            let cells = tags(&html, "td").count() + tags(&html, "th").count();
+            tables == 1 && as_long(&rows) && [all, seen].contains(&cells)
         };
-        (sure || across > 1).then_some(Self { rows, sure })
+        Ok((sure || across > 1).then_some(Self { rows, sure }))
     }
 
     /// The one cell, if there are no others.
@@ -78,26 +102,37 @@ impl Grid {
     }
 }
 
-/// How often a tag starts in HTML in small letters.
-fn count(html: &str, tag: &str) -> usize {
+/// The attributes of each tag of this name in HTML in small letters.
+fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let ends = |c: char| c.is_ascii_whitespace() || c == '>' || c == '/';
     html.split('<')
         .skip(1)
-        .filter_map(|rest| rest.strip_prefix(tag))
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/'))
-        .count()
+        .filter_map(move |rest| rest.strip_prefix(name))
+        .filter(move |rest| rest.starts_with(ends))
+        .map(|rest| rest.split('>').next().unwrap_or(rest))
+}
+
+/// Whether there are rows, and each has as many cells as the others.
+fn even(rows: &[Vec<String>]) -> bool {
+    rows.first()
+        .is_some_and(|first| rows.iter().all(|row| row.len() == first.len()))
 }
 
 /// Lines with tabs as cells. A cell with a line break or a tab of its own is
-/// in quotes, and the quotes in it are double.
-fn cells(text: &str) -> Vec<Vec<String>> {
+/// in quotes, and the quotes in it are double. Without `quotes`, each quote is
+/// one of the text.
+fn cells(text: &str, quotes: bool) -> Vec<Vec<String>> {
     let mut rows = vec![];
     let mut row = vec![];
     let mut rest = text;
     while !rest.is_empty() || !row.is_empty() {
-        let (cell, after) = quoted(rest).unwrap_or_else(|| {
-            let end = rest.find(['\t', '\r', '\n']).unwrap_or(rest.len());
-            (rest[..end].to_owned(), &rest[end..])
-        });
+        let (cell, after) = Some(rest)
+            .filter(|_| quotes)
+            .and_then(quoted)
+            .unwrap_or_else(|| {
+                let end = rest.find(['\t', '\r', '\n']).unwrap_or(rest.len());
+                (rest[..end].to_owned(), &rest[end..])
+            });
         row.push(cell);
         if let Some(after) = after.strip_prefix('\t') {
             rest = after;
@@ -139,6 +174,27 @@ fn quoted(text: &str) -> Option<(String, &str)> {
 }
 
 impl DeckSession {
+    /// Make a table larger, as one step, and take it back when the slide could
+    /// not be saved with it. Everything on the slide counts.
+    pub(super) fn sized<T>(
+        &mut self,
+        slide_index: usize,
+        edits: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if self.importing {
+            // Part of a larger step, which is looked at when it is done.
+            return edits(self);
+        }
+        self.together(|deck| {
+            let done = edits(deck)?;
+            let slide = deck.single_slide(slide_index)?;
+            if let Err(error) = crate::write::check_size(&slide) {
+                return Err(error.context(GridError::TooLarge));
+            }
+            Ok(done)
+        })
+    }
+
     /// Write cells into a table, from one of its cells on, as one step. The
     /// table gets the rows and columns that are missing. Gives the first and
     /// the last cell that were written.
@@ -168,7 +224,7 @@ impl DeckSession {
         if end.0 > LIMIT.0 || end.1 > LIMIT.1 {
             bail!(GridError::TooLarge);
         }
-        self.together(|deck| {
+        self.sized(slide_index, |deck| {
             if end.0 > rows {
                 let edit = TableEdit::AddRows {
                     at: rows,
@@ -250,7 +306,7 @@ impl DeckSession {
             col_widths: vec![width / wide as f32; wide],
             rows,
         };
-        self.together(|deck| {
+        self.sized(slide_index, |deck| {
             let id = deck.add_element(slide_index, area, kind)?;
             deck.fill_cells(slide_index, id, (0, 0), grid)?;
             Ok(id)
