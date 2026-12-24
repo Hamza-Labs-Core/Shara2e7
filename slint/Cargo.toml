@@ -20,14 +20,12 @@ arboard={version="3.7",default-features=false,features=["image-data"]}
 image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp"]}
 # The Maktab chrome shared by every suite app: title bar, tokens, window
 # behaviour, suite switcher, command field and Snap Layouts. Desktop only: the
-# wasm32 core and render crates never depend on it.
+# wasm32 core takes only the rules for the arrow keys from it.
 maktab-kit={workspace=true,features=["winit","update","save","ooxml","files","settings","help"]}
 tracing.workspace=true
 # Reads the address of a link before the user is asked to open it.
 url="2"
-# Which way each letter of a line goes, and where a letter ends, for the arrow
-# keys. Slint has both already.
-unicode-bidi="0.3"
+# The words of a text. Slint has it already.
 unicode-segmentation="1"
 
 # A colour from the screen, with the tool that the system has for it.

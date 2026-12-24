@@ -3,8 +3,9 @@
 //! caret stands, where the chosen letters are, and which place is below the
 //! pointer. Places are bytes of its lines with a line break between them.
 use crate::{Box2, Slide, typography::TextLine};
+use maktab_kit::caret::{self, Rows};
 use nosos_text::Affinity;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 struct Row {
@@ -166,202 +167,30 @@ impl Written {
         line.placed(x, top, 0., line.height)
     }
 
-    /// Whether a row starts at the right.
-    fn starts_right(&self, row: usize) -> bool {
-        self.rows[row.min(self.rows.len() - 1)].line.line.rtl
-    }
-
-    /// The letter after some others of a row, from the left: its left and its
-    /// right side. None when there is no more, or when it is not shown: the
-    /// space where a line is broken.
-    fn letter(&self, row: usize, left: usize) -> Option<(usize, usize)> {
-        let row = self.rows.get(row)?;
-        let sides = row.line.line.carets.get(2 * left..2 * left + 2)?;
-        let [a, b] = [0, 1].map(|i| row.paragraph + sides[i].byte);
-        (a.min(b) < self.end(row)).then_some((a, b))
-    }
-
-    /// The spot over the next letter of the row to one side, and where the
-    /// letter starts in the text.
-    fn over(&self, from: Spot, right: bool) -> Option<(Spot, usize)> {
-        let row = self.rows.get(from.row)?;
-        let count = row.line.line.carets.len() / 2;
-        let mut left = from.left;
-        loop {
-            let letter = if right {
-                Some(left).filter(|left| *left < count)?
-            } else {
-                left.checked_sub(1)?
-            };
-            left = if right { left + 1 } else { letter };
-            if let Some((a, b)) = self.letter(from.row, letter) {
-                let at = if right { b } else { a };
-                return Some((Spot { at, left, ..from }, a.min(b)));
-            }
-        }
-    }
-
-    /// Where a row is entered that the caret comes to from the left, or else
-    /// from the right.
-    fn enter(&self, row: usize, from_left: bool) -> Spot {
-        let count = self.rows[row].line.line.carets.len() / 2;
-        let mut letters = 0..count;
-        let shown = |left: &usize| self.letter(row, *left).is_some();
-        let first = if from_left {
-            letters.find(shown)
-        } else {
-            letters.rfind(shown)
-        };
-        match first.and_then(|left| Some((left, self.letter(row, left)?))) {
-            Some((left, (at, _))) if from_left => Spot { at, row, left },
-            Some((left, (_, at))) => Spot {
-                at,
-                row,
-                left: left + 1,
-            },
-            None => {
-                let at = self.rows[row].range.start;
-                let left = self.left(row, at);
-                Spot { at, row, left }
-            }
-        }
-    }
-
-    /// The place of a spot at the outer side of a row. A number at the end of
-    /// an Arabic row is drawn from the left, so its left side is before its
-    /// first digit; but there the row ends for who reads it, and what is typed
-    /// goes on after the number. The same at the start of a row.
-    ///
-    /// A side that is the start or the end of the row anyway stays so, as in
-    /// an Arabic word in a paragraph from left to right. And who chooses
-    /// letters from an `anchor` gets all that the caret passed.
-    fn outer(&self, spot: Spot, anchor: Option<usize>) -> Spot {
-        let Some(row) = self.rows.get(spot.row) else {
-            return spot;
-        };
-        let side = |right| self.over(spot, right).is_none();
-        let (start, end) = (row.range.start, self.end(row));
-        if side(false) == side(true) || spot.at == start || spot.at == end {
-            return spot;
-        }
-        let at = if side(false) == row.line.line.rtl {
-            end
-        } else {
-            start
-        };
-        match anchor {
-            Some(from) if spot.at.abs_diff(from) >= at.abs_diff(from) => spot,
-            _ => Spot { at, ..spot },
-        }
-    }
-
-    /// Where the left or the right arrow brings the caret: over one letter, or
-    /// from the side of a row to the next row or the one before. `anchor` is
-    /// where the letters are chosen from, if they are.
-    ///
-    /// Rows can start at different sides. An arrow that comes to a row from the
-    /// one before goes over its letters and on to the one after, and the other
-    /// arrow goes all the way back. So `left_down` goes from step to step:
-    /// whether the left arrow goes down, once that is known.
+    /// Where the left or the right arrow brings the caret, by a letter or by a
+    /// word, and whether the left arrow goes down from there, for the next
+    /// step. `anchor` is where the letters are chosen from, if they are.
     pub fn beside(
         &self,
         from: Spot,
         right: bool,
+        word: bool,
         left_down: Option<bool>,
         anchor: Option<usize>,
     ) -> (Spot, Option<bool>) {
-        let (to, left_down) = self.next(from, right, left_down);
-        if to == from {
-            return (from, left_down);
-        }
-        (self.outer(to, anchor), left_down)
-    }
-
-    fn next(&self, from: Spot, right: bool, left_down: Option<bool>) -> (Spot, Option<bool>) {
-        if let Some((spot, _)) = self.over(from, right) {
-            return (spot, left_down);
-        }
-        let left_down = left_down.unwrap_or_else(|| self.starts_right(from.row));
-        let to = if right != left_down {
-            let next = from.row + 1;
-            if next < self.rows.len() {
-                Some(self.enter(next, right))
-            } else {
-                let below = self.below(self.rows.len() - 1, self.text.len());
-                (below && next == self.rows.len()).then(|| self.last_line())
-            }
-        } else {
-            let before = from.row.checked_sub(1);
-            before.map(|row| self.enter(row, right))
-        };
-        (to.unwrap_or(from), Some(left_down))
-    }
-
-    /// The same by a word: to its other side.
-    pub fn beside_word(
-        &self,
-        from: Spot,
-        right: bool,
-        left_down: Option<bool>,
-        anchor: Option<usize>,
-    ) -> (Spot, Option<bool>) {
-        let (to, left_down) = self.next_word(from, right, left_down);
-        if to == from {
-            return (from, left_down);
-        }
-        (self.outer(to, anchor), left_down)
-    }
-
-    fn next_word(
-        &self,
-        from: Spot,
-        right: bool,
-        mut left_down: Option<bool>,
-    ) -> (Spot, Option<bool>) {
-        let words: Vec<_> = self
-            .text
-            .unicode_word_indices()
-            .map(|(start, word)| start..start + word.len())
-            .collect();
-        let paragraph = |spot: Spot| self.rows.get(spot.row).map(|row| row.paragraph);
-        let mut now = from;
-        let mut inside = None;
-        loop {
-            if let Some((next, letter)) = self.over(now, right) {
-                let word = words.iter().position(|word| word.contains(&letter));
-                if inside.is_some() && word != inside {
-                    return (now, left_down);
-                }
-                inside = word;
-                now = next;
-                continue;
-            }
-            let (next, down) = self.next(now, right, left_down);
-            // A word goes on in the next row of its paragraph. Another
-            // paragraph is a step of its own.
-            if next == now || paragraph(next) != paragraph(now) {
-                return if now == from {
-                    (next, down)
-                } else {
-                    (now, left_down)
-                };
-            }
-            // The space between the two rows ends a word.
-            if inside.is_some() && now.at != next.at {
-                return (now, left_down);
-            }
-            (now, left_down) = (next, down);
-        }
+        let drawn = Drawn { text: self, anchor };
+        let step = if word { caret::step_word } else { caret::step };
+        let (to, left_down) = step(&drawn, drawn.lend(from), right, left_down);
+        (drawn.take(to), left_down)
     }
 
     /// The one of two spots that is on the side an arrow points to.
     pub fn toward(&self, a: Spot, b: Spot, right: bool) -> Spot {
-        let further = if a.row == b.row {
-            (b.left > a.left) == right
-        } else {
-            (b.row > a.row) == (right != self.starts_right(a.row))
+        let drawn = Drawn {
+            text: self,
+            anchor: None,
         };
-        if further { b } else { a }
+        drawn.take(caret::toward(&drawn, drawn.lend(a), drawn.lend(b), right))
     }
 
     /// How far a spot is from the left, for [`Self::step`].
@@ -420,7 +249,11 @@ impl Written {
             row: index,
             left,
         };
-        self.outer(spot, None)
+        let drawn = Drawn {
+            text: self,
+            anchor: None,
+        };
+        drawn.take(caret::outer(&drawn, drawn.lend(spot)))
     }
 
     /// The place that is the closest to a point of the slide.
@@ -499,5 +332,95 @@ impl Written {
             .into_iter()
             .find(|(_, word)| *word != "\n")
             .map_or(at..at, |(place, _)| place)
+    }
+}
+
+/// The rows for the rules of the arrow keys, which are the kit's. After the
+/// last one comes the line without letters, if there is one. The kit counts
+/// places from the start of the paragraph.
+struct Drawn<'a> {
+    text: &'a Written,
+    /// Where the letters are chosen from, while Shift is held.
+    anchor: Option<usize>,
+}
+
+impl Drawn<'_> {
+    fn start(&self, row: usize) -> usize {
+        let row = self.text.rows.get(row);
+        row.map_or(self.text.text.len(), |row| row.paragraph)
+    }
+
+    fn lend(&self, spot: Spot) -> caret::Spot<usize> {
+        caret::Spot {
+            row: spot.row,
+            at: spot.at.saturating_sub(self.start(spot.row)),
+            left: spot.left,
+        }
+    }
+
+    fn take(&self, spot: caret::Spot<usize>) -> Spot {
+        Spot {
+            at: self.start(spot.row) + spot.at,
+            row: spot.row,
+            left: spot.left,
+        }
+    }
+}
+
+impl Rows for Drawn<'_> {
+    type Row = usize;
+
+    fn below(&self, row: usize) -> Option<usize> {
+        let (next, count) = (row + 1, self.text.rows.len());
+        let blank = || self.text.below(row, self.text.text.len());
+        (next < count || (next == count && blank())).then_some(next)
+    }
+
+    fn above(&self, row: usize) -> Option<usize> {
+        row.checked_sub(1)
+    }
+
+    fn same_paragraph(&self, a: usize, b: usize) -> bool {
+        let count = self.text.rows.len();
+        (a < count) == (b < count) && self.start(a) == self.start(b)
+    }
+
+    fn starts_right(&self, row: usize) -> bool {
+        let last = self.text.rows.len() - 1;
+        self.text.rows[row.min(last)].line.line.rtl
+    }
+
+    fn range(&self, row: usize) -> Range<usize> {
+        self.text.rows.get(row).map_or(0..0, |row| {
+            row.range.start - row.paragraph..self.text.end(row) - row.paragraph
+        })
+    }
+
+    fn letters(&self, row: usize) -> usize {
+        let row = self.text.rows.get(row);
+        row.map_or(0, |row| row.line.line.carets.len() / 2)
+    }
+
+    fn letter(&self, row: usize, letter: usize) -> Option<(usize, usize)> {
+        let row = self.text.rows.get(row)?;
+        let sides = row.line.line.carets.get(2 * letter..2 * letter + 2)?;
+        let (a, b) = (sides[0].byte, sides[1].byte);
+        // The space where a line is broken is not shown.
+        (row.paragraph + a.min(b) < self.text.end(row)).then_some((a, b))
+    }
+
+    fn paragraph(&self, row: usize) -> Cow<'_, str> {
+        let rest = &self.text.text[self.start(row)..];
+        rest.split('\n').next().unwrap_or_default().into()
+    }
+
+    fn anchor(&self, row: usize) -> Option<usize> {
+        let (from, start) = (self.anchor?, self.start(row));
+        let after = from > start + self.paragraph(row).len();
+        Some(if after {
+            usize::MAX
+        } else {
+            from.saturating_sub(start)
+        })
     }
 }

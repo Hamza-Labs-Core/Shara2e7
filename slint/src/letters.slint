@@ -3,16 +3,6 @@ import { Tokens } from "@maktab-kit/kit.slint";
 
 /// Shortcuts belong to a key, not to the letter it types.
 export global Letters {
-    /// Where Home (0), End (1), or Cmd with the left (2) or the right (3) arrow
-    /// brings the caret of a text. -1: where the text field goes by itself.
-    pure callback line-edge(string, int, int) -> int;
-    line-edge(text, at, key) => { return -1; }
-    /// Where the left or the right arrow brings the caret of a text: from, the
-    /// other end of the selection, to the right, by a word, and with Shift.
-    /// -1: where the text field goes by itself.
-    callback step(string, int, int, bool, bool, bool) -> int;
-    step(text, at, anchor, right, word, keep) => { return -1; }
-
     /// The text that Shift with a key gave comes from the 9 key: "(" on an
     /// English keyboard, ")" on an Arabic one. The kit knows the keyboard.
     pure callback is-nine(string, bool) -> bool;
