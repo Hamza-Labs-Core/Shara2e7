@@ -135,7 +135,7 @@ impl PptxSource {
                     n.child("txBody")
                         .children()
                         .filter(|p| p.tag() == "p")
-                        .map(content)
+                        .map(crate::keep::spoken)
                 })
                 .collect::<Vec<_>>()
                 .join("\n");

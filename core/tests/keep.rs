@@ -469,7 +469,8 @@ fn notes_change_line_by_line() {
         ["ppt/notesSlides/notesSlide1.xml".to_owned()]
     );
     let xml = text(&saved, "ppt/notesSlides/notesSlide1.xml");
-    assert_eq!(xml.matches(r#"<a:rPr lang="en-US"/>"#).count(), 2);
+    // The new line looks like the one before it.
+    assert_eq!(xml.matches(r#"<a:rPr lang="en-US"/>"#).count(), 3);
     assert_eq!(read(&saved).slides()[0].notes, "Welcome\nسطر\nملاحظة");
 }
 

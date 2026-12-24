@@ -572,7 +572,9 @@ pub(crate) fn build_notes_xml(notes: &str) -> Result<String> {
     let mut nodes = 20usize;
     for line in notes.split('\n') {
         nodes = nodes.saturating_add(4);
-        s.push_str("<a:p><a:r><a:t>");
+        s.push_str("<a:p>");
+        s.push_str(crate::keep::direction(line));
+        s.push_str("<a:r><a:t>");
         s.push_str(&escape(line));
         s.push_str("</a:t></a:r></a:p>");
         check_xml_budget(&s, nodes)?;

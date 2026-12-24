@@ -3,7 +3,7 @@
 use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     content::{self, NEW_PICTURE, Spell},
-    link,
+    link, notes,
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
@@ -846,8 +846,14 @@ impl<'a> Writer<'a, '_> {
         } else {
             let doc = super::parse(origin.deck.parts().context("no parts")?, &from)?;
             let text = doc.input_text();
-            match content::notes(text, doc.root(), &origin.notes, &slide.notes) {
-                Some(xml) => Some(xml),
+            match notes::write(text, doc.root(), &slide.notes) {
+                Some((xml, fixed)) => {
+                    if fixed > 0 {
+                        self.package
+                            .lose(LossKind::Fields, format!("notes {fixed}"));
+                    }
+                    Some(xml)
+                }
                 None => return self.new_notes(&slide.notes, path),
             }
         };

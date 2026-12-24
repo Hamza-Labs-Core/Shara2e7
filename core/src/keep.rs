@@ -3,6 +3,7 @@
 //! edited is written back as it was, and an edit changes only its own part of
 //! an object, so that the rest of the file survives.
 mod content;
+mod notes;
 mod package;
 mod patch;
 mod slide;
@@ -18,6 +19,7 @@ use package::{Copies, Package, Rel, office};
 use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
+pub(crate) use notes::{direction, spoken};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::escape;
 pub(crate) use slide::same_texts;
@@ -142,7 +144,12 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
             parts.and_then(|parts| parts.get(&lead(parts, package::PRESENTATION, "presProps")?));
         settings.is_some_and(|part| mentions(part, b"sldRg"))
     };
-    if !foreign() && !at_risk() && !range() {
+    // Notes can have fields too, and edited ones can lose them.
+    let noted = || {
+        let mut slides = session.slides().iter();
+        slides.any(|slide| slide.origin.get().is_some_and(|o| o.notes != slide.notes))
+    };
+    if !foreign() && !at_risk() && !range() && !noted() {
         return vec![];
     }
     // What can't be put together can't be saved either, and the save says so.
