@@ -332,7 +332,8 @@ pub(super) fn resolve_placeholder<'a>(
     (chain, tx_style)
 }
 
-fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
+/// Where a line gets its look from, the closest first.
+pub(super) fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
     let pp = p.child("pPr");
     let level = (pp.num("lvl", 0.) as usize).min(8);
     let mut props = vec![pp];
@@ -340,26 +341,15 @@ fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
     props
 }
 
-/// Where the lines on a level get their look from, the closest first.
+/// Where the lines on a level get their look from, the closest first. The text
+/// that a layout or master shows as an example is not asked: its look is its own.
 fn level_props<'a>(level: usize, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
+    let [own, layout, master] = bodies.map(|body| body.child("lstStyle"));
+    let lists = [own, layout, master, tx_style];
     let key = format!("lvl{}pPr", level + 1);
-    let mut props = vec![];
-    for (idx, b) in bodies.iter().enumerate() {
-        let list = b.child("lstStyle");
-        props.push(list.child(&key));
-        props.push(list.child("defPPr"));
-        if idx > 0
-            && let Some(example) = b
-                .children()
-                .filter(|n| n.tag() == "p")
-                .take(32)
-                .map(|n| n.child("pPr"))
-                .find(|n| (n.num("lvl", 0.) as usize).min(8) == level)
-        {
-            props.push(example);
-        }
-    }
-    props.extend([tx_style.child(&key), tx_style.child("defPPr")]);
+    // What is said about all levels comes after what is said about this one.
+    let mut props = lists.map(|list| list.child(&key)).to_vec();
+    props.extend(lists.map(|list| list.child("defPPr")));
     props
 }
 

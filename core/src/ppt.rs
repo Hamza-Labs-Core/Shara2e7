@@ -5,7 +5,7 @@ mod editable;
 mod headings;
 mod keep;
 pub(crate) use editable::Media;
-pub(crate) use keep::{layout, restyled, theme_of, theme_of_layout};
+pub(crate) use keep::{layout, restyled, theme_of, theme_of_layout, worn};
 
 pub(super) struct PptxSource {
     parts: Parts,
@@ -1004,25 +1004,7 @@ impl ContextP<'_> {
             budget.spend(512)?;
             let pp = para.child("pPr");
             let level = (pp.num("lvl", 0.) as usize).min(8);
-            let key = format!("lvl{}pPr", level + 1);
-            let mut attrs = vec![pp];
-            for (idx, body) in bodies.iter().enumerate() {
-                let list = body.child("lstStyle");
-                attrs.push(list.child(&key));
-                attrs.push(list.child("defPPr"));
-                if idx > 0 {
-                    let example = body
-                        .children()
-                        .filter(|n| n.tag() == "p")
-                        .take(32)
-                        .map(|n| n.child("pPr"))
-                        .find(|n| n.num("lvl", 0.) as usize == level);
-                    if let Some(n) = example {
-                        attrs.push(n)
-                    }
-                }
-            }
-            attrs.extend([style.child(&key), style.child("defPPr")]);
+            let attrs = editable::para_props(para, bodies, style);
             let defs = attrs.iter().map(|p| p.child("defRPr")).collect::<Vec<_>>();
             let size = |r: N| {
                 (r.num("sz", number(attr(&defs, "sz"), 1800.)) * scale / 75.).clamp(1., 512.)
