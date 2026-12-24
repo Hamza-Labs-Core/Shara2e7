@@ -186,3 +186,36 @@ fn undo_does_not_leave_a_cell_that_is_gone() {
     ui.invoke_action(Command::Bold);
     assert_eq!(ui.get_error(), "");
 }
+
+/// Letters that were chosen in a cell are not letters of another cell.
+#[test]
+fn a_change_of_the_table_ends_the_writing() {
+    let ui = window(false);
+    let bold = ui.get_selection().bold;
+    ui.invoke_choose_part(0, 6);
+    ui.invoke_action(Command::ColumnLeft);
+    assert_eq!(
+        (ui.get_selection().cell.as_str(), ui.get_body().as_str()),
+        ("1 × 1", "")
+    );
+    ui.invoke_action(Command::Bold);
+    assert_eq!(ui.get_error(), "");
+    assert_eq!(ui.get_selection().bold, !bold);
+    let s = ui.get_selection();
+    ui.invoke_hit(s.left + s.w * 0.375, s.top + 5.);
+    assert_eq!(ui.get_body(), "Column 1");
+    assert_eq!(ui.get_selection().bold, bold);
+
+    // Undo takes the cell away in which the letters are.
+    ui.invoke_hit(s.left + 5., s.top + s.h - 5.);
+    ui.invoke_action(Command::RowBelow);
+    ui.invoke_text_changed("Letters".into());
+    ui.invoke_flush();
+    ui.invoke_choose_part(0, 7);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().cell, "3 × 1");
+    ui.invoke_action(Command::Italic);
+    assert_eq!(ui.get_error(), "");
+    assert!(ui.get_selection().italic);
+}
