@@ -167,7 +167,7 @@ impl Written {
     }
 
     /// Whether a row starts at the right.
-    fn from_right(&self, row: usize) -> bool {
+    fn starts_right(&self, row: usize) -> bool {
         self.rows[row.min(self.rows.len() - 1)].line.line.rtl
     }
 
@@ -238,7 +238,7 @@ impl Written {
         if let Some((spot, _)) = self.over(from, right) {
             return (spot, left_down);
         }
-        let left_down = left_down.unwrap_or_else(|| self.from_right(from.row));
+        let left_down = left_down.unwrap_or_else(|| self.starts_right(from.row));
         let to = if right != left_down {
             let next = from.row + 1;
             if next < self.rows.len() {
@@ -302,7 +302,7 @@ impl Written {
         let further = if a.row == b.row {
             (b.left > a.left) == right
         } else {
-            (b.row > a.row) == (right != self.from_right(a.row))
+            (b.row > a.row) == (right != self.starts_right(a.row))
         };
         if further { b } else { a }
     }
