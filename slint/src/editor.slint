@@ -9,6 +9,7 @@ import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
     UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
+    MaktabSettings, MaktabHelp,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
@@ -56,6 +57,17 @@ export struct Selection {
 
 /// The lines that pull the dragged objects, and how far.
 export struct Snap { across: bool, dx: float, x: float, down: bool, dy: float, y: float }
+
+/// The keys of the window: `first` sees them before the title bar, the update
+/// bar and the slide, wherever the keyboard is.
+component EditorKeys inherits FocusScope {
+    callback open-palette <=> chrome.open-palette;
+    callback first(KeyEvent) -> EventResult;
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    capture-key-pressed(e) => { return root.first(e); }
+    chrome := ChromeKeys { @children }
+}
 
 export component EditorWindow inherits Window {
     title: (document-name == "" ? (ui-rtl ? "عرض تقديمي جديد" : "Untitled") : document-name) + (ui-rtl ? " · شرائح" : " · Shara2e7");
@@ -110,7 +122,7 @@ export component EditorWindow inherits Window {
     callback fonts-read();
     /// The slide, whether it is on the dark page, whether it has the fonts of
     /// this computer, and its picture.
-    callback thumbnail-ready(int, bool, bool, image);
+    callback thumbnail-ready(int, int, bool, image);
     in property <int> thumbnail-epoch;
     in property <string> version;
     in-out property <bool> about-open;
@@ -207,7 +219,8 @@ export component EditorWindow inherits Window {
     }
     in property <image> frame;
 
-    /// The user wants white pages in the dark appearance too.
+    /// The user wants white pages in the dark appearance too. Follows the
+    /// shared settings.
     in-out property <bool> white-page;
     /// The current slide on the dark page; empty when it has a background of
     /// its own, or in white. `frame` stays real.
@@ -217,8 +230,12 @@ export component EditorWindow inherits Window {
     in property <color> dark-paper;
     // While a colour is taken from the screen, the slide has its own colours.
     out property <bool> page-dark: root.dark && !root.white-page && !TextFormat.looking;
-    changed page-dark => { root.page-view-changed(); }
+    /// Which dark page of the shared settings, and the one on show: 0 is white.
+    in property <int> dark-page: 1;
+    out property <int> page-shade: root.page-dark ? root.dark-page : 0;
+    changed page-shade => { root.page-view-changed(); }
     callback page-view-changed();
+    /// The user chose the white page, or the dark one, for all Maktab apps.
     callback page-chosen(bool);
     private property <string> page-action: !root.white-page ? (root.ui-rtl ? "صفحة بيضاء" : "White page") : (root.ui-rtl ? "صفحة داكنة" : "Dark page");
     // A slide that is not drawn yet does not flash white.
@@ -226,8 +243,7 @@ export component EditorWindow inherits Window {
         && (root.night-frame.width > 0 || (root.frame.width == 0 && root.paper == #ffffff));
     public function toggle-page() {
         if !root.dark { return; }
-        root.white-page = !root.white-page;
-        root.page-chosen(root.white-page);
+        root.page-chosen(!root.white-page);
     }
     in property <int> epoch;
 
@@ -444,17 +460,30 @@ export component EditorWindow inherits Window {
         root.error = TextFormat.apply(kind, name);
         if root.error == "" { root.fonts-open = 0; keys.focus(); }
     }
+    private property <string> help-page;
+    private property <bool> help-asks: root.link != "" && root.link == root.help-page;
+    /// Help wants to open a page of the website. Another question of this
+    /// window comes first. The keyboard stays where it is, so that the user
+    /// goes on typing at the same place after the answer.
+    public function ask-online(address: string) {
+        if root.update-installing || (root.modal && !root.asking) { return; }
+        titlebar.close-palette();
+        root.help-page = address;
+        root.link = address;
+    }
     function answer(open: bool) {
         if open && root.link != "" { root.open-link(root.link); }
-        root.link = ""; root.about-open = false; keys.focus();
+        if !root.help-asks { keys.focus(); }
+        root.link = ""; root.help-page = ""; root.about-open = false;
     }
     private property <length> slides-width: rail-open ? 224px : 0px;
     private property <length> inspector-width: inspector-open ? 244px : 0px;
 
     public function toggle-rail() { rail-open = !rail-open; }
     public function toggle-inspector() { inspector-open = !inspector-open; }
-    public function toggle-language() { ui-rtl = !ui-rtl; }
-    public function toggle-theme() { dark = !dark; }
+    /// The other language, and the other theme, for all Maktab apps.
+    callback toggle-language();
+    callback toggle-theme();
     // Slint's software renderer ignores item rotation. Project the outline and
     // handles with the same basis used for pointer hit testing.
     pure function offset-x(u: float, v: float) -> length {
@@ -547,6 +576,8 @@ export component EditorWindow inherits Window {
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S", enabled: !root.locked },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S", enabled: !root.locked },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
+        { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
+        { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
@@ -702,6 +733,8 @@ export component EditorWindow inherits Window {
         else if id == 69 { run(Command.spread-across); } else if id == 70 { run(Command.spread-down); }
         else if id == 71 { root.align-to-slide = !root.align-to-slide; keys.focus(); }
         else if id == 72 { start-finding(false); } else if id == 73 { start-finding(true); }
+        // The Kit's own ids: the command field adds these two by itself.
+        else if id == 9200 { MaktabSettings.open(); } else if id == 9201 { MaktabHelp.open(""); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 74 { toggle-page(); keys.focus(); }
         else if id == 75 { run(Command.justify); } else if id == 76 { run(Command.strikethrough); }
@@ -735,15 +768,25 @@ export component EditorWindow inherits Window {
     }
 
     // Ctrl+K anywhere in the window opens the command field.
-    ChromeKeys {
+    EditorKeys {
         open-palette => { root.open-palette(); }
+        first(e) => {
+            if root.help-asks {
+                if e.text == Key.Escape { root.answer(false); }
+                // Not the Enter that is still held down from the help window.
+                else if e.text == Key.Return && !e.repeat { root.answer(true); }
+                return accept;
+            }
+            // Only F1 alone is help.
+            if e.text == Key.F1 && (e.modifiers.control || e.modifiers.shift || e.modifiers.alt || e.modifiers.meta) { return accept; }
+            return reject;
+        }
         titlebar := TitleBar {
             x: 0px; y: 0px; width: parent.width;
             app: 3;
             asking: root.modal;
             show-file: !root.update-installing;
             show-save: !root.locked;
-            show-language: true;
             can-rename: false;
             maximize-hovered: root.maximize-hovered;
             maximize-pressed: root.maximize-pressed;
@@ -757,8 +800,6 @@ export component EditorWindow inherits Window {
             file-menu-closed => { keys.focus(); }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
-            toggle-theme => { root.toggle-theme(); }
-            toggle-language => { root.toggle-language(); }
             launch(i) => { root.launch(i); }
             command(id) => { root.palette-run(id); }
             filter(items, query) => { return root.filter-commands(items, query); }
@@ -949,7 +990,7 @@ export component EditorWindow inherits Window {
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
-                    if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
+                    if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
                     layouts := PopupWindow {
                         x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 200px; height: 132px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
@@ -1756,7 +1797,7 @@ export component EditorWindow inherits Window {
                 background: Tokens.scrim;
                 TouchArea {}
                 Field {
-                    width: 466px; height: root.link != "" ? 196px : 262px; background: Tokens.popover; border-radius: 10px;
+                    width: 466px; height: root.link != "" ? 196px : 284px; background: Tokens.popover; border-radius: 10px;
                     border-color: Tokens.border-strong;
                     VerticalLayout {
                         padding: 18px; spacing: 10px;
@@ -1771,8 +1812,8 @@ export component EditorWindow inherits Window {
                         }
                         if root.link == "": Text {
                             text: root.ui-rtl
-                                ? "الإصدار " + root.version + "\nعارض ومحرّر عروض تقديمية من مجموعة مكتب.\nبرنامج حر مفتوح المصدر برخصة MPL-2.0.\nخطوط OFL: Alexandria وCarlito وCaladea وLiberation وNoto.\nMade with Slint"
-                                : "Version " + root.version + "\nPresentation viewer and editor from the Maktab suite.\nFree and open source under the MPL-2.0 license.\nFonts: Alexandria, Carlito, Caladea, Liberation and Noto, under the OFL.\nMade with Slint";
+                                ? "الإصدار " + root.version + "\nعارض ومحرّر عروض تقديمية من مجموعة مكتب.\nبرنامج حر مفتوح المصدر برخصة MPL-2.0.\nخطوط OFL: Alexandria وCarlito وCaladea وLiberation وNoto.\nبعض الأيقونات من Tabler Icons برخصة MIT.\nMade with Slint"
+                                : "Version " + root.version + "\nPresentation viewer and editor from the Maktab suite.\nFree and open source under the MPL-2.0 license.\nFonts: Alexandria, Carlito, Caladea, Liberation and Noto, under the OFL.\nSome icons: Tabler Icons, under the MIT license.\nMade with Slint";
                             color: Tokens.ink-body; font-size: 13px; wrap: word-wrap; vertical-stretch: 1;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }

@@ -108,10 +108,17 @@ fn typing_burst_only_sharpens_the_final_revision() {
 
 const PANE_EDGE: u32 = 320;
 
+/// The slide on the dark page with this number. 0 is the white page.
+fn on_dark_page(slide: &Slide, page: i32) -> Option<Slide> {
+    (page > 0)
+        .then(|| crate::dark::page(slide, crate::dark::paper(page)))
+        .flatten()
+}
+
 /// The slide as the slides pane shows it: on the dark page when that is on and
 /// the slide has no background of its own.
-fn pane_picture(slide: &Slide, dark: bool) -> Result<crate::Buffer> {
-    match dark.then(|| crate::dark::page(slide)).flatten() {
+fn pane_picture(slide: &Slide, page: i32) -> Result<crate::Buffer> {
+    match on_dark_page(slide, page) {
         Some(night) => crate::buffer(&night, PANE_EDGE),
         None => crate::buffer(slide, PANE_EDGE),
     }
@@ -120,9 +127,9 @@ fn pane_picture(slide: &Slide, dark: bool) -> Result<crate::Buffer> {
 /// Draw thumbnails of the opened slides off the UI thread. The returned
 /// closure gives a finished one, or asks for it and gives an empty image, or
 /// the picture on the other page while there is one.
-fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, bool) -> Image + 'static> {
-    let done = Rc::new(RefCell::new(HashMap::<(usize, bool, bool), Image>::new()));
-    let (send, recv) = mpsc::channel::<(Deck, usize, bool, bool)>();
+fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> Image + 'static> {
+    let done = Rc::new(RefCell::new(HashMap::<(usize, i32, bool), Image>::new()));
+    let (send, recv) = mpsc::channel::<(Deck, usize, i32, bool)>();
     let cache = done.clone();
     let weak = ui.as_weak();
     ui.on_thumbnail_ready(move |index, dark, fonts, picture| {
@@ -189,13 +196,13 @@ pub(super) fn install(
     mut drawn: Option<mpsc::Sender<()>>,
 ) -> Result<()> {
     let opened = opened_thumbnails(ui)?;
-    let thumbs = RefCell::new(HashMap::<(u64, bool, bool), (EditableSlide, Image)>::new());
+    let thumbs = RefCell::new(HashMap::<(u64, i32, bool), (EditableSlide, Image)>::new());
     let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         let _ = weak.upgrade().map(|ui| ui.get_thumbnail_epoch());
-        let dark = weak.upgrade().is_some_and(|ui| ui.get_page_dark());
+        let dark = weak.upgrade().map_or(0, |ui| ui.get_page_shade());
         let s = shared.borrow();
         if let Some(index) = usize::try_from(idx).ok().and_then(|i| s.unchanged(i))
             && let Some(original) = &s.original
@@ -228,7 +235,7 @@ pub(super) fn install(
 
     // Debounce typing before cloning one slide. Drop superseded frames both
     // before rasterization and after delivery to the UI thread.
-    let (send, recv) = latest::<(i32, Page, u32, bool, Option<finder::Marking>)>();
+    let (send, recv) = latest::<(i32, Page, u32, i32, Option<finder::Marking>)>();
     let weak = ui.as_weak();
     std::thread::Builder::new()
         .name("editor preview".into())
@@ -237,8 +244,8 @@ pub(super) fn install(
                 let source = page.slide();
                 // On the dark page the slide itself is not on screen.
                 let night = match &source {
-                    Ok(slide) if dark => {
-                        crate::dark::page(slide).and_then(|page| crate::buffer(&page, edge).ok())
+                    Ok(slide) => {
+                        on_dark_page(slide, dark).and_then(|page| crate::buffer(&page, edge).ok())
                     }
                     _ => None,
                 };
@@ -313,7 +320,7 @@ pub(super) fn install(
     ui.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
         let edge = ui.get_preview_edge() as u32;
-        let dark = ui.get_page_dark();
+        let dark = ui.get_page_shade();
         let epoch = ui.get_epoch().wrapping_add(1);
         ui.set_epoch(epoch);
         let (id, adopted) = {

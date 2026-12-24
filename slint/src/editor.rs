@@ -766,6 +766,8 @@ fn editor_internal(
 ) -> Result<EditorWindow> {
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
+    // First: the messages below are in the language of the window.
+    crate::shared::install(&ui);
     ui.set_flattened(deck.import_flattened());
     fonts::install(&ui);
     fonts::look(&ui, &deck);

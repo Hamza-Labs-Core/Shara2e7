@@ -6,6 +6,8 @@
 use maktab_kit::{
     files::{self, Answer},
     recent::Store,
+    settings,
+    shared::{self, Choices, Language, Theme},
     update::{
         Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig,
         peers::{Handoff, Initiator, Progress, Stopped},
@@ -50,7 +52,7 @@ fn main() {
         None => {
             every_window_comes_back_once_and_any_cancel_keeps_them_all();
             nothing_closes_while_the_records_cannot_be_written();
-            another_window_takes_over_the_look_and_leaves_this_one_alone();
+            other_windows_share_the_look_and_leave_this_one_alone();
             println!("windows: 3 passed");
         }
     }
@@ -162,7 +164,7 @@ fn window(root: &Path) {
                 .exists()
         },
     };
-    let (look, rest) = launch::look(&args);
+    let (another, rest) = launch::from_window(&args);
     let file = rest.first().map(PathBuf::from);
     let ui = start_window(
         &args,
@@ -172,7 +174,7 @@ fn window(root: &Path) {
     )
     .unwrap();
     launch::remember_files(&ui, file.as_deref(), Some(root.join("data")));
-    if look.is_some() {
+    if another {
         // Another window of the test started this one.
         let mut line = format!(
             "{}|{}|rtl={}|dark={}|dirty={}",
@@ -202,7 +204,6 @@ fn window(root: &Path) {
         append(&root.join("opened"), &line);
         return;
     }
-    ui.set_ui_rtl(false);
     ui.show().unwrap();
     match name.as_str() {
         "A" => {
@@ -220,6 +221,7 @@ fn window(root: &Path) {
     let timer = slint::Timer::default();
     let (weak, root) = (ui.as_weak(), root.to_owned());
     let (last, checked) = (RefCell::new(String::new()), Cell::new(false));
+    let shown = RefCell::new(String::new());
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(20),
@@ -241,9 +243,21 @@ fn window(root: &Path) {
                 append(&log, &state);
             }
             act(&ui, &root, &name, &checked);
+            let look = format!("rtl={} dark={}", ui.get_ui_rtl(), ui.get_dark());
+            if shown.replace(look.clone()) != look {
+                fs::write(root.join(format!("{name}.look")), look).unwrap();
+            }
         },
     );
     slint::run_event_loop_until_quit().unwrap();
+}
+
+fn look(language: Language, theme: Theme) -> Choices {
+    Choices {
+        language: Some(language),
+        theme: Some(theme),
+        ..Choices::default()
+    }
 }
 
 /// What the test asks of the window: a file that is taken away is an order.
@@ -303,8 +317,7 @@ fn act(ui: &EditorWindow, root: &Path, name: &str, checked: &Cell<bool>) {
         ui.global::<RecentFiles>().invoke_open(0);
     }
     if told("arabic") {
-        ui.set_ui_rtl(true);
-        ui.set_dark(true);
+        assert!(settings::change(look(Language::Arabic, Theme::Dark)));
     }
     if told("close") {
         slint::quit_event_loop().unwrap();
@@ -336,6 +349,10 @@ impl App {
             root.join("install").join(EXE),
         )
         .unwrap();
+        // The settings that all windows of this test share.
+        shared::Store::at(root.join("shared"))
+            .change(&look(Language::English, Theme::Light))
+            .unwrap();
         let deck = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Tideline.pptx");
         for name in ["A", "B", "X"] {
             fs::copy(&deck, root.join(format!("{name}.pptx"))).unwrap();
@@ -353,6 +370,12 @@ impl App {
             .env(ROOT, &self.root)
             .env(NAME, name)
             .env(VERSION, version)
+            .env("MAKTAB_SETTINGS_DIR", self.root.join("shared"))
+            // Not what the person at this computer chose in an older version.
+            .env("APPDATA", self.root.join("roaming"))
+            .env("LOCALAPPDATA", self.root.join("local"))
+            .env("XDG_CONFIG_HOME", self.root.join("roaming"))
+            .env("XDG_DATA_HOME", self.root.join("local"))
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         #[cfg(windows)]
@@ -565,7 +588,7 @@ fn nothing_closes_while_the_records_cannot_be_written() {
     assert_eq!(lines(&app.root.join("replaced")).len(), 1);
 }
 
-fn another_window_takes_over_the_look_and_leaves_this_one_alone() {
+fn other_windows_share_the_look_and_leave_this_one_alone() {
     let mut app = App::new("another");
     app.start("C", "0.1.0", None);
     app.until("C", "dirty=true");
@@ -578,8 +601,16 @@ fn another_window_takes_over_the_look_and_leaves_this_one_alone() {
         app.opened(),
         ["|1|rtl=false|dark=false|dirty=false|text rtl=false"]
     );
+    // An open window follows what the user chooses in another one.
+    app.open("D", None);
     app.order("C.arabic");
-    until("the other language", || !app.root.join("C.arabic").exists());
+    for name in ["C", "D"] {
+        until("the other language", || {
+            lines(&app.root.join(format!("{name}.look"))) == ["rtl=true dark=true"]
+        });
+    }
+    app.order("D.close");
+    until("D to end", || app.running() == ["C"]);
     told(&app, "C.new", 2);
     told(&app, "C.open", 3);
     assert_eq!(

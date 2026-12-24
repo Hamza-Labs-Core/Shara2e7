@@ -2,8 +2,13 @@
 [package]
 name="shara2e7-slint"
 edition="2024"
-version = "0.1.30"
+version = "0.1.34"
 license = "MPL-2.0"
+
+[features]
+# The tests keep language, theme and dark page in memory, away from the choices
+# of the person at the computer.
+test-settings=[]
 
 [dependencies]
 anyhow.workspace=true
@@ -16,7 +21,7 @@ image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp"]
 # The Maktab chrome shared by every suite app: title bar, tokens, window
 # behaviour, suite switcher, command field and Snap Layouts. Desktop only: the
 # wasm32 core and render crates never depend on it.
-maktab-kit={workspace=true,features=["winit","update","save","ooxml","files"]}
+maktab-kit={workspace=true,features=["winit","update","save","ooxml","files","settings","help"]}
 tracing.workspace=true
 # Reads the address of a link before the user is asked to open it.
 url="2"
@@ -35,6 +40,8 @@ zbus="5"
 
 [build-dependencies]
 slint-build="=1.19.1"
+# Checks the user guide and puts it into the app. No features: no Slint.
+maktab-kit={workspace=true}
 
 # Starts itself again as the windows of the app, each its own process.
 [[test]]
@@ -42,6 +49,7 @@ name="windows"
 harness=false
 
 [dev-dependencies]
+shara2e7-slint={path=".",features=["test-settings"]}
 tempfile = "3"
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}
 # Packs the long deck of tests/opened.rs, as the importer reads it.

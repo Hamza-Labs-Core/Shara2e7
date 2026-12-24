@@ -3,7 +3,8 @@
 // accessibility, suite and native window protocols while the kit is frozen.
 import { SlideIcons } from "icons.slint";
 import { Tokens, KitText, Suite, SuiteApp, PaletteItem, IconPaths, Glyph, Tooltip,
-    TooltipState, Icon, IconButton, AppIcons, FileCommand, FileMenu, RecentFiles, } from "@maktab-kit/kit.slint";
+    TooltipState, Icon, IconButton, AppIcons, FileCommand, FileMenu, RecentFiles,
+    MaktabSettings, SettingsButton, MaktabHelp, HelpButton, } from "@maktab-kit/kit.slint";
 
 component Row inherits Rectangle {
     in property <length> gap: 6px;
@@ -113,8 +114,6 @@ export component TitleBar inherits Rectangle {
     /// A dialog waits for its answer: nothing else runs behind it.
     in property <bool> asking;
     in property <bool> show-file;
-    /// Show the language button (only for apps that switch Arabic and English).
-    in property <bool> show-language;
     /// Let the user rename the document by clicking its title.
     in property <bool> can-rename;
     /// The window is maximized: the maximize button shows restore. Bind it
@@ -144,8 +143,6 @@ export component TitleBar inherits Rectangle {
     callback chrome(string);
     callback save();
     callback rename(string);
-    callback toggle-theme();
-    callback toggle-language();
     /// Run the app command with this id.
     callback command(int);
     /// The user picked this suite app; launch it or open the suite website.
@@ -156,8 +153,12 @@ export component TitleBar inherits Rectangle {
     private property <string> query;
     private property <int> chosen;
     private property <[PaletteItem]> found: root.filter(root.commands, root.query);
+    private property <[PaletteItem]> with-settings: MaktabSettings.ready
+        ? MaktabSettings.commands(root.found, root.query) : root.found;
+    private property <[PaletteItem]> with-help: MaktabHelp.ready
+        ? MaktabHelp.commands(root.with-settings, root.query) : root.with-settings;
     private property <[PaletteItem]> results: RecentFiles.files.length > 0
-        ? RecentFiles.commands(root.found, root.query, RecentFiles.first-command) : root.found;
+        ? RecentFiles.commands(root.with-help, root.query, RecentFiles.first-command) : root.with-help;
     private property <bool> show-field: root.width >= 900px;
     private property <length> center-width: root.show-field ? clamp(min(root.width * 0.34, root.width - 682px), 220px, 540px) : 0px;
     private property <length> zone-width: (root.width - 20px - root.center-width - (root.show-field ? 24px : 12px)) / 2;
@@ -172,6 +173,8 @@ export component TitleBar inherits Rectangle {
         root.chosen = 0;
         palette.show();
     }
+
+    public function close-palette() { palette.close(); }
 
     /// Open the suite switcher.
     public function open-switcher() {
@@ -372,16 +375,9 @@ export component TitleBar inherits Rectangle {
         height: parent.height;
         gap: 4px;
         pack: end;
-        IconButton {
-            icon: Tokens.dark ? AppIcons.sun : AppIcons.moon;
-            text: Tokens.rtl ? "المظهر" : "Appearance";
-            clicked => { root.toggle-theme(); }
-        }
-        if root.show-language: IconButton {
-            icon: AppIcons.language;
-            text: Tokens.rtl ? "اللغة" : "Language";
-            clicked => { root.toggle-language(); }
-        }
+        // Language and theme are in Settings, for all Maktab apps.
+        if MaktabHelp.ready: HelpButton { }
+        if MaktabSettings.ready: SettingsButton { }
         // The window buttons, 32×28 with 2px between them.
         Row {
             width: 4px + 3 * 32px + 2 * 2px;
@@ -525,6 +521,20 @@ export component TitleBar inherits Rectangle {
             capture-key-pressed(e) => {
                 if e.text == Key.Escape {
                     palette.close();
+                    return accept;
+                }
+                // The window does not see the keys of its command field.
+                if MaktabHelp.ready && e.text == Key.F1 {
+                    if !e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta {
+                        palette.close();
+                        MaktabHelp.open("");
+                    }
+                    return accept;
+                }
+                if MaktabSettings.ready && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift
+                    && (e.text == "," || e.text == "،" || e.text == "و") {
+                    palette.close();
+                    MaktabSettings.open();
                     return accept;
                 }
                 if e.text == Key.DownArrow {

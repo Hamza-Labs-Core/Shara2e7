@@ -361,7 +361,6 @@ fn run(args: Vec<OsString>) -> Result<()> {
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
             let folder = shara2e7_slint::launch::data_folder();
-            shara2e7_slint::dark::remember_page(&ui, folder.as_deref());
             shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
             ui.run()?;
             Ok(())
@@ -382,7 +381,7 @@ fn start(
     let rest = args.get(1..).unwrap_or_default();
     let (source, picture) = match args.first().and_then(|a| a.to_str()) {
         // Another window of the app started this one.
-        _ if let (Some(_), files) = shara2e7_slint::launch::look(args) => {
+        _ if let (true, files) = shara2e7_slint::launch::from_window(args) => {
             ensure!(files.len() <= 1, "usage: shara2e7 [FILE]");
             (files.first(), None)
         }
@@ -650,18 +649,31 @@ mod tests {
     }
 
     #[test]
-    fn a_window_opened_from_another_takes_over_its_look() {
+    fn a_window_opened_from_another_follows_the_shared_settings() {
+        use maktab_kit::settings;
+        use maktab_kit::shared::{Choices, Language, Theme};
         i_slint_backend_testing::init_no_event_loop();
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Tideline.pptx");
-        for (look, rtl, dark) in [("en-dark", false, true), ("ar-light", true, false)] {
-            let look = OsString::from(format!("--window={look}"));
-            let blank = window(&[&look]);
+        // The second flag is that of a window from before the shared settings.
+        for flag in ["--window", "--window=ar-light"] {
+            let blank = window(&[flag.as_ref()]);
             assert!(blank.get_document_name().is_empty() && !blank.get_dirty());
             assert_eq!(blank.get_count(), 1);
-            let opened = window(&[&look, file.as_os_str()]);
+            let opened = window(&[flag.as_ref(), file.as_os_str()]);
             assert_eq!(opened.get_document_name(), "Tideline.pptx");
-            for ui in [blank, opened] {
-                assert_eq!((ui.get_ui_rtl(), ui.get_dark()), (rtl, dark));
+            for (language, theme, rtl, dark) in [
+                (Language::English, Theme::Dark, false, true),
+                (Language::Arabic, Theme::Light, true, false),
+            ] {
+                settings::change(Choices {
+                    language: Some(language),
+                    theme: Some(theme),
+                    ..Choices::default()
+                });
+                let later = window(&[flag.as_ref()]);
+                for ui in [&blank, &opened, &later] {
+                    assert_eq!((ui.get_ui_rtl(), ui.get_dark()), (rtl, dark));
+                }
             }
         }
     }
@@ -676,7 +688,7 @@ mod tests {
         let file = path.clone().into_os_string();
         // From another window, from the desktop, and from an old shortcut.
         let starts = [
-            vec!["--window=ar-dark".into(), file.clone()],
+            vec!["--window".into(), file.clone()],
             vec![file.clone()],
             vec!["edit".into(), file.clone()],
         ]
@@ -727,9 +739,9 @@ mod tests {
             // A plain start, and a window reopened after an update.
             vec![],
             // New.
-            vec!["--window=en-dark".into()],
+            vec!["--window".into()],
             // Open, and the recent files.
-            vec!["--window=ar-light".into(), deck.clone()],
+            vec!["--window".into(), deck.clone()],
             vec![deck.clone()],
             vec!["edit".into()],
             vec!["edit".into(), deck],
