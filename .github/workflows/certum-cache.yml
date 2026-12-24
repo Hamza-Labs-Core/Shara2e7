@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: MPL-2.0
-# Keeps the installer that signing needs in the cache, which a tag reads from
-# main. The same Maktab Kit version as in release.yml.
+# Keeps the installer of SimplySign Desktop in the Actions cache of this
+# repository, so that a release can sign while files.certum.eu does not answer.
+# No secrets, and it installs nothing. See Maktab-Kit's docs/RELEASING.md, "Keep
+# the installer in the cache": tag only when this has passed on main.
 name: Certum cache
 on:
   push:
     branches: [main]
   schedule:
-    - cron: '53 4 * * *'
+    - cron: '41 4 * * *'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   keep:
+    # The same Maktab-Kit as in release.yml.
     uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/certum-cache.yml@adb0407ac5b1bc77fbeffe2bff29ec54baa2b8fc

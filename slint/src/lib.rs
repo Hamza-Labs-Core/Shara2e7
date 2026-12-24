@@ -23,7 +23,7 @@ pub mod update;
 mod words;
 pub use editor::{
     editor, editor_with_clipboard, editor_with_updater, import_deck, open_deck, open_editor,
-    open_file,
+    open_file, print,
 };
 
 use anyhow::Result;

@@ -43,6 +43,8 @@ PowerPoint slides open with every object in its place. Text, shapes, tables and 
 
 **Save as** and **Export** show the same list before they ask for a name, when the new file would leave something out.
 
+**Print** (**Ctrl+P**) shows the pages before they are printed or saved as a PDF: the slides, notes pages, or handouts with 2, 3, 4, 6 or 9 slides on a page. **Save as PDF** makes pages as large as the slides. The PDF keeps text that can be searched and copied, shapes, web links and a list of the slides.
+
 ## Architecture
 
 - **shara2e7-core** reads a byte slice with `open`. Each slide carries a Rosoom page in CSS pixels, paragraph runs, notes and visibility. Nosos shapes the text with bundled fonts by default. A small adapter places glyph outlines in the display list so sizes, colours, alignment and paragraph direction survive rendering.
@@ -85,4 +87,4 @@ See the [regression log](docs/reproductions.md) and the PPTX references for [mul
 
 ## License
 
-Shara2e7 is licensed under [MPL-2.0](LICENSE). Slint uses its royalty-free licence option. Applications embedding the viewer must follow Slint's terms. Dependencies retain their own licences. Include the [font licence notices](docs/font-licenses) for the fonts bundled by Nosos when redistributing the viewer. The app interface uses the Alexandria typeface bundled with [Maktab-Kit](https://github.com/Hamza-Labs-Core/Maktab-Kit) (SIL OFL 1.1); the same variable face is available for slide text at regular and bold weights. Some icons are adapted from [Tabler Icons](https://tabler.io/icons) (MIT). [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) has the licenses of the icons, the fonts and the libraries, and comes with every download; `python packaging/notices.py` writes it. PPTX stores the name Alexandria, so other applications may substitute if the font is unavailable.
+Shara2e7 is licensed under [MPL-2.0](LICENSE). Slint uses its royalty-free licence option. Applications embedding the viewer must follow Slint's terms. Dependencies retain their own licences. Include the [font licence notices](docs/font-licenses) for the fonts bundled by Nosos when redistributing the viewer. The app interface uses the Alexandria typeface bundled with [Maktab-Kit](https://github.com/Hamza-Labs-Core/Maktab-Kit) (SIL OFL 1.1); the same variable face is available for slide text at regular and bold weights. Some icons are adapted from [Tabler Icons](https://tabler.io/icons) (MIT). [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) has the licenses of the icons and the fonts, and `LIBRARY-LICENSES.txt`, which the release writes, those of the libraries. Both come with every download. PPTX stores the name Alexandria, so other applications may substitute if the font is unavailable.
