@@ -301,6 +301,9 @@ impl State {
         s.cased = self.has_case();
         s.spaceable = self.can_space();
         self.show_part(ui);
+        if std::mem::take(&mut self.shown.moved) {
+            ui.invoke_resume();
+        }
         self.show_on_slide(ui);
         ui.set_selection(s);
         self.sync_finder(ui);
@@ -405,6 +408,7 @@ impl State {
     }
 
     fn edit_text(&mut self, text: String, rtl: bool) -> Result<()> {
+        let (text, _) = part::with_breaks(&text, 0);
         let el = self.element()?;
         if let ElementKind::Table { rtl, .. } = &el.kind {
             return self.deck.set_table_cell_text(

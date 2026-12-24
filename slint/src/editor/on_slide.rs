@@ -23,6 +23,8 @@ pub(super) struct Shown {
     /// Up and down go on from here: the caret, and how far from the left.
     way: Option<(usize, f32)>,
     grab: Option<Grab>,
+    /// What was typed is not what the field has: it gets the caret again.
+    pub(super) moved: bool,
 }
 
 /// The pointer went down on the text.
@@ -113,8 +115,10 @@ impl State {
         let caret = written.caret(at);
         let look = self.next.clone();
         let look = look.or_else(|| look_at(self.first_text()?, at));
+        let highlight = look.as_ref().and_then(|run| run.highlight);
         let [r, g, b, _] = look.map_or([8, 8, 8, 255], |run| run.color);
-        let [nr, ng, nb] = crate::dark::on_page([r, g, b]);
+        let behind = highlight.or_else(|| self.behind(caret.center()));
+        let [nr, ng, nb] = crate::dark::on_page([r, g, b], behind);
         ui.set_slide_caret(SlideCaret {
             left: caret.x,
             top: caret.y,
@@ -124,6 +128,22 @@ impl State {
             night: Color::from_rgb_u8(nr, ng, nb),
         });
         ui.set_on_slide(true);
+    }
+
+    /// The fill below the text people write in: of its own shape, or else of
+    /// one under it.
+    fn behind(&self, (x, y): (f32, f32)) -> Option<[u8; 4]> {
+        let own = self.element().ok()?.id;
+        let elements = &self.current().elements;
+        let count = elements.iter().position(|el| el.id == own)? + 1;
+        elements[..count].iter().rev().find_map(|el| {
+            let b = el.bounds;
+            let over = x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+            match &el.kind {
+                ElementKind::Shape { fill, .. } if over => fill.filter(|c| c[3] >= 128),
+                _ => None,
+            }
+        })
     }
 
     /// Where a key brings the caret: the start (0) or the end (1) of the line,

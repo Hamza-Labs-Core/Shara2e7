@@ -76,7 +76,7 @@ Select the picture. These are under **Picture** in the inspector.
 
 ## Write text
 
-- Double-click a text box or a shape to type on the slide. You see the text with its real look while you write. A text that is turned by an angle, such as 30 degrees, opens in a plain field instead. Press <kbd>Esc</kbd> to finish.
+- Double-click a text box or a shape to type on the slide. You see the text with its real look while you write. A text that is turned by an angle, such as 30 degrees, or is in a mirrored shape opens in a plain field instead. So does any text while an input method is putting letters together, as for Japanese. Press <kbd>Esc</kbd> to finish.
 - Or select the object and type in the box under **Text** in the inspector.
 - For a table, click a cell first. The inspector shows its row and column, such as **Cell 1 × 2**, and you type there. You cannot add or delete rows and columns.
 

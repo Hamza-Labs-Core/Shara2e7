@@ -184,7 +184,9 @@ fn size(text: &str) -> Option<f32> {
             c => c.to_ascii_lowercase(),
         })
         .collect();
-    let size: f32 = plain.trim_end_matches("pt").trim_end().parse().ok()?;
+    // The field shows a plus after the size when some letters are larger.
+    let plain = plain.trim_end_matches('+').trim_end_matches("pt");
+    let size: f32 = plain.trim_end().parse().ok()?;
     let size = (size * 10.).round() / 10.;
     SIZES.contains(&size).then_some(size)
 }
@@ -244,10 +246,11 @@ fn sizes_and_colours_as_people_type_them() {
         ("24 pt", 24.),
         ("12.34", 12.3),
         ("400", 400.),
+        ("20+", 20.),
     ] {
         assert_eq!(size(text), Some(value), "{text}");
     }
-    for text in ["", "3", "401", "NaN", "inf", "-12", "big", "1 2"] {
+    for text in ["", "+", "3", "401", "NaN", "inf", "-12", "big", "1 2"] {
         assert_eq!(size(text), None, "{text}");
     }
     let blue = Color::from_rgb_u8(0x1d, 0x4e, 0xd8);

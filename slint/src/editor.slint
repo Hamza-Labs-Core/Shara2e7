@@ -394,7 +394,7 @@ export component EditorWindow inherits Window {
     }
     /// Go on where people wrote, with the same letters chosen, or else to the
     /// slide.
-    function resume() {
+    public function resume() {
         if root.writing-in == 1 && root.inline-open {
             inline-input.focus();
             inline-input.set-selection-offsets(root.part-from, root.part-to);
@@ -783,11 +783,12 @@ export component EditorWindow inherits Window {
         else if id == 30 { format(Command.rtl); } else if id == 31 { format(Command.ltr); }
         else if id == 32 { format(Command.left); } else if id == 33 { format(Command.center); }
         else if id == 34 { format(Command.right); } else if id == 35 { format(Command.bullet); }
-        else if id == 36 { toggle-rail(); keys.focus(); } else if id == 37 { toggle-inspector(); keys.focus(); }
-        else if id == 38 { grid = !grid; keys.focus(); }
-        else if id == 39 { zoom-by(25); keys.focus(); } else if id == 40 { zoom-by(-25); keys.focus(); }
-        else if id == 41 { zoom = 100; root.pan-x = 0; root.pan-y = 0; keys.focus(); }
-        else if id == 42 { toggle-theme(); keys.focus(); } else if id == 43 { toggle-language(); keys.focus(); }
+        else if id == 36 { toggle-rail(); resume(); }
+        else if id == 37 { toggle-inspector(); if root.writing-in == 2 { keys.focus(); } else { resume(); } }
+        else if id == 38 { grid = !grid; resume(); }
+        else if id == 39 { zoom-by(25); resume(); } else if id == 40 { zoom-by(-25); resume(); }
+        else if id == 41 { zoom = 100; root.pan-x = 0; root.pan-y = 0; resume(); }
+        else if id == 42 { toggle-theme(); resume(); } else if id == 43 { toggle-language(); resume(); }
         else if id == 44 { keys.focus(); if current + 1 < count { navigate(current + 1); } }
         else if id == 50 { pick(false); } else if id == 51 { pick(true); }
         else if id == 52 { crop(); }
@@ -801,10 +802,10 @@ export component EditorWindow inherits Window {
         else if id == 65 { run(Command.object-right); } else if id == 66 { run(Command.object-top); }
         else if id == 67 { run(Command.object-middle); } else if id == 68 { run(Command.object-bottom); }
         else if id == 69 { run(Command.spread-across); } else if id == 70 { run(Command.spread-down); }
-        else if id == 71 { root.align-to-slide = !root.align-to-slide; keys.focus(); }
+        else if id == 71 { root.align-to-slide = !root.align-to-slide; resume(); }
         else if id == 72 { start-finding(false); } else if id == 73 { start-finding(true); }
         else if id == 49 { root.about-open = true; keys.focus(); }
-        else if id == 74 { toggle-page(); keys.focus(); }
+        else if id == 74 { toggle-page(); resume(); }
         else if id == 75 { format(Command.justify); } else if id == 76 { format(Command.strikethrough); }
         else if id == 77 { choose-colour("ink"); } else if id == 78 { choose-colour("highlight"); }
         else if id == 79 { choose-colour("fill"); } else if id == 80 { choose-colour("stroke"); }
@@ -858,7 +859,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: root.palette;
             file-commands: root.file-commands;
-            file-menu-closed => { keys.focus(); }
+            file-menu-closed => { root.resume(); }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             toggle-theme => { root.toggle-theme(); }
@@ -916,7 +917,8 @@ export component EditorWindow inherits Window {
             y: Tokens.titlebar-height + update-banner.height;
             width: parent.width;
             height: parent.height - Tokens.titlebar-height - update-banner.height;
-            changed has-focus => { if self.has-focus { root.end-writing(); } }
+            // Without the keyboard, the field is only in the way of the slide.
+            changed has-focus => { if self.has-focus { root.inline-open = false; root.end-writing(); } }
             capture-key-pressed(e) => {
                 if root.update-installing {
                     if e.text == Key.Escape && update-banner.can-cancel { root.dismiss-update(); }
@@ -1054,7 +1056,7 @@ export component EditorWindow inherits Window {
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
-                    if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); keys.focus(); } }
+                    if root.dark: IconButton { size: 32px; icon: AppIcons.night-paper; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
                     layouts := PopupWindow {
                         x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 200px; height: 132px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
