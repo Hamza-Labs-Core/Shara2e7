@@ -284,11 +284,16 @@ fn zip_parts(parts: &Parts, method: CompressionMethod) -> Result<Vec<u8>> {
     Ok(zip.finish()?.into_inner())
 }
 
+/// A list of table styles without any.
+pub(crate) fn no_table_styles() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
+    )
+}
+
 /// A presentation of this app before it has slides.
 pub(crate) fn blank_parts(width: f32, height: f32) -> Parts {
-    let styles = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><a:tblStyleLst xmlns:a="{NS_A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>"#
-    );
+    let styles = no_table_styles();
     [
         ("[Content_Types].xml", build_content_types()),
         (

@@ -2,10 +2,12 @@
 //! Saving into the presentation a session was opened from. What was not
 //! edited is written back as it was, and an edit changes only its own part of
 //! an object, so that the rest of the file survives.
+mod comments;
 mod content;
 mod package;
 mod patch;
 mod slide;
+mod styles;
 mod timing;
 mod worn;
 
@@ -159,7 +161,12 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
             })
         })
     };
-    if !foreign() && !at_risk() && !range() && !loose() {
+    // A table that keeps its look in another design needs its style.
+    let dressed = || {
+        let mut objects = session.slides().iter().flat_map(|slide| &slide.elements);
+        objects.any(|el| el.keep_look && el.origin.get().is_some())
+    };
+    if !foreign() && !at_risk() && !range() && !dressed() && !loose() {
         return vec![];
     }
     // What can't be put together can't be saved either, and the save says so.
@@ -267,6 +274,8 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
         slide::write(session, slide, name, *own, &layout, &mut package)?;
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
+    let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
+    package.moved = moved.map(|(_, name)| name.clone()).collect();
     package.close(&names)
 }
 

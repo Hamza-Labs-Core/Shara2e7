@@ -547,6 +547,7 @@ impl PptxSource {
             }),
             layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
             missed: vec![],
+            moved: false,
         };
         ensure!(
             opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,
