@@ -33,14 +33,14 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Rgb {
 
 /// The colour of a mark on the dark page, or on a shape there. A bright fill
 /// that is no shading keeps its colour, and so does a mark on it.
-pub(crate) fn on_page(color: Rgb, fill: Option<[u8; 4]>) -> Rgb {
+pub(crate) fn on_page(paper: Paper, color: Rgb, fill: Option<[u8; 4]>) -> Rgb {
     let behind = match fill {
-        None => PAPER.page,
-        Some(c) if c[..3].iter().all(|v| *v > 180) => PAPER.shading(rgb(c)),
+        None => paper.page,
+        Some(c) if c[..3].iter().all(|v| *v > 180) => paper.shading(rgb(c)),
         Some(c) => rgb(c),
     };
     let readable = |c: &Rgb| contrast(*c, behind) >= TEXT;
-    let ink = PAPER.ink(color);
+    let ink = paper.ink(color);
     let best = [color, ink, WHITE, [16; 3]].into_iter().find(readable);
     best.unwrap_or(ink)
 }
@@ -337,12 +337,14 @@ mod tests {
 
     #[test]
     fn the_caret_is_seen_on_what_is_behind_it() {
-        let black = [0; 3];
-        assert_eq!(on_page(black, Some([255, 226, 122, 255])), black);
-        for fill in [None, Some([255; 4]), Some([231, 240, 253, 255])] {
-            assert_ne!(on_page(black, fill), black, "{fill:?}");
+        for paper in THEMES {
+            let black = [0; 3];
+            assert_eq!(on_page(paper, black, Some([255, 226, 122, 255])), black);
+            for fill in [None, Some([255; 4]), Some([231, 240, 253, 255])] {
+                assert_ne!(on_page(paper, black, fill), black, "{fill:?}");
+            }
+            assert_eq!(on_page(paper, WHITE, Some([14, 90, 107, 255])), WHITE);
         }
-        assert_eq!(on_page(WHITE, Some([14, 90, 107, 255])), WHITE);
     }
 
     /// A line of text in a filled box: left, width, fill and ink.
