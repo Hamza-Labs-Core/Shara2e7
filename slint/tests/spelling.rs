@@ -129,13 +129,13 @@ fn f7_goes_through_the_slides_the_tables_and_the_notes() {
 
     // The first word is chosen, and Enter puts it in.
     let words: Vec<_> = at.words.iter().collect();
-    assert!(words.iter().any(|word| word == "harbour"), "{words:?}");
-    let place = words.iter().position(|word| word == "harbour").unwrap();
+    assert!(words.iter().any(|word| word == "harbor"), "{words:?}");
+    let place = words.iter().position(|word| word == "harbor").unwrap();
     for _ in 0..place {
         press(&ui, &[Key::DownArrow.into()]);
     }
     assert_eq!(
-        row(&ui, "harbour").accessible_item_selected(),
+        row(&ui, "harbor").accessible_item_selected(),
         Some(true),
         "the screen reader hears it"
     );
@@ -158,7 +158,7 @@ fn f7_goes_through_the_slides_the_tables_and_the_notes() {
     ui.invoke_navigate(0);
     assert!(ui.get_can_undo());
     ui.invoke_hit(100., 80.);
-    assert_eq!(ui.get_body(), "The harbour is open");
+    assert_eq!(ui.get_body(), "The harbor is open");
     ui.invoke_action(Command::Undo);
     assert_eq!(ui.get_body(), "The harbuor is open");
 }
@@ -271,7 +271,7 @@ fn whoever_writes_goes_on_behind_the_new_word() {
     // The word is chosen in the text.
     assert_eq!((ui.get_part_from(), ui.get_part_to()), (4, 11));
     let words = card(&ui).words;
-    let i = words.iter().position(|word| word == "harbour").unwrap();
+    let i = words.iter().position(|word| word == "harbor").unwrap();
     ui.global::<Spelling>()
         .invoke_run("use".into(), i.to_string().into());
     settle(&ui);
@@ -299,6 +299,30 @@ fn keys_for_the_slide_do_nothing_while_the_card_is_open() {
     }
     assert_eq!((word(&ui).as_str(), ui.get_current()), ("harbuor", 0));
     assert!(ui.get_selection().active && !ui.get_dirty());
+}
+
+#[test]
+fn british_text_has_british_words() {
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let frame = Box2::new(60., 60., 700., 120.);
+    let line = "The colour of my favorite harbuor";
+    deck.add_element(0, frame, text(line, false)).unwrap();
+    let ui = show(deck);
+    // Without a language both ways to write are right.
+    press(&ui, &[Key::F7.into()]);
+    assert_eq!(word(&ui), "harbuor");
+    press(&ui, &[Key::Escape.into()]);
+
+    ui.invoke_hit(100., 80.);
+    ui.invoke_palette_run(143);
+    settle(&ui);
+    press(&ui, &[Key::F7.into()]);
+    assert_eq!(word(&ui), "favorite");
+    press(&ui, &[Key::F7.into()]);
+    assert_eq!(word(&ui), "harbuor");
+    let words: Vec<_> = card(&ui).words.iter().collect();
+    assert!(words.iter().any(|word| word == "harbour"), "{words:?}");
+    assert!(words.iter().all(|word| word != "harbor"), "{words:?}");
 }
 
 #[test]
