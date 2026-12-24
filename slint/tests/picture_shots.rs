@@ -274,6 +274,7 @@ fn text_format(dir: &Path, docs: &Path) {
         paragraphs(&ui, dir, lang);
         spelling(&ui, dir, lang);
         text_boxes(&ui, dir, lang);
+        ready_shapes(&ui, dir, lang);
         ui.hide().unwrap();
     }
 }
@@ -731,6 +732,66 @@ fn text_boxes(ui: &EditorWindow, dir: &Path, lang: &str) {
     shoot(ui, dir, &format!("text-box-{lang}"));
     escape(ui);
     ui.set_inspector_open(open);
+}
+
+/// Ready shapes with text in them, the yellow handles of one, and the gallery.
+fn ready_shapes(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::{Command, ReadyShapes, TextFormat};
+    let (words, menu, change) = match lang {
+        "ar" => (
+            ["الوصول", "التفريغ", "السوق", "المدّ العالي", "انتبه للرصيف"],
+            "شكل",
+            "تغيير الشكل",
+        ),
+        _ => (
+            [
+                "Arrival",
+                "Unloading",
+                "Market",
+                "High tide",
+                "Mind the quay",
+            ],
+            "Shape",
+            "Change shape",
+        ),
+    };
+    ui.invoke_action(Command::Blank);
+    let shapes = ui.global::<ReadyShapes>();
+    for (form, text, [x, y, w, h], fill) in [
+        ("homePlate", words[0], [60., 70., 260., 110.], "#CFE8E4"),
+        ("chevron", words[1], [330., 70., 260., 110.], "#A9D5CE"),
+        ("chevron", words[2], [600., 70., 260., 110.], "#7FBFB5"),
+        ("wave", "", [60., 400., 260., 90.], "#A9D5CE"),
+        ("sun", "", [120., 230., 140., 140.], "#F6D58A"),
+        (
+            "wedgeRoundRectCallout",
+            words[4],
+            [600., 260., 260., 110.],
+            "#F6D58A",
+        ),
+        ("star8", words[3], [350., 230., 210., 210.], "#CFE8E4"),
+    ] {
+        shapes.invoke_insert(form.into());
+        ui.invoke_text_changed(text.into());
+        ui.invoke_bounds(x, y, w, h);
+        for (kind, value) in [("fill", fill), ("stroke", "#0E5A6B"), ("size", "18")] {
+            if kind != "size" || !text.is_empty() {
+                let wrong = TextFormat::get(ui).invoke_apply(kind.into(), value.into());
+                assert_eq!(wrong, "");
+            }
+        }
+    }
+    let open = ui.get_inspector_open();
+    ui.set_inspector_open(true);
+    shoot(ui, dir, &format!("shape-handles-{lang}"));
+    click(ui, change);
+    shoot(ui, dir, &format!("change-shape-{lang}"));
+    escape(ui);
+    ui.set_inspector_open(open);
+    settle(ui);
+    click(ui, menu);
+    shoot(ui, dir, &format!("shapes-{lang}"));
+    escape(ui);
 }
 
 /// Two texts, one with more space between its lines and paragraphs, and the
