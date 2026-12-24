@@ -5,7 +5,11 @@ use shara2e7_core::{Slide, edit::EditableSlide};
 use std::{
     cell::Cell,
     collections::HashMap,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI32, AtomicU32, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -55,6 +59,15 @@ struct PreviewTimers {
 }
 
 impl PreviewTimers {
+    /// One frame, as sharp as it is going to be.
+    fn at_once(&self, edge: u32, request: impl Fn(u32) + 'static) {
+        self.sharp.stop();
+        self.normal
+            .start(slint::TimerMode::SingleShot, Duration::ZERO, move || {
+                request(edge)
+            });
+    }
+
     /// `delay` before the first frame: none for a slide that shows nothing yet.
     fn schedule(&self, delay: Duration, edge: u32, request: impl Fn(u32) + Clone + 'static) {
         // Every edit restarts both deadlines, including changes to zoom or DPI.
@@ -75,6 +88,9 @@ impl PreviewTimers {
 }
 
 const TYPING: Duration = Duration::from_millis(35);
+/// A sharp frame that takes no longer is drawn for every letter, so that the
+/// text does not change between blurred and sharp while people write.
+const QUICK: u32 = 40;
 
 #[test]
 fn typing_burst_only_sharpens_the_final_revision() {
@@ -237,10 +253,15 @@ pub(super) fn install(
     // before rasterization and after delivery to the UI thread.
     let (send, recv) = latest::<(i32, Page, u32, i32, Option<finder::Marking>)>();
     let weak = ui.as_weak();
+    // How long the last sharp frame took, and since when this slide is shown.
+    let pace = Arc::new(AtomicU32::new(u32::MAX));
+    let since = Arc::new(AtomicI32::new(0));
+    let (took, slide_since) = (pace.clone(), since.clone());
     std::thread::Builder::new()
         .name("editor preview".into())
         .spawn(move || {
             while let Some((epoch, page, edge, dark, marking)) = recv() {
+                let began = std::time::Instant::now();
                 let source = page.slide();
                 // On the dark page the slide itself is not on screen.
                 let night = match &source {
@@ -265,9 +286,19 @@ pub(super) fn install(
                     }
                     _ => None,
                 };
+                if edge > NORMAL_EDGE {
+                    let time = began.elapsed().as_millis();
+                    took.store(u32::try_from(time).unwrap_or(u32::MAX), Ordering::Relaxed);
+                }
+                let slide_since = slide_since.clone();
                 if weak
                     .upgrade_in_event_loop(move |ui| {
-                        if ui.get_presenting() || ui.get_epoch() != epoch {
+                        // While people write, the frame before is better than
+                        // none: letters can come faster than frames.
+                        let late = ui.get_epoch() != epoch;
+                        let known = ui.get_inline_open()
+                            && epoch.wrapping_sub(slide_since.load(Ordering::Relaxed)) >= 0;
+                        if ui.get_presenting() || (late && !known) {
                             return;
                         }
                         if let Some((width, height, notes)) = facts
@@ -335,19 +366,27 @@ pub(super) fn install(
         // The same slide keeps its picture when the editable one replaces it.
         let turned = previous.replace(Some(id)) != Some(id) && !adopted;
         if turned {
+            since.store(epoch, Ordering::Relaxed);
             ui.set_frame(Image::default());
             finder::show(&ui, vec![]);
             ui.set_night_frame(Image::default());
         }
         let shared = shared.clone();
         let send = send.clone();
-        let delay = if turned { Duration::ZERO } else { TYPING };
-        timers.schedule(delay, edge, move |edge| {
+        let request = move |edge| {
             let s = shared.borrow();
             if let Ok(page) = s.page(s.index) {
                 send((epoch, page, edge, dark, s.marking()));
             }
-        });
+        };
+        let writing = ui.get_inline_open();
+        if writing && edge > NORMAL_EDGE && pace.load(Ordering::Relaxed) <= QUICK {
+            timers.at_once(edge, request);
+            return;
+        }
+        let at_once = turned || writing;
+        let delay = if at_once { Duration::ZERO } else { TYPING };
+        timers.schedule(delay, edge, request);
     });
     let weak = ui.as_weak();
     let shared = state.clone();

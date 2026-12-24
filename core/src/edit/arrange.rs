@@ -211,6 +211,23 @@ impl DeckSession {
         Ok(slide)
     }
 
+    /// A presentation with one object of a slide and nothing else.
+    pub fn only(&self, index: usize, id: u64) -> Result<Self> {
+        let mut copy = self.single_slide(index)?;
+        copy.slides[0].elements.retain(|el| el.id == id);
+        copy.slides[0].tidy_groups();
+        // A shape without text gets a line, where the text is to be.
+        if let Some(SlideElement {
+            kind: ElementKind::Shape { paragraphs, .. },
+            ..
+        }) = copy.slides[0].elements.first_mut()
+            && paragraphs.is_empty()
+        {
+            paragraphs.push(TextParagraph::plain("", 22., false));
+        }
+        Ok(copy)
+    }
+
     pub fn delete_elements(&mut self, index: usize, ids: &[u64]) -> Result<()> {
         let ids = self.chosen(index, ids)?.whole(ids);
         self.push_undo();

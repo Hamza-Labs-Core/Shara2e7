@@ -31,6 +31,20 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Rgb {
     [r, g, b]
 }
 
+/// The colour of a mark on the dark page, or on a shape there. A bright fill
+/// that is no shading keeps its colour, and so does a mark on it.
+pub(crate) fn on_page(color: Rgb, fill: Option<[u8; 4]>) -> Rgb {
+    let behind = match fill {
+        None => PAPER.page,
+        Some(c) if c[..3].iter().all(|v| *v > 180) => PAPER.shading(rgb(c)),
+        Some(c) => rgb(c),
+    };
+    let readable = |c: &Rgb| contrast(*c, behind) >= TEXT;
+    let ink = PAPER.ink(color);
+    let best = [color, ink, WHITE, [16; 3]].into_iter().find(readable);
+    best.unwrap_or(ink)
+}
+
 fn page_rect(b: Box2, color: Rgb) -> Option<Item> {
     let mut path = PathBuilder::new();
     path.push_rect(Rect::from_xywh(b.x, b.y, b.w, b.h)?);
@@ -320,6 +334,16 @@ mod tests {
     use std::sync::Arc;
 
     const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+    #[test]
+    fn the_caret_is_seen_on_what_is_behind_it() {
+        let black = [0; 3];
+        assert_eq!(on_page(black, Some([255, 226, 122, 255])), black);
+        for fill in [None, Some([255; 4]), Some([231, 240, 253, 255])] {
+            assert_ne!(on_page(black, fill), black, "{fill:?}");
+        }
+        assert_eq!(on_page(WHITE, Some([14, 90, 107, 255])), WHITE);
+    }
 
     /// A line of text in a filled box: left, width, fill and ink.
     type Boxed = (f32, f32, Option<[u8; 4]>, [u8; 4]);

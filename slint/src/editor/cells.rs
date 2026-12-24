@@ -177,5 +177,6 @@ impl State {
         };
         self.cell = next;
         self.cells = None;
+        self.choose_part(None);
     }
 }

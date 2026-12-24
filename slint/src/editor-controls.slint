@@ -13,8 +13,35 @@ export component Typing inherits TextInput {
     /// The text is on the slide: shortcuts that format it go on to there.
     in property <bool> formats;
     callback pressed(KeyEvent) -> EventResult;
+    /// Which letters are chosen, for a text that is on the slide: from where,
+    /// and where the caret is.
+    callback placed(int, int);
+    /// The slide shows the text itself, and its lines are the ones that count:
+    /// where a key brings the caret along them, or -1.
+    in property <bool> drawn;
+    callback along(int, int) -> int;
+    public function tell() {
+        if root.formats && self.has-focus { root.placed(self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
+    }
+    changed has-focus => { root.tell(); }
+    changed anchor-position-byte-offset => { root.tell(); }
+    changed cursor-position-byte-offset => { root.tell(); }
     selection-foreground-color: white;
     key-pressed(e) => {
+        root.tell();
+        if root.drawn && !e.modifiers.alt && !e.modifiers.meta {
+            edge = e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
+                    : e.text == Key.LeftArrow ? 4 : e.text == Key.RightArrow ? 5 : -1)
+                : e.text == Key.Home ? 0 : e.text == Key.End ? 1
+                : e.text == Key.UpArrow ? 2 : e.text == Key.DownArrow ? 3 : -1;
+            if edge >= 0 {
+                edge = root.along(edge, self.cursor-position-byte-offset);
+                if edge >= 0 {
+                    self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
+                    return accept;
+                }
+            }
+        }
         edge = e.modifiers.alt || e.modifiers.meta ? -1
             : e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
                 : e.text == Key.LeftArrow ? 2 : e.text == Key.RightArrow ? 3 : -1)
@@ -214,6 +241,16 @@ export component Memo inherits Field {
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback focus-changed(bool);
+    /// As in `Typing`, and the text after typing with the caret in it.
+    callback placed(int, int);
+    callback typed(string, int);
+    /// The chosen letters: they get the keyboard back when `again` goes up, and
+    /// stay marked without it while they are `kept`.
+    in property <int> again;
+    in property <int> from;
+    in property <int> to;
+    in property <bool> kept;
+    changed again => { input.focus(); input.set-selection-offsets(root.from, root.to); }
     public function focus-input() { if root.enabled { input.focus(); } }
     /// Select a part of the text and bring it into view.
     public function mark(from: int, to: int) { input.set-selection-offsets(from, to); }
@@ -232,8 +269,12 @@ export component Memo inherits Field {
             read-only: !root.enabled;
             single-line: false; wrap: word-wrap;
             horizontal-alignment: root.rtl ? right : left; vertical-alignment: top;
-            edited => { if root.enabled { root.edited(self.text); } }
-            changed has-focus => { root.focus-changed(self.has-focus); }
+            placed(from, to) => { root.placed(from, to); }
+            edited => { if root.enabled { root.edited(self.text); root.typed(self.text, self.cursor-position-byte-offset); } }
+            changed has-focus => {
+                root.focus-changed(self.has-focus);
+                if !self.has-focus && root.kept { self.set-selection-offsets(root.from, root.to); }
+            }
             cursor-position-changed(p) => {
                 if p.y + view.content-y < 0px { view.content-y = -p.y; }
                 if p.y + view.content-y > view.visible-height - 18px {
@@ -246,6 +287,8 @@ export component Memo inherits Field {
 
 export component Swatches inherits Strip {
     in property <color> chosen;
+    /// The colour is only that of some letters.
+    in property <bool> mixed;
     in property <bool> clearable;
     in property <bool> enabled: true;
     /// The colours of a marker pen.
@@ -271,7 +314,7 @@ export component Swatches inherits Strip {
         opacity: root.enabled ? 1 : 0.4;
         background: c; border-width: 1.5px; border-color: Tokens.border-control;
         if c == #00000000: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
-        if root.chosen == c: Rectangle {
+        if root.chosen == c && !root.mixed: Rectangle {
             x: -3px; y: -3px; width: 26px; height: 26px; border-radius: 13px;
             border-width: 2px; border-color: Tokens.accent;
         }
