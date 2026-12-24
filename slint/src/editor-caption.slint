@@ -3,8 +3,10 @@
 // accessibility, suite and native window protocols while the kit is frozen.
 import { SlideIcons } from "icons.slint";
 import { Tokens, KitText, Suite, SuiteApp, PaletteItem, IconPaths, Glyph, Tooltip,
-    TooltipState, Icon, IconButton, AppIcons, FileCommand, FileMenu, RecentFiles,
+    TooltipState, Icon, IconButton, AppIcons, FileCommand, RecentFiles,
     MaktabSettings, SettingsButton, MaktabHelp, HelpButton, } from "@maktab-kit/kit.slint";
+import { FileMenu } from "file-menu.slint";
+import { SuiteKeys, PopupKeys } from "suite-keys.slint";
 
 component Row inherits Rectangle {
     in property <length> gap: 6px;
@@ -174,7 +176,9 @@ export component TitleBar inherits Rectangle {
         palette.show();
     }
 
-    public function close-palette() { palette.close(); }
+    /// Close the command field and the menus.
+    public function close-menus() { palette.close(); suite.close(); root.closings += 1; }
+    private property <int> closings;
 
     /// Open the suite switcher.
     public function open-switcher() {
@@ -239,6 +243,8 @@ export component TitleBar inherits Rectangle {
         if root.show-file: Button {
             width: 28px; label: KitText.file-menu; enabled: !root.asking;
             trigger => { file-menu.show(); }
+            property <int> closings: root.closings;
+            changed closings => { file-menu.hide(); }
             Icon { x: 6px; y: 6px; width: 16px; height: 16px; icon: SlideIcons.file; color: Tokens.ink; }
             file-menu := FileMenu {
                 y: 30px;
@@ -436,57 +442,60 @@ export component TitleBar inherits Rectangle {
             drop-shadow-offset-y: 10px;
             drop-shadow-color: #0000004d;
         }
-        VerticalLayout {
-            padding: 6px;
-            spacing: 2px;
-            Rectangle {
-                height: 30px;
-                Text {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    text: KitText.switcher-title;
-                    color: Tokens.ink-body;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                    horizontal-alignment: Tokens.rtl ? right : left;
+        PopupKeys {
+            close => { suite.close(); }
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+                Rectangle {
+                    height: 30px;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: KitText.switcher-title;
+                        color: Tokens.ink-body;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-alignment: Tokens.rtl ? right : left;
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.border-card; }
                 }
-                Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.border-card; }
-            }
-            for app[i] in Suite.apps: Rectangle {
-                property <bool> current: i == root.app;
-                property <bool> present: self.current || root.installed[i];
-                height: 28px;
-                border-radius: 5px;
-                background: self.current ? Tokens.control : item.has-hover ? Tokens.surface : transparent;
-                accessible-role: button;
-                accessible-label: (Tokens.rtl ? app.ar : app.en) + (self.present ? "" : " · " + KitText.not-installed-hint);
-                accessible-action-default => { root.launch(i); suite.close(); }
-                item := TouchArea {
-                    clicked => { root.launch(i); suite.close(); }
-                }
-                Row {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    gap: 8px;
-                    pack: space-between;
+                for app[i] in Suite.apps: Rectangle {
+                    property <bool> current: i == root.app;
+                    property <bool> present: self.current || root.installed[i];
+                    height: 28px;
+                    border-radius: 5px;
+                    background: self.current ? Tokens.control : item.has-hover ? Tokens.surface : transparent;
+                    accessible-role: button;
+                    accessible-label: (Tokens.rtl ? app.ar : app.en) + (self.present ? "" : " · " + KitText.not-installed-hint);
+                    accessible-action-default => { root.launch(i); suite.close(); }
+                    item := TouchArea {
+                        clicked => { root.launch(i); suite.close(); }
+                    }
                     Row {
-                        width: app-name.preferred-width + 26px;
-                        height: 28px;
+                        x: 8px;
+                        width: parent.width - 16px;
                         gap: 8px;
-                        Image { width: 18px; height: 18px; source: app.icon; opacity: present ? 1 : 0.55; }
-                        app-name := Text {
-                            text: Tokens.rtl ? app.ar : app.en;
-                            color: current || item.has-hover ? Tokens.ink : Tokens.ink-secondary;
-                            font-size: 13px;
-                            font-weight: current ? 600 : 400;
+                        pack: space-between;
+                        Row {
+                            width: app-name.preferred-width + 26px;
+                            height: 28px;
+                            gap: 8px;
+                            Image { width: 18px; height: 18px; source: app.icon; opacity: present ? 1 : 0.55; }
+                            app-name := Text {
+                                text: Tokens.rtl ? app.ar : app.en;
+                                color: current || item.has-hover ? Tokens.ink : Tokens.ink-secondary;
+                                font-size: 13px;
+                                font-weight: current ? 600 : 400;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: present ? app.tag : KitText.not-installed;
+                            color: Tokens.ink-body;
+                            font-size: 10px;
                             vertical-alignment: center;
                         }
-                    }
-                    Text {
-                        text: present ? app.tag : KitText.not-installed;
-                        color: Tokens.ink-body;
-                        font-size: 10px;
-                        vertical-alignment: center;
                     }
                 }
             }
@@ -523,20 +532,9 @@ export component TitleBar inherits Rectangle {
                     palette.close();
                     return accept;
                 }
-                // The window does not see the keys of its command field.
-                if MaktabHelp.ready && e.text == Key.F1 {
-                    if !e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta {
-                        palette.close();
-                        MaktabHelp.open("");
-                    }
-                    return accept;
-                }
-                if MaktabSettings.ready && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift
-                    && (e.text == "," || e.text == "،" || e.text == "و") {
-                    palette.close();
-                    MaktabSettings.open();
-                    return accept;
-                }
+                let window = SuiteKeys.of(e);
+                if window > 1 { palette.close(); SuiteKeys.open(window); }
+                if window > 0 { return accept; }
                 if e.text == Key.DownArrow {
                     root.chosen = min(root.results.length - 1, root.chosen + 1);
                     self.reveal();

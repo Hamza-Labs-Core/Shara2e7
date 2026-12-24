@@ -3,7 +3,7 @@
 // them in its format pane.
 import { ListView } from "std-widgets.slint";
 import { Tokens, IconButton, Tooltip } from "@maktab-kit/kit.slint";
-import { Tool, Field, Caption, Typing } from "editor-controls.slint";
+import { Tool, Field, Caption, Typing, Front } from "editor-controls.slint";
 import { SlideIcons } from "icons.slint";
 
 /// A colour that was typed as #RRGGBB.
@@ -97,9 +97,17 @@ export component SizeField inherits Field {
         color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
         enabled: root.enabled;
         accessible-label: Tokens.rtl ? "حجم الخط" : "Font size";
-        changed has-focus => { if self.has-focus { self.select-all(); } else { root.reset(); } }
+        changed has-focus => {
+            if self.has-focus { if !root.left { self.select-all(); } }
+            else if root.front { root.reset(); }
+            root.left = !self.has-focus && !root.front;
+        }
         accepted => { root.accepted(self.text); root.reset(); }
     }
+    // Another window came to the front: the number is not finished.
+    private property <bool> left;
+    private property <bool> front: Front.active;
+    changed front => { if root.front && root.left && !input.has-focus { root.left = false; root.reset(); } }
 }
 
 component Row inherits Rectangle {

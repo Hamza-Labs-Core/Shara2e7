@@ -10,7 +10,8 @@ use maktab_kit::{
 };
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{
-    Command, EditorWindow, HelpWindow, KitText, MaktabHelp, SettingsWindow, UpdatePhase, editor,
+    Command, EditorWindow, HelpWindow, KitText, MaktabHelp, RecentFiles, SettingsWindow,
+    UpdatePhase, editor,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -104,6 +105,26 @@ fn run_command(ui: &EditorWindow, query: &str) {
         press(ui, &[c.into()]);
     }
     press(ui, &[Key::Return.into()]);
+}
+
+/// The window comes to the front, or another one does, as the system says it.
+fn front(ui: &EditorWindow, active: bool) {
+    ui.set_window_active(active);
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(active));
+    wait(1);
+}
+
+/// "Open online" in the help window: it has the keyboard until it is clicked,
+/// and then the window of the app comes to the front.
+fn open_online(ui: &EditorWindow) {
+    front(ui, false);
+    settings::window::<HelpWindow>()
+        .expect("help is open")
+        .global::<MaktabHelp>()
+        .invoke_online();
+    wait(1);
+    front(ui, true);
 }
 
 /// Whether the Settings or help window shows. Closes it for the next try.
@@ -259,15 +280,300 @@ fn help_asks_before_it_opens_the_website() {
         }
         assert_eq!(opened.take().len(), 1, "only Open opens it");
     }
+}
 
-    // Not over another question of the window.
-    let help = settings::window::<HelpWindow>().unwrap();
-    ui.invoke_action(Command::TextBox);
-    ui.window().dispatch_event(WindowEvent::CloseRequested);
+/// Dialogs and questions of the window: how they open, and whether they are.
+type Dialog = (&'static str, fn(&EditorWindow), fn(&EditorWindow) -> bool);
+
+const DIALOGS: [Dialog; 7] = [
+    (
+        "unsaved changes",
+        |ui| ui.window().dispatch_event(WindowEvent::CloseRequested),
+        |ui| ui.get_confirm_close(),
+    ),
+    (
+        "the path to open",
+        |ui| ui.invoke_ask_typed(),
+        |ui| ui.get_picking() == 3,
+    ),
+    (
+        "a color",
+        |ui| ui.invoke_palette_run(77),
+        |ui| ui.get_colouring() == "ink",
+    ),
+    (
+        "about",
+        |ui| ui.set_about_open(true),
+        |ui| ui.get_about_open(),
+    ),
+    (
+        "a link on the slide",
+        |ui| {
+            ui.invoke_focus_canvas();
+            ui.set_link("https://example.com/".into());
+        },
+        |ui| ui.get_link() == "https://example.com/",
+    ),
+    (
+        "a recovered version",
+        |ui| ui.invoke_offer_recovered("There is another version".into()),
+        |ui| ui.get_save_warning() == "There is another version",
+    ),
+    (
+        "a missing file",
+        |ui| {
+            let weak = ui.as_weak();
+            let recent = ui.global::<RecentFiles>();
+            recent.on_answer(move |_| {
+                let ui = weak.unwrap();
+                ui.global::<RecentFiles>().set_missing("".into());
+            });
+            recent.set_missing("plan.pptx".into());
+        },
+        |ui| ui.global::<RecentFiles>().get_missing() == "plan.pptx",
+    ),
+];
+
+#[test]
+fn help_asks_after_another_question_is_answered() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (name, open, is_open) in DIALOGS {
+        let ui = window();
+        settings::change(choose(Language::English, Theme::Light));
+        ui.invoke_action(Command::TextBox);
+        press(&ui, &[Key::F1.into()]);
+        open(&ui);
+        wait(1);
+        assert!(is_open(&ui), "{name}");
+        open_online(&ui);
+        assert!(is_open(&ui), "{name} stays");
+        assert!(!ui.get_link().starts_with("https://shara2e7"), "{name}");
+        press(&ui, &[Key::Escape.into()]);
+        assert!(!is_open(&ui), "{name} is answered");
+        assert!(ui.get_link().starts_with("https://shara2e7"), "{name}");
+        // The keys answer this one too, and it comes once.
+        press(&ui, &[Key::Escape.into()]);
+        assert!(ui.get_link().is_empty(), "{name}");
+        open(&ui);
+        wait(1);
+        press(&ui, &[Key::Escape.into()]);
+        assert!(!is_open(&ui) && ui.get_link().is_empty(), "{name}");
+        ui.hide().unwrap();
+    }
+
+    // Nor does it come up in front of an audience.
+    let ui = window();
+    press(&ui, &[Key::F1.into()]);
+    ui.set_presenting(true);
     wait(1);
-    assert!(ui.get_confirm_close());
-    help.global::<MaktabHelp>().invoke_online();
-    assert!(ui.get_link().is_empty() && ui.get_confirm_close());
+    open_online(&ui);
+    assert!(ui.get_link().is_empty());
+    ui.set_presenting(false);
+    wait(1);
+    assert!(!ui.get_link().is_empty());
+}
+
+#[test]
+fn the_keys_work_in_dialogs() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (name, open, is_open) in DIALOGS {
+        let ui = window();
+        settings::change(choose(Language::English, Theme::Light));
+        ui.invoke_action(Command::TextBox);
+        open(&ui);
+        wait(1);
+        for held in [Key::Control, Key::Shift, Key::Alt] {
+            press(&ui, &[held.into(), Key::F1.into()]);
+            assert!(!shows::<HelpWindow>(), "{held:?}+F1 in {name}");
+        }
+        press(&ui, &[Key::F1.into()]);
+        assert!(shows::<HelpWindow>(), "F1 in {name}");
+        press(&ui, &[Key::Control.into(), ",".into()]);
+        assert!(shows::<SettingsWindow>(), "Ctrl+, in {name}");
+        assert!(is_open(&ui), "{name} stays");
+        ui.hide().unwrap();
+    }
+}
+
+#[test]
+fn the_keys_work_in_menus() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = window();
+    settings::change(choose(Language::English, Theme::Light));
+    ui.set_more_open(true);
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed("Port".into());
+    wait(1);
+    let apps = format!("Shara2e7 · {}", ui.global::<KitText>().get_switch_apps());
+    let missing = ui.global::<KitText>().get_not_installed_hint();
+    for (menu, entry) in [
+        ("File", "Export a .pptx copy".to_string()),
+        (apps.as_str(), format!("Bareed · {missing}")),
+        ("New slide layout", "Title + content".into()),
+        ("Change case", "UPPERCASE".into()),
+        ("Shape", "Rounded rectangle".into()),
+    ] {
+        let there = || {
+            ElementHandle::find_by_accessible_label(&ui, &entry)
+                .filter(|e| e.size().width > 100.)
+                .count()
+                > 0
+        };
+        assert!(!there(), "{menu} is closed");
+        click(&ui, menu);
+        assert!(there(), "{menu} is open");
+        for held in [Key::Control, Key::Shift, Key::Alt] {
+            press(&ui, &[held.into(), Key::F1.into()]);
+            assert!(!shows::<HelpWindow>(), "{held:?}+F1 in {menu}");
+        }
+        assert!(there(), "{menu} stays open");
+        press(&ui, &[Key::F1.into()]);
+        assert!(shows::<HelpWindow>(), "F1 in {menu}");
+        assert!(!there(), "{menu} closes for help");
+        for comma in [",", "و"] {
+            click(&ui, menu);
+            press(&ui, &[Key::Control.into(), comma.into()]);
+            assert!(shows::<SettingsWindow>(), "Ctrl+{comma} in {menu}");
+            assert!(!there(), "{menu} closes for Settings");
+        }
+        // Escape closes it as before, and a question of help does too.
+        click(&ui, menu);
+        press(&ui, &[Key::Escape.into()]);
+        assert!(!there(), "Escape closes {menu}");
+        press(&ui, &[Key::F1.into()]);
+        click(&ui, menu);
+        assert!(there(), "{menu} is open again");
+        open_online(&ui);
+        assert!(!there(), "{menu} closes for the question");
+        press(&ui, &[Key::Escape.into()]);
+        assert!(ui.get_link().is_empty(), "the keys answer it");
+    }
+}
+
+#[test]
+fn a_change_from_another_app_leaves_dialogs_and_messages() {
+    i_slint_backend_testing::init_no_event_loop();
+    let folder = std::env::temp_dir().join(format!("shara2e7-dialogs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let another_app = Store::at(&folder);
+    settings::start_in(
+        Some(Store::at(&folder)),
+        choose(Language::English, Theme::Light),
+    );
+    let turn = |choices: Choices| {
+        another_app.change(&choices).unwrap();
+        settings::refresh();
+        wait(1);
+    };
+    for (name, open, is_open) in DIALOGS {
+        turn(choose(Language::English, Theme::Light));
+        let ui = window();
+        ui.invoke_action(Command::TextBox);
+        ui.set_error("The file could not be saved".into());
+        let files = Rc::new(slint::VecModel::from(vec![shara2e7_slint::RecentFile {
+            name: "plan.pptx".into(),
+            ..Default::default()
+        }]));
+        ui.global::<RecentFiles>().set_files(files.into());
+        open(&ui);
+        wait(1);
+        turn(choose(Language::Arabic, Theme::Dark));
+        assert!(ui.get_ui_rtl() && ui.get_dark());
+        assert!(is_open(&ui), "{name} stays");
+        assert_eq!(ui.get_error(), "The file could not be saved", "{name}");
+        let kept = ui.global::<RecentFiles>().get_files();
+        assert_eq!(slint::Model::row_count(&kept), 1, "{name}");
+        // The keyboard is still in the dialog.
+        press(&ui, &[Key::Escape.into()]);
+        assert!(!is_open(&ui), "Escape in {name}");
+        ui.hide().unwrap();
+    }
+
+    // What is typed in a dialog stays, with the caret.
+    turn(choose(Language::English, Theme::Light));
+    let ui = window();
+    ui.invoke_ask_typed();
+    wait(1);
+    let typed = |text: &str| {
+        let text = text.to_string();
+        ui.root_element()
+            .query_descendants()
+            .match_predicate(move |e| {
+                e.accessible_role() == Some(AccessibleRole::TextInput)
+                    && e.accessible_value().as_deref() == Some(text.as_str())
+            })
+            .find_first()
+            .is_some()
+    };
+    for c in ["a", "c"] {
+        type_letter(&ui, c);
+    }
+    press(&ui, &[Key::LeftArrow.into()]);
+    assert!(typed("ac"));
+    turn(choose(Language::Arabic, Theme::Dark));
+    type_letter(&ui, "b");
+    assert!(typed("abc"));
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A number counts only when it is finished: the user may look something up in
+/// help in between.
+#[test]
+fn a_number_is_typed_on_after_the_question_of_help() {
+    i_slint_backend_testing::init_no_event_loop();
+    for answer in [Key::Escape, Key::Return] {
+        let ui = window();
+        ui.on_open_link(|_| {});
+        ui.window().set_size(LogicalSize::new(1440., 1400.));
+        settings::change(choose(Language::English, Theme::Light));
+        ui.set_more_open(true);
+        ui.set_inspector_open(true);
+        ui.invoke_action(Command::TextBox);
+        wait(1);
+        let field = |label: &str| {
+            let field = ElementHandle::find_by_accessible_label(&ui, label)
+                .find(|e| {
+                    e.accessible_role() == Some(AccessibleRole::TextInput) && e.size().width > 0.
+                })
+                .unwrap_or_else(|| panic!("no field {label}"));
+            let (at, size) = (field.absolute_position(), field.size());
+            click_at(&ui, at.x + size.width / 2., at.y + size.height / 2.);
+            press(&ui, &[Key::Control.into(), "a".into()]);
+        };
+        let look_up = || {
+            press(&ui, &[Key::F1.into()]);
+            open_online(&ui);
+            assert!(!ui.get_link().is_empty());
+            press(&ui, &[answer.into()]);
+            assert!(ui.get_link().is_empty());
+        };
+        field("Font size");
+        type_letter(&ui, "3");
+        look_up();
+        type_letter(&ui, "6");
+        press(&ui, &[Key::Return.into()]);
+        assert_eq!(ui.get_selection().size, 36.);
+
+        field("Rotation");
+        type_letter(&ui, "2");
+        look_up();
+        type_letter(&ui, "5");
+        press(&ui, &[Key::Return.into()]);
+        assert_eq!(ui.get_selection().angle, 25.);
+
+        // One that is left for another place is dropped, as before.
+        field("Font size");
+        type_letter(&ui, "9");
+        front(&ui, false);
+        front(&ui, true);
+        ui.invoke_focus_canvas();
+        wait(1);
+        assert_eq!(ui.get_selection().size, 36.);
+        field("Font size");
+        press(&ui, &[Key::Return.into()]);
+        assert_eq!(ui.get_selection().size, 36.);
+        ui.hide().unwrap();
+    }
 }
 
 /// Type a letter where the keyboard is.
@@ -363,8 +669,8 @@ fn typing_goes_on_after_the_question_of_help() {
                 ui.on_open_link(move |_| *count.borrow_mut() += 1);
                 write(&ui, go, marked);
                 assert_eq!(text(&ui), "abcd", "{place}");
-                ui.invoke_ask_online("https://shara2e7.hamzalabs.dev/guide/".into());
-                wait(1);
+                press(&ui, &[Key::F1.into()]);
+                open_online(&ui);
                 // Nothing is typed behind the question, and no command runs.
                 type_letter(&ui, "z");
                 press(&ui, &[Key::Control.into(), "z".into()]);
@@ -405,7 +711,7 @@ fn keys_and_other_apps_do_not_disturb_typing() {
             write(&ui, go, marked);
             press(&ui, &[Key::F1.into()]);
             assert!(shows::<HelpWindow>(), "F1 in {place}");
-            for held in [Key::Control, Key::Shift] {
+            for held in [Key::Control, Key::Shift, Key::Alt] {
                 press(&ui, &[held.into(), Key::F1.into()]);
                 assert!(!shows::<HelpWindow>(), "{held:?}+F1 in {place}");
             }
@@ -460,7 +766,7 @@ fn the_keys_work_from_every_part_of_the_window() {
             .is_some()
     };
     assert!(open(&ui));
-    for held in [Key::Control, Key::Shift] {
+    for held in [Key::Control, Key::Shift, Key::Alt] {
         press(&ui, &[held.into(), Key::F1.into()]);
         assert!(!shows::<HelpWindow>(), "{held:?}+F1 in the command field");
     }

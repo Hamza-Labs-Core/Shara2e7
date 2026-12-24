@@ -4,7 +4,8 @@ import { Palette as WidgetPalette } from "std-widgets.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
-import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches, Typing } from "editor-controls.slint";
+import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches, Typing, Front } from "editor-controls.slint";
+import { SuiteKeys, PopupKeys } from "suite-keys.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
@@ -330,7 +331,7 @@ export component EditorWindow inherits Window {
         if root.save-warning != "" { save-dialog.take-focus(); } else { keys.focus(); }
     }
     public function close-dialogs() {
-        root.link = ""; root.about-open = false; root.writing = false;
+        root.link = ""; root.help-waits = ""; root.about-open = false; root.writing = false;
         root.confirm-close = false; root.inline-open = false; root.losing = ""; root.colouring = "";
         // The offer of a recovered version is made once: it waits for its answer.
         if !root.recovery { root.save-warning = ""; }
@@ -462,12 +463,24 @@ export component EditorWindow inherits Window {
     }
     private property <string> help-page;
     private property <bool> help-asks: root.link != "" && root.link == root.help-page;
+    /// The page that help asks for once another question is answered, or the
+    /// slide show is over.
+    private property <string> help-waits;
+    private property <bool> help-blocked: (root.modal && !root.help-asks) || root.presenting;
+    changed help-blocked => {
+        if !root.help-blocked && root.help-waits != "" { keys.focus(); root.ask-online(root.help-waits); }
+    }
+    /// The window is the one in front.
+    in-out property <bool> window-active <=> Front.active;
     /// Help wants to open a page of the website. Another question of this
     /// window comes first. The keyboard stays where it is, so that the user
     /// goes on typing at the same place after the answer.
     public function ask-online(address: string) {
-        if root.update-installing || (root.modal && !root.asking) { return; }
-        titlebar.close-palette();
+        root.help-waits = "";
+        if root.update-installing { return; }
+        titlebar.close-menus();
+        layouts.close(); shapes.close(); cases.close();
+        if root.help-blocked { root.help-waits = address; return; }
         root.help-page = address;
         root.link = address;
     }
@@ -771,14 +784,17 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            let window = SuiteKeys.of(e);
+            if window > 0 {
+                // Only F1 alone is help. The kit would take it with any key.
+                return window == 1 ? accept : reject;
+            }
             if root.help-asks {
                 if e.text == Key.Escape { root.answer(false); }
                 // Not the Enter that is still held down from the help window.
                 else if e.text == Key.Return && !e.repeat { root.answer(true); }
                 return accept;
             }
-            // Only F1 alone is help.
-            if e.text == Key.F1 && (e.modifiers.control || e.modifiers.shift || e.modifiers.alt || e.modifiers.meta) { return accept; }
             return reject;
         }
         titlebar := TitleBar {
@@ -994,12 +1010,15 @@ export component EditorWindow inherits Window {
                     layouts := PopupWindow {
                         x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 200px; height: 132px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                        VerticalLayout {
-                            padding: 6px;
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { root.choose(Command.title-content); } }
-                            Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { root.choose(Command.columns); } }
+                        PopupKeys {
+                            close => { layouts.close(); }
+                            VerticalLayout {
+                                padding: 6px;
+                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
+                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
+                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { root.choose(Command.title-content); } }
+                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { root.choose(Command.columns); } }
+                            }
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
@@ -1035,25 +1054,31 @@ export component EditorWindow inherits Window {
                     cases := PopupWindow {
                         x: root.ui-rtl ? case-button.x + case-button.width - self.width : case-button.x; y: 40px; width: 198px; height: 162px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                        VerticalLayout {
-                            padding: 6px;
-                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أول الجملة كبير" : "Sentence case"; trigger => { root.choose(Command.sentence-case); } }
-                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أحرف صغيرة" : "lowercase"; trigger => { root.choose(Command.lower-case); } }
-                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أحرف كبيرة" : "UPPERCASE"; trigger => { root.choose(Command.upper-case); } }
-                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أول كل كلمة كبير" : "Capitalize Each Word"; trigger => { root.choose(Command.word-case); } }
-                            Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "عكس حالة الأحرف" : "tOGGLE cASE"; trigger => { root.choose(Command.toggle-case); } }
+                        PopupKeys {
+                            close => { cases.close(); }
+                            VerticalLayout {
+                                padding: 6px;
+                                Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أول الجملة كبير" : "Sentence case"; trigger => { root.choose(Command.sentence-case); } }
+                                Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أحرف صغيرة" : "lowercase"; trigger => { root.choose(Command.lower-case); } }
+                                Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أحرف كبيرة" : "UPPERCASE"; trigger => { root.choose(Command.upper-case); } }
+                                Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "أول كل كلمة كبير" : "Capitalize Each Word"; trigger => { root.choose(Command.word-case); } }
+                                Tool { width: 186px; enabled: !root.locked; label: root.ui-rtl ? "عكس حالة الأحرف" : "tOGGLE cASE"; trigger => { root.choose(Command.toggle-case); } }
+                            }
                         }
                     }
                     shapes := PopupWindow {
                         x: shape-button.x; y: 40px; width: 158px; height: 162px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                        VerticalLayout {
-                            padding: 6px;
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { root.choose(Command.rectangle); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { root.choose(Command.rounded); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { root.choose(Command.ellipse); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { root.choose(Command.diamond); } }
-                            Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { root.choose(Command.arrow); } }
+                        PopupKeys {
+                            close => { shapes.close(); }
+                            VerticalLayout {
+                                padding: 6px;
+                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { root.choose(Command.rectangle); } }
+                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { root.choose(Command.rounded); } }
+                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { root.choose(Command.ellipse); } }
+                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { root.choose(Command.diamond); } }
+                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { root.choose(Command.arrow); } }
+                            }
                         }
                     }
                 }
@@ -1827,10 +1852,25 @@ export component EditorWindow inherits Window {
                 }
             }
         }
-    }
-    if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
-        width: 100%; height: 100%;
-        answered => { keys.focus(); }
+        save-dialog := SaveDialog {
+            visible: root.save-warning != "";
+            question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
+            text: root.save-warning;
+            copy => {
+                root.end-warning();
+                // The other question has named what a new file loses.
+                if root.copy-only { root.save(false); }
+                else if !root.update-installing { root.exporting = false; root.ask-name(); }
+            }
+            replace => { root.quick-save(true); }
+            open-recovered => { if !root.update-installing { root.end-warning(); root.answer-recovered(true); } }
+            delete-recovered => { root.end-warning(); root.answer-recovered(false); }
+            dismissed => { root.end-warning(); }
+        }
+        if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
+            width: 100%; height: 100%;
+            answered => { keys.focus(); }
+        }
     }
     // A frameless window keeps OS resizing through these edge strips.
     if !root.maximized: Rectangle { border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px; }
@@ -1900,20 +1940,5 @@ export component EditorWindow inherits Window {
         root.save-warning = "";
         root.recovery = false;
         keys.focus();
-    }
-    save-dialog := SaveDialog {
-        visible: root.save-warning != "";
-        question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
-        text: root.save-warning;
-        copy => {
-            root.end-warning();
-            // The other question has named what a new file loses.
-            if root.copy-only { root.save(false); }
-            else if !root.update-installing { root.exporting = false; root.ask-name(); }
-        }
-        replace => { root.quick-save(true); }
-        open-recovered => { if !root.update-installing { root.end-warning(); root.answer-recovered(true); } }
-        delete-recovered => { root.end-warning(); root.answer-recovered(false); }
-        dismissed => { root.end-warning(); }
     }
 }
