@@ -3,7 +3,7 @@
 //! What an edit takes away without anybody asking is kept, or named.
 use samples::{Page, Parts, deck, pages, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{DeckSession, Design, ElementKind, SlideAspect, Stack},
+    edit::{Arrived, DeckSession, Design, ElementKind, SlideAspect, Stack},
     find::Find,
     loss::LossKind,
     open,
@@ -367,6 +367,63 @@ fn a_cut_object_comes_back_with_its_animation() {
     s.delete_elements(0, &ids).unwrap();
     s.paste(0, &html, Design::Keep).unwrap();
     assert_eq!(save(&s), parts);
+}
+
+#[test]
+fn an_animation_that_stays_behind_is_named() {
+    let animations = |slide| vec![(LossKind::Animations, vec![slide])];
+    let from = read(&file(&[sample("animation"), sample("layout")]));
+    let ids: Vec<_> = from.slides()[0].elements.iter().map(|el| el.id).collect();
+    let html = from.copy_elements(0, &ids[..1]).unwrap().html;
+
+    // On another slide of the same presentation, cut or copied.
+    for cut in [false, true] {
+        let mut s = from.clone();
+        if cut {
+            s.delete_elements(0, &ids[..1]).unwrap();
+            assert_eq!(named(&s), []);
+        }
+        let Arrived::Objects(new) = s.paste(1, &html, Design::Keep).unwrap() else {
+            panic!("no object")
+        };
+        assert_eq!(named(&s), animations(2), "cut {cut}");
+        let saved = publish(&format!("animation-pasted-{cut}.pptx"), &s);
+        assert!(!text(&saved, "ppt/slides/slide2.xml").contains("spTgt"));
+        // Copied on from there, it still comes without.
+        let again = s.copy_elements(1, &new).unwrap().html;
+        let mut other = read(&file(&[sample("layout")]));
+        other.paste(0, &again, Design::Keep).unwrap();
+        assert_eq!(named(&other), animations(1));
+        // Without the object there is nothing to say.
+        s.delete_elements(1, &new).unwrap();
+        assert_eq!(named(&s), []);
+    }
+
+    // In another window.
+    for design in [Design::Keep, Design::Target] {
+        let mut s = read(&file(&[sample("layout")]));
+        s.paste(0, &html, design).unwrap();
+        assert_eq!(named(&s), animations(1), "{design:?}");
+        s.undo();
+        assert_eq!(named(&s), []);
+    }
+
+    // A copy beside the original leaves it as it is.
+    let mut s = from.clone();
+    s.duplicate_elements(0, &ids[..1]).unwrap();
+    assert_eq!(named(&s), []);
+}
+
+#[test]
+fn an_object_that_only_starts_others_has_no_animation_of_its_own() {
+    let from = read(&file(&[triggered(), sample("layout")]));
+    for (at, named_there) in [(0, false), (1, true)] {
+        let id = from.slides()[0].elements[at].id;
+        let html = from.copy_elements(0, &[id]).unwrap().html;
+        let mut s = from.clone();
+        s.paste(1, &html, Design::Keep).unwrap();
+        assert_eq!(!named(&s).is_empty(), named_there);
+    }
 }
 
 /// The second box appears after a click on the first one.

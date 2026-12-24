@@ -735,6 +735,12 @@ impl<'a> Writer<'a, '_> {
                 _ => {}
             }
         }
+        // On another slide it comes without its animation. A copy beside the
+        // original takes nothing away from it.
+        if self.own != Some((deck.key(), path)) && timing::animated(from.root_element(), &ids) {
+            self.package
+                .lose(LossKind::Animations, format!("object {}", self.adopted));
+        }
         for (old, new) in ids {
             self.renumbered
                 .entry((deck.key(), path.to_owned(), old.to_owned()))

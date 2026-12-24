@@ -90,6 +90,20 @@ fn is_target(n: &N) -> bool {
     matches!(n.tag(), "spTgt" | "inkTgt" | "bmkTgt")
 }
 
+/// Whether one of these objects has an animation on its slide. A click on it
+/// that only starts the steps of others is none.
+pub(super) fn animated(slide: N, ids: &HashMap<&str, String>) -> bool {
+    slide
+        .children()
+        .filter(|n| n.tag() != "cSld")
+        .flat_map(|n| n.descendants())
+        .filter(|n| n.tag() == "timing")
+        .flat_map(|n| n.descendants())
+        .filter(is_target)
+        .filter(|n| ids.contains_key(plain(*n, "spid")))
+        .any(|n| !n.ancestors().any(|n| n.tag() == "cond"))
+}
+
 enum Fate {
     Stays,
     /// It is at these paragraphs now, and maybe not with all of its text.

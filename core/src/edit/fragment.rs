@@ -322,9 +322,14 @@ impl DeckSession {
         }
         // Here, what a save loses is known by the slide of the opened file.
         let mut told = missed.clone();
+        let whole = kind == "slides";
         for (i, slide) in slides.iter().enumerate() {
             let opened = |(_, from): &&Found| from.is_some() && *from == slide.opened;
+            // Which of its objects had the animation is not known.
             let losses = self.losses.iter().filter(opened);
+            let losses = losses.filter(|(kind, _)| {
+                whole || !matches!(kind, LossKind::Animations | LossKind::TextAnimations)
+            });
             told.extend(losses.map(|(kind, _)| (i, *kind)));
         }
         told.sort_unstable();
@@ -431,8 +436,11 @@ impl DeckSession {
             }
         }
         if objects {
-            // Animations and comments were not copied with them.
-            missed.retain(|(_, kind)| matches!(kind, LossKind::Links | LossKind::Fields));
+            // Comments and the rest of the slide were not copied with them.
+            missed.retain(|(_, kind)| {
+                use LossKind::{Animations, Fields, Links, TextAnimations};
+                matches!(kind, Links | Fields | Animations | TextAnimations)
+            });
         }
         // Beside the slide it was copied from, a copy has no remarks of its own.
         let here = crate::keep::places(self);
