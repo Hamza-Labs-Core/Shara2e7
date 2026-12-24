@@ -85,6 +85,11 @@ impl Moved {
     }
 }
 
+/// What a step is for: an object, ink, or a bookmark of a film or sound.
+fn is_target(n: &N) -> bool {
+    matches!(n.tag(), "spTgt" | "inkTgt" | "bmkTgt")
+}
+
 enum Fate {
     Stays,
     /// It is at these paragraphs now, and maybe not with all of its text.
@@ -119,7 +124,7 @@ pub(super) fn fit(
         .filter(|n| n.tag() == "timing");
     for timing in timings {
         let mut gone = HashSet::new();
-        for target in timing.descendants().filter(|n| n.tag() == "spTgt") {
+        for target in timing.descendants().filter(is_target) {
             let id = plain(target, "spid");
             if !shapes.contains(id) {
                 gone.insert(target);
@@ -166,7 +171,7 @@ pub(super) fn fit(
         {
             let targets = |tag: &str| -> Vec<N> {
                 let list = wait.child("cTn").child(tag);
-                list.descendants().filter(|n| n.tag() == "spTgt").collect()
+                list.descendants().filter(is_target).collect()
             };
             let (starts, steps) = (targets("stCondLst"), targets("childTnLst"));
             let started = starts.is_empty() || starts.iter().any(|n| !gone.contains(n));
@@ -178,20 +183,45 @@ pub(super) fn fit(
                 let id = plain(wait.child("cTn"), "id");
                 lost.push((LossKind::Animations, format!("trigger {id}")));
             }
-            gone.extend(wait.descendants().filter(|n| n.tag() == "spTgt"));
+            gone.extend(wait.descendants().filter(is_target));
         }
         if !gone.is_empty() {
             prune(timing, &gone, &shapes, patch);
         }
     }
+    // A recorded show starts and stops films by their numbers.
+    let recorded = root
+        .child("extLst")
+        .descendants()
+        .filter(|n| n.tag() == "showEvtLst");
+    for list in recorded {
+        let events: Vec<N> = list.children().filter(Node::is_element).collect();
+        let over = |n: &N| {
+            let id = plain(*n, "objId");
+            !id.is_empty() && !shapes.contains(id)
+        };
+        remove_from(list, &events, over, patch);
+    }
     lost
+}
+
+/// Take these away from a list, or the whole list when nothing is left in it.
+fn remove_from(list: N, items: &[N], over: impl Fn(&N) -> bool, patch: &mut Patch) {
+    if !items.is_empty() && items.iter().all(&over) {
+        let ext = list.parent().filter(|n| n.tag() == "ext");
+        patch.remove(ext.unwrap_or(list));
+    } else {
+        for item in items.iter().filter(|n| over(n)) {
+            patch.remove(*item);
+        }
+    }
 }
 
 /// Take away every step that is only for targets that are gone.
 fn prune(timing: N, gone: &HashSet<N>, shapes: &HashSet<&str>, patch: &mut Patch) {
     // Some that are gone, and none that is here.
     let dead = |n: N| {
-        let mut targets = n.descendants().filter(|n| n.tag() == "spTgt").peekable();
+        let mut targets = n.descendants().filter(is_target).peekable();
         targets.peek().is_some() && targets.all(|n| gone.contains(&n))
     };
     if dead(timing) {
@@ -201,16 +231,28 @@ fn prune(timing: N, gone: &HashSet<N>, shapes: &HashSet<&str>, patch: &mut Patch
     let lists = timing
         .descendants()
         .filter(|n| matches!(n.tag(), "childTnLst" | "subTnLst"));
+    let mut ended: HashSet<&str> = HashSet::new();
     for list in lists {
         let steps: Vec<N> = list.children().filter(Node::is_element).collect();
-        if !steps.is_empty() && steps.iter().all(|n| dead(*n)) {
-            // A list of steps can't be empty.
-            patch.remove(list);
-        } else {
-            for step in steps.into_iter().filter(|n| dead(*n)) {
-                patch.remove(step);
-            }
-        }
+        remove_from(list, &steps, |n| dead(*n), patch);
+        let over = steps.into_iter().filter(|n| dead(*n));
+        let inside = over.flat_map(|n| n.descendants());
+        ended.extend(inside.filter(|n| n.tag() == "cTn").map(|n| plain(n, "id")));
+    }
+    // What is left does not wait for a step or an object that is gone.
+    let waits = timing.descendants().filter(|n| {
+        matches!(
+            n.tag(),
+            "stCondLst" | "endCondLst" | "prevCondLst" | "nextCondLst"
+        )
+    });
+    for list in waits {
+        let conditions: Vec<N> = list.children().filter(Node::is_element).collect();
+        let over = |n: &N| {
+            n.descendants()
+                .any(|n| gone.contains(&n) || n.tag() == "tn" && ended.contains(plain(n, "val")))
+        };
+        remove_from(list, &conditions, over, patch);
     }
     for list in timing.children().filter(|n| n.tag() == "bldLst") {
         let over = |build: &N| {
