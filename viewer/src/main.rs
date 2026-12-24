@@ -261,8 +261,7 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
         }
         drop(file);
         if force {
-            let patience = shara2e7_core::write::PATIENCE;
-            if let Err(err) = shara2e7_core::write::move_over(&temp, &target, patience) {
+            if let Err(err) = fs::rename(&temp, &target) {
                 let _ = fs::remove_file(&temp);
                 return Err(err).context("commit notes file");
             }
@@ -363,6 +362,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
             console::detach();
             let folder = shara2e7_slint::launch::data_folder();
             shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
+            ui.set_app_menu(cfg!(target_os = "macos"));
             ui.run()?;
             Ok(())
         }

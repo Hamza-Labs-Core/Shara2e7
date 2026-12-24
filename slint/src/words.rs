@@ -24,8 +24,8 @@ const PATIENCE: Duration = Duration::from_millis(200);
 const LAST: Duration = Duration::from_secs(2);
 /// The time between two attempts.
 const PAUSE: Duration = Duration::from_millis(5);
-/// How often Windows may refuse the list before it is no longer taken for one
-/// that another program holds.
+/// How often in a row Windows may refuse the list, at the tries from time to
+/// time, before it is no longer taken for one that another program holds.
 const DENIALS: u32 = 6;
 /// No word is added to a list with this many, and the longest file that is
 /// read.
@@ -56,7 +56,7 @@ pub struct Dictionary {
     waiting: Vec<(String, bool)>,
     /// Someone asked why they wait, and has the answer.
     told: bool,
-    /// How often in a row Windows refused the list.
+    /// How often in a row Windows refused it at the tries from time to time.
     denied: u32,
     patience: Duration,
 }
@@ -333,9 +333,11 @@ impl Dictionary {
             tracing::warn!("dictionary: {error:#}");
             // Windows says "access denied" of a file that may not be written,
             // but also of one that is held. Only trying again tells which.
-            let denied = code(error) == Some(5) && self.denied < DENIALS;
-            self.denied += u32::from(denied);
-            if denied || in_use(error) {
+            let denied = code(error) == Some(5);
+            if !denied {
+                self.denied = 0;
+            }
+            if in_use(error) || denied && self.denied < DENIALS {
                 return Err(Trouble::InUse);
             }
         }
@@ -352,6 +354,11 @@ impl Dictionary {
     /// The same from time to time. Gives what to tell the user: once, when the
     /// list is still in use.
     pub fn keep_later(&mut self) -> Option<Trouble> {
+        if !self.waits() {
+            return None;
+        }
+        // Only these are far enough apart to tell: words can be added quickly.
+        self.denied += 1;
         let trouble = self.keep(Duration::ZERO).err()?;
         let known = trouble == Trouble::InUse && std::mem::replace(&mut self.told, true);
         (!known).then_some(trouble)
@@ -599,6 +606,10 @@ mod tests {
         let first = words.add("tide");
         if cfg!(windows) {
             assert_eq!(first, Ok(()));
+            // Any number of words can come at once.
+            for _ in 0..DENIALS {
+                assert_eq!(words.keep(Duration::ZERO), Err(Trouble::InUse));
+            }
             let told: Vec<_> = (0..DENIALS).filter_map(|_| words.keep_later()).collect();
             assert_eq!(told, [Trouble::InUse, Trouble::NotKept]);
         } else {

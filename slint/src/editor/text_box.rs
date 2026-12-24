@@ -157,11 +157,10 @@ pub(super) fn apply(
     value: &str,
 ) -> SharedString {
     let set = |change: &dyn Fn(&mut TextFrame)| {
-        update(ui, state, true, |s| {
+        try_update(ui, state, |s| {
             let ids = s.chosen.clone();
             s.deck.set_text_frame(s.index, &ids, change)
-        });
-        SharedString::default()
+        })
     };
     if let Some(change) = choice(kind, value) {
         return set(&change);

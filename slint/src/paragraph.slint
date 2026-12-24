@@ -5,9 +5,9 @@ import { Tokens } from "@maktab-kit/kit.slint";
 import { Tool, Strip, Caption, Field, Typing, Front } from "editor-controls.slint";
 
 export global ParagraphFormat {
-    /// Set "lines", "before", "after", "indent" or "first-line", or something
-    /// of the box, which starts with "box-". Gives what is wrong with the
-    /// value, or nothing.
+    /// Set "lines", "before", "after", "indent" or "first-line", the "start" of
+    /// a list, or something of the box, which starts with "box-". Gives what is
+    /// wrong with the value, or nothing.
     callback apply(string, string) -> string;
     /// What is typed and not applied yet, for a menu that closes.
     in-out property <string> waiting-kind;

@@ -355,9 +355,10 @@ pub(crate) fn blank_parts(width: f32, height: f32) -> Parts {
 
 /// Move a file over another one. On Windows a virus scanner or the search index
 /// can hold either of them for a moment, so this tries again for that long, and
-/// once when it is nothing.
+/// once when it is nothing. It does not look whether the other one has changed
+/// since.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn move_over(from: &Path, to: &Path, patience: Duration) -> std::io::Result<()> {
+fn move_over(from: &Path, to: &Path, patience: Duration) -> std::io::Result<()> {
     let start = Instant::now();
     loop {
         let Err(error) = fs::rename(from, to) else {
@@ -373,10 +374,6 @@ pub fn move_over(from: &Path, to: &Path, patience: Duration) -> std::io::Result<
     }
 }
 
-/// How long a file that is saved waits for another program that holds it.
-#[cfg(not(target_arch = "wasm32"))]
-pub const PATIENCE: Duration = Duration::from_millis(800);
-
 /// Atomically write raw bytes to `target` using exclusive temporary-file creation (`create_new`),
 /// fsync, rename, and contributing-input identity protection.
 #[cfg(not(target_arch = "wasm32"))]
@@ -386,11 +383,19 @@ pub fn write_bytes_atomic(
     protected_input: Option<&Path>,
     allow_overwrite: bool,
 ) -> Result<()> {
-    write_atomic(bytes, target, protected_input, allow_overwrite, PATIENCE)
+    write_atomic(
+        bytes,
+        target,
+        protected_input,
+        allow_overwrite,
+        Duration::ZERO,
+    )
 }
 
 /// Put `bytes` in the place of the file at `target`, all of them or none. Waits
-/// this long for another program that holds the file. The error of the system is
+/// this long for another program that holds the file. What that program writes
+/// meanwhile is lost, so this is only for a file whose writers take turns, and
+/// not for a document. The error of the system is
 /// in the one it gives, so that the caller can tell whether trying again helps.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn replace_file(bytes: &[u8], target: &Path, patience: Duration) -> Result<()> {

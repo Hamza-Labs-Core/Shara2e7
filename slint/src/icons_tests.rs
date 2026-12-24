@@ -142,26 +142,37 @@ fn editor_buttons_are_named_in_both_languages() {
 }
 
 #[test]
-fn editor_close_dialog_cancel_closes_it() {
+fn editor_close_dialog_keep_editing_closes_it() {
     let ui = editor_window();
     ui.set_more_open(true);
     ui.set_ui_rtl(false);
+    // A clean deck closes without asking.
+    ui.invoke_action(crate::Command::TextBox);
+    assert!(ui.get_dirty() && !ui.get_modal());
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     wait(1);
-    if !ui.get_confirm_close() {
-        // A clean deck closes without asking; make it dirty first.
-        ui.invoke_action(crate::Command::Columns);
-        ui.window().dispatch_event(WindowEvent::CloseRequested);
-        wait(1);
-    }
     assert!(ui.get_confirm_close());
+    assert!(ui.get_modal(), "a file dropped now is not taken");
     // Its caption has the same name and is not a button.
-    let mut cancel = shown(&ui, "Cancel");
-    cancel.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
-    assert_eq!(cancel.len(), 1);
-    cancel[0].invoke_accessible_default_action();
+    let button = |label| {
+        let mut found = shown(&ui, label);
+        found.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
+        found.pop().unwrap_or_else(|| panic!("no button {label:?}"))
+    };
+    // From left to right in English, and from right to left in Arabic.
+    let place = |label| button(label).absolute_position().x;
+    assert!(place("Save") < place("Keep editing"));
+    assert!(place("Keep editing") < place("Discard changes"));
+    ui.set_ui_rtl(true);
     wait(1);
-    assert!(!ui.get_confirm_close(), "cancel closes the dialog");
+    assert!(place("حفظ") > place("متابعة التحرير"));
+    assert!(place("متابعة التحرير") > place("تجاهل التغييرات"));
+    ui.set_ui_rtl(false);
+    wait(1);
+    button("Keep editing").invoke_accessible_default_action();
+    wait(1);
+    assert!(!ui.get_confirm_close() && !ui.get_unsaved_open());
+    assert!(ui.window().is_visible() && ui.get_dirty());
 }
 
 #[test]

@@ -1016,7 +1016,8 @@ impl UpdateModel {
 trait UpdateHost: ComponentHandle + 'static {
     fn is_rtl(&self) -> bool;
     /// Ends the slide show, closes the dialogs and applies a typed value.
-    fn settle(&self);
+    /// False, with the reason in the window, when that value cannot be used.
+    fn settle(&self) -> bool;
     fn is_dirty(&self) -> bool;
     /// The file of the window and its view, as they come back.
     fn document(&self) -> Option<peers::Document>;
@@ -1035,12 +1036,33 @@ impl UpdateHost for EditorWindow {
     fn is_rtl(&self) -> bool {
         self.get_ui_rtl()
     }
-    fn settle(&self) {
+    fn settle(&self) -> bool {
         self.invoke_end_show();
         self.invoke_close_dialogs();
-        // An invalid number is dropped here, as it is when the window closes.
-        self.invoke_flush();
-        crate::editor::keep_words(self);
+        let rtl = self.get_ui_rtl();
+        if !self.invoke_settle_typed() {
+            self.set_error(
+                if rtl {
+                    "توقّف التحديث لأن رقمًا كتبته لا يصلح. صحّحه ثم حدّث مرة أخرى."
+                } else {
+                    "The update stopped because a number you typed can't be used. Correct it, then update again."
+                }
+                .into(),
+            );
+        } else if !self.invoke_settle_menus() {
+            // The menu is closed, and what was typed in it is gone.
+            let stopped = if rtl {
+                "توقّف التحديث."
+            } else {
+                "The update stopped."
+            };
+            self.set_error(format!("{stopped} {}", self.get_error()).into());
+        } else {
+            crate::editor::keep_words(self);
+            return true;
+        }
+        crate::reopen::raise(self.window());
+        false
     }
     fn is_dirty(&self) -> bool {
         self.get_dirty()
@@ -1210,7 +1232,13 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             });
             return;
         }
-        ui.settle();
+        if !ui.settle() {
+            if let Some(answer) = self.answer.take() {
+                tracing::info!("a typed number cannot be used; no update");
+                answer.refuse();
+            }
+            return;
+        }
         if ui.is_dirty() {
             tracing::info!("asking to save before the update");
             ui.ask_to_save(true);

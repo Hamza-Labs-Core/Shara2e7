@@ -9,7 +9,8 @@ import { SuiteKeys, PopupKeys } from "suite-keys.slint";
 import {
     Tokens, ChromeKeys, ResizeFrame, PaletteItem, TooltipLayer, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons, KitText,
-    UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, RecentFiles,
+    UpdatePhase, SaveDialog, SaveQuestion, FileCommand, MissingFile, OpeningFile, RecentFiles,
+    UnsavedAnswer, UnsavedDialog, UnsavedOccasion,
     MaktabSettings, MaktabHelp,
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
@@ -416,6 +417,31 @@ export component EditorWindow inherits Window {
     out property <length> maximize-width: titlebar.maximize-width;
     out property <length> maximize-height: titlebar.maximize-height;
     callback chrome(string);
+    /// The app menu of macOS. Without it, Cmd+Q ends the app past the question
+    /// about unsaved changes.
+    in property <bool> app-menu;
+    if root.app-menu: MenuBar {
+        Menu {
+            title: root.ui-rtl ? "شرائح" : "Shara2e7";
+            MenuItem {
+                title: KitText.settings;
+                activated => { MaktabSettings.open(); }
+            }
+            MenuItem {
+                title: KitText.help;
+                activated => { MaktabHelp.open(""); }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: root.ui-rtl ? "إنهاء شرائح" : "Quit Shara2e7";
+                role: quit;
+                activated => { root.ask-to-quit(); }
+            }
+        }
+    }
+    /// Quit, as the close button does it.
+    // Not named `quit`: `role: quit` above would then mean this function.
+    public function ask-to-quit() { root.chrome("close"); }
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
     /// Without those that can do nothing with what is chosen.
@@ -435,7 +461,7 @@ export component EditorWindow inherits Window {
     in property <bool> update-cancellable;
     /// An update waits until the user saves this presentation or lets it go.
     in property <bool> update-asking;
-    changed update-asking => { if root.update-asking { root.focus-canvas(); } }
+    changed update-asking => { root.why = ""; if root.update-asking { root.focus-canvas(); } }
     /// `true`: the window can close. `false`: no update.
     callback update-answer(bool);
     /// True once the window agreed to close for an update; freezes all presentation edits.
@@ -463,11 +489,57 @@ export component EditorWindow inherits Window {
     callback focus-update-banner();
     public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-canvas() {
-        if root.save-warning != "" { save-dialog.take-focus(); } else { keys.focus(); }
+        // The question about unsaved changes keeps the keyboard.
+        if root.save-warning != "" { save-dialog.take-focus(); } else if !unsaved.open { keys.focus(); }
+    }
+    /// The question about unsaved changes shows.
+    out property <bool> unsaved-open: unsaved.open;
+    /// Why the last try before an update did not save.
+    private property <string> why;
+    /// The system asks where to save.
+    private property <bool> placing;
+    changed save-question => { if root.save-question { unsaved.ask(); } else if !root.confirm-close { root.leave-question(); } }
+    changed confirm-close => { if root.confirm-close { unsaved.ask(); } else if !root.save-question { root.leave-question(); } }
+    function leave-question() {
+        if unsaved.open { unsaved.open = false; root.resume(); }
+    }
+    /// The update still waits, and nothing is saved.
+    function ask-again(why: string) {
+        if root.save-question { root.why = why; unsaved.ask(); }
+    }
+    function answer-unsaved(chosen: UnsavedAnswer) {
+        if chosen == UnsavedAnswer.keep { root.cancel-dialog(); }
+        else if chosen == UnsavedAnswer.save {
+            if root.save-question { root.quick-save(false); } else { root.save-and-close(); }
+        }
+        else if root.save-question { root.update-answer(true); }
+        else { root.confirm-close = false; root.discard(); }
+    }
+    /// Save was chosen in the question before the window closes. It closes once everything
+    /// is saved. A save that is cancelled or fails goes back to the presentation.
+    out property <bool> closing;
+    /// The window is about to close, and something is not saved. This question takes the
+    /// place of another one.
+    public function ask-close() {
+        if root.asking { root.answer(false); }
+        root.writing = false; root.picking = 0; root.losing = ""; root.colouring = ""; root.save-warning = "";
+        // Asked for once more: the pointer waits again.
+        if root.confirm-close { unsaved.ask(); }
+        root.confirm-close = true;
+    }
+    function save-and-close() {
+        root.confirm-close = false;
+        root.closing = true;
+        root.quick-save(false);
+    }
+    /// The window can close when nothing is left to save.
+    function close-saved() {
+        root.closing = false;
+        if root.dirty { root.focus-canvas(); } else { root.discard(); }
     }
     public function close-dialogs() {
         root.link = ""; root.help-waits = ""; root.about-open = false; root.writing = false;
-        root.confirm-close = false; root.inline-open = false; root.losing = ""; root.colouring = "";
+        root.confirm-close = false; root.closing = false; root.inline-open = false; root.losing = ""; root.colouring = "";
         // The offer of a recovered version is made once: it waits for its answer.
         if !root.recovery { root.save-warning = ""; }
     }
@@ -582,6 +654,7 @@ export component EditorWindow inherits Window {
             root.inline-open = false;
             root.writing = false;
             root.confirm-close = false;
+            root.closing = false;
             root.losing = "";
             root.colouring = "";
             root.fonts-open = 0;
@@ -604,6 +677,8 @@ export component EditorWindow inherits Window {
     callback draft(Geometry, string) -> int;
     callback finish(int);
     callback flush() -> bool;
+    /// Like `flush`, but a value that cannot be used stays in its field.
+    callback settle-typed() -> bool;
     callback action(Command);
     callback navigate(int);
     callback hit(float,float);
@@ -617,6 +692,7 @@ export component EditorWindow inherits Window {
     callback refresh();
     callback present(bool);
     callback end-show();
+    /// Close the window. Changes that are not saved go with it.
     callback discard();
     callback save-to(string,bool) -> bool;
     pure callback default-save-target(bool) -> string;
@@ -648,8 +724,9 @@ export component EditorWindow inherits Window {
     pure callback save-losses(bool) -> string;
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
-    private property <bool> save-question: update-asking && !writing && losing == "" && save-warning == "";
-    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "";
+    private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
+    /// A question or a dialog is open. Files dropped then change nothing behind it.
+    out property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "";
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -693,14 +770,24 @@ export component EditorWindow inherits Window {
     in-out property <bool> window-active <=> Front.active;
     // Another app may have a new word in the dictionary.
     changed window-active => { if root.window-active { Spelling.run("look", ""); } }
+    function close-menus() {
+        titlebar.close-menus();
+        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
+    }
+    /// Before the window closes: no menu stays over the question, and what is
+    /// typed in one counts. False, with the reason in the window, when that
+    /// value cannot be used.
+    public function settle-menus() -> bool {
+        root.close-menus();
+        return root.apply-waiting();
+    }
     /// Help wants to open a page of the website. Another question of this
     /// window comes first. The keyboard stays where it is, so that the user
     /// goes on typing at the same place after the answer.
     public function ask-online(address: string) {
         root.help-waits = "";
         if root.update-installing { root.help-refused = true; return; }
-        titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close();
+        root.close-menus();
         if root.help-blocked { root.help-waits = address; return; }
         root.help-page = address;
         root.link = address;
@@ -772,12 +859,19 @@ export component EditorWindow inherits Window {
         if root.writing-in != 0 { root.resume(); }
     }
     /// A click outside of the menu applies what is typed in it.
-    private property <bool> paragraph-open: paragraphs.is-open || text-boxes.is-open;
+    private property <bool> paragraph-open: paragraphs.is-open || text-boxes.is-open || lists.is-open;
     changed paragraph-open => {
-        if root.paragraph-open || ParagraphFormat.waiting-kind == "" { return; }
+        if !root.paragraph-open { root.apply-waiting(); }
+    }
+    function apply-waiting() -> bool {
+        // An emptied field keeps its value.
+        if ParagraphFormat.waiting == "" { ParagraphFormat.waiting-kind = ""; }
+        if ParagraphFormat.waiting-kind == "" { return true; }
         root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
         ParagraphFormat.waiting-kind = "";
-        if root.paragraph-wrong != "" { root.error = root.paragraph-wrong; }
+        if root.paragraph-wrong == "" { return true; }
+        root.error = root.paragraph-wrong;
+        return false;
     }
     private property <string> paragraph-wrong;
     function space-lines(value: string) {
@@ -806,8 +900,8 @@ export component EditorWindow inherits Window {
     function choose-spacing(cmd: Command) { spacings.close(); root.format(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
-        if root.read-only { root.read-only-notice = true; return; }
-        if !flush() { return; }
+        if root.read-only { root.closing = false; root.read-only-notice = true; return; }
+        if !flush() { root.closing = false; return; }
         exporting = export-copy;
         picking = 0;
         root.losing = root.save-losses(root.ui-rtl);
@@ -816,19 +910,27 @@ export component EditorWindow inherits Window {
     function ask-name() {
         root.losing = "";
         root.agreed = root.save-losses(root.ui-rtl);
-        if root.ask-place(exporting) { keys.focus(); return; }
+        // The answer can come at once.
+        root.placing = true;
+        if root.ask-place(exporting) { root.focus-canvas(); return; }
         root.ask-typed-place();
     }
     /// The path box, on a computer without the system's own window.
     public function ask-typed-place() {
+        root.placing = false;
         writing = true;
         target.text = root.default-save-target(exporting);
         target.focus(); target.select-all();
     }
     /// The answer of the system's window: where to save, or nothing.
     public function place-chosen(path: string, export-copy: bool) {
+        root.placing = false;
         keys.focus();
-        if path == "" || !flush() { return; }
+        if path == "" || !flush() {
+            if !export-copy { root.closing = false; }
+            root.ask-again("");
+            return;
+        }
         // The presentation can change while that window is open.
         root.losing = root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
@@ -836,7 +938,9 @@ export component EditorWindow inherits Window {
         if root.save-over(path, export-copy) && !export-copy {
             root.saved-as(path);
             if root.update-asking { root.update-answer(true); }
-        }
+        } else { root.ask-again(root.error); }
+        // The window stays open, with the reason, when it was not saved.
+        if root.closing && !export-copy { root.close-saved(); }
     }
     // The list of losses the user has seen.
     private property <string> agreed;
@@ -854,13 +958,14 @@ export component EditorWindow inherits Window {
             if !exporting { root.saved-as(target.text); }
             writing = false; keys.focus();
             if root.update-asking && !exporting { root.update-answer(true); }
+            else if root.closing && !exporting { root.close-saved(); }
         }
     }
     // Leaving the file name, or the list of what is lost, goes back to the
     // question about the update.
     function cancel-dialog() {
         if root.save-question { root.update-answer(false); }
-        root.writing = false; root.confirm-close = false; root.losing = ""; root.picking = 0; root.colouring = ""; root.resume();
+        root.writing = false; root.confirm-close = false; root.closing = false; root.losing = ""; root.picking = 0; root.colouring = ""; root.resume();
     }
     /// The File menu. The recent files follow it. New and Open also work
     /// while the presentation is open for reading only.
@@ -1266,6 +1371,8 @@ export component EditorWindow inherits Window {
                     // a colour on the screen.
                     if e.text == Key.Escape && root.colouring != "" && TextFormat.looking { return reject; }
                     if e.text == Key.Escape { root.cancel-dialog(); return accept; }
+                    // Return that is held down since the button before accepts no path.
+                    if e.repeat && e.text == Key.Return && root.writing { return accept; }
                     return reject;
                 }
                 if update-banner.shown && ((e.text == Key.F6 && e.modifiers.shift)
@@ -2600,7 +2707,7 @@ export component EditorWindow inherits Window {
             }
             Rectangle {
                 y: 0px; height: parent.height;
-                visible: (root.writing || root.confirm-close || root.update-asking) && root.losing == ""; background: Tokens.scrim;
+                visible: root.writing && root.losing == ""; background: Tokens.scrim;
                 TouchArea {}
                 Field {
                     width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
@@ -2608,9 +2715,7 @@ export component EditorWindow inherits Window {
                     VerticalLayout {
                         padding: 18px; spacing: 12px;
                         Text {
-                            text: root.save-question ? (root.ui-rtl ? "هل تحفظ العرض قبل التحديث؟" : "Save the presentation before the update?")
-                                : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات غير المحفوظة؟" : "Discard unsaved changes?")
-                                : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
+                            text: root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
@@ -2624,22 +2729,15 @@ export component EditorWindow inherits Window {
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
                                 target := Typing { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
-                            if root.save-question: Text {
-                                width: 100%; height: 100%;
-                                text: root.ui-rtl ? "ستُغلق النافذة للتحديث، ثم يعود العرض كما حُفظ آخر مرة." : "The window closes, then the last saved version comes back.";
-                                color: Tokens.ink-body; font-size: 12.5px; wrap: word-wrap; vertical-alignment: top;
-                                horizontal-alignment: root.ui-rtl ? right : left;
-                            }
                         }
                         Strip {
                             height: 30px; gap: 8px;
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.save-question ? (root.ui-rtl ? "حفظ" : "Save") : root.confirm-close ? (root.ui-rtl ? "تجاهل التغييرات" : "Discard changes") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
-                                trigger => { if !root.update-installing { if root.save-question { root.quick-save(false); } else if root.confirm-close { root.discard(); } else { root.submit(); } } }
+                                label: root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                trigger => { if !root.update-installing { root.submit(); } }
                             }
-                            if root.save-question: Tool { label: root.ui-rtl ? "عدم الحفظ" : "Don’t save"; trigger => { root.update-answer(true); } }
                             Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
                         }
                     }
@@ -2649,7 +2747,7 @@ export component EditorWindow inherits Window {
                 y: 0px; height: parent.height;
                 text: root.losing;
                 copy => { root.ask-name(); }
-                dismissed => { root.losing = ""; keys.focus(); }
+                dismissed => { root.losing = ""; root.closing = false; keys.focus(); }
             }
             if root.colouring != "": ColourDialog {
                 y: 0px; height: parent.height;
@@ -2769,7 +2867,9 @@ export component EditorWindow inherits Window {
             question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
             text: root.save-warning;
             copy => {
+                let closing = root.closing;
                 root.end-warning();
+                root.closing = closing;
                 // The other question has named what a new file loses.
                 if root.copy-only { root.save(false); }
                 else if !root.update-installing { root.exporting = false; root.ask-name(); }
@@ -2779,6 +2879,7 @@ export component EditorWindow inherits Window {
             delete-recovered => { root.end-warning(); root.answer-recovered(false); }
             dismissed => { root.end-warning(); }
         }
+        if RecentFiles.opening != "": OpeningFile { width: 100%; height: 100%; }
         if RecentFiles.missing != "" && !root.confirm-close && !root.update-asking: MissingFile {
             width: 100%; height: 100%;
             answered => { keys.focus(); }
@@ -2789,6 +2890,13 @@ export component EditorWindow inherits Window {
     ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
     // The window's one tooltip bubble, above everything.
     TooltipLayer { width: 100%; height: 100%; }
+    // Last, over everything: before the window closes, and before an update.
+    unsaved := UnsavedDialog {
+        occasion: root.update-asking ? UnsavedOccasion.update : UnsavedOccasion.close;
+        name: root.document-name;
+        note: root.update-asking ? root.why : "";
+        answered(chosen) => { root.answer-unsaved(chosen); }
+    }
 
     // Saving over the open file.
     in property <bool> can-replace;
@@ -2833,8 +2941,10 @@ export component EditorWindow inherits Window {
         root.ask-path();
     }
     public function quick-save(confirmed: bool) {
+        // The system's window may have answered with the open file.
+        root.placing = false;
         if root.update-installing { return; }
-        if root.read-only { root.read-only-notice = true; return; }
+        if root.read-only { root.closing = false; root.read-only-notice = true; return; }
         if !root.can-replace { root.save(false); return; }
         root.save-warning = "";
         root.recovery = false;
@@ -2842,6 +2952,8 @@ export component EditorWindow inherits Window {
         root.save-current(confirmed);
         root.focus-canvas();
         if root.update-asking && root.save-warning == "" && !root.dirty { root.update-answer(true); }
+        else if root.closing && root.save-warning == "" { root.close-saved(); }
+        else { root.ask-again(root.error); }
     }
     public function offer-recovered(text: string) {
         root.recovery = true;
@@ -2851,6 +2963,7 @@ export component EditorWindow inherits Window {
     function end-warning() {
         root.save-warning = "";
         root.recovery = false;
+        root.closing = false;
         keys.focus();
     }
 }

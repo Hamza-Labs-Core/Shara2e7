@@ -95,7 +95,7 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
             return false;
         };
         let weak = ui.as_weak();
-        files::save(
+        let asked = files::save(
             ui.window(),
             place(&ui, export, places.folder()),
             move |answer| {
@@ -107,11 +107,22 @@ pub fn remember_files(ui: &EditorWindow, file: Option<&Path>, folder: Option<Pat
                 }
             },
         );
-        // While one is open already, that one is the answer.
+        if !asked {
+            // Another one is open already. Nothing waits for this one.
+            ui.invoke_place_chosen("".into(), export);
+            ui.set_error(
+                if ui.get_ui_rtl() {
+                    "نافذة اختيار الملفات مفتوحة. أكمل فيها أو أغلقها أولًا."
+                } else {
+                    "The window for choosing files is already open. Finish there or close it first."
+                }
+                .into(),
+            );
+        }
         true
     });
     let saved = recent.clone();
-    ui.on_saved_as(move |path| saved.opened(Path::new(path.as_str())));
+    ui.on_saved_as(move |path| saved.saved(Path::new(path.as_str())));
     let weak = ui.as_weak();
     ui.on_ask_files(move || {
         let Some(ui) = weak.upgrade() else { return };
