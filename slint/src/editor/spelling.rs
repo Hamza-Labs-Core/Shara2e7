@@ -6,7 +6,10 @@
 //! preview, so that typing does not wait. The word lists are read on threads
 //! of their own.
 use super::*;
-use crate::{SpellingState, words::Dictionary};
+use crate::{
+    SpellingState,
+    words::{Dictionary, Trouble},
+};
 use nosos_spell::{Language, Tags, words};
 use shara2e7_core::{
     Slide,
@@ -322,6 +325,16 @@ const DONE: (&str, &str) = (
 );
 const SEARCHING: (&str, &str) = ("يجري التدقيق الإملائي…", "Checking the spelling…");
 const NOT_KEPT: (&str, &str) = ("تعذّر حفظ القاموس.", "Could not save the dictionary.");
+const IN_USE: (&str, &str) = (
+    "قاموسك قيد الاستخدام الآن. سيواصل تطبيق شرائح محاولة حفظ كلمتك.",
+    "Your dictionary is in use. Shara2e7 will keep trying to save your word.",
+);
+const FULL: (&str, &str) = (
+    "قاموسك ممتلئ، فلم تُحفظ الكلمة. أزل كلمة منه، ثم أضفها مرة أخرى.",
+    "Your dictionary is full, so the word was not saved. Remove a word from it, then add this one again.",
+);
+/// How often a word that waits for the dictionary is tried again.
+const AGAIN: Duration = Duration::from_secs(10);
 const NO_LATIN: (&str, &str) = (
     "لا توجد أحرف لاتينية في النص المحدد.",
     "The selected text has no Latin letters.",
@@ -330,6 +343,14 @@ const NO_ARABIC: (&str, &str) = (
     "لا توجد أحرف عربية في النص المحدد.",
     "The selected text has no Arabic letters.",
 );
+
+fn say(trouble: Trouble) -> (&'static str, &'static str) {
+    match trouble {
+        Trouble::InUse => IN_USE,
+        Trouble::Full => FULL,
+        Trouble::NotKept => NOT_KEPT,
+    }
+}
 
 impl State {
     /// What to check on the slide on show.
@@ -640,11 +661,10 @@ impl State {
         }
     }
 
-    fn change_words(&mut self, change: impl FnOnce(&mut Leave) -> Result<()>) -> bool {
+    fn change_words(&mut self, change: impl FnOnce(&mut Leave) -> Result<(), Trouble>) -> bool {
         let kept = change(Arc::make_mut(&mut self.spelling.leave));
-        if let Err(error) = &kept {
-            tracing::warn!("dictionary: {error:#}");
-            self.hint = Some(NOT_KEPT);
+        if let Err(trouble) = kept {
+            self.hint = Some(say(trouble));
         }
         kept.is_ok()
     }
@@ -845,6 +865,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     let tools = ui.global::<crate::Spelling>();
     let weak = ui.as_weak();
     let shared = state.clone();
+    // Runs while words wait for the dictionary.
+    let later = slint::Timer::default();
     tools.on_run(move |deed, value| {
         let Some(ui) = weak.upgrade() else { return };
         if deed == "stop" {
@@ -871,13 +893,37 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             }
             return;
         }
-        if deed == "look" {
-            // Nothing to do while nothing changed.
+        if deed == "closed" {
             let mut s = shared.borrow_mut();
-            let changed = Arc::make_mut(&mut s.spelling.leave).words.look();
+            if s.spelling.leave.words.waits() {
+                Arc::make_mut(&mut s.spelling.leave).words.keep_last();
+            }
+            return;
+        }
+        if matches!(deed.as_str(), "look" | "later") {
+            let mut s = shared.borrow_mut();
+            let words = &mut Arc::make_mut(&mut s.spelling.leave).words;
+            let waited = words.waits();
+            let trouble = if deed == "later" {
+                words.keep_later()
+            } else {
+                // Only a wait that takes longer is worth a word.
+                let trouble = words.keep(Duration::ZERO).err();
+                trouble.filter(|trouble| *trouble != Trouble::InUse)
+            };
+            let waits = words.waits();
+            // Nothing to do while nothing changed.
+            let changed = words.look() || waited && !waits;
             drop(s);
+            if !waits {
+                later.stop();
+            }
             if changed {
                 ui.invoke_refresh();
+            }
+            if let Some(trouble) = trouble {
+                let (ar, en) = say(trouble);
+                ui.set_error(if ui.get_ui_rtl() { ar } else { en }.into());
             }
             return;
         }
@@ -888,6 +934,15 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         update(&ui, &shared, redraw, |s| {
             s.spelling_deed(&ui, &deed, &value)
         });
+        if shared.borrow().spelling.leave.words.waits() && !later.running() {
+            let weak = ui.as_weak();
+            later.start(slint::TimerMode::Repeated, AGAIN, move || {
+                if let Some(ui) = weak.upgrade() {
+                    let tools = ui.global::<crate::Spelling>();
+                    tools.invoke_run("later".into(), "".into());
+                }
+            });
+        }
     });
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -1020,6 +1075,52 @@ mod tests {
         wait(&ui);
         assert!(!tools.get_searching() && tools.get_card().shown);
         assert_eq!(tools.get_card().word, "harbuor");
+    }
+
+    /// A word that is added while another app has its turn is right at once. It
+    /// is in the dictionary when that app is done, at the latest as the window
+    /// closes.
+    #[test]
+    fn a_word_waits_for_the_dictionary() {
+        use i_slint_backend_testing::mock_elapsed_time;
+        use slint::platform::WindowEvent;
+        i_slint_backend_testing::init_no_event_loop();
+        Language::English.load();
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().to_path_buf();
+        crate::words::FOLDER.set(Some(folder.clone()));
+        let mut deck = deck("The harbuor is open");
+        deck.mark_clean();
+        let ui = editor(deck, None).unwrap();
+        crate::words::FOLDER.set(None);
+        ui.set_ui_rtl(false);
+        ui.show().unwrap();
+        ui.invoke_focus_canvas();
+        mock_elapsed_time(Duration::from_millis(1));
+        let other = std::fs::File::create(folder.join("words.lock")).unwrap();
+        other.lock().unwrap();
+        let tools = ui.global::<crate::Spelling>();
+        let run = |deed: &str| {
+            tools.invoke_run(deed.into(), "".into());
+            wait(&ui);
+        };
+        run("next");
+        assert_eq!(tools.get_card().word, "harbuor");
+        run("add");
+        assert!(!tools.get_card().shown);
+        // The user is told when it takes longer, but only once.
+        assert!(!ui.get_error().contains("in use"), "{}", ui.get_error());
+        mock_elapsed_time(AGAIN);
+        assert!(ui.get_error().contains("in use"), "{}", ui.get_error());
+        ui.set_error(SharedString::new());
+        mock_elapsed_time(AGAIN);
+        assert_eq!(ui.get_error(), "");
+        // The other one has added a word of its own.
+        let file = folder.join("words.txt");
+        std::fs::write(&file, "tide\n").unwrap();
+        drop(other);
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "harbuor\ntide\n");
     }
 
     #[test]

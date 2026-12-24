@@ -1058,6 +1058,7 @@ impl UpdateHost for EditorWindow {
             };
             self.set_error(format!("{stopped} {}", self.get_error()).into());
         } else {
+            crate::editor::keep_words(self);
             return true;
         }
         crate::reopen::raise(self.window());
