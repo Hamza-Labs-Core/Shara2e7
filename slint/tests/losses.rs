@@ -119,7 +119,7 @@ fn a_save_that_loses_content_asks_first() {
     press(&ui, Key::Escape);
     assert_eq!(ui.get_losing(), "");
     assert!(ui.get_update_asking() && answers.get() == 0);
-    assert!(labelled(&ui, "Don’t save"));
+    assert!(labelled(&ui, "Discard changes"));
     ui.set_update_asking(false);
     save(&ui);
 

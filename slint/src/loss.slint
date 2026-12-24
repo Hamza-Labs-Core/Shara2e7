@@ -23,7 +23,8 @@ export component LossDialog inherits FocusScope {
         }
         if e.text == Key.DownArrow { list.content-y = max(min(0px, list.visible-height - list.content-height), list.content-y - 40px); return accept; }
         if e.text == Key.UpArrow { list.content-y = min(0px, list.content-y + 40px); return accept; }
-        if e.text == Key.Return || e.text == " " { return reject; }
+        // A key that is held down answers nothing.
+        if !e.repeat && (e.text == Key.Return || e.text == " ") { return reject; }
         return accept;
     }
     Rectangle {

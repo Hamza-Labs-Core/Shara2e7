@@ -242,9 +242,9 @@ fn the_update_question_saves_lets_go_or_cancels_in_both_languages() {
 
         press_key(ui.window(), Key::Escape);
         assert_eq!(answers.take(), [false]);
-        click_label(&ui, label("Cancel", "إلغاء"));
+        click_label(&ui, label("Keep editing", "متابعة التحرير"));
         assert_eq!(answers.take(), [false]);
-        click_label(&ui, label("Don’t save", "عدم الحفظ"));
+        click_label(&ui, label("Discard changes", "تجاهل التغييرات"));
         assert_eq!(answers.take(), [true]);
         assert!(ui.get_dirty());
 

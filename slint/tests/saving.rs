@@ -36,6 +36,11 @@ fn settled(ui: &EditorWindow) {
     }
 }
 
+fn pump() {
+    slint::quit_event_loop().unwrap();
+    slint::run_event_loop().unwrap();
+}
+
 fn press(ui: &EditorWindow, text: impl Into<SharedString>) {
     let text = text.into();
     ui.window()
@@ -190,6 +195,54 @@ fn a_file_changed_elsewhere_is_never_overwritten_silently() {
     let saved = std::fs::read(&path).unwrap();
     assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
     ui.hide().unwrap();
+}
+
+fn save_before_closing_closes_only_after_the_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tideline.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let close = || {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(ui.get_confirm_close() && ui.window().is_visible());
+        pump();
+    };
+    ui.invoke_action(Command::Visibility);
+    std::fs::write(&path, b"another program").unwrap();
+    // A key that is held down answers nothing, and Escape keeps editing.
+    close();
+    let text = Key::Return.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text });
+    assert!(ui.get_confirm_close());
+    press(&ui, Key::Escape);
+    assert!(!ui.get_confirm_close() && ui.get_dirty());
+
+    // The question of the save comes, and leaving it goes back to the presentation.
+    close();
+    press(&ui, Key::Return);
+    assert!(!ui.get_confirm_close() && ui.get_closing());
+    assert!(ui.get_save_warning().contains("changed on disk"));
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_dirty() && !ui.get_closing());
+    assert_eq!(std::fs::read(&path).unwrap(), b"another program");
+    // So does leaving the name of a copy.
+    close();
+    press(&ui, Key::Return);
+    press(&ui, Key::Return);
+    assert!(ui.get_writing() && ui.get_closing());
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_dirty() && !ui.get_closing());
+
+    // Replace anyway saves, and only then the window closes.
+    close();
+    press(&ui, Key::Return);
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert!(!ui.window().is_visible(), "{}", ui.get_save_warning());
+    let saved = std::fs::read(&path).unwrap();
+    assert!(shara2e7_core::open(&saved).unwrap().is_hidden(0));
 }
 
 /// An edit is saved into the open file, and the rest of the file stays.
@@ -428,6 +481,7 @@ fn ctrl_s_writes_the_open_file() {
     i_slint_backend_testing::init_integration_test_with_system_time();
     an_edit_the_file_can_keep_is_saved_without_a_question();
     a_file_changed_elsewhere_is_never_overwritten_silently();
+    save_before_closing_closes_only_after_the_save();
     an_edited_file_keeps_its_design_without_a_question();
     what_a_save_loses_is_named_before_it_is_lost();
     an_interrupted_save_is_offered_once();

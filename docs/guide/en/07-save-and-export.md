@@ -71,4 +71,8 @@ When something is lost, Shara2e7 says so before it saves or exports, with the sl
 
 ## Close with unsaved changes
 
-A box asks **Discard unsaved changes?** It has **Discard changes** and **Cancel** only. To save, click **Cancel** first, then press <kbd>Ctrl+S</kbd>.
+A box asks **Save your changes before closing?**
+
+- **Save** saves the presentation, and then the window closes. A new presentation gets a name first, and you see what the file would lose, as with <kbd>Ctrl+S</kbd>. If you cancel the save, or it fails, the window stays open with your changes.
+- **Keep editing**, or <kbd>Esc</kbd>, goes back to the presentation.
+- **Discard changes** closes the window without saving.
