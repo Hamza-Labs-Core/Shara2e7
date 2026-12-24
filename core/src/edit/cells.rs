@@ -6,6 +6,7 @@ use crate::{
     Budget, Slide,
     fonts::{self, Script},
     paint::{Pictures, Theme},
+    spacing,
     typography::{self, Paragraph},
 };
 
