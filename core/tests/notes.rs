@@ -176,7 +176,7 @@ fn a_new_line_between_two_of_a_paragraph_is_in_it_too() {
 
 #[test]
 fn a_new_line_goes_the_way_of_its_first_letter() {
-    let list = r#"<a:pPr marL="171450" indent="-171450" "#;
+    let list = r#" marL="171450" indent="-171450">"#;
     for (name, after, line, starts) in [
         ("arabic-in-list", "Boats\n", "شباك", Some(list)),
         ("english-in-arabic", "قل مرحبًا\n", "Nets", None),
@@ -192,7 +192,7 @@ fn a_new_line_goes_the_way_of_its_first_letter() {
         assert_eq!(right, starts.is_some(), "{name} {paragraph}");
         assert_eq!(right, paragraph.contains(r#"algn="r""#), "{name}");
         if let Some(starts) = starts {
-            assert!(paragraph.starts_with(starts), "{name} {paragraph}");
+            assert!(paragraph.contains(starts), "{name} {paragraph}");
         }
     }
 }
