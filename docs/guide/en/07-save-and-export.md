@@ -81,7 +81,7 @@ The next time you start Shara2e7 without a file, or open the same file, it says 
 
 If the copy does not have everything that was in the presentation, the question names what is missing. A copy from a newer version of Shara2e7 stays as it is, and Shara2e7 tells you to update.
 
-Shara2e7 deletes the copy when you save, or when you choose **Discard changes**. The copies are on your computer only, in the `recovery` folder inside the data folder of the app. They do not replace saving: work from the last few seconds before a power cut can be missing.
+Shara2e7 deletes the copy when you save, or when you choose **Discard changes**. The copies are on your computer only, in the `recovery` folder inside the data folder of the app. On Linux that is `~/.local/state/Shara2e7`. They do not replace saving: work from the last few seconds before a power cut can be missing.
 
 ## Close with unsaved changes
 

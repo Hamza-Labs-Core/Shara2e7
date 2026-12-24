@@ -140,8 +140,9 @@ pub fn with_original_slides(
         return None;
     }
     let bytes = dst.finish().ok()?.into_inner();
-    crate::open(&bytes).ok()?;
-    Some(bytes)
+    // Read back: a file without all slides is none.
+    let again = crate::open(&bytes).ok()?;
+    (again.len() == edited.slides().len()).then_some(bytes)
 }
 
 const EMU_PER_PX: f64 = 9525.0;

@@ -128,7 +128,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
 
 /// One round: copy what is new, and say or offer what waits.
 fn look_at_copies(ui: &EditorWindow, state: &SharedState) {
-    let mut s = state.borrow_mut();
+    // A dialog of the system can run this in the middle of a command.
+    let Ok(mut s) = state.try_borrow_mut() else {
+        return;
+    };
     if s.work_may_go(ui) {
         return;
     }

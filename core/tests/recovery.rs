@@ -74,6 +74,26 @@ fn a_copy_is_what_a_save_would_write() {
     assert_eq!(differ, ["ppt/slides/slide1.xml"]);
 }
 
+/// The bytes of the opened file are no good any more. The copy is made without them.
+#[test]
+fn a_file_that_cannot_be_read_is_no_start_for_a_copy() {
+    let file = Package::plain();
+    let mut session = file.import();
+    let whole = file.bytes();
+    let slides = session.slides().to_vec();
+    session.set_slide_background(0, [12, 34, 56, 255]).unwrap();
+    let mut without = Package::plain();
+    without.0.remove("ppt/presentation.xml");
+    for bytes in [whole[..whole.len() / 2].to_vec(), without.bytes(), vec![]] {
+        let slides = slides.clone();
+        let source = recovery::Source { bytes, slides };
+        let copy = recovery::write(&session, Some(&source)).unwrap();
+        let back = again(&copy);
+        assert_eq!(back.slide_count(), 3);
+        assert_eq!(back.slides()[0].background, [12, 34, 56, 255]);
+    }
+}
+
 #[test]
 fn a_presentation_that_is_too_large_to_save_still_has_a_copy() {
     let mut file = Package::plain();
