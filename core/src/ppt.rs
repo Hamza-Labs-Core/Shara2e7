@@ -42,6 +42,7 @@ impl PptxSource {
             languages: vec![],
             hidden: false,
             paragraphs: vec![],
+            runs: vec![],
             jumps: vec![],
             lines: vec![],
             truncated: true,

@@ -266,9 +266,11 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
                 return Err(err).context("commit notes file");
             }
         } else {
-            let link_res = fs::hard_link(&temp, &target);
-            let _ = fs::remove_file(&temp);
-            match link_res {
+            let published = shara2e7_core::new_name::publish(&temp, &target);
+            if published.is_err() {
+                let _ = fs::remove_file(&temp);
+            }
+            match published {
                 Ok(()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                     bail!("destination file already exists (pass --force to overwrite)");
@@ -278,9 +280,8 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
         }
         #[cfg(unix)]
         {
-            File::open(parent)
-                .and_then(|dir| dir.sync_all())
-                .context("sync parent directory")?;
+            // The file is there, also on a drive that cannot flush a folder.
+            let _ = File::open(parent).and_then(|dir| dir.sync_all());
         }
     } else {
         let stdout = std::io::stdout();
@@ -490,7 +491,9 @@ mod tests {
 
     #[test]
     fn cli_new_and_extract_notes_roundtrip_and_safety() {
-        let dir = std::env::temp_dir().join(format!("shara2e7-cli-test-{}", std::process::id()));
+        // CI runs this again on USB sticks.
+        let place = std::env::var_os("STICK_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = place.join(format!("shara2e7-cli-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let pptx = dir.join("deck.pptx");
         let notes_out = dir.join("notes.txt");

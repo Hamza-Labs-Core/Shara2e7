@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone editor. Only this controller owns mutable document state.
 use crate::store::{Refused, retry_while_in_use};
-use crate::{Audience, Command, EditorWindow, Geometry, Kept, Paint, Selection, image, next};
+use crate::{
+    Audience, Command, EditorWindow, Geometry, Kept, Paint, PrintRow, PrintRowKind, PrintState,
+    Selection, image, next,
+};
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{
     Box2, Deck,
@@ -9,7 +12,7 @@ use shara2e7_core::{
         Case, DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind,
         TableCell, TableRow, TextAlign, TextParagraph, TextRun, change_case,
     },
-    write::{same_file_identity, write_bytes_atomic},
+    write::same_file_identity,
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -32,6 +35,7 @@ mod paragraph;
 mod part;
 mod pictures;
 mod preview;
+pub mod print;
 mod saving;
 mod shapes;
 mod spelling;
@@ -41,6 +45,8 @@ pub(crate) use saving::not_saved;
 pub use unsaved_copy::{keep_no_unsaved_work, keep_unsaved_work_in};
 #[cfg(test)]
 mod tests;
+
+maktab_kit::print_window!(EditorWindow);
 
 pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
     DeckSession::import(deck, |s| {
@@ -685,8 +691,7 @@ impl State {
         }
         let kept = match seen {
             None => {
-                write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
-                    .map_err(|_| SaveFailure::Other)?;
+                saving::first(path, &bytes, source, replace)?;
                 None
             }
             Some(seen) => match saving::over(path, &bytes, &seen, rtl) {
@@ -838,6 +843,52 @@ pub fn editor_with_updater(
         None,
         None,
     )
+}
+
+/// The print window, over the slides as they are at that moment.
+fn wire_print(ui: &EditorWindow, state: &SharedState, install_dir: Option<PathBuf>) {
+    let weak = ui.as_weak();
+    let state = state.clone();
+    ui.on_print(move |pdf| {
+        let Some(ui) = weak.upgrade() else { return };
+        let arabic = ui.get_ui_rtl();
+        let file = PathBuf::from(ui.get_document_path().as_str());
+        let title = match file.file_stem() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None if arabic => "عرض تقديمي".into(),
+            None => "Presentation".into(),
+        };
+        // Beside the presentation, but never among the files of the program.
+        let folder = match &install_dir {
+            Some(dir) if crate::update::is_inside_install_dir(&file, dir) => None,
+            _ => file.parent().filter(|dir| dir.is_dir()),
+        };
+        let name = format!("{title}.pdf");
+        let suggested = match folder {
+            Some(folder) => folder.join(name),
+            None => {
+                crate::update::default_save_path(true, install_dir.as_deref()).with_file_name(name)
+            }
+        };
+        let paper = print::Paper::new(&state.borrow(), title);
+        match paper {
+            Ok(paper) => print::open(&ui, paper, suggested, pdf, Default::default()),
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "the slides could not be laid out for printing"
+                );
+                ui.set_error(
+                    if arabic {
+                        "تعذّرت طباعة هذا العرض."
+                    } else {
+                        "Could not print this presentation."
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
 }
 
 /// [`open_deck`] of a `document`, with an injected update backend and exit hook.
@@ -1093,6 +1144,7 @@ fn editor_internal(
         shared.borrow().is_hidden(i as usize)
     });
     saving::install(&ui, &state, install_dir.clone());
+    wire_print(&ui, &state, install_dir.clone());
     let weak = ui.as_weak();
     let shared = state.clone();
     let save_install_dir = install_dir;
@@ -1190,6 +1242,13 @@ fn editor_internal(
             if ui.get_update_asking() {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
+            // A job on its way to the printer: the print window asks first. So
+            // does the window that asks where to save the PDF.
+            if print_window::hold_close(&ui) || print_window::busy(&ui) {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            // The question must not end up under the print window.
+            print_window::dismiss(&ui);
             ui.invoke_end_show();
             if !ui.invoke_flush() || !ui.invoke_settle_menus() {
                 return slint::CloseRequestResponse::KeepWindowShown;

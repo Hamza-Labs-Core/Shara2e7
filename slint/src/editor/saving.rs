@@ -2,7 +2,7 @@
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
 use crate::store::{Stop, replace};
-use shara2e7_core::write::{with_original_slides, write_pptx_bytes};
+use shara2e7_core::write::{with_original_slides, write_bytes_atomic, write_pptx_bytes};
 
 impl State {
     /// Whether Ctrl+S writes to the file as it was opened. Other formats, and
@@ -179,6 +179,25 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
     }
 }
 
+/// Write a file at `path`, where none was. One that another program put there
+/// meanwhile stays.
+pub(super) fn first(
+    path: &Path,
+    bytes: &[u8],
+    source: Option<&Path>,
+    replace: bool,
+) -> std::result::Result<(), SaveFailure> {
+    write_bytes_atomic(bytes, path, source, false).map_err(|error| {
+        tracing::warn!("a new file was not written: {error:#}");
+        // For a path that was typed, the usual answer asks for an unused one.
+        if replace && path.exists() {
+            SaveFailure::Refused(Refused::Changed)
+        } else {
+            SaveFailure::Other
+        }
+    })
+}
+
 /// Put `bytes` in the place of the file at `path` that held `seen`. What
 /// another program saved there meanwhile stays, until the last moment.
 pub(super) fn over(
@@ -230,6 +249,23 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
         over(&path, b"ours", b"theirs", false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"ours");
+    }
+
+    /// The name was free when Save As looked.
+    #[test]
+    fn a_file_that_came_meanwhile_is_not_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("deck.pptx");
+        first(&path, b"theirs", None, true).ok().unwrap();
+        let refusal = first(&path, b"ours", None, true);
+        assert!(matches!(
+            refusal,
+            Err(SaveFailure::Refused(Refused::Changed))
+        ));
+        let typed = first(&path, b"ours", None, false);
+        assert!(matches!(typed, Err(SaveFailure::Other)));
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     /// Another program holds the file when Save As starts, and finishes its own
