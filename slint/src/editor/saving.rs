@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
-use crate::download_mark::{settle, settle_replaced};
 use crate::store::{Stop, replace};
 use shara2e7_core::write::{with_original_slides, write_bytes_atomic, write_pptx_bytes};
 
@@ -172,11 +171,12 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
 }
 
 /// Write a file at `path`, where none was. One that another program put there
-/// meanwhile stays. It is a copy of `source`, the open file.
+/// meanwhile stays. It gets the download `mark` of the presentation.
 pub(super) fn first(
     path: &Path,
     bytes: &[u8],
     source: Option<&Path>,
+    mark: &Mark,
     replace: bool,
 ) -> std::result::Result<(), SaveFailure> {
     write_bytes_atomic(bytes, path, source, false).map_err(|error| {
@@ -188,23 +188,23 @@ pub(super) fn first(
             SaveFailure::Other
         }
     })?;
-    settle(source, path);
+    mark.settle(path, bytes);
     Ok(())
 }
 
 /// Put `bytes` in the place of the file at `path` that held `seen`. What
-/// another program saved there meanwhile stays, until the last moment. It is a
-/// copy of `source`, the open file.
+/// another program saved there meanwhile stays, until the last moment. The file
+/// gets the download `mark` of the presentation.
 pub(super) fn over(
     path: &Path,
     bytes: &[u8],
     seen: &[u8],
-    source: Option<&Path>,
+    mark: &Mark,
     rtl: bool,
 ) -> std::result::Result<(), Refused> {
     // The writer itself compares what it reads back with `bytes`.
     let done = replace(path, bytes, |now| now == seen, |_| true, rtl);
-    settle_replaced(source, path, bytes, &done);
+    mark.settle_replaced(path, bytes, &done);
     done
 }
 
@@ -241,11 +241,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("deck.pptx");
         fs::write(&path, "theirs").unwrap();
-        let refusal = over(&path, b"ours", b"before", None, false).unwrap_err();
+        let refusal = over(&path, b"ours", b"before", &Mark::default(), false).unwrap_err();
         assert!(matches!(refusal, Refused::Changed));
         assert!(refused(&refusal, false).contains("not replaced"));
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
-        over(&path, b"ours", b"theirs", None, false).unwrap();
+        over(&path, b"ours", b"theirs", &Mark::default(), false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"ours");
     }
 
@@ -254,13 +254,15 @@ mod tests {
     fn a_file_that_came_meanwhile_is_not_replaced() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("deck.pptx");
-        first(&path, b"theirs", None, true).ok().unwrap();
-        let refusal = first(&path, b"ours", None, true);
+        first(&path, b"theirs", None, &Mark::default(), true)
+            .ok()
+            .unwrap();
+        let refusal = first(&path, b"ours", None, &Mark::default(), true);
         assert!(matches!(
             refusal,
             Err(SaveFailure::Refused(Refused::Changed))
         ));
-        let typed = first(&path, b"ours", None, false);
+        let typed = first(&path, b"ours", None, &Mark::default(), false);
         assert!(matches!(typed, Err(SaveFailure::Other)));
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
@@ -286,7 +288,7 @@ mod tests {
                 theirs.write_all(b"theirs").unwrap();
                 drop(theirs);
             });
-            assert!(over(&path, b"ours", b"before", None, false).is_err());
+            assert!(over(&path, b"ours", b"before", &Mark::default(), false).is_err());
         });
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
     }
@@ -316,13 +318,15 @@ mod tests {
             let name = |path: &Path| SharedString::from(path.to_str().unwrap());
             // Two exports, to a new name and over a file, and Save as.
             assert!(ui.invoke_save_to(name(&fresh), true), "{}", ui.get_error());
+            // The opened file may be gone by the time of the save.
+            fs::remove_file(&source).unwrap();
             assert!(ui.invoke_save_over(name(&old), true), "{}", ui.get_error());
             assert!(
                 ui.invoke_save_over(name(&last), false),
                 "{}",
                 ui.get_error()
             );
-            for file in [&source, &fresh, &old, &last] {
+            for file in [&fresh, &old, &last] {
                 assert_eq!(marked(file), downloaded, "{file:?}");
             }
             // The open file is the one that it was saved to.

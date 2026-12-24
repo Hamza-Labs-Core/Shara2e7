@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone editor. Only this controller owns mutable document state.
+use crate::download_mark::Mark;
 use crate::store::{Refused, retry_while_in_use};
 use crate::{
     Audience, Command, EditorWindow, Geometry, Kept, Paint, PrintRow, PrintRowKind, PrintState,
@@ -101,6 +102,9 @@ struct State {
     finder: Option<finder::Finder>,
     spelling: spelling::Speller,
     source: Option<PathBuf>,
+    /// The download mark of the file it was opened from, for its copies. It
+    /// stays after Save as: the new file has the same one.
+    mark: Mark,
     original: Option<opened::Original>,
     importing: Option<opened::Stop>,
     /// The editable session just took over from the opened slides.
@@ -686,10 +690,10 @@ impl State {
         }
         let kept = match seen {
             None => {
-                saving::first(path, &bytes, source, replace)?;
+                saving::first(path, &bytes, source, &self.mark, replace)?;
                 None
             }
-            Some(seen) => match saving::over(path, &bytes, &seen, source, rtl) {
+            Some(seen) => match saving::over(path, &bytes, &seen, &self.mark, rtl) {
                 Ok(()) => None,
                 // It was saved, and another version is beside it.
                 Err(kept @ Refused::Kept(_)) => Some(kept),
@@ -934,7 +938,11 @@ fn editor_internal(
             .as_ref()
             .into()
     });
+    let mark = source.as_deref().map(Mark::of).unwrap_or_default();
     let recovered = document.take_recovery(ui.get_ui_rtl());
+    if let Some(found) = &recovered {
+        mark.add_to(found.path());
+    }
     let state = Rc::new(RefCell::new(State {
         baseline: deck.slides().to_vec(),
         deck,
@@ -957,6 +965,7 @@ fn editor_internal(
         finder: None,
         spelling: Default::default(),
         source,
+        mark,
         original: original.clone().map(opened::Original::new),
         importing: None,
         adopted: false,
