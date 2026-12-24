@@ -75,6 +75,7 @@ fn slide(width: f32, truncated: bool) -> Slide {
         page: Page::new("", width, 360.),
         hidden: false,
         notes: "Notes".into(),
+        languages: vec![],
         paragraphs: vec![],
         jumps: vec![],
         lines: vec![],
