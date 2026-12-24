@@ -653,10 +653,7 @@ fn a_number_keeps_its_font_and_gets_room() {
     )));
     edit(&mut s, |lines| begin_at(lines, 0..1, 7));
     let xml = text(&save("lists-start.pptx", &s), SLIDE);
-    let want = own.replace("/>\"", "").replace(
-        r#"type="arabicPeriod""#,
-        r#"type="arabicPeriod" startAt="7""#,
-    );
+    let want = own.replace("<a:buAutoNum", r#"<a:buAutoNum startAt="7""#);
     assert!(xml.contains(&want), "{xml}");
     // The layout has 0.1 inches before the text: enough for a sign.
     let style = r#"<a:lvl1pPr marL="91440" indent="-91440"><a:buChar char="•"/></a:lvl1pPr>"#;
