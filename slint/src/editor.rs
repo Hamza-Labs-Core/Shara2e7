@@ -30,7 +30,6 @@ mod part;
 mod pictures;
 mod preview;
 mod saving;
-mod typing;
 pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
@@ -1024,7 +1023,6 @@ fn editor_internal(
     ui.on_save_over(move |path, export| save_to(path, export, true));
     finder::install(&ui, &state);
     format::install(&ui, &state);
-    typing::install(&ui);
     part::install(&ui, &state);
     on_slide::install(&ui, &state);
     pictures::install(&ui, &state);

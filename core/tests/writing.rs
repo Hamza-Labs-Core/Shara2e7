@@ -193,7 +193,7 @@ fn walk(text: &Written, from: Spot, right: bool, left_down: &mut Option<bool>) -
     let mut way = vec![from];
     loop {
         let now = way[way.len() - 1];
-        let (next, down) = text.beside(now, right, *left_down, None);
+        let (next, down) = text.beside(now, right, false, *left_down, None);
         *left_down = down;
         if next == now {
             return way;
@@ -300,7 +300,7 @@ fn arrows_go_over_words_as_they_are_drawn() {
         let mut now = text.spot(if right { source.len() } else { 0 });
         let mut way = vec![];
         loop {
-            let (next, _) = text.beside_word(now, right, None, None);
+            let (next, _) = text.beside(now, right, true, None, None);
             if next == now {
                 return way;
             }
@@ -350,7 +350,7 @@ fn the_sides_of_a_row_are_its_start_and_end() {
     let text = written(vec![TextParagraph::plain("ميناء 12", 24., true)]);
     let reach = |from: usize, steps: usize| {
         (0..steps).fold(text.spot(from), |now, _| {
-            text.beside(now, false, None, Some(from)).0
+            text.beside(now, false, false, None, Some(from)).0
         })
     };
     assert_eq!(reach(0, 8).at, 13);

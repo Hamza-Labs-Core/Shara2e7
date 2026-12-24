@@ -4,7 +4,7 @@
 import { SlideIcons } from "icons.slint";
 import { Tokens, KitText, Suite, SuiteApp, PaletteItem, IconPaths, Glyph, Tooltip,
     TooltipState, Icon, IconButton, AppIcons, FileMenu, FileCommand, RecentFiles,
-    MaktabSettings, SettingsButton, MaktabHelp, HelpButton, } from "@maktab-kit/kit.slint";
+    MaktabSettings, SettingsButton, MaktabHelp, HelpButton, Field } from "@maktab-kit/kit.slint";
 import { SuiteKeys, PopupKeys } from "suite-keys.slint";
 
 component Row inherits Rectangle {
@@ -287,7 +287,7 @@ export component TitleBar inherits Rectangle {
                 mouse-cursor: root.can-rename ? text : default;
                 clicked => { root.start-rename(); }
             }
-            if root.editing: title-input := TextInput { selection-foreground-color: white;
+            if root.editing: title-input := Field { selection-foreground-color: white;
                 x: 6px;
                 width: parent.width - 12px;
                 init => { self.text = root.document; self.select-all(); self.focus(); }
@@ -302,7 +302,7 @@ export component TitleBar inherits Rectangle {
                     root.editing = false;
                     if self.text != "" && self.text != root.document { root.rename(self.text); }
                 }
-                key-pressed(e) => {
+                pressed(e) => {
                     if e.text == Key.Escape { root.editing = false; return accept; }
                     return reject;
                 }
@@ -569,7 +569,7 @@ export component TitleBar inherits Rectangle {
                             Rectangle {
                                 width: parent.width - 23px;
                                 height: 30px;
-                                input := TextInput { selection-foreground-color: white;
+                                input := Field { selection-foreground-color: white;
                                     init => { self.focus(); }
                                     text <=> root.query;
                                     edited => {

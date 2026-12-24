@@ -2639,8 +2639,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.26"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.26#c287e04ebba2a40f837d5242e77416a2ff59ccd3"
+version = "0.9.27"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.27#3db934801acff7ebeba83f15858041ea345685db"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -2656,6 +2656,8 @@ dependencies = [
  "tar",
  "tempfile",
  "tracing",
+ "unicode-bidi",
+ "unicode-segmentation",
  "ureq",
  "url",
  "windows-sys 0.61.2",
@@ -4117,7 +4119,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.45"
+version = "0.1.46"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4130,13 +4132,14 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.45"
+version = "0.1.46"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "fontdb",
  "image",
  "jpeg-decoder",
+ "maktab-kit",
  "nosos-text",
  "png",
  "rosoom-core",
@@ -4149,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.45"
+version = "0.1.46"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4159,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.45"
+version = "0.1.46"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4175,7 +4178,6 @@ dependencies = [
  "slint-build",
  "tempfile",
  "tracing",
- "unicode-bidi",
  "unicode-segmentation",
  "url",
  "zbus",

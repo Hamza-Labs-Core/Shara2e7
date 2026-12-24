@@ -169,10 +169,8 @@ impl State {
             let now = stand.unwrap_or_else(|| written.spot(at));
             let (right, word, choose) = (key & 1 != 0, key & 2 != 0, key & 4 != 0);
             let from = choose.then_some(anchor);
-            let (to, left_down) = if word {
-                written.beside_word(now, right, left_down, from)
-            } else if choose || anchor == at {
-                written.beside(now, right, left_down, from)
+            let (to, left_down) = if word || choose || anchor == at {
+                written.beside(now, right, word, left_down, from)
             } else {
                 // It ends the selection on its side.
                 (written.toward(now, written.spot(anchor), right), None)

@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-core"
 edition="2024"
-version = "0.1.45"
+version = "0.1.46"
 license = "MPL-2.0"
 
 [features]
@@ -21,6 +21,8 @@ image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp",
 
 svgtypes="0.16"
 unicode-segmentation="1"
+# Only the rules for the arrow keys, which know nothing of a window.
+maktab-kit={workspace=true,features=["caret"]}
 png="0.18"
 jpeg-decoder={version="0.3",default-features=false}
 
