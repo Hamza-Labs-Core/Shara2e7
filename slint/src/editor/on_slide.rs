@@ -6,7 +6,7 @@ use super::*;
 use crate::{FoundMark, SlideCaret, Span};
 use shara2e7_core::{
     edit::look_at,
-    writing::{Unit, Written},
+    writing::{Spot, Unit, Written},
 };
 use slint::{Model, ModelRc, VecModel};
 use std::{
@@ -22,6 +22,12 @@ pub(super) struct Shown {
     written: Option<Rc<Written>>,
     /// Up and down go on from here: the caret, and how far from the left.
     way: Option<(usize, f32)>,
+    /// Where an arrow left the caret. A place between two directions has two
+    /// spots.
+    stand: Option<Spot>,
+    /// Whether the left arrow goes down from the caret, once it came to
+    /// another row.
+    left_down: Option<bool>,
     grab: Option<Grab>,
     /// What was typed is not what the field has: it gets the caret again.
     pub(super) moved: bool,
@@ -79,6 +85,7 @@ impl State {
             self.shown.of = of;
             self.shown.written = written.map(Rc::new);
             self.shown.way = None;
+            self.shown.stand = None;
         }
         self.shown.written.clone()
     }
@@ -112,7 +119,9 @@ impl State {
             ui.set_chosen_areas(ModelRc::new(VecModel::from(areas)));
         }
         let at = usize::try_from(ui.get_part_to()).unwrap_or(part.end);
-        let caret = written.caret(at);
+        let stand = self.shown.stand.filter(|spot| spot.at == at);
+        self.shown.stand = stand;
+        let caret = stand.map_or_else(|| written.caret(at), |spot| written.caret_in(spot));
         let look = self.next.clone();
         let look = look.or_else(|| look_at(self.first_text()?, at));
         let highlight = look.as_ref().and_then(|run| run.highlight);
@@ -148,14 +157,35 @@ impl State {
     }
 
     /// Where a key brings the caret: the start (0) or the end (1) of the line,
-    /// the line above (2) or below (3), and the left (4) or right (5) end.
-    fn along(&mut self, key: i32, at: usize) -> Option<usize> {
+    /// the line above (2) or below (3), and the left (4) or right (5) end. The
+    /// left arrow is 8 and the right one 9, with 2 more for a word and 4 more
+    /// to choose letters on the way.
+    fn along(&mut self, key: i32, at: usize, anchor: usize) -> Option<usize> {
         let written = self.written_lines()?;
         let way = self.shown.way.take();
+        let stand = self.shown.stand.take().filter(|spot| spot.at == at);
+        if key >= 8 {
+            let left_down = stand.and(self.shown.left_down);
+            let now = stand.unwrap_or_else(|| written.spot(at));
+            let (right, word, choose) = (key & 1 != 0, key & 2 != 0, key & 4 != 0);
+            let from = choose.then_some(anchor);
+            let (to, left_down) = if word {
+                written.beside_word(now, right, left_down, from)
+            } else if choose || anchor == at {
+                written.beside(now, right, left_down, from)
+            } else {
+                // It ends the selection on its side.
+                (written.toward(now, written.spot(anchor), right), None)
+            };
+            self.shown.stand = Some(to);
+            self.shown.left_down = left_down;
+            return Some(to.at);
+        }
         Some(match key {
             0 | 1 => written.edge(at, key == 1),
             2 | 3 => {
                 let x = way.filter(|(caret, _)| *caret == at).map(|(_, x)| x);
+                let x = x.or_else(|| stand.map(|spot| written.across(spot)));
                 let (to, x) = written.step(at, key == 3, x);
                 self.shown.way = Some((to, x));
                 to
@@ -170,7 +200,10 @@ impl State {
         let Some(written) = self.written_lines() else {
             return NOWHERE;
         };
-        let at = written.place(x, y);
+        let spot = written.spot_near(x, y);
+        let at = spot.at;
+        self.shown.stand = None;
+        self.shown.left_down = None;
         if how == 2 {
             let Some(grab) = &self.shown.grab else {
                 return NOWHERE;
@@ -179,6 +212,7 @@ impl State {
         }
         if how == 1 {
             let from = usize::try_from(anchor).unwrap_or(at);
+            self.shown.stand = Some(spot);
             self.shown.grab = Some(Grab {
                 when: Instant::now(),
                 x,
@@ -197,6 +231,9 @@ impl State {
             Some(Unit::Letter) => Unit::Word,
             Some(Unit::Word) => Unit::Line,
         };
+        if unit == Unit::Letter {
+            self.shown.stand = Some(spot);
+        }
         // The words of a new text box are there to be replaced.
         let new = how == 3 && matches!(written.text(), "New text" | "نص جديد");
         let chosen = if new {
@@ -216,11 +253,20 @@ impl State {
 }
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
+    let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_along(move |key, at| {
-        let to = usize::try_from(at)
-            .ok()
-            .and_then(|at| shared.borrow_mut().along(key, at));
+        let to = usize::try_from(at).ok().and_then(|at| {
+            let ui = weak.upgrade()?;
+            let anchor = usize::try_from(ui.get_part_from()).unwrap_or(at);
+            let mut s = shared.borrow_mut();
+            let to = s.along(key, at, anchor)?;
+            // To the other side of the same place: the field tells nothing.
+            if to == at {
+                s.show_on_slide(&ui);
+            }
+            Some(to)
+        });
         to.and_then(|to| i32::try_from(to).ok()).unwrap_or(-1)
     });
     let weak = ui.as_weak();
