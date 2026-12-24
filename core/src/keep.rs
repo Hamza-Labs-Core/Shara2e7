@@ -7,6 +7,7 @@ mod package;
 mod patch;
 mod slide;
 mod timing;
+mod worn;
 
 use crate::{
     Box2, Deck, Element, Parts,
@@ -21,6 +22,7 @@ pub(crate) use content::{frame, placed};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::escape;
 pub(crate) use slide::same_texts;
+pub(crate) use worn::{Worn, worn};
 
 /// Where something of a session comes from. It is no part of what a person
 /// sees, so two objects that look the same are equal.
@@ -142,7 +144,22 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
             parts.and_then(|parts| parts.get(&lead(parts, package::PRESENTATION, "presProps")?));
         settings.is_some_and(|part| mentions(part, b"sldRg"))
     };
-    if !foreign() && !at_risk() && !range() {
+    // A title that is an ordinary text box now takes along what its layout says.
+    let loose = || {
+        session.slides().iter().any(|slide| {
+            let own = slide.origin.get().map(|o| o.path.as_str());
+            let mut seen = HashSet::new();
+            let mut objects = slide
+                .elements
+                .iter()
+                .filter_map(|el| Some((el, el.origin.get()?)))
+                .filter(|(_, o)| o.placeholder);
+            objects.any(|(el, o)| {
+                !el.groups.is_empty() || own != Some(&o.path) || !seen.insert(o.range.start)
+            })
+        })
+    };
+    if !foreign() && !at_risk() && !range() && !loose() {
         return vec![];
     }
     // What can't be put together can't be saved either, and the save says so.
