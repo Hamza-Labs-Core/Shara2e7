@@ -3,7 +3,7 @@
 //! tools for stay objects that can be moved and deleted, and each knows the
 //! XML it came from.
 use super::{
-    editable::{Placement, cell_look, crop_of, level_props, paragraphs, resolve_placeholder, table},
+    editable::{Placement, cell_look, crop_of, paragraphs, resolve_placeholder, table},
     *,
 };
 use crate::{
@@ -78,8 +78,7 @@ pub(crate) fn worn(
     let none = object.document().root();
     let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
     let bodies = chain.map(|n| n.child("txBody"));
-    let looks = |level| level_props(level, bodies, style);
-    Ok(crate::keep::worn(bodies, looks, lines))
+    Ok(crate::keep::worn(bodies, style, lines))
 }
 
 /// The row and the column of a cell, and how many of them the table has.

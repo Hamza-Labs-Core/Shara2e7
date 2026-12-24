@@ -267,6 +267,49 @@ fn its_own_settings_come_before_those_of_the_layout() {
     assert_eq!(save("title-gone.pptx", &s)[SLIDE], parts[SLIDE]);
 }
 
+#[test]
+fn the_example_text_of_a_layout_gives_no_look() {
+    let mut parts = designed();
+    let example = r#"<a:p><a:pPr marL="900000" indent="0"><a:lnSpc><a:spcPct val="33000"/></a:lnSpc><a:buChar char="-"/></a:pPr>"#;
+    // The list of the first layout, and the one of the master.
+    for path in [LAYOUT, MASTER] {
+        let xml = text(&parts, path);
+        let list = xml.find(r#"idx="1""#).unwrap();
+        let (before, after) = xml.split_at(list);
+        assert!(after.contains("<a:p>"));
+        let xml = before.to_owned() + &after.replacen("<a:p>", example, 1);
+        parts.insert(path.into(), xml.into_bytes());
+    }
+    let mut s = read(&parts);
+    let looks = |s: &DeckSession| {
+        let all = s.slides()[0].elements.iter();
+        all.map(|el| el.kind.clone()).collect::<Vec<_>>()
+    };
+    let plain = read(&designed());
+    for (new, old) in looks(&s).iter().zip(&looks(&plain)) {
+        let (
+            ElementKind::Shape {
+                paragraphs: new, ..
+            },
+            ElementKind::Shape {
+                paragraphs: old, ..
+            },
+        ) = (new, old)
+        else {
+            panic!("no text")
+        };
+        assert_eq!(new, old);
+    }
+    let id = s.slides()[0].elements[1].id;
+    let html = s.copy_elements(0, &[id]).unwrap().html;
+    s.paste(1, &html, Design::Keep).unwrap();
+    let xml = text(&save("title-example.pptx", &s), OTHER);
+    let list = object(&xml, "the tides");
+    for part in ["900000", r#"char="-""#, "33000"] {
+        assert!(!list.contains(part), "{part} {list}");
+    }
+}
+
 /// The same with a picture as the bullet of the first level.
 fn with_picture_bullet() -> Parts {
     let mut parts = designed();
