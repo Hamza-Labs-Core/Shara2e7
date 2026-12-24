@@ -133,7 +133,7 @@ fn every_setting_comes_back_from_both_ways_of_saving() {
 
 #[test]
 fn a_file_keeps_what_nobody_changed() {
-    let all = r#"<a:bodyPr rot="0" vert="eaVert" wrap="square" lIns="7" anchor="dist" anchorCtr="1"><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:normAutofit fontScale="92500" lnSpcReduction="10000"/></a:bodyPr>"#;
+    let all = r#"<a:bodyPr rot="0" vert="eaVert" wrap="square" lIns="7" anchor="ctr" anchorCtr="1"><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:normAutofit fontScale="92500" lnSpcReduction="10000"/></a:bodyPr>"#;
     let parts = file(all, &line("Tides"));
     let mut s = read(&parts);
     assert_eq!(frame(&s).turn, Turn::Other);
@@ -158,6 +158,20 @@ fn a_file_keeps_what_nobody_changed() {
         assert!(s.set_text_frame(0, &[id], change).is_err());
     }
     assert!(!s.can_undo());
+}
+
+/// Office takes no such file, so it is not saved for the check of the files.
+#[test]
+fn a_position_that_office_does_not_know_is_kept_until_somebody_changes_it() {
+    let own = r#"<a:bodyPr anchor="dist"/>"#;
+    let mut s = read(&file(own, &line("Tides")));
+    assert_eq!(frame(&s).anchor, Anchor::Spread);
+    let slide = |s: &DeckSession| text(&unzip(&write_pptx_bytes(s).unwrap()), SLIDE);
+    set(&mut s, |frame| frame.margins[0] = CM);
+    assert!(slide(&s).contains(r#"anchor="dist""#));
+    set(&mut s, |frame| frame.anchor = Anchor::Top);
+    let xml = slide(&s);
+    assert!(xml.contains(r#"anchor="t""#) && !xml.contains("dist"));
 }
 
 #[test]

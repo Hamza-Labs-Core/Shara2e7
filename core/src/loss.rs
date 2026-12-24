@@ -1029,7 +1029,7 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("ln", "algn") => return (value != "ctr").then_some(ShapeDetails),
         ("bodyPr", name) => {
             let plain = match name {
-                "anchor" => matches!(value, "t" | "ctr" | "b" | "just"),
+                "anchor" => matches!(value, "t" | "ctr" | "b"),
                 "vert" => matches!(value, "horz" | "vert" | "vert270"),
                 "vertOverflow" | "horzOverflow" => value == "overflow",
                 "wrap" | "lIns" | "rIns" | "tIns" | "bIns" | "numCol" | "rtlCol" => true,

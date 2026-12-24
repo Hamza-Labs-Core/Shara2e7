@@ -69,7 +69,7 @@ pub(crate) fn worn<'a>(
     bodies: [N<'a>; 3],
     style: N<'a>,
     lines: Option<&[TextParagraph]>,
-    (edited, fit): (Vec<(&str, String)>, Option<String>),
+    (mut edited, fit): (Vec<(&str, String)>, Option<String>),
 ) -> Worn {
     let mut lost = vec![];
     let frames = bodies.map(|body| body.child("bodyPr"));
@@ -82,6 +82,14 @@ pub(crate) fn worn<'a>(
     let more = frames[0].child("extLst");
     if more.is_element() {
         inside.push_str(raw(more));
+    }
+    // Office does not know these two. What the object says itself is kept.
+    let anchor = frames.iter().position(|n| !n.a("anchor").is_empty());
+    if let Some(from) = anchor.filter(|from| *from > 0)
+        && matches!(frames[from].a("anchor"), "just" | "dist")
+        && !edited.iter().any(|(name, _)| *name == "anchor")
+    {
+        edited.push(("anchor", "t".into()));
     }
     let frame = element_with("bodyPr", &edited, &frames, &inside);
 
@@ -241,6 +249,17 @@ mod tests {
         // Nobody sees it when no line is on that level.
         let unseen = worn(bodies, style, Some(&[]), (vec![], None));
         assert_eq!((unseen.levels, unseen.lost), (known.levels, vec![]));
+    }
+
+    #[test]
+    fn a_position_that_office_does_not_know_does_not_go_along() {
+        let own = format!(r#"<a:b xmlns:a="{NS_A}"><a:bodyPr/></a:b>"#);
+        let from = own.replace("<a:bodyPr/>", r#"<a:bodyPr anchor="dist"/>"#);
+        let docs = [&own, &from].map(|xml| Document::parse(xml).unwrap());
+        let [own, from] = docs.each_ref().map(Document::root_element);
+        let frame = |bodies| worn(bodies, own, None, (vec![], None)).frame;
+        assert_eq!(frame([own, from, own]), r#"<a:bodyPr anchor="t"/>"#);
+        assert_eq!(frame([from, own, own]), r#"<a:bodyPr anchor="dist"/>"#);
     }
 
     #[test]

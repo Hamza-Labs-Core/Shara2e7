@@ -137,10 +137,11 @@ impl TextFrame {
     fn attributes(&self) -> Attributes {
         let [left, top, right, bottom] = self.margins.map(|emu| emu.to_string());
         let anchor = match self.anchor {
-            Anchor::Top => "t",
+            // Office has no word for text from the top to the bottom, and would
+            // repair a file with one. It looks like this one here.
+            Anchor::Top | Anchor::Spread => "t",
             Anchor::Middle => "ctr",
             Anchor::Bottom => "b",
-            Anchor::Spread => "just",
         };
         let turn = match self.turn {
             Turn::None | Turn::Other => "horz",
@@ -181,9 +182,13 @@ impl TextFrame {
     /// What is another one than in `was`.
     pub(crate) fn changes(&self, was: &Self) -> (Vec<(&'static str, String)>, Option<String>) {
         let pairs = self.attributes().into_iter().zip(was.attributes());
-        // Another way to stand upright has no name here, but it is one.
-        let turned = self.turn != was.turn;
-        let changed = pairs.filter(|(now, was)| now != was || (turned && now.0 == "vert"));
+        // Some ways to stand have no name here, but they are others.
+        let differs = |name| match name {
+            "vert" => self.turn != was.turn,
+            "anchor" => self.anchor != was.anchor,
+            _ => false,
+        };
+        let changed = pairs.filter(|(now, was)| now != was || differs(now.0));
         (
             changed.map(|(now, _)| now).collect(),
             (self.fit != was.fit).then(|| self.fit_xml()),
@@ -297,6 +302,14 @@ mod tests {
             turn: Turn::Counter,
         };
         assert_eq!(read(&all.xml()), all);
+        // Office would repair a file that says it another way.
+        let spread = TextFrame {
+            anchor: Anchor::Spread,
+            ..Default::default()
+        };
+        assert_eq!(spread.xml(), r#"<a:bodyPr wrap="square" anchor="t"/>"#);
+        let top = TextFrame::default();
+        assert_eq!(top.xml_over(&spread), r#"<a:bodyPr anchor="t"/>"#);
         for fit in [Fit::Grow, Fit::SHRINK] {
             let frame = TextFrame { fit, ..all };
             assert_eq!(read(&frame.xml()), frame);
