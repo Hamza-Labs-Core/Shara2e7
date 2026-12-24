@@ -186,8 +186,10 @@ fn a_key_that_is_held_down_changes_one_word() {
     // The next word is shown, and it is as it was.
     assert_eq!((word(&ui).as_str(), ui.get_current()), ("Beaufitul", 1));
     press(&ui, &[Key::Escape.into()]);
+    assert!(ui.get_dirty());
+    // One step takes back all that happened since the window opened.
     ui.invoke_action(Command::Undo);
-    assert!(!ui.get_can_undo());
+    assert!(!ui.get_dirty());
 
     // After the last word nothing gets to the text behind the card.
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
