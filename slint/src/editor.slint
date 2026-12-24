@@ -1788,13 +1788,13 @@ export component EditorWindow inherits Window {
                             height: line.down ? line.length * stage.unit : 9px;
                             Rectangle {
                                 x: line.down ? 4px : 0px; y: line.down ? 0px : 4px;
-                                width: line.down ? 1px : 100%; height: line.down ? 100% : 1px;
+                                width: line.down ? 1px : parent.width; height: line.down ? parent.height : 1px;
                                 background: Tokens.accent;
                             }
                             for end in 2: Rectangle {
                                 x: line.down || end == 0 ? 0px : parent.width - 1px;
                                 y: !line.down || end == 0 ? 0px : parent.height - 1px;
-                                width: line.down ? 100% : 1px; height: line.down ? 1px : 100%;
+                                width: line.down ? parent.width : 1px; height: line.down ? 1px : parent.height;
                                 background: Tokens.accent;
                             }
                         }
