@@ -171,8 +171,9 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     pack(session, &assemble(session)?)
 }
 
-/// Whether a presentation is small enough to be saved and shown: the checks of
-/// a save, without the work of making a file.
+/// Whether the slides of a session can be saved and drawn, by the limits for
+/// each part. It is asked for one slide at a time: the limit for the size of
+/// the whole file is only looked at in a save.
 pub(crate) fn check_size(session: &DeckSession) -> Result<()> {
     let parts = assemble(session)?;
     let opened = session.origin.as_ref();

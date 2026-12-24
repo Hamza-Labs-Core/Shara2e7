@@ -497,7 +497,11 @@ impl DeckSession {
         if heights(new_rows) != heights(rows) {
             b.h = heights(new_rows);
         }
-        validate_bounds(b)?;
+        let more = down.len() > rows.len() || across.len() > col_widths.len();
+        validate_bounds(b).map_err(|error| match more {
+            true => error.context(GridError::TooLarge),
+            false => error,
+        })?;
         if kind == el.kind && b == el.bounds {
             return Ok(());
         }

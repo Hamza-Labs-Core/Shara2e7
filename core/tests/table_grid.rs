@@ -8,6 +8,7 @@ use shara2e7_core::{
     },
     write::write_pptx_bytes,
 };
+use std::io::Write;
 
 #[cfg(not(feature = "bundled-fonts"))]
 mod common;
@@ -50,6 +51,17 @@ fn a_lone_quote_sign_is_one_of_the_text() {
     // A cell in quotes is still one cell.
     let rows = grid(Some(&page(2, 2)), "\"a\nb\"\t1\n\"\t2\n").unwrap();
     assert_eq!(rows, [["a\nb", "1"], ["\"", "2"]]);
+    // A hidden row, and two rows that the quotes would put together.
+    let html = page(5, 2).replacen("<tr>", "<tr style='display:none'>", 1);
+    let text = "a\t1\n\"\t2\n\"\t3\nb\t4\nc\t5\n";
+    let rows = grid(Some(&html), text).unwrap();
+    assert_eq!(
+        rows,
+        [["a", "1"], ["\"", "2"], ["\"", "3"], ["b", "4"], ["c", "5"]]
+    );
+    // Quotes that are no trouble are taken off as always.
+    let rows = grid(Some(&page(1, 2)), "\"say \"\"hi\"\"\"\t1\n").unwrap();
+    assert_eq!(rows, [["say \"hi\"", "1"]]);
     // Excel adds a row that does not show.
     let html = page(2, 2).replace(
         "</Table>",
@@ -85,7 +97,7 @@ fn other_text_is_no_table() {
     // Text around the table of a page.
     assert_eq!(grid(Some(&page(1, 2)), "Title\na\tb\n"), None);
     // Tabs alone can be something else.
-    let sure = |html| Grid::from_clipboard(html, "a\tb").unwrap().unwrap().sure;
+    let sure = |html: Option<&str>| Grid::from_clipboard(html, "a\tb").unwrap().unwrap().sure;
     assert!(!sure(None));
     assert!(sure(Some(&page(1, 2))));
     // A tag that only starts like the one of a table.
@@ -247,42 +259,58 @@ fn a_line_between_two_columns_moves() {
     }
 }
 
+fn ones(rows: usize, cols: usize) -> Grid {
+    Grid {
+        rows: vec![vec!["1".into(); cols]; rows],
+        sure: true,
+    }
+}
+
+fn refused(error: &anyhow::Error) {
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&GridError::TooLarge),
+        "{error:?}"
+    );
+}
+
 /// What a table takes in can be saved, or it is refused and nothing changes.
 #[test]
 fn a_table_is_never_too_large_to_be_saved() {
-    let large = cells(&[&["1"; 20] as &[&str]; 250]);
-    let refused = |error: anyhow::Error| {
-        assert_eq!(
-            error.downcast_ref(),
-            Some(&GridError::TooLarge),
-            "{error:?}"
-        );
-    };
-    let (mut one, _) = deck(false);
-    if let Err(error) = one.add_grid(0, &large, false) {
-        refused(error);
-        assert_eq!(one.slides()[0].elements.len(), 1);
+    for (rows, cols, never) in [(250, 20, false), (256, 64, true)] {
+        let grid = ones(rows, cols);
+        let (mut deck, id) = deck(false);
+        let (was, undo) = (words(&deck, id), deck.can_undo());
+        match deck.add_grid(0, &grid, false) {
+            Ok(_) => {
+                assert!(!never, "{rows} x {cols}");
+                assert!(deck.undo());
+            }
+            Err(error) => {
+                refused(&error);
+                assert_eq!(deck.can_undo(), undo);
+            }
+        }
+        assert_eq!(deck.slides()[0].elements.len(), 1);
+        match deck.fill_cells(0, id, (0, 0), &grid) {
+            Ok(_) => assert!(!never, "{rows} x {cols}"),
+            Err(error) => {
+                refused(&error);
+                assert_eq!(words(&deck, id), was);
+                assert_eq!(deck.can_undo(), undo);
+            }
+        }
+        write_pptx_bytes(&deck).unwrap();
     }
-    write_pptx_bytes(&one).unwrap();
-    let (mut other, id) = deck(false);
-    let was = words(&other, id);
-    if let Err(error) = other.fill_cells(0, id, (0, 0), &cells(&[&["1"; 20] as &[&str]; 250])) {
-        refused(error);
-        assert_eq!(words(&other, id), was);
-    }
-    write_pptx_bytes(&other).unwrap();
+}
 
-    // The same for rows and columns that are added.
-    let (mut deck, id) = deck(false);
-    let rows = TableEdit::AddRows {
-        at: 3,
-        count: 247,
-        like: 2,
-    };
-    deck.edit_table(0, id, rows).unwrap();
+#[test]
+fn rows_and_columns_come_until_the_slide_is_full() {
+    let mut deck = deck(false).0;
+    let id = deck.add_grid(0, &ones(250, 2), false).unwrap();
     let error = loop {
         let count = table(&deck, id).0.len();
-        assert!(count < 60, "the slide is never full");
+        assert!(count < 56, "the slide is never full");
         let more = TableEdit::AddColumns {
             at: count,
             count: 8,
@@ -293,6 +321,31 @@ fn a_table_is_never_too_large_to_be_saved() {
             break error;
         }
     };
-    refused(error);
+    refused(&error);
     write_pptx_bytes(&deck).unwrap();
+}
+
+/// Tab in the last cell adds a row, and the slide is looked at each time. The
+/// time goes to the log of the checks, around the capture of the tests.
+#[test]
+fn the_time_of_a_new_row_in_a_large_table() {
+    let mut deck = deck(false).0;
+    let (cols, id) = (1..=18)
+        .rev()
+        .find_map(|cols| Some((cols, deck.add_grid(0, &ones(250, cols), false).ok()?)))
+        .unwrap();
+    let row = TableEdit::AddRows {
+        at: 250,
+        count: 1,
+        like: 249,
+    };
+    let start = std::time::Instant::now();
+    let done = deck.edit_table(0, id, row);
+    let time = start.elapsed().as_millis();
+    let ok = done.is_ok();
+    let line = format!("\nTIME one more row in 250 x {cols}: {time} ms, added: {ok}\n");
+    std::io::stderr().write_all(line.as_bytes()).unwrap();
+    if let Err(error) = done {
+        refused(&error);
+    }
 }

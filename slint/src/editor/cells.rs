@@ -73,7 +73,6 @@ pub(super) fn paste(ui: &EditorWindow, state: &SharedState, grid: &Grid) -> bool
     let mut known = true;
     let done = update(ui, state, true, |s| {
         s.paste_cells(grid, rtl).inspect_err(|error| {
-            tracing::info!(%error, "cells refused");
             known = error.downcast_ref::<GridError>().is_some();
         })
     });

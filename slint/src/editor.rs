@@ -669,6 +669,7 @@ fn update(
     s.sync(ui);
     drop(s);
     if let Err(error) = &result {
+        tracing::info!("edit refused: {error:#}");
         let (ar, en) = error
             .downcast_ref::<shara2e7_core::edit::GridError>()
             .map_or(

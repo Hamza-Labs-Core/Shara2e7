@@ -66,7 +66,11 @@ impl Grid {
         if text.contains('"') {
             let plain = cells(text, false);
             let better = if tables == 1 {
-                !(even(&rows) && as_long(&rows)) && even(&plain) && as_long(&plain)
+                // With hidden rows, both can fit. Then the quotes put rows
+                // together that are apart.
+                let fits = even(&rows) && as_long(&rows);
+                let apart = plain[0].len() > 1 && plain.len() != rows.len();
+                even(&plain) && as_long(&plain) && (!fits || apart)
             } else {
                 !even(&rows)
             };
@@ -126,13 +130,10 @@ fn cells(text: &str, quotes: bool) -> Vec<Vec<String>> {
     let mut row = vec![];
     let mut rest = text;
     while !rest.is_empty() || !row.is_empty() {
-        let (cell, after) = Some(rest)
-            .filter(|_| quotes)
-            .and_then(quoted)
-            .unwrap_or_else(|| {
-                let end = rest.find(['\t', '\r', '\n']).unwrap_or(rest.len());
-                (rest[..end].to_owned(), &rest[end..])
-            });
+        let (cell, after) = quotes.then(|| quoted(rest)).flatten().unwrap_or_else(|| {
+            let end = rest.find(['\t', '\r', '\n']).unwrap_or(rest.len());
+            (rest[..end].to_owned(), &rest[end..])
+        });
         row.push(cell);
         if let Some(after) = after.strip_prefix('\t') {
             rest = after;
@@ -185,14 +186,22 @@ impl DeckSession {
             // Part of a larger step, which is looked at when it is done.
             return edits(self);
         }
-        self.together(|deck| {
+        let mut refused = false;
+        let done = self.together(|deck| {
             let done = edits(deck)?;
             let slide = deck.single_slide(slide_index)?;
             if let Err(error) = crate::write::check_size(&slide) {
+                refused = true;
                 return Err(error.context(GridError::TooLarge));
             }
             Ok(done)
-        })
+        });
+        if refused {
+            // Without the change it can't be saved either: that has another
+            // reason.
+            crate::write::check_size(&self.single_slide(slide_index)?)?;
+        }
+        done
     }
 
     /// Write cells into a table, from one of its cells on, as one step. The
