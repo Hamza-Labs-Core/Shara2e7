@@ -22,6 +22,7 @@ mod odp;
 mod paint;
 mod paragraph;
 mod ppt;
+pub mod proofing;
 mod spacing;
 mod typography;
 pub mod write;

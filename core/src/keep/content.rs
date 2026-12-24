@@ -499,7 +499,9 @@ impl<'a> Texts<'a> {
         let pr = n.child(if empty { "endParaRPr" } else { "rPr" });
         if !pr.is_element() {
             let mut bare = String::from("<a:rPr");
-            for (name, value) in self.marks(run, old) {
+            let marks = self.marks(run, old).into_iter();
+            let language = self.language(run, old).flatten().map(str::to_owned);
+            for (name, value) in marks.chain([("lang", language)]) {
                 if let Some(value) = value {
                     let _ = write!(bare, r#" {name}="{value}""#);
                 }
@@ -531,6 +533,9 @@ impl<'a> Texts<'a> {
             if value.is_some() {
                 patch.attr(pr, name, value.as_deref());
             }
+        }
+        if let Some(language) = self.language(run, old) {
+            patch.attr(pr, "lang", language);
         }
         if self.spell || run.color != old.color {
             repaint(&mut patch, pr, &color(run.color), AFTER_TEXT_PAINT);
@@ -570,7 +575,7 @@ impl<'a> Texts<'a> {
         patch.finish(pr.range())
     }
 
-    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 7] {
+    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 8] {
         let all = self.spell;
         let on = |yes: bool| if yes { "1" } else { "0" }.to_owned();
         [
@@ -602,7 +607,22 @@ impl<'a> Texts<'a> {
                 "spc",
                 (all || run.spacing != old.spacing).then(|| run.spacing.to_string()),
             ),
+            (
+                "noProof",
+                (run.proofing.off != old.proofing.off).then(|| on(run.proofing.off)),
+            ),
         ]
+    }
+
+    /// The language to say, or to say no more. None when it stays as it is: a
+    /// text that nobody changed keeps what its file says.
+    fn language<'r>(&self, run: &'r TextRun, old: &TextRun) -> Option<Option<&'r str>> {
+        let own = &run.proofing;
+        if !self.spell && run.text == old.text && own.language == old.proofing.language {
+            return None;
+        }
+        let now = own.saved(&run.text);
+        (self.spell || now != old.proofing.language.as_deref()).then_some(now)
     }
 }
 
