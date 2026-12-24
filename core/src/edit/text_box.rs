@@ -34,6 +34,8 @@ fn text(el: &SlideElement) -> &[TextParagraph] {
 
 /// How wide the text of an object is, and how high its lines are.
 fn needs(el: &SlideElement, theme: Option<&Theme>, step: (i32, i32)) -> (f32, Heights) {
+    #[cfg(test)]
+    tests::MEASURED.set(tests::MEASURED.get() + 1);
     let frame = &el.text_frame;
     let width = Columns::of(frame).width(frame.area(el.bounds).w);
     measure(text(el), width, theme, step, frame.wrap)
@@ -138,7 +140,12 @@ fn shrink(el: &SlideElement, was: &SlideElement, theme: Option<&Theme>) -> Fit {
     if before == now {
         return was.text_frame.fit;
     }
-    let to = (old + now).saturating_sub(before).min(STEPS.len() - 1);
+    let to = if now == 0 {
+        // There is room for all of it.
+        0
+    } else {
+        (old + now).saturating_sub(before).min(STEPS.len() - 1)
+    };
     let (scale, less) = STEPS[to];
     Fit::Shrink { scale, less }
 }
@@ -305,5 +312,46 @@ impl DeckSession {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    thread_local! {
+        /// How often a text was laid out to find out how high it is.
+        pub(super) static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_letter_in_a_long_text_takes_few_looks_at_it() {
+        let sentence = "The harbour is open to all ships that come with the tide.";
+        let mut words = [sentence; 60].join(" ");
+        let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let line = |words: &str| vec![TextParagraph::plain(words, 18., false)];
+        let kind = ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: None,
+            paragraphs: line(&words),
+        };
+        let id = s
+            .add_element(0, Box2::new(60., 60., 400., 200.), kind)
+            .unwrap();
+        s.set_text_frame(0, &[id], |frame| frame.fit = Fit::SHRINK)
+            .unwrap();
+        MEASURED.set(0);
+        let start = std::time::Instant::now();
+        let letters = "and then they leave again";
+        for letter in letters.chars() {
+            words.push(letter);
+            s.set_shape_paragraphs(0, id, line(&words)).unwrap();
+        }
+        println!("{:?} for {} letters", start.elapsed(), letters.len());
+        // The size it has and the one above it, and now and then a new one.
+        let looks = MEASURED.get();
+        assert!(looks >= letters.len(), "{looks}");
+        assert!(looks <= 2 * letters.len() + STEPS.len(), "{looks}");
     }
 }

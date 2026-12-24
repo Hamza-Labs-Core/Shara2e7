@@ -456,8 +456,13 @@ impl Heights {
         h + self.space
     }
 
+    /// The highest line, which no column can be lower than.
+    fn highest(&self) -> f32 {
+        self.lines.iter().map(|line| line.1).fold(0., f32::max)
+    }
+
     pub(crate) fn fit(&self, count: usize, room: f32) -> bool {
-        self.last(count, room) <= room + 0.5
+        self.last(count, room).max(self.highest()) <= room + 0.5
     }
 
     /// How high the columns have to be.
@@ -466,7 +471,9 @@ impl Heights {
         if count < 2 {
             return all;
         }
-        let (mut low, mut high) = (0_f32, all);
+        // The text starts in the first column.
+        let first = self.lines.first().map_or(0., |(space, high)| space + high);
+        let (mut low, mut high) = (self.highest().max(first), all);
         // Each round halves what is left to look at.
         for _ in 0..24 {
             if high - low < 0.05 {

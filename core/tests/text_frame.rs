@@ -442,20 +442,40 @@ fn a_title_can_have_what_its_layout_does_not() {
 }
 
 #[test]
-fn long_text_gets_smaller_as_fast_as_people_type() {
-    let words = ["The harbour is open to all ships that come with the tide."; 60].join(" ");
-    let mut s = read(&file("<a:bodyPr/>", &line(&words)));
-    set(&mut s, |frame| frame.fit = Fit::SHRINK);
-    let start = std::time::Instant::now();
-    let mut now = words;
-    for letter in "and then they leave again".chars() {
-        now.push(letter);
-        say(&mut s, &now);
+fn text_of_powerpoint_is_as_big_as_it_was_once_it_has_room() {
+    let many = ["Tides"; 20];
+    let Fit::Shrink { scale: ours, .. } = ({
+        let mut s = made(&many.join("\n"), false);
+        set(&mut s, |frame| frame.fit = Fit::SHRINK);
+        frame(&s).fit
+    }) else {
+        panic!("another fit")
+    };
+    assert!(ours > 25_000 && ours < 100_000, "{ours}");
+    let mut s = read(&file(
+        r#"<a:bodyPr><a:normAutofit fontScale="25000" lnSpcReduction="20000"/></a:bodyPr>"#,
+        &many.map(line).concat(),
+    ));
+    say(&mut s, "Tides");
+    assert_eq!(frame(&s).fit, Fit::SHRINK);
+}
+
+#[test]
+fn a_column_is_as_high_as_its_highest_line() {
+    let mut s = made("Tides", false);
+    let id = s.slides()[0].elements[0].id;
+    let two = [("Tides", 40.), ("and", 18.)]
+        .map(|(words, size)| TextParagraph::plain(words, size, false));
+    s.set_shape_paragraphs(0, id, two.to_vec()).unwrap();
+    set(&mut s, |frame| {
+        frame.columns = 3;
+        frame.fit = Fit::Grow;
+    });
+    let (b, all) = (bounds(&s), lines(&s));
+    assert!(all[0].x < b.x + b.w / 3., "{all:?} {b:?}");
+    for line in &all {
+        assert!(line.y + line.h <= b.y + b.h + 0.5, "{line:?} {b:?}");
     }
-    let each = start.elapsed() / 25;
-    let most = if cfg!(debug_assertions) { 2_000 } else { 100 };
-    assert!(each.as_millis() < most, "{each:?}");
-    println!("{each:?} for each letter");
 }
 
 #[test]
