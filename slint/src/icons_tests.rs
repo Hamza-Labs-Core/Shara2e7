@@ -146,15 +146,13 @@ fn editor_close_dialog_keep_editing_closes_it() {
     let ui = editor_window();
     ui.set_more_open(true);
     ui.set_ui_rtl(false);
+    // A clean deck closes without asking.
+    ui.invoke_action(crate::Command::TextBox);
+    assert!(ui.get_dirty() && !ui.get_modal());
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     wait(1);
-    if !ui.get_confirm_close() {
-        // A clean deck closes without asking; make it dirty first.
-        ui.invoke_action(crate::Command::Columns);
-        ui.window().dispatch_event(WindowEvent::CloseRequested);
-        wait(1);
-    }
     assert!(ui.get_confirm_close());
+    assert!(ui.get_modal(), "a file dropped now is not taken");
     // Its caption has the same name and is not a button.
     let button = |label| {
         let mut found = shown(&ui, label);

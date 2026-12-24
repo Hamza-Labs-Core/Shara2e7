@@ -291,11 +291,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return EventResult::Propagate;
         };
         match event {
-            WindowEvent::HoveredFile(_) => ui.set_dropping(!ui.get_read_only()),
+            WindowEvent::HoveredFile(_) => ui.set_dropping(!ui.get_read_only() && !ui.get_modal()),
             WindowEvent::HoveredFileCancelled => ui.set_dropping(false),
             WindowEvent::DroppedFile(path) => {
                 ui.set_dropping(false);
-                insert_files(&ui, &shared, std::slice::from_ref(path));
+                if !ui.get_modal() {
+                    insert_files(&ui, &shared, std::slice::from_ref(path));
+                }
             }
             WindowEvent::Focused(active) => ui.set_window_active(*active),
             _ => {}

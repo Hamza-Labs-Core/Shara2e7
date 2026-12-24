@@ -621,7 +621,8 @@ export component EditorWindow inherits Window {
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && losing == "" && save-warning == "";
-    private property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "";
+    /// A question or a dialog is open. Files dropped then change nothing behind it.
+    out property <bool> modal: writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "";
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
