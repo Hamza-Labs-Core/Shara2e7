@@ -415,7 +415,7 @@ impl State {
         let until = Instant::now() + AT_ONCE;
         let late = |language: Language| !language.is_loaded() || Instant::now() > until;
         if let Some(found) = search.run(late) {
-            self.arrive(ui, found);
+            self.found_mistake(ui, found);
             return;
         }
         let id = self.ask(ui, move || Answer::Found(search.run(|_| false).flatten()));
@@ -423,7 +423,7 @@ impl State {
         self.hint = Some(SEARCHING);
     }
 
-    fn arrive(&mut self, ui: &EditorWindow, found: Option<Mistake>) {
+    fn found_mistake(&mut self, ui: &EditorWindow, found: Option<Mistake>) {
         match found {
             Some(word) => self.open_card(ui, word, false, true),
             None => self.hint = Some(DONE),
@@ -693,7 +693,7 @@ impl State {
                     if self.spelling.search == of {
                         self.spelling.search = None;
                         ended = true;
-                        self.arrive(ui, found);
+                        self.found_mistake(ui, found);
                     }
                 }
             }
