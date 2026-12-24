@@ -379,6 +379,27 @@ fn a_damaged_list_of_relationships_does_not_stop_the_save() {
 }
 
 #[test]
+fn a_style_the_file_does_not_describe_is_named_when_its_colours_change() {
+    let medium = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
+    let plain = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
+    for (id, design, named) in [
+        (medium, Design::Keep, true),
+        (medium, Design::Target, false),
+        (plain, Design::Keep, false),
+    ] {
+        let from = read(&file(id, None, false));
+        let mut s = read(&elsewhere(None));
+        let Arrived::Objects(ids) = s.paste(0, &copied(&from, false), design).unwrap() else {
+            panic!("no table")
+        };
+        assert_eq!(names_the_loss(&s), named, "{id} {design:?}");
+        assert_eq!(style_of(&save("table-known.pptx", &s), SLIDE), id);
+        s.delete_elements(0, &ids).unwrap();
+        assert!(!names_the_loss(&s));
+    }
+}
+
+#[test]
 fn a_table_that_is_undone_leaves_nothing_behind() {
     let from = read(&pictured());
     for slides in [false, true] {
