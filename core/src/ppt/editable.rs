@@ -877,6 +877,9 @@ impl PptxSource {
                     rotation_deg.rem_euclid(360.)
                 },
                 flip: Default::default(),
+                text_frame: crate::text_frame::TextFrame::read(
+                    &chain.map(|n| n.child("txBody").child("bodyPr")),
+                ),
                 groups,
                 kind,
                 origin: Default::default(),

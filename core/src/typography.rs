@@ -211,6 +211,73 @@ impl TextLine {
     }
 }
 
+/// As wide as a line can get that does not end at the side of its box.
+const ENDLESS: f32 = 100_000.;
+
+/// The columns of a text.
+#[derive(Debug, Clone, Copy)]
+pub struct Columns {
+    pub count: usize,
+    pub gap: f32,
+    /// The first one is on the right.
+    pub rtl: bool,
+    /// Lines end at the side of their column.
+    pub wrap: bool,
+    /// The text as a whole is in the middle, wherever its lines start.
+    pub centered: bool,
+}
+
+impl From<usize> for Columns {
+    fn from(count: usize) -> Self {
+        Self {
+            count,
+            gap: 0.,
+            rtl: false,
+            wrap: true,
+            centered: false,
+        }
+    }
+}
+
+impl Columns {
+    pub(crate) fn of(frame: &crate::text_frame::TextFrame) -> Self {
+        Self {
+            count: frame.columns.into(),
+            gap: frame.gap as f32 / 9525.,
+            rtl: frame.columns_rtl,
+            wrap: frame.wrap,
+            centered: false,
+        }
+    }
+
+    /// The room between two columns in a box this wide. Where there is none
+    /// left for the text, the columns touch.
+    fn gap(&self, all: f32) -> f32 {
+        let gaps = self.count.max(1) as f32 - 1.;
+        if (all - self.gap * gaps) / (gaps + 1.) < 1. {
+            0.
+        } else {
+            self.gap
+        }
+    }
+
+    /// How wide each of them is in a box this wide.
+    pub(crate) fn width(&self, all: f32) -> f32 {
+        let count = self.count.max(1) as f32;
+        (all - self.gap(all) * (count - 1.)) / count
+    }
+
+    /// The left side of a column.
+    fn left(&self, b: &Box2, col: usize) -> f32 {
+        let at = if self.rtl {
+            self.count.max(1) - 1 - col
+        } else {
+            col
+        };
+        b.x + at as f32 * (self.width(b.w) + self.gap(b.w))
+    }
+}
+
 struct PlacedLine {
     /// Where the text starts in its paragraph; none for a bullet.
     start: Option<usize>,
@@ -362,11 +429,13 @@ pub fn layout(
     s: &mut Slide,
     b: Box2,
     paras: Vec<Paragraph>,
-    cols: usize,
+    columns: impl Into<Columns>,
     anchor: &str,
     budget: &mut Budget,
 ) -> Result<f32> {
-    let width = b.w / cols as f32;
+    let columns: Columns = columns.into();
+    let cols = columns.count.max(1);
+    let width = columns.width(b.w);
     if width < 1. || b.h <= 0. {
         return Ok(0.);
     }
@@ -395,7 +464,7 @@ pub fn layout(
             };
             lines.push(PlacedLine {
                 para: i,
-                x: b.x + col as f32 * width + p.margin + indent + available * side,
+                x: columns.left(&b, col) + p.margin + indent + available * side,
                 y: h + line.metrics.ascent,
                 span_offset: 0,
                 start: Some(0),
@@ -498,10 +567,12 @@ pub fn layout(
                 body_text,
                 &body_spans,
                 Options {
-                    width: available,
+                    // Without an end, a line breaks only where the text does.
+                    width: if columns.wrap { available } else { ENDLESS },
                     first_line_indent: body_first_indent,
                     rtl: Some(p.rtl),
-                    justify: matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
+                    justify: columns.wrap
+                        && matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
                     ..Default::default()
                 },
             )
@@ -529,7 +600,7 @@ pub fn layout(
                     col += 1;
                     h = 0.;
                 }
-                let col_left = b.x + col as f32 * width;
+                let col_left = columns.left(&b, col);
                 let bx = if p.rtl {
                     col_left + width - p.margin_right - p.indent - visible_w
                 } else {
@@ -623,7 +694,7 @@ pub fn layout(
                 _ if p.rtl => unused,
                 _ => 0.,
             };
-            let col_left = b.x + col as f32 * width;
+            let col_left = columns.left(&b, col);
             let x = col_left
                 + p.margin
                 + align
@@ -679,6 +750,18 @@ pub fn layout(
                 _ => 0.,
             }
     };
+    if columns.centered && cols == 1 {
+        let ends = lines
+            .iter()
+            .map(|line| (line.x, line.x + line.line.width))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if let Some((left, right)) = ends {
+            let dx = b.x + (b.w - left - right) / 2.;
+            for line in &mut lines {
+                line.x += dx;
+            }
+        }
+    }
     // Behind all of the text: a colour must not cover the line above.
     for placed in &lines {
         let y = b.y + dy + placed.y;

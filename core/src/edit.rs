@@ -23,6 +23,7 @@ mod part;
 mod picture;
 mod proof;
 mod table;
+mod text_box;
 pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
     numbers, put_in, same_words, toggle,
@@ -30,6 +31,7 @@ pub use crate::lists::{
 pub use crate::paragraph::{Space, Spacing};
 pub use crate::proofing::Proofing;
 pub use crate::spacing::can_space;
+pub use crate::text_frame::{Anchor, Fit, TextFrame, Turn};
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
 pub use case::{Case, change_case, has_case, next_case};
@@ -917,6 +919,8 @@ pub struct SlideElement {
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub flip: Flip,
+    /// How its text stands in it. Only shapes have one.
+    pub text_frame: TextFrame,
     /// The groups the element is in, from the outermost to its own. Elements
     /// of a group are next to each other in the order of the slide.
     pub groups: Vec<u64>,
@@ -1180,6 +1184,7 @@ impl DeckSession {
                     let new = session.slides[i].element_mut(id)?;
                     new.rotation_deg = el.rotation_deg;
                     new.flip = el.flip;
+                    new.text_frame = el.text_frame;
                     new.groups = el.groups;
                 }
                 Ok(())
@@ -1549,6 +1554,7 @@ impl DeckSession {
                 bounds,
                 rotation_deg: 0.,
                 flip: Flip::default(),
+                text_frame: TextFrame::default(),
                 groups: vec![],
                 kind,
                 origin: Origin::default(),
@@ -1689,6 +1695,7 @@ impl DeckSession {
         };
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
+        let was = precomputed.is_none().then(|| el.clone());
         if let Some((final_bounds, new_cols, new_heights)) = precomputed {
             el.bounds = final_bounds;
             if let ElementKind::Table {
@@ -1702,6 +1709,9 @@ impl DeckSession {
             }
         } else {
             el.bounds = bounds;
+        }
+        if let Some(was) = was {
+            self.slides[slide_index].refit(&was);
         }
         Ok(())
     }
@@ -1826,12 +1836,14 @@ impl DeckSession {
             "deck text budget exceeded"
         );
         self.push_undo();
+        let was = self.slides[slide_index].element_mut(id)?.clone();
         if let ElementKind::Shape {
             paragraphs: dst, ..
         } = &mut self.slides[slide_index].element_mut(id)?.kind
         {
             *dst = paragraphs;
         }
+        self.slides[slide_index].refit(&was);
         Ok(())
     }
 
@@ -2014,6 +2026,7 @@ impl DeckSession {
             bounds,
             rotation_deg: 0.0,
             flip: Flip::default(),
+            text_frame: TextFrame::default(),
             groups: vec![],
             origin: Origin::default(),
             keep_look: false,

@@ -771,20 +771,33 @@ pub(super) fn write(
             if spell.paint || stroke != old_stroke {
                 line(&mut patch, pr, *stroke, &after_line);
             }
-            if !texts.same(paragraphs, old) {
-                let body = object.child("txBody");
-                if body.is_element() {
+            let body = object.child("txBody");
+            let framed = el.text_frame != was.text_frame;
+            if body.is_element() {
+                if !texts.same(paragraphs, old) {
                     set_paragraphs(&mut patch, body, &texts.write(paragraphs)?);
-                } else if !paragraphs.is_empty() {
-                    patch.insert(
-                        object,
-                        &["extLst"],
-                        &format!(
-                            r#"<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{}</p:txBody>"#,
-                            texts.write(paragraphs)?
-                        ),
-                    );
                 }
+                if framed && worn.is_none() {
+                    let frame = body.child("bodyPr");
+                    if frame.is_element() {
+                        el.text_frame.patch(&was.text_frame, &mut patch, frame);
+                    } else {
+                        patch.insert(body, &["lstStyle", "p"], &el.text_frame.xml());
+                    }
+                }
+            } else if !(texts.same(paragraphs, old) || paragraphs.is_empty())
+                || (framed && object.tag() == "sp")
+            {
+                let mut lines = texts.write(paragraphs)?;
+                if lines.is_empty() {
+                    lines.push_str("<a:p/>");
+                }
+                let frame = el.text_frame.xml();
+                patch.insert(
+                    object,
+                    &["extLst"],
+                    &format!("<p:txBody>{frame}<a:lstStyle/>{lines}</p:txBody>"),
+                );
             }
         }
         (ElementKind::Table { .. }, ElementKind::Table { .. }) => {

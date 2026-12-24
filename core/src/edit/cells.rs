@@ -198,11 +198,25 @@ fn put(
 
 /// How high a text is when its lines are this wide.
 pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
-    let paragraphs = lines
+    measure(lines, width, theme, (100_000, 0), true).1
+}
+
+/// How wide and how high a text is in a column this wide, with letters of a
+/// part of their size and less space between the lines, both in thousandths
+/// of a percent. Without `wrap`, lines go on beyond the column.
+pub(super) fn measure(
+    lines: &[TextParagraph],
+    width: f32,
+    theme: Option<&Theme>,
+    (scale, less): (i32, i32),
+    wrap: bool,
+) -> (f32, f32) {
+    let scale = scale as f32 / 100_000.;
+    let paragraphs: Vec<_> = lines
         .iter()
         .zip(crate::lists::labels(lines))
         .map(|(line, label)| {
-            let px = |size: f32| size.clamp(4., 400.) * 4. / 3.;
+            let px = |size: f32| size.clamp(4., 400.) * 4. / 3. * scale;
             let first = line.runs.first();
             let mut p = Paragraph::new(px(first.map_or(18., |run| run.font_size)), line.rtl);
             let black = [0, 0, 0, 255];
@@ -214,6 +228,7 @@ pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>)
                 p.margin = from_side;
             }
             p.indent = first as f32 / 9525.;
+            p.reduction = less as f32 / 100_000.;
             p.before = line.space.before.px(p.size);
             p.after = line.space.after.px(p.size);
             match line.space.lines {
@@ -244,7 +259,7 @@ pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>)
                         black,
                         i as u32 + 1,
                     );
-                    p.space(spacing::drawn(&run.text[range], run.spacing, 1.));
+                    p.space(spacing::drawn(&run.text[range], run.spacing, scale));
                 }
             }
             p
@@ -253,7 +268,22 @@ pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>)
     let mut pictures = Pictures::default();
     let mut budget = Budget::for_slide(&mut pictures);
     let area = Box2::new(0., 0., width.max(1.), 1.);
-    Slide::new(area.w, 1., false)
-        .and_then(|mut page| typography::layout(&mut page, area, paragraphs, 1, "t", &mut budget))
-        .unwrap_or(0.)
+    let column = typography::Columns {
+        wrap,
+        ..typography::Columns::from(1)
+    };
+    let beside: Vec<f32> = paragraphs
+        .iter()
+        .map(|p| p.margin + p.margin_right + p.indent.max(0.))
+        .collect();
+    let Ok(mut page) = Slide::new(area.w, 1., false) else {
+        return (0., 0.);
+    };
+    let high = typography::layout(&mut page, area, paragraphs, column, "t", &mut budget);
+    let wide = page
+        .lines
+        .iter()
+        .map(|line| line.line.width + beside.get(line.paragraph).copied().unwrap_or(0.))
+        .fold(0., f32::max);
+    (wide, high.unwrap_or(0.))
 }

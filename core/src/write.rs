@@ -677,9 +677,15 @@ pub(crate) fn append_element_xml(
             }
             out.push_str("</p:spPr>");
             check_xml_budget(out, *nodes)?;
-            if !paragraphs.is_empty() {
-                out.push_str("<p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/>");
-                append_paragraphs_xml(out, nodes, paragraphs)?;
+            if !paragraphs.is_empty() || el.text_frame != Default::default() {
+                out.push_str("<p:txBody>");
+                out.push_str(&el.text_frame.xml());
+                out.push_str("<a:lstStyle/>");
+                if paragraphs.is_empty() {
+                    out.push_str("<a:p/>");
+                } else {
+                    append_paragraphs_xml(out, nodes, paragraphs)?;
+                }
                 out.push_str("</p:txBody>");
             }
             out.push_str("</p:sp>");

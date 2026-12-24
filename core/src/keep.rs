@@ -102,6 +102,7 @@ pub(crate) struct ElementOrigin {
     pub(crate) bounds: Box2,
     pub(crate) rotation_deg: f32,
     pub(crate) flip: crate::edit::Flip,
+    pub(crate) text_frame: crate::edit::TextFrame,
     pub(crate) kind: ElementKind,
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,

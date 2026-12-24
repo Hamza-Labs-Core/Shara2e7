@@ -10,7 +10,7 @@ use crate::{
     edit::{
         EditableSlide, ElementKind, Flip, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
-        ShapeKind, SlideElement, TextParagraph, valid_paragraphs,
+        ShapeKind, SlideElement, TextFrame, TextParagraph, valid_paragraphs,
     },
     keep::{
         ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
@@ -68,6 +68,7 @@ pub(crate) fn worn(
     slide: &str,
     object: N,
     lines: Option<&[TextParagraph]>,
+    (now, was): (&TextFrame, &TextFrame),
 ) -> Result<crate::keep::Worn> {
     let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
     let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
@@ -78,7 +79,7 @@ pub(crate) fn worn(
     let none = object.document().root();
     let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
     let bodies = chain.map(|n| n.child("txBody"));
-    Ok(crate::keep::worn(bodies, style, lines))
+    Ok(crate::keep::worn(bodies, style, lines, now.changes(was)))
 }
 
 /// The row and the column of a cell, and how many of them the table has.
@@ -265,6 +266,7 @@ impl<'a> Reader<'a> {
                 rotation_deg = rotation_deg.rem_euclid(360.);
             }
         }
+        let text_frame = TextFrame::read(&chain.0.map(|n| n.child("txBody").child("bodyPr")));
         let kind = if hidden {
             None
         } else {
@@ -287,6 +289,7 @@ impl<'a> Reader<'a> {
             bounds,
             rotation_deg,
             flip,
+            text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
                 deck: self.deck.clone(),
@@ -295,6 +298,7 @@ impl<'a> Reader<'a> {
                 bounds,
                 rotation_deg,
                 flip,
+                text_frame,
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),

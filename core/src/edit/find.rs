@@ -2,7 +2,7 @@
 //! Find and replace in the text and the notes of all slides.
 use super::{
     DeckSession, EditableSlide, ElementKind, MAX_DECK_TEXT_BYTES, MAX_SLIDE_BODY_TEXT_BYTES,
-    MAX_SLIDE_GLYPHS, MAX_SLIDE_NOTES_BYTES, TextParagraph, validate_paragraphs,
+    MAX_SLIDE_GLYPHS, MAX_SLIDE_NOTES_BYTES, SlideElement, TextParagraph, validate_paragraphs,
 };
 use crate::find::{Find, Needle};
 use anyhow::{Context, Result, ensure};
@@ -154,6 +154,9 @@ impl DeckSession {
             for on_slide in found.chunk_by(|a, b| a.slide == b.slide) {
                 let index = on_slide[0].slide;
                 let slide = s.slides.get_mut(index).context("invalid slide")?;
+                let here =
+                    |el: &&SlideElement| on_slide.iter().any(|one| one.spot == Spot::Shape(el.id));
+                let before: Vec<_> = slide.elements.iter().filter(here).cloned().collect();
                 for at in on_slide.chunk_by(|a, b| (a.spot, a.paragraph) == (b.spot, b.paragraph)) {
                     let Found {
                         spot, paragraph, ..
@@ -192,6 +195,9 @@ impl DeckSession {
                     slide.body_glyph_count() <= MAX_SLIDE_GLYPHS,
                     "slide glyph budget exceeded"
                 );
+                for was in &before {
+                    slide.refit(was);
+                }
             }
             ensure!(
                 s.total_text_bytes() <= MAX_DECK_TEXT_BYTES,

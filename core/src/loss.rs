@@ -664,7 +664,8 @@ impl Scan<'_> {
             }
             "lnSpc" | "spcBef" | "spcAft" if crate::paragraph::is_written(n) => return,
             "lnSpc" | "spcBef" | "spcAft" | "tabLst" | "defRPr" => return self.lost(Spacing),
-            "normAutofit" | "spAutoFit" | "flatTx" => return self.lost(BoxSettings),
+            "normAutofit" | "spAutoFit" => return,
+            "flatTx" => return self.lost(BoxSettings),
             "prstTxWarp" => {
                 if n.a("prst") != "textNoShape" {
                     self.lost(TextEffects);
@@ -1018,13 +1019,10 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("ln", "algn") => return (value != "ctr").then_some(ShapeDetails),
         ("bodyPr", name) => {
             let plain = match name {
-                "wrap" => value == "square",
-                "lIns" | "rIns" => value == "91440",
-                "tIns" | "bIns" => value == "45720",
-                "anchor" => value == "t",
-                "vert" => value == "horz",
-                "numCol" => value == "1",
+                "anchor" => matches!(value, "t" | "ctr" | "b" | "just"),
+                "vert" => matches!(value, "horz" | "vert" | "vert270"),
                 "vertOverflow" | "horzOverflow" => value == "overflow",
+                "wrap" | "lIns" | "rIns" | "tIns" | "bIns" | "numCol" | "rtlCol" => true,
                 "compatLnSpc" | "spcCol" => true,
                 _ => off,
             };

@@ -631,7 +631,13 @@ impl<'a> Writer<'a, '_> {
                 ElementKind::Shape { paragraphs, .. } => Some(&paragraphs[..]),
                 _ => None,
             };
-            Some(crate::ppt::worn(parts, &origin.path, object, lines)?)
+            Some(crate::ppt::worn(
+                parts,
+                &origin.path,
+                object,
+                lines,
+                (&el.text_frame, &origin.text_frame),
+            )?)
         } else {
             None
         };
@@ -948,6 +954,7 @@ impl<'a> Writer<'a, '_> {
 
 fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
+        && el.text_frame == was.text_frame
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

@@ -205,7 +205,16 @@ fn each_kind_of_content_is_named_with_its_slide() {
         p().swap(
             S1,
             r#"<a:bodyPr wrap="square"/>"#,
-            r#"<a:bodyPr wrap="square" anchor="ctr"/>"#,
+            r#"<a:bodyPr wrap="none" lIns="0" numCol="2" rtlCol="1" anchor="ctr" vert="vert"><a:spAutoFit/></a:bodyPr>"#,
+        ),
+        &[],
+    );
+    check(
+        "text turned as a whole",
+        p().swap(
+            S1,
+            r#"<a:bodyPr wrap="square"/>"#,
+            r#"<a:bodyPr wrap="square" rot="900000"/>"#,
         ),
         &[(BoxSettings, &[1])],
     );
