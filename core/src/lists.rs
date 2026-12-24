@@ -6,7 +6,7 @@ use std::{borrow::Cow, fmt::Write as _};
 
 mod clip;
 mod edit;
-pub use clip::{ForeignLine, copied, in_html, put_in};
+pub use clip::{ForeignLine, copied, in_html, put_in, same_words};
 pub(crate) use clip::{html_of, labels, text_of};
 pub use edit::{begin_at, bullets, deeper, end_item, numbers, toggle};
 
