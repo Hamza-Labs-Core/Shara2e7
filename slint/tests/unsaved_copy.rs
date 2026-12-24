@@ -247,6 +247,33 @@ fn a_hidden_slide_comes_back_hidden_and_is_saved_so() {
     assert_eq!(saved.is_hidden(0), hidden);
 }
 
+/// Office opens a downloaded file in Protected View. The work is still from the internet
+/// when it comes back, whatever became of the file.
+#[cfg(windows)]
+#[test]
+fn restored_work_keeps_the_download_mark() {
+    const MARK: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plan.pptx");
+    std::fs::write(&file, DECK).unwrap();
+    let stream = dir.path().join("plan.pptx:Zone.Identifier");
+    std::fs::write(&stream, MARK).unwrap();
+    let folder = Folder::new();
+    let ui = window(&folder.path(), Some(&file));
+    change(&ui);
+    assert!(ui.invoke_keep_now(60_000));
+    let left = after_crash(&folder.path());
+    ui.invoke_discard();
+    std::fs::remove_file(&stream).unwrap();
+
+    let ui = window(&left.path(), None);
+    press(&ui, Key::Return);
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    assert_ne!(std::fs::read(&file).unwrap(), DECK);
+    assert_eq!(std::fs::read(&stream).unwrap(), MARK);
+}
+
 #[test]
 fn a_file_that_changed_since_is_not_replaced_without_a_question() {
     let (_dir, file, left) = crashed();

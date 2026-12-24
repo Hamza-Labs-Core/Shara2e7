@@ -212,6 +212,8 @@ fn restore(ui: &EditorWindow, state: &SharedState) -> bool {
     };
     let found = s.copies.found.offers.remove(0);
     let About { path, stamp, more } = found.about.clone();
+    let (view, mark) = more.split_once('\n').unwrap_or((more.as_str(), ""));
+    s.mark = Mark::recovered(mark, path.as_deref());
     s.copies.missing = kinds(found.lost.as_deref());
     let flattened = flattened || s.copies.missing.contains(&LossKind::Picture);
     s.document = path.as_deref().map_or_else(Default::default, |path| {
@@ -236,7 +238,7 @@ fn restore(ui: &EditorWindow, state: &SharedState) -> bool {
     ui.set_read_only(false);
     ui.set_read_only_notice(false);
     ui.set_flattened(flattened);
-    crate::reopen::restore_view(ui, &more);
+    crate::reopen::restore_view(ui, view);
     ui.invoke_refresh();
     true
 }
@@ -302,7 +304,8 @@ impl State {
         About {
             path: (self.source.as_deref()).and_then(|path| std::path::absolute(path).ok()),
             stamp: self.copies.stamp.clone(),
-            more: crate::reopen::view(ui),
+            // The view, and the download mark in a line of its own.
+            more: format!("{}\n{}", crate::reopen::view(ui), self.mark.noted()),
         }
     }
 
