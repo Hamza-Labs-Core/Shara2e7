@@ -1992,11 +1992,16 @@ export component EditorWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         spacing: 6px;
-                                        Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 80px; }
+                                        Caption { text: root.ui-rtl ? "الدوران" : "Rotation"; width: 54px; }
                                         NumberField { unit: "°"; name: root.ui-rtl ? "الدوران" : "Rotation"; value: root.selection.angle; completed: root.completed; enabled: !root.locked;
                                             focus-changed(f) => { if f { root.end-writing(); } root.geo-angle-focused = f; }
                                             draft(t) => { return root.draft(Geometry.angle, t); }
                                             finish(id) => { root.finish(id); } }
+                                        Strip {
+                                            width: 60px; height: 30px;
+                                            IconButton { icon: SlideIcons.flip-across; text: root.ui-rtl ? "قلب أفقي" : "Flip horizontally"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-across); } }
+                                            IconButton { icon: SlideIcons.flip-down; text: root.ui-rtl ? "قلب عمودي" : "Flip vertically"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-down); } }
+                                        }
                                     }
                                     Strip {
                                         height: 30px;
@@ -2028,10 +2033,8 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: SlideIcons.group; text: root.ui-rtl ? "تجميع" : "Group"; shortcut: "Ctrl+G"; enabled: !root.locked && root.selection.groupable; clicked => { root.run(Command.group); } }
                                         IconButton { icon: SlideIcons.ungroup; text: root.ui-rtl ? "فك التجميع" : "Ungroup"; shortcut: "Ctrl+Shift+G"; enabled: !root.locked && root.selection.grouped; clicked => { root.run(Command.ungroup); } }
                                     }
-                                    Strip {
+                                    if root.selection.objects > 1: Strip {
                                         height: 30px;
-                                        IconButton { icon: SlideIcons.flip-across; text: root.ui-rtl ? "قلب أفقي" : "Flip horizontally"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-across); } }
-                                        IconButton { icon: SlideIcons.flip-down; text: root.ui-rtl ? "قلب عمودي" : "Flip vertically"; enabled: !root.locked && root.selection.flippable; clicked => { root.run(Command.flip-down); } }
                                         IconButton { icon: SlideIcons.same-width; text: root.ui-rtl ? "العرض نفسه" : "Same width"; enabled: !root.locked && root.selection.same-width; clicked => { root.run(Command.same-width); } }
                                         IconButton { icon: SlideIcons.same-height; text: root.ui-rtl ? "الارتفاع نفسه" : "Same height"; enabled: !root.locked && root.selection.same-height; clicked => { root.run(Command.same-height); } }
                                         IconButton { icon: SlideIcons.same-size; text: root.ui-rtl ? "الحجم نفسه" : "Same size"; enabled: !root.locked && root.selection.same-size; clicked => { root.run(Command.same-size); } }

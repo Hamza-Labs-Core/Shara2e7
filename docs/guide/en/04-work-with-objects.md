@@ -65,7 +65,7 @@ Select the object with the right size first, then hold <kbd>Shift</kbd> and clic
 
 ## Flip objects
 
-Select an object and click **Flip horizontally** or **Flip vertically** in the inspector. A group flips as one object. As in PowerPoint, a vertical flip turns the text upside down, and a horizontal flip leaves it readable. Tables, charts and diagrams cannot be flipped.
+Select an object and click **Flip horizontally** or **Flip vertically** beside **Rotation** in the inspector. A group flips as one object. As in PowerPoint, a vertical flip turns the text upside down, and a horizontal flip leaves it readable. Tables, charts and diagrams cannot be flipped.
 
 ## Guides and the ruler
 
