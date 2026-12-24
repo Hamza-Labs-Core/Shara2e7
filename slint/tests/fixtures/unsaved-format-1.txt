@@ -1,0 +1,4 @@
+maktab-unsaved 1
+format 1
+lost Macros Picture
+more 2 2 150 0 0

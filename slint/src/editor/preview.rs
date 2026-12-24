@@ -231,7 +231,8 @@ pub(super) fn install(
         let dark = weak.upgrade().map_or(0, |ui| ui.get_page_shade());
         let s = shared.borrow();
         if let Some(index) = usize::try_from(idx).ok().and_then(|i| s.unchanged(i))
-            && let Some(original) = &s.original
+            // Those of a restored copy have the numbers of other slides.
+            && let Some(original) = s.original.as_ref().filter(|o| !o.restored)
         {
             return opened(original.deck.clone(), index, dark);
         }

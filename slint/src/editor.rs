@@ -33,7 +33,9 @@ mod pictures;
 mod preview;
 mod saving;
 mod spelling;
+mod unsaved_copy;
 pub(crate) use saving::not_saved;
+pub use unsaved_copy::{keep_no_unsaved_work, keep_unsaved_work_in};
 #[cfg(test)]
 mod tests;
 
@@ -96,6 +98,8 @@ struct State {
     importing: Option<opened::Stop>,
     /// The editable session just took over from the opened slides.
     adopted: bool,
+    /// The copies of what is not saved yet.
+    copies: unsaved_copy::Copies,
 }
 
 fn color([r, g, b, a]: [u8; 4]) -> Color {
@@ -333,6 +337,7 @@ impl State {
         ui.set_selection(s);
         self.sync_finder(ui);
         self.sync_spelling(ui);
+        self.drop_needless_copy();
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
@@ -652,6 +657,7 @@ impl State {
         write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
             .map_err(|_| SaveFailure::Other)?;
         if !export {
+            let stamp = maktab_kit::recovery::stamp(&bytes);
             self.document.saved(path.to_owned(), bytes);
             if retained {
                 self.update_source();
@@ -660,6 +666,7 @@ impl State {
             }
             self.source = Some(path.to_owned());
             self.deck.mark_clean();
+            self.is_in_file(stamp);
         }
         Ok(())
     }
@@ -848,6 +855,7 @@ fn editor_internal(
         original: original.clone().map(opened::Original::new),
         importing: None,
         adopted: false,
+        copies: Default::default(),
     }));
     let offer = state.borrow().recovery_offer(ui.get_ui_rtl());
     ui.set_can_replace(state.borrow().replaceable());
@@ -1081,7 +1089,7 @@ fn editor_internal(
     spelling::install(&ui, &state);
     objects::install(&ui, &state, clipboard);
     guides::install(&ui, &state);
-    preview::install(&ui, state, drawn)?;
+    preview::install(&ui, state.clone(), drawn)?;
     crate::chrome::install!(&ui);
     crate::dark::install(&ui);
     let weak_banner = ui.as_weak();
@@ -1103,6 +1111,7 @@ fn editor_internal(
     };
     let weak = ui.as_weak();
     let updater_close = updater.clone();
+    let closing = state.clone();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
             if ui.get_update_installing() {
@@ -1123,18 +1132,21 @@ fn editor_internal(
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
         }
+        closing.borrow_mut().close_copies();
         if let Some(updater) = &updater_close {
             updater.shutdown();
         }
         slint::CloseRequestResponse::HideWindow
     });
     let weak = ui.as_weak();
+    let discarded = state.clone();
     ui.on_discard(move || {
         if let Some(ui) = weak.upgrade() {
             if ui.get_update_installing() {
                 tracing::warn!("ignoring discard while update installation is in progress");
                 return;
             }
+            discarded.borrow_mut().close_copies();
             if let Some(updater) = &updater {
                 updater.shutdown();
             }
@@ -1144,5 +1156,7 @@ fn editor_internal(
     ui.invoke_refresh();
     maktab_kit::install_unsaved! { ui: ui, types: crate }
     saving::offer(&ui, offer);
+    // Last: what an interrupted save left is asked about first.
+    unsaved_copy::install(&ui, &state);
     Ok(ui)
 }

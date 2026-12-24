@@ -48,7 +48,14 @@ impl State {
     /// What the file loses when it is written again from the slides, one kind
     /// a line.
     fn losses(&self, rtl: bool) -> String {
-        shara2e7_core::loss::message(&self.deck.losses(), self.deck.slide_count(), rtl)
+        let mut losses = self.deck.losses();
+        for &kind in self.missing() {
+            if losses.iter().all(|loss| loss.kind != kind) {
+                let slides = vec![];
+                losses.push(shara2e7_core::loss::Loss { kind, slides });
+            }
+        }
+        shara2e7_core::loss::message(&losses, self.deck.slide_count(), rtl)
     }
 }
 
@@ -86,6 +93,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             );
         }
         let count = s.deck.slide_count();
+        let stamp = maktab_kit::recovery::stamp(&bytes);
         let result = s
             .document
             .save(&path, bytes, &loss, rtl, confirmed, |data| {
@@ -100,6 +108,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
                     ui.set_flattened(false);
                 }
                 s.deck.mark_clean();
+                s.is_in_file(stamp);
                 ui.set_dirty(false);
             }
             Err(Stop::Copy(message)) => {

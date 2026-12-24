@@ -23,6 +23,7 @@ mod paint;
 mod paragraph;
 mod ppt;
 pub mod proofing;
+pub mod recovery;
 mod spacing;
 mod typography;
 pub mod write;
@@ -478,14 +479,50 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
     open_beside(bytes, None)
 }
 
+/// How much a file may hold.
+struct Room {
+    bytes: usize,
+    entries: usize,
+    part: usize,
+    total: usize,
+    /// How far a part may be packed.
+    ratio: u64,
+}
+
+/// For a file from anywhere.
+const USUAL: Room = Room {
+    bytes: MAX_INPUT,
+    entries: 4096,
+    part: 16 * MIB,
+    total: 64 * MIB,
+    ratio: 250,
+};
+
+/// Open a recovery copy. This app wrote it, and a save would have refused to if it is
+/// larger than a file may be.
+pub(crate) fn open_roomy(bytes: &[u8]) -> Result<Deck> {
+    let room = Room {
+        bytes: 512 * MIB,
+        entries: 65_535,
+        part: 256 * MIB,
+        total: 1024 * MIB,
+        // Deflate reaches about 1000.
+        ratio: 2000,
+    };
+    from_parts(unpack(bytes, None, &room)?)
+}
+
 /// Open a presentation. Parts that `known` has as well are kept once.
 pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
-    let known = known.and_then(Deck::parts);
-    ensure!(bytes.len() <= MAX_INPUT, "oversized input");
+    from_parts(unpack(bytes, known.and_then(Deck::parts), &USUAL)?)
+}
+
+fn unpack(bytes: &[u8], known: Option<&Parts>, room: &Room) -> Result<Parts> {
+    ensure!(bytes.len() <= room.bytes, "oversized input");
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
-    ensure!(zip.len() <= 4096, "too many entries");
+    ensure!(zip.len() <= room.entries, "too many entries");
     let mut parts = Parts::new();
-    let mut remaining = 64 * MIB;
+    let mut remaining = room.total;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
         let path = f.name()?.into_owned();
@@ -501,9 +538,9 @@ pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
         if f.is_dir() {
             continue;
         }
-        let limit = remaining.min(16 * MIB);
+        let limit = remaining.min(room.part);
         ensure!(
-            f.size() <= limit as u64 && f.size() <= f.compressed_size().saturating_mul(250),
+            f.size() <= limit as u64 && f.size() <= f.compressed_size().saturating_mul(room.ratio),
             "part limit"
         );
         let mut data = vec![];
@@ -520,7 +557,7 @@ pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
         let data = same.unwrap_or_else(|| data.into());
         ensure!(parts.insert(path, data).is_none(), "duplicate part");
     }
-    from_parts(parts)
+    Ok(parts)
 }
 
 pub(crate) fn from_parts(parts: Parts) -> Result<Deck> {

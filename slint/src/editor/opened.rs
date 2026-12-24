@@ -16,6 +16,8 @@ use std::sync::{
 pub(super) struct Original {
     pub deck: Deck,
     slides: Vec<EditableSlide>,
+    /// It is a copy of unsaved work, which took the place of what was opened.
+    pub restored: bool,
 }
 
 impl Original {
@@ -23,6 +25,15 @@ impl Original {
         Self {
             deck,
             slides: vec![],
+            restored: false,
+        }
+    }
+
+    pub fn restored(deck: Deck, session: &DeckSession) -> Self {
+        Self {
+            deck,
+            slides: session.slides().to_vec(),
+            restored: true,
         }
     }
 }
@@ -190,7 +201,10 @@ pub(super) fn import(
             return;
         };
         let mut s = shared.borrow_mut();
-        s.importing = None;
+        // Unsaved work may have been restored in the meantime.
+        if s.importing.take().is_none() {
+            return;
+        }
         match result {
             Ok((session, flattened)) => {
                 if let Some(original) = &mut s.original {

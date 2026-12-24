@@ -1082,6 +1082,55 @@ impl DeckSession {
         Ok(copy)
     }
 
+    /// This presentation as it is now, without the steps that undo can take back: what
+    /// another thread needs to write it.
+    pub fn without_history(&self) -> Self {
+        Self {
+            width: self.width,
+            height: self.height,
+            slides: self.slides.clone(),
+            guides: self.guides.clone(),
+            next_id: self.next_id,
+            revision: self.revision,
+            next_revision: self.next_revision,
+            saved_revision: self.saved_revision,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            history_bytes: 0,
+            importing: false,
+            origin: self.origin.clone(),
+            group_origins: self.group_origins.clone(),
+            losses: self.losses.clone(),
+            import_flattened: self.import_flattened,
+            accepted: self.accepted.clone(),
+            clip: Default::default(),
+        }
+    }
+
+    /// Without all that ties it to the file it was opened from. Also tells which objects
+    /// are gone, since only that file has them.
+    pub(crate) fn apart(&self) -> (Self, Vec<KeptKind>) {
+        let mut plain = self.without_history();
+        plain.origin = None;
+        plain.group_origins = Groups::new();
+        let mut gone = vec![];
+        for slide in &mut plain.slides {
+            slide.origin = Origin::default();
+            slide.layout = Origin::default();
+            slide.elements.retain_mut(|el| {
+                el.origin = Origin::default();
+                match &el.kind {
+                    ElementKind::Kept { what, .. } => {
+                        gone.push(*what);
+                        false
+                    }
+                    _ => true,
+                }
+            });
+        }
+        (plain, gone)
+    }
+
     /// Open a presentation for editing. The slides of a PowerPoint file keep
     /// all that is on them. A slide that can't be edited like that becomes a
     /// rendered picture; the host supplies the rasterizer so core stays
@@ -1351,6 +1400,12 @@ impl DeckSession {
 
     pub fn mark_clean(&mut self) {
         self.saved_revision = self.revision;
+    }
+
+    /// The presentation came from somewhere else than its file, and no undo leads back to
+    /// what that file has.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_revision = u64::MAX;
     }
 
     pub fn can_undo(&self) -> bool {

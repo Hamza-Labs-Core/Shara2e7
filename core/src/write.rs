@@ -171,6 +171,11 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     pack(session, &assemble(session)?)
 }
 
+/// The presentation for a recovery copy: put together like a save, whatever its size.
+pub(crate) fn write_roomy(session: &DeckSession) -> Result<Vec<u8>> {
+    zip_parts(&assemble(session)?, CompressionMethod::Deflated)
+}
+
 /// Whether the slides of a session can be saved and drawn, by the limits for
 /// each part. It is asked for one slide at a time: the limit for the size of
 /// the whole file is only looked at in a save.
