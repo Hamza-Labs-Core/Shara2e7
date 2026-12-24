@@ -195,16 +195,23 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     let shared = state.clone();
     ui.global::<ParagraphFormat>().on_apply(move |kind, value| {
         let open = |ui: &EditorWindow| {
-            !ui.get_update_installing()
-                && !ui.get_read_only()
-                && !ui.get_presenting()
-                && ui.invoke_flush()
+            !ui.get_update_installing() && !ui.get_read_only() && !ui.get_presenting()
         };
         let Some(ui) = weak.upgrade().filter(open) else {
             return SharedString::default();
         };
+        if !ui.invoke_flush() {
+            return ui.get_error();
+        }
         if let Some(kind) = kind.strip_prefix("box-") {
             return text_box::apply(&ui, &shared, kind, &value);
+        }
+        if kind == "start" {
+            // The list can be gone since the number was typed.
+            if !ui.get_selection().numbered {
+                return SharedString::default();
+            }
+            return lists::begin(&ui, &shared, &value);
         }
         let Some(kind) = Kind::find(&kind) else {
             return SharedString::default();
@@ -213,14 +220,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let Some(to) = read(kind, &value) else {
             return kind.wrong(rtl).into();
         };
-        update(&ui, &shared, true, |s| {
+        try_update(&ui, &shared, |s| {
             s.lines(rtl, |lines| {
                 for line in lines {
                     change(line, kind, to);
                 }
             })
-        });
-        SharedString::default()
+        })
     });
 }
 

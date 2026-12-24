@@ -173,6 +173,8 @@ fn window(root: &Path) {
         Some(updates),
     )
     .unwrap();
+    // The files of the test are temporary ones, which the list leaves out.
+    maktab_kit::recent::stand_in_temporary(root.join("none"));
     launch::remember_files(&ui, file.as_deref(), Some(root.join("data")));
     if another {
         // Another window of the test started this one.
@@ -631,6 +633,8 @@ fn other_windows_share_the_look_and_leave_this_one_alone() {
             .count(),
         1
     );
+    // As in the windows: the files of the test are temporary ones.
+    maktab_kit::recent::stand_in_temporary(app.root.join("none"));
     let recent = Store::at(app.root.join("data"));
     recent.opened(&app.root.join("A.pptx")).unwrap();
     told(&app, "C.recent", 6);

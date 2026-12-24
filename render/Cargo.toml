@@ -2,7 +2,7 @@
 [package]
 name="shara2e7-render"
 edition="2024"
-version = "0.1.53"
+version = "0.1.54"
 license = "MPL-2.0"
 
 [features]

@@ -109,6 +109,8 @@ fn a_save_that_loses_content_asks_first() {
     let given = answers.clone();
     ui.on_update_answer(move |_| given.set(given.get() + 1));
     ui.set_update_asking(true);
+    let wait = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    wait();
     // The words on a button carry its label too, and pressing them does nothing.
     let button = ElementHandle::find_by_accessible_label(&ui, "Save")
         .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
@@ -119,8 +121,11 @@ fn a_save_that_loses_content_asks_first() {
     press(&ui, Key::Escape);
     assert_eq!(ui.get_losing(), "");
     assert!(ui.get_update_asking() && answers.get() == 0);
-    assert!(labelled(&ui, "Don’t save"));
+    wait();
+    assert!(labelled(&ui, "Discard changes"));
     ui.set_update_asking(false);
+    wait();
+    assert!(!ui.get_unsaved_open());
     save(&ui);
 
     // Escape, and Tab to Cancel, both leave without saving.

@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The question about unsaved changes as the user meets it: with a pointer that is too
+//! fast, long names, another language while it is open, and a save that fails.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use shara2e7_core::edit::{DeckSession, SlideAspect};
+use shara2e7_slint::{Command, EditorWindow, editor};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+fn text(path: &Path) -> SharedString {
+    path.to_string_lossy().as_ref().into()
+}
+
+/// A window on a file of this name, with a change that is not saved.
+fn changed(name: &str) -> (tempfile::TempDir, EditorWindow) {
+    thread_local!(static READY: Cell<bool> = const { Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    assert!(ui.invoke_save_to(text(&dir.path().join(name)), false));
+    assert_eq!(ui.get_document_name(), name);
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_focus_canvas();
+    wait(1);
+    assert!(ui.get_dirty());
+    (dir, ui)
+}
+
+fn close(ui: &EditorWindow) {
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(ui.get_unsaved_open() && ui.window().is_visible());
+}
+
+fn press(ui: &EditorWindow, key: Key) {
+    let text = SharedString::from(key);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    wait(1);
+}
+
+/// The middle of an answer. The toolbar has a Save too, which is an icon.
+fn answer(ui: &EditorWindow, label: &str) -> LogicalPosition {
+    let button = ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .last()
+        .unwrap_or_else(|| panic!("no answer {label:?}"));
+    let (at, size) = (button.absolute_position(), button.size());
+    LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.)
+}
+
+fn click(ui: &EditorWindow, position: LogicalPosition) {
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    wait(1);
+}
+
+/// The box with this title, if it shows.
+fn question(ui: &EditorWindow, title: &str) -> Option<ElementHandle> {
+    ElementHandle::find_by_accessible_label(ui, title)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+}
+
+#[test]
+fn a_double_click_on_close_answers_nothing() {
+    let (_dir, ui) = changed("plan.pptx");
+    for place in ["Save", "Keep editing", "Discard changes", ""] {
+        close(&ui);
+        // The second click lands on whatever came up under the pointer.
+        let place = if place.is_empty() {
+            LogicalPosition::new(4., 820.)
+        } else {
+            answer(&ui, place)
+        };
+        click(&ui, place);
+        assert!(ui.get_unsaved_open() && ui.window().is_visible());
+        press(&ui, Key::Escape);
+        assert!(!ui.get_unsaved_open() && ui.get_dirty());
+        assert!(ui.get_canvas_has_focus());
+    }
+    close(&ui);
+    wait(600);
+    click(&ui, answer(&ui, "Discard changes"));
+    assert!(!ui.window().is_visible());
+}
+
+/// Cmd+Q on macOS ends in `ask-to-quit`, from the app menu.
+#[test]
+fn quitting_asks_like_the_close_button() {
+    let (_dir, ui) = changed("plan.pptx");
+    ui.invoke_ask_to_quit();
+    wait(1);
+    assert!(ui.get_unsaved_open() && ui.window().is_visible());
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_dirty());
+    ui.invoke_ask_to_quit();
+    wait(1);
+    for key in [Key::Tab, Key::Tab, Key::Return] {
+        press(&ui, key);
+    }
+    assert!(!ui.window().is_visible());
+}
+
+/// The window can close while a menu is open, with Alt+F4 or from the taskbar.
+#[test]
+fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
+    let (_dir, ui) = changed("plan.pptx");
+    // The button of the menu is the last of the text in the inspector. In a
+    // lower window it is scrolled out of sight, where the test cannot find it.
+    ui.window().set_size(LogicalSize::new(1360., 900.));
+    ui.set_inspector_open(true);
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    assert!(ui.get_selection().boxed);
+    let menu = || {
+        ElementHandle::find_by_accessible_label(&ui, "Top margin (cm)").any(|e| e.size().width > 0.)
+    };
+    let type_in = |value: &str| {
+        ElementHandle::find_by_accessible_label(&ui, "Text box settings")
+            .find(|e| e.size().width > 0.)
+            .expect("the button of the menu")
+            .invoke_accessible_default_action();
+        wait(1);
+        assert!(menu());
+        press(&ui, Key::Tab);
+        for c in value.chars() {
+            let text = SharedString::from(c);
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        wait(1);
+    };
+    type_in("1");
+    assert!(!ui.get_dirty(), "the value still waits in the menu");
+    close(&ui);
+    assert_eq!(ui.get_selection().margin_top, "1");
+    assert!(!menu(), "nothing stays over the question");
+    press(&ui, Key::Escape);
+    assert!(!ui.get_unsaved_open() && ui.get_dirty());
+    // A value that cannot be used holds the window, and says why.
+    type_in("far");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+    assert_eq!(ui.get_error(), "Type centimeters from 0 to 55.88.");
+    assert_eq!(ui.get_selection().margin_top, "1");
+    close(&ui);
+    press(&ui, Key::Escape);
+    // An emptied field changes nothing, and holds nothing up.
+    type_in("2");
+    press(&ui, Key::Backspace);
+    close(&ui);
+    assert_eq!(ui.get_selection().margin_top, "1");
+}
+
+/// The window of the system can answer when the question is open already.
+#[test]
+fn a_picture_that_comes_late_changes_nothing_behind_the_question() {
+    let (dir, ui) = changed("plan.pptx");
+    let picture = dir.path().join("late.png");
+    image::RgbImage::new(20, 10).save(&picture).unwrap();
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::TextBox);
+    close(&ui);
+    for typed in [false, true] {
+        ui.set_error("".into());
+        ui.invoke_picture_chosen(text(&picture), false, typed);
+        assert!(ui.get_error().contains("picture was not added"));
+        assert!(ui.get_unsaved_open() && !ui.get_writing());
+    }
+    press(&ui, Key::Escape);
+    // Only the text box is there to take back.
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_dirty());
+    ui.invoke_picture_chosen(text(&picture), false, false);
+    assert!(ui.get_dirty(), "{}", ui.get_error());
+}
+
+#[test]
+fn long_names_and_names_from_right_to_left_fit() {
+    let long = "a very long name of a presentation ".repeat(3);
+    for name in [
+        format!("{long}2026.pptx"),
+        format!("{}.pptx", "خطة المبيعات والفروع ".repeat(4).trim()),
+        "خطة 2026 (final).pptx".into(),
+    ] {
+        let (_dir, ui) = changed(&name);
+        let short = maktab_kit::names::short(&name);
+        assert!(short.ends_with(".pptx"));
+        close(&ui);
+        let title = format!("Save changes to “\u{2068}{short}\u{2069}” before closing?");
+        let shown = question(&ui, &title).unwrap_or_else(|| panic!("no question {title:?}"));
+        let (at, size) = (shown.absolute_position(), shown.size());
+        assert!(at.x >= 0. && at.x + size.width <= 1360.);
+        press(&ui, Key::Escape);
+        assert!(ui.get_dirty() && !ui.get_unsaved_open());
+    }
+}
+
+#[test]
+fn the_language_can_change_while_the_question_is_open() {
+    let (_dir, ui) = changed("plan.pptx");
+    close(&ui);
+    ui.set_ui_rtl(true);
+    wait(1);
+    let title = "أتريد حفظ التغييرات في «\u{2068}plan.pptx\u{2069}» قبل الإغلاق؟";
+    assert!(question(&ui, title).is_some());
+    // The keyboard is still in the question.
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert!(!ui.get_unsaved_open() && ui.get_dirty());
+    assert!(ui.window().is_visible() && ui.get_canvas_has_focus());
+}
+
+/// The update waits, and the question comes back with the reason.
+#[test]
+fn an_update_asks_again_after_a_save_that_failed_or_was_cancelled() {
+    let (dir, ui) = changed("plan.pptx");
+    let answers = Rc::new(RefCell::new(vec![]));
+    let given = answers.clone();
+    ui.on_update_answer(move |agreed| given.borrow_mut().push(agreed));
+    // The system's window asks for a place, now or at once.
+    ui.set_can_replace(false);
+    ui.on_ask_place(|_| true);
+    ui.set_update_asking(true);
+    wait(1);
+    for place in ["", "no folder/new.pptx"] {
+        assert!(ui.get_unsaved_open());
+        press(&ui, Key::Return);
+        assert!(!ui.get_unsaved_open(), "the system asks now");
+        let place = if place.is_empty() {
+            "".into()
+        } else {
+            text(&dir.path().join(place))
+        };
+        ui.invoke_place_chosen(place, false);
+        wait(1);
+        assert!(answers.borrow().is_empty() && ui.get_dirty());
+    }
+    assert!(ui.get_unsaved_open() && !ui.get_error().is_empty());
+    let weak = ui.as_weak();
+    let place = text(&dir.path().join("new.pptx"));
+    ui.on_ask_place(move |_| {
+        weak.unwrap().invoke_place_chosen("".into(), false);
+        true
+    });
+    press(&ui, Key::Return);
+    assert!(ui.get_unsaved_open(), "also when the answer came at once");
+    ui.on_ask_place(|_| true);
+    press(&ui, Key::Return);
+    ui.invoke_place_chosen(place, false);
+    assert_eq!(answers.take(), [true]);
+    assert!(!ui.get_dirty());
+}
