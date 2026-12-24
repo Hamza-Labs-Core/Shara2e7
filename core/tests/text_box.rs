@@ -70,6 +70,12 @@ fn say(s: &mut DeckSession, slide: usize, id: u64, text: &str) {
 /// A slide with a title and a list, and an empty one. The layout and the
 /// master say how the title stands in its box and how the list is spaced.
 fn designed() -> Parts {
+    designed_beside("empty")
+}
+
+/// The same, with the name of the empty slide. One that is called "layout" has
+/// the layout of the first slide, and any other has another one.
+fn designed_beside(name: &'static str) -> Parts {
     let all = pages();
     let mut title = all[0].clone();
     title.links = vec![];
@@ -82,7 +88,7 @@ fn designed() -> Parts {
             "",
         );
     let empty = Page {
-        name: "empty",
+        name,
         objects: shape(2, [700, 400, 80, 40], "", &line("Beside")),
         ..Default::default()
     };
@@ -164,35 +170,39 @@ const ACCENT: &str = r#"<a:schemeClr val="accent1"/>"#;
 
 #[test]
 fn a_title_and_a_list_take_their_look_to_another_slide() {
-    let parts = designed();
-    let mut s = read(&parts);
-    let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
-    let html = s.copy_elements(0, &ids).unwrap().html;
-    s.paste(1, &html, Design::Keep).unwrap();
-    let saved = save("title-elsewhere.pptx", &s);
-    on_their_own(&text(&saved, OTHER), ACCENT);
-    assert_eq!(saved[SLIDE], parts[SLIDE]);
-    // Opened again, it looks as before.
-    let (was, now) = (read(&parts), read(&saved));
-    for (old, new) in was.slides()[0]
-        .elements
-        .iter()
-        .zip(&now.slides()[1].elements[1..])
-    {
-        let (
-            ElementKind::Shape {
-                paragraphs: old, ..
-            },
-            ElementKind::Shape {
-                paragraphs: new, ..
-            },
-        ) = (&old.kind, &new.kind)
-        else {
-            panic!("no text")
-        };
-        assert_eq!(old, new);
+    // With another layout, the colours no longer depend on the design.
+    let written = r#"<a:srgbClr val="AA3366"/>"#;
+    for (name, accent) in [("layout", ACCENT), ("empty", written)] {
+        let parts = designed_beside(name);
+        let mut s = read(&parts);
+        let ids: Vec<_> = s.slides()[0].elements.iter().map(|el| el.id).collect();
+        let html = s.copy_elements(0, &ids).unwrap().html;
+        s.paste(1, &html, Design::Keep).unwrap();
+        let saved = save(&format!("title-beside-{name}.pptx"), &s);
+        on_their_own(&text(&saved, OTHER), accent);
+        assert_eq!(saved[SLIDE], parts[SLIDE]);
+        // Opened again, it looks as before.
+        let (was, now) = (read(&parts), read(&saved));
+        for (old, new) in was.slides()[0]
+            .elements
+            .iter()
+            .zip(&now.slides()[1].elements[1..])
+        {
+            let (
+                ElementKind::Shape {
+                    paragraphs: old, ..
+                },
+                ElementKind::Shape {
+                    paragraphs: new, ..
+                },
+            ) = (&old.kind, &new.kind)
+            else {
+                panic!("no text")
+            };
+            assert_eq!(old, new);
+        }
+        assert_eq!(save(&format!("title-beside-{name}-2.pptx"), &now), saved);
     }
-    assert_eq!(save("title-elsewhere-again.pptx", &now), saved);
 }
 
 #[test]
