@@ -404,7 +404,8 @@ fn on_word(text: &str, copied: bool) -> String {
 fn a_comment_on_a_word_follows_it() {
     for copied in [false, true] {
         // Typing behind the word, and before it.
-        for (text, cp) in [("المدّ والجزر غدًا", 0), ("غدًا المدّ والجزر", 5)] {
+        for (text, cp) in [("المدّ والجزر غدًا", 0), ("غدًا المدّ والجزر", 5)]
+        {
             let xml = on_word(text, copied);
             let len = text.encode_utf16().count();
             let mark = format!(
@@ -426,7 +427,10 @@ fn a_comment_on_a_word_follows_it() {
 #[test]
 fn a_comment_that_counts_in_an_unknown_way_goes_to_its_object() {
     let mut parts = newer();
-    let xml = text(&parts, NEW).replace(&format!(r#"hash="{}""#, hash("المدّ والجزر")), r#"hash="77""#);
+    let xml = text(&parts, NEW).replace(
+        &format!(r#"hash="{}""#, hash("المدّ والجزر")),
+        r#"hash="77""#,
+    );
     parts.insert(NEW.into(), xml.into());
     let mut s = read(&parts);
     let [first, second] = [0, 1].map(|i| s.slides()[0].elements[i].id);

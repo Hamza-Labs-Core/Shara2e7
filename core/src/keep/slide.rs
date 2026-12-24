@@ -254,9 +254,7 @@ pub(super) fn write<'a>(
             let doc = parse_text(&xml)?;
             let objects = doc.descendants().filter(|n| n.tag() == "cNvPr");
             let retold = match &raw {
-                Some(raw) => {
-                    comments::retold(parse_text(raw)?.root_element(), doc.root_element())
-                }
+                Some(raw) => comments::retold(parse_text(raw)?.root_element(), doc.root_element()),
                 None => HashMap::new(),
             };
             writer.package.remarks.push(Remarks {

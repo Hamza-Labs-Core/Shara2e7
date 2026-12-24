@@ -104,7 +104,8 @@ impl Retold {
             told = Some(known(&self.now, tail));
         }
         let both = self.was.len().min(self.now.len());
-        let same = |a: &mut dyn Iterator<Item = (&u16, &u16)>| a.take_while(|(a, b)| a == b).count();
+        let same =
+            |a: &mut dyn Iterator<Item = (&u16, &u16)>| a.take_while(|(a, b)| a == b).count();
         let before = same(&mut self.was.iter().zip(&self.now));
         let after = same(&mut self.was.iter().rev().zip(self.now.iter().rev())).min(both - before);
         let at = if end <= before {
@@ -326,9 +327,7 @@ fn on_object(list: N, object: N, patch: &mut Patch) {
         .map_or(String::new(), |prefix| format!("{prefix}:"));
     patch.rename(list, &format!("{prefix}deMkLst"));
     let after = object.next_siblings().skip(1);
-    after
-        .filter(Node::is_element)
-        .for_each(|n| patch.remove(n));
+    after.filter(Node::is_element).for_each(|n| patch.remove(n));
 }
 
 /// `slide` has the numbers of a copy: its own, and the one in the list.

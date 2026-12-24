@@ -10,7 +10,7 @@ export global Letters {
     /// Where the left or the right arrow brings the caret of a text: from, the
     /// other end of the selection, to the right, by a word, and with Shift.
     /// -1: where the text field goes by itself.
-    pure callback step(string, int, int, bool, bool, bool) -> int;
+    callback step(string, int, int, bool, bool, bool) -> int;
     step(text, at, anchor, right, word, keep) => { return -1; }
 
     /// The text that Shift with a key gave comes from the 9 key: "(" on an
