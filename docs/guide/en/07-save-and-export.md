@@ -44,6 +44,8 @@ Export writes a copy of the presentation as it is now. The presentation keeps it
 
 A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
 
+Comments stay with their slide, with their writers and answers. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide.
+
 These are lost:
 
 - **Macros.** The saved file is a `.pptx`, which cannot hold them.
