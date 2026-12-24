@@ -21,12 +21,14 @@ mod grid;
 mod guides;
 mod part;
 mod picture;
+mod proof;
 mod table;
 pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
     numbers, put_in, same_words, toggle,
 };
 pub use crate::paragraph::{Space, Spacing};
+pub use crate::proofing::Proofing;
 pub use crate::spacing::can_space;
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
@@ -40,6 +42,7 @@ pub(crate) use guides::Guides;
 pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
+pub use proof::Passage;
 pub(crate) use table::{Looks, relook};
 pub use table::{NARROWEST_COLUMN, TableEdit};
 
@@ -209,6 +212,8 @@ pub struct TextRun {
     pub spacing: i32,
     /// The colour behind the letters.
     pub highlight: Option<[u8; 4]>,
+    /// Its language, for the one who checks the spelling.
+    pub proofing: Proofing,
     /// Font size in typographic points (e.g. `18.0`, `36.0`).
     pub font_size: f32,
     /// RGBA color bytes (including alpha channel).
@@ -228,6 +233,7 @@ impl TextRun {
             baseline: 0,
             spacing: 0,
             highlight: None,
+            proofing: Proofing::default(),
             font_size: font_size.clamp(4.0, 400.0),
             color: [28, 32, 38, 255],
         }

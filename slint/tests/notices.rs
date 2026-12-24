@@ -27,6 +27,13 @@ fn every_download_has_the_licenses_of_icons_and_fonts() {
         fonts += 1;
     }
     assert!(fonts >= 8);
+    // The word lists of the spelling: where they are from, and each license.
+    for part in nosos_spell::NOTICES.split("\n\n") {
+        let part = part.replace("\r\n", "\n");
+        assert!(notices.contains(&trimmed(&part)), "{part}");
+    }
+    assert!(notices.contains("Used here under **MPL 1.1**"));
+    assert!(notices.contains("Mozilla Public License Version 1.1"));
     // What the release puts beside the app on every system.
     let release = read(root.join(".github/workflows/release.yml"));
     let files = release.split_once("extra-files: |\n").unwrap().1;

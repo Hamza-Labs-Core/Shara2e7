@@ -90,9 +90,11 @@ fn a_word_is_cut_out_of_its_run() {
     }
     let saved = save("parts-bold.pptx", &s);
     let xml = text(&saved, SLIDE);
-    // Five runs, all with what the first one had.
+    // Five runs, all with what the first one had. Only the Arabic word by
+    // itself is not English.
+    assert_eq!(xml.matches(r#"lang="en-GB""#).count(), 4, "{xml}");
+    assert_eq!(xml.matches(r#"lang="ar-SA""#).count(), 1, "{xml}");
     for kept in [
-        r#"lang="en-GB""#,
         r#"sz="2000""#,
         r#"kern="1200""#,
         r#"<a:ln w="3175">"#,

@@ -32,6 +32,7 @@ mod part;
 mod pictures;
 mod preview;
 mod saving;
+mod spelling;
 pub(crate) use saving::not_saved;
 #[cfg(test)]
 mod tests;
@@ -87,6 +88,7 @@ struct State {
     /// What an edit that was made has to say, in Arabic and in English.
     hint: Option<(&'static str, &'static str)>,
     finder: Option<finder::Finder>,
+    spelling: spelling::Speller,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
     importing: Option<opened::Stop>,
@@ -328,6 +330,7 @@ impl State {
         self.show_on_slide(ui);
         ui.set_selection(s);
         self.sync_finder(ui);
+        self.sync_spelling(ui);
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
@@ -838,6 +841,7 @@ fn editor_internal(
         shown: Default::default(),
         hint: None,
         finder: None,
+        spelling: Default::default(),
         source,
         original: original.clone().map(opened::Original::new),
         importing: None,
@@ -1049,6 +1053,7 @@ fn editor_internal(
     let clipboard = Rc::new(RefCell::new(clipboard));
     lists::install(&ui, &state, &clipboard);
     paragraph::install(&ui, &state);
+    spelling::install(&ui, &state);
     objects::install(&ui, &state, clipboard);
     guides::install(&ui, &state);
     preview::install(&ui, state, drawn)?;

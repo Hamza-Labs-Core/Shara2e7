@@ -184,6 +184,23 @@ impl TextLine {
         })
     }
 
+    /// The two ends of the line under a part of the text, a little below where
+    /// its letters stand, and the size of the letters. They turn with the text.
+    pub(crate) fn under(
+        &self,
+        part: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = ((f32, f32), (f32, f32), f32)> {
+        let size = self.line.metrics.ascent + self.line.metrics.descent;
+        let y = self.top + self.line.metrics.ascent + self.line.metrics.descent * 0.6;
+        self.line.selection(part).into_iter().map(move |x| {
+            let mut ends =
+                [x.start, x.end].map(|x| usvg::tiny_skia_path::Point::from_xy(self.x + x, y));
+            self.turned.map_points(&mut ends);
+            let [a, b] = ends;
+            ((a.x, a.y), (b.x, b.y), size)
+        })
+    }
+
     pub fn turn(&mut self, by: Transform) {
         self.turned = self.turned.post_concat(by);
     }

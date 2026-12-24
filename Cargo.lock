@@ -2851,6 +2851,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nosos-spell"
+version = "0.1.52"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=b0f89f03507a5ba295c4bcd3806e58c2b0c945d4#b0f89f03507a5ba295c4bcd3806e58c2b0c945d4"
+dependencies = [
+ "flate2",
+ "icu_normalizer",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "nosos-text"
 version = "0.1.40"
 source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=8ad9f051067a2a753cafa001ed0b2bd99e054d9d#8ad9f051067a2a753cafa001ed0b2bd99e054d9d"
@@ -4119,7 +4129,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4132,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4152,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4162,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4170,6 +4180,7 @@ dependencies = [
  "i-slint-backend-testing",
  "image",
  "maktab-kit",
+ "nosos-spell",
  "objc2-app-kit 0.3.2",
  "shara2e7-core",
  "shara2e7-render",

@@ -814,6 +814,7 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     if run.spacing != 0 {
         let _ = write!(out, r#" spc="{}""#, run.spacing);
     }
+    out.push_str(&run.proofing.attributes(&run.text));
     out.push_str("><a:solidFill>");
     append_srgb_clr(&mut out, run.color);
     out.push_str("</a:solidFill>");
@@ -1125,6 +1126,7 @@ mod tests {
                     baseline: 0,
                     spacing: 0,
                     highlight: None,
+                    proofing: Default::default(),
                     color: [0, 0, 0, 255],
                 })
                 .collect(),

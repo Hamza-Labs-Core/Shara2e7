@@ -28,7 +28,7 @@ pub struct Found {
     pub range: Range<usize>,
 }
 
-fn lines(slide: &EditableSlide) -> impl Iterator<Item = (Spot, &[TextParagraph])> {
+pub(super) fn lines(slide: &EditableSlide) -> impl Iterator<Item = (Spot, &[TextParagraph])> {
     slide.elements.iter().flat_map(|el| {
         let one = match &el.kind {
             ElementKind::Shape { paragraphs, .. } => Some((Spot::Shape(el.id), &paragraphs[..])),
@@ -149,7 +149,7 @@ impl DeckSession {
         Ok(found.len())
     }
 
-    fn put(&mut self, found: &[Found], with: &str) -> Result<()> {
+    pub(super) fn put(&mut self, found: &[Found], with: &str) -> Result<()> {
         self.together(|s| {
             for on_slide in found.chunk_by(|a, b| a.slide == b.slide) {
                 let index = on_slide[0].slide;

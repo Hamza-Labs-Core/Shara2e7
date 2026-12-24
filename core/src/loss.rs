@@ -725,6 +725,8 @@ impl Scan<'_> {
                 "u" | "strike" | "cap" | "baseline" | "spc" | "normalizeH" => {
                     self.lost(TextEffects)
                 }
+                "lang" if crate::proofing::sane(value) => {}
+                "noProof" if matches!(value, "0" | "1" | "true" | "false") => {}
                 "lang" | "altLang" | "noProof" => {
                     if !value.is_empty() {
                         self.lost(Language);

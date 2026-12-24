@@ -7,6 +7,7 @@ use roxmltree::Node;
 use std::{collections::HashSet, fmt::Write as _, ops::Range};
 
 mod follow;
+pub(crate) mod languages;
 
 /// The text of a paragraph. A line break in it starts another line.
 pub(crate) fn spoken(paragraph: N) -> String {
@@ -416,6 +417,9 @@ impl<'a> Writer<'a> {
                 .filter(|n| n.tag().starts_with("hlink"))
                 .for_each(|n| patch.remove(n));
         }
+        // What a check found in other words says nothing about these.
+        patch.attr(pr, "dirty", None);
+        patch.attr(pr, "err", None);
         patch.finish(pr.range())
     }
 
