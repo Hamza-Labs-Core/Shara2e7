@@ -680,8 +680,24 @@ pub(super) fn write(
     was: &ElementOrigin,
     el: &SlideElement,
     spell: Spell,
+    worn: Option<&super::Worn>,
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    if let Some(worn) = worn {
+        let body = object.child("txBody");
+        let parts = [
+            ("bodyPr", &worn.frame, &["lstStyle", "p"][..]),
+            ("lstStyle", &worn.levels, &["p"][..]),
+        ];
+        for (tag, xml, later) in parts {
+            let old = body.child(tag);
+            if old.is_element() {
+                patch.replace(old.range(), xml.as_str());
+            } else {
+                patch.insert(body, later, xml);
+            }
+        }
+    }
     if spell.free {
         for n in object.descendants() {
             match n.tag() {

@@ -61,6 +61,19 @@ fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
     Ok(theme)
 }
 
+/// What a title or list on this slide has from its layout and master.
+pub(crate) fn worn(parts: &Parts, slide: &str, object: N) -> Result<crate::keep::Worn> {
+    let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
+    let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
+    let (layout, master) = (root(parts, &layout)?, root(parts, &master)?);
+    let (layout, master) = (layout.root_element(), master.root_element());
+    let [on_layout, on_master] = [layout, master].map(|n| n.child("cSld").child("spTree"));
+    let styles = master.child("txStyles");
+    let none = object.document().root();
+    let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
+    Ok(crate::keep::worn(chain.map(|n| n.child("txBody")), style))
+}
+
 /// The row and the column of a cell, and how many of them the table has.
 type Place = ((usize, usize), (usize, usize));
 
@@ -534,6 +547,7 @@ impl PptxSource {
             }),
             layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
             missed: vec![],
+            moved: false,
         };
         ensure!(
             opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,
