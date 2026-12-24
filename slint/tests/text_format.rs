@@ -627,6 +627,31 @@ fn arrows_in_arabic_text() {
     press(&ui, &[Key::Shift.into(), left.clone()]);
     write(&ui, "4");
     assert_eq!(ui.get_body(), "ميناء34حر");
+    // From the start of the last line the first press goes to the end of the
+    // line before. That one is read the other way, so a held key stays there.
+    let ui = start("ميناء\nPort");
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
+    for _ in 0..20 {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressRepeated { text: left.clone() });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميناءب\nPort");
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "6");
+    assert_eq!(ui.get_body(), "ميناءب\n6Port");
+    // A number is written from left to right: the caret is on its right side,
+    // and the first press goes to its left side.
+    let ui = start("ميناء\nPort");
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "7");
+    press(&ui, std::slice::from_ref(&left));
+    press(&ui, std::slice::from_ref(&left));
+    write(&ui, "8");
+    assert_eq!(ui.get_body(), "ميناء7\n8Port");
     // Slint goes on by itself in other text.
     let ui = start("Port");
     press(&ui, &[right]);
