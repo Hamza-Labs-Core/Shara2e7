@@ -171,11 +171,12 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
 }
 
 /// Write a file at `path`, where none was. One that another program put there
-/// meanwhile stays.
+/// meanwhile stays. It gets the download `mark` of the presentation.
 pub(super) fn first(
     path: &Path,
     bytes: &[u8],
     source: Option<&Path>,
+    mark: &Mark,
     replace: bool,
 ) -> std::result::Result<(), SaveFailure> {
     write_bytes_atomic(bytes, path, source, false).map_err(|error| {
@@ -186,19 +187,25 @@ pub(super) fn first(
         } else {
             SaveFailure::Other
         }
-    })
+    })?;
+    mark.settle(path, bytes);
+    Ok(())
 }
 
 /// Put `bytes` in the place of the file at `path` that held `seen`. What
-/// another program saved there meanwhile stays, until the last moment.
+/// another program saved there meanwhile stays, until the last moment. The file
+/// gets the download `mark` of the presentation.
 pub(super) fn over(
     path: &Path,
     bytes: &[u8],
     seen: &[u8],
+    mark: &Mark,
     rtl: bool,
 ) -> std::result::Result<(), Refused> {
     // The writer itself compares what it reads back with `bytes`.
-    replace(path, bytes, |now| now == seen, |_| true, rtl)
+    let done = replace(path, bytes, |now| now == seen, |_| true, rtl);
+    mark.settle_replaced(path, bytes, &done);
+    done
 }
 
 /// Why the file in the place that was chosen was not replaced.
@@ -234,11 +241,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("deck.pptx");
         fs::write(&path, "theirs").unwrap();
-        let refusal = over(&path, b"ours", b"before", false).unwrap_err();
+        let refusal = over(&path, b"ours", b"before", &Mark::default(), false).unwrap_err();
         assert!(matches!(refusal, Refused::Changed));
         assert!(refused(&refusal, false).contains("not replaced"));
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
-        over(&path, b"ours", b"theirs", false).unwrap();
+        over(&path, b"ours", b"theirs", &Mark::default(), false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"ours");
     }
 
@@ -247,13 +254,15 @@ mod tests {
     fn a_file_that_came_meanwhile_is_not_replaced() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("deck.pptx");
-        first(&path, b"theirs", None, true).ok().unwrap();
-        let refusal = first(&path, b"ours", None, true);
+        first(&path, b"theirs", None, &Mark::default(), true)
+            .ok()
+            .unwrap();
+        let refusal = first(&path, b"ours", None, &Mark::default(), true);
         assert!(matches!(
             refusal,
             Err(SaveFailure::Refused(Refused::Changed))
         ));
-        let typed = first(&path, b"ours", None, false);
+        let typed = first(&path, b"ours", None, &Mark::default(), false);
         assert!(matches!(typed, Err(SaveFailure::Other)));
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
@@ -279,9 +288,78 @@ mod tests {
                 theirs.write_all(b"theirs").unwrap();
                 drop(theirs);
             });
-            assert!(over(&path, b"ours", b"before", false).is_err());
+            assert!(over(&path, b"ours", b"before", &Mark::default(), false).is_err());
         });
         assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    }
+
+    /// PowerPoint opens a downloaded file in Protected View, and a copy too. A
+    /// presentation of one's own does not get the mark of the file it replaces.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn only_a_copy_of_a_downloaded_presentation_is_marked() {
+        use crate::download_mark::tests::{marked, put};
+        i_slint_backend_testing::init_no_event_loop();
+        for downloaded in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let [source, fresh, old, last] =
+                ["source", "fresh", "old", "last"].map(|n| folder.path().join(format!("{n}.pptx")));
+            for file in [&source, &old, &last] {
+                fs::write(file, "before").unwrap();
+            }
+            if downloaded {
+                put(&source);
+            } else {
+                put(&old);
+                put(&last);
+            }
+            let deck = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9);
+            let ui = editor(deck.unwrap(), Some(source.clone())).unwrap();
+            let name = |path: &Path| SharedString::from(path.to_str().unwrap());
+            // Two exports, to a new name and over a file, and Save as.
+            assert!(ui.invoke_save_to(name(&fresh), true), "{}", ui.get_error());
+            // The opened file may be gone by the time of the save.
+            fs::remove_file(&source).unwrap();
+            assert!(ui.invoke_save_over(name(&old), true), "{}", ui.get_error());
+            assert!(
+                ui.invoke_save_over(name(&last), false),
+                "{}",
+                ui.get_error()
+            );
+            for file in [&fresh, &old, &last] {
+                assert_eq!(marked(file), downloaded, "{file:?}");
+            }
+            // The open file is the one that it was saved to.
+            let again = folder.path().join("again.pptx");
+            assert!(ui.invoke_save_to(name(&again), false), "{}", ui.get_error());
+            assert_eq!(marked(&again), downloaded);
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_other_version_of_a_downloaded_presentation_is_marked() {
+        use crate::download_mark::tests::{marked, put};
+        i_slint_backend_testing::init_no_event_loop();
+        let deck = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9);
+        let bytes = write_pptx_bytes(&deck.unwrap()).unwrap();
+        for downloaded in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("deck.pptx");
+            crate::store::simulate_interrupted(&path, &bytes, b"other").unwrap();
+            if downloaded {
+                put(&path);
+            }
+            let _ui = open_editor(path, bytes.clone()).unwrap();
+            // The open file, and the other version under its new name.
+            let files = fs::read_dir(folder.path()).unwrap();
+            let marks: Vec<_> = files
+                .map(|file| file.unwrap().path())
+                .filter(|file| file.extension().is_some_and(|e| e == "pptx"))
+                .map(|file| marked(&file))
+                .collect();
+            assert_eq!(marks, [downloaded; 2]);
+        }
     }
 
     #[test]
