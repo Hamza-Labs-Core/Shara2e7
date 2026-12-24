@@ -439,7 +439,11 @@ fn say(ui: &EditorWindow, ar: &str, en: &str) {
     ui.set_error(if ui.get_ui_rtl() { ar } else { en }.into());
 }
 
-pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn Clipboard>) {
+pub(super) fn install(
+    ui: &EditorWindow,
+    state: &SharedState,
+    clipboard: Rc<RefCell<Box<dyn Clipboard>>>,
+) {
     macro_rules! bind {
         ($cb:ident, |$s:ident $(,$arg:ident)*| $body:block) => {{
             let shared = state.clone();
@@ -501,7 +505,6 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, clipboard: Box<dyn
         });
     });
 
-    let clipboard = Rc::new(RefCell::new(clipboard));
     let shared = state.clone();
     let weak = ui.as_weak();
     let writer = clipboard.clone();

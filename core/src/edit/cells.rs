@@ -200,14 +200,23 @@ fn put(
 pub(super) fn height(lines: &[TextParagraph], width: f32, theme: Option<&Theme>) -> f32 {
     let paragraphs = lines
         .iter()
-        .map(|line| {
+        .zip(crate::lists::labels(lines))
+        .map(|(line, label)| {
             let px = |size: f32| size.clamp(4., 400.) * 4. / 3.;
             let first = line.runs.first();
             let mut p = Paragraph::new(px(first.map_or(18., |run| run.font_size)), line.rtl);
             let black = [0, 0, 0, 255];
-            if line.bullet && !line.plain_text().trim().is_empty() {
+            let (text, first) = line.list.place();
+            let from_side = text as f32 / 9525.;
+            if line.rtl {
+                p.margin_right = from_side;
+            } else {
+                p.margin = from_side;
+            }
+            p.indent = first as f32 / 9525.;
+            if !label.is_empty() {
                 p.push(
-                    "• ",
+                    &label,
                     fonts::resolve("Arial", false, false),
                     p.size,
                     black,

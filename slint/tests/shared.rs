@@ -460,6 +460,7 @@ fn the_keys_work_in_menus() {
         ("New slide layout", "Title + content".into()),
         ("Change case", "UPPERCASE".into()),
         ("Letter spacing", "Very loose".into()),
+        ("List styles", "No list".into()),
         ("Shape", "Rounded rectangle".into()),
     ] {
         let there = || {
