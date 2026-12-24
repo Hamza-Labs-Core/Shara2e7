@@ -68,7 +68,9 @@ fn empty_places(ui: &EditorWindow, rtl: bool) -> [(&'static str, (f32, f32)); 2]
 fn clicks_on_an_empty_place_leave_the_keys_to_the_slide() {
     let ui = window();
     let saves = Rc::new(Cell::new(0));
-    ui.on_quick_save({
+    // As with an opened file, which Ctrl+S writes without a question.
+    ui.set_can_replace(true);
+    ui.on_save_current({
         let saves = saves.clone();
         move |_| saves.set(saves.get() + 1)
     });

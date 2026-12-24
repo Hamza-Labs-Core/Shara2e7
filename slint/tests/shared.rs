@@ -567,6 +567,33 @@ fn a_change_from_another_app_leaves_dialogs_and_messages() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// The command field is written and moved through as an Arabic reader expects.
+/// The rules are the kit's, and tested there.
+#[test]
+fn the_arrows_home_and_end_follow_arabic_text_in_the_command_field() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "k".into()]);
+    let write = |text: &str| {
+        for c in text.chars() {
+            press(&ui, &[c.into()]);
+        }
+    };
+    write("بحر");
+    press(&ui, &[Key::Home.into()]);
+    write("م");
+    // Over one letter, to the left.
+    press(&ui, &[Key::LeftArrow.into()]);
+    write("و");
+    press(&ui, &[Key::End.into()]);
+    write("ة");
+    let label = ui.global::<KitText>().get_type_command();
+    let shown: Vec<_> = ElementHandle::find_by_accessible_label(&ui, &label)
+        .filter_map(|e| e.accessible_value())
+        .collect();
+    assert!(shown.iter().any(|text| text == "مبوحرة"), "{shown:?}");
+}
+
 /// A number counts only when it is finished: the user may look something up in
 /// help in between.
 #[test]
