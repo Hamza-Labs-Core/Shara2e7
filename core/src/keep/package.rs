@@ -899,14 +899,13 @@ pub(super) fn next_id(rels: &[Rel]) -> u32 {
 /// the section of the slide before it, so that sections stay in one piece. One
 /// that comes back between slides of its own section belongs to it again.
 fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String], moved: &[bool]) {
-    let lists: Vec<_> = root
+    // A section without a list has no slides.
+    let (full, bare): (Vec<_>, Vec<_>) = root
         .child("extLst")
         .descendants()
         .filter(|n| n.tag() == "section")
-        .map(|n| n.child("sldIdLst"))
-        // One without a list has no slides.
-        .filter(Node::is_element)
-        .collect();
+        .partition(|n| n.child("sldIdLst").is_element());
+    let lists: Vec<_> = full.iter().map(|n| n.child("sldIdLst")).collect();
     if lists.is_empty() || old == order {
         return;
     }
@@ -965,6 +964,10 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String], moved:
             section = own[i].unwrap_or(section);
         }
         let _ = write!(members[section], r#"<{prefix}sldId id="{number}"/>"#);
+    }
+    // It has to have one, and the list that is written anew is right.
+    for section in bare {
+        patch.insert(section, &["extLst"], &format!("<{prefix}sldIdLst/>"));
     }
     for (list, members) in lists.into_iter().zip(members) {
         patch.replace(

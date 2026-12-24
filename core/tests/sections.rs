@@ -229,10 +229,13 @@ fn a_section_without_a_list_does_not_stop_the_others() {
     assert_ne!(xml, bare);
     parts.insert(MAIN.into(), bare.into());
     let mut s = read(&parts);
-    assert_eq!(save("sections-bare.pptx", &s), parts);
+    // Nobody touched it, so it goes back with its fault, and is no sample for
+    // the check of files.
+    assert_eq!(unzip(&write_pptx_bytes(&s).unwrap()), parts);
     s.delete_slide(3).unwrap();
     s.duplicate_slide(4).unwrap();
-    let xml = text(&unzip(&write_pptx_bytes(&s).unwrap()), MAIN);
+    let xml = text(&save("sections-bare.pptx", &s), MAIN);
+    assert_eq!(xml.matches("<p14:sldIdLst").count(), NAMES.len(), "{xml}");
     assert_eq!(
         numbers(&xml, "p:sldId"),
         numbers(&xml, "p14:sldId"),
