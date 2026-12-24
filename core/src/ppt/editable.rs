@@ -8,6 +8,7 @@ use crate::edit::{
     MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, ShapeKind,
     SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
+use crate::lists;
 
 /// The pictures of a presentation while it becomes editable. One used on many
 /// slides is kept once.
@@ -334,8 +335,15 @@ pub(super) fn resolve_placeholder<'a>(
 fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
     let pp = p.child("pPr");
     let level = (pp.num("lvl", 0.) as usize).min(8);
-    let key = format!("lvl{}pPr", level + 1);
     let mut props = vec![pp];
+    props.extend(level_props(level, bodies, tx_style));
+    props
+}
+
+/// Where the lines on a level get their look from, the closest first.
+fn level_props<'a>(level: usize, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
+    let key = format!("lvl{}pPr", level + 1);
+    let mut props = vec![];
     for (idx, b) in bodies.iter().enumerate() {
         let list = b.child("lstStyle");
         props.push(list.child(&key));
@@ -355,21 +363,6 @@ fn para_props<'a>(p: N<'a>, bodies: [N<'a>; 3], tx_style: N<'a>) -> Vec<N<'a>> {
     props
 }
 
-fn resolved_bullet(props: &[N]) -> bool {
-    for n in props {
-        if !n.is_element() {
-            continue;
-        }
-        if n.child("buNone").is_element() {
-            return false;
-        }
-        if n.child("buChar").is_element() || n.child("buAutoNum").is_element() {
-            return true;
-        }
-    }
-    false
-}
-
 /// `from` is where the object starts, for one that is kept as it is.
 pub(super) fn paragraphs(
     theme: &Theme,
@@ -387,6 +380,7 @@ pub(super) fn paragraphs(
         None => Source::default(),
     };
     let bodies = [body, layout, master];
+    let styles = lists::styles(|level| level_props(level, bodies, tx_style));
     body.children()
         .filter(|p| p.tag() == "p")
         .map(|p| {
@@ -417,7 +411,7 @@ pub(super) fn paragraphs(
             let mut paragraph = TextParagraph {
                 origin: origin(p),
                 rtl,
-                bullet: resolved_bullet(&props),
+                list: lists::read(&props, &styles),
                 align: match attr(&props, "algn") {
                     "ctr" => TextAlign::Center,
                     "r" => TextAlign::Right,
@@ -614,7 +608,7 @@ impl PptxSource {
                 p_count += 1;
                 ensure!(p_count <= MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
                 let props = para_props(p, bodies, tx_style);
-                if resolved_bullet(&props) {
+                if lists::has_mark(&props) {
                     *glyphs = glyphs.saturating_add(1);
                     ensure!(*glyphs <= MAX_SLIDE_GLYPHS, "slide glyph budget exceeded");
                 }
@@ -776,6 +770,7 @@ impl PptxSource {
             origin: Default::default(),
             layout: Default::default(),
             missed: vec![],
+            moved: false,
         };
         let mut objects = vec![];
         if !collect(tree, &[], &[], &mut 1, &mut objects) {

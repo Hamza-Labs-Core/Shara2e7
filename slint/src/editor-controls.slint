@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ScrollView } from "std-widgets.slint";
 import { Tokens, Tooltip, Icon, FormatIcons, CaretKeys } from "@maktab-kit/kit.slint";
-import { Letters } from "letters.slint";
+import { Letters, ListFormat } from "letters.slint";
 
 /// Whether the window is the one in front. While it is not, a field has lost
 /// the keyboard but the user may come back to it and type on.
@@ -20,15 +20,51 @@ export component Typing inherits TextInput {
     /// where a key brings the caret along them, or -1.
     in property <bool> drawn;
     callback along(int, int) -> int;
+    /// Tab in a list: to a deeper level, or to a higher one. False when the
+    /// key goes on to the next field.
+    callback tab-level(bool) -> bool;
+    /// Lists on the clipboard: copy, or cut. False when there is none here,
+    /// and the field does it with its letters.
+    callback copy-list(bool) -> bool;
+    callback paste-list() -> bool;
+    /// Tab brought the keyboard here, and nothing else was pressed yet.
+    private property <bool> passing;
+    private property <bool> pressed-here;
     public function tell() {
         if root.formats && self.has-focus { root.placed(self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
     }
-    changed has-focus => { root.tell(); }
+    changed has-focus => {
+        if !self.has-focus { root.passing = false; root.pressed-here = false; }
+        else if ListFormat.tabbed { root.passing = true; }
+        root.tell();
+    }
+    // A Tab that was pressed in another field ends here. A click brings none.
+    key-released(e) => {
+        if !root.pressed-here && (e.text == Key.Tab || e.text == Key.Backtab) { root.passing = true; }
+        return reject;
+    }
     changed anchor-position-byte-offset => { root.tell(); }
-    changed cursor-position-byte-offset => { root.tell(); }
+    // Tab does not move the caret of the field that it comes to, and a click
+    // does.
+    changed cursor-position-byte-offset => {
+        if !ListFormat.tabbed { root.passing = false; }
+        root.tell();
+    }
     selection-foreground-color: white;
     key-pressed(e) => {
         root.tell();
+        root.pressed-here = true;
+        if root.formats && !self.read-only && !e.modifiers.control && !e.modifiers.meta {
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                return !e.modifiers.alt && !root.passing && root.tab-level(e.text == Key.Tab && !e.modifiers.shift) ? accept : reject;
+            }
+            if e.modifiers.alt && e.modifiers.shift && Platform.os != OperatingSystemType.macos
+                && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                ListFormat.apply(e.text == Key.RightArrow ? "right" : "left");
+                return accept;
+            }
+        }
+        if e.text != Key.Shift { root.passing = false; }
         // The left and the right arrow, by a letter or a word.
         arrow = (e.text == Key.LeftArrow || e.text == Key.RightArrow) && !e.modifiers.meta
             && !(Platform.os == OperatingSystemType.macos ? e.modifiers.control : e.modifiers.alt);
@@ -71,9 +107,9 @@ export component Typing inherits TextInput {
                     || letter == "d" || letter == "g" ? accept : reject;
             }
             if letter == "a" { self.select-all(); return accept; }
-            if letter == "c" { self.copy(); return accept; }
-            if letter == "x" { if !self.read-only { self.cut(); } return accept; }
-            if letter == "v" { if !self.read-only { self.paste(); } return accept; }
+            if letter == "c" { if !root.formats || !root.copy-list(false) { self.copy(); } return accept; }
+            if letter == "x" { if !self.read-only && (!root.formats || !root.copy-list(true)) { self.cut(); } return accept; }
+            if letter == "v" { if !self.read-only && (!root.formats || !root.paste-list()) { self.paste(); } return accept; }
             if letter == "d" || letter == "g" { return accept; }
             if letter == "b" || letter == "i" || letter == "u" || letter == "l"
                 || letter == "e" || letter == "r" || letter == "j" {
@@ -242,6 +278,9 @@ export component Memo inherits Field {
     /// As in `Typing`, and the text after typing with the caret in it.
     callback placed(int, int);
     callback typed(string, int);
+    callback tab-level(bool) -> bool;
+    callback copy-list(bool) -> bool;
+    callback paste-list() -> bool;
     /// The chosen letters: they get the keyboard back when `again` goes up, and
     /// stay marked without it while they are `kept`.
     in property <int> again;
@@ -268,6 +307,9 @@ export component Memo inherits Field {
             single-line: false; wrap: word-wrap;
             horizontal-alignment: root.rtl ? right : left; vertical-alignment: top;
             placed(from, to) => { root.placed(from, to); }
+            tab-level(more) => { return root.tab-level(more); }
+            copy-list(cut) => { return root.copy-list(cut); }
+            paste-list => { return root.paste-list(); }
             edited => { if root.enabled { root.edited(self.text); root.typed(self.text, self.cursor-position-byte-offset); } }
             changed has-focus => {
                 root.focus-changed(self.has-focus);

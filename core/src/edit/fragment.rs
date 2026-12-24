@@ -5,13 +5,11 @@
 use super::{arrange::frame_of, *};
 use crate::{
     keep::{Lost, Places},
+    lists::{html_of, text_of},
     loss::{Found, LossKind},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::{
-    fmt::Write as _,
-    hash::{BuildHasher as _, RandomState},
-};
+use std::hash::{BuildHasher as _, RandomState};
 
 /// What pasted objects and slides look like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,24 +75,22 @@ fn read_missed(tag: &str) -> Missed {
         .collect()
 }
 
-fn escape(out: &mut String, text: &str) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\n' => out.push_str("<br>"),
-            c => out.push(c),
-        }
-    }
-}
-
-fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
+/// What other apps get: as HTML, and as text.
+fn texts(slide: &EditableSlide) -> Vec<(String, String)> {
     let mut lines = vec![];
+    let both = |lines: &[TextParagraph]| (html_of(lines), text_of(lines));
+    let plain = |rtl: bool, text: String| {
+        let line = TextParagraph::plain(text, 18., rtl);
+        (!line.plain_text().trim().is_empty()).then(|| both(&[line]))
+    };
     for el in &slide.elements {
         match &el.kind {
             ElementKind::Shape { paragraphs, .. } => {
-                lines.extend(paragraphs.iter().map(|p| (p.rtl, p.plain_text())));
+                let mut some = paragraphs.clone();
+                some.retain(|line| !line.plain_text().trim().is_empty());
+                if !some.is_empty() {
+                    lines.push(both(&some));
+                }
             }
             ElementKind::Table { rtl, rows, .. } => {
                 for row in rows {
@@ -109,7 +105,7 @@ fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
                                 .join(" ")
                         })
                         .collect();
-                    lines.push((*rtl, cells.join("\t")));
+                    lines.extend(plain(*rtl, cells.join("\t")));
                 }
             }
             ElementKind::Image { alt: name, .. }
@@ -117,11 +113,10 @@ fn texts(slide: &EditableSlide) -> Vec<(bool, String)> {
                 name,
                 hidden: false,
                 ..
-            } => lines.push((false, name.clone())),
+            } => lines.extend(plain(false, name.clone())),
             ElementKind::Kept { .. } => {}
         }
     }
-    lines.retain(|(_, line)| !line.trim().is_empty());
     lines
 }
 
@@ -303,11 +298,8 @@ impl DeckSession {
         })?;
         let mut html = String::new();
         let mut text = String::new();
-        for (rtl, line) in slides.iter().flat_map(texts) {
-            let dir = if rtl { "rtl" } else { "ltr" };
-            let _ = write!(html, r#"<p dir="{dir}">"#);
-            escape(&mut html, &line);
-            html.push_str("</p>");
+        for (tags, line) in slides.iter().flat_map(texts) {
+            html.push_str(&tags);
             text.push_str(&line);
             text.push('\n');
         }
@@ -322,9 +314,12 @@ impl DeckSession {
         }
         // Here, what a save loses is known by the slide of the opened file.
         let mut told = missed.clone();
+        let whole = kind == "slides";
         for (i, slide) in slides.iter().enumerate() {
             let opened = |(_, from): &&Found| from.is_some() && *from == slide.opened;
+            // Which of its tables that is about is not known.
             let losses = self.losses.iter().filter(opened);
+            let losses = losses.filter(|(kind, _)| whole || *kind != LossKind::TableStyles);
             told.extend(losses.map(|(kind, _)| (i, *kind)));
         }
         told.sort_unstable();
@@ -368,6 +363,7 @@ impl DeckSession {
             origin: slide.origin.clone(),
             layout: slide.layout.clone(),
             missed: vec![],
+            moved: false,
         };
         self.carry(vec![copy], "objects")
     }
@@ -432,15 +428,11 @@ impl DeckSession {
         }
         if objects {
             // Animations and comments were not copied with them.
-            missed.retain(|(_, kind)| matches!(kind, LossKind::Links | LossKind::Fields));
+            missed.retain(|(_, kind)| {
+                use LossKind::{Fields, Links, TableStyles};
+                matches!(kind, Links | Fields | TableStyles)
+            });
         }
-        // Beside the slide it was copied from, a copy has no remarks of its own.
-        let here = crate::keep::places(self);
-        missed.retain(|(i, kind)| {
-            let from = own.as_ref().and_then(|own| own.get(*i)?.origin.get());
-            let stays = from.is_some_and(|o| here.contains(&(o.deck.key(), o.path.clone())));
-            *kind != LossKind::Comments || !stays
-        });
         missed.extend(self.replaced(own.as_deref().filter(|_| !objects).unwrap_or(&[])));
         missed.sort_unstable();
         missed.dedup();
@@ -544,6 +536,7 @@ impl DeckSession {
                         s.slides[at].fade = slide.fade;
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
+                        s.slides[at].moved = true;
                         s.slides[at].origin = slide.origin;
                         s.slides[at].layout = slide.layout;
                         s.place_elements(at, slide.elements, dx, dy)?;

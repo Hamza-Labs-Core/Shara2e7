@@ -140,6 +140,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
             r#"<a:buChar char="&#x2022;"/>"#,
             r#"<a:buAutoNum type="arabicPeriod"/>"#,
         ),
+        &[],
+    );
+    check(
+        "size of a sign",
+        p().swap(
+            S2,
+            r#"<a:buChar char="&#x2022;"/>"#,
+            r#"<a:buSzPct val="80000"/><a:buChar char="&#x2022;"/>"#,
+        ),
         &[(Lists, &[2])],
     );
     check(

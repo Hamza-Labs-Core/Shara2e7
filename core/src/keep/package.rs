@@ -246,10 +246,17 @@ pub(super) struct Package<'a> {
     pub(super) sites: HashMap<(usize, String), String>,
     pub(super) away: super::Places,
     masters: Vec<String>,
+    /// The numbers the table styles of other presentations have in this one, by
+    /// the slide whose look they keep. None for those without a description. Also
+    /// whether a picture in it stays behind.
+    pub(super) styles: HashMap<(usize, String, String), (Option<String>, bool)>,
     reachable: HashSet<String>,
     /// The slide that is being written, by its place.
     pub(super) slide: Option<usize>,
     pub(super) lost: Vec<Lost>,
+    /// The slides somebody has moved, by their part.
+    pub(super) moved: HashSet<String>,
+    pub(super) remarks: Vec<super::comments::Remarks>,
 }
 
 fn reach(parts: &Parts) -> HashSet<String> {
@@ -290,9 +297,12 @@ impl<'a> Package<'a> {
             sites: HashMap::new(),
             away: super::Places::new(),
             masters: vec![],
+            styles: HashMap::new(),
             reachable,
             slide: None,
             lost: vec![],
+            moved: HashSet::new(),
+            remarks: vec![],
         })
     }
 
@@ -410,11 +420,13 @@ impl<'a> Package<'a> {
             return Ok(None);
         };
         let from = deck.parts().context("not a PowerPoint presentation")?;
-        let Some(bytes) = from.get(part) else {
-            // The file has a relationship to nothing. It stays like that.
-            return Ok(self.is_base(deck).then(|| part.clone()));
-        };
         let role = role(&rel.kind);
+        let Some(bytes) = from.get(part) else {
+            // The file has a relationship to nothing. It stays like that. A
+            // link to a slide that is not there is like one to a deleted slide.
+            let stays = self.is_base(deck) && role != "slide";
+            return Ok(stays.then(|| part.clone()));
+        };
         match role {
             "notesMaster" => return self.notes_master().map(Some),
             "slide" => {
@@ -468,6 +480,16 @@ impl<'a> Package<'a> {
         }
         if !rels.is_empty() {
             self.set_relations(&path, &rels)?;
+        }
+        if !self.is_base(deck)
+            && matches!(role, "slideMaster" | "slideLayout")
+            && let Ok(xml) = std::str::from_utf8(bytes)
+        {
+            // They can have tables too.
+            let dressed = self.dress_tables(xml.to_owned(), deck, None)?;
+            if dressed != xml {
+                self.parts.insert(path.clone(), dressed.into_bytes().into());
+            }
         }
         if role == "slideMaster" {
             self.masters.push(path.clone());
@@ -540,6 +562,8 @@ impl<'a> Package<'a> {
         let mut root = relations(&self.parts, "")?;
         root.retain(|rel| !rel.kind.contains("/digital-signature/"));
         self.set_relations("", &root)?;
+        let remarks = std::mem::take(&mut self.remarks);
+        super::comments::fit(&mut self, remarks)?;
 
         let reachable = reach(&self.parts);
         let before = std::mem::take(&mut self.reachable);
@@ -732,7 +756,11 @@ impl<'a> Package<'a> {
             } else {
                 patch.insert(root, AFTER_SLIDES, &fresh);
             }
-            sections(&mut patch, root, &old, &order);
+            let moved: Vec<bool> = slides
+                .iter()
+                .map(|path| self.moved.contains(path))
+                .collect();
+            sections(&mut patch, root, &old, &order, &moved);
             for show in root.child("custShowLst").children() {
                 for slide in show.child("sldLst").children().filter(Node::is_element) {
                     if gone.contains(&rid(slide)) {
@@ -889,15 +917,17 @@ pub(super) fn next_id(rels: &[Rel]) -> u32 {
 }
 
 /// Sections list the numbers of their slides. A new or moved slide belongs to
-/// the section of the slide before it, so that sections stay in one piece.
-fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
-    let lists: Vec<_> = root
+/// the section of the slide before it, so that sections stay in one piece. One
+/// that comes back between slides of its own section belongs to it again.
+fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String], moved: &[bool]) {
+    // A section without a list has no slides.
+    let (full, bare): (Vec<_>, Vec<_>) = root
         .child("extLst")
         .descendants()
         .filter(|n| n.tag() == "section")
-        .map(|n| n.child("sldIdLst"))
-        .collect();
-    if lists.is_empty() || lists.iter().any(|n| !n.is_element()) || old == order {
+        .partition(|n| n.child("sldIdLst").is_element());
+    let lists: Vec<_> = full.iter().map(|n| n.child("sldIdLst")).collect();
+    if lists.is_empty() || old == order {
         return;
     }
     let own: Vec<Option<usize>> = order
@@ -908,14 +938,29 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
                 .position(|list| list.children().any(|n| plain(n, "id") == number))
         })
         .collect();
-    // The longest run of slides whose sections are in order stays.
-    let mut best: Vec<(usize, Option<usize>)> = vec![];
+    let was: Vec<Option<usize>> = order
+        .iter()
+        .map(|number| old.iter().position(|known| known == number))
+        .collect();
+    // Slides nobody moved keep their section, and so do as many others as fit
+    // between them: of several ways, the one with the most slides that still
+    // follow each other as before.
+    let mut best: Vec<((usize, usize, usize), Option<usize>)> = vec![];
     for (i, section) in own.iter().enumerate() {
+        let after = |j: usize| {
+            let (still, length, kept) = best[j].0;
+            let kept = kept + usize::from(was[j] < was[i]);
+            (still + usize::from(!moved[i]), length + 1, kept)
+        };
         let before = (0..i)
             .filter(|j| section.is_some() && own[*j].is_some() && own[*j] <= *section)
-            .max_by_key(|j| best[*j].0);
-        let length = usize::from(section.is_some()) + before.map_or(0, |j| best[j].0);
-        best.push((length, before));
+            .max_by_key(|j| after(*j));
+        let alone = match section {
+            Some(_) => (usize::from(!moved[i]), 1, 0),
+            None => (0, 0, 0),
+        };
+        let score = before.map_or(alone, after);
+        best.push((score, before));
     }
     let mut stays = vec![false; own.len()];
     let mut at = (0..own.len())
@@ -940,6 +985,10 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String]) {
             section = own[i].unwrap_or(section);
         }
         let _ = write!(members[section], r#"<{prefix}sldId id="{number}"/>"#);
+    }
+    // It has to have one, and the list that is written anew is right.
+    for section in bare {
+        patch.insert(section, &["extLst"], &format!("<{prefix}sldIdLst/>"));
     }
     for (list, members) in lists.into_iter().zip(members) {
         patch.replace(

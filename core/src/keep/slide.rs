@@ -2,6 +2,7 @@
 //! One slide on its way into the file, with its objects and notes.
 use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
+    comments::{self, Remarks},
     content::{self, NEW_PICTURE, Spell},
     link,
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
@@ -177,12 +178,10 @@ pub(super) fn write<'a>(
                     }
                 }
             }
-            // Remarks of reviewers stay with the slide they are about, and in
-            // the presentation their writers are listed in.
-            "comments" if !in_place => {
-                if origin.is_some_and(|o| !writer.package.is_base(&o.deck)) {
-                    writer.package.lose(LossKind::Comments, "comments".into());
-                }
+            // Comments stay in the presentation their writers are listed in.
+            "comments" if origin.is_some_and(|o| !writer.package.is_base(&o.deck)) => {
+                writer.package.lose(LossKind::Comments, "comments".into());
+                dead.insert(rel.id);
                 continue;
             }
             _ if in_place || rel.external || rel.part.is_none() => {}
@@ -233,6 +232,14 @@ pub(super) fn write<'a>(
     } else {
         xml
     };
+    let xml = if in_place || raw.is_none() {
+        xml
+    } else {
+        let doc = parse_text(&xml)?;
+        let mut patch = Patch::new(&xml);
+        comments::renew(doc.root_element(), path, &mut patch);
+        patch.finish(0..xml.len())
+    };
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
@@ -240,6 +247,24 @@ pub(super) fn write<'a>(
         let before = named(raw)?;
         let now = named(&xml)?;
         rels.retain(|rel| now.contains(&rel.id) || !before.contains(&rel.id));
+    }
+    let remarks = rels.iter().filter(|rel| role(&rel.kind) == "comments");
+    for part in remarks.filter_map(|rel| rel.part.clone()) {
+        if changed || !in_place {
+            let doc = parse_text(&xml)?;
+            let objects = doc.descendants().filter(|n| n.tag() == "cNvPr");
+            let retold = match &raw {
+                Some(raw) => comments::retold(parse_text(raw)?.root_element(), doc.root_element()),
+                None => HashMap::new(),
+            };
+            writer.package.remarks.push(Remarks {
+                part,
+                slide: path.to_owned(),
+                copied: !in_place,
+                shapes: objects.map(|n| plain(n, "id").to_owned()).collect(),
+                retold,
+            });
+        }
     }
     if !in_place || changed {
         writer.package.write(path, xml, SLIDE_TYPE);
@@ -307,6 +332,9 @@ fn clean(
     let mut patch = Patch::new(xml);
     for n in root.descendants() {
         let lost = rel_ids(n).any(|(_, id)| dead.contains(id));
+        if lost && n.tag() == "commentRel" {
+            patch.remove(n.parent().filter(|n| n.tag() == "ext").unwrap_or(n));
+        }
         let link = matches!(n.tag(), "hlinkClick" | "hlinkHover" | "hlinkMouseOver");
         // A connector lets go of objects that did not come along.
         let loose = matches!(n.tag(), "stCxn" | "endCxn") && plain(n, "id").starts_with(TIE);
@@ -534,10 +562,7 @@ impl<'a> Writer<'a, '_> {
                 for (at, _) in &origin.members {
                     self.used.insert(*at);
                 }
-                return Ok(Piece {
-                    xml: raw,
-                    same: Some(origin.range.start),
-                });
+                return self.stay(raw, deck, origin.range.start);
             }
             let look = members.iter().any(|el| el.keep_look);
             let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, look)?;
@@ -590,10 +615,8 @@ impl<'a> Writer<'a, '_> {
         // On its own slide, it has the look of the slide anyway.
         if own && !place && unchanged(el, origin) {
             self.used.insert(origin.range.start);
-            return Ok(Piece {
-                xml: text[origin.range.clone()].to_owned(),
-                same: Some(origin.range.start),
-            });
+            let xml = text[origin.range.clone()].to_owned();
+            return self.stay(xml, &origin.deck, origin.range.start);
         }
         let spell = Spell {
             place,
@@ -620,6 +643,7 @@ impl<'a> Writer<'a, '_> {
                 self.moved
                     .insert(id.to_owned(), Moved::between(old, paragraphs));
             }
+            xml = self.package.dress_tables(xml, &origin.deck, None)?;
         } else {
             xml = self.adopt(
                 &xml,
@@ -637,6 +661,13 @@ impl<'a> Writer<'a, '_> {
             xml = xml.replace(NEW_PICTURE, &id);
         }
         Ok(Piece { xml, same: None })
+    }
+
+    /// An object nobody changed, on its own slide.
+    fn stay(&mut self, raw: String, deck: &'a Deck, at: usize) -> Result<Piece> {
+        let xml = self.package.dress_tables(raw.clone(), deck, None)?;
+        let same = (xml == raw).then_some(at);
+        Ok(Piece { xml, same })
     }
 
     fn picture(
@@ -766,8 +797,11 @@ impl<'a> Writer<'a, '_> {
         if look {
             let theme = self.theme(deck, path)?;
             recolor(&mut patch, object, &theme);
+            let xml = patch.finish(object.range());
+            return self.package.dress_tables(xml, deck, Some((path, &theme)));
         }
-        Ok(patch.finish(object.range()))
+        let xml = patch.finish(object.range());
+        self.package.dress_tables(xml, deck, None)
     }
 
     fn bring(&mut self, deck: &'a Deck, rel: &Rel, copies: &mut Copies) -> Result<Option<String>> {
@@ -958,7 +992,7 @@ fn regroup(doc: &Document, origin: &GroupOrigin, [x, y, w, h]: [i64; 4]) -> Resu
 }
 
 /// Colours and fonts by name become those of the theme they had.
-fn recolor(patch: &mut Patch, object: N, theme: &crate::paint::Theme) {
+pub(super) fn recolor(patch: &mut Patch, object: N, theme: &crate::paint::Theme) {
     for n in object.descendants() {
         match n.tag() {
             "schemeClr" if plain(n, "val") != "phClr" => {
