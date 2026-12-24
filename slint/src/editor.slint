@@ -859,11 +859,13 @@ export component EditorWindow inherits Window {
         if root.writing-in != 0 { root.resume(); }
     }
     /// A click outside of the menu applies what is typed in it.
-    private property <bool> paragraph-open: paragraphs.is-open || text-boxes.is-open;
+    private property <bool> paragraph-open: paragraphs.is-open || text-boxes.is-open || lists.is-open;
     changed paragraph-open => {
         if !root.paragraph-open { root.apply-waiting(); }
     }
     function apply-waiting() -> bool {
+        // An emptied field keeps its value.
+        if ParagraphFormat.waiting == "" { ParagraphFormat.waiting-kind = ""; }
         if ParagraphFormat.waiting-kind == "" { return true; }
         root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
         ParagraphFormat.waiting-kind = "";

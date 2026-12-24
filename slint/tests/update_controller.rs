@@ -38,7 +38,8 @@ use shara2e7_slint::update::{
     parse_release_public_key,
 };
 use shara2e7_slint::{
-    Command, EditorWindow, Geometry, KitText, Paint, UpdatePhase, editor_with_updater,
+    Command, EditorWindow, Geometry, KitText, Paint, ParagraphFormat, UpdatePhase,
+    editor_with_updater,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{Color, ComponentHandle, LogicalPosition, LogicalSize, SharedString};
@@ -699,6 +700,38 @@ fn a_number_that_cannot_be_used_stops_the_update() {
     });
 }
 
+fn a_value_that_waits_in_a_menu_counts_before_the_update() {
+    let (ui, _dir, exits, backend) = unsaved_editor(None);
+    let format = ui.global::<ParagraphFormat>();
+    let was = ui.get_selection().margin_top;
+    format.set_waiting_kind("box-top".into());
+    format.set_waiting("far".into());
+    ui.invoke_install_update();
+    pump_until("the reason", || !ui.get_error().is_empty());
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+    assert_eq!(
+        ui.get_error(),
+        "The update stopped. Type centimeters from 0 to 55.88."
+    );
+    assert!(format.get_waiting_kind().is_empty());
+    assert!(!ui.get_update_asking() && ui.window().is_visible());
+    assert_eq!(ui.get_selection().margin_top, was);
+    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(exits.load(Ordering::SeqCst), 0);
+    // One that can be used is there before the question.
+    format.set_waiting_kind("box-top".into());
+    format.set_waiting("1".into());
+    ui.invoke_install_update();
+    pump_until("the question", || ui.get_update_asking());
+    assert_eq!(ui.get_selection().margin_top, "1");
+    press_key(ui.window(), Key::Escape);
+    pump_until("the update is offered again", || {
+        ui.get_update_phase() == UpdatePhase::Available
+    });
+}
+
 fn reachable_ui_cancel_and_dismissal_resurrection_race() {
     // 1. EditorWindow: Cancel active check via actual bilingual Cancel button (LTR & RTL)
     //    AND via real WindowEvent::CloseRequested.
@@ -927,6 +960,7 @@ fn production_update_controller_hardening_guarantees() {
     not_saving_brings_back_only_what_was_saved();
     a_typed_value_is_applied_before_the_question();
     a_number_that_cannot_be_used_stops_the_update();
+    a_value_that_waits_in_a_menu_counts_before_the_update();
     reachable_ui_cancel_and_dismissal_resurrection_race();
     update_banner_shortcuts_immune_to_held_modifiers_in_editor();
     in_place_post_replacement_relaunch_failure_disables_superseded_controller();

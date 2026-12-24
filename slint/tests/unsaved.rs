@@ -168,6 +168,12 @@ fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     assert_eq!(ui.get_error(), "Type centimeters from 0 to 55.88.");
     assert_eq!(ui.get_selection().margin_top, "1");
     close(&ui);
+    press(&ui, Key::Escape);
+    // An emptied field changes nothing, and holds nothing up.
+    type_in("2");
+    press(&ui, Key::Backspace);
+    close(&ui);
+    assert_eq!(ui.get_selection().margin_top, "1");
 }
 
 /// The window of the system can answer when the question is open already.

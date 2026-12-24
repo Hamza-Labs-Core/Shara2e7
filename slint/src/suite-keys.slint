@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // F1 and Ctrl+, in the menus. The keys of the window do not reach a popup.
 import { MaktabSettings, MaktabHelp } from "@maktab-kit/kit.slint";
+import { ParagraphFormat } from "paragraph.slint";
 
 export global SuiteKeys {
     /// A slide show is running: neither window may come up over it.
@@ -29,6 +30,8 @@ export component PopupKeys inherits FocusScope {
     focus-on-tab-navigation: false;
     init => { if root.takes-focus { self.focus(); } }
     capture-key-pressed(e) => {
+        // Escape closes the menu without what is typed in any of its fields.
+        if e.text == Key.Escape { ParagraphFormat.waiting-kind = ""; }
         let window = SuiteKeys.of(e);
         if window > 1 { root.close(); SuiteKeys.open(window); }
         return window > 0 ? accept : reject;
