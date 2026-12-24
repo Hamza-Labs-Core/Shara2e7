@@ -89,7 +89,7 @@ Select a text box, a shape or a cell of a table first. What you choose then appl
 To format only a part, such as one word, write in the text and select the part:
 
 - Drag over the letters, or hold <kbd>Shift</kbd> and press the arrow keys. Double-click a word to select it, and click three times for the whole paragraph.
-- Everything below works on the selected letters. They stay selected, so you can make them bold and then give them a colour.
+- Everything below works on the selected letters. They stay selected, so you can make them bold and then give them a color.
 - With nothing selected, a format is for what you type next.
 - The direction, the alignment and the bullets are for whole paragraphs: the one with the cursor, or all the selected ones.
 
