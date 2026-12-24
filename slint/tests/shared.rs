@@ -389,10 +389,36 @@ fn help_asks_after_another_question_is_answered() {
     ui.set_presenting(true);
     wait(1);
     open_online(&ui);
+    // The keys do not bring a window up over the show either.
+    settings::window::<HelpWindow>().unwrap().hide().unwrap();
+    press(&ui, &[Key::F1.into()]);
+    assert!(!shows::<HelpWindow>(), "F1 during a show");
+    for comma in [",", "و"] {
+        press(&ui, &[Key::Control.into(), comma.into()]);
+        assert!(!shows::<SettingsWindow>(), "Ctrl+{comma} during a show");
+    }
     assert!(ui.get_link().is_empty());
     ui.set_presenting(false);
     wait(1);
     assert!(!ui.get_link().is_empty());
+    press(&ui, &[Key::Escape.into()]);
+    press(&ui, &[Key::F1.into()]);
+
+    // An update closes the window: it says why no website opens.
+    let why = "The website does not open while Shara2e7 updates. Try again after the update.";
+    let says = || {
+        ElementHandle::find_by_accessible_label(&ui, why)
+            .next()
+            .is_some()
+    };
+    ui.set_update_installing(true);
+    wait(1);
+    assert!(!says());
+    open_online(&ui);
+    assert!(says() && ui.get_link().is_empty());
+    ui.set_update_installing(false);
+    wait(1);
+    assert!(!says() && ui.get_link().is_empty());
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # Settings and themes
 
-Language, theme and dark page are in Settings. They are one choice for all Maktab apps: change them in one app, and the others follow within a moment, also those that are open.
+Language, theme and dark page are in Settings. They are one choice for all Maktab apps that use the shared Settings: change them in one app, and the others follow within a moment, also those that are open.
 
 ## Open Settings
 
@@ -29,7 +29,7 @@ In the dark theme, a slide that has no background of its own appears on a dark p
 1. For a white page, click **White page** in the toolbar, or press <kbd>Ctrl+Shift+9</kbd>. The button changes to **Dark page**.
 2. To choose the color, open Settings. Choose **Graphite**, **Slate** or **Warm charcoal**.
 
-Both choices are for all Maktab apps.
+Both choices are for all Maktab apps that use the shared Settings.
 
 The dark page is only for editing. The show, saved files and exports always use the real colors, and so does the preview of the next slide in the presenter view.
 

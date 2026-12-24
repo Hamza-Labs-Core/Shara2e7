@@ -8,7 +8,7 @@ Shara2e7 is the presentation app of the Maktab suite. It opens PowerPoint (`.ppt
 - Double-click a `.pptx` or `.odp` file that opens with Shara2e7.
 - From a terminal: `shara2e7 deck.pptx`.
 
-Shara2e7 opens in the language of your computer. To use the other one, choose it in [Settings](08-settings-and-themes.md#language).
+Shara2e7 opens in Arabic on an Arabic computer, otherwise in English. To use the other language, choose it in [Settings](08-settings-and-themes.md#language).
 
 ## New presentation
 

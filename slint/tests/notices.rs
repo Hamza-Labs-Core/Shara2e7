@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The licenses of the icons and fonts inside the app come with it.
+//! The licenses of the icons and fonts inside the app come with it, and the guide
+//! promises no more than the apps do.
 use std::path::Path;
 
 fn read(path: impl AsRef<Path>) -> String {
@@ -89,5 +90,34 @@ fn every_bundled_font_has_its_license_in_the_list() {
             .iter()
             .any(|file| font.starts_with(file.trim_end_matches("-OFL.txt")));
         assert!(listed, "{font} needs a license in docs/font-licenses");
+    }
+}
+
+/// Bareed does not use them yet.
+#[test]
+fn the_guide_does_not_promise_settings_for_every_app() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let guide = "08-settings-and-themes.md";
+    for (file, apps, which) in [
+        (
+            "README.md".to_string(),
+            "all Maktab apps",
+            " that use the shared Settings",
+        ),
+        (
+            format!("docs/guide/en/{guide}"),
+            "all Maktab apps",
+            " that use the shared Settings",
+        ),
+        (
+            format!("docs/guide/ar/{guide}"),
+            "كل تطبيقات مكتب",
+            " التي تستخدم الإعدادات المشتركة",
+        ),
+    ] {
+        let text = read(root.join(&file));
+        let mut found = text.split(apps).skip(1).peekable();
+        assert!(found.peek().is_some(), "{file}");
+        assert!(found.all(|rest| rest.starts_with(which)), "{file}");
     }
 }

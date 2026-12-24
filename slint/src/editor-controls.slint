@@ -3,12 +3,12 @@ import { ScrollView } from "std-widgets.slint";
 import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
 import { Letters } from "letters.slint";
 
-/// Where people write. The shortcuts of the slide stay out of it, and those of
-/// a text work with an Arabic keyboard too.
 /// Whether the window is the one in front. While it is not, a field has lost
 /// the keyboard but the user may come back to it and type on.
 export global Front { in-out property <bool> active: true; }
 
+/// Where people write. The shortcuts of the slide stay out of it, and those of
+/// a text work with an Arabic keyboard too.
 export component Typing inherits TextInput {
     /// The text is on the slide: shortcuts that format it go on to there.
     in property <bool> formats;
