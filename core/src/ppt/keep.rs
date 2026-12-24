@@ -10,7 +10,7 @@ use crate::{
     edit::{
         EditableSlide, ElementKind, Flip, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
-        ShapeKind, SlideElement, TextFrame, TextParagraph, valid_paragraphs,
+        Ready, ShapeKind, SlideElement, TextFrame, TextParagraph, valid_paragraphs,
     },
     keep::{
         ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
@@ -285,6 +285,12 @@ impl<'a> Reader<'a> {
                 hidden,
             }
         });
+        let joints = n.child("nvCxnSpPr").child("cNvCxnSpPr");
+        let holds = ["stCxn", "endCxn"].map(|end| {
+            let to = Some(joints.child(end)).filter(Node::is_element)?;
+            Some((to.a("id").to_owned(), to.a("idx").parse().ok()?))
+        });
+        let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
         self.elements.push(SlideElement {
             id: 0,
             bounds,
@@ -303,6 +309,10 @@ impl<'a> Reader<'a> {
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),
+                number: n.find("cNvPr").a("id").to_owned(),
+                holds,
+                one_form: locks.yes("noChangeShapeType"),
+                no_handles: locks.yes("noAdjustHandles"),
             }),
             kind,
             keep_look: false,
@@ -395,19 +405,18 @@ impl<'a> Reader<'a> {
                         .flatten()
                         .map(|color| (color, 1.))
                 };
+                let bare = fill.is_none() && stroke.is_none();
+                let ready = first(&props, "prstGeom");
                 let shape = if first(&props, "custGeom").is_element() {
                     ShapeKind::Other
-                } else {
-                    match first(&props, "prstGeom").a("prst") {
-                        "" | "rect" if fill.is_none() && stroke.is_none() => ShapeKind::TextBox,
-                        "" | "rect" => ShapeKind::Rect,
-                        "ellipse" => ShapeKind::Ellipse,
-                        "roundRect" => ShapeKind::RoundRect,
-                        "diamond" => ShapeKind::Diamond,
-                        "line" => ShapeKind::Line,
-                        "rightArrow" => ShapeKind::Arrow,
-                        _ => ShapeKind::Other,
+                } else if ready.a("prst").is_empty() {
+                    if bare {
+                        ShapeKind::TextBox
+                    } else {
+                        ShapeKind::Rect
                     }
+                } else {
+                    Ready::read(ready).map_or(ShapeKind::Other, |shape| ShapeKind::of(shape, bare))
                 };
                 let paragraphs = paragraphs(
                     self.theme,

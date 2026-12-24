@@ -348,6 +348,9 @@ fn ribbon_preserves_quick_commands() {
         (132, "Same width"),
         (133, "Same height"),
         (134, "Same size"),
+        (160, "Change shape"),
+        (161, "Go to the yellow handles of the shape"),
+        (162, "Insert shape: all shapes"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

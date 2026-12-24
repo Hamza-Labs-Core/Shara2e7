@@ -32,12 +32,24 @@ fn text(el: &SlideElement) -> &[TextParagraph] {
     }
 }
 
+fn ready(el: &SlideElement) -> Option<Ready> {
+    match &el.kind {
+        ElementKind::Shape { shape, .. } => shape.ready(),
+        _ => None,
+    }
+}
+
+/// Where a shape has room for its text and the margins of it.
+fn room(el: &SlideElement) -> Box2 {
+    ready(el).map_or(el.bounds, |shape| shape.text_area(el.bounds))
+}
+
 /// How wide the text of an object is, and how high its lines are.
 fn needs(el: &SlideElement, theme: Option<&Theme>, step: (i32, i32)) -> (f32, Heights) {
     #[cfg(test)]
     tests::MEASURED.set(tests::MEASURED.get() + 1);
     let frame = &el.text_frame;
-    let width = Columns::of(frame).width(frame.area(el.bounds).w);
+    let width = Columns::of(frame).width(frame.area(room(el)).w);
     measure(text(el), width, theme, step, frame.wrap)
 }
 
@@ -50,7 +62,7 @@ fn nearest(scale: i32, less: i32) -> usize {
 /// The first of the steps that fits. It is looked for from the one where it is
 /// likely to be.
 fn step(el: &SlideElement, theme: Option<&Theme>, from: usize) -> usize {
-    let room = el.text_frame.area(el.bounds).h;
+    let room = el.text_frame.area(room(el)).h;
     let count = usize::from(el.text_frame.columns);
     let fits = |step: usize| needs(el, theme, STEPS[step]).1.fit(count, room);
     let last = STEPS.len() - 1;
@@ -150,6 +162,35 @@ fn shrink(el: &SlideElement, was: &SlideElement, theme: Option<&Theme>) -> Fit {
     Fit::Shrink { scale, less }
 }
 
+/// How long a side has to be for `inside` to come to this. The room in a shape
+/// can depend on its sides in any way, so it is looked for.
+fn side_for(now: f32, wanted: f32, inside: impl Fn(f32) -> f32) -> f32 {
+    let fits = |side: f32| (inside(side) - wanted).abs() < 0.01;
+    if let Some(side) = [now, wanted].into_iter().find(|side| fits(*side)) {
+        return side;
+    }
+    let (mut least, mut most) = (1., now.max(wanted));
+    let mut tries = 0;
+    while inside(most) < wanted {
+        tries += 1;
+        if tries > 8 {
+            // It has no more room, however large it is.
+            return now;
+        }
+        least = most;
+        most *= 2.;
+    }
+    for _ in 0..30 {
+        let middle = (least + most) / 2.;
+        if inside(middle) < wanted {
+            least = middle;
+        } else {
+            most = middle;
+        }
+    }
+    most
+}
+
 /// Make the box as high as its text. How much its height changes is measured,
 /// and not the height: a box from PowerPoint must not jump because the fonts
 /// here are others.
@@ -158,24 +199,22 @@ fn grow(el: &mut SlideElement, was: &SlideElement, theme: Option<&Theme>) {
     let lies = frame.lies();
     let along = |b: &Box2| if lies { b.w } else { b.h };
     let across = |b: &Box2| if lies { b.h } else { b.w };
+    // What the room in the shape has to be for the text and its margins.
     let whole = |el: &SlideElement| {
         let (w, heights) = needs(el, theme, STEPS[0]);
         let h = heights.needed(el.text_frame.columns.into());
-        let area = el.text_frame.area(el.bounds);
-        (
-            w + across(&el.bounds) - area.w,
-            h + along(&el.bounds) - area.h,
-        )
+        let room = room(el);
+        let area = el.text_frame.area(room);
+        (w + across(&room) - area.w, h + along(&room) - area.h)
     };
-    let now = whole(el);
     let grew = was.text_frame.fit == Fit::Grow
         && was.text_frame.turn == frame.turn
         && !text(was).is_empty();
-    let mut wide = across(&el.bounds);
-    let mut high = now.1;
     let mut b = el.bounds;
+    // The room there was, and what it had to be.
+    let mut before = None;
     if grew {
-        let same = text(was) == text(el) && was.text_frame == frame;
+        let same = text(was) == text(el) && was.text_frame == frame && ready(was) == ready(el);
         if same && (!frame.wrap || across(&b) == across(&was.bounds)) {
             // Only its height was changed, and that is not up to anybody.
             if (b.w, b.h) != (was.bounds.w, was.bounds.h) {
@@ -183,8 +222,7 @@ fn grow(el: &mut SlideElement, was: &SlideElement, theme: Option<&Theme>) {
             }
             return;
         }
-        let before = whole(was);
-        high = along(&was.bounds) + now.1 - before.1;
+        before = Some((room(was), whole(was)));
         // The side that somebody moved goes back before the text decides.
         let old = was.bounds;
         if lies {
@@ -198,15 +236,35 @@ fn grow(el: &mut SlideElement, was: &SlideElement, theme: Option<&Theme>) {
             }
             b.h = old.h;
         }
-        if !frame.wrap && !was.text_frame.wrap {
-            wide = across(&was.bounds) + now.0 - before.0;
-        } else if !frame.wrap {
-            wide = now.0;
-        }
-    } else if !frame.wrap {
-        wide = now.0;
     }
-    let (more, wider) = (high.max(1.) - along(&b), wide.max(1.) - across(&b));
+    // How wide the text is can depend on how high the shape is, and the other
+    // way round.
+    let with = |wide: f32, high: f32| {
+        let (w, h) = if lies { (high, wide) } else { (wide, high) };
+        let mut el = el.clone();
+        el.bounds = Box2::new(b.x, b.y, w, h);
+        el
+    };
+    let (mut wide, mut high) = (across(&b), along(&b));
+    for _ in 0..4 {
+        let now = whole(&with(wide, high));
+        let (mut w, mut h) = now;
+        if let Some((had, old)) = &before {
+            h = along(had) + (now.1 - old.1);
+            if !was.text_frame.wrap {
+                w = across(had) + (now.0 - old.0);
+            }
+        }
+        let last = (wide, high);
+        if !frame.wrap {
+            wide = side_for(wide, w.max(1.), |wide| across(&room(&with(wide, high))));
+        }
+        high = side_for(high, h.max(1.), |high| along(&room(&with(wide, high))));
+        if last == (wide, high) {
+            break;
+        }
+    }
+    let (more, wider) = (high - along(&b), wide - across(&b));
     // The side the text stands at stays where it is.
     let down = more
         * match frame.anchor {

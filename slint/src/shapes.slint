@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MPL-2.0
+// All ready shapes, to insert one or to give a shape another form, and the
+// handles that change the form.
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "@maktab-kit/kit.slint";
+import { Caption } from "editor-controls.slint";
+import { Entry } from "text-format.slint";
+
+/// `lines` is its outline in a square of 28.
+export struct ReadyShape { id: string, name: string, lines: string }
+/// Up to eight shapes beside each other. The first row of a family has its name.
+export struct ReadyRow { title: string, shapes: [ReadyShape] }
+/// Where a handle is on the slide.
+export struct ShapeHandle { x: float, y: float }
+/// What a shape will look like, and where its handle will be.
+export struct PulledShape { lines: string, x: float, y: float }
+
+export global ReadyShapes {
+    in property <[ReadyRow]> rows;
+    /// Fill the rows with the shapes that have this in their names.
+    callback search(string);
+    callback insert(string);
+    /// Give the chosen shapes this form.
+    callback change(string);
+    /// The handles of the chosen shape.
+    in property <[ShapeHandle]> handles;
+    /// Where a handle is shown, with the length of a pixel on the slide:
+    /// beside the handles that change the size.
+    pure callback shown(ShapeHandle, float) -> ShapeHandle;
+    /// The handle at a place, with the length of a pixel, or -1.
+    pure callback handle-at(float, float, float) -> int;
+    pure callback pulled(int, float, float) -> PulledShape;
+    callback pull(int, float, float);
+    /// From where it is now, to the right and down.
+    callback nudge(int, float, float);
+    /// One step further, or back.
+    callback step(int, bool);
+}
+
+component Cell inherits Rectangle {
+    in property <ReadyShape> shape;
+    /// The keyboard is here, or comes here first.
+    in property <bool> current;
+    in property <bool> chosen;
+    in property <int> turn;
+    out property <bool> named: area.has-hover || focus.has-focus;
+    callback taken();
+    callback go(int, int);
+    callback reached();
+    changed turn => { if root.current { focus.focus(); } }
+    width: 34px; height: 34px; border-radius: 5px;
+    background: root.chosen ? Tokens.accent-soft : area.has-hover ? Tokens.control : transparent;
+    accessible-role: button;
+    accessible-label: root.shape.name;
+    accessible-description: root.chosen ? (Tokens.rtl ? "الشكل الحالي" : "Current shape") : "";
+    accessible-action-default => { root.taken(); }
+    Path {
+        x: 3px; y: 3px; width: 28px; height: 28px;
+        viewbox-width: 28; viewbox-height: 28;
+        commands: root.shape.lines;
+        stroke: Tokens.ink; stroke-width: 1.25px;
+    }
+    focus := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: root.current;
+        changed has-focus => { if self.has-focus { root.reached(); } }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.taken(); return accept; }
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+            if e.text == Key.LeftArrow { root.go(0, Tokens.rtl ? 1 : -1); return accept; }
+            if e.text == Key.RightArrow { root.go(0, Tokens.rtl ? -1 : 1); return accept; }
+            if e.text == Key.UpArrow { root.go(-1, 0); return accept; }
+            if e.text == Key.DownArrow { root.go(1, 0); return accept; }
+            return reject;
+        }
+        Rectangle { visible: focus.has-focus; border-color: Tokens.focus; border-width: 2px; border-radius: 5px; }
+    }
+    area := TouchArea { mouse-cursor: pointer; clicked => { root.taken(); } }
+}
+
+export component ShapeGallery inherits VerticalLayout {
+    /// The form of the chosen shape, when it gets another one.
+    in property <string> chosen;
+    callback picked(string);
+    private property <int> line;
+    private property <int> column;
+    private property <int> turn;
+    private property <string> called;
+    pure function long(row: int) -> int { return ReadyShapes.rows[row].shapes.length; }
+    function go(down: int, along: int) {
+        if ReadyShapes.rows.length == 0 { return; }
+        if down < 0 && root.line == 0 { looking.start(); return; }
+        if down != 0 {
+            root.line = clamp(root.line + down, 0, ReadyShapes.rows.length - 1);
+            root.column = min(root.column, root.long(root.line) - 1);
+        } else if root.column + along < 0 {
+            if root.line == 0 { return; }
+            root.line -= 1;
+            root.column = root.long(root.line) - 1;
+        } else if root.column + along >= root.long(root.line) {
+            if root.line + 1 >= ReadyShapes.rows.length { return; }
+            root.line += 1;
+            root.column = 0;
+        } else {
+            root.column += along;
+        }
+        root.turn += 1;
+    }
+    /// Bring a row into sight.
+    function show(top: length, end: length) {
+        if end + list.content-y > list.visible-height { list.content-y = list.visible-height - end; }
+        if top + list.content-y < 0px { list.content-y = -top; }
+    }
+    function find(text: string) {
+        root.line = 0; root.column = 0; root.called = "";
+        list.content-y = 0px;
+        ReadyShapes.search(text);
+    }
+    padding: 8px; spacing: 6px;
+    looking := Entry {
+        name: Tokens.rtl ? "البحث عن شكل" : "Find a shape";
+        hint: self.name;
+        align: Tokens.rtl ? right : left;
+        init => { root.find(""); self.start(); }
+        edited(text) => { root.find(text); }
+        step(by) => { if by > 0 && ReadyShapes.rows.length > 0 { root.turn += 1; } }
+        accepted => { if self.text != "" && ReadyShapes.rows.length > 0 { root.picked(ReadyShapes.rows[0].shapes[0].id); } }
+    }
+    list := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: list.visible-width; alignment: start;
+            for line[r] in ReadyShapes.rows: Rectangle {
+                private property <length> above: line.title == "" ? 0px : 26px;
+                height: self.above + 34px;
+                if line.title != "": Caption {
+                    x: 4px; y: 4px; width: parent.width - 8px; height: 20px; text: line.title;
+                    horizontal-alignment: Tokens.rtl ? right : left;
+                }
+                for one[c] in line.shapes: Cell {
+                    x: Tokens.rtl ? parent.width - (c + 1) * 34px : c * 34px;
+                    y: parent.above;
+                    shape: one;
+                    current: r == root.line && c == root.column;
+                    chosen: one.id == root.chosen;
+                    turn: root.turn;
+                    changed named => {
+                        if self.named { root.called = one.name; }
+                        else if root.called == one.name { root.called = ""; }
+                    }
+                    taken => { root.picked(one.id); }
+                    go(down, along) => { root.go(down, along); }
+                    reached => { root.line = r; root.column = c; root.show(parent.y, parent.y + parent.height); }
+                }
+            }
+        }
+    }
+    Text {
+        height: 18px;
+        text: root.called;
+        color: Tokens.ink-body; font-size: 12px; overflow: elide;
+        horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+        accessible-role: none;
+        if ReadyShapes.rows.length == 0: Text {
+            width: 100%; height: 100%;
+            text: Tokens.rtl ? "لا يوجد شكل بهذا الاسم." : "No shape has this name.";
+            color: Tokens.ink-body; font-size: 12px;
+            horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+            accessible-live-region: polite;
+        }
+    }
+}

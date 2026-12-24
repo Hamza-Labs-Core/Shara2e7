@@ -76,6 +76,7 @@ pub(super) fn blank_layout(parts: &Parts, presentation: &[Rel]) -> Result<String
 struct Writer<'a, 'p> {
     package: &'p mut Package<'a>,
     session: &'a DeckSession,
+    slide: &'a EditableSlide,
     /// The slide of the file this one is, or is a copy of.
     own: Option<(usize, &'a str)>,
     rels: Vec<Rel>,
@@ -135,6 +136,7 @@ pub(super) fn write<'a>(
     let mut writer = Writer {
         package,
         session,
+        slide,
         own: origin.map(|o| (o.deck.key(), o.path.as_str())),
         next_rel: next_id(&old),
         rels: vec![],
@@ -541,6 +543,7 @@ impl<'a> Writer<'a, '_> {
                             })
                         })
                         && unchanged(el, o)
+                        && el.new_joints(self.slide) == [None; 2]
                 })
             });
         let deck = &origin.deck;
@@ -613,7 +616,8 @@ impl<'a> Writer<'a, '_> {
         let loose = origin.placeholder && (detached || !own);
         let place = origin.inside || loose;
         // On its own slide, it has the look of the slide anyway.
-        if own && !place && unchanged(el, origin) {
+        let joints = el.new_joints(self.slide);
+        if own && !place && unchanged(el, origin) && joints == [None; 2] {
             self.used.insert(origin.range.start);
             let xml = text[origin.range.clone()].to_owned();
             return self.stay(xml, &origin.deck, origin.range.start);
@@ -644,7 +648,8 @@ impl<'a> Writer<'a, '_> {
         for kind in worn.iter().flat_map(|worn| &worn.lost) {
             self.package.lose(*kind, format!("style {}", el.id));
         }
-        let (mut xml, lost) = content::write(text, object, origin, el, spell, worn.as_ref())?;
+        let (mut xml, lost) =
+            content::write(text, object, origin, el, spell, worn.as_ref(), joints)?;
         for (kind, count) in lost.into_iter().filter(|(_, count)| *count > 0) {
             let what = format!("text {} {count}", el.id);
             self.package.lose(kind, what);

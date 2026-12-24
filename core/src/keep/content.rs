@@ -3,7 +3,9 @@
 use super::{ElementOrigin, patch::Patch};
 use crate::{
     Box2, Element, N,
-    edit::{ElementKind, Flip, SlideElement, TableRow, TextAlign, TextParagraph, TextRun},
+    edit::{
+        ElementKind, Flip, ShapeKind, SlideElement, TableRow, TextAlign, TextParagraph, TextRun,
+    },
     lists,
     loss::LossKind,
     paragraph,
@@ -707,8 +709,16 @@ pub(super) fn write(
     el: &SlideElement,
     spell: Spell,
     worn: Option<&super::Worn>,
+    joints: [Option<usize>; 2],
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    for (tag, joint) in ["stCxn", "endCxn"].into_iter().zip(joints) {
+        if let Some(joint) = joint {
+            for n in object.descendants().filter(|n| n.tag() == tag) {
+                patch.attr(n, "idx", Some(&joint.to_string()));
+            }
+        }
+    }
     if let Some(worn) = worn {
         let body = object.child("txBody");
         let parts = [
@@ -749,20 +759,35 @@ pub(super) fn write(
     match (&el.kind, &was.kind) {
         (
             ElementKind::Shape {
+                shape,
                 fill,
                 stroke,
                 paragraphs,
-                ..
             },
             ElementKind::Shape {
+                shape: old_shape,
                 fill: old_fill,
                 stroke: old_stroke,
                 paragraphs: old,
-                ..
             },
         ) => {
             let pr = object.child("spPr");
             let after_line = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
+            let own = pr
+                .children()
+                .find(|n| matches!(n.tag(), "custGeom" | "prstGeom"));
+            let (ready, old_ready) = (shape.ready(), old_shape.ready());
+            // What its layout gave it does not come along either.
+            let given = spell.paint && own.is_none() && ready != ShapeKind::Rect.ready();
+            if let Some(ready) = ready.filter(|_| given || ready != old_ready) {
+                match own {
+                    Some(n) => patch.replace(n.range(), ready.xml()),
+                    None => {
+                        let later = [&PAINTS[..], &["ln"], &after_line[..]].concat();
+                        patch.insert(pr, &later, &ready.xml());
+                    }
+                }
+            }
             if spell.paint || fill != old_fill {
                 let paint = fill.map_or("<a:noFill/>".into(), color);
                 let later = [&["ln"], &after_line[..]].concat();

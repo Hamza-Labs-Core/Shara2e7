@@ -32,6 +32,7 @@ mod part;
 mod pictures;
 mod preview;
 mod saving;
+mod shapes;
 mod spelling;
 mod text_box;
 pub(crate) use saving::not_saved;
@@ -321,6 +322,8 @@ impl State {
             s.same_size = fits((true, true));
         }
         self.sync_guides(ui);
+        self.describe_form(&mut s);
+        self.sync_handles(ui);
         text_box::describe(&self.text_frames(), &mut s);
         s.cased = self.has_case();
         s.spaceable = self.can_space();
@@ -394,6 +397,12 @@ impl State {
                 },
             )
         };
+        self.place_new(bw, bh, kind)
+    }
+
+    /// Put a new object in the middle of the slide, beside those before it.
+    fn place_new(&mut self, bw: f32, bh: f32, kind: ElementKind) -> Result<()> {
+        let (w, h) = (self.deck.width(), self.deck.height());
         let stagger = (self.current().elements.len() % 7) as f32 * w.min(h) * 0.025;
         let b = Box2::new((w - bw) / 2. + stagger, (h - bh) / 2. + stagger, bw, bh);
         let id = self.deck.add_element(self.index, b, kind)?;
@@ -1058,6 +1067,7 @@ fn editor_internal(
     spelling::install(&ui, &state);
     objects::install(&ui, &state, clipboard);
     guides::install(&ui, &state);
+    shapes::install(&ui, &state);
     preview::install(&ui, state, drawn)?;
     crate::chrome::install!(&ui);
     crate::dark::install(&ui);

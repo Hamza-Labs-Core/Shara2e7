@@ -274,6 +274,10 @@ fn text_format(dir: &Path, docs: &Path) {
         paragraphs(&ui, dir, lang);
         spelling(&ui, dir, lang);
         text_boxes(&ui, dir, lang);
+        ready_shapes(&ui, dir, lang);
+        if lang == "en" {
+            every_shape(&ui, dir);
+        }
         ui.hide().unwrap();
     }
 }
@@ -730,6 +734,91 @@ fn text_boxes(ui: &EditorWindow, dir: &Path, lang: &str) {
     click(ui, menu);
     shoot(ui, dir, &format!("text-box-{lang}"));
     escape(ui);
+    ui.set_inspector_open(open);
+}
+
+/// Ready shapes with text in them, the yellow handles of one, and the gallery.
+fn ready_shapes(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::{Command, ReadyShapes, TextFormat};
+    let (words, menu, change) = match lang {
+        "ar" => (
+            ["الوصول", "التفريغ", "السوق", "المدّ العالي", "انتبه للرصيف"],
+            "شكل",
+            "تغيير الشكل",
+        ),
+        _ => (
+            [
+                "Arrival",
+                "Unloading",
+                "Market",
+                "High tide",
+                "Mind the quay",
+            ],
+            "Shape",
+            "Change shape",
+        ),
+    };
+    ui.invoke_action(Command::Blank);
+    let shapes = ui.global::<ReadyShapes>();
+    for (form, text, [x, y, w, h], fill) in [
+        ("homePlate", words[0], [60., 70., 260., 110.], "#CFE8E4"),
+        ("chevron", words[1], [330., 70., 260., 110.], "#A9D5CE"),
+        ("chevron", words[2], [600., 70., 260., 110.], "#7FBFB5"),
+        ("wave", "", [60., 400., 260., 90.], "#A9D5CE"),
+        ("sun", "", [120., 230., 140., 140.], "#F6D58A"),
+        (
+            "wedgeRoundRectCallout",
+            words[4],
+            [600., 260., 260., 110.],
+            "#F6D58A",
+        ),
+        ("star8", words[3], [350., 230., 210., 210.], "#CFE8E4"),
+    ] {
+        shapes.invoke_insert(form.into());
+        ui.invoke_text_changed(text.into());
+        ui.invoke_bounds(x, y, w, h);
+        for (kind, value) in [("fill", fill), ("stroke", "#0E5A6B"), ("size", "18")] {
+            if kind != "size" || !text.is_empty() {
+                let wrong = TextFormat::get(ui).invoke_apply(kind.into(), value.into());
+                assert_eq!(wrong, "");
+            }
+        }
+    }
+    let open = ui.get_inspector_open();
+    ui.set_inspector_open(true);
+    shoot(ui, dir, &format!("shape-handles-{lang}"));
+    click(ui, change);
+    shoot(ui, dir, &format!("change-shape-{lang}"));
+    escape(ui);
+    ui.set_inspector_open(open);
+    settle(ui);
+    click(ui, menu);
+    shoot(ui, dir, &format!("shapes-{lang}"));
+    escape(ui);
+}
+
+/// All shapes of the gallery in its order, 40 on a slide.
+fn every_shape(ui: &EditorWindow, dir: &Path) {
+    use shara2e7_slint::{Command, ReadyShapes};
+    let open = ui.get_inspector_open();
+    ui.set_inspector_open(false);
+    let shapes = shara2e7_core::edit::families().iter();
+    let shapes: Vec<_> = shapes.flat_map(|family| &family.shapes).collect();
+    for (page, shapes) in shapes.chunks(40).enumerate() {
+        ui.invoke_action(Command::Blank);
+        for (i, named) in shapes.iter().enumerate() {
+            ui.global::<ReadyShapes>()
+                .invoke_insert(named.shape.id().into());
+            let s = ui.get_selection();
+            let by = 100. / s.w.max(s.h);
+            let (w, h) = (s.w * by, s.h * by);
+            let (x, y) = (90. + 157. * (i % 8) as f32, 80. + 140. * (i / 8) as f32);
+            ui.invoke_bounds(x - w / 2., y - h / 2., w, h);
+        }
+        // Nothing is chosen, so that no frame hides anything.
+        ui.invoke_sweep(1., 1., 2., 2., false);
+        shoot(ui, dir, &format!("all-shapes-{}", page + 1));
+    }
     ui.set_inspector_open(open);
 }
 

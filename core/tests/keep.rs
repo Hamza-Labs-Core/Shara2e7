@@ -118,7 +118,10 @@ fn objects_are_known_for_what_they_are() {
     };
     assert_eq!(kinds("layout"), ["TextBox", "TextBox"]);
     assert_eq!(kinds("gradient"), ["Rect"]);
-    assert_eq!(kinds("other outlines"), ["Other", "Other"]);
+    assert_eq!(
+        kinds("other outlines"),
+        ["Ready(star5 25000 105146 110557)", "Other"]
+    );
     assert_eq!(kinds("merged table"), ["Table"]);
     assert_eq!(kinds("connector and style"), ["Rect", "Rect", "Connector"]);
     assert_eq!(kinds("chart"), ["Chart"]);
