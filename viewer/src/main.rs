@@ -261,7 +261,8 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
         }
         drop(file);
         if force {
-            if let Err(err) = fs::rename(&temp, &target) {
+            let patience = shara2e7_core::write::PATIENCE;
+            if let Err(err) = shara2e7_core::write::move_over(&temp, &target, patience) {
                 let _ = fs::remove_file(&temp);
                 return Err(err).context("commit notes file");
             }

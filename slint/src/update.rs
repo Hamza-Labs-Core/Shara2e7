@@ -1040,6 +1040,7 @@ impl UpdateHost for EditorWindow {
         self.invoke_close_dialogs();
         // An invalid number is dropped here, as it is when the window closes.
         self.invoke_flush();
+        crate::editor::keep_words(self);
     }
     fn is_dirty(&self) -> bool {
         self.get_dirty()

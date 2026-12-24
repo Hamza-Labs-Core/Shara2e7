@@ -684,6 +684,12 @@ fn label(path: &Path) -> SharedString {
 
 type SharedState = Rc<RefCell<State>>;
 
+/// Words may wait for the dictionary. This is their last chance.
+pub(crate) fn keep_words(ui: &EditorWindow) {
+    ui.global::<crate::Spelling>()
+        .invoke_run("closed".into(), "".into());
+}
+
 fn update(
     ui: &EditorWindow,
     state: &SharedState,
@@ -1111,6 +1117,9 @@ fn editor_internal(
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
         }
+        if let Some(ui) = weak.upgrade() {
+            keep_words(&ui);
+        }
         if let Some(updater) = &updater_close {
             updater.shutdown();
         }
@@ -1123,6 +1132,7 @@ fn editor_internal(
                 tracing::warn!("ignoring discard while update installation is in progress");
                 return;
             }
+            keep_words(&ui);
             if let Some(updater) = &updater {
                 updater.shutdown();
             }
