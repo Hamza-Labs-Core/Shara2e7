@@ -273,12 +273,12 @@ fn a_slide_that_is_cut_and_pasted_keeps_its_links_and_comments() {
     assert_eq!(saved[SLIDE], parts[SLIDE]);
     assert_eq!(named(&s), []);
 
-    // Pasted once more, it is a copy. The remark stays where it was.
+    // Pasted once more, it is a copy, with a remark of its own.
     s.paste(1, &html, Design::Keep).unwrap();
     let saved = publish("cut-slide-twice.pptx", &s);
     assert_eq!(numbers(&saved)[..2], [302, 301]);
     let remarks = saved.keys().filter(|k| k.starts_with("ppt/comments/"));
-    assert_eq!(remarks.count(), 1);
+    assert_eq!(remarks.count(), 2);
     assert_eq!(named(&s), []);
 
     // In the design of its own file, it is still the same slide.
@@ -319,7 +319,8 @@ fn a_slide_that_is_cut_and_pasted_in_another_design_says_what_is_gone() {
     // With the slide still there, so is its remark.
     s.paste(1, &html, Design::Target).unwrap();
     assert!(has(&save(&s), "Check the tides"));
-    assert_eq!(named(&s), [(LossKind::Links, vec![3])]);
+    let lost = [LossKind::Comments, LossKind::Links];
+    assert_eq!(named(&s), lost.map(|kind| (kind, vec![3])));
     while s.undo() {}
     assert!(save(&s) == parts);
 }

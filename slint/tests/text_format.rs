@@ -20,6 +20,11 @@ fn press(ui: &EditorWindow, keys: &[SharedString]) {
     }
 }
 
+/// What changed is told to the window, as between two events of the system.
+fn settle() {
+    mock_elapsed_time(std::time::Duration::from_millis(1));
+}
+
 fn write(ui: &EditorWindow, text: &str) {
     for c in text.chars() {
         press(ui, &[c.into()]);
@@ -623,15 +628,142 @@ fn arrows_in_arabic_text() {
     press(&ui, &[word, left.clone()]);
     write(&ui, "3");
     assert_eq!(ui.get_body(), "ميناء3 بحر");
+    // The caret is on the right side of the 3, which is passed first.
     press(&ui, &[Key::Shift.into(), left.clone()]);
     press(&ui, &[Key::Shift.into(), left.clone()]);
     write(&ui, "4");
-    assert_eq!(ui.get_body(), "ميناء34حر");
-    // Slint goes on by itself in other text.
+    assert_eq!(ui.get_body(), "ميناء34بحر");
+    // An arrow that is held goes through a line from right to left and on
+    // through one from left to right, and the other arrow goes back.
+    let hold = |ui: &EditorWindow, text: &SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        for _ in 0..20 {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+        }
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+    };
+    for (back, body) in [(false, "ميناء\n6Port"), (true, "6ميناء\nPort")] {
+        let ui = start("ميناء\nPort");
+        press(&ui, &[Key::UpArrow.into()]);
+        settle();
+        ui.invoke_action(Command::Rtl);
+        settle();
+        press(&ui, &[Key::Home.into()]);
+        hold(&ui, &left);
+        if back {
+            hold(&ui, &right);
+        }
+        write(&ui, "6");
+        assert_eq!(ui.get_body(), body);
+    }
+    // In other text too.
     let ui = start("Port");
     press(&ui, &[right]);
     write(&ui, "5");
     assert_eq!(ui.get_body(), "P5ort");
+}
+
+/// The caret on the slide goes over the letters as they are drawn, also where
+/// the directions meet, in paragraphs of both directions.
+#[test]
+fn arrows_follow_the_drawn_letters() {
+    let start = |text: &str, rtl: bool| {
+        let ui = window();
+        ui.invoke_text_changed(text.into());
+        ui.invoke_action(if rtl { Command::Rtl } else { Command::Ltr });
+        settle();
+        assert_eq!(ui.get_selection().rtl, rtl);
+        ui.invoke_write_here();
+        settle();
+        press(&ui, &[Key::Home.into()]);
+        settle();
+        assert!(ui.get_written_on_slide());
+        ui
+    };
+    for text in ["ميناء 12", "ميناء Port بحر", "Port ميناء", "Portميناء12"] {
+        for rtl in [true, false] {
+            let ui = start(text, rtl);
+            press(&ui, &[Key::Control.into(), "a".into()]);
+            settle();
+            let areas: Vec<_> = ui.get_chosen_areas().iter().collect();
+            let first = areas.iter().map(|a| a.left).fold(f32::MAX, f32::min);
+            let last = areas.iter().map(|a| a.left + a.w).fold(f32::MIN, f32::max);
+            press(&ui, &[Key::Home.into()]);
+            settle();
+            // From the start of the text, and then from side to side.
+            for (i, right) in [false, true, false].into_iter().enumerate() {
+                let now = || (ui.get_part_to(), ui.get_slide_caret().left);
+                let key = if right {
+                    Key::RightArrow
+                } else {
+                    Key::LeftArrow
+                };
+                let mut way = vec![now()];
+                loop {
+                    press(&ui, &[key.into()]);
+                    settle();
+                    let (was, to) = (way[way.len() - 1], now());
+                    if to == was {
+                        break;
+                    }
+                    way.push(to);
+                    let on = if right { to.1 - was.1 } else { was.1 - to.1 };
+                    assert!(on > -0.1, "{text} {rtl} {right}: {way:?}");
+                    assert!(way.len() < 40, "{text} {rtl} {right}: {way:?}");
+                }
+                let side = if right { last } else { first };
+                let end = way[way.len() - 1].1;
+                assert!((end - side).abs() < 0.1, "{text} {rtl} {right}: {way:?}");
+                if i > 0 {
+                    assert_eq!(way.len(), text.chars().count() + 1, "{text} {rtl}: {way:?}");
+                }
+            }
+        }
+    }
+    let left = |ui: &EditorWindow, times: usize| {
+        for _ in 0..times {
+            press(ui, &[Key::LeftArrow.into()]);
+            settle();
+        }
+    };
+    // At the side where the text ends, what is typed goes on after it.
+    let ui = start("ميناء 12", true);
+    left(&ui, 8);
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميناء 12ب");
+    let ui = start("Port ميناء", false);
+    for _ in 0..10 {
+        press(&ui, &[Key::RightArrow.into()]);
+        settle();
+    }
+    write(&ui, "x");
+    assert_eq!(ui.get_body(), "Port ميناءx");
+    // Also after an Arabic word in a paragraph from left to right.
+    let ui = start("ميناء", false);
+    left(&ui, 5);
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميناءب");
+    // With Shift, all the letters on the way are chosen.
+    for (from, times, part) in [(Key::Home, 8, (0, 13)), (Key::End, 2, (13, 11))] {
+        let ui = start("ميناء 12", true);
+        press(&ui, &[from.into()]);
+        settle();
+        for _ in 0..times {
+            press(&ui, &[Key::Shift.into(), Key::LeftArrow.into()]);
+            settle();
+        }
+        assert_eq!((ui.get_part_from(), ui.get_part_to()), part);
+    }
+    // In the word, one on each side.
+    let ui = start("ميناء Port بحر", true);
+    left(&ui, 7);
+    press(&ui, &[Key::Backspace.into()]);
+    assert_eq!(ui.get_body(), "ميناء Pot بحر");
+    press(&ui, &[Key::Delete.into()]);
+    assert_eq!(ui.get_body(), "ميناء Po بحر");
 }
 
 /// Nothing runs behind a dialog.
