@@ -2,6 +2,7 @@
 //! Saving into the presentation a session was opened from. What was not
 //! edited is written back as it was, and an edit changes only its own part of
 //! an object, so that the rest of the file survives.
+mod comments;
 mod content;
 mod package;
 mod patch;

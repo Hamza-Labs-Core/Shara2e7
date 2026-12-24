@@ -252,6 +252,7 @@ pub(super) struct Package<'a> {
     pub(super) lost: Vec<Lost>,
     /// The slides somebody has moved, by their part.
     pub(super) moved: HashSet<String>,
+    pub(super) remarks: Vec<super::comments::Remarks>,
 }
 
 fn reach(parts: &Parts) -> HashSet<String> {
@@ -296,6 +297,7 @@ impl<'a> Package<'a> {
             slide: None,
             lost: vec![],
             moved: HashSet::new(),
+            remarks: vec![],
         })
     }
 
@@ -543,6 +545,8 @@ impl<'a> Package<'a> {
         let mut root = relations(&self.parts, "")?;
         root.retain(|rel| !rel.kind.contains("/digital-signature/"));
         self.set_relations("", &root)?;
+        let remarks = std::mem::take(&mut self.remarks);
+        super::comments::fit(&mut self, remarks)?;
 
         let reachable = reach(&self.parts);
         let before = std::mem::take(&mut self.reachable);

@@ -435,13 +435,6 @@ impl DeckSession {
             // Animations and comments were not copied with them.
             missed.retain(|(_, kind)| matches!(kind, LossKind::Links | LossKind::Fields));
         }
-        // Beside the slide it was copied from, a copy has no remarks of its own.
-        let here = crate::keep::places(self);
-        missed.retain(|(i, kind)| {
-            let from = own.as_ref().and_then(|own| own.get(*i)?.origin.get());
-            let stays = from.is_some_and(|o| here.contains(&(o.deck.key(), o.path.clone())));
-            *kind != LossKind::Comments || !stays
-        });
         missed.extend(self.replaced(own.as_deref().filter(|_| !objects).unwrap_or(&[])));
         missed.sort_unstable();
         missed.dedup();
