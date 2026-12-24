@@ -18,6 +18,8 @@ mod fonts;
 mod keep;
 mod lists;
 pub mod loss;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod new_name;
 mod odp;
 mod paint;
 mod paragraph;

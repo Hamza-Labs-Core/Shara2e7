@@ -475,10 +475,11 @@ fn write_atomic(
             return Err(err).context("commit saved file");
         }
     } else {
-        // Atomic no-replace publication: hard_link fails atomically with AlreadyExists on races.
-        let link_res = fs::hard_link(&temp, target);
-        let _ = fs::remove_file(&temp);
-        match link_res {
+        let published = crate::new_name::publish(&temp, target);
+        if published.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        match published {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                 bail!("destination file already exists (pass --force to overwrite)");
@@ -488,9 +489,8 @@ fn write_atomic(
     }
     #[cfg(unix)]
     {
-        fs::File::open(parent)
-            .and_then(|dir| dir.sync_all())
-            .context("sync parent directory")?;
+        // The file is there, also on a drive that cannot flush a folder.
+        let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
     }
     Ok(())
 }
@@ -1126,6 +1126,48 @@ mod tests {
         save_pptx_atomic(&s, &p, None, true).unwrap();
         let _ = fs::remove_file(&p);
         let _ = fs::remove_dir(&dir);
+    }
+
+    /// USB sticks with exFAT or FAT32 refuse every hard link.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_new_file_is_saved_without_hard_links() {
+        use crate::new_name::{publish, stick};
+        let folder = std::env::temp_dir().join(format!("shara2e7-stick-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder).unwrap();
+        let deck = DeckSession::new_blank(SlideAspect::Standard4x3).unwrap();
+        let file = folder.join("عرض.pptx");
+        stick::pretend(|| save_pptx_atomic(&deck, &file, None, false)).unwrap();
+        let saved = fs::read(&file).unwrap();
+        crate::open(&saved).unwrap();
+        // One that is there stays, and nothing is left beside it.
+        assert!(save_pptx_atomic(&deck, &file, None, false).is_err());
+        // Not even one that came after the look at the name.
+        let late = folder.join("late");
+        fs::write(&late, b"late").unwrap();
+        assert!(stick::pretend(|| publish(&late, &file)).is_err());
+        fs::remove_file(&late).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), saved);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_file_is_saved_in_a_folder_with_a_long_path() {
+        let root = std::env::temp_dir().join(format!("shara2e7-long-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = (0..6).fold(root.clone(), |path, _| {
+            path.join("long name ".repeat(5) + "x")
+        });
+        assert!(folder.as_os_str().len() > 300);
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("new.pptx");
+        write_bytes_atomic(b"whole", &file, None, false).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"whole");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

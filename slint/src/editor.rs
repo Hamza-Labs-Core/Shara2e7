@@ -9,7 +9,7 @@ use shara2e7_core::{
         Case, DeckSession, ElementKind, KeptKind, ShapeKind, SlideElement, SlideLayoutKind,
         TableCell, TableRow, TextAlign, TextParagraph, TextRun, change_case,
     },
-    write::{same_file_identity, write_bytes_atomic},
+    write::same_file_identity,
 };
 use slint::{Color, ComponentHandle, Image, SharedString};
 use std::{
@@ -680,8 +680,7 @@ impl State {
         }
         let kept = match seen {
             None => {
-                write_bytes_atomic(&bytes, path, self.source.as_deref(), replace)
-                    .map_err(|_| SaveFailure::Other)?;
+                saving::first(path, &bytes, source, replace)?;
                 None
             }
             Some(seen) => match saving::over(path, &bytes, &seen, rtl) {
