@@ -168,9 +168,15 @@ fn several_boxes_change_as_one() {
     assert_eq!(columns(&ui), "");
     assert_eq!(format.invoke_apply("box-columns".into(), "3".into()), "");
     assert_eq!(columns(&ui), "3");
+    // One step back, both boxes are as different as they were.
     ui.invoke_action(Command::Undo);
-    ui.invoke_hit(100., 80.);
-    assert_eq!(columns(&ui), "2");
+    assert_eq!(columns(&ui), "");
+    // A press on one of several keeps them all, so press beside them first.
+    for (x, own) in [(100., "2"), (500., "1")] {
+        ui.invoke_hit(900., 500.);
+        ui.invoke_hit(x, 80.);
+        assert_eq!(columns(&ui), own);
+    }
 }
 
 #[test]
