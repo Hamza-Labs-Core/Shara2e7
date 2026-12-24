@@ -19,6 +19,8 @@ use std::{
     ops::Range,
 };
 
+mod table;
+
 /// Stands for a new picture until its slide has a relationship to it.
 pub(super) const NEW_PICTURE: &str = "#picture#";
 const PAINTS: [&str; 6] = [
@@ -156,25 +158,33 @@ struct Texts<'a> {
     /// How many links went with text that other text took the place of.
     unlinked: Cell<usize>,
     spell: bool,
+    /// These are the texts of a copy: it has the look, and no links, fields or
+    /// formulas.
+    copy: bool,
 }
 
 impl<'a> Texts<'a> {
     fn new(text: &'a str, object: N<'a>, was: &'a ElementKind, spell: bool) -> Self {
-        let base = object.range().start;
-        let nodes = object
+        let old = match was {
+            ElementKind::Shape { paragraphs, .. } => paragraphs.iter().collect(),
+            _ => vec![],
+        };
+        Self::of(text, object.range().start, object, old, spell)
+    }
+
+    /// The texts in a part of an object that starts at `base`.
+    fn of(
+        text: &'a str,
+        base: usize,
+        part: N<'a>,
+        old: Vec<&'a TextParagraph>,
+        spell: bool,
+    ) -> Self {
+        let nodes = part
             .descendants()
             .filter(|n| matches!(n.tag(), "p" | "r" | "fld" | "br"))
             .map(|n| ((n.range().start - base) as u32, n))
             .collect();
-        let old: Vec<&TextParagraph> = match was {
-            ElementKind::Shape { paragraphs, .. } => paragraphs.iter().collect(),
-            ElementKind::Table { rows, .. } => rows
-                .iter()
-                .flat_map(|row| &row.cells)
-                .flat_map(|cell| &cell.paragraphs)
-                .collect(),
-            _ => vec![],
-        };
         Self {
             text,
             nodes,
@@ -191,12 +201,16 @@ impl<'a> Texts<'a> {
             fixed: Cell::new(0),
             unlinked: Cell::new(0),
             spell,
+            copy: false,
         }
     }
 
     /// What else is in a paragraph before `end`: formulas, for example, which
     /// stay where they are while the text around them is edited.
     fn others(&self, out: &mut String, paragraph: N<'a>, end: usize) {
+        if self.copy {
+            return;
+        }
         let known = ["pPr", "r", "fld", "br", "endParaRPr"];
         for n in paragraph.children().filter(Node::is_element) {
             let at = n.range().start;
@@ -217,6 +231,7 @@ impl<'a> Texts<'a> {
 
     fn same(&self, new: &[TextParagraph], old: &[TextParagraph]) -> bool {
         !self.spell
+            && !self.copy
             && new.len() == old.len()
             && new.iter().zip(old).all(|(new, old)| {
                 new == old
@@ -425,12 +440,14 @@ impl<'a> Texts<'a> {
             Some((*self.nodes.get(&at)?, *self.runs.get(&at)?))
         };
         // A field without text fills itself in.
-        let field = |run: &TextRun| known(run).is_some_and(|(n, _)| !matches!(n.tag(), "p" | "r"));
+        let field = |run: &TextRun| {
+            !self.copy && known(run).is_some_and(|(n, _)| !matches!(n.tag(), "p" | "r"))
+        };
         if p.runs.iter().any(field) {
             return None;
         }
         let same = |run: &TextRun| known(run).is_some_and(|(n, old)| n.tag() == "r" && run == old);
-        if !self.spell && p.runs.iter().all(same) {
+        if !self.spell && !self.copy && p.runs.iter().all(same) {
             return None;
         }
         let known = known(run);
@@ -470,12 +487,12 @@ impl<'a> Texts<'a> {
         // same.
         let field = n.tag() == "fld";
         let itself = field == run.origin.is_field();
-        if !self.spell && run == old && n.tag() != "p" && itself {
+        if !self.spell && !self.copy && run == old && n.tag() != "p" && itself {
             out.push_str(self.raw(n));
             return;
         }
         let style = self.style(run, n, old);
-        if field && itself && run.text == old.text {
+        if field && itself && !self.copy && run.text == old.text {
             // It goes on to show the number of the slide, or the date.
             let mut patch = Patch::new(self.text);
             let pr = n.child("rPr");
@@ -554,6 +571,12 @@ impl<'a> Texts<'a> {
             } else if !xml.is_empty() {
                 // `latin`, `ea` and `cs` go in this order.
                 patch.insert(pr, &AFTER_FONTS[i..], &xml);
+            }
+        }
+        if self.copy {
+            let links = ["hlinkClick", "hlinkMouseOver"];
+            for link in pr.children().filter(|n| links.contains(&n.tag())) {
+                patch.remove(link);
             }
         }
         if empty {
@@ -723,25 +746,11 @@ pub(super) fn write(
                 }
             }
         }
-        (
-            ElementKind::Table {
-                col_widths, rows, ..
-            },
-            ElementKind::Table {
-                col_widths: old_widths,
-                rows: old_rows,
-                ..
-            },
-        ) => {
-            let table = object.find("tbl");
-            let columns = table.child("tblGrid").children();
-            let widths = col_widths.iter().zip(old_widths);
-            for (n, (new, old)) in columns.filter(|n| n.tag() == "gridCol").zip(widths) {
-                if new != old {
-                    patch.attr(n, "w", Some(&px_to_emu(*new).to_string()));
-                }
-            }
-            set_rows(&mut patch, &texts, table, object, rows, old_rows)?;
+        (ElementKind::Table { .. }, ElementKind::Table { .. }) => {
+            let (fixed, unlinked) =
+                table::write(&mut patch, text, object, was, &el.kind, spell.text)?;
+            texts.fixed.set(fixed);
+            texts.unlinked.set(unlinked);
         }
         (
             ElementKind::Image {
@@ -849,94 +858,6 @@ pub(super) fn set_paragraphs(patch: &mut Patch, body: N, xml: &str) {
         }
         None => patch.append(body, xml),
     }
-}
-
-fn set_rows(
-    patch: &mut Patch,
-    texts: &Texts,
-    table: N,
-    object: N,
-    rows: &[TableRow],
-    old: &[TableRow],
-) -> Result<()> {
-    let base = object.range().start;
-    let nodes: Vec<N> = table.children().filter(|n| n.tag() == "tr").collect();
-    let mut fresh = String::new();
-    let mut kept = vec![];
-    let mut last: Option<N> = None;
-    for row in rows {
-        let known = row.origin.at().and_then(|at| {
-            let i = nodes
-                .iter()
-                .position(|n| (n.range().start - base) as u32 == at)?;
-            Some((i, nodes[i], old.get(i)?))
-        });
-        let Some((i, n, was)) = known.filter(|(i, ..)| !kept.contains(i)) else {
-            // A new row looks like the one above it.
-            let _ = write!(fresh, r#"<a:tr h="{}">"#, px_to_emu(row.height));
-            let above: Vec<N> = last.map_or(vec![], |row| {
-                row.children().filter(|n| n.tag() == "tc").collect()
-            });
-            for (j, cell) in row.cells.iter().enumerate() {
-                let look = above.get(j).map(|n| n.child("tcPr"));
-                let look = look
-                    .filter(Node::is_element)
-                    .map_or("<a:tcPr/>", |n| &texts.text[n.range()]);
-                let _ = write!(
-                    fresh,
-                    "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>{}</a:txBody>{look}</a:tc>",
-                    texts.write(&cell.paragraphs)?
-                );
-            }
-            fresh.push_str("</a:tr>");
-            continue;
-        };
-        if !fresh.is_empty() {
-            patch.before(n, &std::mem::take(&mut fresh));
-        }
-        kept.push(i);
-        last = Some(n);
-        if row.height != was.height {
-            patch.attr(n, "h", Some(&px_to_emu(row.height).to_string()));
-        }
-        let nodes = n.children().filter(|n| n.tag() == "tc");
-        for ((cell, was), n) in row.cells.iter().zip(&was.cells).zip(nodes) {
-            if !texts.same(&cell.paragraphs, &was.paragraphs) {
-                let xml = texts.write(&cell.paragraphs)?;
-                let body = n.child("txBody");
-                if body.is_element() {
-                    set_paragraphs(patch, body, &xml);
-                } else {
-                    patch.insert(
-                        n,
-                        &["tcPr", "extLst"],
-                        &format!("<a:txBody><a:bodyPr/><a:lstStyle/>{xml}</a:txBody>"),
-                    );
-                }
-            }
-            if cell.fill != was.fill {
-                let paint = cell.fill.map_or("<a:noFill/>".into(), color);
-                let pr = n.child("tcPr");
-                if pr.is_element() {
-                    repaint(patch, pr, &paint, &["headers", "extLst"]);
-                } else {
-                    patch.insert(n, &["extLst"], &format!("<a:tcPr>{paint}</a:tcPr>"));
-                }
-            }
-        }
-    }
-    for (i, n) in nodes.iter().enumerate() {
-        if !kept.contains(&i) {
-            patch.remove(*n);
-        }
-    }
-    if !fresh.is_empty() {
-        match last {
-            Some(n) => patch.after(n, &fresh),
-            None => patch.insert(table, &[], &fresh),
-        }
-    }
-    Ok(())
 }
 
 /// The notes of a slide with other text. Lines that stay keep their look.

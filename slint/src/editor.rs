@@ -86,6 +86,8 @@ struct State {
     /// The look of what is typed next, when it was chosen at the caret.
     next: Option<TextRun>,
     shown: on_slide::Shown,
+    /// What an edit that was made has to say, in Arabic and in English.
+    hint: Option<(&'static str, &'static str)>,
     finder: Option<finder::Finder>,
     source: Option<PathBuf>,
     original: Option<opened::Original>,
@@ -141,6 +143,9 @@ impl State {
                         | Geometry::CropBottom
                 ) {
                     return self.crop_side(field, value);
+                }
+                if matches!(field, Geometry::RowHeight | Geometry::ColumnWidth) {
+                    return self.size_cells(field, value);
                 }
                 let locked = matches!(
                     el.kind,
@@ -228,6 +233,7 @@ impl State {
         }
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
+        self.prune_cells();
         self.look();
         ui.set_count(self.deck.slide_count() as i32);
         ui.set_current(self.index as i32);
@@ -492,6 +498,8 @@ impl State {
                 self.insert(cmd, rtl)?
             }
             LockRatio | ResetCrop => self.picture_action(cmd)?,
+            RowAbove | RowBelow | ColumnLeft | ColumnRight | DeleteRows | DeleteColumns
+            | EqualRows | EqualColumns => self.table_action(cmd)?,
             Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
             | ObjectBottom | SpreadAcross | SpreadDown => self.arrange(cmd, on_slide)?,
@@ -659,7 +667,9 @@ fn update(
     change: impl FnOnce(&mut State) -> Result<()>,
 ) -> bool {
     let mut s = state.borrow_mut();
+    s.hint = None;
     let result = change(&mut s);
+    let hint = s.hint.take();
     s.sync(ui);
     drop(s);
     if result.is_err() {
@@ -672,7 +682,9 @@ fn update(
             .into(),
         );
     } else {
-        ui.set_error(SharedString::default());
+        let rtl = ui.get_ui_rtl();
+        let hint = hint.map(|(ar, en)| if rtl { ar } else { en });
+        ui.set_error(hint.unwrap_or_default().into());
         if redraw {
             ui.invoke_refresh();
         }
@@ -856,6 +868,7 @@ fn editor_internal(
         part: None,
         next: None,
         shown: Default::default(),
+        hint: None,
         finder: None,
         source,
         original: original.clone().map(opened::Original::new),
