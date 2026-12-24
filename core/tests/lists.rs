@@ -14,11 +14,7 @@ use shara2e7_core::{
 #[cfg(not(feature = "bundled-fonts"))]
 mod common;
 #[allow(dead_code)]
-#[path = "common/package.rs"]
-mod package;
-#[allow(dead_code)]
 mod samples;
-use package::Package;
 
 const SLIDE: &str = "ppt/slides/slide1.xml";
 
@@ -33,6 +29,8 @@ fn file(lines: &str) -> Parts {
     let page = Page {
         name: "lists",
         objects: shape(2, [60, 60, 600, 400], "", lines),
+        // For a picture in place of a sign.
+        links: vec![("image", "../media/image1.png".into(), false)],
         ..Default::default()
     };
     deck(&write_pptx_bytes(&blank()).unwrap(), &[page])
@@ -210,14 +208,13 @@ fn a_list_has_room_for_its_marks() {
     assert!(xml.contains(r#"marL="0" indent="0""#), "{xml}");
 }
 
-const PICTURE: &str = r#"<a:buClr><a:srgbClr val="C00000"/></a:buClr><a:buSzPct val="125000"/><a:buBlip><a:blip r:embed="rId9"/></a:buBlip>"#;
+const PICTURE: &str = r#"<a:buClr><a:srgbClr val="C00000"/></a:buClr><a:buSzPct val="125000"/><a:buBlip><a:blip r:embed="rId2"/></a:buBlip>"#;
 const COLOURED: &str = r#"<a:buClr><a:srgbClr val="C00000"/></a:buClr><a:buSzPct val="70000"/><a:buFont typeface="Wingdings"/><a:buChar char="J"/>"#;
 
 #[test]
 fn what_the_editor_does_not_know_survives() {
     for unknown in [PICTURE, COLOURED] {
         let place = r#" marL="342900" indent="-342900""#;
-        // A picture needs one: here only the text of the slide is looked at.
         let parts = file(&item(place, unknown, "One"));
         let mut s = read(&parts);
         assert_eq!(lines(&s)[0].list.mark(), Mark::Other);
@@ -226,18 +223,16 @@ fn what_the_editor_does_not_know_survives() {
             *lines = typed(lines, 3, " more\nTwo\nThree");
             deeper(&mut lines[1..2], true);
         });
-        if unknown == PICTURE {
-            continue;
-        }
-        let xml = text(&save("lists-unknown.pptx", &s), SLIDE);
+        let name = if unknown == PICTURE { "picture" } else { "own" };
+        let xml = text(&save(&format!("lists-{name}.pptx"), &s), SLIDE);
         assert_eq!(xml.matches(unknown).count(), 3, "{xml}");
         assert!(xml.contains(r#"marL="800100""#) && xml.contains(r#"lvl="1""#));
         // Another kind takes its place, and keeps its colour.
         edit(&mut s, |lines| toggle(lines, number("arabicPeriod")));
-        let xml = text(&save("lists-known.pptx", &s), SLIDE);
-        assert!(!xml.contains("Wingdings") && !xml.contains("buChar"));
+        let xml = text(&save(&format!("lists-{name}-numbers.pptx"), &s), SLIDE);
+        assert!(!xml.contains("Wingdings") && !xml.contains("buChar") && !xml.contains("buBlip"));
         assert_eq!(xml.matches("<a:buAutoNum").count(), 3);
-        assert_eq!(xml.matches(r#"<a:buSzPct val="70000"/>"#).count(), 3);
+        assert_eq!(xml.matches("<a:buSzPct ").count(), 3);
     }
 }
 
@@ -398,7 +393,6 @@ fn a_list_of_the_layout_keeps_its_own_signs() {
 
 #[test]
 fn a_file_made_again_says_what_it_loses() {
-    let _ = Package::plain();
     let s = blank_with(list(number("romanUcParenR"), &["One", "-Two"]));
     let parts = save("lists-made.pptx", &s);
     let deck = open(&zip_up(&parts)).unwrap();

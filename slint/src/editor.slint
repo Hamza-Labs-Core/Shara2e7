@@ -783,10 +783,10 @@ export component EditorWindow inherits Window {
         { id: 91, ar: "الأحرف اللاتينية: كبيرة", en: "Uppercase", keys: "" },
         { id: 92, ar: "الأحرف اللاتينية: أول كل كلمة كبير", en: "Capitalize each word", keys: "" },
         { id: 93, ar: "الأحرف اللاتينية: عكس الحالة", en: "Toggle case", keys: "" },
-        { id: 104, ar: "قائمة رقمية", en: "Numbered list", keys: "" },
-        { id: 105, ar: "زيادة مستوى القائمة", en: "Increase list level", keys: "" },
-        { id: 106, ar: "إنقاص مستوى القائمة", en: "Decrease list level", keys: "" },
-        { id: 107, ar: "أنماط القوائم", en: "List styles", keys: "" },
+        { id: 120, ar: "قائمة رقمية", en: "Numbered list", keys: "" },
+        { id: 121, ar: "زيادة مستوى القائمة", en: "Increase list level", keys: "" },
+        { id: 122, ar: "إنقاص مستوى القائمة", en: "Decrease list level", keys: "" },
+        { id: 123, ar: "أنماط القوائم", en: "List styles", keys: "" },
         { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
         { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
@@ -897,9 +897,9 @@ export component EditorWindow inherits Window {
         else if id == 89 { format(Command.sentence-case); } else if id == 90 { format(Command.lower-case); }
         else if id == 91 { format(Command.upper-case); } else if id == 92 { format(Command.word-case); }
         else if id == 93 { format(Command.toggle-case); }
-        else if id == 94 { format(Command.very-tight); } else if id == 104 { format-list("number:arabicPeriod"); }
-        else if id == 105 { format-list("deeper"); } else if id == 106 { format-list("higher"); }
-        else if id == 107 { if root.formattable { root.more-open = true; lists.show(); } }
+        else if id == 94 { format(Command.very-tight); } else if id == 120 { format-list("number:arabicPeriod"); }
+        else if id == 121 { format-list("deeper"); } else if id == 122 { format-list("higher"); }
+        else if id == 123 { if root.formattable { root.more-open = true; lists.show(); } }
         else if id == 95 { format(Command.tight); }
         else if id == 96 { format(Command.normal-spacing); }
         else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
