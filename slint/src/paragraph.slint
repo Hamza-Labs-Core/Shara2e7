@@ -89,8 +89,8 @@ export component ParagraphMenu inherits VerticalLayout {
         }
     }
     Value { kind: "lines"; name: Tokens.rtl ? "الأسطر" : "Lines"; value: root.lines + (root.exact ? (Tokens.rtl ? " نقطة" : " pt") : ""); enabled: root.enabled; message <=> root.message; }
-    Value { kind: "before"; name: Tokens.rtl ? "المسافة قبلها (نقطة)" : "Space before (pt)"; value: root.before; enabled: root.enabled; message <=> root.message; }
-    Value { kind: "after"; name: Tokens.rtl ? "المسافة بعدها (نقطة)" : "Space after (pt)"; value: root.after; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "before"; name: Tokens.rtl ? "قبل الفقرة (نقطة)" : "Space before (pt)"; value: root.before; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "after"; name: Tokens.rtl ? "بعد الفقرة (نقطة)" : "Space after (pt)"; value: root.after; enabled: root.enabled; message <=> root.message; }
     Caption { text: Tokens.rtl ? "المسافة البادئة" : "Indents"; }
     Value { kind: "indent"; name: Tokens.rtl ? "قبل النص (سم)" : "Before text (cm)"; value: root.indent; enabled: root.enabled; message <=> root.message; }
     Value { kind: "first-line"; name: Tokens.rtl ? "السطر الأول (سم)" : "First line (cm)"; value: root.first-line; enabled: root.enabled; message <=> root.message; }
