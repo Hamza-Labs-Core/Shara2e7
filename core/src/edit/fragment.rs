@@ -317,9 +317,12 @@ impl DeckSession {
         let whole = kind == "slides";
         for (i, slide) in slides.iter().enumerate() {
             let opened = |(_, from): &&Found| from.is_some() && *from == slide.opened;
-            // Which of its tables that is about is not known.
+            // Which of its objects had the animation or the style is not known.
             let losses = self.losses.iter().filter(opened);
-            let losses = losses.filter(|(kind, _)| whole || *kind != LossKind::TableStyles);
+            let losses = losses.filter(|(kind, _)| {
+                use LossKind::{Animations, TableStyles, TextAnimations};
+                whole || !matches!(kind, Animations | TextAnimations | TableStyles)
+            });
             told.extend(losses.map(|(kind, _)| (i, *kind)));
         }
         told.sort_unstable();
@@ -427,10 +430,13 @@ impl DeckSession {
             }
         }
         if objects {
-            // Animations and comments were not copied with them.
+            // Comments and the rest of the slide were not copied with them.
             missed.retain(|(_, kind)| {
-                use LossKind::{Fields, Links, TableStyles};
-                matches!(kind, Links | Fields | TableStyles)
+                use LossKind::{Animations, Fields, Links, TableStyles, TextAnimations};
+                matches!(
+                    kind,
+                    Links | Fields | Animations | TextAnimations | TableStyles
+                )
             });
         }
         missed.extend(self.replaced(own.as_deref().filter(|_| !objects).unwrap_or(&[])));
