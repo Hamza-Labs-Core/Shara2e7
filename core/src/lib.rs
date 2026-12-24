@@ -35,7 +35,10 @@ pub use fonts::font_names;
 pub use fonts::{
     fonts_are_read, use_fonts_of, use_installed_fonts, wait_for_fonts, when_fonts_are_read,
 };
-pub use typography::Paragraph;
+pub use nosos_text::Glyph;
+pub use typography::{
+    Paragraph, PlainLine, ShapedLine, TextLine, TextRun, outline_key, plain_lines,
+};
 
 #[derive(Clone)]
 pub struct Deck {
@@ -354,6 +357,8 @@ pub struct Slide {
     pub languages: Vec<(usize, edit::Proofing)>,
     pub hidden: bool,
     pub paragraphs: Vec<Paragraph>,
+    /// The text behind the outlines on the page.
+    pub runs: Vec<TextRun>,
     pub jumps: Vec<(Box2, usize)>,
     pub truncated: bool,
     /// The lines of the paragraphs, as they were drawn.
@@ -372,6 +377,7 @@ impl Slide {
             notes: String::new(),
             languages: vec![],
             paragraphs: vec![],
+            runs: vec![],
             jumps: vec![],
             lines: vec![],
             truncated: false,
@@ -387,11 +393,27 @@ impl Slide {
                 line
             }));
         self.paragraphs.extend_from_slice(&layer.paragraphs);
+        self.runs.extend_from_slice(&layer.runs);
         self.jumps.extend_from_slice(&layer.jumps);
         self.truncated |= layer.truncated;
     }
     fn canvas(&self) -> Box2 {
         Box2::new(0., 0., self.page.width, self.page.height)
+    }
+    /// About how many bytes of memory the slide takes, with its pictures.
+    pub fn weight(&self) -> usize {
+        fn pictures(items: &[Item]) -> usize {
+            let of = |item: &Item| match item {
+                Item::Shape(shape) => match &shape.fill {
+                    Some(Fill::Image { rgba, .. }) => rgba.len(),
+                    _ => 0,
+                },
+                Item::Group { items, .. } => pictures(items),
+                _ => 0,
+            };
+            items.iter().map(of).sum()
+        }
+        Budget::cost(self) + pictures(&self.page.items)
     }
 }
 const MIB: usize = 1024 * 1024;
@@ -450,6 +472,10 @@ impl<'a> Budget<'a> {
                 .iter()
                 .map(|p| p.text.len() + p.spans.len() * 64 + 256)
                 .sum::<usize>()
+            + s.runs
+                .iter()
+                .map(|r| (r.glyphs.len() + 1) * size_of::<Glyph>() + r.line.text.len() + 64)
+                .sum::<usize>()
             + s.page
                 .links
                 .iter()
@@ -463,6 +489,7 @@ impl<'a> Budget<'a> {
             s.page.items = vec![];
             s.page.links = vec![];
             s.paragraphs = vec![];
+            s.runs = vec![];
             s.jumps = vec![];
             s.lines = vec![];
             s.truncated = true;

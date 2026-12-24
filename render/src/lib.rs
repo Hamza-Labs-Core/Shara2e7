@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU rendering at the slide aspect ratio.
+mod page;
 use anyhow::{Result, ensure};
+pub use page::{Ink, Pen, Surface, draw_slide};
 pub use rosoom_render::{FontRegistry, sk::Pixmap};
 use shara2e7_core::{Fill, Item, Page, Path, Slide, Stroke, Transform, max_scale};
 

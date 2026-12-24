@@ -323,6 +323,8 @@ fn ribbon_preserves_quick_commands() {
         (155, "Shrink the text to fit the box"),
         (156, "Resize the box to fit the text"),
         (74, "White page"),
+        (200, "Print…"),
+        (201, "Save as PDF…"),
         (49, "About Shara2e7"),
         (50, "Insert picture"),
         (51, "Replace picture"),
