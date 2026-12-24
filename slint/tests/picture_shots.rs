@@ -548,8 +548,9 @@ fn lists(ui: &EditorWindow, dir: &Path, lang: &str) {
     list.invoke_apply("sign:✓".into());
     ui.invoke_action(Command::TextBox);
     ui.invoke_text_changed(plan.join("\n").into());
-    ui.invoke_bounds(60., 50., 640., 250.);
-    assert_eq!(format.invoke_apply("size".into(), "28".into()), "");
+    // Arabic lines are higher, and stay above the other list.
+    ui.invoke_bounds(60., 30., 640., 285.);
+    assert_eq!(format.invoke_apply("size".into(), "24".into()), "");
     list.invoke_apply("number:arabicPeriod".into());
     ui.invoke_write_here();
     settle(ui);
