@@ -16,6 +16,7 @@ mod case;
 mod cells;
 mod find;
 mod fragment;
+mod grid;
 mod part;
 mod picture;
 mod table;
@@ -30,6 +31,7 @@ pub use case::{Case, change_case, has_case, next_case};
 pub use cells::CellText;
 pub use find::{Found, Spot};
 pub use fragment::{Arrived, Copied, Design};
+pub use grid::{Grid, GridError};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 pub(crate) use table::{Looks, relook};
@@ -933,6 +935,8 @@ pub struct EditableSlide {
     /// What did not come along when it was pasted. Each has a number, which
     /// copies of the slide share.
     pub(crate) missed: Vec<(crate::loss::LossKind, u64)>,
+    /// Somebody has moved it. The others show where the sections are.
+    pub(crate) moved: bool,
 }
 
 impl EditableSlide {
@@ -1447,7 +1451,8 @@ impl DeckSession {
             return Ok(());
         }
         self.push_undo();
-        let slide = self.slides.remove(from);
+        let mut slide = self.slides.remove(from);
+        slide.moved = true;
         self.slides.insert(to, slide);
         Ok(())
     }
@@ -2136,6 +2141,7 @@ impl DeckSession {
             origin: Origin::default(),
             layout: design.map(Origin::of).unwrap_or_default(),
             missed: vec![],
+            moved: false,
         }
     }
 

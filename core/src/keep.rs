@@ -2,11 +2,15 @@
 //! Saving into the presentation a session was opened from. What was not
 //! edited is written back as it was, and an edit changes only its own part of
 //! an object, so that the rest of the file survives.
+mod comments;
 mod content;
+mod notes;
 mod package;
 mod patch;
 mod slide;
+mod styles;
 mod timing;
+mod worn;
 
 use crate::{
     Box2, Deck, Element, Parts,
@@ -18,9 +22,11 @@ use package::{Copies, Package, Rel, office};
 use std::{collections::HashSet, fmt, ops::Range, sync::Arc};
 
 pub(crate) use content::{frame, placed};
+pub(crate) use notes::{direction, spoken};
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::{Patch, escape};
 pub(crate) use slide::same_texts;
+pub(crate) use worn::{Worn, worn};
 
 /// Where something of a session comes from. It is no part of what a person
 /// sees, so two objects that look the same are equal.
@@ -132,7 +138,7 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
         base.and_then(Deck::parts).is_some_and(|parts| {
             let mut slides = paths.into_iter().filter_map(|path| parts.get(path));
             // Animations are for certain objects, fields and links for text.
-            let marks: [&[u8]; 3] = [b"spTgt", b":fld", b"hlinkClick"];
+            let marks: [&[u8]; 4] = [b"spTgt", b"inkTgt", b":fld", b"hlinkClick"];
             slides.any(|part| marks.iter().any(|mark| mentions(part, mark)))
         })
     };
@@ -142,7 +148,32 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
             parts.and_then(|parts| parts.get(&lead(parts, package::PRESENTATION, "presProps")?));
         settings.is_some_and(|part| mentions(part, b"sldRg"))
     };
-    if !foreign() && !at_risk() && !range() {
+    // Notes can have fields too, and edited ones can lose them.
+    let noted = || {
+        let mut slides = session.slides().iter();
+        slides.any(|slide| slide.origin.get().is_some_and(|o| o.notes != slide.notes))
+    };
+    // A title that is an ordinary text box now takes along what its layout says.
+    let loose = || {
+        session.slides().iter().any(|slide| {
+            let own = slide.origin.get().map(|o| o.path.as_str());
+            let mut seen = HashSet::new();
+            let mut objects = slide
+                .elements
+                .iter()
+                .filter_map(|el| Some((el, el.origin.get()?)))
+                .filter(|(_, o)| o.placeholder);
+            objects.any(|(el, o)| {
+                !el.groups.is_empty() || own != Some(&o.path) || !seen.insert(o.range.start)
+            })
+        })
+    };
+    // A table that keeps its look in another design needs its style.
+    let dressed = || {
+        let mut objects = session.slides().iter().flat_map(|slide| &slide.elements);
+        objects.any(|el| el.keep_look && el.origin.get().is_some())
+    };
+    if !foreign() && !at_risk() && !range() && !dressed() && !loose() && !noted() {
         return vec![];
     }
     // What can't be put together can't be saved either, and the save says so.
@@ -250,6 +281,8 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
         slide::write(session, slide, name, *own, &layout, &mut package)?;
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
+    let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
+    package.moved = moved.map(|(_, name)| name.clone()).collect();
     package.close(&names)
 }
 

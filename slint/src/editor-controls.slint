@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ScrollView } from "std-widgets.slint";
-import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
+import { Tokens, Tooltip, Icon, FormatIcons, CaretKeys } from "@maktab-kit/kit.slint";
 import { Letters, ListFormat } from "letters.slint";
 
 /// Whether the window is the one in front. While it is not, a field has lost
@@ -20,8 +20,8 @@ export component Typing inherits TextInput {
     /// where a key brings the caret along them, or -1.
     in property <bool> drawn;
     callback along(int, int) -> int;
-    /// Tab in a list: to a deeper level, or to a higher one. False when the
-    /// key goes on to the next field.
+    /// Tab in a list: to a deeper level, or to a higher one. In a table: to
+    /// the next cell, or back. False when the key goes on to the next field.
     callback tab-level(bool) -> bool;
     /// Lists on the clipboard: copy, or cut. False when there is none here,
     /// and the field does it with its letters.
@@ -90,28 +90,14 @@ export component Typing inherits TextInput {
                 }
             }
         }
-        edge = e.modifiers.alt || e.modifiers.meta ? -1
-            : e.modifiers.control ? (Platform.os != OperatingSystemType.macos ? -1
-                : e.text == Key.LeftArrow ? 2 : e.text == Key.RightArrow ? 3 : -1)
-            : e.text == Key.Home ? 0 : e.text == Key.End ? 1 : -1;
+        edge = CaretKeys.place(e, self.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset);
         if edge >= 0 {
-            edge = Letters.line-edge(self.text, self.cursor-position-byte-offset, edge);
-            if edge >= 0 {
-                self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
-                return accept;
-            }
+            self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
+            return accept;
         }
         // The case of the letters. While something is searched for, the key
         // goes to the place before and does not come here.
         if e.text == Key.F3 { return root.formats ? reject : accept; }
-        if arrow {
-            edge = Letters.step(self.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset,
-                e.text == Key.RightArrow, e.modifiers.control || e.modifiers.alt, e.modifiers.shift);
-            if edge >= 0 {
-                self.set-selection-offsets(e.modifiers.shift ? self.anchor-position-byte-offset : edge, edge);
-                return accept;
-            }
-        }
         if e.modifiers.control && !e.modifiers.alt {
             letter = Letters.key(e.text);
             if letter == "=" || letter == "+" { return root.formats ? reject : accept; }

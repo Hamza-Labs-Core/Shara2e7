@@ -10,7 +10,7 @@ use crate::{
     edit::{
         EditableSlide, ElementKind, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
-        ShapeKind, SlideElement, valid_paragraphs,
+        ShapeKind, SlideElement, TextParagraph, valid_paragraphs,
     },
     keep::{
         ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
@@ -59,6 +59,26 @@ fn layout_theme(parts: &Parts, layout: &str, slide: N) -> Result<Theme> {
         [master.root_element(), layout.root_element(), slide],
     );
     Ok(theme)
+}
+
+/// What a title or list on this slide has from its layout and master.
+/// `lines` is its text now, if the editor knows it.
+pub(crate) fn worn(
+    parts: &Parts,
+    slide: &str,
+    object: N,
+    lines: Option<&[TextParagraph]>,
+) -> Result<crate::keep::Worn> {
+    let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
+    let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
+    let (layout, master) = (root(parts, &layout)?, root(parts, &master)?);
+    let (layout, master) = (layout.root_element(), master.root_element());
+    let [on_layout, on_master] = [layout, master].map(|n| n.child("cSld").child("spTree"));
+    let styles = master.child("txStyles");
+    let none = object.document().root();
+    let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
+    let bodies = chain.map(|n| n.child("txBody"));
+    Ok(crate::keep::worn(bodies, style, lines))
 }
 
 /// The row and the column of a cell, and how many of them the table has.
@@ -534,6 +554,7 @@ impl PptxSource {
             }),
             layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
             missed: vec![],
+            moved: false,
         };
         ensure!(
             opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,

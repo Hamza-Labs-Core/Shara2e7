@@ -2,7 +2,10 @@
 //! Several objects and slides in the window, with the pointer, the keyboard
 //! and a clipboard that belongs to the test.
 use i_slint_backend_testing::ElementHandle;
-use shara2e7_core::edit::{Copied, DeckSession, SlideAspect};
+use shara2e7_core::{
+    Box2,
+    edit::{Copied, DeckSession, ElementKind, SlideAspect, TableCell, TableRow},
+};
 use shara2e7_slint::{
     Command, EditorWindow, Geometry, Paint,
     clipboard::{Clipboard, Pasted},
@@ -27,12 +30,16 @@ impl Clipboard for Memory {
 }
 
 fn window(clipboard: &Memory) -> EditorWindow {
+    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    open(deck, clipboard)
+}
+
+fn open(deck: DeckSession, clipboard: &Memory) -> EditorWindow {
     // A thread has one backend for all its windows.
     thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if !READY.replace(true) {
         i_slint_backend_testing::init_no_event_loop();
     }
-    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let ui = editor_with_clipboard(deck, None, Box::new(clipboard.clone())).unwrap();
     ui.set_ui_rtl(false);
     ui.show().unwrap();
@@ -386,4 +393,108 @@ fn shortcuts_work_on_an_arabic_keyboard() {
     ctrl(&ui, "ي");
     ctrl(&ui, "ش");
     assert_eq!(ui.get_selection().objects, 3, "pasted and duplicated");
+}
+
+/// A new table of three rows and three columns.
+fn new_table(rtl: bool) -> EditorWindow {
+    let ui = window(&Memory::default());
+    ui.set_ui_rtl(rtl);
+    ui.invoke_action(Command::Table);
+    ui.set_ui_rtl(false);
+    ui.set_inspector_open(false);
+    assert!(ui.get_selection().table);
+    ui
+}
+
+#[test]
+fn the_lines_of_a_table_are_dragged() {
+    let ui = new_table(false);
+    let was = ui.get_selection();
+    let (x, y) = (was.left, was.top);
+    let (column, row) = (was.w / 3., was.h / 3.);
+    // Between two columns: the table stays as wide as it is.
+    drag(&ui, x + column, y + 20., 30., 0.);
+    let s = ui.get_selection();
+    near(s.column_width, column + 30.);
+    assert_eq!((s.left, s.top, s.h), (was.left, was.top, was.h));
+    near(s.w, was.w);
+    // Below a row: the table gets higher.
+    drag(&ui, x + 20., y + row, 0., 25.);
+    let s = ui.get_selection();
+    near(s.row_height, row + 25.);
+    near(s.h, was.h + 25.);
+    // The last line: the table gets wider.
+    drag(&ui, x + was.w, y + 20., 40., 0.);
+    let s = ui.get_selection();
+    near(s.w, was.w + 40.);
+    assert_eq!(s.left, was.left);
+    // Each was one step.
+    for _ in 0..3 {
+        ui.invoke_action(Command::Undo);
+    }
+    let s = ui.get_selection();
+    assert_eq!((s.w, s.h, s.column_width), (was.w, was.h, was.column_width));
+    // No column gets narrower than it can be.
+    drag(&ui, x + column, y + 20., -400., 0.);
+    let s = ui.get_selection();
+    assert_eq!(s.column_width, 16.);
+    near(s.w, was.w);
+    assert_eq!(ui.get_error(), "");
+}
+
+#[test]
+fn the_lines_of_an_arabic_table_go_with_the_pointer() {
+    let ui = new_table(true);
+    let was = ui.get_selection();
+    let column = was.w / 3.;
+    // The first column is at the right side.
+    drag(&ui, was.left + 2. * column, was.top + 20., 30., 0.);
+    let s = ui.get_selection();
+    near(s.column_width, column - 30.);
+    near(s.w, was.w);
+    near(s.left, was.left);
+    // The last line is at the left side, and the right side stays.
+    drag(&ui, was.left, was.top + 20., -40., 0.);
+    let s = ui.get_selection();
+    near(s.w, was.w + 40.);
+    near(s.left, was.left - 40.);
+}
+
+/// Rows so low that every place in them is near a line.
+#[test]
+fn a_table_of_low_rows_is_still_moved() {
+    let row = TableRow {
+        origin: Default::default(),
+        height: 7.,
+        cells: vec![TableCell::text("", false); 3],
+    };
+    let kind = ElementKind::Table {
+        rtl: false,
+        col_widths: vec![100.; 3],
+        rows: vec![row; 3],
+    };
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.add_element(0, Box2::new(200., 200., 300., 21.), kind)
+        .unwrap();
+    let ui = open(deck, &Memory::default());
+    ui.invoke_hit(240., 210.5);
+    assert!(ui.get_selection().table);
+    drag(&ui, 240., 210.5, 40., 0.);
+    let s = ui.get_selection();
+    assert!(s.left > 220., "{}", s.left);
+    assert_eq!((s.w, s.h), (300., 21.));
+}
+
+#[test]
+fn a_click_on_a_line_chooses_the_cell_there() {
+    let ui = new_table(false);
+    let was = ui.get_selection();
+    drag(&ui, was.left + was.w / 3. + 2., was.top + 20., 0., 0.);
+    let s = ui.get_selection();
+    assert_eq!(s.cell, "1 × 2");
+    assert_eq!((s.left, s.w), (was.left, was.w));
+    // Away from the lines, the table itself moves.
+    drag(&ui, was.left + 40., was.top + 20., 33., 0.);
+    assert!(ui.get_selection().left > was.left + 20.);
+    assert_eq!(ui.get_selection().w, was.w);
 }

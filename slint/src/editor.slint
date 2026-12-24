@@ -78,6 +78,10 @@ export struct Selection {
     kept: Kept, kept-name: string,
 }
 
+/// A line of the chosen table under the pointer: before a column (1), below a
+/// row (2) or none (0), where it is on the slide, and how far it goes.
+export struct TableLine { which: int, line: int, at: float, least: float, most: float }
+
 /// The lines that pull the dragged objects, and how far.
 export struct Snap { across: bool, dx: float, x: float, down: bool, dy: float, y: float }
 
@@ -202,6 +206,9 @@ export component EditorWindow inherits Window {
     callback sweep(float, float, float, float, bool);
     callback select-all();
     pure callback snap(float, float, float) -> Snap;
+    pure callback table-line(float, float, float) -> TableLine;
+    /// Move a line of the table to the right or down.
+    callback move-line(int, int, float);
     /// Choose more slides: up to this one, or this one too.
     callback mark(int, bool);
     pure callback marked(int) -> bool;
@@ -347,7 +354,8 @@ export component EditorWindow inherits Window {
         || root.cropping
         || root.modal
         || root.presenting
-        || drag.moving;
+        || drag.moving
+        || drag.lining.which != 0;
     callback focus-update-banner();
     public function enter-update-banner() { update-banner.focus-primary(); }
     public function focus-canvas() {
@@ -1468,6 +1476,23 @@ export component EditorWindow inherits Window {
                             // ones inside of its box.
                             property <bool> sweeping;
                             property <bool> adding;
+                            // The line of a table that is dragged, and the one
+                            // that a press would take.
+                            property <TableLine> lining;
+                            property <TableLine> near-line: root.selection.table && !root.selection.several && root.selection.angle == 0
+                                && !root.locked && !root.cropping && self.has-hover && !self.pressed
+                                ? root.table-line((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 4px / stage.unit)
+                                : { which: 0, line: 0, at: 0, least: 0, most: 0 };
+                            // Over a handle, a press resizes the table.
+                            property <bool> on-handle: (abs(abs(self.rx) - root.selection.w / 2) * stage.unit <= 6px
+                                    && (abs(self.ry) * stage.unit <= 6px || abs(abs(self.ry) - root.selection.h / 2) * stage.unit <= 6px))
+                                || (abs(abs(self.ry) - root.selection.h / 2) * stage.unit <= 6px && abs(self.rx) * stage.unit <= 6px);
+                            property <int> line-kind: self.pressed ? self.lining.which : self.on-handle ? 0 : self.near-line.which;
+                            property <float> lined: clamp(self.lining.at + (self.lining.which == 1 ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) / stage.unit,
+                                self.lining.least, self.lining.most);
+                            property <bool> line-dragged: self.lining.which != 0
+                                && abs(self.lining.which == 1 ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) > 2px;
+                            mouse-cursor: self.line-kind == 1 ? col-resize : self.line-kind == 2 ? row-resize : default;
                             property <float> cosine: Math.cos(root.selection.angle * 1deg);
                             property <float> sine: Math.sin(root.selection.angle * 1deg);
                             // How far the pointer pulls each side, and how far it goes:
@@ -1491,10 +1516,10 @@ export component EditorWindow inherits Window {
                             property <float> rx: (local-x * cosine + local-y * sine);
                             property <float> ry: (local-y * cosine - local-x * sine);
                             pointer-event(e) => {
-                                if root.update-installing { moving = false; hx = 0; hy = 0; return; }
+                                if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; return; }
                                 loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down {
-                                    sweeping = false; adding = false;
+                                    sweeping = false; adding = false; self.lining.which = 0;
                                     if !root.flush() { return; }
                                     keys.focus(); root.inline-open = false;
                                     self.start-x = root.pan-x; self.start-y = root.pan-y;
@@ -1510,6 +1535,11 @@ export component EditorWindow inherits Window {
                                     if root.cropping && !resizing && abs(rx) <= root.selection.w / 2 && abs(ry) <= root.selection.h / 2 {
                                         moving = true;
                                         return;
+                                    }
+                                    if !e.modifiers.shift && !resizing && !root.cropping && !root.locked && e.button == PointerEventButton.left
+                                        && root.selection.table && !root.selection.several && root.selection.angle == 0 {
+                                        self.lining = root.table-line((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 4px / stage.unit);
+                                        if self.lining.which != 0 { moving = false; return; }
                                     }
                                     if e.modifiers.shift && !resizing {
                                         root.cropping = false; moving = false; adding = true;
@@ -1528,6 +1558,13 @@ export component EditorWindow inherits Window {
                                     }
                                     return;
                                 }
+                                if e.kind == PointerEventKind.up && self.lining.which != 0 {
+                                    if self.line-dragged { root.move-line(self.lining.which, self.lining.line, self.lined - self.lining.at); }
+                                    // A click beside a line chooses the cell.
+                                    else { root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
+                                    self.lining.which = 0;
+                                    return;
+                                }
                                 if e.kind == PointerEventKind.up {
                                     if dragged {
                                         if !root.cropping { root.bounds(left, top, root.selection.w + dw, root.selection.h + dh); }
@@ -1544,10 +1581,10 @@ export component EditorWindow inherits Window {
                                     sweeping = false;
                                     moving = false; hx = 0; hy = 0;
                                 }
-                                if e.kind == PointerEventKind.cancel { sweeping = false; moving = false; hx = 0; hy = 0; }
+                                if e.kind == PointerEventKind.cancel { self.lining.which = 0; sweeping = false; moving = false; hx = 0; hy = 0; }
                             }
                             moved => {
-                                if self.pressed && !moving && !sweeping && root.zoom > 100 {
+                                if self.pressed && !moving && !sweeping && self.lining.which == 0 && root.zoom > 100 {
                                     root.pan-x = start-x + (self.mouse-x - self.pressed-x) / stage.unit;
                                     root.pan-y = start-y + (self.mouse-y - self.pressed-y) / stage.unit;
                                 }
@@ -1598,6 +1635,14 @@ export component EditorWindow inherits Window {
                         }
                         if drag.snapped.down: Rectangle {
                             x: slide.x; y: slide.y + drag.snapped.y * stage.unit; width: slide.width; height: 1px; background: Tokens.accent;
+                        }
+                        // Where the dragged line of the table goes.
+                        if drag.line-dragged: Rectangle {
+                            x: drag.lining.which == 1 ? slide.x + drag.lined * stage.unit - 1px : outline.x;
+                            y: drag.lining.which == 1 ? outline.y : slide.y + drag.lined * stage.unit - 1px;
+                            width: drag.lining.which == 1 ? 2px : outline.width;
+                            height: drag.lining.which == 1 ? outline.height : 2px;
+                            background: Tokens.accent;
                         }
                         if drag.sweeping && drag.pressed: Rectangle {
                             x: min(drag.mouse-x, drag.pressed-x); y: min(drag.mouse-y, drag.pressed-y);
@@ -1910,7 +1955,9 @@ export component EditorWindow inherits Window {
                                         toggled => { root.fonts-open = self.open ? 0 : 2; }
                                         chosen(name) => { root.set-font("arabic", name); }
                                     }
-                                    Memo { height: 76px; formats: true; value <=> root.body; rtl: root.selection.box-rtl; enabled: !root.locked && root.selection.cells < 2; focus-changed(f) => { root.body-focused = f; }
+                                    Memo { height: 76px; formats: true; value <=> root.body;
+                                        name: root.selection.shape ? (root.ui-rtl ? "النص" : "Text") : (root.ui-rtl ? "نص الخلية " : "Text of cell ") + root.selection.cell;
+                                        rtl: root.selection.box-rtl; enabled: !root.locked && root.selection.cells < 2; focus-changed(f) => { root.body-focused = f; }
                                         again: root.back-again; from: root.part-from; to: root.part-to; kept: root.writing-in == 2;
                                         placed(from, to) => { root.inline-open = false; root.placed(2, from, to); }
                                         tab-level(more) => { return root.tab-level(more); }

@@ -161,6 +161,11 @@ impl ListItem {
         self.level
     }
 
+    /// Whether the line has the mark of its level.
+    pub(crate) fn inherits(&self) -> bool {
+        !self.own
+    }
+
     /// Whether something stands before the line.
     pub fn shows(&self) -> bool {
         self.mark != Mark::None
@@ -569,15 +574,16 @@ impl Changes {
             attributes.push(("indent", place.map(|(_, first)| first.to_string())));
         }
         let mark = if (now.mark, now.own) != (was.mark, was.own) {
-            let own = now.own || spell;
+            let own = now.own || (spell && now.mark != Mark::Other);
             Some(if own {
                 mark_xml(now.mark)
             } else {
                 String::new()
             })
         } else {
-            // Spelled out, its own mark stays.
-            (spell && !said).then(|| mark_xml(now.mark))
+            // Spelled out, its own mark stays. One the editor does not know is
+            // in the styles that go along with the text.
+            (spell && !said && now.mark != Mark::Other).then(|| mark_xml(now.mark))
         };
         Self { attributes, mark }
     }

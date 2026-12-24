@@ -2898,6 +2898,8 @@ dependencies = [
  "tar",
  "tempfile",
  "tracing",
+ "unicode-bidi",
+ "unicode-segmentation",
  "ureq",
  "url",
  "windows-sys 0.61.2",
@@ -4480,7 +4482,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.39"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4493,13 +4495,14 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.39"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "fontdb",
  "image",
  "jpeg-decoder",
+ "maktab-kit",
  "nosos-text",
  "png",
  "rosoom-core",
@@ -4512,7 +4515,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.39"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4522,7 +4525,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.39"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4538,7 +4541,6 @@ dependencies = [
  "slint-build",
  "tempfile",
  "tracing",
- "unicode-bidi",
  "unicode-segmentation",
  "url",
  "zbus",
