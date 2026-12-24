@@ -168,10 +168,7 @@ impl LossKind {
                 "هوامش النص وموضعه وملاءمته داخل مربعه",
             ),
             Fonts => ("Font names", "أسماء الخطوط"),
-            ThemeColours => (
-                "Colours that follow the theme",
-                "الألوان المرتبطة بنسق العرض",
-            ),
+            ThemeColours => ("Colors that follow the theme", "الألوان المرتبطة بنسق العرض"),
             ShapeDetails => ("Details of lines and shapes", "تفاصيل الخطوط والأشكال"),
             Names => (
                 "Names and descriptions of objects",
