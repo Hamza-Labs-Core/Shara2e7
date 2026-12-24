@@ -1,0 +1,187 @@
+accentBorderCallout1;adj1=18750,adj2=-8333,adj3=112500,adj4=-38333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2
+accentBorderCallout2;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=112500,adj6=-46667;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3
+accentBorderCallout3;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=100000,adj6=-16667,adj7=112963,adj8=-8333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000|y4=*/ h adj7 100000|x4=*/ w adj8 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3|xy adj8 -2147483647 2147483647 adj7 -2147483647 2147483647 x4 y4
+accentCallout1;adj1=18750,adj2=-8333,adj3=112500,adj4=-38333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2
+accentCallout2;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=112500,adj6=-46667;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3
+accentCallout3;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=100000,adj6=-16667,adj7=112963,adj8=-8333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000|y4=*/ h adj7 100000|x4=*/ w adj8 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3|xy adj8 -2147483647 2147483647 adj7 -2147483647 2147483647 x4 y4
+actionButtonBackPrevious;;;
+actionButtonBeginning;;;
+actionButtonBlank;;;
+actionButtonDocument;;;
+actionButtonEnd;;;
+actionButtonForwardNext;;;
+actionButtonHelp;;;
+actionButtonHome;;;
+actionButtonInformation;;;
+actionButtonMovie;;;
+actionButtonReturn;;;
+actionButtonSound;;;
+arc;adj1=16200000,adj2=0;stAng=pin 0 adj1 21599999|enAng=pin 0 adj2 21599999|wt1=sin wd2 stAng|ht1=cos hd2 stAng|dx1=cat2 wd2 ht1 wt1|dy1=sat2 hd2 ht1 wt1|wt2=sin wd2 enAng|ht2=cos hd2 enAng|dx2=cat2 wd2 ht2 wt2|dy2=sat2 hd2 ht2 wt2|x1=+- hc dx1 0|y1=+- vc dy1 0|x2=+- hc dx2 0|y2=+- vc dy2 0;turn adj1 0 21599999 - - - x1 y1|turn adj2 0 21599999 - - - x2 y2
+bentArrow;adj1=25000,adj2=25000,adj3=25000,adj4=43750;a2=pin 0 adj2 50000|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|a3=pin 0 adj3 50000|th=*/ ss a1 100000|aw2=*/ ss a2 100000|th2=*/ th 1 2|dh2=+- aw2 0 th2|ah=*/ ss a3 100000|bw=+- r 0 ah|bh=+- b 0 dh2|bs=min bw bh|maxAdj4=*/ 100000 bs ss|a4=pin 0 adj4 maxAdj4|bd=*/ ss a4 100000|x4=+- r 0 ah|y3=+- dh2 th 0|y4=+- y3 dh2 0;xy adj1 0 maxAdj1 - - - th b|xy - - - adj2 0 50000 r y4|xy adj3 0 50000 - - - x4 t|xy adj4 0 maxAdj4 - - - bd t
+bentConnector2;;;
+bentConnector3;adj1=50000;x1=*/ w adj1 100000;xy adj1 -2147483647 2147483647 - - - x1 vc
+bentConnector4;adj1=50000,adj2=50000;x1=*/ w adj1 100000|x2=+/ x1 r 2|y2=*/ h adj2 100000|y1=+/ t y2 2;xy adj1 -2147483647 2147483647 - - - x1 y1|xy - - - adj2 -2147483647 2147483647 x2 y2
+bentConnector5;adj1=50000,adj2=50000,adj3=50000;x1=*/ w adj1 100000|x3=*/ w adj3 100000|x2=+/ x1 x3 2|y2=*/ h adj2 100000|y1=+/ t y2 2|y3=+/ b y2 2;xy adj1 -2147483647 2147483647 - - - x1 y1|xy - - - adj2 -2147483647 2147483647 x2 y2|xy adj3 -2147483647 2147483647 - - - x3 y3
+bentUpArrow;adj1=25000,adj2=25000,adj3=25000;a1=pin 0 adj1 50000|a2=pin 0 adj2 50000|a3=pin 0 adj3 50000|y1=*/ ss a3 100000|dx1=*/ ss a2 50000|x1=+- r 0 dx1|dx3=*/ ss a2 100000|x3=+- r 0 dx3|dx2=*/ ss a1 200000|x2=+- x3 0 dx2|dy2=*/ ss a1 100000|y2=+- b 0 dy2;xy - - - adj1 0 50000 l y2|xy adj2 0 50000 - - - x1 t|xy - - - adj3 0 50000 x2 y1
+bevel;adj=12500;a=pin 0 adj 50000|x1=*/ ss a 100000;xy adj 0 50000 - - - x1 t
+blockArc;adj1=10800000,adj2=0,adj3=25000;stAng=pin 0 adj1 21599999|istAng=pin 0 adj2 21599999|a3=pin 0 adj3 50000|wt1=sin wd2 stAng|ht1=cos hd2 stAng|dx1=cat2 wd2 ht1 wt1|dy1=sat2 hd2 ht1 wt1|x1=+- hc dx1 0|y1=+- vc dy1 0|dr=*/ ss a3 100000|iwd2=+- wd2 0 dr|ihd2=+- hd2 0 dr|wt2=sin iwd2 istAng|ht2=cos ihd2 istAng|dx2=cat2 iwd2 ht2 wt2|dy2=sat2 ihd2 ht2 wt2|x2=+- hc dx2 0|y2=+- vc dy2 0;turn adj1 0 21599999 - - - x1 y1|turn adj2 0 21599999 adj3 0 50000 x2 y2
+borderCallout1;adj1=18750,adj2=-8333,adj3=112500,adj4=-38333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2
+borderCallout2;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=112500,adj6=-46667;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3
+borderCallout3;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=100000,adj6=-16667,adj7=112963,adj8=-8333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000|y4=*/ h adj7 100000|x4=*/ w adj8 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3|xy adj8 -2147483647 2147483647 adj7 -2147483647 2147483647 x4 y4
+bracePair;adj=8333;a=pin 0 adj 25000|x1=*/ ss a 100000;xy - - - adj 0 25000 l x1
+bracketPair;adj=16667;a=pin 0 adj 50000|x1=*/ ss a 100000;xy - - - adj 0 50000 l x1
+callout1;adj1=18750,adj2=-8333,adj3=112500,adj4=-38333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2
+callout2;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=112500,adj6=-46667;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3
+callout3;adj1=18750,adj2=-8333,adj3=18750,adj4=-16667,adj5=100000,adj6=-16667,adj7=112963,adj8=-8333;y1=*/ h adj1 100000|x1=*/ w adj2 100000|y2=*/ h adj3 100000|x2=*/ w adj4 100000|y3=*/ h adj5 100000|x3=*/ w adj6 100000|y4=*/ h adj7 100000|x4=*/ w adj8 100000;xy adj2 -2147483647 2147483647 adj1 -2147483647 2147483647 x1 y1|xy adj4 -2147483647 2147483647 adj3 -2147483647 2147483647 x2 y2|xy adj6 -2147483647 2147483647 adj5 -2147483647 2147483647 x3 y3|xy adj8 -2147483647 2147483647 adj7 -2147483647 2147483647 x4 y4
+can;adj=25000;maxAdj=*/ 50000 h ss|a=pin 0 adj maxAdj|y1=*/ ss a 200000|y2=+- y1 y1 0;xy - - - adj 0 maxAdj hc y2
+chartPlus;;;
+chartStar;;;
+chartX;;;
+chevron;adj=50000;maxAdj=*/ 100000 w ss|a=pin 0 adj maxAdj|x1=*/ ss a 100000|x2=+- r 0 x1;xy adj 0 maxAdj - - - x2 t
+chord;adj1=2700000,adj2=16200000;stAng=pin 0 adj1 21599999|enAng=pin 0 adj2 21599999|wt1=sin wd2 stAng|ht1=cos hd2 stAng|dx1=cat2 wd2 ht1 wt1|dy1=sat2 hd2 ht1 wt1|wt2=sin wd2 enAng|ht2=cos hd2 enAng|dx2=cat2 wd2 ht2 wt2|dy2=sat2 hd2 ht2 wt2|x1=+- hc dx1 0|y1=+- vc dy1 0|x2=+- hc dx2 0|y2=+- vc dy2 0;turn adj1 0 21599999 - - - x1 y1|turn adj2 0 21599999 - - - x2 y2
+circularArrow;adj1=12500,adj2=1142319,adj3=20457681,adj4=10800000,adj5=12500;a5=pin 0 adj5 25000|maxAdj1=*/ a5 2 1|a1=pin 0 adj1 maxAdj1|enAng=pin 1 adj3 21599999|stAng=pin 0 adj4 21599999|th=*/ ss a1 100000|thh=*/ ss a5 100000|th2=*/ th 1 2|rw1=+- wd2 th2 thh|rh1=+- hd2 th2 thh|rw2=+- rw1 0 th|rh2=+- rh1 0 th|rw3=+- rw2 th2 0|rh3=+- rh2 th2 0|wtH=sin rw3 enAng|htH=cos rh3 enAng|dxH=cat2 rw3 htH wtH|dyH=sat2 rh3 htH wtH|xH=+- hc dxH 0|yH=+- vc dyH 0|rI=min rw2 rh2|u1=*/ dxH dxH 1|u2=*/ dyH dyH 1|u3=*/ rI rI 1|u4=+- u1 0 u3|u5=+- u2 0 u3|u6=*/ u4 u5 u1|u7=*/ u6 1 u2|u8=+- 1 0 u7|u9=sqrt u8|u10=*/ u4 1 dxH|u11=*/ u10 1 dyH|u12=+/ 1 u9 u11|u13=at2 1 u12|u14=+- u13 21600000 0|u15=?: u13 u13 u14|u16=+- u15 0 enAng|u17=+- u16 21600000 0|u18=?: u16 u16 u17|u19=+- u18 0 cd2|u20=+- u18 0 21600000|u21=?: u19 u20 u18|maxAng=abs u21|aAng=pin 0 adj2 maxAng|ptAng=+- enAng aAng 0|wtA=sin rw3 ptAng|htA=cos rh3 ptAng|dxA=cat2 rw3 htA wtA|dyA=sat2 rh3 htA wtA|xA=+- hc dxA 0|yA=+- vc dyA 0|wtE=sin rw1 stAng|htE=cos rh1 stAng|dxE=cat2 rw1 htE wtE|dyE=sat2 rh1 htE wtE|xE=+- hc dxE 0|yE=+- vc dyE 0|dxG=cos thh ptAng|dyG=sin thh ptAng|xG=+- xH dxG 0|yG=+- yH dyG 0|dxB=cos thh ptAng|dyB=sin thh ptAng|xB=+- xH 0 dxB 0|yB=+- yH 0 dyB 0|sx1=+- xB 0 hc|sy1=+- yB 0 vc|sx2=+- xG 0 hc|sy2=+- yG 0 vc|rO=min rw1 rh1|x1O=*/ sx1 rO rw1|y1O=*/ sy1 rO rh1|x2O=*/ sx2 rO rw1|y2O=*/ sy2 rO rh1|dxO=+- x2O 0 x1O|dyO=+- y2O 0 y1O|dO=mod dxO dyO 0|q1=*/ x1O y2O 1|q2=*/ x2O y1O 1|DO=+- q1 0 q2|q3=*/ rO rO 1|q4=*/ dO dO 1|q5=*/ q3 q4 1|q6=*/ DO DO 1|q7=+- q5 0 q6|q8=max q7 0|sdelO=sqrt q8|ndyO=*/ dyO -1 1|sdyO=?: ndyO -1 1|q9=*/ sdyO dxO 1|q10=*/ q9 sdelO 1|q11=*/ DO dyO 1|dxF1=+/ q11 q10 q4|q12=+- q11 0 q10|dxF2=*/ q12 1 q4|adyO=abs dyO|q13=*/ adyO sdelO 1|q14=*/ DO dxO -1|dyF1=+/ q14 q13 q4|q15=+- q14 0 q13|dyF2=*/ q15 1 q4|q16=+- x2O 0 dxF1|q17=+- x2O 0 dxF2|q18=+- y2O 0 dyF1|q19=+- y2O 0 dyF2|q20=mod q16 q18 0|q21=mod q17 q19 0|q22=+- q21 0 q20|dxF=?: q22 dxF1 dxF2|dyF=?: q22 dyF1 dyF2|sdxF=*/ dxF rw1 rO|sdyF=*/ dyF rh1 rO|xF=+- hc sdxF 0|yF=+- vc sdyF 0;turn adj2 0 maxAng - - - xA yA|turn adj4 0 21599999 - - - xE yE|turn adj3 0 21599999 adj1 0 maxAdj1 xF yF|turn - - - adj5 0 25000 xB yB
+cloud;;;
+cloudCallout;adj1=-20833,adj2=62500;dxPos=*/ w adj1 100000|dyPos=*/ h adj2 100000|xPos=+- hc dxPos 0|yPos=+- vc dyPos 0;xy adj1 -2147483647 2147483647 adj2 -2147483647 2147483647 xPos yPos
+corner;adj1=50000,adj2=50000;maxAdj1=*/ 100000 h ss|maxAdj2=*/ 100000 w ss|a1=pin 0 adj1 maxAdj1|a2=pin 0 adj2 maxAdj2|x1=*/ ss a2 100000|dy1=*/ ss a1 100000|y1=+- b 0 dy1;xy - - - adj1 0 maxAdj1 l y1|xy adj2 0 maxAdj2 - - - x1 t
+cornerTabs;;;
+cube;adj=25000;a=pin 0 adj 100000|y1=*/ ss a 100000;xy - - - adj 0 100000 l y1
+curvedConnector2;;;
+curvedConnector3;adj1=50000;x2=*/ w adj1 100000;xy adj1 -2147483647 2147483647 - - - x2 vc
+curvedConnector4;adj1=50000,adj2=50000;x2=*/ w adj1 100000|x3=+/ r x2 2|y4=*/ h adj2 100000|y1=+/ t y4 2;xy adj1 -2147483647 2147483647 - - - x2 y1|xy - - - adj2 -2147483647 2147483647 x3 y4
+curvedConnector5;adj1=50000,adj2=50000,adj3=50000;x3=*/ w adj1 100000|x6=*/ w adj3 100000|x1=+/ x3 x6 2|y4=*/ h adj2 100000|y1=+/ t y4 2|y5=+/ b y4 2;xy adj1 -2147483647 2147483647 - - - x3 y1|xy - - - adj2 -2147483647 2147483647 x1 y4|xy adj3 -2147483647 2147483647 - - - x6 y5
+curvedDownArrow;adj1=25000,adj2=50000,adj3=25000;maxAdj2=*/ 50000 w ss|a2=pin 0 adj2 maxAdj2|a1=pin 0 adj1 100000|th=*/ ss a1 100000|aw=*/ ss a2 100000|q1=+/ th aw 4|wR=+- wd2 0 q1|q7=*/ wR 2 1|q8=*/ q7 q7 1|q9=*/ th th 1|q10=+- q8 0 q9|q11=sqrt q10|idy=*/ q11 h q7|maxAdj3=*/ 100000 idy ss|ah=*/ ss adj3 100000|x3=+- wR th 0|q2=*/ h h 1|q3=*/ ah ah 1|q4=+- q2 0 q3|q5=sqrt q4|dx=*/ q5 wR h|x5=+- wR dx 0|x7=+- x3 dx 0|q6=+- aw 0 th|dh=*/ q6 1 2|x4=+- x5 0 dh|y1=+- b 0 ah;xy adj1 0 adj2 - - - x7 y1|xy adj2 0 maxAdj2 - - - x4 b|xy - - - adj3 0 maxAdj3 r y1
+curvedLeftArrow;adj1=25000,adj2=50000,adj3=25000;maxAdj2=*/ 50000 h ss|a2=pin 0 adj2 maxAdj2|a1=pin 0 adj1 a2|th=*/ ss a1 100000|aw=*/ ss a2 100000|q1=+/ th aw 4|hR=+- hd2 0 q1|q7=*/ hR 2 1|q8=*/ q7 q7 1|q9=*/ th th 1|q10=+- q8 0 q9|q11=sqrt q10|idx=*/ q11 w q7|maxAdj3=*/ 100000 idx ss|a3=pin 0 adj3 maxAdj3|ah=*/ ss a3 100000|q2=*/ w w 1|q3=*/ ah ah 1|q4=+- q2 0 q3|q5=sqrt q4|dy=*/ q5 hR w|y5=+- hR dy 0|q6=+- aw 0 th|dh=*/ q6 1 2|y4=+- y5 0 dh|x1=+- l ah 0;xy - - - adj1 0 a2 x1 y5|xy - - - adj2 0 maxAdj2 r y4|xy adj3 0 maxAdj3 - - - x1 b
+curvedRightArrow;adj1=25000,adj2=50000,adj3=25000;maxAdj2=*/ 50000 h ss|a2=pin 0 adj2 maxAdj2|a1=pin 0 adj1 a2|th=*/ ss a1 100000|aw=*/ ss a2 100000|q1=+/ th aw 4|hR=+- hd2 0 q1|q7=*/ hR 2 1|q8=*/ q7 q7 1|q9=*/ th th 1|q10=+- q8 0 q9|q11=sqrt q10|idx=*/ q11 w q7|maxAdj3=*/ 100000 idx ss|a3=pin 0 adj3 maxAdj3|ah=*/ ss a3 100000|q2=*/ w w 1|q3=*/ ah ah 1|q4=+- q2 0 q3|q5=sqrt q4|dy=*/ q5 hR w|y5=+- hR dy 0|q6=+- aw 0 th|dh=*/ q6 1 2|y4=+- y5 0 dh|x1=+- r 0 ah;xy - - - adj1 0 a2 x1 y5|xy - - - adj2 0 maxAdj2 r y4|xy adj3 0 maxAdj3 - - - x1 b
+curvedUpArrow;adj1=25000,adj2=50000,adj3=25000;maxAdj2=*/ 50000 w ss|a2=pin 0 adj2 maxAdj2|a1=pin 0 adj1 100000|th=*/ ss a1 100000|aw=*/ ss a2 100000|q1=+/ th aw 4|wR=+- wd2 0 q1|q7=*/ wR 2 1|q8=*/ q7 q7 1|q9=*/ th th 1|q10=+- q8 0 q9|q11=sqrt q10|idy=*/ q11 h q7|maxAdj3=*/ 100000 idy ss|ah=*/ ss adj3 100000|x3=+- wR th 0|q2=*/ h h 1|q3=*/ ah ah 1|q4=+- q2 0 q3|q5=sqrt q4|dx=*/ q5 wR h|x5=+- wR dx 0|x7=+- x3 dx 0|q6=+- aw 0 th|dh=*/ q6 1 2|x4=+- x5 0 dh|y1=+- t ah 0;xy adj1 0 a2 - - - x7 y1|xy adj2 0 maxAdj2 - - - x4 t|xy - - - adj3 0 maxAdj3 r y1
+decagon;vf=105146;;
+diagStripe;adj=50000;a=pin 0 adj 100000|y2=*/ h a 100000;xy - - - adj 0 100000 l y2
+diamond;;;
+dodecagon;;;
+donut;adj=25000;a=pin 0 adj 50000|dr=*/ ss a 100000;turn - - - adj 0 50000 dr vc
+doubleWave;adj1=6250,adj2=0;a1=pin 0 adj1 12500|a2=pin -10000 adj2 10000|y1=*/ h a1 100000|dx1=*/ w a2 100000|xAdj=+- hc dx1 0;xy - - - adj1 0 12500 l y1|xy adj2 -10000 10000 - - - xAdj b
+downArrow;adj1=50000,adj2=50000;maxAdj2=*/ 100000 h ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|dy1=*/ ss a2 100000|y1=+- b 0 dy1|dx1=*/ w a1 200000|x1=+- hc 0 dx1;xy adj1 0 100000 - - - x1 t|xy - - - adj2 0 maxAdj2 l y1
+downArrowCallout;adj1=25000,adj2=25000,adj3=25000,adj4=64977;maxAdj2=*/ 50000 w ss|a2=pin 0 adj2 maxAdj2|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=*/ 100000 h ss|a3=pin 0 adj3 maxAdj3|q2=*/ a3 ss h|maxAdj4=+- 100000 0 q2|a4=pin 0 adj4 maxAdj4|dx1=*/ ss a2 100000|dx2=*/ ss a1 200000|x1=+- hc 0 dx1|x2=+- hc 0 dx2|dy3=*/ ss a3 100000|y3=+- b 0 dy3|y2=*/ h a4 100000;xy adj1 0 maxAdj1 - - - x2 y3|xy adj2 0 maxAdj2 - - - x1 b|xy - - - adj3 0 maxAdj3 r y3|xy - - - adj4 0 maxAdj4 l y2
+ellipse;;;
+ellipseRibbon;adj1=25000,adj2=50000,adj3=12500;a1=pin 0 adj1 100000|a2=pin 25000 adj2 75000|q10=+- 100000 0 a1|q11=*/ q10 1 2|q12=+- a1 0 q11|minAdj3=max 0 q12|a3=pin minAdj3 adj3 a1|dx2=*/ w a2 200000|x2=+- hc 0 dx2|x3=+- x2 wd8 0|dy1=*/ h a3 100000|q1=*/ x3 x3 w|q1=*/ h a1 100000|y8=+- b 0 dy1;xy - - - adj1 0 100000 hc q1|xy adj2 25000 75000 - - - x2 b|xy - - - adj3 minAdj3 a1 l y8
+ellipseRibbon2;adj1=25000,adj2=50000,adj3=12500;a1=pin 0 adj1 100000|a2=pin 25000 adj2 75000|q10=+- 100000 0 a1|q11=*/ q10 1 2|q12=+- a1 0 q11|minAdj3=max 0 q12|a3=pin minAdj3 adj3 a1|dx2=*/ w a2 200000|x2=+- hc 0 dx2|x3=+- x2 wd8 0|dy1=*/ h a3 100000|q1=*/ x3 x3 w|q1=*/ h a1 100000|rh=+- b 0 q1;xy - - - adj1 0 100000 hc rh|xy adj2 25000 100000 - - - x2 t|xy - - - adj3 minAdj3 a1 l dy1
+flowChartAlternateProcess;;;
+flowChartCollate;;;
+flowChartConnector;;;
+flowChartDecision;;;
+flowChartDelay;;;
+flowChartDisplay;;;
+flowChartDocument;;;
+flowChartExtract;;;
+flowChartInputOutput;;;
+flowChartInternalStorage;;;
+flowChartMagneticDisk;;;
+flowChartMagneticDrum;;;
+flowChartMagneticTape;;;
+flowChartManualInput;;;
+flowChartManualOperation;;;
+flowChartMerge;;;
+flowChartMultidocument;;;
+flowChartOfflineStorage;;;
+flowChartOffpageConnector;;;
+flowChartOnlineStorage;;;
+flowChartOr;;;
+flowChartPredefinedProcess;;;
+flowChartPreparation;;;
+flowChartProcess;;;
+flowChartPunchedCard;;;
+flowChartPunchedTape;;;
+flowChartSort;;;
+flowChartSummingJunction;;;
+flowChartTerminator;;;
+foldedCorner;adj=16667;a=pin 0 adj 50000|dy2=*/ ss a 100000|x1=+- r 0 dy2;xy adj 0 50000 - - - x1 b
+frame;adj1=12500;a1=pin 0 adj1 50000|x1=*/ ss a1 100000;xy adj1 0 50000 - - - x1 t
+funnel;;;
+gear6;adj1=15000,adj2=3526;a1=pin 0 adj1 20000|a2=pin 0 adj2 5358|th=*/ ss a1 100000|lFD=*/ ss a2 100000|th2=*/ th 1 2|l2=*/ lFD 1 2|l3=+- th2 l2 0|rh=+- hd2 0 th|rw=+- wd2 0 th|dr=+- rw 0 rh|maxr=?: dr rh rw|ha=at2 maxr l3|aD6=+- 3cd4 ha 0|td61=cos rw aD6|td62=sin rh aD6|bD6=at2 td61 td62|ctd6=cos rh bD6|std6=sin rw bD6|md6=mod ctd6 std6 0|nd6=*/ rw rh md6|dxd6=cos nd6 bD6|dyd6=sin nd6 bD6|xD6=+- hc dxd6 0|yD6=+- vc dyd6 0|xA6=+- hc 0 dxd6;xy - - - adj1 0 20000 xD6 yD6|xy adj2 0 5358 - - - xA6 yD6
+gear9;adj1=10000,adj2=1763;a1=pin 0 adj1 20000|a2=pin 0 adj2 2679|th=*/ ss a1 100000|lFD=*/ ss a2 100000|th2=*/ th 1 2|l2=*/ lFD 1 2|l3=+- th2 l2 0|rh=+- hd2 0 th|rw=+- wd2 0 th|dr=+- rw 0 rh|maxr=?: dr rh rw|ha=at2 maxr l3|aD9=+- 3cd4 ha 0|td91=cos rw aD9|td92=sin rh aD9|bD9=at2 td91 td92|ctd9=cos rh bD9|std9=sin rw bD9|md9=mod ctd9 std9 0|nd9=*/ rw rh md9|dxd9=cos nd9 bD9|dyd9=sin nd9 bD9|xD9=+- hc dxd9 0|yD9=+- vc dyd9 0|xA9=+- hc 0 dxd9;xy - - - adj1 0 20000 xD9 yD9|xy adj2 0 2679 - - - xA9 yD9
+halfFrame;adj1=33333,adj2=33333;maxAdj2=*/ 100000 w ss|a2=pin 0 adj2 maxAdj2|x1=*/ ss a2 100000|g1=*/ h x1 w|g2=+- h 0 g1|maxAdj1=*/ 100000 g2 ss|a1=pin 0 adj1 maxAdj1|y1=*/ ss a1 100000;xy - - - adj1 0 maxAdj1 l y1|xy adj2 0 maxAdj2 - - - x1 t
+heart;;;
+heptagon;hf=102572,vf=105210;;
+hexagon;adj=25000,vf=115470;maxAdj=*/ 50000 w ss|a=pin 0 adj maxAdj|x1=*/ ss a 100000;xy adj 0 maxAdj - - - x1 t
+homePlate;adj=50000;maxAdj=*/ 100000 w ss|a=pin 0 adj maxAdj|dx1=*/ ss a 100000|x1=+- r 0 dx1;xy adj 0 maxAdj - - - x1 t
+horizontalScroll;adj=12500;a=pin 0 adj 25000|ch=*/ ss a 100000;xy adj 0 25000 - - - ch t
+irregularSeal1;;;
+irregularSeal2;;;
+leftArrow;adj1=50000,adj2=50000;maxAdj2=*/ 100000 w ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|dx2=*/ ss a2 100000|x2=+- l dx2 0|dy1=*/ h a1 200000|y1=+- vc 0 dy1;xy - - - adj1 0 100000 r y1|xy adj2 0 maxAdj2 - - - x2 t
+leftArrowCallout;adj1=25000,adj2=25000,adj3=25000,adj4=64977;maxAdj2=*/ 50000 h ss|a2=pin 0 adj2 maxAdj2|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=*/ 100000 w ss|a3=pin 0 adj3 maxAdj3|q2=*/ a3 ss w|maxAdj4=+- 100000 0 q2|a4=pin 0 adj4 maxAdj4|dy1=*/ ss a2 100000|dy2=*/ ss a1 200000|y1=+- vc 0 dy1|y2=+- vc 0 dy2|x1=*/ ss a3 100000|dx2=*/ w a4 100000|x2=+- r 0 dx2;xy - - - adj1 0 maxAdj1 x1 y2|xy - - - adj2 0 maxAdj2 l y1|xy adj3 0 maxAdj3 - - - x1 t|xy adj4 0 maxAdj4 - - - x2 b
+leftBrace;adj1=8333,adj2=50000;a2=pin 0 adj2 100000|q1=+- 100000 0 a2|q2=min q1 a2|q3=*/ q2 1 2|maxAdj1=*/ q3 h ss|a1=pin 0 adj1 maxAdj1|y1=*/ ss a1 100000|y3=*/ h a2 100000;xy - - - adj1 0 maxAdj1 hc y1|xy - - - adj2 0 100000 l y3
+leftBracket;adj=8333;maxAdj=*/ 50000 h ss|a=pin 0 adj maxAdj|y1=*/ ss a 100000;xy - - - adj 0 maxAdj l y1
+leftCircularArrow;adj1=12500,adj2=-1142319,adj3=1142319,adj4=10800000,adj5=12500;a5=pin 0 adj5 25000|maxAdj1=*/ a5 2 1|a1=pin 0 adj1 maxAdj1|enAng=pin 1 adj3 21599999|stAng=pin 0 adj4 21599999|th=*/ ss a1 100000|thh=*/ ss a5 100000|th2=*/ th 1 2|rw1=+- wd2 th2 thh|rh1=+- hd2 th2 thh|rw2=+- rw1 0 th|rh2=+- rh1 0 th|rw3=+- rw2 th2 0|rh3=+- rh2 th2 0|wtH=sin rw3 enAng|htH=cos rh3 enAng|dxH=cat2 rw3 htH wtH|dyH=sat2 rh3 htH wtH|xH=+- hc dxH 0|yH=+- vc dyH 0|rI=min rw2 rh2|u1=*/ dxH dxH 1|u2=*/ dyH dyH 1|u3=*/ rI rI 1|u4=+- u1 0 u3|u5=+- u2 0 u3|u6=*/ u4 u5 u1|u7=*/ u6 1 u2|u8=+- 1 0 u7|u9=sqrt u8|u10=*/ u4 1 dxH|u11=*/ u10 1 dyH|u12=+/ 1 u9 u11|u13=at2 1 u12|u14=+- u13 21600000 0|u15=?: u13 u13 u14|u16=+- u15 0 enAng|u17=+- u16 21600000 0|u18=?: u16 u16 u17|u19=+- u18 0 cd2|u20=+- u18 0 21600000|u21=?: u19 u20 u18|u22=abs u21|minAng=*/ u22 -1 1|u23=abs adj2|a2=*/ u23 -1 1|aAng=pin minAng a2 0|ptAng=+- enAng aAng 0|wtA=sin rw3 ptAng|htA=cos rh3 ptAng|dxA=cat2 rw3 htA wtA|dyA=sat2 rh3 htA wtA|xA=+- hc dxA 0|yA=+- vc dyA 0|wtE=sin rw1 stAng|htE=cos rh1 stAng|dxE=cat2 rw1 htE wtE|dyE=sat2 rh1 htE wtE|xE=+- hc dxE 0|yE=+- vc dyE 0|dxG=cos thh ptAng|dyG=sin thh ptAng|xG=+- xH dxG 0|yG=+- yH dyG 0|dxB=cos thh ptAng|dyB=sin thh ptAng|xB=+- xH 0 dxB 0|yB=+- yH 0 dyB 0|sx1=+- xB 0 hc|sy1=+- yB 0 vc|sx2=+- xG 0 hc|sy2=+- yG 0 vc|rO=min rw1 rh1|x1O=*/ sx1 rO rw1|y1O=*/ sy1 rO rh1|x2O=*/ sx2 rO rw1|y2O=*/ sy2 rO rh1|dxO=+- x2O 0 x1O|dyO=+- y2O 0 y1O|dO=mod dxO dyO 0|q1=*/ x1O y2O 1|q2=*/ x2O y1O 1|DO=+- q1 0 q2|q3=*/ rO rO 1|q4=*/ dO dO 1|q5=*/ q3 q4 1|q6=*/ DO DO 1|q7=+- q5 0 q6|q8=max q7 0|sdelO=sqrt q8|ndyO=*/ dyO -1 1|sdyO=?: ndyO -1 1|q9=*/ sdyO dxO 1|q10=*/ q9 sdelO 1|q11=*/ DO dyO 1|dxF1=+/ q11 q10 q4|q12=+- q11 0 q10|dxF2=*/ q12 1 q4|adyO=abs dyO|q13=*/ adyO sdelO 1|q14=*/ DO dxO -1|dyF1=+/ q14 q13 q4|q15=+- q14 0 q13|dyF2=*/ q15 1 q4|q16=+- x2O 0 dxF1|q17=+- x2O 0 dxF2|q18=+- y2O 0 dyF1|q19=+- y2O 0 dyF2|q20=mod q16 q18 0|q21=mod q17 q19 0|q22=+- q21 0 q20|dxF=?: q22 dxF1 dxF2|dyF=?: q22 dyF1 dyF2|sdxF=*/ dxF rw1 rO|sdyF=*/ dyF rh1 rO|xF=+- hc sdxF 0|yF=+- vc sdyF 0;turn adj2 minAng 0 - - - xA yA|turn adj4 0 21599999 - - - xE yE|turn adj3 0 21599999 adj1 0 maxAdj1 xF yF|turn - - - adj5 0 25000 xB yB
+leftRightArrow;adj1=50000,adj2=50000;maxAdj2=*/ 50000 w ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|x2=*/ ss a2 100000|x3=+- r 0 x2|dy=*/ h a1 200000|y1=+- vc 0 dy;xy - - - adj1 0 100000 x3 y1|xy adj2 0 maxAdj2 - - - x2 t
+leftRightArrowCallout;adj1=25000,adj2=25000,adj3=25000,adj4=48123;maxAdj2=*/ 50000 h ss|a2=pin 0 adj2 maxAdj2|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=*/ 50000 w ss|a3=pin 0 adj3 maxAdj3|q2=*/ a3 ss wd2|maxAdj4=+- 100000 0 q2|a4=pin 0 adj4 maxAdj4|dy1=*/ ss a2 100000|dy2=*/ ss a1 200000|y1=+- vc 0 dy1|y2=+- vc 0 dy2|x1=*/ ss a3 100000|dx2=*/ w a4 200000|x2=+- hc 0 dx2;xy - - - adj1 0 maxAdj1 x1 y2|xy - - - adj2 0 maxAdj2 l y1|xy adj3 0 maxAdj3 - - - x1 t|xy adj4 0 maxAdj4 - - - x2 b
+leftRightCircularArrow;adj1=12500,adj2=1142319,adj3=20457681,adj4=11942319,adj5=12500;a5=pin 0 adj5 25000|maxAdj1=*/ a5 2 1|a1=pin 0 adj1 maxAdj1|enAng=pin 1 adj3 21599999|stAng=pin 0 adj4 21599999|th=*/ ss a1 100000|thh=*/ ss a5 100000|th2=*/ th 1 2|rw1=+- wd2 th2 thh|rh1=+- hd2 th2 thh|rw2=+- rw1 0 th|rh2=+- rh1 0 th|rw3=+- rw2 th2 0|rh3=+- rh2 th2 0|wtH=sin rw3 enAng|htH=cos rh3 enAng|dxH=cat2 rw3 htH wtH|dyH=sat2 rh3 htH wtH|xH=+- hc dxH 0|yH=+- vc dyH 0|rI=min rw2 rh2|u1=*/ dxH dxH 1|u2=*/ dyH dyH 1|u3=*/ rI rI 1|u4=+- u1 0 u3|u5=+- u2 0 u3|u6=*/ u4 u5 u1|u7=*/ u6 1 u2|u8=+- 1 0 u7|u9=sqrt u8|u10=*/ u4 1 dxH|u11=*/ u10 1 dyH|u12=+/ 1 u9 u11|u13=at2 1 u12|u14=+- u13 21600000 0|u15=?: u13 u13 u14|u16=+- u15 0 enAng|u17=+- u16 21600000 0|u18=?: u16 u16 u17|u19=+- u18 0 cd2|u20=+- u18 0 21600000|u21=?: u19 u20 u18|maxAng=abs u21|aAng=pin 0 adj2 maxAng|ptAng=+- enAng aAng 0|wtA=sin rw3 ptAng|htA=cos rh3 ptAng|dxA=cat2 rw3 htA wtA|dyA=sat2 rh3 htA wtA|xA=+- hc dxA 0|yA=+- vc dyA 0|dxG=cos thh ptAng|dyG=sin thh ptAng|xG=+- xH dxG 0|yG=+- yH dyG 0|dxB=cos thh ptAng|dyB=sin thh ptAng|xB=+- xH 0 dxB 0|yB=+- yH 0 dyB 0|sx1=+- xB 0 hc|sy1=+- yB 0 vc|sx2=+- xG 0 hc|sy2=+- yG 0 vc|rO=min rw1 rh1|x1O=*/ sx1 rO rw1|y1O=*/ sy1 rO rh1|x2O=*/ sx2 rO rw1|y2O=*/ sy2 rO rh1|dxO=+- x2O 0 x1O|dyO=+- y2O 0 y1O|dO=mod dxO dyO 0|q1=*/ x1O y2O 1|q2=*/ x2O y1O 1|DO=+- q1 0 q2|q3=*/ rO rO 1|q4=*/ dO dO 1|q5=*/ q3 q4 1|q6=*/ DO DO 1|q7=+- q5 0 q6|q8=max q7 0|sdelO=sqrt q8|ndyO=*/ dyO -1 1|sdyO=?: ndyO -1 1|q9=*/ sdyO dxO 1|q10=*/ q9 sdelO 1|q11=*/ DO dyO 1|dxF1=+/ q11 q10 q4|q12=+- q11 0 q10|dxF2=*/ q12 1 q4|adyO=abs dyO|q13=*/ adyO sdelO 1|q14=*/ DO dxO -1|dyF1=+/ q14 q13 q4|q15=+- q14 0 q13|dyF2=*/ q15 1 q4|q16=+- x2O 0 dxF1|q17=+- x2O 0 dxF2|q18=+- y2O 0 dyF1|q19=+- y2O 0 dyF2|q20=mod q16 q18 0|q21=mod q17 q19 0|q22=+- q21 0 q20|dxF=?: q22 dxF1 dxF2|dyF=?: q22 dyF1 dyF2|sdxF=*/ dxF rw1 rO|sdyF=*/ dyF rh1 rO|xF=+- hc sdxF 0|yF=+- vc sdyF 0|en0=at2 sdxF sdyF|en1=+- en0 21600000 0|en2=?: en0 en0 en1|od0=+- en2 0 enAng|od1=+- od0 21600000 0|od2=?: od0 od0 od1|st0=+- stAng 0 od2|st1=+- st0 21600000 0|st2=?: st0 st0 st1|wtE=sin rw1 st2|htE=cos rh1 st2|dxE=cat2 rw1 htE wtE|dyE=sat2 rh1 htE wtE|xE=+- hc dxE 0|yE=+- vc dyE 0;turn adj2 0 maxAng - - - xA yA|turn adj4 0 21599999 - - - xE yE|turn adj3 0 21599999 adj1 0 maxAdj1 xF yF|turn - - - adj5 0 25000 xB yB
+leftRightRibbon;adj1=50000,adj2=50000,adj3=16667;a3=pin 0 adj3 33333|maxAdj1=+- 100000 0 a3|a1=pin 0 adj1 maxAdj1|w1=+- wd2 0 wd32|maxAdj2=*/ 100000 w1 ss|a2=pin 0 adj2 maxAdj2|x1=*/ ss a2 100000|x4=+- r 0 x1|dy1=*/ h a1 200000|dy2=*/ h a3 -200000|ly1=+- vc dy2 dy1|ly2=+- ly1 dy1 0|ly4=*/ ly2 2 1|ly3=+- ly4 0 ly1|ry2=+- b 0 ly3|x3=+- hc wd32 0;xy - - - adj1 0 maxAdj1 x4 ry2|xy adj2 0 maxAdj2 - - - x1 t|xy - - - adj3 0 33333 x3 ry2
+leftRightUpArrow;adj1=25000,adj2=25000,adj3=25000;a2=pin 0 adj2 50000|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|q1=+- 100000 0 maxAdj1|maxAdj3=*/ q1 1 2|a3=pin 0 adj3 maxAdj3|x1=*/ ss a3 100000|dx2=*/ ss a2 100000|x2=+- hc 0 dx2|dx3=*/ ss a1 200000|x3=+- hc 0 dx3;xy adj1 0 maxAdj1 - - - x3 x1|xy adj2 0 50000 - - - x2 t|xy - - - adj3 0 maxAdj3 r x1
+leftUpArrow;adj1=25000,adj2=25000,adj3=25000;a2=pin 0 adj2 50000|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=+- 100000 0 maxAdj1|a3=pin 0 adj3 maxAdj3|x1=*/ ss a3 100000|dx2=*/ ss a2 50000|x2=+- r 0 dx2|dx4=*/ ss a2 100000|x4=+- r 0 dx4|y4=+- b 0 dx4|dx3=*/ ss a1 200000|x3=+- x4 0 dx3|y3=+- y4 0 dx3;xy - - - adj1 0 maxAdj1 x3 y3|xy adj2 0 50000 - - - x2 t|xy - - - adj3 0 maxAdj3 x3 x1
+lightningBolt;;;
+line;;;
+lineInv;;;
+mathDivide;adj1=23520,adj2=5880,adj3=11760;a1=pin 1000 adj1 36745|ma1=+- 0 0 a1|ma3h=+/ 73490 ma1 4|ma3w=*/ 36745 w h|maxAdj3=min ma3h ma3w|a3=pin 1000 adj3 maxAdj3|m4a3=*/ -4 a3 1|maxAdj2=+- 73490 m4a3 a1|a2=pin 0 adj2 maxAdj2|dy1=*/ h a1 200000|yg=*/ h a2 100000|rad=*/ h a3 100000|y3=+- vc 0 dy1|a=+- yg rad 0|y2=+- y3 0 a|x2=+- hc 0 rad;xy - - - adj1 1000 36745 l y3|xy - - - adj2 0 maxAdj2 r y2|xy adj3 1000 maxAdj3 - - - x2 t
+mathEqual;adj1=23520,adj2=11760;a1=pin 0 adj1 36745|2a1=*/ a1 2 1|mAdj2=+- 100000 0 2a1|a2=pin 0 adj2 mAdj2|dy1=*/ h a1 100000|dy2=*/ h a2 200000|y2=+- vc 0 dy2|y1=+- y2 0 dy1;xy - - - adj1 0 36745 l y1|xy - - - adj2 0 mAdj2 r y2
+mathMinus;adj1=23520;a1=pin 0 adj1 100000|dy1=*/ h a1 200000|y1=+- vc 0 dy1;xy - - - adj1 0 100000 l y1
+mathMultiply;adj1=23520;a1=pin 0 adj1 51965|th=*/ ss a1 100000;xy - - - adj1 0 51965 l th
+mathNotEqual;adj1=23520,adj2=6600000,adj3=11760;a1=pin 0 adj1 50000|crAng=pin 4200000 adj2 6600000|2a1=*/ a1 2 1|maxAdj3=+- 100000 0 2a1|a3=pin 0 adj3 maxAdj3|dy1=*/ h a1 100000|dy2=*/ h a3 200000|y2=+- vc 0 dy2|y1=+- y2 0 dy1|cadj2=+- crAng 0 cd4|xadj2=tan hd2 cadj2|len=mod xadj2 hd2 0|bhw=*/ len dy1 hd2|bhw2=*/ bhw 1 2|x7=+- hc xadj2 bhw2|rx7=+- x7 bhw 0|dx7=*/ dy1 hd2 len|lxt=+- rx7 0 dx7|lx=?: cadj2 x7 lxt;xy - - - adj1 0 50000 l y1|turn adj2 4200000 6600000 - - - lx t|xy - - - adj3 0 maxAdj3 r y2
+mathPlus;adj1=23520;a1=pin 0 adj1 73490|dx2=*/ ss a1 200000|y2=+- vc 0 dx2;xy - - - adj1 0 73490 l y2
+moon;adj=50000;a=pin 0 adj 87500|g0=*/ ss a 100000|g0w=*/ g0 w ss;xy adj 0 87500 - - - g0w vc
+nonIsoscelesTrapezoid;adj1=25000,adj2=25000;maxAdj=*/ 50000 w ss|a1=pin 0 adj1 maxAdj|a2=pin 0 adj2 maxAdj|x2=*/ ss a1 100000|dx3=*/ ss a2 100000|x3=+- r 0 dx3;xy adj1 0 maxAdj - - - x2 t|xy adj2 0 maxAdj - - - x3 t
+noSmoking;adj=18750;a=pin 0 adj 50000|dr=*/ ss a 100000;turn - - - adj 0 50000 dr vc
+notchedRightArrow;adj1=50000,adj2=50000;maxAdj2=*/ 100000 w ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|dx2=*/ ss a2 100000|x2=+- r 0 dx2|dy1=*/ h a1 200000|y1=+- vc 0 dy1;xy - - - adj1 0 100000 r y1|xy adj2 0 maxAdj2 - - - x2 t
+octagon;adj=29289;a=pin 0 adj 50000|x1=*/ ss a 100000;xy adj 0 50000 - - - x1 t
+parallelogram;adj=25000;maxAdj=*/ 100000 w ss|a=pin 0 adj maxAdj|x2=*/ ss a 100000;xy adj 0 maxAdj - - - x2 t
+pentagon;hf=105146,vf=110557;;
+pie;adj1=0,adj2=16200000;stAng=pin 0 adj1 21599999|enAng=pin 0 adj2 21599999|wt1=sin wd2 stAng|ht1=cos hd2 stAng|dx1=cat2 wd2 ht1 wt1|dy1=sat2 hd2 ht1 wt1|x1=+- hc dx1 0|y1=+- vc dy1 0|wt2=sin wd2 enAng|ht2=cos hd2 enAng|dx2=cat2 wd2 ht2 wt2|dy2=sat2 hd2 ht2 wt2|x2=+- hc dx2 0|y2=+- vc dy2 0;turn adj1 0 21599999 - - - x1 y1|turn adj2 0 21599999 - - - x2 y2
+pieWedge;;;
+plaque;adj=16667;a=pin 0 adj 50000|x1=*/ ss a 100000;xy adj 0 50000 - - - x1 t
+plaqueTabs;;;
+plus;adj=25000;a=pin 0 adj 50000|x1=*/ ss a 100000;xy adj 0 50000 - - - x1 t
+quadArrow;adj1=22500,adj2=22500,adj3=22500;a2=pin 0 adj2 50000|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|q1=+- 100000 0 maxAdj1|maxAdj3=*/ q1 1 2|a3=pin 0 adj3 maxAdj3|x1=*/ ss a3 100000|dx2=*/ ss a2 100000|x2=+- hc 0 dx2|dx3=*/ ss a1 200000|x3=+- hc 0 dx3;xy adj1 0 maxAdj1 - - - x3 x1|xy adj2 0 50000 - - - x2 t|xy - - - adj3 0 maxAdj3 r x1
+quadArrowCallout;adj1=18515,adj2=18515,adj3=18515,adj4=48123;a2=pin 0 adj2 50000|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=+- 50000 0 a2|a3=pin 0 adj3 maxAdj3|q2=*/ a3 2 1|maxAdj4=+- 100000 0 q2|a4=pin a1 adj4 maxAdj4|dx2=*/ ss a2 100000|dx3=*/ ss a1 200000|ah=*/ ss a3 100000|dy1=*/ h a4 200000|x3=+- hc 0 dx2|x4=+- hc 0 dx3|y2=+- vc 0 dy1;xy adj1 0 maxAdj1 - - - x4 ah|xy adj2 0 50000 - - - x3 t|xy - - - adj3 0 maxAdj3 r ah|xy - - - adj4 a1 maxAdj4 l y2
+rect;;;
+ribbon;adj1=16667,adj2=50000;a1=pin 0 adj1 33333|a2=pin 25000 adj2 75000|dx2=*/ w a2 200000|x2=+- hc 0 dx2|y2=*/ h a1 100000;xy - - - adj1 0 33333 hc y2|xy adj2 25000 75000 - - - x2 t
+ribbon2;adj1=16667,adj2=50000;a1=pin 0 adj1 33333|a2=pin 25000 adj2 75000|dx2=*/ w a2 200000|x2=+- hc 0 dx2|dy2=*/ h a1 100000|y2=+- b 0 dy2;xy - - - adj1 0 33333 hc y2|xy adj2 25000 75000 - - - x2 b
+rightArrow;adj1=50000,adj2=50000;maxAdj2=*/ 100000 w ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|dx1=*/ ss a2 100000|x1=+- r 0 dx1|dy1=*/ h a1 200000|y1=+- vc 0 dy1;xy - - - adj1 0 100000 l y1|xy adj2 0 maxAdj2 - - - x1 t
+rightArrowCallout;adj1=25000,adj2=25000,adj3=25000,adj4=64977;maxAdj2=*/ 50000 h ss|a2=pin 0 adj2 maxAdj2|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=*/ 100000 w ss|a3=pin 0 adj3 maxAdj3|q2=*/ a3 ss w|maxAdj4=+- 100000 0 q2|a4=pin 0 adj4 maxAdj4|dy1=*/ ss a2 100000|dy2=*/ ss a1 200000|y1=+- vc 0 dy1|y2=+- vc 0 dy2|dx3=*/ ss a3 100000|x3=+- r 0 dx3|x2=*/ w a4 100000;xy - - - adj1 0 maxAdj1 x3 y2|xy - - - adj2 0 maxAdj2 r y1|xy adj3 0 maxAdj3 - - - x3 t|xy adj4 0 maxAdj4 - - - x2 b
+rightBrace;adj1=8333,adj2=50000;a2=pin 0 adj2 100000|q1=+- 100000 0 a2|q2=min q1 a2|q3=*/ q2 1 2|maxAdj1=*/ q3 h ss|a1=pin 0 adj1 maxAdj1|y1=*/ ss a1 100000|y3=*/ h a2 100000;xy - - - adj1 0 maxAdj1 hc y1|xy - - - adj2 0 100000 r y3
+rightBracket;adj=8333;maxAdj=*/ 50000 h ss|a=pin 0 adj maxAdj|y1=*/ ss a 100000;xy - - - adj 0 maxAdj r y1
+round1Rect;adj=16667;a=pin 0 adj 50000|dx1=*/ ss a 100000|x1=+- r 0 dx1;xy adj 0 50000 - - - x1 t
+round2DiagRect;adj1=16667,adj2=0;a1=pin 0 adj1 50000|a2=pin 0 adj2 50000|x1=*/ ss a1 100000|a=*/ ss a2 100000|x2=+- r 0 a;xy adj1 0 50000 - - - x1 t|xy adj2 0 50000 - - - x2 t
+round2SameRect;adj1=16667,adj2=0;a1=pin 0 adj1 50000|a2=pin 0 adj2 50000|tx1=*/ ss a1 100000|tx2=+- r 0 tx1|bx1=*/ ss a2 100000;xy adj1 0 50000 - - - tx2 t|xy adj2 0 50000 - - - bx1 b
+roundRect;adj=16667;a=pin 0 adj 50000|x1=*/ ss a 100000;xy adj 0 50000 - - - x1 t
+rtTriangle;;;
+smileyFace;adj=4653;a=pin -4653 adj 4653|y3=*/ h 16515 21600|dy2=*/ h a 100000|y4=+- y3 dy2 0;xy - - - adj -4653 4653 hc y4
+snip1Rect;adj=16667;a=pin 0 adj 50000|dx1=*/ ss a 100000|x1=+- r 0 dx1;xy adj 0 50000 - - - x1 t
+snip2DiagRect;adj1=0,adj2=16667;a1=pin 0 adj1 50000|a2=pin 0 adj2 50000|lx1=*/ ss a1 100000|rx1=*/ ss a2 100000|rx2=+- r 0 rx1;xy adj1 0 50000 - - - lx1 t|xy adj2 0 50000 - - - rx2 t
+snip2SameRect;adj1=16667,adj2=0;a1=pin 0 adj1 50000|a2=pin 0 adj2 50000|tx1=*/ ss a1 100000|tx2=+- r 0 tx1|bx1=*/ ss a2 100000;xy adj1 0 50000 - - - tx2 t|xy adj2 0 50000 - - - bx1 b
+snipRoundRect;adj1=16667,adj2=16667;a1=pin 0 adj1 50000|a2=pin 0 adj2 50000|x1=*/ ss a1 100000|dx2=*/ ss a2 100000|x2=+- r 0 dx2;xy adj1 0 50000 - - - x1 t|xy adj2 0 50000 - - - x2 t
+squareTabs;;;
+star10;adj=42533,hf=105146;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star12;adj=37500;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star16;adj=37500;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star24;adj=37500;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star32;adj=37500;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star4;adj=12500;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star5;adj=19098,hf=105146,vf=110557;a=pin 0 adj 50000|shd2=*/ hd2 vf 100000|svc=*/ vc vf 100000|ihd2=*/ shd2 a 50000|yAdj=+- svc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star6;adj=28868,hf=115470;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star7;adj=34601,hf=102572,vf=105210;a=pin 0 adj 50000|shd2=*/ hd2 vf 100000|svc=*/ vc vf 100000|ihd2=*/ shd2 a 50000|yAdj=+- svc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+star8;adj=37500;a=pin 0 adj 50000|ihd2=*/ hd2 a 50000|yAdj=+- vc 0 ihd2;xy - - - adj 0 50000 hc yAdj
+straightConnector1;;;
+stripedRightArrow;adj1=50000,adj2=50000;maxAdj2=*/ 84375 w ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|dx5=*/ ss a2 100000|x5=+- r 0 dx5|dy1=*/ h a1 200000|y1=+- vc 0 dy1;xy - - - adj1 0 100000 l y1|xy adj2 0 maxAdj2 - - - x5 t
+sun;adj=25000;a=pin 12500 adj 46875|x19=*/ w a 100000;xy adj 12500 46875 - - - x19 vc
+swooshArrow;adj1=25000,adj2=16667;a1=pin 1 adj1 75000|maxAdj2=*/ 70000 w ss|a2=pin 0 adj2 maxAdj2|ad1=*/ h a1 100000|ad2=*/ ss a2 100000|xB=+- r 0 ad2|yB=+- t ssd8 0|alfa=*/ cd4 1 14|dx1=tan ad1 alfa|yF=+- yB ad1 0|xF=+- xB dx1 0;xy - - - adj1 1 75000 xF yF|xy adj2 0 maxAdj2 - - - xB yB
+teardrop;adj=100000;a=pin 0 adj 200000|r2=sqrt 2|tw=*/ wd2 r2 1|sw=*/ tw a 100000|dx1=cos sw 2700000|x1=+- hc dx1 0;xy adj 0 200000 - - - x1 t
+trapezoid;adj=25000;maxAdj=*/ 50000 w ss|a=pin 0 adj maxAdj|x2=*/ ss a 100000;xy adj 0 maxAdj - - - x2 t
+triangle;adj=50000;a=pin 0 adj 100000|x2=*/ w a 100000;xy adj 0 100000 - - - x2 t
+upArrowCallout;adj1=25000,adj2=25000,adj3=25000,adj4=64977;maxAdj2=*/ 50000 w ss|a2=pin 0 adj2 maxAdj2|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=*/ 100000 h ss|a3=pin 0 adj3 maxAdj3|q2=*/ a3 ss h|maxAdj4=+- 100000 0 q2|a4=pin 0 adj4 maxAdj4|dx1=*/ ss a2 100000|dx2=*/ ss a1 200000|x1=+- hc 0 dx1|x2=+- hc 0 dx2|y1=*/ ss a3 100000|dy2=*/ h a4 100000|y2=+- b 0 dy2;xy adj1 0 maxAdj1 - - - x2 y1|xy adj2 0 maxAdj2 - - - x1 t|xy - - - adj3 0 maxAdj3 r y1|xy - - - adj4 0 maxAdj4 l y2
+upDownArrow;adj1=50000,adj2=50000;maxAdj2=*/ 50000 h ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|y2=*/ ss a2 100000|y3=+- b 0 y2|dx1=*/ w a1 200000|x1=+- hc 0 dx1;xy adj1 0 100000 - - - x1 y3|xy - - - adj2 0 maxAdj2 l y2
+upArrow;adj1=50000,adj2=50000;maxAdj2=*/ 100000 h ss|a1=pin 0 adj1 100000|a2=pin 0 adj2 maxAdj2|dy2=*/ ss a2 100000|y2=+- t dy2 0|dx1=*/ w a1 200000|x1=+- hc 0 dx1;xy adj1 0 100000 - - - x1 b|xy - - - adj2 0 maxAdj2 l y2
+upDownArrowCallout;adj1=25000,adj2=25000,adj3=25000,adj4=48123;maxAdj2=*/ 50000 w ss|a2=pin 0 adj2 maxAdj2|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|maxAdj3=*/ 50000 h ss|a3=pin 0 adj3 maxAdj3|q2=*/ a3 ss hd2|maxAdj4=+- 100000 0 q2|a4=pin 0 adj4 maxAdj4|dx1=*/ ss a2 100000|dx2=*/ ss a1 200000|x1=+- hc 0 dx1|x2=+- hc 0 dx2|y1=*/ ss a3 100000|dy2=*/ h a4 200000|y2=+- vc 0 dy2;xy adj1 0 maxAdj1 - - - x2 y1|xy adj2 0 maxAdj2 - - - x1 t|xy - - - adj3 0 maxAdj3 r y1|xy - - - adj4 0 maxAdj4 l y2
+uturnArrow;adj1=25000,adj2=25000,adj3=25000,adj4=43750,adj5=75000;a2=pin 0 adj2 25000|maxAdj1=*/ a2 2 1|a1=pin 0 adj1 maxAdj1|q2=*/ a1 ss h|q3=+- 100000 0 q2|maxAdj3=*/ q3 h ss|a3=pin 0 adj3 maxAdj3|q1=+- a3 a1 0|minAdj5=*/ q1 ss h|a5=pin minAdj5 adj5 100000|th=*/ ss a1 100000|aw2=*/ ss a2 100000|th2=*/ th 1 2|dh2=+- aw2 0 th2|y5=*/ h a5 100000|ah=*/ ss a3 100000|y4=+- y5 0 ah|x9=+- r 0 dh2|bw=*/ x9 1 2|bs=min bw y4|maxAdj4=*/ bs 100000 ss|a4=pin 0 adj4 maxAdj4|bd=*/ ss a4 100000|x8=+- r 0 aw2|x6=+- x8 0 aw2;xy adj1 0 maxAdj1 - - - th b|xy adj2 0 25000 - - - x6 b|xy - - - adj3 0 maxAdj3 x6 y4|xy adj4 0 maxAdj4 - - - bd t|xy - - - adj5 minAdj5 100000 r y5
+verticalScroll;adj=12500;a=pin 0 adj 25000|ch=*/ ss a 100000;xy - - - adj 0 25000 l ch
+wave;adj1=12500,adj2=0;a1=pin 0 adj1 20000|a2=pin -10000 adj2 10000|y1=*/ h a1 100000|dx1=*/ w a2 100000|xAdj=+- hc dx1 0;xy - - - adj1 0 20000 l y1|xy adj2 -10000 10000 - - - xAdj b
+wedgeEllipseCallout;adj1=-20833,adj2=62500;dxPos=*/ w adj1 100000|dyPos=*/ h adj2 100000|xPos=+- hc dxPos 0|yPos=+- vc dyPos 0;xy adj1 -2147483647 2147483647 adj2 -2147483647 2147483647 xPos yPos
+wedgeRectCallout;adj1=-20833,adj2=62500;dxPos=*/ w adj1 100000|dyPos=*/ h adj2 100000|xPos=+- hc dxPos 0|yPos=+- vc dyPos 0;xy adj1 -2147483647 2147483647 adj2 -2147483647 2147483647 xPos yPos
+wedgeRoundRectCallout;adj1=-20833,adj2=62500,adj3=16667;dxPos=*/ w adj1 100000|dyPos=*/ h adj2 100000|xPos=+- hc dxPos 0|yPos=+- vc dyPos 0;xy adj1 -2147483647 2147483647 adj2 -2147483647 2147483647 xPos yPos

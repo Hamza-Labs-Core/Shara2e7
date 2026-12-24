@@ -10,7 +10,7 @@ use crate::{
     edit::{
         EditableSlide, ElementKind, Flip, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
-        ShapeKind, SlideElement, TextParagraph, valid_paragraphs,
+        Ready, ShapeKind, SlideElement, TextFrame, TextParagraph, valid_paragraphs,
     },
     keep::{
         ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
@@ -68,6 +68,7 @@ pub(crate) fn worn(
     slide: &str,
     object: N,
     lines: Option<&[TextParagraph]>,
+    (now, was): (&TextFrame, &TextFrame),
 ) -> Result<crate::keep::Worn> {
     let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
     let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
@@ -78,7 +79,7 @@ pub(crate) fn worn(
     let none = object.document().root();
     let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
     let bodies = chain.map(|n| n.child("txBody"));
-    Ok(crate::keep::worn(bodies, style, lines))
+    Ok(crate::keep::worn(bodies, style, lines, now.changes(was)))
 }
 
 /// The row and the column of a cell, and how many of them the table has.
@@ -174,6 +175,7 @@ pub(crate) fn layout(deck: &Deck, path: &str) -> Result<Layout> {
         .into_iter()
         .find(Node::is_element);
     Ok(Layout {
+        theme: Default::default(),
         deck: deck.clone(),
         path: path.into(),
         background: bg.map_or([255; 4], |bg| ground(&theme, bg)),
@@ -265,6 +267,7 @@ impl<'a> Reader<'a> {
                 rotation_deg = rotation_deg.rem_euclid(360.);
             }
         }
+        let text_frame = TextFrame::read(&chain.0.map(|n| n.child("txBody").child("bodyPr")));
         let kind = if hidden {
             None
         } else {
@@ -282,11 +285,18 @@ impl<'a> Reader<'a> {
                 hidden,
             }
         });
+        let joints = n.child("nvCxnSpPr").child("cNvCxnSpPr");
+        let holds = ["stCxn", "endCxn"].map(|end| {
+            let to = Some(joints.child(end)).filter(Node::is_element)?;
+            Some((to.a("id").to_owned(), to.a("idx").parse().ok()?))
+        });
+        let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
         self.elements.push(SlideElement {
             id: 0,
             bounds,
             rotation_deg,
             flip,
+            text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
                 deck: self.deck.clone(),
@@ -295,9 +305,14 @@ impl<'a> Reader<'a> {
                 bounds,
                 rotation_deg,
                 flip,
+                text_frame,
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),
+                number: n.find("cNvPr").a("id").to_owned(),
+                holds,
+                one_form: locks.yes("noChangeShapeType"),
+                no_handles: locks.yes("noAdjustHandles"),
             }),
             kind,
             keep_look: false,
@@ -390,19 +405,18 @@ impl<'a> Reader<'a> {
                         .flatten()
                         .map(|color| (color, 1.))
                 };
+                let bare = fill.is_none() && stroke.is_none();
+                let ready = first(&props, "prstGeom");
                 let shape = if first(&props, "custGeom").is_element() {
                     ShapeKind::Other
-                } else {
-                    match first(&props, "prstGeom").a("prst") {
-                        "" | "rect" if fill.is_none() && stroke.is_none() => ShapeKind::TextBox,
-                        "" | "rect" => ShapeKind::Rect,
-                        "ellipse" => ShapeKind::Ellipse,
-                        "roundRect" => ShapeKind::RoundRect,
-                        "diamond" => ShapeKind::Diamond,
-                        "line" => ShapeKind::Line,
-                        "rightArrow" => ShapeKind::Arrow,
-                        _ => ShapeKind::Other,
+                } else if ready.a("prst").is_empty() {
+                    if bare {
+                        ShapeKind::TextBox
+                    } else {
+                        ShapeKind::Rect
                     }
+                } else {
+                    Ready::read(ready).map_or(ShapeKind::Other, |shape| ShapeKind::of(shape, bare))
                 };
                 let paragraphs = paragraphs(
                     self.theme,
@@ -553,6 +567,7 @@ impl PptxSource {
             background,
             elements,
             origin: Origin::of(SlideOrigin {
+                theme: Default::default(),
                 deck: deck.clone(),
                 path: path.into(),
                 hidden,

@@ -23,8 +23,10 @@ mod paint;
 mod paragraph;
 mod ppt;
 pub mod proofing;
+mod ready_shapes;
 pub mod recovery;
 mod spacing;
+pub mod text_frame;
 mod typography;
 pub mod write;
 #[doc(hidden)]

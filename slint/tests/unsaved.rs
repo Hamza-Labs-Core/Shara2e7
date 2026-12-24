@@ -125,6 +125,51 @@ fn quitting_asks_like_the_close_button() {
     assert!(!ui.window().is_visible());
 }
 
+/// The window can close while a menu is open, with Alt+F4 or from the taskbar.
+#[test]
+fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
+    let (dir, ui) = changed("plan.pptx");
+    ui.set_inspector_open(true);
+    let place = text(&dir.path().join("plan.pptx"));
+    assert!(ui.invoke_save_over(place, false) && !ui.get_dirty());
+    assert!(ui.get_selection().boxed);
+    let menu = || {
+        ElementHandle::find_by_accessible_label(&ui, "Top margin (cm)").any(|e| e.size().width > 0.)
+    };
+    let type_in = |value: &str| {
+        ElementHandle::find_by_accessible_label(&ui, "Text box settings")
+            .find(|e| e.size().width > 0.)
+            .expect("the button of the menu")
+            .invoke_accessible_default_action();
+        wait(1);
+        assert!(menu());
+        press(&ui, Key::Tab);
+        for c in value.chars() {
+            let text = SharedString::from(c);
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        wait(1);
+    };
+    type_in("1");
+    assert!(!ui.get_dirty(), "the value still waits in the menu");
+    close(&ui);
+    assert_eq!(ui.get_selection().margin_top, "1");
+    assert!(!menu(), "nothing stays over the question");
+    press(&ui, Key::Escape);
+    assert!(!ui.get_unsaved_open() && ui.get_dirty());
+    // A value that cannot be used holds the window, and says why.
+    type_in("far");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+    assert_eq!(ui.get_error(), "Type centimeters from 0 to 55.88.");
+    assert_eq!(ui.get_selection().margin_top, "1");
+    close(&ui);
+}
+
 /// The window of the system can answer when the question is open already.
 #[test]
 fn a_picture_that_comes_late_changes_nothing_behind_the_question() {

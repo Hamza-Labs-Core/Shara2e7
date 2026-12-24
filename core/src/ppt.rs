@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::edit::Ready;
 use paint::{Theme, picture, shape};
+use text_frame::{TextFrame, Turn};
 mod editable;
 mod headings;
 mod keep;
@@ -527,7 +529,7 @@ pub(crate) fn first<'a>(nodes: &[N<'a>], name: &str) -> N<'a> {
         .find(Node::is_element)
         .unwrap_or(nodes[0].document().root())
 }
-fn attr<'a>(nodes: &[N<'a>], name: &str) -> &'a str {
+pub(crate) fn attr<'a>(nodes: &[N<'a>], name: &str) -> &'a str {
     nodes
         .iter()
         .map(|n| n.a(name))
@@ -882,10 +884,17 @@ impl ContextP<'_> {
                             _ => "otherStyle",
                         });
                         text_start = Some(s.page.items.len());
+                        let mut area = Ready::read(geom).map_or(b, |shape| shape.text_area(b));
+                        // Text is not mirrored with its shape: it only turns,
+                        // and has the room where the mirrored shape has it.
+                        let whole = parent.pre_concat(tr);
+                        if whole.sx * whole.sy - whole.kx * whole.ky < 0. {
+                            area.x = 2. * cx - area.x - area.w;
+                        }
                         self.text(
                             chain.map(|c| c.child("txBody")),
                             style,
-                            b,
+                            area,
                             s,
                             budget,
                             n.child("style").child("fontRef"),
@@ -970,7 +979,7 @@ impl ContextP<'_> {
         &self,
         bodies: [N; 3],
         style: N,
-        mut b: Box2,
+        b: Box2,
         s: &mut Slide,
         budget: &mut Budget,
         font_ref: N,
@@ -989,22 +998,23 @@ impl ContextP<'_> {
             })
             .unwrap_or(bodies[0].document().root());
         let scale = (auto.num("fontScale", 100000.) / 100000.).clamp(0.01, 1.);
-        let inset = |k, d| {
-            cell.num(
-                match k {
-                    "lIns" => "marL",
-                    "rIns" => "marR",
-                    "tIns" => "marT",
-                    _ => "marB",
-                },
-                number(attr(&bp, k), d),
-            ) / 9525.
-        };
-        let (l, t) = (inset("lIns", 91440.), inset("tIns", 45720.));
-        b.x += l;
-        b.y += t;
-        b.w -= l + inset("rIns", 91440.);
-        b.h -= t + inset("bIns", 45720.);
+        let mut frame = TextFrame::read(&bp);
+        if cell.is_element() {
+            for (emu, name) in frame
+                .margins
+                .iter_mut()
+                .zip(["marL", "marT", "marR", "marB"])
+            {
+                *emu = cell.num(name, *emu as f32) as i32;
+            }
+            frame.turn = Turn::None;
+        }
+        // It goes down as Latin and Arabic letters do in upright text.
+        if frame.turn == Turn::Other && attr(&bp, "vert") == "eaVert" {
+            frame.turn = Turn::Clockwise;
+        }
+        let area = frame.area(b);
+        let (first_item, first_line) = (s.page.items.len(), s.lines.len());
         let mut counts = lists::Counts::default();
         let mut paras = vec![];
         for para in bodies[0].children().filter(|p| p.tag() == "p") {
@@ -1185,9 +1195,12 @@ impl ContextP<'_> {
         }
         typography::layout(
             s,
-            b,
+            area,
             paras,
-            (number(attr(&bp, "numCol"), 1.) as usize).clamp(1, 16),
+            typography::Columns {
+                centered: !cell.is_element() && matches!(attr(&bp, "anchorCtr"), "1" | "true"),
+                ..typography::Columns::of(&frame)
+            },
             if cell.a("anchor").is_empty() {
                 attr(&bp, "anchor")
             } else {
@@ -1195,6 +1208,19 @@ impl ContextP<'_> {
             },
             budget,
         )?;
+        if frame.lies() {
+            let (cx, cy) = area.center();
+            let angle = if frame.turn == Turn::Clockwise {
+                90.
+            } else {
+                270.
+            };
+            let turn = Transform::from_rotate_at(angle, cx, cy);
+            group(s, first_item, turn);
+            for line in &mut s.lines[first_line..] {
+                line.turn(turn);
+            }
+        }
         Ok(())
     }
 

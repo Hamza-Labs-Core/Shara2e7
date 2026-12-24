@@ -74,6 +74,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         }
         // A number that is typed and can be used belongs to the work.
         ui.invoke_settle_typed();
+        ui.invoke_settle_menus();
         shared.borrow_mut().copy_now(&ui);
     });
     let shared = state.clone();

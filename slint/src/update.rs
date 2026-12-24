@@ -1041,7 +1041,7 @@ impl UpdateHost for EditorWindow {
     fn settle(&self) -> bool {
         self.invoke_end_show();
         self.invoke_close_dialogs();
-        if self.invoke_settle_typed() {
+        if self.invoke_settle_typed() && self.invoke_settle_menus() {
             return true;
         }
         self.set_error(

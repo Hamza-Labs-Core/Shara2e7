@@ -5,7 +5,7 @@
 use crate::{
     Parts,
     edit::{
-        Crop, DeckSession, EditableSlide, ElementKind, Flip, ShapeKind, SlideElement, TextAlign,
+        Crop, DeckSession, EditableSlide, ElementKind, Flip, Ready, SlideElement, TextAlign,
         TextParagraph, TextRun,
     },
     keep::{NS_A, NS_P, NS_R, assemble, escape},
@@ -653,17 +653,11 @@ pub(crate) fn append_element_xml(
             paragraphs,
         } => {
             *nodes = nodes.saturating_add(24);
-            let prst = match shape {
-                ShapeKind::TextBox | ShapeKind::Rect | ShapeKind::Other => "rect",
-                ShapeKind::RoundRect => "roundRect",
-                ShapeKind::Ellipse => "ellipse",
-                ShapeKind::Diamond => "diamond",
-                ShapeKind::Line => "line",
-                ShapeKind::Arrow => "rightArrow",
-            };
+            let ready = shape.ready().or_else(|| Ready::find("rect"));
+            let outline = ready.context("unknown shape")?.xml();
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom>"#
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
@@ -682,9 +676,15 @@ pub(crate) fn append_element_xml(
             }
             out.push_str("</p:spPr>");
             check_xml_budget(out, *nodes)?;
-            if !paragraphs.is_empty() {
-                out.push_str("<p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/>");
-                append_paragraphs_xml(out, nodes, paragraphs)?;
+            if !paragraphs.is_empty() || el.text_frame != Default::default() {
+                out.push_str("<p:txBody>");
+                out.push_str(&el.text_frame.xml());
+                out.push_str("<a:lstStyle/>");
+                if paragraphs.is_empty() {
+                    out.push_str("<a:p/>");
+                } else {
+                    append_paragraphs_xml(out, nodes, paragraphs)?;
+                }
                 out.push_str("</p:txBody>");
             }
             out.push_str("</p:sp>");
@@ -909,7 +909,7 @@ mod tests {
     use super::*;
     use crate::edit::{ImageFormat, SlideAspect};
     #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
-    use crate::edit::{SlideLayoutKind, TableCell, TableRow};
+    use crate::edit::{ShapeKind, SlideLayoutKind, TableCell, TableRow};
     use rosoom_core::Box2;
 
     fn tiny_png() -> Vec<u8> {

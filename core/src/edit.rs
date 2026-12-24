@@ -22,14 +22,18 @@ mod guides;
 mod part;
 mod picture;
 mod proof;
+mod ready;
 mod table;
+mod text_box;
 pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
     numbers, put_in, same_words, toggle,
 };
 pub use crate::paragraph::{Space, Spacing};
 pub use crate::proofing::Proofing;
+pub use crate::ready_shapes::{Family, Named, Ready, families};
 pub use crate::spacing::can_space;
+pub use crate::text_frame::{Anchor, Fit, TextFrame, Turn};
 pub(crate) use arrange::frame_of;
 pub use arrange::{Align, Stack};
 pub use case::{Case, change_case, has_case, next_case};
@@ -646,9 +650,44 @@ pub enum ShapeKind {
     Diamond,
     Line,
     Arrow,
+    /// Any other ready shape, or one of these after its handles were used.
+    Ready(Ready),
     /// An outline of the opened file this editor does not draw itself. Its
     /// colours and text can be changed.
     Other,
+}
+
+impl ShapeKind {
+    /// The ready shape it is. None for an outline of the opened file.
+    pub fn ready(self) -> Option<Ready> {
+        Ready::find(match self {
+            Self::TextBox | Self::Rect => "rect",
+            Self::RoundRect => "roundRect",
+            Self::Ellipse => "ellipse",
+            Self::Diamond => "diamond",
+            Self::Line => "line",
+            Self::Arrow => "rightArrow",
+            Self::Ready(shape) => return Some(shape),
+            Self::Other => return None,
+        })
+    }
+
+    /// `bare`: it has no fill and no outline, so a rectangle is a text box.
+    pub(crate) fn of(shape: Ready, bare: bool) -> Self {
+        if shape != shape.usual() {
+            return Self::Ready(shape);
+        }
+        match shape.id() {
+            "rect" if bare => Self::TextBox,
+            "rect" => Self::Rect,
+            "roundRect" => Self::RoundRect,
+            "ellipse" => Self::Ellipse,
+            "diamond" => Self::Diamond,
+            "line" => Self::Line,
+            "rightArrow" => Self::Arrow,
+            _ => Self::Ready(shape),
+        }
+    }
 }
 
 /// Which cell a cell of a table is merged into.
@@ -917,6 +956,8 @@ pub struct SlideElement {
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub flip: Flip,
+    /// How its text stands in it. Only shapes have one.
+    pub text_frame: TextFrame,
     /// The groups the element is in, from the outermost to its own. Elements
     /// of a group are next to each other in the order of the slide.
     pub groups: Vec<u64>,
@@ -1229,6 +1270,7 @@ impl DeckSession {
                     let new = session.slides[i].element_mut(id)?;
                     new.rotation_deg = el.rotation_deg;
                     new.flip = el.flip;
+                    new.text_frame = el.text_frame;
                     new.groups = el.groups;
                 }
                 Ok(())
@@ -1604,6 +1646,7 @@ impl DeckSession {
                 bounds,
                 rotation_deg: 0.,
                 flip: Flip::default(),
+                text_frame: TextFrame::default(),
                 groups: vec![],
                 kind,
                 origin: Origin::default(),
@@ -1740,7 +1783,18 @@ impl DeckSession {
             validate_bounds(final_bounds)?;
             Some((final_bounds, new_cols, new_heights))
         } else {
-            None
+            let slide = &mut self.slides[slide_index];
+            let el = slide.element_mut(id)?;
+            let was = el.clone();
+            el.bounds = bounds;
+            slide.refit(&was);
+            let now = std::mem::replace(slide.element_mut(id)?, was.clone());
+            // The height of a box that goes by its text is not up to anybody.
+            if now != was || bounds == was.bounds {
+                self.push_undo();
+                *self.slides[slide_index].element_mut(id)? = now;
+            }
+            return Ok(());
         };
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
@@ -1755,8 +1809,6 @@ impl DeckSession {
                     row.height = h;
                 }
             }
-        } else {
-            el.bounds = bounds;
         }
         Ok(())
     }
@@ -1881,12 +1933,14 @@ impl DeckSession {
             "deck text budget exceeded"
         );
         self.push_undo();
+        let was = self.slides[slide_index].element_mut(id)?.clone();
         if let ElementKind::Shape {
             paragraphs: dst, ..
         } = &mut self.slides[slide_index].element_mut(id)?.kind
         {
             *dst = paragraphs;
         }
+        self.slides[slide_index].refit(&was);
         Ok(())
     }
 
@@ -2069,6 +2123,7 @@ impl DeckSession {
             bounds,
             rotation_deg: 0.0,
             flip: Flip::default(),
+            text_frame: TextFrame::default(),
             groups: vec![],
             origin: Origin::default(),
             keep_look: false,

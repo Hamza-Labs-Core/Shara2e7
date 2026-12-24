@@ -6,9 +6,9 @@ use crate::ParagraphFormat;
 use shara2e7_core::edit::Space;
 
 /// EMU in a centimeter.
-const CENTIMETER: f32 = 360_000.;
+pub(super) const CENTIMETER: f32 = 360_000.;
 /// As far as PowerPoint puts a text: 22 inches.
-const FURTHEST: f32 = 55.88;
+pub(super) const FURTHEST: f32 = 55.88;
 const MOST_POINTS: f32 = 1584.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -21,7 +21,7 @@ enum Kind {
 }
 
 /// Up to two digits after the point, and none that say nothing.
-fn short(value: f32) -> String {
+pub(super) fn short(value: f32) -> String {
     let value = (value * 100.).round() / 100.;
     // Not a zero below zero.
     format!("{}", if value == 0. { 0. } else { value })
@@ -99,7 +99,7 @@ fn grouped(number: &str) -> Option<String> {
 }
 
 /// The number and the unit after it, in the digits of any keyboard.
-fn number(text: &str) -> Option<(f32, String)> {
+pub(super) fn number(text: &str) -> Option<(f32, String)> {
     let clean = |c| match c {
         '٫' => '.',
         '٬' => ',',
@@ -200,7 +200,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 && !ui.get_presenting()
                 && ui.invoke_flush()
         };
-        let (Some(ui), Some(kind)) = (weak.upgrade().filter(open), Kind::find(&kind)) else {
+        let Some(ui) = weak.upgrade().filter(open) else {
+            return SharedString::default();
+        };
+        if let Some(kind) = kind.strip_prefix("box-") {
+            return text_box::apply(&ui, &shared, kind, &value);
+        }
+        let Some(kind) = Kind::find(&kind) else {
             return SharedString::default();
         };
         let rtl = ui.get_ui_rtl();

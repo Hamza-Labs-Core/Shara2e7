@@ -567,7 +567,7 @@ pub fn shape(
         .filter_map(|n| Some((n.a("name"), n.a("fmla").strip_prefix("val ")?.parse().ok()?)))
         .take(32)
         .collect::<Vec<_>>();
-    for mut s in preset(if name.is_empty() { "rect" } else { name }, b, &adj)
+    for mut s in crate::ready_shapes::layers(if name.is_empty() { "rect" } else { name }, b, &adj)
         .or_else(|_| preset("rect", b, &[]))?
     {
         if let Some(Fill::Solid(c)) = fill {

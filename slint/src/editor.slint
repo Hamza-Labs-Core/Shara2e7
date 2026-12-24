@@ -19,6 +19,8 @@ import { Ruler, GuideLine, Measure } from "guides.slint";
 import { Letters, ListFormat } from "letters.slint";
 import { ListMenu } from "lists.slint";
 import { ParagraphFormat, ParagraphMenu } from "paragraph.slint";
+import { TextBoxMenu } from "text-box.slint";
+import { ReadyShapes, ShapeGallery, PulledShape, ShapeHandle } from "shapes.slint";
 import { Spelling, SpellCard } from "spelling.slint";
 import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
@@ -66,6 +68,12 @@ export struct Selection {
     // when it is not the same for all.
     // Lines can be of a height in points.
     lines: string, lines-exact: bool, before: string, after: string, indent: string, first-line: string,
+    // How text stands in its box: 0 top, 1 middle, 2 bottom, 3 another way;
+    // 0 it overflows, 1 it shrinks, 2 the box grows; 0 or 1 for wrapped lines;
+    // 0 not turned, 1 clockwise, 2 counterclockwise, 3 another way. -1 when it
+    // is not the same for all, and then the texts are empty.
+    boxed: bool, text-anchor: int, text-fit: int, text-wraps: int, text-turn: int, text-columns: string, text-gap: string,
+    margin-left: string, margin-top: string, margin-right: string, margin-bottom: string,
     // Above the line (1) or below it (-1), and with small or capital letters.
     raised: int, cased: bool,
     // The language of the Latin letters, whether the Arabic ones are Arabic,
@@ -91,6 +99,8 @@ export struct Selection {
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
     // Something kept as it was opened: what it is, and its name in the file.
     kept: Kept, kept-name: string,
+    // A shape that can get another form, the one it has, and its handles.
+    reshapable: bool, form: string, handles: int,
 }
 
 /// A line of the chosen table under the pointer: before a column (1), below a
@@ -779,14 +789,24 @@ export component EditorWindow inherits Window {
     in-out property <bool> window-active <=> Front.active;
     // Another app may have a new word in the dictionary.
     changed window-active => { if root.window-active { Spelling.run("look", ""); } }
+    function close-menus() {
+        titlebar.close-menus();
+        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
+    }
+    /// Before the window closes: no menu stays over the question, and what is
+    /// typed in one counts. False, with the reason in the window, when that
+    /// value cannot be used.
+    public function settle-menus() -> bool {
+        root.close-menus();
+        return root.apply-waiting();
+    }
     /// Help wants to open a page of the website. Another question of this
     /// window comes first. The keyboard stays where it is, so that the user
     /// goes on typing at the same place after the answer.
     public function ask-online(address: string) {
         root.help-waits = "";
         if root.update-installing { root.help-refused = true; return; }
-        titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close();
+        root.close-menus();
         if root.help-blocked { root.help-waits = address; return; }
         root.help-page = address;
         root.link = address;
@@ -831,6 +851,25 @@ export component EditorWindow inherits Window {
     // Not in the entries themselves: a screen reader's press ends together
     // with the menu, and the command would get lost.
     function choose(cmd: Command) { layouts.close(); shapes.close(); root.run(cmd); }
+    function insert-shape(id: string) {
+        shapes.close();
+        if root.locked { root.read-only-notice = root.read-only; return; }
+        root.leave-text(); ReadyShapes.insert(id);
+    }
+    function change-shape(id: string) {
+        reshapes.close();
+        if root.locked { root.read-only-notice = root.read-only; return; }
+        root.leave-text(); ReadyShapes.change(id);
+    }
+    function show-reshapes() {
+        if root.locked || !root.selection.reshapable { root.read-only-notice = root.read-only; return; }
+        root.leave-text();
+        root.inspector-open = true;
+        reshapes.show();
+    }
+    /// The handles that change the form of the chosen shape.
+    private property <bool> handles-shown: root.selection.handles > 0 && !root.selection.several && !root.locked
+        && !root.cropping && !root.inline-open && !root.presenting;
     function choose-case(cmd: Command) { cases.close(); root.format(cmd); }
     /// Give the lines with the caret, or all of them, another list.
     function format-list(what: string) {
@@ -839,12 +878,17 @@ export component EditorWindow inherits Window {
         if root.writing-in != 0 { root.resume(); }
     }
     /// A click outside of the menu applies what is typed in it.
-    private property <bool> paragraph-open: paragraphs.is-open;
+    private property <bool> paragraph-open: paragraphs.is-open || text-boxes.is-open;
     changed paragraph-open => {
-        if root.paragraph-open || ParagraphFormat.waiting-kind == "" { return; }
+        if !root.paragraph-open { root.apply-waiting(); }
+    }
+    function apply-waiting() -> bool {
+        if ParagraphFormat.waiting-kind == "" { return true; }
         root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
         ParagraphFormat.waiting-kind = "";
-        if root.paragraph-wrong != "" { root.error = root.paragraph-wrong; }
+        if root.paragraph-wrong == "" { return true; }
+        root.error = root.paragraph-wrong;
+        return false;
     }
     private property <string> paragraph-wrong;
     function space-lines(value: string) {
@@ -852,6 +896,19 @@ export component EditorWindow inherits Window {
         inline-input.tell();
         ParagraphFormat.apply("lines", value);
         if root.writing-in != 0 { root.resume(); }
+    }
+    /// Set how the text stands in the chosen boxes.
+    function set-box(kind: string, value: string) {
+        if root.locked || !root.selection.boxed { root.read-only-notice = root.read-only; return; }
+        inline-input.tell();
+        ParagraphFormat.apply(kind, value);
+        if root.writing-in != 0 { root.resume(); }
+    }
+    function show-box() {
+        if root.locked || !root.selection.boxed { root.read-only-notice = root.read-only; return; }
+        inline-input.tell();
+        root.inspector-open = true;
+        text-boxes.show();
     }
     callback tab-level(bool) -> bool;
     callback copy-list(bool) -> bool;
@@ -1022,6 +1079,13 @@ export component EditorWindow inherits Window {
         { id: 125, ar: "تباعد الأسطر: 1", en: "Line spacing: 1", keys: "" },
         { id: 126, ar: "تباعد الأسطر: 1.5", en: "Line spacing: 1.5", keys: "" },
         { id: 127, ar: "تباعد الأسطر: 2", en: "Line spacing: 2", keys: "" },
+        { id: 150, ar: "إعدادات مربع النص", en: "Text box settings", keys: "" },
+        { id: 151, ar: "النص في أعلى المربع", en: "Text at the top of the box", keys: "" },
+        { id: 152, ar: "النص في وسط المربع", en: "Text in the middle of the box", keys: "" },
+        { id: 153, ar: "النص في أسفل المربع", en: "Text at the bottom of the box", keys: "" },
+        { id: 154, ar: "ترك النص يتجاوز المربع", en: "Let the text overflow the box", keys: "" },
+        { id: 155, ar: "تصغير النص ليتّسع له المربع", en: "Shrink the text to fit the box", keys: "" },
+        { id: 156, ar: "تغيير ارتفاع المربع ليناسب النص", en: "Resize the box to fit the text", keys: "" },
         { id: 94, ar: "تباعد الأحرف: متقارب جدًا", en: "Letter spacing: very tight", keys: "" },
         { id: 95, ar: "تباعد الأحرف: متقارب", en: "Letter spacing: tight", keys: "" },
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
@@ -1063,6 +1127,9 @@ export component EditorWindow inherits Window {
         { id: 132, ar: "العرض نفسه", en: "Same width", keys: "" },
         { id: 133, ar: "الارتفاع نفسه", en: "Same height", keys: "" },
         { id: 134, ar: "الحجم نفسه", en: "Same size", keys: "" },
+        { id: 160, ar: "تغيير الشكل", en: "Change shape", keys: "" },
+        { id: 161, ar: "الانتقال إلى مقابض الشكل الصفراء", en: "Go to the yellow handles of the shape", keys: "" },
+        { id: 162, ar: "إدراج شكل: كل الأشكال", en: "Insert shape: all shapes", keys: "" },
         { id: 72, ar: "بحث", en: "Find", keys: "Ctrl+F" },
         { id: 73, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
         { id: 140, ar: "التدقيق الإملائي", en: "Check spelling", keys: "F7" },
@@ -1148,6 +1215,12 @@ export component EditorWindow inherits Window {
         else if id == 123 { if root.formattable { root.more-open = true; lists.show(); } }
         else if id == 124 { if root.formattable { root.more-open = true; paragraphs.show(); } }
         else if id == 125 { space-lines("1"); } else if id == 126 { space-lines("1.5"); } else if id == 127 { space-lines("2"); }
+        else if id == 160 { show-reshapes(); }
+        else if id == 161 { root.leave-text(); if root.handles-shown { handle-scope.held = 0; handle-scope.focus(); } }
+        else if id == 162 { if root.locked { root.read-only-notice = root.read-only; } else { shapes.show(); } }
+        else if id == 150 { show-box(); }
+        else if id >= 151 && id <= 153 { set-box("box-anchor", id - 151); }
+        else if id >= 154 && id <= 156 { set-box("box-fit", id - 154); }
         else if id == 140 { check-spelling(); } else if id == 141 { mark-spelling(); }
         else if id == 142 { choose-language("en-US"); } else if id == 143 { choose-language("en-GB"); }
         else if id == 144 { choose-language("ar-SA"); } else if id == 145 { choose-language("off"); }
@@ -1354,12 +1427,12 @@ export component EditorWindow inherits Window {
                 // searched for. A field that is not on the slide keeps it.
                 if e.text == Key.F3 && e.modifiers.shift && !root.finding && root.formattable { return reject; }
                 if e.text == Key.F3 { root.find-again(e.modifiers.shift ? -1 : 1); return accept; }
-                if e.text == Key.Escape && (drag.guide >= 0 || ruler-top.pulling || ruler-side.pulling) {
-                    drag.guide = -1; drag.let-go = true;
+                if e.text == Key.Escape && (drag.guide >= 0 || drag.yellow >= 0 || ruler-top.pulling || ruler-side.pulling) {
+                    drag.guide = -1; drag.yellow = -1; drag.let-go = true;
                     ruler-top.give-up(); ruler-side.give-up();
                     return accept;
                 }
-                if e.text == Key.Escape && guide-scope.has-focus { keys.focus(); return accept; }
+                if e.text == Key.Escape && (guide-scope.has-focus || handle-scope.has-focus) { keys.focus(); return accept; }
                 if e.text == Key.Escape && root.finding && !root.inline-open && !root.cropping { root.end-finding(); return accept; }
                 if e.text == Key.Escape { root.fonts-open = 0; root.cropping = false; root.leave-text(); return accept; }
                 return reject;
@@ -1583,18 +1656,13 @@ export component EditorWindow inherits Window {
                         }
                     }
                     shapes := PopupWindow {
-                        x: shape-button.x; y: 40px; width: 158px; height: 162px;
+                        x: max(0px, min(parent.width - self.width, root.ui-rtl ? shape-button.x + shape-button.width - self.width : shape-button.x)); y: 40px; width: 300px; height: 400px;
+                        close-policy: close-on-click-outside;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
+                            takes-focus: false;
                             close => { shapes.close(); }
-                            VerticalLayout {
-                                padding: 6px;
-                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل" : "Rectangle"; trigger => { root.choose(Command.rectangle); } }
-                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "مستطيل مستدير" : "Rounded rectangle"; trigger => { root.choose(Command.rounded); } }
-                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "بيضاوي" : "Ellipse"; trigger => { root.choose(Command.ellipse); } }
-                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "معيّن" : "Diamond"; trigger => { root.choose(Command.diamond); } }
-                                Tool { width: 146px; enabled: !root.locked; label: root.ui-rtl ? "سهم" : "Arrow"; trigger => { root.choose(Command.arrow); } }
-                            }
+                            ShapeGallery { picked(id) => { root.insert-shape(id); } }
                         }
                     }
                 }
@@ -1820,6 +1888,19 @@ export component EditorWindow inherits Window {
                             // The guide that is dragged, where it goes, and the
                             // one that a press would take.
                             property <int> guide: -1;
+                            // The yellow handle that is pulled, the shape it
+                            // gives, and the handle that a press would take.
+                            property <int> yellow: -1;
+                            property <bool> yellow-moved: yellow >= 0 && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 2px;
+                            // Where in the handle the pointer took it.
+                            property <float> grab-x;
+                            property <float> grab-y;
+                            property <float> yellow-x: (self.mouse-x - slide.x) / stage.unit - grab-x;
+                            property <float> yellow-y: (self.mouse-y - slide.y) / stage.unit - grab-y;
+                            property <PulledShape> pulled: yellow-moved
+                                ? ReadyShapes.pulled(yellow, yellow-x, yellow-y) : { lines: "", x: 0, y: 0 };
+                            property <int> near-yellow: root.handles-shown && self.has-hover && !self.pressed
+                                ? ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 1px / stage.unit) : -1;
                             // Escape ended the drag, and the button is still down.
                             property <bool> let-go;
                             property <bool> guide-upright;
@@ -1853,7 +1934,7 @@ export component EditorWindow inherits Window {
                                 self.lining.least, self.lining.most);
                             property <bool> line-dragged: self.lining.which != 0
                                 && abs(self.lining.which == 1 ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) > 2px;
-                            mouse-cursor: self.line-kind == 1 || self.guide-kind == 1 ? col-resize : self.line-kind == 2 || self.guide-kind == 2 ? row-resize : default;
+                            mouse-cursor: self.yellow >= 0 || self.near-yellow >= 0 ? pointer : self.line-kind == 1 || self.guide-kind == 1 ? col-resize : self.line-kind == 2 || self.guide-kind == 2 ? row-resize : default;
                             property <float> cosine: Math.cos(root.selection.angle * 1deg);
                             property <float> sine: Math.sin(root.selection.angle * 1deg);
                             // How far the pointer pulls each side, and how far it goes:
@@ -1877,7 +1958,7 @@ export component EditorWindow inherits Window {
                             property <float> rx: (local-x * cosine + local-y * sine);
                             property <float> ry: (local-y * cosine - local-x * sine);
                             pointer-event(e) => {
-                                if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; guide = -1; return; }
+                                if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; guide = -1; yellow = -1; return; }
                                 loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !root.cropping
                                     && Spelling.at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit) {
@@ -1885,13 +1966,22 @@ export component EditorWindow inherits Window {
                                     return;
                                 }
                                 if e.kind == PointerEventKind.down {
-                                    sweeping = false; adding = false; self.lining.which = 0; guide = -1; let-go = false;
+                                    sweeping = false; adding = false; self.lining.which = 0; guide = -1; yellow = -1; let-go = false;
                                     if !root.flush() { return; }
                                     keys.focus(); root.inline-open = false;
                                     self.start-x = root.pan-x; self.start-y = root.pan-y;
                                     self.hx = 0; self.hy = 0;
                                     linking = root.read-only || e.modifiers.control || e.modifiers.meta;
                                     if linking { moving = false; return; }
+                                    if root.handles-shown && !e.modifiers.shift && e.button == PointerEventButton.left {
+                                        yellow = ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 1px / stage.unit);
+                                        if yellow >= 0 {
+                                            grab-x = (self.mouse-x - slide.x) / stage.unit - ReadyShapes.handles[yellow].x;
+                                            grab-y = (self.mouse-y - slide.y) / stage.unit - ReadyShapes.handles[yellow].y;
+                                            moving = false;
+                                            return;
+                                        }
+                                    }
                                     if root.selection.active {
                                         if abs(abs(rx) - root.selection.w / 2) * stage.unit <= 6px &&
                                             (abs(ry) * stage.unit <= 6px || abs(abs(ry) - root.selection.h / 2) * stage.unit <= 6px) { self.hx = rx < 0 ? -1 : 1; }
@@ -1928,6 +2018,11 @@ export component EditorWindow inherits Window {
                                     }
                                     return;
                                 }
+                                if e.kind == PointerEventKind.up && yellow >= 0 {
+                                    if yellow-moved { ReadyShapes.pull(yellow, yellow-x, yellow-y); }
+                                    yellow = -1;
+                                    return;
+                                }
                                 if e.kind == PointerEventKind.up && guide >= 0 {
                                     // Off the slide, the guide goes.
                                     if guide-moved {
@@ -1961,16 +2056,16 @@ export component EditorWindow inherits Window {
                                     sweeping = false;
                                     moving = false; hx = 0; hy = 0;
                                 }
-                                if e.kind == PointerEventKind.cancel { guide = -1; self.lining.which = 0; sweeping = false; moving = false; hx = 0; hy = 0; }
+                                if e.kind == PointerEventKind.cancel { guide = -1; yellow = -1; self.lining.which = 0; sweeping = false; moving = false; hx = 0; hy = 0; }
                             }
                             moved => {
-                                if self.pressed && !moving && !sweeping && !let-go && guide < 0 && self.lining.which == 0 && root.zoom > 100 {
+                                if self.pressed && !moving && !sweeping && !let-go && guide < 0 && yellow < 0 && self.lining.which == 0 && root.zoom > 100 {
                                     root.pan-x = start-x + (self.mouse-x - self.pressed-x) / stage.unit;
                                     root.pan-y = start-y + (self.mouse-y - self.pressed-y) / stage.unit;
                                 }
                             }
                             double-clicked => {
-                                if guide-scope.has-focus { return; }
+                                if guide-scope.has-focus || self.near-yellow >= 0 { return; }
                                 // Into the group first.
                                 if root.selection.several { root.settle((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit); }
                                 if root.selection.picture { if !root.locked { root.crop(); } } else {
@@ -2142,6 +2237,56 @@ export component EditorWindow inherits Window {
                                 }
                             }
                         }
+                        if drag.yellow-moved: Path {
+                            x: slide.x; y: slide.y; width: slide.width; height: slide.height;
+                            viewbox-width: root.page-width; viewbox-height: root.page-height;
+                            commands: drag.pulled.lines;
+                            stroke: Tokens.accent; stroke-width: 1.5px;
+                        }
+                        for place[i] in root.handles-shown && !drag.dragged ? ReadyShapes.handles : []: Rectangle {
+                            property <bool> pulled: drag.yellow-moved && drag.yellow == i;
+                            property <bool> held: handle-scope.has-focus && handle-scope.held == i;
+                            property <ShapeHandle> at: ReadyShapes.shown(self.pulled ? { x: drag.pulled.x, y: drag.pulled.y } : place, 1px / stage.unit);
+                            visible: !drag.yellow-moved || self.pulled;
+                            width: self.held ? 14px : 10px; height: self.width; border-radius: self.width / 2;
+                            x: slide.x + self.at.x * stage.unit - self.width / 2;
+                            y: slide.y + self.at.y * stage.unit - self.height / 2;
+                            background: #ffc83d;
+                            border-width: self.held ? 3px : 1px; border-color: self.held ? Tokens.focus : #6b4a00;
+                        }
+                        // The keyboard on a handle: Tab goes from one to the next.
+                        handle-scope := FocusScope {
+                            property <int> held;
+                            property <int> count: ReadyShapes.handles.length;
+                            property <ShapeHandle> place: ReadyShapes.handles[self.held];
+                            property <ShapeHandle> at: ReadyShapes.shown(self.place, 1px / stage.unit);
+                            property <float> step;
+                            width: 14px; height: 14px;
+                            x: slide.x + self.at.x * stage.unit - 7px;
+                            y: slide.y + self.at.y * stage.unit - 7px;
+                            focus-on-click: false;
+                            enabled: root.handles-shown;
+                            visible: self.enabled;
+                            accessible-role: slider;
+                            accessible-label: (root.ui-rtl ? "مقبض الشكل " : "Shape handle ") + (self.held + 1);
+                            accessible-value: round(self.place.x) + ", " + round(self.place.y);
+                            accessible-enabled: self.enabled;
+                            accessible-action-increment => { ReadyShapes.step(self.held, true); }
+                            accessible-action-decrement => { ReadyShapes.step(self.held, false); }
+                            changed enabled => { if !self.enabled && self.has-focus { keys.focus(); } }
+                            changed count => { if self.held >= self.count { self.held = 0; } }
+                            key-pressed(e) => {
+                                if e.text == Key.Tab && !e.modifiers.shift && self.held + 1 < self.count { self.held += 1; return accept; }
+                                if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && self.held > 0 { self.held -= 1; return accept; }
+                                if e.modifiers.alt || e.modifiers.meta { return reject; }
+                                self.step = e.modifiers.control ? 1 : 8;
+                                if e.text == Key.LeftArrow { ReadyShapes.nudge(self.held, -self.step, 0); return accept; }
+                                if e.text == Key.RightArrow { ReadyShapes.nudge(self.held, self.step, 0); return accept; }
+                                if e.text == Key.UpArrow { ReadyShapes.nudge(self.held, 0, -self.step); return accept; }
+                                if e.text == Key.DownArrow { ReadyShapes.nudge(self.held, 0, self.step); return accept; }
+                                return reject;
+                            }
+                        }
                         // The pointer in the text as the slide shows it.
                         if root.written-on-slide: TouchArea {
                             // On its side: as high as the shape is wide.
@@ -2209,6 +2354,30 @@ export component EditorWindow inherits Window {
                         x: root.ui-rtl ? 0px : parent.width - self.width;
                         background: Tokens.panel;
                         Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Tokens.border-stage; }
+                        reshapes := PopupWindow {
+                            x: root.ui-rtl ? 250px : -306px; y: 8px; width: 300px; height: 400px;
+                            close-policy: close-on-click-outside;
+                            Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                            PopupKeys {
+                                takes-focus: false;
+                                close => { reshapes.close(); }
+                                ShapeGallery { chosen: root.selection.form; picked(id) => { root.change-shape(id); } }
+                            }
+                        }
+                        text-boxes := PopupWindow {
+                            x: root.ui-rtl ? 250px : -306px; y: 8px; width: 300px; height: 344px;
+                            close-policy: close-on-click-outside;
+                            Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                            PopupKeys {
+                                close => { text-boxes.close(); }
+                                TextBoxMenu {
+                                    margin-left: root.selection.margin-left; margin-top: root.selection.margin-top; margin-right: root.selection.margin-right; margin-bottom: root.selection.margin-bottom;
+                                    columns: root.selection.text-columns; gap: root.selection.text-gap;
+                                    fit: root.selection.text-fit; wraps: root.selection.text-wraps; turn: root.selection.text-turn;
+                                    enabled: !root.locked && root.selection.boxed;
+                                }
+                            }
+                        }
                         inspect := ScrollView {
                             x: 1px; width: 242px; content-width: self.visible-width;
                             VerticalLayout {
@@ -2272,6 +2441,7 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: SlideIcons.forward; text: root.ui-rtl ? "تقديم خطوة" : "Bring forward"; enabled: !root.locked; clicked => { root.run(Command.forward); } }
                                         IconButton { icon: SlideIcons.backward; text: root.ui-rtl ? "تأخير خطوة" : "Send backward"; enabled: !root.locked; clicked => { root.run(Command.backward); } }
                                         IconButton { icon: SlideIcons.send-back; text: root.ui-rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.locked; clicked => { root.run(Command.back); } }
+                                        IconButton { icon: SlideIcons.change-shape; text: root.ui-rtl ? "تغيير الشكل" : "Change shape"; enabled: !root.locked && root.selection.reshapable; clicked => { root.show-reshapes(); } }
                                         IconButton { icon: EditIcons.delete; destructive: true; text: root.ui-rtl ? "حذف العنصر" : "Delete element"; shortcut: "Delete"; enabled: !root.locked; clicked => { root.run(Command.remove-element); } }
                                     }
                                 }
@@ -2472,6 +2642,24 @@ export component EditorWindow inherits Window {
                                                 text: root.ui-rtl ? "محاذاة إلى اليسار" : "Align left"; clicked => { root.format(Command.left); } }
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: FormatIcons.justify; checked: root.selection.alignment == 3; enabled: !root.locked;
                                                 text: root.ui-rtl ? "ضبط" : "Justify"; clicked => { root.format(Command.justify); } }
+                                        }
+                                    }
+                                }
+                                if root.selection.boxed: VerticalLayout {
+                                    spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
+                                    Caption { text: root.ui-rtl ? "النص في مربعه" : "Text in its box"; }
+                                    Field {
+                                        height: 30px;
+                                        Strip {
+                                            inset: 3px; gap: 0px;
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-top; checked: root.selection.text-anchor == 0; enabled: !root.locked;
+                                                text: root.ui-rtl ? "النص في أعلى المربع" : "Text at the top"; clicked => { root.set-box("box-anchor", "0"); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-middle; checked: root.selection.text-anchor == 1; enabled: !root.locked;
+                                                text: root.ui-rtl ? "النص في وسط المربع" : "Text in the middle"; clicked => { root.set-box("box-anchor", "1"); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-bottom; checked: root.selection.text-anchor == 2; enabled: !root.locked;
+                                                text: root.ui-rtl ? "النص في أسفل المربع" : "Text at the bottom"; clicked => { root.set-box("box-anchor", "2"); } }
+                                            IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-margins; enabled: !root.locked;
+                                                text: root.ui-rtl ? "إعدادات مربع النص" : "Text box settings"; clicked => { root.show-box(); } }
                                         }
                                     }
                                 }

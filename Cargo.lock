@@ -2639,13 +2639,14 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.35"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=37110187be5d33ada9a6ed1b43505ddddc251e1d#37110187be5d33ada9a6ed1b43505ddddc251e1d"
+version = "0.9.36"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=fccc077c2297a7ba198d825f77bd1b074f6fa6c9#fccc077c2297a7ba198d825f77bd1b074f6fa6c9"
 dependencies = [
  "ed25519-dalek",
  "flate2",
  "getrandom 0.3.4",
  "libc",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "rfd",
  "roxmltree",

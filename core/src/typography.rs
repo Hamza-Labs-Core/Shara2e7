@@ -145,6 +145,8 @@ pub struct TextLine {
     pub(crate) height: f32,
     pub(crate) line: nosos_text::Line,
     pub(crate) turned: Transform,
+    /// The left side of its column, and how wide that is.
+    pub(crate) column: (f32, f32),
 }
 impl TextLine {
     /// A box on the slide, from its distance to the left of the line.
@@ -211,10 +213,78 @@ impl TextLine {
     }
 }
 
+/// As wide as a line can get that does not end at the side of its box.
+const ENDLESS: f32 = 100_000.;
+
+/// The columns of a text.
+#[derive(Debug, Clone, Copy)]
+pub struct Columns {
+    pub count: usize,
+    pub gap: f32,
+    /// The first one is on the right.
+    pub rtl: bool,
+    /// Lines end at the side of their column.
+    pub wrap: bool,
+    /// The text as a whole is in the middle, wherever its lines start.
+    pub centered: bool,
+}
+
+impl From<usize> for Columns {
+    fn from(count: usize) -> Self {
+        Self {
+            count,
+            gap: 0.,
+            rtl: false,
+            wrap: true,
+            centered: false,
+        }
+    }
+}
+
+impl Columns {
+    pub(crate) fn of(frame: &crate::text_frame::TextFrame) -> Self {
+        Self {
+            count: frame.columns.into(),
+            gap: frame.gap as f32 / 9525.,
+            rtl: frame.columns_rtl,
+            wrap: frame.wrap,
+            centered: false,
+        }
+    }
+
+    /// The room between two columns in a box this wide. Where there is none
+    /// left for the text, the columns touch.
+    fn gap(&self, all: f32) -> f32 {
+        let gaps = self.count.max(1) as f32 - 1.;
+        if (all - self.gap * gaps) / (gaps + 1.) < 1. {
+            0.
+        } else {
+            self.gap
+        }
+    }
+
+    /// How wide each of them is in a box this wide.
+    pub(crate) fn width(&self, all: f32) -> f32 {
+        let count = self.count.max(1) as f32;
+        (all - self.gap(all) * (count - 1.)) / count
+    }
+
+    /// The left side of a column.
+    fn left(&self, b: &Box2, col: usize) -> f32 {
+        let at = if self.rtl {
+            self.count.max(1) - 1 - col
+        } else {
+            col
+        };
+        b.x + at as f32 * (self.width(b.w) + self.gap(b.w))
+    }
+}
+
 struct PlacedLine {
     /// Where the text starts in its paragraph; none for a bullet.
     start: Option<usize>,
     para: usize,
+    col: usize,
     x: f32,
     y: f32,
     span_offset: usize,
@@ -357,16 +427,103 @@ fn space_advance(style: Style) -> f32 {
         })
 }
 
+/// How high the lines of a text are, to find out how high its box has to be.
+#[derive(Debug, Default)]
+pub(crate) struct Heights {
+    /// The space before each line, and how high it is.
+    lines: Vec<(f32, f32)>,
+    /// The space that comes next.
+    space: f32,
+}
+
+impl Heights {
+    fn line(&mut self, high: f32) {
+        self.lines.push((std::mem::take(&mut self.space), high));
+    }
+
+    /// How high the last column is, when they are as high as this. It goes on
+    /// where [`layout`] does.
+    fn last(&self, count: usize, room: f32) -> f32 {
+        let (mut h, mut col) = (0_f32, 0);
+        for (space, high) in &self.lines {
+            h += space;
+            if h + high > room && col + 1 < count {
+                col += 1;
+                h = 0.;
+            }
+            h += high;
+        }
+        h + self.space
+    }
+
+    /// The highest line, which no column can be lower than.
+    fn highest(&self) -> f32 {
+        self.lines.iter().map(|line| line.1).fold(0., f32::max)
+    }
+
+    pub(crate) fn fit(&self, count: usize, room: f32) -> bool {
+        self.last(count, room).max(self.highest()) <= room + 0.5
+    }
+
+    /// How high the columns have to be.
+    pub(crate) fn needed(&self, count: usize) -> f32 {
+        let all = self.last(1, 0.);
+        if count < 2 {
+            return all;
+        }
+        // The text starts in the first column.
+        let first = self.lines.first().map_or(0., |(space, high)| space + high);
+        let (mut low, mut high) = (self.highest().max(first), all);
+        // Each round halves what is left to look at.
+        for _ in 0..24 {
+            if high - low < 0.05 {
+                break;
+            }
+            let middle = (low + high) / 2.;
+            if self.last(count, middle) <= middle {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        // The last line must not go on because a number was rounded.
+        high + 0.05
+    }
+}
+
 /// Lay out and draw a text. Tells how high it is in its last column.
 pub fn layout(
     s: &mut Slide,
     b: Box2,
     paras: Vec<Paragraph>,
-    cols: usize,
+    columns: impl Into<Columns>,
     anchor: &str,
     budget: &mut Budget,
 ) -> Result<f32> {
-    let width = b.w / cols as f32;
+    let columns = columns.into();
+    lay_out(
+        s,
+        b,
+        paras,
+        columns,
+        anchor,
+        budget,
+        &mut Heights::default(),
+    )
+}
+
+/// The same, which also tells how high each line is.
+pub(crate) fn lay_out(
+    s: &mut Slide,
+    b: Box2,
+    paras: Vec<Paragraph>,
+    columns: Columns,
+    anchor: &str,
+    budget: &mut Budget,
+    heights: &mut Heights,
+) -> Result<f32> {
+    let cols = columns.count.max(1);
+    let width = columns.width(b.w);
     if width < 1. || b.h <= 0. {
         return Ok(0.);
     }
@@ -375,6 +532,7 @@ pub fn layout(
     let mut col = 0;
     for (i, p) in paras.iter().enumerate() {
         h += p.before;
+        heights.space += p.before;
         let available = (width - p.margin - p.margin_right).max(1.);
         let mut first = true;
         let text = &p.text;
@@ -393,15 +551,23 @@ pub fn layout(
                 _ if p.rtl => 1.,
                 _ => 0.,
             };
+            let advance = p.spacing.unwrap_or(p.size * p.leading);
+            if h + advance > b.h && col + 1 < cols {
+                col += 1;
+                h = 0.;
+            }
+            heights.line(advance);
+            heights.space += p.after;
             lines.push(PlacedLine {
                 para: i,
-                x: b.x + col as f32 * width + p.margin + indent + available * side,
+                col,
+                x: columns.left(&b, col) + p.margin + indent + available * side,
                 y: h + line.metrics.ascent,
                 span_offset: 0,
                 start: Some(0),
                 line,
             });
-            h += p.spacing.unwrap_or(p.size * p.leading) + p.after;
+            h += advance + p.after;
             continue;
         }
         // Lay out bullets independently from body text so bidirectional resolution
@@ -498,10 +664,12 @@ pub fn layout(
                 body_text,
                 &body_spans,
                 Options {
-                    width: available,
+                    // Without an end, a line breaks only where the text does.
+                    width: if columns.wrap { available } else { ENDLESS },
                     first_line_indent: body_first_indent,
                     rtl: Some(p.rtl),
-                    justify: matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
+                    justify: columns.wrap
+                        && matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
                     ..Default::default()
                 },
             )
@@ -529,7 +697,7 @@ pub fn layout(
                     col += 1;
                     h = 0.;
                 }
-                let col_left = b.x + col as f32 * width;
+                let col_left = columns.left(&b, col);
                 let bx = if p.rtl {
                     col_left + width - p.margin_right - p.indent - visible_w
                 } else {
@@ -538,6 +706,7 @@ pub fn layout(
                 let end = if p.rtl { bx } else { bx + visible_w };
                 lines.push(PlacedLine {
                     para: i,
+                    col,
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
@@ -551,6 +720,7 @@ pub fn layout(
                 });
                 lines.push(PlacedLine {
                     para: i,
+                    col,
                     x: if p.rtl { end - gap } else { end + gap },
                     y: h + ascent,
                     span_offset: 0,
@@ -558,8 +728,10 @@ pub fn layout(
                     line: blank_line(p.size, p.rtl),
                 });
                 h += advance;
+                heights.line(advance);
             }
             h += p.after;
+            heights.space += p.after;
             continue;
         }
 
@@ -623,7 +795,7 @@ pub fn layout(
                 _ if p.rtl => unused,
                 _ => 0.,
             };
-            let col_left = b.x + col as f32 * width;
+            let col_left = columns.left(&b, col);
             let x = col_left
                 + p.margin
                 + align
@@ -649,6 +821,7 @@ pub fn layout(
                 };
                 lines.push(PlacedLine {
                     para: i,
+                    col,
                     x: bx,
                     y: h + ascent,
                     span_offset: 0,
@@ -658,6 +831,7 @@ pub fn layout(
             }
             lines.push(PlacedLine {
                 para: i,
+                col,
                 x,
                 y: h + ascent,
                 span_offset: body_span_offset,
@@ -665,9 +839,11 @@ pub fn layout(
                 line,
             });
             h += advance;
+            heights.line(advance);
             first = false;
         }
         h += p.after;
+        heights.space += p.after;
     }
     let dy = if col > 0 {
         0.
@@ -679,6 +855,18 @@ pub fn layout(
                 _ => 0.,
             }
     };
+    if columns.centered && cols == 1 {
+        let ends = lines
+            .iter()
+            .map(|line| (line.x, line.x + line.line.width))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if let Some((left, right)) = ends {
+            let dx = b.x + (b.w - left - right) / 2.;
+            for line in &mut lines {
+                line.x += dx;
+            }
+        }
+    }
     // Behind all of the text: a colour must not cover the line above.
     for placed in &lines {
         let y = b.y + dy + placed.y;
@@ -697,6 +885,7 @@ pub fn layout(
                 height: ascent + descent,
                 line: placed.line,
                 turned: Transform::identity(),
+                column: (columns.left(&b, placed.col), width),
             });
         }
         let mut glyphs = glyphs.into_iter().peekable();

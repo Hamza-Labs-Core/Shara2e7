@@ -193,10 +193,16 @@ impl Written {
         drawn.take(caret::toward(&drawn, drawn.lend(a), drawn.lend(b), right))
     }
 
-    /// How far a spot is from the left, for [`Self::step`].
+    /// How far a spot is from the left of its column, for [`Self::step`].
     pub fn across(&self, spot: Spot) -> f32 {
         let row = spot.row.min(self.rows.len() - 1);
-        self.after(row, spot.left) + self.rows[row].line.x
+        self.after(row, spot.left) + self.inset(row)
+    }
+
+    /// How far a row is from the left of its column.
+    fn inset(&self, row: usize) -> f32 {
+        let line = &self.rows[row].line;
+        line.x - line.column.0
     }
 
     /// The boxes of a part.
@@ -267,13 +273,16 @@ impl Written {
         let rows = self.rows.iter().enumerate().filter_map(|(i, row)| {
             let line = &row.line;
             let (x, y) = line.inside(x, y)?;
+            // The column decides first, then the line in it.
+            let (left, wide) = line.column;
+            let beside = far(x + line.x, left, left + wide);
             let down = far(y, line.top, line.top + line.height);
             let across = far(x, 0., line.line.width);
-            Some((i, x, (down, across)))
+            Some((i, x, [beside, down, across]))
         });
         let closest = rows.min_by(|a, b| {
-            let (a, b) = (a.2, b.2);
-            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+            let far = a.2.iter().zip(&b.2).map(|(a, b)| a.total_cmp(b));
+            far.fold(std::cmp::Ordering::Equal, |all, next| all.then(next))
         });
         closest.map_or_else(|| self.spot(0), |(row, x, _)| self.in_row(row, x))
     }
@@ -284,18 +293,18 @@ impl Written {
         if end { self.end(row) } else { row.range.start }
     }
 
-    /// The place in the row above or below, and how far from the left the way
-    /// there is, for the next step. Beyond the last row it is the end.
+    /// The place in the row above or below, and how far from the left of the
+    /// column the way there is, for the next step. Beyond the last row it is the end.
     pub fn step(&self, at: usize, down: bool, x: Option<f32>) -> (usize, f32) {
         let row = self.row(at);
-        let x = x.unwrap_or_else(|| self.x(row, at) + self.rows[row].line.x);
+        let x = x.unwrap_or_else(|| self.x(row, at) + self.inset(row));
         let to = if down {
             Some(row + 1).filter(|row| *row < self.rows.len())
         } else {
             row.checked_sub(1)
         };
         let place = match to {
-            Some(to) => self.in_row(to, x - self.rows[to].line.x).at,
+            Some(to) => self.in_row(to, x - self.inset(to)).at,
             None if down => self.text.len(),
             None => 0,
         };

@@ -64,15 +64,34 @@ const MARKS: [&str; 4] = ["buNone", "buAutoNum", "buChar", "buBlip"];
 
 /// `bodies` has the text of an object, its layout and its master, and `style`
 /// is what the master says about all texts of that kind.
-pub(crate) fn worn<'a>(bodies: [N<'a>; 3], style: N<'a>, lines: Option<&[TextParagraph]>) -> Worn {
+/// `edited` is what somebody changed in its box since it was opened.
+pub(crate) fn worn<'a>(
+    bodies: [N<'a>; 3],
+    style: N<'a>,
+    lines: Option<&[TextParagraph]>,
+    (mut edited, fit): (Vec<(&str, String)>, Option<String>),
+) -> Worn {
     let mut lost = vec![];
     let frames = bodies.map(|body| body.child("bodyPr"));
-    let mut inside = children(&frames, FRAME, false, &mut lost);
+    let mut inside = children(&frames, &FRAME[..1], false, &mut lost);
+    match fit {
+        Some(fit) => inside.push_str(&fit),
+        None => inside.push_str(&children(&frames, &FRAME[1..2], false, &mut lost)),
+    }
+    inside.push_str(&children(&frames, &FRAME[2..], false, &mut lost));
     let more = frames[0].child("extLst");
     if more.is_element() {
         inside.push_str(raw(more));
     }
-    let frame = element("bodyPr", &frames, &inside);
+    // Office does not know these two. What the object says itself is kept.
+    let anchor = frames.iter().position(|n| !n.a("anchor").is_empty());
+    if let Some(from) = anchor.filter(|from| *from > 0)
+        && matches!(frames[from].a("anchor"), "just" | "dist")
+        && !edited.iter().any(|(name, _)| *name == "anchor")
+    {
+        edited.push(("anchor", "t".into()));
+    }
+    let frame = element_with("bodyPr", &edited, &frames, &inside);
 
     let [own, layout, master] = bodies.map(|body| body.child("lstStyle"));
     let lists = [own, layout, master, style];
@@ -136,8 +155,17 @@ fn raw<'a>(n: N<'a>) -> &'a str {
 
 /// An element with the attributes of all layers. The closest one decides.
 fn element(tag: &str, layers: &[N], inside: &str) -> String {
+    element_with(tag, &[], layers, inside)
+}
+
+/// The same with some attributes that come before those of the layers.
+fn element_with(tag: &str, own: &[(&str, String)], layers: &[N], inside: &str) -> String {
     let mut out = format!("<a:{tag}");
     let mut known = vec![];
+    for (name, value) in own {
+        known.push(*name);
+        let _ = write!(out, r#" {name}="{}""#, escape(value));
+    }
     let all = layers.iter().filter(|n| n.is_element());
     for a in all.flat_map(|n| n.attributes()) {
         if a.namespace().is_none() && !known.contains(&a.name()) {
@@ -211,7 +239,7 @@ mod tests {
         let docs = files.each_ref().map(|xml| Document::parse(xml).unwrap());
         let [own, none, style] = [0, 1, 2].map(|i| docs[i].root_element());
         let bodies = [own, none, none];
-        let known = worn(bodies, style, None);
+        let known = worn(bodies, style, None, (vec![], None));
         // What the object says about all levels does not come before the level.
         assert_eq!(
             known.levels,
@@ -219,8 +247,19 @@ mod tests {
         );
         assert_eq!(known.lost, [LossKind::Lists]);
         // Nobody sees it when no line is on that level.
-        let unseen = worn(bodies, style, Some(&[]));
+        let unseen = worn(bodies, style, Some(&[]), (vec![], None));
         assert_eq!((unseen.levels, unseen.lost), (known.levels, vec![]));
+    }
+
+    #[test]
+    fn a_position_that_office_does_not_know_does_not_go_along() {
+        let own = format!(r#"<a:b xmlns:a="{NS_A}"><a:bodyPr/></a:b>"#);
+        let from = own.replace("<a:bodyPr/>", r#"<a:bodyPr anchor="dist"/>"#);
+        let docs = [&own, &from].map(|xml| Document::parse(xml).unwrap());
+        let [own, from] = docs.each_ref().map(Document::root_element);
+        let frame = |bodies| worn(bodies, own, None, (vec![], None)).frame;
+        assert_eq!(frame([own, from, own]), r#"<a:bodyPr anchor="t"/>"#);
+        assert_eq!(frame([from, own, own]), r#"<a:bodyPr anchor="dist"/>"#);
     }
 
     #[test]
@@ -242,7 +281,7 @@ mod tests {
             .map(|xml| Document::parse(xml).unwrap())
             .collect();
         let [own, layout, master, style] = [0, 1, 2, 3].map(|i| docs[i].root_element());
-        let worn = worn([own, layout, master], style, None);
+        let worn = worn([own, layout, master], style, None, (vec![], None));
         assert_eq!(
             worn.frame,
             r#"<a:bodyPr lIns="0" anchor="ctr" rIns="9"><a:noAutofit/></a:bodyPr>"#
