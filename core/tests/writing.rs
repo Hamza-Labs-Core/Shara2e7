@@ -193,7 +193,7 @@ fn walk(text: &Written, from: Spot, right: bool, left_down: &mut Option<bool>) -
     let mut way = vec![from];
     loop {
         let now = way[way.len() - 1];
-        let (next, down) = text.beside(now, right, *left_down);
+        let (next, down) = text.beside(now, right, *left_down, None);
         *left_down = down;
         if next == now {
             return way;
@@ -270,6 +270,10 @@ fn the_caret_stands_beside_the_letter_it_passed() {
                 let passed = if rtl { was.x - now.x } else { now.x - was.x };
                 assert!(passed > -0.1, "{source} {rtl} {steps:?}");
                 let at = steps[1].at;
+                // At the sides of a row it is where the row starts or ends.
+                if [false, true].iter().any(|end| text.edge(at, *end) == at) {
+                    continue;
+                }
                 let before = source[..at].char_indices().next_back();
                 let after = source[at..].chars().next();
                 let letters = [
@@ -296,7 +300,7 @@ fn arrows_go_over_words_as_they_are_drawn() {
         let mut now = text.spot(if right { source.len() } else { 0 });
         let mut way = vec![];
         loop {
-            let (next, _) = text.beside_word(now, right, None);
+            let (next, _) = text.beside_word(now, right, None, None);
             if next == now {
                 return way;
             }
@@ -308,7 +312,47 @@ fn arrows_go_over_words_as_they_are_drawn() {
     let text = "ميناء Port 12 بحر";
     assert_eq!(walk(text, false), [10, 16, 11, 25]);
     assert_eq!(walk(text, true), [19, 15, 18, 0]);
-    // To the left side of the number: before its first digit.
-    assert_eq!(walk("ميناء 12", false), [10, 11]);
-    assert_eq!(walk("ميناء ١٢", false), [10, 11]);
+    // On the left side of the number the text ends.
+    assert_eq!(walk("ميناء 12", false), [10, 13]);
+    assert_eq!(walk("ميناء ١٢", false), [10, 15]);
+}
+
+/// At the outer sides of a row it starts and ends, whatever way the letters
+/// there run. A press of the pointer finds the same.
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn the_sides_of_a_row_are_its_start_and_end() {
+    for (source, rtl, left, right) in [
+        ("ميناء 12", true, 13, 0),
+        ("ميناء Port", true, 15, 0),
+        ("Port ميناء", true, 15, 0),
+        ("Port ميناء", false, 0, 15),
+        ("ميناء Port", false, 0, 15),
+        // One word runs its own way.
+        ("ميناء", false, 10, 0),
+        ("Port", true, 0, 4),
+    ] {
+        let text = written(vec![TextParagraph::plain(source, 24., rtl)]);
+        let start = text.spot(0);
+        // There and back, so that the caret comes to each side with a step.
+        let one = walk(&text, start, true, &mut None);
+        let one = walk(&text, one[one.len() - 1], false, &mut None);
+        let two = walk(&text, one[one.len() - 1], true, &mut None);
+        for (way, at) in [(one, left), (two, right)] {
+            let spot = way[way.len() - 1];
+            assert_eq!(spot.at, at, "{source} {rtl} {way:?}");
+            let caret = text.caret_in(spot);
+            let found = text.spot_near(caret.x, caret.y + caret.h / 2.);
+            assert_eq!(found, spot, "{source} {rtl}");
+        }
+    }
+    // All that the caret passed is chosen, from both ends.
+    let text = written(vec![TextParagraph::plain("ميناء 12", 24., true)]);
+    let reach = |from: usize, steps: usize| {
+        (0..steps).fold(text.spot(from), |now, _| {
+            text.beside(now, false, None, Some(from)).0
+        })
+    };
+    assert_eq!(reach(0, 8).at, 13);
+    assert_eq!(reach(13, 2).at, 11);
 }

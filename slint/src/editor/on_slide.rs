@@ -168,10 +168,11 @@ impl State {
             let left_down = stand.and(self.shown.left_down);
             let now = stand.unwrap_or_else(|| written.spot(at));
             let (right, word, choose) = (key & 1 != 0, key & 2 != 0, key & 4 != 0);
+            let from = choose.then_some(anchor);
             let (to, left_down) = if word {
-                written.beside_word(now, right, left_down)
+                written.beside_word(now, right, left_down, from)
             } else if choose || anchor == at {
-                written.beside(now, right, left_down)
+                written.beside(now, right, left_down, from)
             } else {
                 // It ends the selection on its side.
                 (written.toward(now, written.spot(anchor), right), None)
@@ -199,7 +200,10 @@ impl State {
         let Some(written) = self.written_lines() else {
             return NOWHERE;
         };
-        let at = written.place(x, y);
+        let spot = written.spot_near(x, y);
+        let at = spot.at;
+        self.shown.stand = None;
+        self.shown.left_down = None;
         if how == 2 {
             let Some(grab) = &self.shown.grab else {
                 return NOWHERE;
@@ -208,6 +212,7 @@ impl State {
         }
         if how == 1 {
             let from = usize::try_from(anchor).unwrap_or(at);
+            self.shown.stand = Some(spot);
             self.shown.grab = Some(Grab {
                 when: Instant::now(),
                 x,
@@ -226,6 +231,9 @@ impl State {
             Some(Unit::Letter) => Unit::Word,
             Some(Unit::Word) => Unit::Line,
         };
+        if unit == Unit::Letter {
+            self.shown.stand = Some(spot);
+        }
         // The words of a new text box are there to be replaced.
         let new = how == 3 && matches!(written.text(), "New text" | "نص جديد");
         let chosen = if new {

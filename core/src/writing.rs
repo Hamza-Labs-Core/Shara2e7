@@ -227,14 +227,57 @@ impl Written {
         }
     }
 
+    /// The place of a spot at the outer side of a row. A number at the end of
+    /// an Arabic row is drawn from the left, so its left side is before its
+    /// first digit; but there the row ends for who reads it, and what is typed
+    /// goes on after the number. The same at the start of a row.
+    ///
+    /// A side that is the start or the end of the row anyway stays so, as in
+    /// an Arabic word in a paragraph from left to right. And who chooses
+    /// letters from an `anchor` gets all that the caret passed.
+    fn outer(&self, spot: Spot, anchor: Option<usize>) -> Spot {
+        let Some(row) = self.rows.get(spot.row) else {
+            return spot;
+        };
+        let side = |right| self.over(spot, right).is_none();
+        let (start, end) = (row.range.start, self.end(row));
+        if side(false) == side(true) || spot.at == start || spot.at == end {
+            return spot;
+        }
+        let at = if side(false) == row.line.line.rtl {
+            end
+        } else {
+            start
+        };
+        match anchor {
+            Some(from) if spot.at.abs_diff(from) >= at.abs_diff(from) => spot,
+            _ => Spot { at, ..spot },
+        }
+    }
+
     /// Where the left or the right arrow brings the caret: over one letter, or
-    /// from the side of a row to the next row or the one before.
+    /// from the side of a row to the next row or the one before. `anchor` is
+    /// where the letters are chosen from, if they are.
     ///
     /// Rows can start at different sides. An arrow that comes to a row from the
     /// one before goes over its letters and on to the one after, and the other
     /// arrow goes all the way back. So `left_down` goes from step to step:
     /// whether the left arrow goes down, once that is known.
-    pub fn beside(&self, from: Spot, right: bool, left_down: Option<bool>) -> (Spot, Option<bool>) {
+    pub fn beside(
+        &self,
+        from: Spot,
+        right: bool,
+        left_down: Option<bool>,
+        anchor: Option<usize>,
+    ) -> (Spot, Option<bool>) {
+        let (to, left_down) = self.next(from, right, left_down);
+        if to == from {
+            return (from, left_down);
+        }
+        (self.outer(to, anchor), left_down)
+    }
+
+    fn next(&self, from: Spot, right: bool, left_down: Option<bool>) -> (Spot, Option<bool>) {
         if let Some((spot, _)) = self.over(from, right) {
             return (spot, left_down);
         }
@@ -259,6 +302,20 @@ impl Written {
         &self,
         from: Spot,
         right: bool,
+        left_down: Option<bool>,
+        anchor: Option<usize>,
+    ) -> (Spot, Option<bool>) {
+        let (to, left_down) = self.next_word(from, right, left_down);
+        if to == from {
+            return (from, left_down);
+        }
+        (self.outer(to, anchor), left_down)
+    }
+
+    fn next_word(
+        &self,
+        from: Spot,
+        right: bool,
         mut left_down: Option<bool>,
     ) -> (Spot, Option<bool>) {
         let words: Vec<_> = self
@@ -279,7 +336,7 @@ impl Written {
                 now = next;
                 continue;
             }
-            let (next, down) = self.beside(now, right, left_down);
+            let (next, down) = self.next(now, right, left_down);
             // A word goes on in the next row of its paragraph. Another
             // paragraph is a step of its own.
             if next == now || paragraph(next) != paragraph(now) {
@@ -352,14 +409,27 @@ impl Written {
         row.range.start + shown.len()
     }
 
-    fn in_row(&self, row: usize, x: f32) -> usize {
-        let row = &self.rows[row];
+    fn in_row(&self, index: usize, x: f32) -> Spot {
+        let row = &self.rows[index];
         let caret = row.line.line.hit(x);
-        (row.paragraph + caret.byte).clamp(row.range.start, self.end(row))
+        let at = (row.paragraph + caret.byte).clamp(row.range.start, self.end(row));
+        let place = row.line.line.carets.iter().position(|c| *c == caret);
+        let left = place.map_or_else(|| self.left(index, at), |i| i.div_ceil(2));
+        let spot = Spot {
+            at,
+            row: index,
+            left,
+        };
+        self.outer(spot, None)
     }
 
     /// The place that is the closest to a point of the slide.
     pub fn place(&self, x: f32, y: f32) -> usize {
+        self.spot_near(x, y).at
+    }
+
+    /// The same, with the side where the caret is drawn.
+    pub fn spot_near(&self, x: f32, y: f32) -> Spot {
         let far = |value: f32, from: f32, to: f32| (from - value).max(value - to).max(0.);
         let rows = self.rows.iter().enumerate().filter_map(|(i, row)| {
             let line = &row.line;
@@ -372,7 +442,7 @@ impl Written {
             let (a, b) = (a.2, b.2);
             a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
         });
-        closest.map_or(0, |(row, x, _)| self.in_row(row, x))
+        closest.map_or_else(|| self.spot(0), |(row, x, _)| self.in_row(row, x))
     }
 
     /// The start or the end of the row with a place.
@@ -392,7 +462,7 @@ impl Written {
             row.checked_sub(1)
         };
         let place = match to {
-            Some(to) => self.in_row(to, x - self.rows[to].line.x),
+            Some(to) => self.in_row(to, x - self.rows[to].line.x).at,
             None if down => self.text.len(),
             None => 0,
         };

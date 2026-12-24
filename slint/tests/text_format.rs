@@ -729,11 +729,34 @@ fn arrows_follow_the_drawn_letters() {
             settle();
         }
     };
-    // On the left side of the number, the letter beside the caret is the 1.
+    // At the side where the text ends, what is typed goes on after it.
     let ui = start("ميناء 12", true);
     left(&ui, 8);
-    press(&ui, &[Key::Delete.into()]);
-    assert_eq!(ui.get_body(), "ميناء 2");
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميناء 12ب");
+    let ui = start("Port ميناء", false);
+    for _ in 0..10 {
+        press(&ui, &[Key::RightArrow.into()]);
+        settle();
+    }
+    write(&ui, "x");
+    assert_eq!(ui.get_body(), "Port ميناءx");
+    // Also after an Arabic word in a paragraph from left to right.
+    let ui = start("ميناء", false);
+    left(&ui, 5);
+    write(&ui, "ب");
+    assert_eq!(ui.get_body(), "ميناءب");
+    // With Shift, all the letters on the way are chosen.
+    for (from, times, part) in [(Key::Home, 8, (0, 13)), (Key::End, 2, (13, 11))] {
+        let ui = start("ميناء 12", true);
+        press(&ui, &[from.into()]);
+        settle();
+        for _ in 0..times {
+            press(&ui, &[Key::Shift.into(), Key::LeftArrow.into()]);
+            settle();
+        }
+        assert_eq!((ui.get_part_from(), ui.get_part_to()), part);
+    }
     // In the word, one on each side.
     let ui = start("ميناء Port بحر", true);
     left(&ui, 7);
