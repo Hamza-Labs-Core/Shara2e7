@@ -3,6 +3,7 @@
 import { Tokens } from "@maktab-kit/kit.slint";
 import { Tool, Strip, Caption } from "editor-controls.slint";
 import { Entry } from "text-format.slint";
+import { ParagraphFormat } from "paragraph.slint";
 
 component Mark inherits Tool {
     in property <string> mark;
@@ -84,8 +85,8 @@ export component ListMenu inherits VerticalLayout {
             opacity: self.enabled ? 1 : 0.45;
             name: Tokens.rtl ? "البدء من" : "Start at";
             text: root.number;
-            edited => { root.refused = false; }
-            accepted => { root.refused = !root.begin(self.text); }
+            edited => { root.refused = false; ParagraphFormat.waiting-kind = "start"; ParagraphFormat.waiting = self.text; }
+            accepted => { ParagraphFormat.waiting-kind = ""; root.refused = !root.begin(self.text); }
         }
     }
     Tool { width: 246px; label: Tokens.rtl ? "زيادة مستوى القائمة" : "Increase list level"; enabled: root.enabled && root.can-sink; trigger => { root.picked("deeper"); } }

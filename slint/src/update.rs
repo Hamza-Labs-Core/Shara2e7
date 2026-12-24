@@ -1041,17 +1041,27 @@ impl UpdateHost for EditorWindow {
     fn settle(&self) -> bool {
         self.invoke_end_show();
         self.invoke_close_dialogs();
-        if self.invoke_settle_typed() && self.invoke_settle_menus() {
+        let rtl = self.get_ui_rtl();
+        if !self.invoke_settle_typed() {
+            self.set_error(
+                if rtl {
+                    "توقّف التحديث لأن رقمًا كتبته لا يصلح. صحّحه ثم حدّث مرة أخرى."
+                } else {
+                    "The update stopped because a number you typed can't be used. Correct it, then update again."
+                }
+                .into(),
+            );
+        } else if !self.invoke_settle_menus() {
+            // The menu is closed, and what was typed in it is gone.
+            let stopped = if rtl {
+                "توقّف التحديث."
+            } else {
+                "The update stopped."
+            };
+            self.set_error(format!("{stopped} {}", self.get_error()).into());
+        } else {
             return true;
         }
-        self.set_error(
-            if self.get_ui_rtl() {
-                "توقّف التحديث لأن رقمًا كتبته لا يصلح. صحّحه ثم حدّث مرة أخرى."
-            } else {
-                "The update stopped because a number you typed can't be used. Correct it, then update again."
-            }
-            .into(),
-        );
         crate::reopen::raise(self.window());
         false
     }

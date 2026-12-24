@@ -128,10 +128,12 @@ fn quitting_asks_like_the_close_button() {
 /// The window can close while a menu is open, with Alt+F4 or from the taskbar.
 #[test]
 fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
-    let (dir, ui) = changed("plan.pptx");
+    let (_dir, ui) = changed("plan.pptx");
     ui.set_inspector_open(true);
-    let place = text(&dir.path().join("plan.pptx"));
-    assert!(ui.invoke_save_over(place, false) && !ui.get_dirty());
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
     assert!(ui.get_selection().boxed);
     let menu = || {
         ElementHandle::find_by_accessible_label(&ui, "Top margin (cm)").any(|e| e.size().width > 0.)
@@ -168,6 +170,12 @@ fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     assert_eq!(ui.get_error(), "Type centimeters from 0 to 55.88.");
     assert_eq!(ui.get_selection().margin_top, "1");
     close(&ui);
+    press(&ui, Key::Escape);
+    // An emptied field changes nothing, and holds nothing up.
+    type_in("2");
+    press(&ui, Key::Backspace);
+    close(&ui);
+    assert_eq!(ui.get_selection().margin_top, "1");
 }
 
 /// The window of the system can answer when the question is open already.

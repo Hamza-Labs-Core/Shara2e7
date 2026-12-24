@@ -9,7 +9,7 @@ Shara2e7 looks for a new version by itself. You can also check at any time.
 3. Nothing is installed until you choose it. Each update is checked against the publisher's signature before it runs.
 
 - With unsaved changes in any window, Shara2e7 asks whether to save first. **Cancel update** in any window keeps them all open.
-- If a number you typed can't be used, the update stops and the number stays in its field. Correct it, then update again.
+- If a number you typed can't be used, the update stops and the number stays in its field. Correct it, then update again. If you typed it in an open menu, the menu closes: open it and type the number again.
 - While the check runs, click **Cancel** in the bar to stop it.
 - While the update installs, you cannot edit.
 - To close the bar, click **Dismiss update notice**.

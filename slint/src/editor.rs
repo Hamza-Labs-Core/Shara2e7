@@ -728,6 +728,19 @@ fn update(
     result.is_ok()
 }
 
+/// Change it like `update`. Gives what is wrong, or nothing.
+fn try_update(
+    ui: &EditorWindow,
+    state: &SharedState,
+    change: impl FnOnce(&mut State) -> Result<()>,
+) -> SharedString {
+    if update(ui, state, true, change) {
+        SharedString::default()
+    } else {
+        ui.get_error()
+    }
+}
+
 /// Open a file with its editable session ready. Saving compares the file on
 /// disk with these bytes.
 pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
