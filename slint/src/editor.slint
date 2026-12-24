@@ -425,12 +425,13 @@ export component EditorWindow inherits Window {
             MenuItem {
                 title: root.ui-rtl ? "إنهاء شرائح" : "Quit Shara2e7";
                 role: quit;
-                activated => { root.quit(); }
+                activated => { root.ask-to-quit(); }
             }
         }
     }
     /// Quit, as the close button does it.
-    public function quit() { root.chrome("close"); }
+    // Not named `quit`: `role: quit` above would then mean this function.
+    public function ask-to-quit() { root.chrome("close"); }
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
     /// Without those that can do nothing with what is chosen.
