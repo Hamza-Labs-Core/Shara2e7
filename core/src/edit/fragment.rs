@@ -360,6 +360,7 @@ impl DeckSession {
             origin: slide.origin.clone(),
             layout: slide.layout.clone(),
             missed: vec![],
+            moved: false,
         };
         self.carry(vec![copy], "objects")
     }
@@ -529,6 +530,7 @@ impl DeckSession {
                         s.slides[at].fade = slide.fade;
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
+                        s.slides[at].moved = true;
                         s.slides[at].origin = slide.origin;
                         s.slides[at].layout = slide.layout;
                         s.place_elements(at, slide.elements, dx, dy)?;

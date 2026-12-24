@@ -933,6 +933,8 @@ pub struct EditableSlide {
     /// What did not come along when it was pasted. Each has a number, which
     /// copies of the slide share.
     pub(crate) missed: Vec<(crate::loss::LossKind, u64)>,
+    /// Somebody has moved it. The others show where the sections are.
+    pub(crate) moved: bool,
 }
 
 impl EditableSlide {
@@ -1447,7 +1449,8 @@ impl DeckSession {
             return Ok(());
         }
         self.push_undo();
-        let slide = self.slides.remove(from);
+        let mut slide = self.slides.remove(from);
+        slide.moved = true;
         self.slides.insert(to, slide);
         Ok(())
     }
@@ -2136,6 +2139,7 @@ impl DeckSession {
             origin: Origin::default(),
             layout: design.map(Origin::of).unwrap_or_default(),
             missed: vec![],
+            moved: false,
         }
     }
 

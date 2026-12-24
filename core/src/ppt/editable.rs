@@ -770,6 +770,7 @@ impl PptxSource {
             origin: Default::default(),
             layout: Default::default(),
             missed: vec![],
+            moved: false,
         };
         let mut objects = vec![];
         if !collect(tree, &[], &[], &mut 1, &mut objects) {
