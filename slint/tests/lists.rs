@@ -255,13 +255,31 @@ fn tab_changes_the_level_and_is_no_trap() {
 /// the text.
 #[test]
 fn tab_before_a_click_is_forgotten() {
-    let ui = window(&Memory::default(), "One");
+    let ui = window(&Memory::default(), "Other");
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_text_changed("One".into());
     ui.invoke_palette_run(120);
+    settle();
+    // To the other object, and with Tab back to this one.
+    press(&ui, &[Key::Shift.into(), Key::Backtab.into()]);
     press(&ui, &[Key::Tab.into()]);
+    assert!(ui.get_selection().active);
     ui.invoke_write_here();
     settle();
     press(&ui, &[Key::Tab.into()]);
     assert_eq!(seen(&ui), ["-1.One"]);
+}
+
+/// Tab goes through all the fields, the text among them, and changes nothing.
+#[test]
+fn tab_passes_by_a_list() {
+    let ui = window(&Memory::default(), "One");
+    ui.invoke_palette_run(120);
+    at_end(&ui);
+    for _ in 0..80 {
+        press(&ui, &[Key::Tab.into()]);
+    }
+    assert_eq!(seen(&ui), ["1.One"]);
 }
 
 #[test]

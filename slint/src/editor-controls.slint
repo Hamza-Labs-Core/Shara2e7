@@ -44,7 +44,12 @@ export component Typing inherits TextInput {
         return reject;
     }
     changed anchor-position-byte-offset => { root.tell(); }
-    changed cursor-position-byte-offset => { root.tell(); }
+    // Tab does not move the caret of the field that it comes to, and a click
+    // does.
+    changed cursor-position-byte-offset => {
+        if !ListFormat.tabbed { root.passing = false; }
+        root.tell();
+    }
     selection-foreground-color: white;
     key-pressed(e) => {
         root.tell();
