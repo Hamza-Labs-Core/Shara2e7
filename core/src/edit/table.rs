@@ -29,6 +29,12 @@ pub enum TableEdit {
     /// The height of each of these rows, or the same for all of them.
     RowHeight(Range<usize>, Option<f32>),
     ColumnWidth(Range<usize>, Option<f32>),
+    /// Move the line before the column `line`: the column on one side gets what
+    /// the other one gives, and the table stays as wide as it is.
+    ColumnLine {
+        line: usize,
+        by: f32,
+    },
 }
 
 /// The narrowest column that can be asked for.
@@ -59,9 +65,10 @@ fn add(slots: &mut Vec<Slot>, at: usize, count: usize, like: usize, limit: usize
         "no such place in the table"
     );
     ensure!(
-        count > 0 && count <= limit.saturating_sub(slots.len()),
-        "table size limit exceeded"
+        count == 0 || count <= limit.saturating_sub(slots.len()),
+        GridError::TooLarge
     );
+    ensure!(count > 0, "nothing to add");
     slots.splice(at..at, vec![Slot::New(like); count]);
     Ok(())
 }
@@ -82,7 +89,7 @@ fn check(range: &Range<usize>, count: usize) -> Result<()> {
 }
 
 /// An empty cell that looks like `cell`.
-fn blank(cell: &TableCell, rtl: bool) -> TableCell {
+pub(super) fn blank(cell: &TableCell, rtl: bool) -> TableCell {
     let mut paragraphs = cell.paragraphs.clone();
     paragraphs.truncate(1);
     match paragraphs.first_mut() {
@@ -353,8 +360,20 @@ impl ElementKind {
 }
 
 impl DeckSession {
-    /// Change the rows or columns of a table, as one step.
+    /// Change the rows or columns of a table, as one step. More of them than
+    /// the slide can hold are refused with [`GridError::TooLarge`].
     pub fn edit_table(&mut self, slide_index: usize, id: u64, edit: TableEdit) -> Result<()> {
+        let more = matches!(
+            edit,
+            TableEdit::AddRows { .. } | TableEdit::AddColumns { .. }
+        );
+        if !more {
+            return self.change_table(slide_index, id, edit);
+        }
+        self.sized(slide_index, |deck| deck.change_table(slide_index, id, edit))
+    }
+
+    fn change_table(&mut self, slide_index: usize, id: u64, edit: TableEdit) -> Result<()> {
         let slide = self
             .slide(slide_index)
             .context("slide index out of range")?;
@@ -382,6 +401,10 @@ impl DeckSession {
             TableEdit::DeleteColumns(gone) => delete(&mut across, gone.clone())?,
             TableEdit::RowHeight(range, _) => check(range, down.len())?,
             TableEdit::ColumnWidth(range, _) => check(range, across.len())?,
+            TableEdit::ColumnLine { line, by } => ensure!(
+                *line > 0 && *line < across.len() && by.is_finite(),
+                "no such line in the table"
+            ),
         }
         let (mut kind, from) = rebuilt(&el.kind, &down, &across);
         let old_w: f32 = col_widths.iter().sum();
@@ -412,6 +435,14 @@ impl DeckSession {
                 let least = if size.is_some() { NARROWEST_COLUMN } else { 1. };
                 let size = given(*size, least, all, range.len())?;
                 widths[range.clone()].fill(size);
+            }
+            TableEdit::ColumnLine { line, by } => {
+                let (one, other) = (widths[line - 1], widths[*line]);
+                // A column that is narrow already becomes no narrower.
+                let give = |width: f32| (width - NARROWEST_COLUMN).max(0.);
+                let by = by.clamp(-give(one), give(other));
+                widths[line - 1] = one + by;
+                widths[*line] = other - by;
             }
             TableEdit::AddColumns { .. } => {
                 // The table grows as far as the slide goes. From there on the
@@ -466,7 +497,11 @@ impl DeckSession {
         if heights(new_rows) != heights(rows) {
             b.h = heights(new_rows);
         }
-        validate_bounds(b)?;
+        let more = down.len() > rows.len() || across.len() > col_widths.len();
+        validate_bounds(b).map_err(|error| match more {
+            true => error.context(GridError::TooLarge),
+            false => error,
+        })?;
         if kind == el.kind && b == el.bounds {
             return Ok(());
         }

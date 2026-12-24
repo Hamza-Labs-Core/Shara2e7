@@ -1,10 +1,90 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The cells of a table: which ones are chosen, and their text.
 use super::*;
-use shara2e7_core::edit::{CellText, NARROWEST_COLUMN, TableEdit};
+use crate::{TableLine, clipboard::Clipboard};
+use shara2e7_core::edit::{CellText, Grid, GridError, NARROWEST_COLUMN, TableEdit};
 
 /// Two corners of the chosen cells, each a row and a column.
 pub(super) type Range = [(usize, usize); 2];
+
+/// The cell of a table at a point of its box, before it was turned.
+pub(super) fn at(el: &SlideElement, x: f32, y: f32) -> (usize, usize) {
+    let ElementKind::Table {
+        rows,
+        col_widths,
+        rtl,
+    } = &el.kind
+    else {
+        return (0, 0);
+    };
+    let b = el.bounds;
+    let mut dx = if *rtl { b.x + b.w - x } else { x - b.x };
+    let mut dy = y - b.y;
+    // What is beyond the last line, by a rounding error, is in the last cell.
+    let mut cell = (rows.len().max(1) - 1, col_widths.len().max(1) - 1);
+    for (i, w) in col_widths.iter().enumerate() {
+        dx -= w;
+        if dx <= 0. {
+            cell.1 = i;
+            break;
+        }
+    }
+    for (i, row) in rows.iter().enumerate() {
+        dy -= row.height;
+        if dy <= 0. {
+            cell.0 = i;
+            break;
+        }
+    }
+    el.kind.cell(cell.0, cell.1)
+}
+
+/// The cells on the clipboard, when a spreadsheet or a table of another app is
+/// there.
+pub(super) fn copied(clipboard: &mut dyn Clipboard) -> Result<Option<Grid>, GridError> {
+    let html = clipboard.html().ok().flatten();
+    // Objects of this app come with all they have.
+    if html.as_deref().is_some_and(DeckSession::is_copied) {
+        return Ok(None);
+    }
+    let Some(text) = clipboard.text().ok().flatten() else {
+        return Ok(None);
+    };
+    Grid::from_clipboard(html.as_deref(), &text)
+}
+
+/// Why cells do not go in, in Arabic and in English.
+pub(super) fn refusal(error: GridError) -> (&'static str, &'static str) {
+    match error {
+        GridError::Merged => (
+            "توجد خلية مدمجة في مكان اللصق. اختر خلية أخرى.",
+            "There is a merged cell in the way. Choose another cell.",
+        ),
+        GridError::TooLarge => (
+            "هذا أكثر مما تتسع له شريحة. جرّب عددًا أقل من الصفوف أو الأعمدة.",
+            "That is more than one slide can hold. Try fewer rows or columns.",
+        ),
+    }
+}
+
+/// Paste cells, and say why when they do not go in.
+pub(super) fn paste(ui: &EditorWindow, state: &SharedState, grid: &Grid) -> bool {
+    let rtl = ui.get_ui_rtl();
+    let mut known = true;
+    let done = update(ui, state, true, |s| {
+        s.paste_cells(grid, rtl).inspect_err(|error| {
+            known = error.downcast_ref::<GridError>().is_some();
+        })
+    });
+    if !done && !known {
+        objects::say(
+            ui,
+            "تعذّر اللصق. قد لا تتسع الشريحة أو العرض للمزيد.",
+            "Could not paste. The slide or the presentation may be full.",
+        );
+    }
+    done
+}
 
 impl State {
     /// The chosen cells of a table: all of them when it is one of several
@@ -271,21 +351,204 @@ impl State {
             TableEdit::ColumnWidth(top.1..end.1 + 1, Some(value))
         };
         self.deck.edit_table(self.index, id, edit)?;
+        if field == Geometry::RowHeight {
+            return self.say_height(top.0..end.0 + 1, value);
+        }
+        if value < NARROWEST_COLUMN {
+            self.hint = Some((
+                "أقل عرض للعمود هو 16.",
+                "A column can't be narrower than 16.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether one table is chosen, and nothing else.
+    pub(super) fn in_table(&self) -> bool {
+        matches!(self.element(), Ok(el) if matches!(el.kind, ElementKind::Table { .. }))
+    }
+
+    /// The line of the chosen table that the pointer can take: the one before
+    /// a column (1) or the one below a row (2). The first lines are only the
+    /// edge of the table.
+    pub(super) fn table_line(&self, x: f32, y: f32, within: f32) -> TableLine {
+        let none = TableLine::default();
+        let Ok(el) = self.element() else { return none };
+        let ElementKind::Table {
+            rows,
+            col_widths,
+            rtl,
+        } = &el.kind
+        else {
+            return none;
+        };
+        let (left, top) = (el.bounds.x, el.bounds.y);
+        let w: f32 = col_widths.iter().sum();
+        let h: f32 = rows.iter().map(|row| row.height).sum();
+        let (x, y) = (x - left, y - top);
+        let near = |at: f32, size: f32| at >= -within && at <= size + within;
+        if self.reading() || el.rotation_deg != 0. || !near(x, w) || !near(y, h) {
+            return none;
+        }
+        // Beside the table, it is the cell at its edge.
+        let edge = |at: f32, size: f32| at.clamp(0., size.max(0.));
+        let cell = at(el, left + edge(x, el.bounds.w), top + edge(y, h));
+        let Some(b) = el.kind.cell_box(cell) else {
+            return none;
+        };
+        // What is merged into the cell has no lines.
+        let (first, last) = el.kind.reach(cell, cell);
+        let (before, after) = if *rtl {
+            (b.x + b.w, b.x)
+        } else {
+            (b.x, b.x + b.w)
+        };
+        let lines = [
+            (1, first.1, before, (x - before).abs()),
+            (1, last.1 + 1, after, (x - after).abs()),
+            (2, first.0, b.y, (y - b.y).abs()),
+            (2, last.0 + 1, b.y + b.h, (y - b.y - b.h).abs()),
+        ];
+        let found = lines
+            .into_iter()
+            .filter(|(which, line, _, far)| {
+                // The middle of a small cell stays free to move the table.
+                let size = if *which == 1 { b.w } else { b.h };
+                *line > 0 && *far <= within.min(size / 4.)
+            })
+            .min_by(|a, b| a.3.total_cmp(&b.3));
+        let Some((which, line, place, _)) = found else {
+            return none;
+        };
+        const FAR: f32 = 100_000.;
+        let (less, more) = if which == 1 {
+            let give = |width: f32| (width - NARROWEST_COLUMN).max(0.);
+            let less = give(col_widths[line - 1]);
+            let more = col_widths.get(line).map_or(FAR, |w| give(*w));
+            if *rtl { (more, less) } else { (less, more) }
+        } else {
+            ((rows[line - 1].height - 1.).max(0.), FAR)
+        };
+        let from = if which == 1 { left } else { top };
+        TableLine {
+            which,
+            line: line as i32,
+            at: from + place,
+            least: from + place - less,
+            most: from + place + more,
+        }
+    }
+
+    /// Drag a line of the table to the right or down, or the other way with a
+    /// number below 0.
+    pub(super) fn move_line(&mut self, which: i32, line: i32, by: f32) -> Result<()> {
+        let el = self.element()?;
+        let id = el.id;
+        let ElementKind::Table {
+            rows,
+            col_widths,
+            rtl,
+        } = &el.kind
+        else {
+            bail!("expected table")
+        };
+        let line = usize::try_from(line)?;
+        let above = line.checked_sub(1).context("no such line")?;
+        ensure!(by.is_finite(), "expected a number");
+        ensure!(which != 1 || line <= col_widths.len(), "no such line");
+        if which != 1 {
+            let row = rows.get(above).context("no such line")?;
+            let height = (row.height + by).max(1.);
+            let edit = TableEdit::RowHeight(above..line, Some(height));
+            self.deck.edit_table(self.index, id, edit)?;
+            return self.say_height(above..line, height);
+        }
+        let by = if *rtl { -by } else { by };
+        let edit = if line == col_widths.len() {
+            // The last line has no other side: the table gets wider.
+            let width = (col_widths[above] + by).max(NARROWEST_COLUMN);
+            TableEdit::ColumnWidth(above..line, Some(width))
+        } else {
+            TableEdit::ColumnLine { line, by }
+        };
+        self.deck.edit_table(self.index, id, edit)
+    }
+
+    /// Say why a row is higher than it was made.
+    fn say_height(&mut self, asked: std::ops::Range<usize>, height: f32) -> Result<()> {
         let ElementKind::Table { rows, .. } = &self.element()?.kind else {
             return Ok(());
         };
-        let mut chosen = rows.iter().take(end.0 + 1).skip(top.0);
-        self.hint = match field {
-            Geometry::RowHeight if chosen.any(|row| row.height > value + 0.05) => Some((
+        if rows[asked].iter().any(|row| row.height > height + 0.05) {
+            self.hint = Some((
                 "لا يمكن أن يقل ارتفاع الصف عما يحتاجه نصه.",
                 "A row can't be lower than its text needs.",
-            )),
-            Geometry::ColumnWidth if value < NARROWEST_COLUMN => Some((
-                "أقل عرض للعمود هو 16.",
-                "A column can't be narrower than 16.",
-            )),
-            _ => None,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Tab in a cell: go on to the next one, or back. After the last one comes
+    /// a new row. False before the first one, where the key leaves the table.
+    pub(super) fn tab_cell(&mut self, more: bool) -> Result<bool> {
+        let el = self.element()?;
+        let id = el.id;
+        let ElementKind::Table {
+            rows, col_widths, ..
+        } = &el.kind
+        else {
+            return Ok(false);
         };
+        let (height, width) = (rows.len(), col_widths.len());
+        let here = self.cell.0 * width + self.cell.1;
+        // A merged cell is one step.
+        let whole = |i: &usize| el.kind.cell(i / width, i % width) == (i / width, i % width);
+        let next = if more {
+            (here + 1..height * width).find(whole)
+        } else {
+            (0..here).rev().find(whole)
+        };
+        let next = match next {
+            Some(i) => (i / width, i % width),
+            None if !more => return Ok(false),
+            None => {
+                let edit = TableEdit::AddRows {
+                    at: height,
+                    count: 1,
+                    like: height - 1,
+                };
+                self.deck.edit_table(self.index, id, edit)?;
+                (height, 0)
+            }
+        };
+        (self.cell, self.cells) = (next, None);
+        // Its text is chosen: what is typed now takes its place.
+        let text = self.first_text().map_or(0, |lines| part::body(lines).len());
+        self.choose_part(Some(0..text));
+        self.shown.moved = true;
+        Ok(true)
+    }
+
+    /// Paste cells into the chosen table, from the first chosen cell on, or as
+    /// a new table.
+    fn paste_cells(&mut self, grid: &Grid, rtl: bool) -> Result<()> {
+        if !self.in_table() {
+            if let Some(text) = grid.single() {
+                return self.write_down(text, rtl);
+            }
+            let words = grid.rows.concat().concat();
+            let rtl = objects::goes_left(&words, rtl);
+            let id = self.deck.add_grid(self.index, grid, rtl)?;
+            self.choose(vec![id]);
+            return Ok(());
+        }
+        let el = self.element()?;
+        let id = el.id;
+        let from = self.picked(el).first().copied().unwrap_or(self.cell);
+        let (from, to) = self.deck.fill_cells(self.index, id, from, grid)?;
+        self.cell = from;
+        self.cells = (from != to).then_some([from, to]);
+        self.choose_part(None);
         Ok(())
     }
 

@@ -171,6 +171,25 @@ pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     pack(session, &assemble(session)?)
 }
 
+/// Whether the slides of a session can be saved and drawn, by the limits for
+/// each part. It is asked for one slide at a time: the limit for the size of
+/// the whole file is only looked at in a save.
+pub(crate) fn check_size(session: &DeckSession) -> Result<()> {
+    let parts = assemble(session)?;
+    let opened = session.origin.as_ref();
+    check_parts(&parts, opened.and_then(crate::Deck::parts))?;
+    // What could not be drawn when it was opened can't be drawn now either.
+    if opened.is_some_and(crate::Deck::any_truncated) {
+        return Ok(());
+    }
+    let deck = crate::from_parts(parts)?;
+    for idx in 0..deck.len() {
+        let slide = deck.slide(idx).context("the slide can't be read")?;
+        ensure!(!slide.truncated, "the slide is more than can be drawn");
+    }
+    Ok(())
+}
+
 /// The presentation for the clipboard: without the properties of the file,
 /// which are nobody else's business. Also tells what does not come along when
 /// the slides at `away` are not in it.

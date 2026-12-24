@@ -20,8 +20,8 @@ export component Typing inherits TextInput {
     /// where a key brings the caret along them, or -1.
     in property <bool> drawn;
     callback along(int, int) -> int;
-    /// Tab in a list: to a deeper level, or to a higher one. False when the
-    /// key goes on to the next field.
+    /// Tab in a list: to a deeper level, or to a higher one. In a table: to
+    /// the next cell, or back. False when the key goes on to the next field.
     callback tab-level(bool) -> bool;
     /// Lists on the clipboard: copy, or cut. False when there is none here,
     /// and the field does it with its letters.
