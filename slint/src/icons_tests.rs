@@ -251,6 +251,10 @@ fn ribbon_preserves_quick_commands() {
         (36, "Show or hide the slides pane"),
         (37, "Show or hide the inspector"),
         (38, "Show or hide the grid"),
+        (135, "Show or hide the guides"),
+        (136, "Add a vertical guide"),
+        (137, "Add a horizontal guide"),
+        (138, "Show or hide the ruler"),
         (39, "Zoom in"),
         (40, "Zoom out"),
         (41, "Zoom to 100%"),
@@ -326,6 +330,11 @@ fn ribbon_preserves_quick_commands() {
         (69, "Equal gaps across"),
         (70, "Equal gaps down"),
         (71, "Align to the slide or to each other"),
+        (130, "Flip horizontally"),
+        (131, "Flip vertically"),
+        (132, "Same width"),
+        (133, "Same height"),
+        (134, "Same size"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

@@ -4,8 +4,8 @@
 //! `PICTURE_SHOTS=<folder> cargo test -p shara2e7-slint --test picture_shots -- --ignored`
 use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
 use shara2e7_slint::{EditorWindow, open_deck};
-use slint::platform::WindowEvent;
-use slint::{ComponentHandle, Global, LogicalSize};
+use slint::platform::{PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, Global, LogicalPosition, LogicalSize};
 use std::{
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -422,6 +422,59 @@ fn table_text(dir: &Path, docs: &Path) {
     }
 }
 
+/// A side on its way to the width of the other objects, between the rulers and
+/// the guides of the user.
+fn resizing(ui: &EditorWindow, dir: &Path, lang: &str) {
+    use shara2e7_slint::Command;
+    ui.invoke_action(Command::Blank);
+    for (shape, [x, y, w, h]) in [
+        (Command::Rounded, [100., 90., 200., 130.]),
+        (Command::Arrow, [380., 90., 200., 130.]),
+        (Command::Ellipse, [660., 300., 160., 150.]),
+    ] {
+        ui.invoke_action(shape);
+        ui.invoke_bounds(x, y, w, h);
+        if shape == Command::Arrow {
+            ui.invoke_action(Command::FlipAcross);
+        }
+    }
+    ui.invoke_toggle_guides();
+    ui.invoke_add_guide(true, 100.);
+    ui.set_ruler(true);
+    settle(ui);
+    // Where the slide is in the window.
+    let top = ui.get_workspace_y() + 90.;
+    let (left, right) = (224., if ui.get_inspector_open() { 244. } else { 0. });
+    let (w, h) = (1440. - left - right, 900. - top - 32. - 56.);
+    let (page_w, page_h) = (ui.get_page_width(), ui.get_page_height());
+    let unit = ((w - (w * 0.22f32).min(256.)) / page_w).min((h - 80.) / page_h);
+    let left = if lang == "ar" { right } else { left };
+    let at = |x: f32, y: f32| {
+        let x = left + (w - page_w * unit) / 2. + x * unit;
+        LogicalPosition::new(x, top + (h - page_h * unit) / 2. + y * unit)
+    };
+    let button = PointerEventButton::Left;
+    let (from, to) = (at(820., 375.), at(858., 375.));
+    for event in [
+        WindowEvent::PointerMoved { position: from },
+        WindowEvent::PointerPressed {
+            position: from,
+            button,
+        },
+        WindowEvent::PointerMoved { position: to },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    shoot(ui, dir, &format!("guides-{lang}"));
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: to,
+        button,
+    });
+    assert_eq!(ui.get_selection().w, 200., "as wide as the others");
+    ui.set_ruler(false);
+    ui.invoke_toggle_guides();
+}
+
 #[test]
 #[ignore = "writes screenshots; needs its own process for the software renderer"]
 fn picture_tools() {
@@ -464,7 +517,7 @@ fn picture_tools() {
             .into(),
         );
         let s = ui.get_selection();
-        for name in ["picture", "crop", "objects", "find"] {
+        for name in ["picture", "crop", "objects", "guides", "find"] {
             if name == "objects" {
                 ui.set_cropping(false);
                 ui.invoke_bounds(80., 90., 380., 260.);
@@ -493,6 +546,10 @@ fn picture_tools() {
             if name == "crop" {
                 ui.invoke_crop_to(s.left + 90., s.top + 60., s.w - 150., s.h - 100.);
                 ui.set_cropping(true);
+            }
+            if name == "guides" {
+                resizing(&ui, Path::new(&dir), lang);
+                continue;
             }
             shoot(&ui, Path::new(&dir), &format!("{name}-{lang}"));
         }

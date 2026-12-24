@@ -874,6 +874,7 @@ impl PptxSource {
                 } else {
                     rotation_deg.rem_euclid(360.)
                 },
+                flip: Default::default(),
                 groups,
                 kind,
                 origin: Default::default(),

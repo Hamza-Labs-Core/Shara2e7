@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MPL-2.0
+// The guides people put on the slides, and the rulers beside the slide.
+import { Tokens } from "@maktab-kit/kit.slint";
+
+/// A guide from the top to the bottom, or from the left to the right.
+export struct GuideLine { upright: bool, at: float }
+/// Equal gaps and sizes: a line as long as the gap or the side.
+export struct Measure { left: float, top: float, length: float, down: bool }
+
+/// The numbers along a side of the slide, the same as in the X and Y fields.
+/// A drag from it onto the slide makes a guide.
+export component Ruler inherits Rectangle {
+    in property <bool> down;
+    /// How long one unit of the slide is here, and where the slide starts.
+    in property <length> unit: 1px;
+    in property <length> start;
+    in property <float> size;
+    /// The chosen objects.
+    in property <bool> marked;
+    in property <float> from;
+    in property <float> long;
+    /// The pointer over the slide.
+    in property <bool> pointed;
+    in property <length> pointer;
+    /// The pointer along the ruler while a guide is on its way.
+    out property <length> along: root.down ? area.mouse-y : area.mouse-x;
+    in property <bool> enabled: true;
+    /// A guide is on its way, this far from the outer side of the ruler.
+    out property <bool> pulling: area.pressed && !root.given-up && root.reach > root.thick;
+    out property <length> reach: root.down ? area.mouse-x : area.mouse-y;
+    /// Where it lands on the slide.
+    in property <float> landing;
+    callback pulled();
+    /// Escape: this drag makes no guide.
+    public function give-up() { root.given-up = true; }
+    private property <bool> given-up;
+
+    private property <length> thick: root.down ? root.width : root.height;
+    private property <float> step: root.unit * 10 >= 46px ? 10 : root.unit * 20 >= 46px ? 20 : root.unit * 50 >= 46px ? 50
+        : root.unit * 100 >= 46px ? 100 : root.unit * 200 >= 46px ? 200 : root.unit * 500 >= 46px ? 500 : 1000;
+    private property <int> numbers: floor(root.size / root.step) + 1;
+    private property <int> ticks: floor(root.size / (root.step / 5)) + 1;
+
+    background: Tokens.panel;
+    clip: true;
+    if root.marked: Rectangle {
+        x: root.down ? 0px : root.start + root.from * root.unit;
+        y: root.down ? root.start + root.from * root.unit : 0px;
+        width: root.down ? root.width : max(1px, root.long * root.unit);
+        height: root.down ? max(1px, root.long * root.unit) : root.height;
+        background: Tokens.accent.transparentize(0.75);
+    }
+    for i in root.ticks: Rectangle {
+        property <length> at: root.start + i * root.step / 5 * root.unit;
+        property <length> long: mod(i, 5) == 0 ? 8px : 4px;
+        x: root.down ? root.width - self.long : self.at;
+        y: root.down ? self.at : root.height - self.long;
+        width: root.down ? self.long : 1px;
+        height: root.down ? 1px : self.long;
+        background: Tokens.ink-muted;
+    }
+    for i in root.numbers: Text {
+        x: root.down ? 0px : root.start + i * root.step * root.unit + 3px;
+        y: root.down ? root.start + i * root.step * root.unit + 1px : 2px;
+        width: root.down ? root.width - 6px : self.preferred-width;
+        horizontal-alignment: root.down ? right : left;
+        text: i * root.step;
+        color: Tokens.ink-body; font-size: 9px;
+        accessible-role: none;
+    }
+    if root.pointed: Rectangle {
+        x: root.down ? 0px : root.pointer;
+        y: root.down ? root.pointer : 0px;
+        width: root.down ? root.width : 1px;
+        height: root.down ? 1px : root.height;
+        background: Tokens.accent;
+    }
+    Rectangle {
+        x: root.down ? parent.width - 1px : 0px; y: root.down ? 0px : parent.height - 1px;
+        width: root.down ? 1px : parent.width; height: root.down ? parent.height : 1px;
+        background: Tokens.border-stage;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.down ? col-resize : row-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.given-up = false; }
+            if e.kind == PointerEventKind.up && !root.given-up && e.button == PointerEventButton.left && root.reach > root.thick {
+                root.pulled();
+            }
+        }
+    }
+}

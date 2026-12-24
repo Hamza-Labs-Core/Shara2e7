@@ -314,6 +314,7 @@ impl DeckSession {
         }
         deck.slides = slides.clone();
         deck.origin = self.origin.clone();
+        deck.guides = self.guides.clone();
         deck.group_origins = self.group_origins.clone();
         let (package, lost) = crate::write::write_fragment(&deck, &crate::keep::places(self))?;
         let value = format!("{kind}:{}", STANDARD.encode(package));
