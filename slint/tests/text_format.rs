@@ -627,7 +627,8 @@ fn arrows_in_arabic_text() {
     press(&ui, &[Key::Shift.into(), left.clone()]);
     write(&ui, "4");
     assert_eq!(ui.get_body(), "ميناء34حر");
-    // A key that is held stops where the next line is read the other way.
+    // From the start of the last line the first press goes to the end of the
+    // line before. That one is read the other way, so a held key stays there.
     let ui = start("ميناء\nPort");
     ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
@@ -645,7 +646,7 @@ fn arrows_in_arabic_text() {
     // A number is written from left to right: the caret is on its right side,
     // and the first press goes to its left side.
     let ui = start("ميناء\nPort");
-    press(&ui, &[Key::End.into()]);
+    press(&ui, std::slice::from_ref(&left));
     write(&ui, "7");
     press(&ui, std::slice::from_ref(&left));
     press(&ui, std::slice::from_ref(&left));
