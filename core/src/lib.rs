@@ -16,6 +16,7 @@ pub mod edit;
 pub mod find;
 mod fonts;
 mod keep;
+mod line_ends;
 mod lists;
 pub mod loss;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +39,7 @@ pub use fonts::font_names;
 pub use fonts::{
     fonts_are_read, use_fonts_of, use_installed_fonts, wait_for_fonts, when_fonts_are_read,
 };
+pub use line_ends::is_line_end;
 pub use nosos_text::Glyph;
 pub use typography::{
     Paragraph, PlainLine, ShapedLine, TextLine, TextRun, outline_key, plain_lines,
@@ -431,6 +433,12 @@ struct Budget<'a> {
     pixels: usize,
     glyphs: usize,
     points: usize,
+    /// What drawing the dashes of its lines can cost.
+    dashes: f32,
+    /// How large the boxes around its lines that are seen through can be.
+    glass: f32,
+    /// Where the object that is read now comes on the slide.
+    placed: Transform,
 }
 impl<'a> Budget<'a> {
     fn for_slide(pictures: &'a mut paint::Pictures) -> Self {
@@ -441,7 +449,16 @@ impl<'a> Budget<'a> {
             pixels: 32 * MIB,
             glyphs: 32_768,
             points: MAX_SLIDE_POINTS,
+            dashes: 0.,
+            glass: 0.,
+            placed: Transform::identity(),
         }
+    }
+    /// Lines are on a slide of this size. However small it is, its picture can
+    /// be as large as that of any other.
+    fn for_lines(&mut self, width: f32, height: f32) {
+        self.dashes = line_ends::dash_work(width.max(height));
+        self.glass = line_ends::GLASS * width * height;
     }
     fn for_open(pictures: &'a mut paint::Pictures) -> Self {
         Self {
@@ -451,6 +468,9 @@ impl<'a> Budget<'a> {
             pixels: 0,
             glyphs: 0,
             points: 0,
+            dashes: 0.,
+            glass: 0.,
+            placed: Transform::identity(),
         }
     }
     // Estimate memory weight of a retained slide display list.

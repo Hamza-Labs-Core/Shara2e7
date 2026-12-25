@@ -418,6 +418,13 @@ fn a_connector_takes_another_colour() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = editor(session, None).unwrap();
     ui.show().unwrap();
+    // All along it, on its dashes and between them.
+    for i in 0..=20 {
+        ui.invoke_hit(900., 600.);
+        assert!(ui.get_selection().kept != Kept::Connector);
+        ui.invoke_hit(110. + 9. * i as f32, 105. + 4.5 * i as f32);
+        assert!(ui.get_selection().kept == Kept::Connector, "{i}");
+    }
     ui.invoke_hit(200., 150.);
     let selection = ui.get_selection();
     assert!(selection.line && !selection.shape && selection.kept == Kept::Connector);
