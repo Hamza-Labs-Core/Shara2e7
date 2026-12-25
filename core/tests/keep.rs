@@ -767,6 +767,7 @@ fn shapes_without_a_known_outline_can_not_be_made() {
         what: KeptKind::Chart,
         name: String::new(),
         hidden: false,
+        stroke: None,
     };
     assert!(s.add_element(0, Box2::new(0., 0., 9., 9.), kind).is_err());
 }

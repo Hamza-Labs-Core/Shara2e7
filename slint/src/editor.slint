@@ -99,6 +99,8 @@ export struct Selection {
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
     // Something kept as it was opened: what it is, and its name in the file.
     kept: Kept, kept-name: string,
+    // A connector: its line can get another color, which is in `stroke`.
+    line: bool,
     // A shape that can get another form, the one it has, and its handles.
     reshapable: bool, form: string, handles: int,
 }
@@ -764,7 +766,7 @@ export component EditorWindow inherits Window {
     changed formattable => { if !root.formattable { root.fonts-open = 0; } }
     function choose-colour(target: string) {
         if root.locked { root.read-only-notice = root.read-only; return; }
-        if target != "background" && !root.selection.shape && !(root.selection.table && (target == "ink" || target == "highlight")) { return; }
+        if target != "background" && !root.selection.shape && !(root.selection.table && (target == "ink" || target == "highlight")) && !(root.selection.line && target == "stroke") { return; }
         inline-input.tell();
         if root.writing-in == 0 || (target != "ink" && target != "highlight") { root.leave-text(); }
         TextFormat.prepare();
@@ -2691,20 +2693,26 @@ export component EditorWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.selection.shape || root.selection.table: VerticalLayout {
+                                if root.selection.shape || root.selection.table || root.selection.line: VerticalLayout {
                                     spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
-                                    ColourCaption { title: root.ui-rtl ? "لون النص" : "Ink"; button: root.ui-rtl ? "لون نص آخر" : "More text colors"; enabled: !root.locked;
-                                        colour: root.selection.ink; listed: root.selection.mixed-ink || inks.listed; more => { root.choose-colour("ink"); } }
-                                    inks := Swatches { chosen: root.selection.ink; mixed: root.selection.mixed-ink; enabled: !root.locked; picked(c) => { root.colour-text(Paint.ink, c); } }
-                                    ColourCaption { title: root.ui-rtl ? "تمييز النص" : "Highlight"; button: root.ui-rtl ? "لون تمييز آخر" : "More highlight colors"; enabled: !root.locked;
-                                        colour: root.selection.highlight; listed: root.selection.mixed-highlight || highlights.listed; more => { root.choose-colour("highlight"); } }
-                                    highlights := Swatches { marker: true; clearable: true; chosen: root.selection.highlight; mixed: root.selection.mixed-highlight; enabled: !root.locked; picked(c) => { root.colour-text(Paint.highlight, c); } }
+                                    if root.selection.shape || root.selection.table: VerticalLayout {
+                                        spacing: 7px;
+                                        ColourCaption { title: root.ui-rtl ? "لون النص" : "Ink"; button: root.ui-rtl ? "لون نص آخر" : "More text colors"; enabled: !root.locked;
+                                            colour: root.selection.ink; listed: root.selection.mixed-ink || inks.listed; more => { root.choose-colour("ink"); } }
+                                        inks := Swatches { chosen: root.selection.ink; mixed: root.selection.mixed-ink; enabled: !root.locked; picked(c) => { root.colour-text(Paint.ink, c); } }
+                                        ColourCaption { title: root.ui-rtl ? "تمييز النص" : "Highlight"; button: root.ui-rtl ? "لون تمييز آخر" : "More highlight colors"; enabled: !root.locked;
+                                            colour: root.selection.highlight; listed: root.selection.mixed-highlight || highlights.listed; more => { root.choose-colour("highlight"); } }
+                                        highlights := Swatches { marker: true; clearable: true; chosen: root.selection.highlight; mixed: root.selection.mixed-highlight; enabled: !root.locked; picked(c) => { root.colour-text(Paint.highlight, c); } }
+                                    }
                                     if root.selection.shape: VerticalLayout {
                                         spacing: 7px;
                                         ColourCaption { title: root.ui-rtl ? "التعبئة" : "Fill"; button: root.ui-rtl ? "لون تعبئة آخر" : "More fill colors"; enabled: !root.locked;
                                             colour: root.selection.fill; listed: fills.listed; more => { root.choose-colour("fill"); } }
                                         fills := Swatches { clearable: true; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
-                                        ColourCaption { title: root.ui-rtl ? "الحدود" : "Stroke"; button: root.ui-rtl ? "لون حدود آخر" : "More outline colors"; enabled: !root.locked;
+                                    }
+                                    if root.selection.shape || root.selection.line: VerticalLayout {
+                                        spacing: 7px;
+                                        ColourCaption { title: root.selection.shape ? (root.ui-rtl ? "الحدود" : "Stroke") : (root.ui-rtl ? "خط الوصل" : "Line"); button: root.selection.shape ? (root.ui-rtl ? "لون حدود آخر" : "More outline colors") : (root.ui-rtl ? "لون آخر لخط الوصل" : "More line colors"); enabled: !root.locked;
                                             colour: root.selection.stroke; listed: strokes.listed; more => { root.choose-colour("stroke"); } }
                                         strokes := Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
                                     }
@@ -2799,7 +2807,7 @@ export component EditorWindow inherits Window {
                 title: root.colouring == "ink" ? (root.ui-rtl ? "لون النص" : "Text color")
                     : root.colouring == "highlight" ? (root.ui-rtl ? "لون تمييز النص" : "Highlight color")
                     : root.colouring == "fill" ? (root.ui-rtl ? "لون التعبئة" : "Fill color")
-                    : root.colouring == "stroke" ? (root.ui-rtl ? "لون الحدود" : "Outline color")
+                    : root.colouring == "stroke" ? (root.selection.shape ? (root.ui-rtl ? "لون الحدود" : "Outline color") : (root.ui-rtl ? "لون خط الوصل" : "Line color"))
                     : (root.ui-rtl ? "لون خلفية الشريحة" : "Slide background color");
                 colour: root.colouring == "ink" ? root.selection.ink
                     : root.colouring == "highlight" ? (root.selection.highlight.alpha > 0 ? root.selection.highlight : #ffff00)

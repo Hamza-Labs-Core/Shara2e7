@@ -7,7 +7,7 @@ mod editable;
 mod headings;
 mod keep;
 pub(crate) use editable::Media;
-pub(crate) use keep::{layout, restyled, theme_of, theme_of_layout, worn};
+pub(crate) use keep::{layout, restyled, theme_lines, theme_of, theme_of_layout, worn};
 
 pub(super) struct PptxSource {
     parts: Parts,
@@ -960,19 +960,11 @@ impl ContextP<'_> {
         Ok(())
     }
 
-    fn stroke(&self, props: &[N], n: N) -> Option<Stroke> {
-        let line = first(props, "ln");
-        if line.is_element() {
-            return self.theme.line(line);
-        }
-        let r = n.child("style").child("lnRef");
-        if r.num("idx", 0.) < 1. {
-            return None;
-        }
-        Some(Stroke {
-            color: self.theme.color(r)?,
-            ..Default::default()
-        })
+    fn stroke(&self, props: &[N; 3], n: N) -> Option<Stroke> {
+        self.theme.line(
+            &props.each_ref().map(|pr| pr.child("ln")),
+            n.child("style").child("lnRef"),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1344,7 +1336,8 @@ impl ContextP<'_> {
                         } else {
                             inherited.unwrap_or(direct)
                         };
-                        if let Some(stroke) = self.theme.line(line).or_else(|| {
+                        let none = line.document().root();
+                        if let Some(stroke) = self.theme.line(&[line], none).or_else(|| {
                             (builtin && !line.is_element()).then(|| Stroke {
                                 color: [255; 4],
                                 width: 1.,

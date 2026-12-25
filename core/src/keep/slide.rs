@@ -89,7 +89,7 @@ struct Writer<'a, 'p> {
     /// The namespaces of the slide.
     names: HashMap<Option<String>, String>,
     copies: Copies,
-    themes: HashMap<(usize, String), Rc<crate::paint::Theme>>,
+    themes: HashMap<(usize, String), Rc<Themed>>,
     adopted: usize,
     /// The new numbers of adopted objects: which object, when, and its number.
     renumbered: HashMap<Joint, Vec<(usize, String)>>,
@@ -571,7 +571,17 @@ impl<'a> Writer<'a, '_> {
             let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, look)?;
             return Ok(Piece { xml, same: None });
         }
-        let shell = regroup(&doc, origin, frame(members))?;
+        let still = members.len() == origin.members.len()
+            && members.iter().zip(&origin.members).all(|(el, (at, _))| {
+                el.origin.get().is_some_and(|o| {
+                    o.deck.key() == origin.deck.key()
+                        && o.path == origin.path
+                        && o.range.start == *at
+                        && (el.bounds, el.rotation_deg, el.flip)
+                            == (o.bounds, o.rotation_deg, o.flip)
+                })
+            });
+        let shell = regroup(&doc, origin, frame(members), still)?;
         let shell = if own {
             self.used.insert(origin.range.start);
             shell
@@ -631,16 +641,12 @@ impl<'a> Writer<'a, '_> {
         let object = content::at(doc.root(), &origin.range)?;
         let worn = if loose && object.child("txBody").is_element() {
             let parts = origin.deck.parts().context("no parts")?;
-            let lines = match &el.kind {
-                ElementKind::Shape { paragraphs, .. } => Some(&paragraphs[..]),
-                _ => None,
-            };
             Some(crate::ppt::worn(
                 parts,
                 &origin.path,
                 object,
-                lines,
-                (&el.text_frame, &origin.text_frame),
+                el,
+                &origin.text_frame,
             )?)
         } else {
             None
@@ -825,10 +831,12 @@ impl<'a> Writer<'a, '_> {
             }
         }
         if look {
-            let theme = self.theme(deck, path)?;
-            recolor(&mut patch, object, &theme);
+            let themed = self.theme(deck, path)?;
+            recolor(&mut patch, object, &themed.theme);
+            super::worn::keep_theme_lines(&mut patch, object, &themed.lines)?;
             let xml = patch.finish(object.range());
-            return self.package.dress_tables(xml, deck, Some((path, &theme)));
+            let theme = Some((path, &themed.theme));
+            return self.package.dress_tables(xml, deck, theme);
         }
         let xml = patch.finish(object.range());
         self.package.dress_tables(xml, deck, None)
@@ -867,17 +875,18 @@ impl<'a> Writer<'a, '_> {
         Ok(Some(id))
     }
 
-    fn theme(&mut self, deck: &Deck, path: &str) -> Result<Rc<crate::paint::Theme>> {
+    fn theme(&mut self, deck: &Deck, path: &str) -> Result<Rc<Themed>> {
         let key = (deck.key(), path.to_owned());
-        if let Some(theme) = self.themes.get(&key) {
-            return Ok(theme.clone());
+        if let Some(themed) = self.themes.get(&key) {
+            return Ok(themed.clone());
         }
-        let theme = Rc::new(crate::ppt::theme_of(
-            deck.parts().context("no parts")?,
-            path,
-        )?);
-        self.themes.insert(key, theme.clone());
-        Ok(theme)
+        let parts = deck.parts().context("no parts")?;
+        let themed = Rc::new(Themed {
+            theme: crate::ppt::theme_of(parts, path)?,
+            lines: crate::ppt::theme_lines(parts, path)?,
+        });
+        self.themes.insert(key, themed.clone());
+        Ok(themed)
     }
 
     fn notes(&mut self, slide: &'a EditableSlide, path: &str, in_place: bool) -> Result<()> {
@@ -1007,8 +1016,40 @@ fn frame(members: &[SlideElement]) -> [i64; 4] {
     [b.x, b.y, b.w, b.h].map(px_to_emu)
 }
 
+/// What the theme of a slide says about its objects.
+struct Themed {
+    theme: crate::paint::Theme,
+    /// Its lines, as [`crate::ppt::theme_lines`] gives them.
+    lines: Vec<String>,
+}
+
+/// Whether the objects of a group have the coordinates of what is around it.
+fn plain_frame(group: N) -> bool {
+    let xf = group.child("grpSpPr").child("xfrm");
+    let area = |at: &str, size: &str| {
+        let (at, size) = (xf.child(at), xf.child(size));
+        [
+            at.num("x", 0.),
+            at.num("y", 0.),
+            size.num("cx", 0.),
+            size.num("cy", 0.),
+        ]
+    };
+    xf.num("rot", 0.) == 0.
+        && !xf.yes("flipH")
+        && !xf.yes("flipV")
+        && area("off", "ext") == area("chOff", "chExt")
+}
+
 /// The XML of a group without its objects, with the coordinates of the slide.
-fn regroup(doc: &Document, origin: &GroupOrigin, [x, y, w, h]: [i64; 4]) -> Result<String> {
+/// When its objects are `still` where they were and had those coordinates
+/// already, its frame stays as it is in the file.
+fn regroup(
+    doc: &Document,
+    origin: &GroupOrigin,
+    [x, y, w, h]: [i64; 4],
+    still: bool,
+) -> Result<String> {
     let text = doc.input_text();
     let group = content::at(doc.root(), &origin.range)?;
     let mut patch = Patch::new(text);
@@ -1018,6 +1059,10 @@ fn regroup(doc: &Document, origin: &GroupOrigin, [x, y, w, h]: [i64; 4]) -> Resu
         .collect();
     if let (Some(first), Some(last)) = (objects.first(), objects.last()) {
         patch.replace(first.range().start..last.range().end, MEMBERS);
+    }
+    let mut around = group.ancestors().filter(|n| n.tag() == "grpSp");
+    if still && around.all(plain_frame) {
+        return Ok(patch.finish(origin.range.clone()));
     }
     let xml = format!(
         r#"<a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm>"#

@@ -772,7 +772,6 @@ pub(super) fn write(
             },
         ) => {
             let pr = object.child("spPr");
-            let after_line = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
             let own = pr
                 .children()
                 .find(|n| matches!(n.tag(), "custGeom" | "prstGeom"));
@@ -783,19 +782,24 @@ pub(super) fn write(
                 match own {
                     Some(n) => patch.replace(n.range(), ready.xml()),
                     None => {
-                        let later = [&PAINTS[..], &["ln"], &after_line[..]].concat();
+                        let later = [&PAINTS[..], &["ln"], &AFTER_LINE[..]].concat();
                         patch.insert(pr, &later, &ready.xml());
                     }
                 }
             }
             if spell.paint || fill != old_fill {
                 let paint = fill.map_or("<a:noFill/>".into(), color);
-                let later = [&["ln"], &after_line[..]].concat();
+                let later = [&["ln"], &AFTER_LINE[..]].concat();
                 repaint(&mut patch, pr, &paint, &later);
             }
-            if spell.paint || stroke != old_stroke {
+            if let Some(xml) = worn.and_then(|worn| worn.line.as_deref()) {
+                match pr.child("ln") {
+                    old if old.is_element() => patch.replace(old.range(), xml),
+                    _ => patch.insert(pr, &AFTER_LINE, xml),
+                }
+            } else if spell.paint || stroke != old_stroke {
                 let known = (!spell.paint).then_some(*old_stroke);
-                line(&mut patch, pr, known, *stroke, &after_line);
+                line(&mut patch, pr, known, *stroke);
             }
             let body = object.child("txBody");
             let framed = el.text_frame != was.text_frame;
@@ -834,6 +838,11 @@ pub(super) fn write(
                     &format!("<p:txBody>{frame}<a:lstStyle/>{lines}</p:txBody>"),
                 );
             }
+        }
+        (ElementKind::Kept { stroke, .. }, ElementKind::Kept { stroke: old, .. })
+            if stroke != old =>
+        {
+            line(&mut patch, object.child("spPr"), Some(*old), *stroke);
         }
         (ElementKind::Table { .. }, ElementKind::Table { .. }) => {
             let (fixed, unlinked) =
@@ -910,24 +919,37 @@ pub(super) fn write(
     Ok((patch.finish(object.range()), lost))
 }
 
-/// Change the outline of a shape. Only what differs from `known`, the outline
-/// it had, is written: a new width leaves a theme colour or a gradient alone, a
-/// new colour the width, and both the dashes, the corners and the arrowheads.
-/// Those stay without an outline too, for when it comes back. Everything is
-/// written when it is not `known`.
-fn line(
-    patch: &mut Patch,
-    pr: N,
-    known: Option<Option<Outline>>,
-    stroke: Option<Outline>,
-    later: &[&str],
-) {
-    let paint = stroke.map_or("<a:noFill/>".into(), |(ink, _)| color(ink));
+/// What comes after the outline of a shape.
+pub(super) const AFTER_LINE: [&str; 5] = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
+
+/// The paint of an outline, or that there is none.
+pub(super) fn line_paint(stroke: Option<Outline>) -> String {
+    stroke.map_or("<a:noFill/>".into(), |(ink, _)| color(ink))
+}
+
+/// Change the outline of a shape or the line of a connector. Only what differs
+/// from `known`, the outline it had, is written: a new width leaves a theme
+/// colour or a gradient alone, a new colour the width, and both the dashes, the
+/// corners and the arrowheads. So what comes from the style or the layout still
+/// does. The rest stays without an outline too, for when it comes back.
+/// Everything is written when it is not `known`.
+fn line(patch: &mut Patch, pr: N, known: Option<Option<Outline>>, stroke: Option<Outline>) {
+    let paint = line_paint(stroke);
     let width = stroke.map(|(_, width)| crate::write::line_width(width).to_string());
     let old = pr.child("ln");
     if !old.is_element() {
-        let width = width.map_or(String::new(), |w| format!(r#" w="{w}""#));
-        patch.insert(pr, later, &format!("<a:ln{width}>{paint}</a:ln>"));
+        let both = known.flatten().zip(stroke);
+        let same_ink = both.is_some_and(|(was, now)| was.0 == now.0);
+        let same_width = both.is_some_and(|(was, now)| was.1 == now.1);
+        let width = width
+            .filter(|_| !same_width)
+            .map_or(String::new(), |w| format!(r#" w="{w}""#));
+        let xml = if same_ink {
+            format!("<a:ln{width}/>")
+        } else {
+            format!("<a:ln{width}>{paint}</a:ln>")
+        };
+        patch.insert(pr, &AFTER_LINE, &xml);
         return;
     }
     let ink = |line: Option<Outline>| line.map(|(ink, _)| ink);

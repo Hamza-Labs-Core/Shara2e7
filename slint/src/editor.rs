@@ -312,6 +312,10 @@ impl State {
                     None
                 }
                 ElementKind::Kept { what, name, .. } => {
+                    if let Some(line) = el.kind.outline() {
+                        s.line = true;
+                        s.stroke = line.map(|(c, _)| color(c)).unwrap_or_default();
+                    }
                     s.kept = match what {
                         KeptKind::Chart => Kept::Chart,
                         KeptKind::Diagram => Kept::Diagram,
@@ -634,15 +638,14 @@ impl State {
             .elements
             .iter()
             .filter(|el| self.chosen.contains(&el.id))
-            .filter_map(|el| match &el.kind {
-                ElementKind::Shape { stroke, .. } if kind == Paint::Fill => {
-                    Some((el.id, next, *stroke))
+            .filter_map(|el| {
+                let stroke = el.kind.outline()?;
+                let line = || next.map(|v| (v, stroke.map_or(2., |s| s.1)));
+                match &el.kind {
+                    ElementKind::Shape { .. } if kind == Paint::Fill => Some((el.id, next, stroke)),
+                    ElementKind::Shape { fill, .. } => Some((el.id, *fill, line())),
+                    _ => (kind == Paint::Stroke).then(|| (el.id, None, line())),
                 }
-                ElementKind::Shape { fill, stroke, .. } => {
-                    let width = stroke.map_or(2., |s| s.1);
-                    Some((el.id, *fill, next.map(|v| (v, width))))
-                }
-                _ => None,
             })
             .collect();
         ensure!(!changes.is_empty(), "expected shape");

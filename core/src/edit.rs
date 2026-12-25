@@ -861,13 +861,15 @@ pub enum ElementKind {
     },
     /// Something of the opened file without tools of its own. It can be
     /// moved, resized, turned, copied and deleted, and is otherwise saved as
-    /// it was.
+    /// it was. The line of a connector can get another colour and width.
     Kept {
         what: KeptKind,
         /// What the file calls it, for people who can't see it.
         name: String,
         /// It is not shown on the slide.
         hidden: bool,
+        /// The line of a connector that is shown.
+        stroke: Option<([u8; 4], f32)>,
     },
 }
 
@@ -875,6 +877,22 @@ impl ElementKind {
     /// Whether it is on the slide without being shown.
     pub fn is_hidden(&self) -> bool {
         matches!(self, Self::Kept { hidden: true, .. })
+    }
+
+    /// The outline of a shape or the line of a connector, which
+    /// [`DeckSession::set_shape_paint`] can change. None for what has no such
+    /// thing, and an inner None for a shape without an outline.
+    pub fn outline(&self) -> Option<Option<([u8; 4], f32)>> {
+        match self {
+            Self::Shape { stroke, .. }
+            | Self::Kept {
+                what: KeptKind::Connector,
+                hidden: false,
+                stroke,
+                ..
+            } => Some(*stroke),
+            _ => None,
+        }
     }
 
     /// The cell with the text of a merged cell.
@@ -1837,7 +1855,8 @@ impl DeckSession {
         self.delete_elements(slide_index, &[id])
     }
 
-    /// Update both shape paints in one reversible operation.
+    /// Update both shape paints in one reversible operation. A connector has
+    /// only a line, and no fill.
     pub fn set_shape_paint(
         &mut self,
         index: usize,
@@ -1849,28 +1868,29 @@ impl DeckSession {
             .slide(index)
             .and_then(|s| s.element(id))
             .context("missing element")?;
-        let ElementKind::Shape {
-            fill: old,
-            stroke: line,
-            ..
-        } = &el.kind
-        else {
-            bail!("expected shape")
+        let line = el.kind.outline().context("expected shape")?;
+        let old = match &el.kind {
+            ElementKind::Shape { fill, .. } => *fill,
+            _ => None,
         };
+        ensure!(
+            fill.is_none() || matches!(el.kind, ElementKind::Shape { .. }),
+            "a line has no fill"
+        );
         ensure!(
             stroke.is_none_or(|(_, w)| w.is_finite() && w > 0. && w <= 5376.),
             "invalid stroke width"
         );
-        if (*old, *line) == (fill, stroke) {
+        if (old, line) == (fill, stroke) {
             return Ok(());
         }
         self.push_undo();
-        if let ElementKind::Shape {
-            fill: f, stroke: s, ..
-        } = &mut self.slides[index].element_mut(id)?.kind
-        {
-            *f = fill;
-            *s = stroke;
+        match &mut self.slides[index].element_mut(id)?.kind {
+            ElementKind::Shape {
+                fill: f, stroke: s, ..
+            } => (*f, *s) = (fill, stroke),
+            ElementKind::Kept { stroke: s, .. } => *s = stroke,
+            _ => {}
         }
         Ok(())
     }

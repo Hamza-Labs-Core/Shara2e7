@@ -210,6 +210,9 @@ impl State {
             s.shape = true;
             s.fill = fill.map(color).unwrap_or_default();
             s.stroke = stroke.map(|(c, _)| color(c)).unwrap_or_default();
+        } else if let Some(line) = chosen().find_map(|el| el.kind.outline()) {
+            s.line = true;
+            s.stroke = line.map(|(c, _)| color(c)).unwrap_or_default();
         }
     }
 

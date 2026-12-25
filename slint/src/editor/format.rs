@@ -150,15 +150,19 @@ impl State {
                     .elements
                     .iter()
                     .filter(|el| self.chosen.contains(&el.id))
-                    .filter_map(|el| match &el.kind {
-                        ElementKind::Shape { fill, stroke, .. } if kind == Paint::Fill => {
-                            Some((el.id, Some(like(*fill)), *stroke))
-                        }
-                        ElementKind::Shape { fill, stroke, .. } => {
+                    .filter_map(|el| {
+                        let stroke = el.kind.outline()?;
+                        let line = || {
                             let (old, width) = stroke.map_or((None, 2.), |s| (Some(s.0), s.1));
-                            Some((el.id, *fill, Some((like(old), width))))
+                            Some((like(old), width))
+                        };
+                        match &el.kind {
+                            ElementKind::Shape { fill, .. } if kind == Paint::Fill => {
+                                Some((el.id, Some(like(*fill)), stroke))
+                            }
+                            ElementKind::Shape { fill, .. } => Some((el.id, *fill, line())),
+                            _ => (kind == Paint::Stroke).then(|| (el.id, None, line())),
                         }
-                        _ => None,
                     })
                     .collect();
                 ensure!(!changes.is_empty(), "expected shape");

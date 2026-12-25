@@ -10,7 +10,7 @@ use crate::{
     edit::{
         EditableSlide, ElementKind, Flip, KeptKind, Looks, MAX_ALT_TEXT_BYTES, MAX_DECK_TEXT_BYTES,
         MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS,
-        Ready, ShapeKind, SlideElement, TextFrame, TextParagraph, valid_paragraphs,
+        Ready, ShapeKind, SlideElement, TextFrame, valid_paragraphs,
     },
     keep::{
         ElementOrigin, GroupOrigin, Layout, NS_A, NS_P, NS_R, Origin, SlideOrigin, frame, lead,
@@ -42,6 +42,20 @@ pub(crate) fn theme_of(parts: &Parts, slide: &str) -> Result<Theme> {
     layout_theme(parts, &layout, slide.root_element())
 }
 
+/// The lines of the theme of a slide, for [`crate::keep::line_of_theme`].
+pub(crate) fn theme_lines(parts: &Parts, slide: &str) -> Result<Vec<String>> {
+    let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
+    let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
+    let theme = lead(parts, &master, "theme").unwrap_or_default();
+    let doc = root(parts, &theme)?;
+    let lines = doc.root_element().find("lnStyleLst");
+    Ok(lines
+        .children()
+        .filter(|n| n.tag() == "ln")
+        .map(crate::keep::line_of_theme)
+        .collect())
+}
+
 /// The same for a layout.
 pub(crate) fn theme_of_layout(parts: &Parts, layout: &str) -> Result<Theme> {
     let doc = root(parts, layout)?;
@@ -67,8 +81,8 @@ pub(crate) fn worn(
     parts: &Parts,
     slide: &str,
     object: N,
-    lines: Option<&[TextParagraph]>,
-    (now, was): (&TextFrame, &TextFrame),
+    el: &SlideElement,
+    was: &TextFrame,
 ) -> Result<crate::keep::Worn> {
     let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
     let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
@@ -79,7 +93,15 @@ pub(crate) fn worn(
     let none = object.document().root();
     let (chain, style) = resolve_placeholder(object, on_layout, on_master, styles, none);
     let bodies = chain.map(|n| n.child("txBody"));
-    Ok(crate::keep::worn(bodies, style, lines, now.changes(was)))
+    let (text, stroke) = match &el.kind {
+        ElementKind::Shape {
+            paragraphs, stroke, ..
+        } => (Some(&paragraphs[..]), *stroke),
+        _ => (None, None),
+    };
+    let mut worn = crate::keep::worn(bodies, style, text, el.text_frame.changes(was));
+    worn.dress_line(chain.map(|n| n.child("spPr").child("ln")), stroke);
+    Ok(worn)
 }
 
 /// The row and the column of a cell, and how many of them the table has.
@@ -279,10 +301,18 @@ impl<'a> Reader<'a> {
                 .into_iter()
                 .find(|text| !text.trim().is_empty() && text.len() <= MAX_ALT_TEXT_BYTES)
                 .unwrap_or("");
+            let what = what(n);
+            let line = what == KeptKind::Connector && !hidden;
             ElementKind::Kept {
-                what: what(n),
+                what,
                 name: text.into(),
                 hidden,
+                stroke: line
+                    .then(|| {
+                        let own = n.child("spPr").child("ln");
+                        self.theme.outline(&[own], n.child("style").child("lnRef"))
+                    })
+                    .flatten(),
             }
         });
         let joints = n.child("nvCxnSpPr").child("cNvCxnSpPr");
@@ -395,16 +425,8 @@ impl<'a> Reader<'a> {
                             .then(|| self.theme.color(named))
                             .flatten()
                     });
-                let line = first(&props, "ln");
-                let stroke = if line.is_element() {
-                    self.theme.outline(line)
-                } else {
-                    let named = look.child("lnRef");
-                    (named.num("idx", 0.) >= 1.)
-                        .then(|| self.theme.color(named))
-                        .flatten()
-                        .map(|color| (color, 1.))
-                };
+                let lines = props.map(|pr| pr.child("ln"));
+                let stroke = self.theme.outline(&lines, look.child("lnRef"));
                 let bare = fill.is_none() && stroke.is_none();
                 let ready = first(&props, "prstGeom");
                 let shape = if first(&props, "custGeom").is_element() {
