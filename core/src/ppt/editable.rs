@@ -818,7 +818,7 @@ impl PptxSource {
                     }
                     let line = pr.child("ln");
                     let fill = paint_of(theme, pr);
-                    let stroke = theme.outline(line);
+                    let stroke = theme.outline(&[line], none);
                     let bare = fill.is_none() && stroke.is_none();
                     let ready = pr.child("prstGeom");
                     let shape = if ready.a("prst").is_empty() && n.child("txBody").is_element() {

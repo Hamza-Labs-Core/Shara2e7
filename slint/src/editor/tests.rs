@@ -384,6 +384,70 @@ fn shape_presets_stacking_and_invalid_edits() {
     assert!(!ui.get_error().is_empty());
 }
 
+/// The line of a connector takes a colour with the same tools as an outline,
+/// and keeps its width, its dashes and its arrowhead.
+#[test]
+fn a_connector_takes_another_colour() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let blank = shara2e7_core::write::write_pptx_bytes(&blank).unwrap();
+    let rest = r#"<a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln>"#;
+    let connector = format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="40" name="Connector 40"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="28575"><a:solidFill><a:srgbClr val="102030"/></a:solidFill>{rest}</p:spPr></p:cxnSp></p:spTree>"#
+    );
+    let mut from = zip::ZipArchive::new(Cursor::new(blank)).unwrap();
+    let mut to = zip::ZipWriter::new(Cursor::new(vec![]));
+    for i in 0..from.len() {
+        let mut part = from.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut data = vec![];
+        part.read_to_end(&mut data).unwrap();
+        if name == "ppt/slides/slide1.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            data = xml.replace("</p:spTree>", &connector).into_bytes();
+        }
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        to.start_file(name.as_str(), stored).unwrap();
+        to.write_all(&data).unwrap();
+    }
+    let bytes = to.finish().unwrap().into_inner();
+    let (session, flattened) = import_deck(&shara2e7_core::open(&bytes).unwrap()).unwrap();
+    assert!(!flattened);
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(session, None).unwrap();
+    ui.show().unwrap();
+    ui.invoke_hit(200., 150.);
+    let selection = ui.get_selection();
+    assert!(selection.line && !selection.shape && selection.kept == Kept::Connector);
+    assert_eq!(selection.stroke, Color::from_rgb_u8(0x10, 0x20, 0x30));
+    let blue = Color::from_rgb_u8(38, 134, 235);
+    // It has no inside.
+    ui.invoke_paint(Paint::Fill, blue);
+    assert!(!ui.get_error().is_empty() && !ui.get_dirty());
+    ui.invoke_paint(Paint::Stroke, blue);
+    assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+    assert_eq!(ui.get_selection().stroke, blue);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connector.pptx");
+    let target = path.to_string_lossy().as_ref().into();
+    assert!(ui.invoke_save_to(target, true), "{}", ui.get_error());
+    let mut saved = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut xml = String::new();
+    let mut slide = saved.by_name("ppt/slides/slide1.xml").unwrap();
+    slide.read_to_string(&mut xml).unwrap();
+    let line =
+        format!(r#"<a:ln w="28575"><a:solidFill><a:srgbClr val="2686EB"/></a:solidFill>{rest}"#);
+    assert!(xml.contains(&line), "{xml}");
+    ui.invoke_action(Command::Undo);
+    assert_eq!(
+        ui.get_selection().stroke,
+        Color::from_rgb_u8(0x10, 0x20, 0x30)
+    );
+}
+
 #[test]
 fn powerpoint_placeholders_and_tables_are_editable() {
     for (bytes, table) in [

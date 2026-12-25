@@ -631,16 +631,12 @@ impl<'a> Writer<'a, '_> {
         let object = content::at(doc.root(), &origin.range)?;
         let worn = if loose && object.child("txBody").is_element() {
             let parts = origin.deck.parts().context("no parts")?;
-            let lines = match &el.kind {
-                ElementKind::Shape { paragraphs, .. } => Some(&paragraphs[..]),
-                _ => None,
-            };
             Some(crate::ppt::worn(
                 parts,
                 &origin.path,
                 object,
-                lines,
-                (&el.text_frame, &origin.text_frame),
+                el,
+                &origin.text_frame,
             )?)
         } else {
             None

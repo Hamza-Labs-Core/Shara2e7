@@ -48,6 +48,45 @@ fn rgb([h, s, l]: [f32; 3]) -> [f32; 3] {
         l - a * (k - 3.).min(9. - k).clamp(-1., 1.)
     })
 }
+/// What the parts of a file say about a line apart from its colour. What one
+/// of them leaves out, the next one says.
+#[derive(Default, Clone, Copy)]
+struct Pen {
+    /// In EMU.
+    width: Option<f32>,
+    cap: Option<LineCap>,
+    join: Option<LineJoin>,
+}
+impl Pen {
+    fn read(line: N) -> Self {
+        Self {
+            width: (!line.a("w").is_empty()).then(|| line.num("w", 9525.)),
+            cap: match line.a("cap") {
+                "" => None,
+                "rnd" => Some(LineCap::Round),
+                "sq" => Some(LineCap::Square),
+                _ => Some(LineCap::Butt),
+            },
+            join: line.children().find_map(|n| match n.tag() {
+                "round" => Some(LineJoin::Round),
+                "bevel" => Some(LineJoin::Bevel),
+                "miter" => Some(LineJoin::Miter),
+                _ => None,
+            }),
+        }
+    }
+    fn or(self, next: Self) -> Self {
+        Self {
+            width: self.width.or(next.width),
+            cap: self.cap.or(next.cap),
+            join: self.join.or(next.join),
+        }
+    }
+    /// In pixels, and at least `thinnest` EMU.
+    fn width(self, thinnest: f32) -> f32 {
+        self.width.unwrap_or(9525.).clamp(thinnest, 2438400.) / 9525.
+    }
+}
 #[derive(Default, Clone)]
 pub struct Theme {
     pub colors: HashMap<String, Color>,
@@ -58,6 +97,8 @@ pub struct Theme {
     pub minor: String,
     pub major_ea: String,
     pub minor_ea: String,
+    /// The lines that the style of a shape chooses from.
+    lines: Vec<Pen>,
 }
 impl Theme {
     pub fn new(root: N) -> Self {
@@ -86,6 +127,12 @@ impl Theme {
             minor: latin(minor),
             major_ea: face(major, "ea"),
             minor_ea: face(minor, "ea"),
+            lines: root
+                .find("lnStyleLst")
+                .children()
+                .filter(|n| n.tag() == "ln")
+                .map(Pen::read)
+                .collect(),
             ..Default::default()
         };
         for n in root.find("clrScheme").children().filter(Node::is_element) {
@@ -221,31 +268,48 @@ impl Theme {
         }
         self.color(n.child("solidFill")).map(Fill::Solid)
     }
-    /// The colour and the width of a line as the file has them. [`Self::line`]
-    /// draws a very thin one wider, so that it is seen.
-    pub fn outline(&self, n: N) -> Option<([u8; 4], f32)> {
-        let line = self.line(n)?;
-        Some((line.color, n.num("w", 9525.).clamp(1., 2438400.) / 9525.))
-    }
-    pub fn line(&self, n: N) -> Option<Stroke> {
-        if !n.is_element() || n.child("noFill").is_element() {
+    /// The colour of a line and how it is drawn. `lines` are the ones of the
+    /// object, its layout and its master, and `style` is what its style says
+    /// about lines. The first that says something about a thing decides.
+    fn pen(&self, lines: &[N], style: N) -> Option<(Color, Pen)> {
+        let lines = lines.iter().filter(|n| n.is_element());
+        let index = style.num("idx", 0.);
+        let styled = index >= 1.;
+        let ink = lines.clone().next().map(|_| INK);
+        if !styled && ink.is_none() {
             return None;
         }
+        let paint = lines
+            .clone()
+            .flat_map(|n| n.children())
+            .find(|n| matches!(n.tag(), "noFill" | "solidFill" | "gradFill" | "pattFill"));
+        let color = match paint.map(|n| (n, n.tag())) {
+            Some((_, "noFill")) => None,
+            Some((n, "solidFill")) => self.color(n).or(ink),
+            None if styled => self.color(style).or(ink),
+            _ => ink,
+        }?;
+        let named = styled.then(|| self.lines.get(index as usize - 1)).flatten();
+        let pen = lines
+            .map(|n| Pen::read(*n))
+            .fold(Pen::default(), Pen::or)
+            .or(named.copied().unwrap_or_default());
+        Some((color, pen))
+    }
+    /// The colour and the width of a line as the file has them, from the same
+    /// as [`Self::pen`]. [`Self::line`] draws a very thin one wider, so that
+    /// it is seen.
+    pub fn outline(&self, lines: &[N], style: N) -> Option<([u8; 4], f32)> {
+        let (color, pen) = self.pen(lines, style)?;
+        Some((color, pen.width(1.)))
+    }
+    pub fn line(&self, lines: &[N], style: N) -> Option<Stroke> {
+        let (color, pen) = self.pen(lines, style)?;
         Some(Stroke {
-            cap: match n.a("cap") {
-                "rnd" => LineCap::Round,
-                "sq" => LineCap::Square,
-                _ => LineCap::Butt,
-            },
-            join: if n.child("round").is_element() {
-                LineJoin::Round
-            } else if n.child("bevel").is_element() {
-                LineJoin::Bevel
-            } else {
-                LineJoin::Miter
-            },
-            width: n.num("w", 9525.).clamp(4762.5, 2438400.) / 9525.,
-            color: self.color(n.child("solidFill")).unwrap_or(INK),
+            cap: pen.cap.unwrap_or(LineCap::Butt),
+            join: pen.join.unwrap_or(LineJoin::Miter),
+            width: pen.width(4762.5),
+            color,
             ..Default::default()
         })
     }

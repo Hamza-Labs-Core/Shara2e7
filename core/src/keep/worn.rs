@@ -15,6 +15,9 @@ pub(crate) struct Worn {
     pub(super) frame: String,
     /// The `lstStyle`: spacing, indents, bullets and letters of each level.
     pub(super) levels: String,
+    /// The whole outline, when the layout or master says something about it:
+    /// its dashes, corners and ends.
+    pub(super) line: Option<String>,
     /// What leads to a part of the layout or master, and stays there.
     pub(super) lost: Vec<LossKind>,
 }
@@ -58,6 +61,14 @@ const LETTERS: Order = &[
     &["ea"],
     &["cs"],
     &["sym"],
+];
+
+/// What an outline has after its paint.
+const LINE: Order = &[
+    &["prstDash", "custDash"],
+    &["round", "bevel", "miter"],
+    &["headEnd"],
+    &["tailEnd"],
 ];
 
 const MARKS: [&str; 4] = ["buNone", "buAutoNum", "buChar", "buBlip"];
@@ -132,7 +143,25 @@ pub(crate) fn worn<'a>(
     Worn {
         frame,
         levels: element("lstStyle", &[], &levels),
+        line: None,
         lost,
+    }
+}
+
+impl Worn {
+    /// `lines` has the outline of an object, of its layout and of its master.
+    pub(crate) fn dress_line(&mut self, lines: [N; 3], stroke: Option<([u8; 4], f32)>) {
+        if !lines[1..].iter().any(Node::is_element) {
+            return;
+        }
+        let width = stroke.map(|(_, width)| ("w", crate::write::line_width(width).to_string()));
+        let mut inside = super::content::line_paint(stroke);
+        inside.push_str(&children(&lines, LINE, false, &mut self.lost));
+        let more = lines[0].child("extLst");
+        if more.is_element() {
+            inside.push_str(raw(more));
+        }
+        self.line = Some(element_with("ln", width.as_slice(), &lines, &inside));
     }
 }
 
