@@ -3,6 +3,7 @@
 //! viewer in another app.
 mod chrome;
 pub mod clipboard;
+mod composing;
 pub mod dark;
 mod download_mark;
 mod editor;

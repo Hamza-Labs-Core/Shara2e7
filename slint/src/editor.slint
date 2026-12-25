@@ -801,11 +801,33 @@ export component EditorWindow inherits Window {
         titlebar.close-menus();
         layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
     }
+    /// Before the window closes: a colour that is picked in its dialog and a size that is typed
+    /// count too. One that cannot be used stays there, with the reason. `flush` comes first.
+    public function settle-dialogs() -> bool {
+        // The question that is open already goes on saying what it counts.
+        if !unsaved.open { root.brought-in = false; }
+        if root.colouring != "" && TextFormat.waiting-colour != "" {
+            root.colour-message = TextFormat.apply(root.colouring, TextFormat.waiting-colour);
+            if root.colour-message != "" { root.error = ""; return false; }
+            root.colouring = "";
+            root.brought-in = true;
+        }
+        if TextFormat.waiting-size != "" {
+            let wrong = TextFormat.apply("size", TextFormat.waiting-size);
+            if wrong != "" { root.error = wrong; return false; }
+            TextFormat.waiting-size = "";
+            root.brought-in = true;
+        }
+        return true;
+    }
+    /// The question about unsaved changes counts something that was not applied yet, and says so.
+    in-out property <bool> brought-in;
     /// Before the window closes: no menu stays over the question, and what is
     /// typed in one counts. False, with the reason in the window, when that
     /// value cannot be used.
     public function settle-menus() -> bool {
         root.close-menus();
+        if ParagraphFormat.waiting-kind != "" && ParagraphFormat.waiting != "" { root.brought-in = true; }
         return root.apply-waiting();
     }
     /// Help wants to open a page of the website. Another question of this
@@ -2959,7 +2981,8 @@ export component EditorWindow inherits Window {
     unsaved := UnsavedDialog {
         occasion: root.update-asking ? UnsavedOccasion.update : UnsavedOccasion.close;
         name: root.document-name;
-        note: root.update-asking ? root.why : "";
+        note: root.update-asking && root.why != "" ? root.why : !root.brought-in ? ""
+            : root.ui-rtl ? "يشمل ذلك ما أدخلته أو اخترته ولم تطبّقه بعد." : "This includes what you entered or chose but had not applied yet.";
         answered(chosen) => { root.answer-unsaved(chosen); }
     }
 

@@ -40,6 +40,10 @@ export global TextFormat {
     /// Set "latin", "arabic", "size", "ink", "highlight", "fill", "stroke" or
     /// "background". Gives what is wrong with the value, or nothing.
     callback apply(string, string) -> string;
+    /// What is typed as the size or picked in the dialog, and waits for Enter or the button.
+    /// Empty when it is as it was.
+    in-out property <string> waiting-size;
+    in-out property <string> waiting-colour;
     /// Read the colours of the theme for the dialog.
     callback prepare();
     pure callback hex(color) -> string;
@@ -115,7 +119,7 @@ export component SizeField inherits Field {
     width: 52px; height: 28px;
     opacity: root.enabled ? 1 : 0.45;
     border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
-    function reset() { input.text = root.shown; }
+    function reset() { input.text = root.shown; TextFormat.waiting-size = ""; }
     changed shown => { root.reset(); }
     input := Typing {
         x: 4px; width: parent.width - 8px; height: 100%;
@@ -123,6 +127,7 @@ export component SizeField inherits Field {
         color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
         enabled: root.enabled;
         accessible-label: Tokens.rtl ? "حجم الخط" : "Font size";
+        edited => { TextFormat.waiting-size = self.text == root.shown ? "" : self.text; }
         changed has-focus => {
             if self.has-focus { if !root.left { self.select-all(); } }
             else if root.front { root.reset(); }
@@ -328,7 +333,14 @@ export component ColourDialog inherits FocusScope {
         root.strength = colour.to-hsv().saturation;
         root.light = colour.to-hsv().value;
         typed.text = TextFormat.hex(colour);
+        root.tell();
     }
+    private property <string> was;
+    /// Say what waits for the button. A colour under the pointer is not picked yet.
+    function tell() {
+        if !root.pointing { TextFormat.waiting-colour = typed.text == root.was ? "" : typed.text; }
+    }
+    changed pointing => { root.tell(); }
     function pick-cell(index: int) {
         root.cell = clamp(index, 0, 69);
         root.show(root.shade(root.cell));
@@ -339,6 +351,7 @@ export component ColourDialog inherits FocusScope {
         root.light = clamp(light, 0, 1);
         root.chosen = hsv(root.hue, root.strength, root.light);
         typed.text = TextFormat.hex(root.chosen);
+        root.tell();
     }
     function pick-hue(hue: float) {
         root.hue = clamp(hue, 0, 359);
@@ -347,7 +360,7 @@ export component ColourDialog inherits FocusScope {
     function confirm() { root.refused = false; root.apply(typed.text); }
 
     focus-on-click: false; focus-on-tab-navigation: false;
-    init => { root.pointing = false; root.show(root.colour); grid.focus(); }
+    init => { root.pointing = false; root.show(root.colour); root.was = typed.text; root.tell(); grid.focus(); }
     // The keyboard stays inside while the dialog is open.
     capture-key-pressed(e) => {
         if root.pointing {
@@ -461,6 +474,7 @@ export component ColourDialog inherits FocusScope {
             x: Tokens.rtl ? 54px : 146px; y: 378px; width: 140px;
             name: Tokens.rtl ? "رمز اللون" : "Color code";
             edited(text) => {
+                root.tell();
                 if TextFormat.typed(text).valid {
                     root.cell = -1;
                     root.chosen = TextFormat.typed(text).colour;

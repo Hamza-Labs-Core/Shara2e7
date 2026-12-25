@@ -2,10 +2,11 @@
 //! The question about unsaved changes as the user meets it: with a pointer that is too
 //! fast, long names, another language while it is open, and a save that fails.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::{Command, EditorWindow, editor};
+use shara2e7_slint::{Command, EditorWindow, PrintState, TextFormat, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
 use std::{
     cell::{Cell, RefCell},
     path::Path,
@@ -108,6 +109,177 @@ fn a_double_click_on_close_answers_nothing() {
     assert!(!ui.window().is_visible());
 }
 
+/// Asked to close once more, the window does not take that for an answer.
+#[test]
+fn closing_again_answers_nothing() {
+    let (_dir, ui) = changed("plan.pptx");
+    for _ in 0..3 {
+        close(&ui);
+        wait(1500);
+        assert!(ui.get_unsaved_open() && ui.get_dirty() && !ui.get_closing());
+    }
+    press(&ui, Key::Escape);
+    assert!(!ui.get_unsaved_open() && ui.get_dirty() && ui.window().is_visible());
+
+    // The same for the question about a print job.
+    let state = ui.global::<PrintState>();
+    let stops = Rc::new(Cell::new(0));
+    let seen = stops.clone();
+    state.on_stop(move || seen.set(seen.get() + 1));
+    state.set_open(true);
+    state.set_printing(true);
+    for _ in 0..3 {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1500);
+        assert!(state.get_asking() && state.get_printing() && state.get_open());
+        assert!(ui.window().is_visible() && !ui.get_unsaved_open());
+    }
+    assert_eq!(stops.get(), 0);
+}
+
+/// A saved presentation with its text box selected.
+fn saved() -> (tempfile::TempDir, EditorWindow) {
+    let (dir, ui) = changed("plan.pptx");
+    ui.invoke_text_changed("Plan".into());
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert_eq!(ui.get_save_warning(), "");
+    ui.invoke_focus_canvas();
+    wait(1);
+    assert!(!ui.get_dirty());
+    (dir, ui)
+}
+
+/// Whether the question says that it counts what was not applied yet.
+fn says_applied(ui: &EditorWindow) -> bool {
+    let words = "This includes what you entered or chose but had not applied yet.";
+    ElementHandle::find_by_accessible_label(ui, words).any(|e| e.size().height > 0.)
+}
+
+/// Click a field and write in it, over what is there.
+fn write(ui: &EditorWindow, field: &str, value: &str) {
+    let field = ElementHandle::find_by_accessible_label(ui, field)
+        .find(|e| e.size().width > 0.)
+        .unwrap_or_else(|| panic!("no field {field:?}"));
+    let (at, size) = (field.absolute_position(), field.size());
+    click(
+        ui,
+        LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.),
+    );
+    if !value.is_empty() {
+        let control = SharedString::from(Key::Control);
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: control.clone(),
+        });
+        for all in [true, false] {
+            let text = "a".into();
+            window.dispatch_event(match all {
+                true => WindowEvent::KeyPressed { text },
+                false => WindowEvent::KeyReleased { text },
+            });
+        }
+        window.dispatch_event(WindowEvent::KeyReleased { text: control });
+    }
+    for letter in value.chars() {
+        let text = SharedString::from(letter);
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    wait(1);
+}
+
+#[test]
+fn a_colour_that_waits_for_its_button_is_asked_about() {
+    // Only open.
+    let (_dir, ui) = saved();
+    ui.invoke_palette_run(79);
+    wait(1);
+    assert_eq!(ui.get_colouring(), "fill");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && !ui.window().is_visible());
+
+    let (_dir, ui) = saved();
+    ui.invoke_palette_run(79);
+    wait(1);
+    let theme: Vec<_> = ui.global::<TextFormat>().get_theme().iter().collect();
+    for _ in 0..6 {
+        press(&ui, Key::RightArrow);
+    }
+    assert!(!ui.get_dirty() && ui.get_selection().fill != theme[5]);
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_colouring().is_empty());
+    assert_eq!(ui.get_selection().fill, theme[5]);
+    assert!(says_applied(&ui));
+    // Asked once more, it still says so. Later it is no news any more.
+    close(&ui);
+    assert!(says_applied(&ui));
+    press(&ui, Key::Escape);
+    close(&ui);
+    assert!(!says_applied(&ui));
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_canvas_has_focus());
+
+    // One that cannot be used keeps the window, and its dialog says why.
+    let (_dir, ui) = saved();
+    ui.invoke_palette_run(79);
+    wait(1);
+    write(&ui, "Color code", "blue");
+    for _ in 0..2 {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+        assert_eq!(ui.get_colouring(), "fill");
+        assert!(
+            ElementHandle::find_by_accessible_label(&ui, "Type a color such as #1D4ED8.")
+                .next()
+                .is_some()
+        );
+    }
+    press(&ui, Key::Escape);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.window().is_visible());
+}
+
+#[test]
+fn a_font_size_that_waits_for_enter_is_asked_about() {
+    // The field is in the second row of the toolbar, which More opens.
+    let more = |ui: &EditorWindow| {
+        ui.set_more_open(true);
+        wait(1);
+    };
+    let (_dir, ui) = saved();
+    more(&ui);
+    let before = ui.get_selection().size;
+    write(&ui, "Font size", "37");
+    assert!(!ui.get_dirty() && ui.get_selection().size == before);
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_selection().size == 37.);
+    assert!(says_applied(&ui));
+
+    // Nothing typed, and one that cannot be used.
+    let (_dir, ui) = saved();
+    more(&ui);
+    write(&ui, "Font size", "900");
+    for _ in 0..2 {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+        assert_eq!(ui.get_error(), "Type a size from 4 to 400.");
+    }
+    // Leaving the field gives the typed number up, as before.
+    ui.invoke_focus_canvas();
+    wait(1);
+    write(&ui, "Font size", "");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && !ui.window().is_visible());
+}
+
 /// Cmd+Q on macOS ends in `ask-to-quit`, from the app menu.
 #[test]
 fn quitting_asks_like_the_close_button() {
@@ -163,6 +335,7 @@ fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     close(&ui);
     assert_eq!(ui.get_selection().margin_top, "1");
     assert!(!menu(), "nothing stays over the question");
+    assert!(says_applied(&ui));
     press(&ui, Key::Escape);
     assert!(!ui.get_unsaved_open() && ui.get_dirty());
     // A value that cannot be used holds the window, and says why.
@@ -279,4 +452,58 @@ fn an_update_asks_again_after_a_save_that_failed_or_was_cancelled() {
     ui.invoke_place_chosen(place, false);
     assert_eq!(answers.take(), [true]);
     assert!(!ui.get_dirty());
+}
+
+/// A word as an input method shows it before it is finished.
+fn compose(ui: &EditorWindow, word: &str) {
+    let event = InternalKeyEvent {
+        event_type: KeyEventType::UpdateComposition,
+        preedit_text: word.into(),
+        ..Default::default()
+    };
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    wait(1);
+}
+
+/// A text box of a saved presentation is open for writing.
+fn writing() -> (tempfile::TempDir, EditorWindow) {
+    let (dir, ui) = changed("plan.pptx");
+    ui.invoke_text_changed("Plan".into());
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert_eq!(ui.get_save_warning(), "");
+    ui.invoke_write_here();
+    wait(1);
+    press(&ui, Key::End);
+    assert!(ui.get_inline_open() && !ui.get_dirty());
+    (dir, ui)
+}
+
+#[test]
+fn a_word_that_is_still_composed_is_asked_about() {
+    let (dir, ui) = writing();
+    compose(&ui, "\u{6f22}");
+    assert!(!ui.get_dirty() && ui.get_body() == "Plan");
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_body() == "Plan\u{6f22}");
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_body() == "Plan\u{6f22}");
+    close(&ui);
+    press(&ui, Key::Return);
+    assert!(!ui.window().is_visible());
+    let saved = std::fs::read(dir.path().join("plan.pptx")).unwrap();
+    let slide = shara2e7_core::open(&saved).unwrap().slide(0).unwrap();
+    let mut texts = slide.paragraphs.iter().map(|p| p.text.as_str());
+    assert!(texts.any(|text| text == "Plan\u{6f22}"));
+}
+
+#[test]
+fn a_text_that_is_only_open_is_not_asked_about() {
+    let (_dir, ui) = writing();
+    // The input method was called off.
+    compose(&ui, "\u{6f22}");
+    compose(&ui, "");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && !ui.window().is_visible());
 }

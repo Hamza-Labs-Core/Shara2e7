@@ -4558,6 +4558,7 @@ dependencies = [
  "arboard",
  "block2 0.6.2",
  "i-slint-backend-testing",
+ "i-slint-core",
  "image",
  "maktab-kit",
  "nosos-spell",
