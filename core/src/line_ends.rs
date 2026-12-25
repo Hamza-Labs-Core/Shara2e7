@@ -5,7 +5,7 @@
 //! taken off the line.
 use crate::{
     Arrow, Budget, Color, Element, Fill, FillRule, Item, LineCap, N, Path, PathBuilder,
-    PresetPathFill, Shape, Stroke, number,
+    PresetPathFill, Shape, Stroke, Transform, max_scale, number,
     usvg::tiny_skia_path::{PathSegment, Stroke as Pen, StrokeDash},
 };
 
@@ -17,13 +17,11 @@ const MOST_PAIRS: usize = 32;
 const SHORTEST: f32 = 0.5;
 /// A line with more dashes is drawn whole.
 const MOST_DASHES: f32 = 4096.;
-/// What the dashes of a slide can cost to draw, of the 800 million that
-/// Rosoom has for all of it. Lines after that are drawn whole.
-pub(crate) const DASH_WORK: f32 = 1e8;
-/// How many pixels of the slide the boxes around lines that are seen through
-/// can have together, about three slides. Of the lines after that, the ends
-/// are drawn on their own.
-pub(crate) const GLASS: f32 = 3e6;
+/// How many times the slide the boxes around lines that are seen through can
+/// fill. Of the lines after that, the ends are drawn on their own. Rosoom
+/// counts 15 for each pixel in such a box, so this is less than half of the
+/// 800 million that it has, also in its largest picture of 8 million pixels.
+pub(crate) const GLASS: f32 = 3.;
 /// What an end takes of the points of a slide.
 const END_POINTS: usize = 8;
 /// Dashes of a line thinner than one point are those of one point, and its
@@ -32,6 +30,13 @@ const DASH_BASE: f32 = 12700. / 9525.;
 const END_BASE: f32 = 25400. / 9525.;
 /// Where the back of a stealth arrow is, of its length.
 const NOTCH: f32 = 0.6;
+
+/// What the dashes of a slide can cost to draw, of the 800 million that
+/// Rosoom has for all of it. Lines after that are drawn whole. A pixel of a
+/// small slide is several rows of its picture, so it has less.
+pub(crate) fn dash_work(edge: f32) -> f32 {
+    1e8 * (edge / 1280.).min(1.)
+}
 
 /// How a line is drawn and what is at its start and its end.
 #[derive(Clone)]
@@ -510,7 +515,8 @@ fn limit(stroke: &mut Stroke, path: &Path, budget: &mut Budget) {
     let thick = stroke.width + 2.;
     let rows = bounds.width().min(bounds.height()) + thick;
     let edges = 2. * count * thick / rows;
-    let work = 1000. * count + rows * (60. * edges + 0.17 * edges * edges);
+    let scale = max_scale(budget.placed);
+    let work = 1000. * count + scale * rows * (60. * edges + 0.17 * edges * edges);
     if count <= MOST_DASHES && work <= budget.dashes {
         budget.dashes -= work;
     } else {
@@ -578,7 +584,12 @@ fn together(rest: Option<&Path>, stroke: &Stroke, heads: &[Path]) -> Option<Path
             }
         }
     }
-    heads.iter().for_each(add);
+    // Inside of a tight turn, a thick line goes around the other way, at most
+    // once for each piece. With one more than that, a head has no hole there.
+    let pieces = rest.map_or(0, |rest| rest.len());
+    for _ in 0..=pieces.clamp(1, 7) {
+        heads.iter().for_each(&mut add);
+    }
     whole.finish()
 }
 
@@ -592,6 +603,14 @@ fn filled(path: Path, color: Color, rule: FillRule) -> Item {
     })
 }
 
+/// How many pixels of the slide the box around these has.
+fn room<'a>(paths: impl Iterator<Item = &'a Path>, placed: Transform) -> Option<f32> {
+    let boxes = paths.map(|path| path.bounds());
+    let all = boxes.reduce(|a, b| a.join(&b).unwrap_or(a))?;
+    let all = all.transform(placed)?;
+    Some((all.width() + 2.) * (all.height() + 2.))
+}
+
 /// Puts what is left of a line on the slide, and its ends.
 fn push(
     items: &mut Vec<Item>,
@@ -603,17 +622,16 @@ fn push(
     let color = stroke.color;
     // Where two parts of a line that is seen through meet, it would be darker.
     // The renderer counts all of the box around a shape, so there is a limit
-    // to this as well.
+    // to this as well. The first look is before all the work.
     if color[3] < 255
+        && room(rest.iter().chain(&heads), budget.placed).is_some_and(|room| room <= budget.glass)
         && let Some(whole) = together(rest.as_ref(), &stroke, &heads)
-        && let Some(room) = whole.bounds().transform(budget.placed)
+        && let Some(room) = room(std::iter::once(&whole), budget.placed)
+        && room <= budget.glass
     {
-        let room = (room.width() + 2.) * (room.height() + 2.);
-        if room <= budget.glass {
-            budget.glass -= room;
-            items.push(filled(whole, color, FillRule::Winding));
-            return;
-        }
+        budget.glass -= room;
+        items.push(filled(whole, color, FillRule::Winding));
+        return;
     }
     if let Some(path) = rest {
         items.push(if straight {

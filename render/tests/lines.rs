@@ -3,9 +3,13 @@
 #![cfg(all(feature = "bundled-fonts", not(target_arch = "wasm32")))]
 #[allow(dead_code)]
 mod line_samples;
-use line_samples::{BLACK, adjusted, connector, deck, ends, everything, outline, shape, table};
+use line_samples::{
+    BLACK, adjusted, connector, deck, deck_of, ends, everything, outline, shape, table,
+};
 use rosoom_render::sk;
-use shara2e7_core::{Box2, Color, Item, Path, Slide, TextRun, Transform};
+use shara2e7_core::{
+    Box2, Color, Item, Path, PresetPathFill, Slide, TextRun, Transform, is_line_end,
+};
 use shara2e7_render::{Ink, Pen, Pixmap, Surface, draw_slide, render, thumbnail};
 use std::sync::Arc;
 
@@ -13,7 +17,11 @@ const GLASS: &str =
     r#"<solidFill><srgbClr val="000000"><alpha val="50000"/></srgbClr></solidFill>"#;
 
 fn slide(objects: &str) -> Arc<Slide> {
-    let deck = shara2e7_core::open(&deck(objects)).unwrap();
+    first_slide(&deck(objects))
+}
+
+fn first_slide(file: &[u8]) -> Arc<Slide> {
+    let deck = shara2e7_core::open(file).unwrap();
     let slide = deck.slide(0).unwrap();
     assert!(!slide.truncated);
     slide
@@ -272,6 +280,33 @@ fn nothing_is_drawn_twice() {
                 let picture = draw(&connector(form, "", at, &line));
                 let twice = picture.pixels().iter().filter(|p| p.green() < 110).count();
                 assert_eq!(twice, 0, "{kind} {form} {length}");
+            }
+        }
+    }
+}
+
+/// In a curve that is tighter than the line is thick, the inside of the line
+/// goes around the other way. It must not take anything off the end there.
+#[test]
+fn a_thick_line_in_a_tight_curve_has_no_holes() {
+    for (kind, _) in KINDS {
+        for width in [12., 40., 80.] {
+            for (w, h) in [(6., 6.), (10., 40.), (40., 10.), (60., 60.)] {
+                for form in ["curvedConnector2", "curvedConnector3", "curvedConnector4"] {
+                    let picture = |paint: &str| {
+                        let inside = format!("{paint}{}", ends(kind, "med"));
+                        let line = outline("", width, &inside);
+                        draw(&connector(form, "", [600., 340., w, h], &line))
+                    };
+                    let (whole, glass) = (picture(BLACK), picture(GLASS));
+                    let pixels = whole.pixels().iter().zip(glass.pixels());
+                    // Half black is 127, and at an edge it can be brighter.
+                    let holes = pixels.filter(|(a, b)| a.green() < 5 && b.green() > 200);
+                    let what = format!("{kind} {form} {width} {w} {h}");
+                    assert_eq!(holes.count(), 0, "{what}");
+                    let twice = glass.pixels().iter().filter(|p| p.green() < 110);
+                    assert_eq!(twice.count(), 0, "{what}");
+                }
             }
         }
     }
@@ -649,11 +684,57 @@ fn dashes(slide: &Slide) -> (usize, usize) {
     count
 }
 
+/// What the renderer counts for the edges of a shape in the rows of the slide,
+/// and how many outlines the shape has.
+fn outlines(path: &Path) -> (f32, f32) {
+    use shara2e7_core::usvg::tiny_skia_path::PathSegment;
+    let mut rows = vec![0f32; 720];
+    let mut side = |a: f32, b: f32| {
+        let (top, bottom) = (a.min(b).floor().max(0.), a.max(b).ceil().min(720.));
+        let height = (bottom - top).max(0.) as usize;
+        for row in rows.iter_mut().skip(top as usize).take(height) {
+            *row += 1.;
+        }
+    };
+    let (mut start, mut from, mut count) = (0., 0., 0.);
+    for segment in path.segments() {
+        from = match segment {
+            PathSegment::MoveTo(p) => {
+                count += 1.;
+                start = p.y;
+                p.y
+            }
+            PathSegment::LineTo(p) | PathSegment::QuadTo(_, p) | PathSegment::CubicTo(_, _, p) => {
+                side(from, p.y);
+                p.y
+            }
+            PathSegment::Close => {
+                side(from, start);
+                start
+            }
+        };
+    }
+    let work = rows.iter().map(|edges| 60. * edges + 0.17 * edges * edges);
+    (count, work.sum())
+}
+
 /// How many dashes there are, and what they cost the renderer in edges of rows
-/// of pixels when they are all beside each other, at the size of the slide.
+/// of pixels at the size of the slide. Strokes count as if their dashes were
+/// all beside each other. The dashes of a line that is seen through are a
+/// filled shape and are counted there.
 fn cost(slide: &Slide) -> (f32, f32) {
     fn walk(items: &[Item], sum: &mut (f32, f32)) {
         for item in items {
+            if let Item::Shape(shape) = item
+                && shape.role == PresetPathFill::None
+                && shape.fill.is_some()
+                && !is_line_end(shape)
+            {
+                let (count, work) = outlines(&shape.path);
+                sum.0 += count;
+                sum.1 += work;
+                continue;
+            }
             let (points, stroke): (Vec<_>, _) = match item {
                 Item::Shape(shape) => {
                     let points = shape.path.points().iter().map(|p| (p.x, p.y));
@@ -701,22 +782,23 @@ fn check_cost(slide: &Slide, what: &str) {
 
 #[test]
 fn many_long_dashed_lines_are_little_work_and_stay_dashed() {
-    let line = outline(
-        "",
-        2.,
-        &format!(r#"{}<tailEnd type="triangle"/>"#, dashed("sysDash")),
-    );
-    let objects: String = (0..60)
-        .map(|i| {
-            let y = 10. + i as f32 * 11.;
-            connector("line", "", [20., y, 1240., 0.], &line)
-                + &connector("line", "", [20., y, 1240., 10.], &line)
-        })
-        .collect();
-    let slide = slide(&objects);
-    assert_eq!(dashes(&slide), (120, 120));
-    check_cost(&slide, "120 long dashed lines");
-    render(&slide, 2048).unwrap();
+    for (paint, strokes) in [(BLACK, 120), (GLASS, 0)] {
+        let inside = format!(r#"{paint}<prstDash val="sysDash"/><tailEnd type="triangle"/>"#);
+        let line = outline("", 2., &inside);
+        let objects: String = (0..60)
+            .map(|i| {
+                let y = 10. + i as f32 * 11.;
+                connector("line", "", [20., y, 1240., 0.], &line)
+                    + &connector("line", "", [20., y, 1240., 10.], &line)
+            })
+            .collect();
+        let slide = slide(&objects);
+        // A line that is seen through is one shape with its dashes.
+        assert_eq!(dashes(&slide), (strokes, strokes));
+        assert!(cost(&slide).0 > 120. * 150.);
+        check_cost(&slide, "120 long dashed lines");
+        render(&slide, 2048).unwrap();
+    }
 }
 
 /// Dashes that nobody could tell apart become a line. Without a limit, such a
@@ -768,15 +850,45 @@ fn a_file_with_endless_dashes_is_still_drawn() {
     }
 }
 
+/// Sizes of slides and the longer side of the largest picture of each, of 8
+/// million pixels. One inch is the least that PowerPoint has.
+const SLIDES: [([f32; 2], u32); 3] = [
+    ([1280., 720.], 3840),
+    ([400., 300.], 3344),
+    ([96., 96.], 2896),
+];
+
 /// The renderer counts the whole box around a line that is filled, so only
 /// some of these are one shape with their ends.
 #[test]
 fn many_lines_that_are_seen_through_are_still_drawn() {
-    let line = outline("", 6., &format!("{GLASS}{}", ends("triangle", "med")));
-    let at = [20., 20., 1240., 680.];
-    let objects = connector("line", "", at, &line).repeat(100);
-    let slide = slide(&objects);
-    assert!(render(&slide, 2048).is_ok());
-    let (_, apart) = dashes(&slide);
-    assert!((90..100).contains(&apart), "{apart}");
+    for (size, edge) in SLIDES {
+        let line = outline("", 1., &format!("{GLASS}{}", ends("triangle", "med")));
+        let at = [4., 4., size[0] - 8., size[1] - 8.];
+        let objects = connector("line", "", at, &line).repeat(24);
+        let slide = first_slide(&deck_of(size, &objects));
+        assert_eq!(dashes(&slide), (0, 21), "{size:?}");
+        for edge in [192, 2048, edge] {
+            let drawn = render(&slide, edge).map(|_| ());
+            assert!(drawn.is_ok(), "{size:?} {edge}: {drawn:?}");
+        }
+    }
+}
+
+/// A pixel of a small slide is many rows of a large picture, and each of them
+/// has the edges of all the dashes.
+#[test]
+fn many_dashes_on_a_small_slide_are_still_drawn() {
+    let inside = format!(r#"{BLACK}<custDash><ds d="12500" sp="12500"/></custDash>"#);
+    let line = outline("", 4., &inside);
+    for (size, edge) in SLIDES {
+        let objects = connector("line", "", [3., 40., 90., 0.], &line).repeat(500);
+        let slide = first_slide(&deck_of(size, &objects));
+        let (with, all) = dashes(&slide);
+        assert!(with >= 30 && all == 500, "{size:?}: {with} of {all}");
+        for edge in [2048, edge] {
+            let drawn = render(&slide, edge).map(|_| ());
+            assert!(drawn.is_ok(), "{size:?} {edge}: {drawn:?}");
+        }
+    }
 }

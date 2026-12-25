@@ -435,7 +435,7 @@ struct Budget<'a> {
     points: usize,
     /// What drawing the dashes of its lines can cost.
     dashes: f32,
-    /// How large its lines that are seen through can be.
+    /// How large the boxes around its lines that are seen through can be.
     glass: f32,
     /// Where the object that is read now comes on the slide.
     placed: Transform,
@@ -449,10 +449,16 @@ impl<'a> Budget<'a> {
             pixels: 32 * MIB,
             glyphs: 32_768,
             points: MAX_SLIDE_POINTS,
-            dashes: line_ends::DASH_WORK,
-            glass: line_ends::GLASS,
+            dashes: 0.,
+            glass: 0.,
             placed: Transform::identity(),
         }
+    }
+    /// Lines are on a slide of this size. However small it is, its picture can
+    /// be as large as that of any other.
+    fn for_lines(&mut self, width: f32, height: f32) {
+        self.dashes = line_ends::dash_work(width.max(height));
+        self.glass = line_ends::GLASS * width * height;
     }
     fn for_open(pictures: &'a mut paint::Pictures) -> Self {
         Self {

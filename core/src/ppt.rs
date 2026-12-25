@@ -53,6 +53,7 @@ impl PptxSource {
             return s;
         };
         let mut b = Budget::for_slide(&mut cache.pictures);
+        b.for_lines(s.page.width, s.page.height);
         let result = (|| -> Result<()> {
             let mut ext_discard = vec![];
             ensure!(!cache.failed_parts.contains(path), "cached invalid slide");

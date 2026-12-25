@@ -7,11 +7,19 @@ const BLUE: &str = r#"<solidFill><srgbClr val="1F4E9E"/></solidFill>"#;
 
 /// A presentation of one slide of 1280 by 720 pixels with these objects.
 pub fn deck(objects: &str) -> Vec<u8> {
+    deck_of([1280., 720.], objects)
+}
+
+/// The same with a slide of this size.
+pub fn deck_of(size: [f32; 2], objects: &str) -> Vec<u8> {
+    let [width, height] = size.map(emu);
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     for (name, xml) in [
         (
             "ppt/presentation.xml",
-            r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="a"/></sldIdLst><sldSz cx="12192000" cy="6858000"/></presentation>"#,
+            &format!(
+                r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="a"/></sldIdLst><sldSz cx="{width}" cy="{height}"/></presentation>"#
+            ),
         ),
         (
             "ppt/_rels/presentation.xml.rels",
