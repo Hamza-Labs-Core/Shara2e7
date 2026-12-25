@@ -7,7 +7,7 @@ use crate::{EditorWindow, Letters};
 use maktab_kit::paper::{Paper, Rgb, THEMES, contrast};
 use shara2e7_core::{
     Box2, Fill, FillRule, Item, PathBuilder, PresetPathFill, Shape, Slide, Stroke, Transform,
-    usvg::tiny_skia_path::Rect,
+    is_line_end, usvg::tiny_skia_path::Rect,
 };
 use slint::{ComponentHandle, Global};
 
@@ -243,11 +243,25 @@ impl Marks {
             tr.map_point(&mut p);
             (p.x, p.y)
         };
+        // The old and new colour of the last line. Its ends have them as well.
+        let mut last: Option<(Rgb, Rgb)> = None;
         for item in items {
             match item {
                 Item::Group {
                     items, transform, ..
                 } => self.walk(items, tr.pre_concat(*transform)),
+                Item::Shape(shape) if is_line_end(shape) => {
+                    let b = shape.path.bounds();
+                    let middle = place(b.left() + b.width() / 2., b.top() + b.height() / 2.);
+                    if let Some(Fill::Solid(c)) = &mut shape.fill {
+                        let own = rgb(*c);
+                        let new = match last {
+                            Some((old, new)) if old == own => new,
+                            _ => self.color(own, &[middle], LINE),
+                        };
+                        c[..3].copy_from_slice(&new);
+                    }
+                }
                 Item::Shape(shape) if is_text(shape) => {
                     let b = shape.path.bounds();
                     // A highlight ends where its text does: look inside, not
@@ -276,12 +290,16 @@ impl Marks {
                             .step_by(step)
                             .map(|p| place(p.x, p.y))
                             .collect();
+                        let old = rgb(stroke.color);
                         self.line(stroke, &points);
+                        last = Some((old, rgb(stroke.color)));
                     }
                 }
                 Item::Connector { points, stroke } => {
                     let points: Vec<_> = points.iter().map(|p| place(p.0, p.1)).collect();
+                    let old = rgb(stroke.color);
                     self.line(stroke, &points);
+                    last = Some((old, rgb(stroke.color)));
                 }
                 _ => {}
             }
@@ -411,6 +429,51 @@ mod tests {
             .items
             .push(page_rect(whole, [30, 90, 60]).unwrap());
         assert!(page(&covered, THEMES[0]).is_none());
+    }
+
+    #[test]
+    fn a_line_and_its_ends_have_one_colour_on_the_dark_page() {
+        for ink in [BLACK, [120, 120, 120, 255], [200, 40, 40, 255], [255; 4]] {
+            let mut plain = (*slide(&[], [255; 4])).clone();
+            let mut arrow = PathBuilder::new();
+            arrow.move_to(300., 100.);
+            arrow.line_to(280., 90.);
+            arrow.line_to(280., 110.);
+            arrow.close();
+            plain.page.items.push(Item::Connector {
+                points: vec![(100., 100.), (290., 100.)],
+                stroke: Stroke {
+                    color: ink,
+                    ..Default::default()
+                },
+            });
+            plain.page.items.push(Item::Shape(Shape {
+                role: PresetPathFill::None,
+                rule: FillRule::EvenOdd,
+                path: arrow.finish().unwrap(),
+                fill: Some(Fill::Solid(ink)),
+                stroke: None,
+            }));
+            let night = page(&plain, THEMES[0]).unwrap();
+            let [
+                ..,
+                Item::Connector { stroke, .. },
+                Item::Shape(
+                    end @ Shape {
+                        fill: Some(Fill::Solid(tip)),
+                        ..
+                    },
+                ),
+            ] = &night.page.items[..]
+            else {
+                panic!("a line and its end")
+            };
+            assert!(is_line_end(end));
+            assert_eq!(stroke.color, *tip, "{ink:?}");
+            if ink == BLACK {
+                assert_ne!(*tip, ink);
+            }
+        }
     }
 
     #[test]

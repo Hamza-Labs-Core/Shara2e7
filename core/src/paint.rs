@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::line_ends::{Dashes, End, Line, connect, draw};
 pub const MAX_PATH_POINTS: usize = 4096;
 
 pub fn hex(s: &str) -> Option<Color> {
@@ -50,12 +51,14 @@ fn rgb([h, s, l]: [f32; 3]) -> [f32; 3] {
 }
 /// What the parts of a file say about a line apart from its colour. What one
 /// of them leaves out, the next one says.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct Pen {
     /// In EMU.
     width: Option<f32>,
     cap: Option<LineCap>,
     join: Option<LineJoin>,
+    dashes: Option<Dashes>,
+    ends: [Option<End>; 2],
 }
 impl Pen {
     fn read(line: N) -> Self {
@@ -73,6 +76,8 @@ impl Pen {
                 "miter" => Some(LineJoin::Miter),
                 _ => None,
             }),
+            dashes: Dashes::read(line),
+            ends: ["headEnd", "tailEnd"].map(|tag| End::read(line, tag)),
         }
     }
     fn or(self, next: Self) -> Self {
@@ -80,10 +85,12 @@ impl Pen {
             width: self.width.or(next.width),
             cap: self.cap.or(next.cap),
             join: self.join.or(next.join),
+            dashes: self.dashes.or(next.dashes),
+            ends: [self.ends[0].or(next.ends[0]), self.ends[1].or(next.ends[1])],
         }
     }
     /// In pixels, and at least `thinnest` EMU.
-    fn width(self, thinnest: f32) -> f32 {
+    fn width(&self, thinnest: f32) -> f32 {
         self.width.unwrap_or(9525.).clamp(thinnest, 2438400.) / 9525.
     }
 }
@@ -293,7 +300,7 @@ impl Theme {
         let pen = lines
             .map(|n| Pen::read(*n))
             .fold(Pen::default(), Pen::or)
-            .or(named.copied().unwrap_or_default());
+            .or(named.cloned().unwrap_or_default());
         Some((color, pen))
     }
     /// The colour and the width of a line as the file has them, from the same
@@ -303,14 +310,20 @@ impl Theme {
         let (color, pen) = self.pen(lines, style)?;
         Some((color, pen.width(1.)))
     }
-    pub fn line(&self, lines: &[N], style: N) -> Option<Stroke> {
+    pub fn line(&self, lines: &[N], style: N) -> Option<Line> {
         let (color, pen) = self.pen(lines, style)?;
-        Some(Stroke {
-            cap: pen.cap.unwrap_or(LineCap::Butt),
-            join: pen.join.unwrap_or(LineJoin::Miter),
-            width: pen.width(4762.5),
-            color,
-            ..Default::default()
+        let (width, cap) = (pen.width(4762.5), pen.cap.unwrap_or(LineCap::Butt));
+        let dashes = pen.dashes.as_ref();
+        Some(Line {
+            stroke: Stroke {
+                cap,
+                join: pen.join.unwrap_or(LineJoin::Miter),
+                width,
+                color,
+                dash: dashes.map_or(vec![], |dashes| dashes.lengths(width, cap)),
+                ..Default::default()
+            },
+            ends: pen.ends.map(|end| end.filter(End::is_seen)),
         })
     }
 }
@@ -573,7 +586,7 @@ pub fn shape(
     b: Box2,
     name: &str,
     fill: Option<Fill>,
-    stroke: Option<Stroke>,
+    line: Option<Line>,
     geom: Option<N>,
     budget: &mut Budget,
     truncated: &mut bool,
@@ -617,13 +630,17 @@ pub fn shape(
                 }
             }
             if let Some(path) = pb.finish() {
-                items.push(Item::Shape(Shape {
+                let shape = Shape {
                     role: PresetPathFill::Normal,
                     rule: FillRule::Winding,
                     path,
                     fill: fill.clone(),
-                    stroke: stroke.clone(),
-                }))
+                    stroke: None,
+                };
+                match &line {
+                    Some(line) => draw(items, shape, line.clone(), budget),
+                    None => items.push(Item::Shape(shape)),
+                }
             }
             if budget.points == 0 {
                 break;
@@ -631,12 +648,7 @@ pub fn shape(
         }
         return Ok(());
     }
-    let adj = geom
-        .into_iter()
-        .flat_map(|g| g.child("avLst").children())
-        .filter_map(|n| Some((n.a("name"), n.a("fmla").strip_prefix("val ")?.parse().ok()?)))
-        .take(32)
-        .collect::<Vec<_>>();
+    let adj = geom.map_or(vec![], adjustments);
     for mut s in crate::ready_shapes::layers(if name.is_empty() { "rect" } else { name }, b, &adj)
         .or_else(|_| preset("rect", b, &[]))?
     {
@@ -645,12 +657,35 @@ pub fn shape(
         } else if s.role != PresetPathFill::None {
             s.fill = fill.clone()
         }
-        if s.stroke.is_some() {
-            s.stroke = stroke.clone();
+        match (s.stroke.take(), &line) {
+            (Some(_), Some(line)) => draw(items, s, line.clone(), budget),
+            _ => items.push(Item::Shape(s)),
         }
-        items.push(Item::Shape(s));
     }
     Ok(())
+}
+
+fn adjustments<'a>(geom: N<'a>) -> Vec<(&'a str, f64)> {
+    let list = geom.child("avLst").children();
+    list.filter_map(|n| Some((n.a("name"), n.a("fmla").strip_prefix("val ")?.parse().ok()?)))
+        .take(32)
+        .collect()
+}
+
+/// A line between two shapes: straight, or around corners or in curves as its
+/// geometry says.
+pub fn connector(items: &mut Vec<Item>, b: Box2, geom: N, line: Line, budget: &mut Budget) {
+    let name = geom.a("prst");
+    if (name.starts_with("bentConnector") || name.starts_with("curvedConnector"))
+        && let Ok(layers) = crate::ready_shapes::layers(name, b, &adjustments(geom))
+    {
+        for mut shape in layers {
+            shape.fill = None;
+            draw(items, shape, line.clone(), budget);
+        }
+        return;
+    }
+    connect(items, [(b.x, b.y), (b.x + b.w, b.y + b.h)], line, budget);
 }
 
 #[cfg(test)]
@@ -676,6 +711,7 @@ mod tests {
             pixels: 1,
             glyphs: 0,
             points: 0,
+            dashes: 0.,
         };
         let Fill::Image {
             width,

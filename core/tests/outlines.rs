@@ -6,7 +6,7 @@ use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Item, LineCap, LineJoin,
     edit::{DeckSession, Design, ElementKind, KeptKind, SlideAspect},
-    open,
+    is_line_end, open,
     write::write_pptx_bytes,
 };
 
@@ -391,6 +391,97 @@ fn a_line_is_drawn_with_the_cap_and_the_corners_of_its_style() {
     assert_eq!(first(&parts), (LineCap::Square, LineJoin::Bevel));
     let parts = with(file(), THEME, LINES, "<a:lnStyleLst/>");
     assert_eq!(first(&parts), (LineCap::Butt, LineJoin::Miter));
+}
+
+/// The dashes of each line that is drawn, in pixels, and how many ends it has.
+fn dashes_and_ends(parts: &Parts) -> Vec<(Vec<f32>, usize)> {
+    fn walk(items: &[Item], out: &mut Vec<(Vec<f32>, usize)>) {
+        for item in items {
+            let stroke = match item {
+                Item::Shape(shape) if is_line_end(shape) => {
+                    out.last_mut().expect("a line before its ends").1 += 1;
+                    None
+                }
+                Item::Shape(shape) => shape.stroke.as_ref(),
+                Item::Connector { stroke, .. } => Some(stroke),
+                Item::Group { items, .. } => {
+                    walk(items, out);
+                    None
+                }
+                _ => None,
+            };
+            out.extend(stroke.map(|stroke| (stroke.dash.clone(), 0)));
+        }
+    }
+    let mut out = vec![];
+    let deck = open(&zip_up(parts)).unwrap();
+    walk(&deck.slide(0).unwrap().page.items, &mut out);
+    out
+}
+
+/// The first of the object, its layout, its master and the theme that says
+/// something about the dashes or an end decides, for each of them alone.
+#[test]
+fn dashes_and_ends_come_from_where_the_file_has_them() {
+    let near = |is: &[(Vec<f32>, usize)], wanted: &[(&[f32], usize)]| {
+        let close = |a: &[f32], b: &[f32]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01)
+        };
+        let same = is.len() == wanted.len()
+            && is
+                .iter()
+                .zip(wanted)
+                .all(|(a, b)| close(&a.0, b.0) && a.1 == b.1);
+        assert!(same, "{is:?}\n{wanted:?}");
+    };
+    let thin = 25400. / 9525.;
+    // Four and three widths, and the round caps are part of the dash.
+    let styled = [3. * thin, 4. * thin];
+    let parts = file();
+    near(
+        &dashes_and_ends(&parts),
+        &[
+            (&styled, 0),
+            (&[12., 16.], 0),
+            (&styled, 0),
+            // The dots of the master. A closed shape has no ends, although
+            // its layout has one.
+            (&[0.5, 7.5], 0),
+            (&styled, 0),
+            (&styled, 0),
+            (&[7. * thin, 4. * thin], 2),
+            (&[0.5, 5.5], 1),
+        ],
+    );
+    // An object can also say that it has none.
+    let own = put(
+        &text(&parts, SLIDE),
+        r#" id="8" name=""#,
+        r#"<a:ln><a:prstDash val="solid"/></a:ln>"#,
+    );
+    let mut parts = parts;
+    parts.insert(SLIDE.into(), own.into_bytes());
+    let ends = r#"<a:prstDash val="sysDot"/><a:headEnd type="stealth"/><a:tailEnd type="oval"/></a:ln></a:lnStyleLst>"#;
+    let parts = with(
+        parts,
+        THEME,
+        r#"<a:prstDash val="sysDot"/></a:ln></a:lnStyleLst>"#,
+        ends,
+    );
+    let parts = with(parts, SLIDE, r#"lnRef idx="2""#, r#"lnRef idx="3""#);
+    let parts = with(
+        parts,
+        SLIDE,
+        r#"<a:headEnd type="oval"/>"#,
+        r#"<a:headEnd type="none"/>"#,
+    );
+    let all = dashes_and_ends(&parts);
+    // This one is whole, and both ends are those of the theme.
+    assert_eq!(all[5], (vec![], 2));
+    // It has no start of its own, so it has none, and its own end.
+    assert_eq!(all[6].1, 1);
+    let wide = 50800. / 9525.;
+    near(&all[..1], &[(&[wide, wide], 0)]);
 }
 
 /// In another theme the same number stands for another line.

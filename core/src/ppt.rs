@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::edit::Ready;
-use paint::{Theme, picture, shape};
+use crate::line_ends::{Line, connect};
+use paint::{Theme, connector, picture, shape};
 use text_frame::{TextFrame, Turn};
 mod editable;
 mod headings;
@@ -756,11 +757,11 @@ impl ContextP<'_> {
                     if props[0].child("ln").child("noFill").is_element() {
                         continue;
                     }
-                    let stroke = self.stroke(&props, n).unwrap_or_default();
-                    s.page.items.push(Item::Connector {
-                        points: vec![(b.x, b.y), (b.x + b.w, b.y + b.h)],
-                        stroke,
-                    });
+                    let line = self
+                        .line(&props, n)
+                        .unwrap_or_else(|| Stroke::default().into());
+                    let form = first(&props, "prstGeom");
+                    connector(&mut s.page.items, b, form, line, budget);
                 } else if b.w <= 0. || b.h <= 0. {
                     continue;
                 } else {
@@ -840,7 +841,7 @@ impl ContextP<'_> {
                                     .map(Fill::Solid)
                                 })
                         };
-                        let stroke = self.stroke(&props, n);
+                        let line = self.line(&props, n);
                         if bf.is_element() && fill.is_none() {
                             let blip = bf.child("blip");
                             let id = if blip.a("link").is_empty() {
@@ -857,7 +858,7 @@ impl ContextP<'_> {
                                     .cloned()
                                     .unwrap_or_else(|| "picture".into()),
                             })
-                        } else if fill.is_some() || stroke.is_some() {
+                        } else if fill.is_some() || line.is_some() {
                             let tile = matches!(fill, Some(Fill::Image { repeat: true, .. }));
                             let from = s.page.items.len();
                             if shape(
@@ -865,7 +866,7 @@ impl ContextP<'_> {
                                 if tile { Box2::new(0., 0., b.w, b.h) } else { b },
                                 geom.a("prst"),
                                 fill,
-                                stroke,
+                                line,
                                 Some(geom),
                                 budget,
                                 &mut s.truncated,
@@ -960,7 +961,7 @@ impl ContextP<'_> {
         Ok(())
     }
 
-    fn stroke(&self, props: &[N; 3], n: N) -> Option<Stroke> {
+    fn line(&self, props: &[N; 3], n: N) -> Option<Line> {
         self.theme.line(
             &props.each_ref().map(|pr| pr.child("ln")),
             n.child("style").child("lnRef"),
@@ -1337,17 +1338,18 @@ impl ContextP<'_> {
                             inherited.unwrap_or(direct)
                         };
                         let none = line.document().root();
-                        if let Some(stroke) = self.theme.line(&[line], none).or_else(|| {
-                            (builtin && !line.is_element()).then(|| Stroke {
+                        let line = self.theme.line(&[line], none).or_else(|| {
+                            let white = Stroke {
                                 color: [255; 4],
                                 width: 1.,
                                 ..Default::default()
-                            })
-                        }) {
-                            s.page.items.push(Item::Connector {
-                                points: vec![a, z],
-                                stroke,
-                            })
+                            };
+                            (builtin && !line.is_element()).then(|| white.into())
+                        });
+                        if let Some(line) = line {
+                            // Borders have dashes and no ends.
+                            let line = Line::from(line.stroke);
+                            connect(&mut s.page.items, [a, z], line, budget);
                         }
                     }
                     let none = cell.document().root();
