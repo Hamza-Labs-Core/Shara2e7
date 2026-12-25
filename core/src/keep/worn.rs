@@ -174,7 +174,7 @@ pub(crate) fn line_of_theme(line: N) -> String {
     element_with("ln", &name, &[line], &inside)
 }
 
-fn none<'a>(n: N<'a>) -> N<'a> {
+fn none(n: N<'_>) -> N<'_> {
     n.document().root()
 }
 

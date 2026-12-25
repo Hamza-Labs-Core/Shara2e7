@@ -89,7 +89,7 @@ struct Writer<'a, 'p> {
     /// The namespaces of the slide.
     names: HashMap<Option<String>, String>,
     copies: Copies,
-    themes: HashMap<(usize, String), Rc<(crate::paint::Theme, Vec<String>)>>,
+    themes: HashMap<(usize, String), Rc<Themed>>,
     adopted: usize,
     /// The new numbers of adopted objects: which object, when, and its number.
     renumbered: HashMap<Joint, Vec<(usize, String)>>,
@@ -831,12 +831,12 @@ impl<'a> Writer<'a, '_> {
             }
         }
         if look {
-            let look = self.theme(deck, path)?;
-            let (theme, lines) = &*look;
-            recolor(&mut patch, object, theme);
-            super::worn::keep_theme_lines(&mut patch, object, lines)?;
+            let themed = self.theme(deck, path)?;
+            recolor(&mut patch, object, &themed.theme);
+            super::worn::keep_theme_lines(&mut patch, object, &themed.lines)?;
             let xml = patch.finish(object.range());
-            return self.package.dress_tables(xml, deck, Some((path, theme)));
+            let theme = Some((path, &themed.theme));
+            return self.package.dress_tables(xml, deck, theme);
         }
         let xml = patch.finish(object.range());
         self.package.dress_tables(xml, deck, None)
@@ -875,17 +875,18 @@ impl<'a> Writer<'a, '_> {
         Ok(Some(id))
     }
 
-    /// The theme of a slide, and its lines.
-    fn theme(&mut self, deck: &Deck, path: &str) -> Result<Rc<(crate::paint::Theme, Vec<String>)>> {
+    fn theme(&mut self, deck: &Deck, path: &str) -> Result<Rc<Themed>> {
         let key = (deck.key(), path.to_owned());
-        if let Some(theme) = self.themes.get(&key) {
-            return Ok(theme.clone());
+        if let Some(themed) = self.themes.get(&key) {
+            return Ok(themed.clone());
         }
         let parts = deck.parts().context("no parts")?;
-        let lines = crate::ppt::theme_lines(parts, path)?;
-        let theme = Rc::new((crate::ppt::theme_of(parts, path)?, lines));
-        self.themes.insert(key, theme.clone());
-        Ok(theme)
+        let themed = Rc::new(Themed {
+            theme: crate::ppt::theme_of(parts, path)?,
+            lines: crate::ppt::theme_lines(parts, path)?,
+        });
+        self.themes.insert(key, themed.clone());
+        Ok(themed)
     }
 
     fn notes(&mut self, slide: &'a EditableSlide, path: &str, in_place: bool) -> Result<()> {
@@ -1013,6 +1014,13 @@ fn background(color: [u8; 4]) -> String {
 fn frame(members: &[SlideElement]) -> [i64; 4] {
     let b = crate::edit::frame_of(members).unwrap_or(Box2::new(0., 0., 1., 1.));
     [b.x, b.y, b.w, b.h].map(px_to_emu)
+}
+
+/// What the theme of a slide says about its objects.
+struct Themed {
+    theme: crate::paint::Theme,
+    /// Its lines, as [`crate::ppt::theme_lines`] gives them.
+    lines: Vec<String>,
 }
 
 /// Whether the objects of a group have the coordinates of what is around it.
