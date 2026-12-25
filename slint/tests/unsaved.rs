@@ -184,7 +184,7 @@ fn a_colour_that_waits_for_its_button_is_asked_about() {
     let (_dir, ui) = saved();
     ui.invoke_palette_run(79);
     wait(1);
-    let theme: Vec<_> = TextFormat::get(&ui).get_theme().iter().collect();
+    let theme: Vec<_> = ui.global::<TextFormat>().get_theme().iter().collect();
     for _ in 0..6 {
         press(&ui, Key::RightArrow);
     }
