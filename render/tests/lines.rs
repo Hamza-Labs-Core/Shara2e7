@@ -3,14 +3,14 @@
 #![cfg(all(feature = "bundled-fonts", not(target_arch = "wasm32")))]
 #[allow(dead_code)]
 mod line_samples;
-use line_samples::{BLACK, connector, deck, ends, everything, outline, shape};
+use line_samples::{BLACK, adjusted, connector, deck, ends, everything, outline, shape, table};
 use rosoom_render::sk;
 use shara2e7_core::{Box2, Color, Item, Path, Slide, TextRun, Transform};
 use shara2e7_render::{Ink, Pen, Pixmap, Surface, draw_slide, render, thumbnail};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
+
+const GLASS: &str =
+    r#"<solidFill><srgbClr val="000000"><alpha val="50000"/></srgbClr></solidFill>"#;
 
 fn slide(objects: &str) -> Arc<Slide> {
     let deck = shara2e7_core::open(&deck(objects)).unwrap();
@@ -46,10 +46,15 @@ fn runs(picture: &Pixmap, y: i32) -> Vec<i32> {
 
 /// Left, top, right and bottom of what is dark.
 fn area(picture: &Pixmap) -> [i32; 4] {
+    area_below(picture, 128)
+}
+
+fn area_below(picture: &Pixmap, most: u8) -> [i32; 4] {
     let mut area = [i32::MAX, i32::MAX, -1, -1];
     for y in 0..720 {
         for x in 0..1280 {
-            if dark(picture, x, y) {
+            let pixel = picture.pixel(x as u32, y as u32).unwrap();
+            if pixel.green() < most {
                 area = [
                     area[0].min(x),
                     area[1].min(y),
@@ -245,14 +250,182 @@ fn each_end_is_where_the_file_has_it() {
 /// Where a line is seen through, it is as dark in its ends as elsewhere.
 #[test]
 fn nothing_is_drawn_twice() {
-    let glass = r#"<solidFill><srgbClr val="000000"><alpha val="50000"/></srgbClr></solidFill>"#;
     for (kind, _) in KINDS {
-        let line = outline("", 12., &format!("{glass}{}", ends(kind, "med")));
+        let line = outline("", 12., &format!("{GLASS}{}", ends(kind, "med")));
         let picture = draw(&connector("line", "", [200., 200., 400., 0.], &line));
         let darkest = picture.pixels().iter().map(|p| p.green()).min().unwrap();
         let twice = picture.pixels().iter().filter(|p| p.green() < 110).count();
         assert!(twice == 0, "{kind}: {darkest}, {twice} pixels");
         assert!(darkest < 135, "{kind}: {darkest}");
+        // And there is no bright seam between them.
+        for x in 206..594 {
+            let on = picture.pixel(x, 200).unwrap().green();
+            assert!(on < 135, "{kind} {x}: {on}");
+        }
+    }
+    // Ends that lie on each other, and on a line that turns between them.
+    for (kind, _) in KINDS {
+        for length in [3., 10., 30., 60.] {
+            let line = outline("", 12., &format!("{GLASS}{}", ends(kind, "med")));
+            let at = [200., 200., length, length];
+            for form in ["line", "bentConnector3", "curvedConnector3"] {
+                let picture = draw(&connector(form, "", at, &line));
+                let twice = picture.pixels().iter().filter(|p| p.green() < 110).count();
+                assert_eq!(twice, 0, "{kind} {form} {length}");
+            }
+        }
+    }
+}
+
+/// The last piece of this line is shorter than its arrow, and the line goes on
+/// up to the corner.
+#[test]
+fn an_arrow_right_after_a_corner_leaves_no_gap() {
+    let guide = r#"<gd name="adj1" fmla="val 97000"/>"#;
+    for (paint, most) in [(BLACK, 40), (GLASS, 135)] {
+        for cap in ["flat", "rnd", "sq"] {
+            for kind in ["triangle", "stealth", "arrow"] {
+                let line = outline(
+                    &format!(r#"cap="{cap}""#),
+                    12.,
+                    &format!(r#"{paint}<tailEnd type="{kind}"/>"#),
+                );
+                let at = [200., 200., 400., 200.];
+                let picture = draw(&adjusted("bentConnector3", guide, at, &line));
+                // Down the middle of the long piece to the corner at 588, 400.
+                for y in 200..399 {
+                    let on = picture.pixel(588, y).unwrap().green();
+                    assert!(on < most, "{kind} {cap} {y}: {on}");
+                }
+                // The arrow points to the right.
+                let right = area_below(&picture, 160)[2];
+                assert!(near(right, 600., 2.5), "{kind} {cap}: {right}");
+            }
+        }
+    }
+}
+
+/// Square caps of custom dashes come on top of them, unlike round ones and
+/// those of the preset dashes.
+#[test]
+fn custom_dashes_with_square_caps_are_longer() {
+    let own = r#"<custDash><ds d="200000" sp="300000"/></custDash>"#;
+    for (cap, dash, gap) in [("flat", 16., 24.), ("rnd", 16., 24.), ("sq", 24., 16.)] {
+        let attributes = format!(r#"cap="{cap}""#);
+        let line = outline(&attributes, 8., &format!("{BLACK}{own}"));
+        let picture = draw(&connector("line", "", [100., 100., 600., 0.], &line));
+        let runs = runs(&picture, 100);
+        assert!(runs.len() > 25, "{cap}: {runs:?}");
+        for (i, run) in runs[..runs.len() - 1].iter().enumerate().skip(1) {
+            let wanted = if i % 2 == 0 { dash } else { gap };
+            assert!(near(*run, wanted, 1.), "{cap} {i}: {runs:?}");
+        }
+    }
+}
+
+#[test]
+fn borders_of_a_table_have_dashes_and_no_ends() {
+    let inside = format!("{}{}", dashed("dash"), ends("triangle", "lg"));
+    let border = |name: &str| {
+        let line = outline("", 4., &inside);
+        line.replace("<ln ", &format!("<{name} "))
+            .replace("</ln>", &format!("</{name}>"))
+    };
+    let picture = draw(&table([100., 100., 600., 300.], &border("lnT")));
+    let runs = runs(&picture, 100);
+    assert!(runs.len() > 40, "{runs:?}");
+    for (i, run) in runs[..runs.len() - 1].iter().enumerate().skip(1) {
+        let wanted = if i % 2 == 0 { 16. } else { 12. };
+        assert!(near(*run, wanted, 1.), "{i}: {runs:?}");
+    }
+    let [left, top, right, bottom] = area(&picture);
+    assert_eq!((left, top, bottom), (100, 98, 102));
+    assert!(right <= 700);
+    // Down the side as well.
+    let picture = draw(&table([100., 100., 600., 300.], &border("lnL")));
+    let on = (100..400).filter(|y| dark(&picture, 100, *y)).count() as i32;
+    assert!(near(on, 300. * 4. / 7., 8.), "{on}");
+}
+
+/// Corners and curves are where the values of the file put them, and a file
+/// with values that make no sense still has a line.
+#[test]
+fn connectors_use_the_values_of_the_file() {
+    let line = outline("", 4., &format!(r#"{BLACK}<tailEnd type="triangle"/>"#));
+    let at = [200., 200., 400., 200.];
+    let guides = |values: &[i32]| -> String {
+        let guide = |(i, v): (usize, &i32)| format!(r#"<gd name="adj{}" fmla="val {v}"/>"#, i + 1);
+        values.iter().enumerate().map(guide).collect()
+    };
+    let through = |form: &str, values: &[i32], on: &[(i32, i32)], off: &[(i32, i32)]| {
+        let picture = draw(&adjusted(form, &guides(values), at, &line));
+        for (x, y) in on {
+            assert!(dark(&picture, *x, *y), "{form} {values:?} {x} {y}");
+        }
+        for (x, y) in off {
+            assert!(!dark(&picture, *x, *y), "{form} {values:?} {x} {y}");
+        }
+        let [_, _, right, bottom] = area(&picture);
+        (right, bottom)
+    };
+    let end = through(
+        "bentConnector3",
+        &[25_000],
+        &[(250, 200), (300, 300), (500, 400)],
+        &[(400, 300), (350, 200)],
+    );
+    assert!(near(end.0, 600., 2.) && near(end.1, 406., 1.5), "{end:?}");
+    // One value is left of the line.
+    through(
+        "bentConnector3",
+        &[-25_000],
+        &[(150, 200), (100, 300), (150, 400), (500, 400)],
+        &[(400, 300), (300, 200)],
+    );
+    let end = through(
+        "bentConnector5",
+        &[25_000, 75_000, 80_000],
+        &[(250, 200), (300, 280), (400, 350), (520, 375), (560, 400)],
+        &[(400, 200), (400, 300), (400, 400), (600, 300)],
+    );
+    assert!(near(end.0, 600., 2.) && near(end.1, 406., 1.5), "{end:?}");
+    // It goes through the middle of each side, and arrives from above.
+    let end = through(
+        "curvedConnector4",
+        &[50_000, 50_000],
+        &[(400, 250), (500, 300)],
+        &[(300, 300), (500, 250), (400, 350)],
+    );
+    assert!(near(end.0, 606., 2.) && near(end.1, 400., 2.), "{end:?}");
+    // And this one from the left.
+    let end = through(
+        "curvedConnector5",
+        &[25_000, 50_000, 75_000],
+        &[(300, 250), (400, 300), (500, 350)],
+        &[(400, 200), (400, 400), (300, 350)],
+    );
+    assert!(near(end.0, 600., 2.) && near(end.1, 406., 1.5), "{end:?}");
+
+    let usual = draw(&connector("bentConnector3", "", at, &line));
+    for guide in [
+        "<gd/>",
+        r#"<gd name="adj1"/>"#,
+        r#"<gd name="adj1" fmla="val"/>"#,
+        r#"<gd name="adj1" fmla="val many"/>"#,
+        r#"<gd name="other" fmla="val 10000"/>"#,
+        r#"<gd name="adj1" fmla="*/ w 1 3"/>"#,
+    ] {
+        let picture = draw(&adjusted("bentConnector3", guide, at, &line));
+        assert!(picture.data() == usual.data(), "{guide}");
+    }
+    // Too far away for a corner.
+    let straight = draw(&connector("line", "", at, &line));
+    for value in ["99999999999", "-99999999999", "inf", "NaN"] {
+        for form in ["bentConnector3", "curvedConnector5"] {
+            let guide = format!(r#"<gd name="adj1" fmla="val {value}"/>"#);
+            let picture = draw(&adjusted(form, &guide, at, &line));
+            assert!(picture.data() == straight.data(), "{form} {value}");
+        }
     }
 }
 
@@ -476,8 +649,58 @@ fn dashes(slide: &Slide) -> (usize, usize) {
     count
 }
 
+/// How many dashes there are, and what they cost the renderer in edges of rows
+/// of pixels when they are all beside each other, at the size of the slide.
+fn cost(slide: &Slide) -> (f32, f32) {
+    fn walk(items: &[Item], sum: &mut (f32, f32)) {
+        for item in items {
+            let (points, stroke): (Vec<_>, _) = match item {
+                Item::Shape(shape) => {
+                    let points = shape.path.points().iter().map(|p| (p.x, p.y));
+                    (points.collect(), shape.stroke.as_ref())
+                }
+                Item::Connector { points, stroke } => (points.clone(), Some(stroke)),
+                Item::Group { items, .. } => {
+                    walk(items, sum);
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(stroke) = stroke.filter(|stroke| !stroke.dash.is_empty()) else {
+                continue;
+            };
+            let length: f32 = points
+                .windows(2)
+                .map(|p| (p[0].0 - p[1].0).hypot(p[0].1 - p[1].1))
+                .sum();
+            let pairs = stroke.dash.len() as f32 / 2.;
+            let count = length / stroke.dash.iter().sum::<f32>() * pairs;
+            assert!(count <= 4096., "{count} dashes in a line");
+            let size = |at: fn(&(f32, f32)) -> f32| {
+                let least = points.iter().map(at).fold(f32::MAX, f32::min);
+                points.iter().map(at).fold(f32::MIN, f32::max) - least
+            };
+            let rows = size(|p| p.0).min(size(|p| p.1)) + stroke.width;
+            let edges = 2. * count * stroke.width / rows;
+            sum.0 += count;
+            sum.1 += rows * (60. * edges + 0.17 * edges * edges);
+        }
+    }
+    let mut sum = (0., 0.);
+    walk(&slide.page.items, &mut sum);
+    sum
+}
+
+/// The renderer counts its work and gives up at 800 million. All the dashes of
+/// a slide have an eighth of that, however slow the machine is.
+fn check_cost(slide: &Slide, what: &str) {
+    let (count, work) = cost(slide);
+    eprintln!("{what}: {count} dashes, {work} work");
+    assert!(count * 1000. + work <= 1e8, "{what}: {count} {work}");
+}
+
 #[test]
-fn many_long_dashed_lines_are_fast_and_stay_dashed() {
+fn many_long_dashed_lines_are_little_work_and_stay_dashed() {
     let line = outline(
         "",
         2.,
@@ -492,11 +715,8 @@ fn many_long_dashed_lines_are_fast_and_stay_dashed() {
         .collect();
     let slide = slide(&objects);
     assert_eq!(dashes(&slide), (120, 120));
-    let start = Instant::now();
+    check_cost(&slide, "120 long dashed lines");
     render(&slide, 2048).unwrap();
-    let time = start.elapsed();
-    eprintln!("120 long dashed lines: {time:?}");
-    assert!(time < Duration::from_secs(2), "{time:?}");
 }
 
 /// Dashes that nobody could tell apart become a line. Without a limit, such a
@@ -516,36 +736,47 @@ fn a_file_with_endless_dashes_is_still_drawn() {
     ] {
         let count = if name == "long" { 4 } else { 200 };
         for width in [0.5, 30., 256.] {
-            let line = outline(
-                r#"cap="sq""#,
-                width,
-                &format!("{BLACK}{inside}{}", ends("oval", "lg")),
-            );
-            let objects: String = (0..count)
-                .map(|i| {
-                    let y = 100. + i as f32;
-                    let at = [-20_000., y, 60_000., (i % 3) as f32 * 200.];
-                    match i % 4 {
-                        0 => shape("ellipse", [10., 10., 1200., 600.], &line),
-                        1 => connector("curvedConnector3", "", at, &line),
-                        _ => connector("line", "", at, &line),
-                    }
-                })
-                .collect();
-            let start = Instant::now();
-            let slide = slide(&objects);
-            let read = start.elapsed();
-            let drawn = render(&slide, 2048);
-            let time = start.elapsed();
+            let slide_with = |inside: &str| {
+                let line = outline(
+                    r#"cap="sq""#,
+                    width,
+                    &format!("{BLACK}{inside}{}", ends("oval", "lg")),
+                );
+                let objects: String = (0..count)
+                    .map(|i| {
+                        let y = 100. + i as f32;
+                        let at = [-20_000., y, 60_000., (i % 3) as f32 * 200.];
+                        match i % 4 {
+                            0 => shape("ellipse", [10., 10., 1200., 600.], &line),
+                            1 => connector("curvedConnector3", "", at, &line),
+                            _ => connector("line", "", at, &line),
+                        }
+                    })
+                    .collect();
+                slide(&objects)
+            };
+            let what = format!("{name} {width}");
+            let slide = slide_with(inside);
+            check_cost(&slide, &what);
             let (with, all) = dashes(&slide);
-            eprintln!("{name} {width}: read {read:?}, all {time:?}, {with} of {all} dashed");
-            // Wide enough, the lines alone are too much for the renderer, as
-            // they were before they had dashes.
-            if width < 100. {
-                drawn.unwrap();
-            }
-            assert!(with <= 35, "{name} {width}: {with} of {all} dashed");
-            assert!(time < Duration::from_secs(5), "{name} {width}: {time:?}");
+            assert!(with <= 35, "{what}: {with} of {all} dashed");
+            // What is drawn without dashes is also drawn with them.
+            let whole = render(&slide_with(""), 2048);
+            assert!(whole.is_ok() || width > 100., "{what}");
+            assert_eq!(render(&slide, 2048).is_ok(), whole.is_ok(), "{what}");
         }
     }
+}
+
+/// The renderer counts the whole box around a line that is filled, so only
+/// some of these are one shape with their ends.
+#[test]
+fn many_lines_that_are_seen_through_are_still_drawn() {
+    let line = outline("", 6., &format!("{GLASS}{}", ends("triangle", "med")));
+    let at = [20., 20., 1240., 680.];
+    let objects = connector("line", "", at, &line).repeat(100);
+    let slide = slide(&objects);
+    assert!(render(&slide, 2048).is_ok());
+    let (_, apart) = dashes(&slide);
+    assert!((90..100).contains(&apart), "{apart}");
 }

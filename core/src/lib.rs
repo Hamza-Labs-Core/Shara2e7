@@ -435,6 +435,10 @@ struct Budget<'a> {
     points: usize,
     /// What drawing the dashes of its lines can cost.
     dashes: f32,
+    /// How large its lines that are seen through can be.
+    glass: f32,
+    /// Where the object that is read now comes on the slide.
+    placed: Transform,
 }
 impl<'a> Budget<'a> {
     fn for_slide(pictures: &'a mut paint::Pictures) -> Self {
@@ -446,6 +450,8 @@ impl<'a> Budget<'a> {
             glyphs: 32_768,
             points: MAX_SLIDE_POINTS,
             dashes: line_ends::DASH_WORK,
+            glass: line_ends::GLASS,
+            placed: Transform::identity(),
         }
     }
     fn for_open(pictures: &'a mut paint::Pictures) -> Self {
@@ -457,6 +463,8 @@ impl<'a> Budget<'a> {
             glyphs: 0,
             points: 0,
             dashes: 0.,
+            glass: 0.,
+            placed: Transform::identity(),
         }
     }
     // Estimate memory weight of a retained slide display list.

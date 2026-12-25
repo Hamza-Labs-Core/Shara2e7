@@ -53,6 +53,22 @@ pub fn connector(form: &str, turn: &str, at: [f32; 4], line: &str) -> String {
     format!("<cxnSp>{}</cxnSp>", properties(form, turn, at, line))
 }
 
+/// A connector with values of its own for its corners.
+pub fn adjusted(form: &str, guides: &str, at: [f32; 4], line: &str) -> String {
+    connector(form, "", at, line).replace(
+        &format!(r#"<prstGeom prst="{form}"/>"#),
+        &format!(r#"<prstGeom prst="{form}"><avLst>{guides}</avLst></prstGeom>"#),
+    )
+}
+
+/// A table of one cell with these borders.
+pub fn table([x, y, w, h]: [f32; 4], borders: &str) -> String {
+    let [x, y, w, h] = [x, y, w, h].map(emu);
+    format!(
+        r#"<graphicFrame><xfrm><off x="{x}" y="{y}"/><ext cx="{w}" cy="{h}"/></xfrm><graphic><graphicData><tbl><tblPr/><tblGrid><gridCol w="{w}"/></tblGrid><tr h="{h}"><tc><tcPr>{borders}</tcPr></tc></tr></tbl></graphicData></graphic></graphicFrame>"#
+    )
+}
+
 pub fn shape(form: &str, at: [f32; 4], look: &str) -> String {
     format!("<sp>{}</sp>", properties(form, "", at, look))
 }

@@ -712,6 +712,8 @@ mod tests {
             glyphs: 0,
             points: 0,
             dashes: 0.,
+            glass: 0.,
+            placed: Transform::identity(),
         };
         let Fill::Image {
             width,

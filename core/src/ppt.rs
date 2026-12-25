@@ -753,6 +753,7 @@ impl ContextP<'_> {
                 }
                 self.walk(n, s, background, depth + 1, budget, composed)?;
             } else {
+                budget.placed = parent.pre_concat(tr);
                 if n.tag() == "cxnSp" || props[0].child("prstGeom").a("prst") == "line" {
                     if props[0].child("ln").child("noFill").is_element() {
                         continue;
