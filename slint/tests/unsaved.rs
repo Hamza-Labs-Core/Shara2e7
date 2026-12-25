@@ -150,7 +150,13 @@ fn saved() -> (tempfile::TempDir, EditorWindow) {
     (dir, ui)
 }
 
-/// Click a field and write in it.
+/// Whether the question says that it counts what was not applied yet.
+fn says_applied(ui: &EditorWindow) -> bool {
+    let words = "This includes what you entered or chose but had not applied yet.";
+    ElementHandle::find_by_accessible_label(ui, words).any(|e| e.size().height > 0.)
+}
+
+/// Click a field and write in it, over what is there.
 fn write(ui: &EditorWindow, field: &str, value: &str) {
     let field = ElementHandle::find_by_accessible_label(ui, field)
         .find(|e| e.size().width > 0.)
@@ -160,6 +166,21 @@ fn write(ui: &EditorWindow, field: &str, value: &str) {
         ui,
         LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.),
     );
+    if !value.is_empty() {
+        let control = SharedString::from(Key::Control);
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: control.clone(),
+        });
+        for all in [true, false] {
+            let text = "a".into();
+            window.dispatch_event(match all {
+                true => WindowEvent::KeyPressed { text },
+                false => WindowEvent::KeyReleased { text },
+            });
+        }
+        window.dispatch_event(WindowEvent::KeyReleased { text: control });
+    }
     for letter in value.chars() {
         let text = SharedString::from(letter);
         ui.window()
@@ -192,6 +213,13 @@ fn a_colour_that_waits_for_its_button_is_asked_about() {
     close(&ui);
     assert!(ui.get_dirty() && ui.get_colouring().is_empty());
     assert_eq!(ui.get_selection().fill, theme[5]);
+    assert!(says_applied(&ui));
+    // Asked once more, it still says so. Later it is no news any more.
+    close(&ui);
+    assert!(says_applied(&ui));
+    press(&ui, Key::Escape);
+    close(&ui);
+    assert!(!says_applied(&ui));
     press(&ui, Key::Escape);
     assert!(ui.window().is_visible() && ui.get_canvas_has_focus());
 
@@ -219,15 +247,23 @@ fn a_colour_that_waits_for_its_button_is_asked_about() {
 
 #[test]
 fn a_font_size_that_waits_for_enter_is_asked_about() {
+    // The field is in the second row of the toolbar, which More opens.
+    let more = |ui: &EditorWindow| {
+        ui.set_more_open(true);
+        wait(1);
+    };
     let (_dir, ui) = saved();
+    more(&ui);
     let before = ui.get_selection().size;
     write(&ui, "Font size", "37");
     assert!(!ui.get_dirty() && ui.get_selection().size == before);
     close(&ui);
     assert!(ui.get_dirty() && ui.get_selection().size == 37.);
+    assert!(says_applied(&ui));
 
     // Nothing typed, and one that cannot be used.
     let (_dir, ui) = saved();
+    more(&ui);
     write(&ui, "Font size", "900");
     for _ in 0..2 {
         ui.window().dispatch_event(WindowEvent::CloseRequested);
@@ -299,6 +335,7 @@ fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     close(&ui);
     assert_eq!(ui.get_selection().margin_top, "1");
     assert!(!menu(), "nothing stays over the question");
+    assert!(says_applied(&ui));
     press(&ui, Key::Escape);
     assert!(!ui.get_unsaved_open() && ui.get_dirty());
     // A value that cannot be used holds the window, and says why.
