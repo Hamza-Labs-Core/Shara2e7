@@ -4,10 +4,11 @@
 //! settings of its box and the looks of its levels go along with it.
 use super::{
     package::{NS_A, rel_ids},
-    patch::escape,
+    patch::{Patch, escape},
 };
 use crate::{Element, N, edit::TextParagraph, loss::LossKind};
-use roxmltree::Node;
+use anyhow::Result;
+use roxmltree::{Document, Node};
 use std::fmt::Write as _;
 
 pub(crate) struct Worn {
@@ -165,6 +166,61 @@ impl Worn {
     }
 }
 
+/// A line of a theme as an element of its own. Its colour stands for another
+/// one, which the object names itself, so it is left out.
+pub(crate) fn line_of_theme(line: N) -> String {
+    let inside = children(&[none(line), line], LINE, false, &mut vec![]);
+    let name = [("xmlns:a", NS_A.to_owned())];
+    element_with("ln", &name, &[line], &inside)
+}
+
+fn none<'a>(n: N<'a>) -> N<'a> {
+    n.document().root()
+}
+
+/// Write what the lines of its theme say about the lines of an object: how
+/// wide they are, their dashes, corners and ends. In another theme the same
+/// number stands for another line. What an object says itself stays.
+pub(super) fn keep_theme_lines(patch: &mut Patch, object: N, theme: &[String]) -> Result<()> {
+    for n in object.descendants() {
+        let named = n.child("style").child("lnRef").num("idx", 0.);
+        let pr = n.child("spPr");
+        let Some(xml) = (named >= 1.)
+            .then(|| theme.get(named as usize - 1))
+            .flatten()
+        else {
+            continue;
+        };
+        if !pr.is_element() {
+            continue;
+        }
+        let doc = Document::parse(xml)?;
+        let line = doc.root_element();
+        let own = pr.child("ln");
+        if !own.is_element() {
+            let inside = children(&[line], LINE, false, &mut vec![]);
+            let whole = element("ln", &[line], &inside);
+            patch.insert(pr, &super::content::AFTER_LINE, &whole);
+            continue;
+        }
+        for a in line.attributes() {
+            if own.attribute(a.name()).is_none() {
+                patch.attr(own, a.name(), Some(a.value()));
+            }
+        }
+        for (i, kinds) in LINE.iter().enumerate() {
+            if !own.children().any(|n| kinds.contains(&n.tag())) {
+                let xml = children(&[line], &LINE[i..=i], false, &mut vec![]);
+                let later = [&LINE[i + 1..].concat()[..], &["extLst"]].concat();
+                if !xml.is_empty() {
+                    patch.insert(own, &later, &xml);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether the mark of a level is a picture that stays in another part.
 fn leaves_picture(looks: &[N]) -> bool {
     let marks = looks.iter().enumerate().find_map(|(i, look)| {
@@ -253,7 +309,6 @@ fn copy(out: &mut String, n: N) {
 mod tests {
     use super::*;
     use crate::keep::NS_R;
-    use roxmltree::Document;
 
     #[test]
     fn a_picture_bullet_of_the_master_becomes_the_usual_one() {

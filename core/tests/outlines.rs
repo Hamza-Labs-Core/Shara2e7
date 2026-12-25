@@ -4,8 +4,8 @@
 //! and what a new width or colour leaves alone in the saved file.
 use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    Item,
-    edit::{DeckSession, ElementKind, KeptKind, SlideAspect},
+    Item, LineCap, LineJoin,
+    edit::{DeckSession, Design, ElementKind, KeptKind, SlideAspect},
     open,
     write::write_pptx_bytes,
 };
@@ -318,4 +318,183 @@ fn a_line_takes_no_fill_and_other_objects_take_no_line() {
     assert_eq!(el.kind.outline(), None);
     let id = el.id;
     assert!(s.set_shape_paint(0, id, None, line).is_err());
+}
+
+/// The file with one part changed. What is changed has to be in it.
+fn with(mut parts: Parts, name: &str, old: &str, new: &str) -> Parts {
+    let xml = text(&parts, name);
+    assert!(xml.contains(old), "{old}");
+    parts.insert(name.into(), xml.replace(old, new).into_bytes());
+    parts
+}
+
+const THEME: &str = "ppt/theme/theme1.xml";
+
+#[test]
+fn a_style_or_layout_can_say_that_there_is_no_line() {
+    let parts = with(file(), SLIDE, r#"lnRef idx="2""#, r#"lnRef idx="0""#);
+    let all = outlines(&read(&parts));
+    assert_eq!([all[0], all[4], all[5]], [None; 3]);
+    // One of its own needs no style.
+    assert_eq!(all[2], Some(([0x10, 0x20, 0x30, 255], 1.)));
+    assert_eq!(all[7], Some((ACCENT1, 3.)));
+
+    let accent = r#"<a:ln><a:solidFill><a:schemeClr val="accent4"/></a:solidFill>"#;
+    let layout = "ppt/slideLayouts/slideLayout1.xml";
+    let parts = with(file(), layout, accent, "<a:ln><a:noFill/>");
+    let mut s = read(&parts);
+    assert_eq!(outlines(&s)[3], None);
+    assert_eq!(drawn(&parts).len(), OBJECTS.len() - 1);
+    // A new one is written whole.
+    let new = Some(([9, 8, 7, 255], 2.));
+    set(&mut s, 3, new);
+    assert_eq!(outlines(&read(&save(&s)))[3], new);
+}
+
+#[test]
+fn a_theme_without_widths_has_lines_of_one_pixel() {
+    for lines in [
+        "<a:lnStyleLst/>",
+        "<a:lnStyleLst><a:ln/><a:ln/><a:ln/></a:lnStyleLst>",
+    ] {
+        let parts = with(file(), THEME, LINES, lines);
+        let all = outlines(&read(&parts));
+        for i in [0, 4, 5, 6] {
+            assert_eq!(all[i], Some((THEMED.0, 1.)), "{lines}");
+        }
+        assert_eq!(all[1], Some((THEMED.0, 4.)));
+        assert_eq!(drawn(&parts)[0], (THEMED.0, 1.));
+    }
+}
+
+#[test]
+fn a_line_is_drawn_with_the_cap_and_the_corners_of_its_style() {
+    let first = |parts: &Parts| {
+        let deck = open(&zip_up(parts)).unwrap();
+        let slide = deck.slide(0).unwrap();
+        let found = slide.page.items.iter().find_map(|item| match item {
+            Item::Shape(shape) => shape.stroke.as_ref().map(|s| (s.cap, s.join)),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    let parts = file();
+    assert_eq!(first(&parts), (LineCap::Round, LineJoin::Round));
+    // What the shape says itself comes first.
+    let own = put(
+        &text(&parts, SLIDE),
+        r#" id="2" name=""#,
+        r#"<a:ln cap="sq"><a:bevel/></a:ln>"#,
+    );
+    let mut parts = parts;
+    parts.insert(SLIDE.into(), own.into_bytes());
+    assert_eq!(first(&parts), (LineCap::Square, LineJoin::Bevel));
+    let parts = with(file(), THEME, LINES, "<a:lnStyleLst/>");
+    assert_eq!(first(&parts), (LineCap::Butt, LineJoin::Miter));
+}
+
+/// In another theme the same number stands for another line.
+#[test]
+fn pasted_lines_keep_the_width_and_dashes_of_their_theme_or_take_the_new_ones() {
+    let from = read(&file());
+    let ids: Vec<_> = from.slides()[0].elements.iter().map(|el| el.id).collect();
+    let html = from.copy_elements(0, &ids).unwrap().html;
+    let other = with(file(), THEME, "059669", "336699");
+    let other = with(
+        other,
+        THEME,
+        r#"<a:ln w="25400" cap="rnd">"#,
+        r#"<a:ln w="12700">"#,
+    );
+
+    let mut s = read(&other);
+    s.paste(0, &html, Design::Keep).unwrap();
+    let saved = save(&s);
+    let all = outlines(&read(&saved));
+    let wanted: Vec<_> = OBJECTS.iter().map(|object| Some(object.2)).collect();
+    assert_eq!(all[OBJECTS.len()..], wanted);
+    let xml = text(&saved, SLIDE);
+    for (ln, count) in [
+        // The shape alone, the one in the group and the connector.
+        (
+            r#"<a:ln w="25400" cap="rnd"><a:prstDash val="dash"/><a:round/></a:ln>"#,
+            3,
+        ),
+        (
+            r#"<a:ln cap="rnd" w="38100"><a:prstDash val="dash"/><a:round/></a:ln>"#,
+            1,
+        ),
+        // Its own dashes and ends come before those of the theme.
+        (
+            r#"<a:ln w="25400" cap="rnd"><a:prstDash val="lgDash"/><a:round/><a:headEnd type="oval"/><a:tailEnd type="triangle" w="lg"/></a:ln>"#,
+            1,
+        ),
+    ] {
+        assert_eq!(xml.matches(ln).count(), count, "{ln}: {xml}");
+    }
+
+    let mut s = read(&other);
+    s.paste(0, &html, Design::Target).unwrap();
+    let saved = save(&s);
+    let all = outlines(&read(&saved));
+    let new = Some(([0x33, 0x66, 0x99, 255], 12700. / 9525.));
+    assert_eq!([all[0], all[OBJECTS.len()]], [new; 2]);
+    assert!(!text(&saved, SLIDE).contains(r#"w="25400""#));
+}
+
+#[test]
+fn a_connector_in_another_colour_is_copied_pasted_and_deleted_with_it() {
+    let mut s = read(&file());
+    let red = Some(([9, 8, 7, 255], THEMED.1));
+    set(&mut s, 6, red);
+    let id = s.slides()[0].elements[6].id;
+    s.duplicate_elements(0, &[id]).unwrap();
+    let html = s.copy_elements(0, &[id]).unwrap().html;
+    s.paste(0, &html, Design::Keep).unwrap();
+    let count = |s: &DeckSession| {
+        let saved = save(s);
+        let found = outlines(&read(&saved));
+        let found = found.iter().filter(|line| **line == red).count();
+        let xml = text(&saved, SLIDE);
+        assert_eq!(xml.matches(OBJECTS[6].4).count(), found, "{xml}");
+        found
+    };
+    assert_eq!(count(&s), 3);
+    s.delete_elements(0, &[id]).unwrap();
+    assert_eq!(count(&s), 2);
+    s.undo();
+    assert_eq!(count(&s), 3);
+}
+
+/// Another colour in a group that is turned and larger leaves its objects
+/// where they are. A plain group gets a new frame only when one is moved.
+#[test]
+fn a_new_colour_in_a_group_moves_nothing() {
+    let frame = r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="4762500" cy="2857500"/>"#;
+    let turned =
+        r#"<a:xfrm rot="5400000"><a:off x="95250" y="0"/><a:ext cx="9525000" cy="5715000"/>"#;
+    let mut s = read(&with(file(), SLIDE, frame, turned));
+    let place = |s: &DeckSession| {
+        let el = &s.slides()[0].elements[4];
+        let b = el.bounds;
+        [b.x, b.y, b.w, b.h, el.rotation_deg]
+    };
+    let was = place(&s);
+    let new = Some(([9, 8, 7, 255], 6.));
+    set(&mut s, 4, new);
+    let again = read(&save(&s));
+    assert_eq!(outlines(&again)[4], new);
+    for (now, was) in place(&again).into_iter().zip(was) {
+        assert!((now - was).abs() < 0.1, "{now} {was}");
+    }
+
+    let mut s = read(&file());
+    set(&mut s, 4, new);
+    assert!(text(&save(&s), SLIDE).contains(frame));
+    let id = s.slides()[0].elements[4].id;
+    s.move_element(0, id, 10., 10.).unwrap();
+    let was = place(&s);
+    let saved = save(&s);
+    assert!(!text(&saved, SLIDE).contains(frame));
+    assert_eq!(place(&read(&saved)), was);
 }

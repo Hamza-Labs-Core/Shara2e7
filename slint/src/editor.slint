@@ -2712,7 +2712,7 @@ export component EditorWindow inherits Window {
                                     }
                                     if root.selection.shape || root.selection.line: VerticalLayout {
                                         spacing: 7px;
-                                        ColourCaption { title: root.selection.shape ? (root.ui-rtl ? "الحدود" : "Stroke") : (root.ui-rtl ? "الخط" : "Line"); button: root.selection.shape ? (root.ui-rtl ? "لون حدود آخر" : "More outline colors") : (root.ui-rtl ? "لون آخر للخط" : "More line colors"); enabled: !root.locked;
+                                        ColourCaption { title: root.selection.shape ? (root.ui-rtl ? "الحدود" : "Stroke") : (root.ui-rtl ? "خط الوصل" : "Line"); button: root.selection.shape ? (root.ui-rtl ? "لون حدود آخر" : "More outline colors") : (root.ui-rtl ? "لون آخر لخط الوصل" : "More line colors"); enabled: !root.locked;
                                             colour: root.selection.stroke; listed: strokes.listed; more => { root.choose-colour("stroke"); } }
                                         strokes := Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
                                     }
@@ -2807,7 +2807,7 @@ export component EditorWindow inherits Window {
                 title: root.colouring == "ink" ? (root.ui-rtl ? "لون النص" : "Text color")
                     : root.colouring == "highlight" ? (root.ui-rtl ? "لون تمييز النص" : "Highlight color")
                     : root.colouring == "fill" ? (root.ui-rtl ? "لون التعبئة" : "Fill color")
-                    : root.colouring == "stroke" ? (root.selection.shape ? (root.ui-rtl ? "لون الحدود" : "Outline color") : (root.ui-rtl ? "لون الخط" : "Line color"))
+                    : root.colouring == "stroke" ? (root.selection.shape ? (root.ui-rtl ? "لون الحدود" : "Outline color") : (root.ui-rtl ? "لون خط الوصل" : "Line color"))
                     : (root.ui-rtl ? "لون خلفية الشريحة" : "Slide background color");
                 colour: root.colouring == "ink" ? root.selection.ink
                     : root.colouring == "highlight" ? (root.selection.highlight.alpha > 0 ? root.selection.highlight : #ffff00)

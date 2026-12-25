@@ -7,7 +7,7 @@ mod editable;
 mod headings;
 mod keep;
 pub(crate) use editable::Media;
-pub(crate) use keep::{layout, restyled, theme_of, theme_of_layout, worn};
+pub(crate) use keep::{layout, restyled, theme_lines, theme_of, theme_of_layout, worn};
 
 pub(super) struct PptxSource {
     parts: Parts,

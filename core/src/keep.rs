@@ -38,7 +38,7 @@ pub(crate) use notes::{
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
 pub(crate) use patch::{Patch, escape};
 pub(crate) use slide::same_texts;
-pub(crate) use worn::{Worn, worn};
+pub(crate) use worn::{Worn, line_of_theme, worn};
 
 /// Where something of a session comes from. It is no part of what a person
 /// sees, so two objects that look the same are equal.

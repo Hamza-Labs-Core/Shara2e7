@@ -920,7 +920,7 @@ pub(super) fn write(
 }
 
 /// What comes after the outline of a shape.
-const AFTER_LINE: [&str; 5] = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
+pub(super) const AFTER_LINE: [&str; 5] = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
 
 /// The paint of an outline, or that there is none.
 pub(super) fn line_paint(stroke: Option<Outline>) -> String {

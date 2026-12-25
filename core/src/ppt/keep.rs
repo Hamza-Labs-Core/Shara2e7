@@ -42,6 +42,20 @@ pub(crate) fn theme_of(parts: &Parts, slide: &str) -> Result<Theme> {
     layout_theme(parts, &layout, slide.root_element())
 }
 
+/// The lines of the theme of a slide, for [`crate::keep::line_of_theme`].
+pub(crate) fn theme_lines(parts: &Parts, slide: &str) -> Result<Vec<String>> {
+    let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
+    let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
+    let theme = lead(parts, &master, "theme").unwrap_or_default();
+    let doc = root(parts, &theme)?;
+    let lines = doc.root_element().find("lnStyleLst");
+    Ok(lines
+        .children()
+        .filter(|n| n.tag() == "ln")
+        .map(crate::keep::line_of_theme)
+        .collect())
+}
+
 /// The same for a layout.
 pub(crate) fn theme_of_layout(parts: &Parts, layout: &str) -> Result<Theme> {
     let doc = root(parts, layout)?;
