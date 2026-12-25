@@ -1049,9 +1049,13 @@ impl UpdateHost for EditorWindow {
         // It would drop a word that an input method has not finished.
         crate::composing::finish(self.window());
         self.invoke_end_show();
-        self.invoke_close_dialogs();
         let rtl = self.get_ui_rtl();
-        if !self.invoke_settle_typed() {
+        let is_typed = self.invoke_settle_typed();
+        let is_chosen = !is_typed || self.invoke_settle_dialogs();
+        if is_chosen {
+            self.invoke_close_dialogs();
+        }
+        if !is_typed {
             self.set_error(
                 if rtl {
                     "توقّف التحديث لأن رقمًا كتبته لا يصلح. صحّحه ثم حدّث مرة أخرى."
@@ -1060,14 +1064,15 @@ impl UpdateHost for EditorWindow {
                 }
                 .into(),
             );
-        } else if !self.invoke_settle_menus() {
-            // The menu is closed, and what was typed in it is gone.
+        } else if !is_chosen || !self.invoke_settle_menus() {
+            // A menu is closed, and what was typed in it is gone. A dialog says why itself.
             let stopped = if rtl {
                 "توقّف التحديث."
             } else {
                 "The update stopped."
             };
-            self.set_error(format!("{stopped} {}", self.get_error()).into());
+            let reason = format!("{stopped} {}", self.get_error());
+            self.set_error(reason.trim_end().into());
         } else {
             crate::editor::keep_words(self);
             return true;

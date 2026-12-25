@@ -4,9 +4,9 @@
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::{Command, EditorWindow, editor};
+use shara2e7_slint::{Command, EditorWindow, PrintState, TextFormat, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
 use std::{
     cell::{Cell, RefCell},
     path::Path,
@@ -107,6 +107,141 @@ fn a_double_click_on_close_answers_nothing() {
     wait(600);
     click(&ui, answer(&ui, "Discard changes"));
     assert!(!ui.window().is_visible());
+}
+
+/// Asked to close once more, the window does not take that for an answer.
+#[test]
+fn closing_again_answers_nothing() {
+    let (_dir, ui) = changed("plan.pptx");
+    for _ in 0..3 {
+        close(&ui);
+        wait(1500);
+        assert!(ui.get_unsaved_open() && ui.get_dirty() && !ui.get_closing());
+    }
+    press(&ui, Key::Escape);
+    assert!(!ui.get_unsaved_open() && ui.get_dirty() && ui.window().is_visible());
+
+    // The same for the question about a print job.
+    let state = ui.global::<PrintState>();
+    let stops = Rc::new(Cell::new(0));
+    let seen = stops.clone();
+    state.on_stop(move || seen.set(seen.get() + 1));
+    state.set_open(true);
+    state.set_printing(true);
+    for _ in 0..3 {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1500);
+        assert!(state.get_asking() && state.get_printing() && state.get_open());
+        assert!(ui.window().is_visible() && !ui.get_unsaved_open());
+    }
+    assert_eq!(stops.get(), 0);
+}
+
+/// A saved presentation with its text box selected.
+fn saved() -> (tempfile::TempDir, EditorWindow) {
+    let (dir, ui) = changed("plan.pptx");
+    ui.invoke_text_changed("Plan".into());
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert_eq!(ui.get_save_warning(), "");
+    ui.invoke_focus_canvas();
+    wait(1);
+    assert!(!ui.get_dirty());
+    (dir, ui)
+}
+
+/// Click a field and write in it.
+fn write(ui: &EditorWindow, field: &str, value: &str) {
+    let field = ElementHandle::find_by_accessible_label(ui, field)
+        .find(|e| e.size().width > 0.)
+        .unwrap_or_else(|| panic!("no field {field:?}"));
+    let (at, size) = (field.absolute_position(), field.size());
+    click(
+        ui,
+        LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.),
+    );
+    for letter in value.chars() {
+        let text = SharedString::from(letter);
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    wait(1);
+}
+
+#[test]
+fn a_colour_that_waits_for_its_button_is_asked_about() {
+    // Only open.
+    let (_dir, ui) = saved();
+    ui.invoke_palette_run(79);
+    wait(1);
+    assert_eq!(ui.get_colouring(), "fill");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && !ui.window().is_visible());
+
+    let (_dir, ui) = saved();
+    ui.invoke_palette_run(79);
+    wait(1);
+    let theme: Vec<_> = TextFormat::get(&ui).get_theme().iter().collect();
+    for _ in 0..6 {
+        press(&ui, Key::RightArrow);
+    }
+    assert!(!ui.get_dirty() && ui.get_selection().fill != theme[5]);
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_colouring().is_empty());
+    assert_eq!(ui.get_selection().fill, theme[5]);
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_canvas_has_focus());
+
+    // One that cannot be used keeps the window, and its dialog says why.
+    let (_dir, ui) = saved();
+    ui.invoke_palette_run(79);
+    wait(1);
+    write(&ui, "Color code", "blue");
+    for _ in 0..2 {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+        assert_eq!(ui.get_colouring(), "fill");
+        assert!(
+            ElementHandle::find_by_accessible_label(&ui, "Type a color such as #1D4ED8.")
+                .next()
+                .is_some()
+        );
+    }
+    press(&ui, Key::Escape);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.window().is_visible());
+}
+
+#[test]
+fn a_font_size_that_waits_for_enter_is_asked_about() {
+    let (_dir, ui) = saved();
+    let before = ui.get_selection().size;
+    write(&ui, "Font size", "37");
+    assert!(!ui.get_dirty() && ui.get_selection().size == before);
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_selection().size == 37.);
+
+    // Nothing typed, and one that cannot be used.
+    let (_dir, ui) = saved();
+    write(&ui, "Font size", "900");
+    for _ in 0..2 {
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(!ui.get_unsaved_open() && ui.window().is_visible());
+        assert_eq!(ui.get_error(), "Type a size from 4 to 400.");
+    }
+    // Leaving the field gives the typed number up, as before.
+    ui.invoke_focus_canvas();
+    wait(1);
+    write(&ui, "Font size", "");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && !ui.window().is_visible());
 }
 
 /// Cmd+Q on macOS ends in `ask-to-quit`, from the app menu.
@@ -297,7 +432,9 @@ fn compose(ui: &EditorWindow, word: &str) {
 fn writing() -> (tempfile::TempDir, EditorWindow) {
     let (dir, ui) = changed("plan.pptx");
     ui.invoke_text_changed("Plan".into());
-    assert!(ui.invoke_save_to(text(&dir.path().join("plan.pptx")), false));
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert_eq!(ui.get_save_warning(), "");
     ui.invoke_write_here();
     wait(1);
     press(&ui, Key::End);

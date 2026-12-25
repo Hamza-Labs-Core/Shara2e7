@@ -801,6 +801,21 @@ export component EditorWindow inherits Window {
         titlebar.close-menus();
         layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
     }
+    /// Before the window closes: a colour that is picked in its dialog and a size that is typed
+    /// count too. One that cannot be used stays there, with the reason. `flush` comes first.
+    public function settle-dialogs() -> bool {
+        if root.colouring != "" && TextFormat.waiting-colour != "" {
+            root.colour-message = TextFormat.apply(root.colouring, TextFormat.waiting-colour);
+            if root.colour-message != "" { root.error = ""; return false; }
+            root.colouring = "";
+        }
+        if TextFormat.waiting-size != "" {
+            let wrong = TextFormat.apply("size", TextFormat.waiting-size);
+            if wrong != "" { root.error = wrong; return false; }
+            TextFormat.waiting-size = "";
+        }
+        return true;
+    }
     /// Before the window closes: no menu stays over the question, and what is
     /// typed in one counts. False, with the reason in the window, when that
     /// value cannot be used.

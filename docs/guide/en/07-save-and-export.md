@@ -123,4 +123,6 @@ Shara2e7 asks whether to save your changes before the window closes.
 - **Keep editing**, <kbd>Esc</kbd> or a click beside the question goes back to the presentation.
 - **Discard changes** closes the window without saving.
 
+A number that you typed without <kbd>Enter</kbd> and a color that you picked but did not apply go into the presentation first, so the question counts them. If one cannot be used, the window stays open and says why.
+
 On a Mac, **Quit Shara2e7** (<kbd>Cmd+Q</kbd>) and **Quit** in the Dock ask the same question.
