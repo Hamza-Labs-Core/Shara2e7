@@ -2892,8 +2892,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.41"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.41#c675a4742ce707a87a80d2ee6c404077e7bdb1cd"
+version = "0.9.42"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.42#883e3754b9cceedb09a4ad2a03076d6d4745c397"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -2923,8 +2923,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-print"
-version = "0.9.41"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.41#c675a4742ce707a87a80d2ee6c404077e7bdb1cd"
+version = "0.9.42"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.42#883e3754b9cceedb09a4ad2a03076d6d4745c397"
 dependencies = [
  "hayro",
  "hayro-write",
@@ -4508,7 +4508,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4521,7 +4521,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-core"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4542,7 +4542,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-render"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "anyhow",
  "rosoom-render",
@@ -4552,7 +4552,7 @@ dependencies = [
 
 [[package]]
 name = "shara2e7-slint"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "anyhow",
  "arboard",

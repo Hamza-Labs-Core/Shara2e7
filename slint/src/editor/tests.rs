@@ -233,11 +233,13 @@ fn render_mirrored_workspace() {
             pix.pixel(w / 2, 110).unwrap().red(),
             if dark { 0x19 } else { 0xed }
         );
-        // The 40px title bar is a card surface with a hairline below it.
-        assert_eq!(
-            pix.pixel(w / 4, 4).unwrap().red(),
-            if dark { 0x1b } else { 0xff }
-        );
+        // The 40px title bar has its cloth, on a card surface.
+        let bar = |bytes: &[u8]| bytes[4 * (4 * w + w / 4) as usize..][..3].to_vec();
+        ui.global::<crate::Tokens>().set_bar_graphics(false);
+        let card = bar(ui.window().take_snapshot().unwrap().as_bytes());
+        ui.global::<crate::Tokens>().set_bar_graphics(true);
+        assert_eq!(card[0], if dark { 0x1b } else { 0xff });
+        assert_ne!(bar(shot.as_bytes()), card);
     }
     // At 1360 × 840 the RTL canvas is centered at (568, 419) with
     // 886/960 scale. The 320 × 160 box turns into a 148 × 296 outline.
