@@ -397,7 +397,7 @@ impl<'a> Reader<'a> {
                     });
                 let line = first(&props, "ln");
                 let stroke = if line.is_element() {
-                    self.theme.line(line).map(|s| (s.color, s.width))
+                    self.theme.outline(line)
                 } else {
                     let named = look.child("lnRef");
                     (named.num("idx", 0.) >= 1.)

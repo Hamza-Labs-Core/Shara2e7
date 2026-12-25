@@ -221,6 +221,12 @@ impl Theme {
         }
         self.color(n.child("solidFill")).map(Fill::Solid)
     }
+    /// The colour and the width of a line as the file has them. [`Self::line`]
+    /// draws a very thin one wider, so that it is seen.
+    pub fn outline(&self, n: N) -> Option<([u8; 4], f32)> {
+        let line = self.line(n)?;
+        Some((line.color, n.num("w", 9525.).clamp(1., 2438400.) / 9525.))
+    }
     pub fn line(&self, n: N) -> Option<Stroke> {
         if !n.is_element() || n.child("noFill").is_element() {
             return None;
