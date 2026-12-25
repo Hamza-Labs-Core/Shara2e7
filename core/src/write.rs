@@ -568,6 +568,11 @@ pub(crate) fn px_to_emu(px: f32) -> i64 {
     (px as f64 * EMU_PER_PX).round() as i64
 }
 
+/// The width of a line in the file. A thin one stays thin, but is never 0.
+pub(crate) fn line_width(px: f32) -> i64 {
+    px_to_emu(px).max(1)
+}
+
 pub(crate) fn append_srgb_clr(out: &mut String, c: [u8; 4]) {
     let hex = format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
     if c[3] == 255 {
@@ -718,7 +723,7 @@ pub(crate) fn append_element_xml(
                 out.push_str("<a:noFill/>");
             }
             if let Some((sc, sw)) = stroke {
-                let w_emu = px_to_emu(sw.max(0.5));
+                let w_emu = line_width(*sw);
                 let _ = write!(out, r#"<a:ln w="{w_emu}"><a:solidFill>"#);
                 append_srgb_clr(out, *sc);
                 out.push_str("</a:solidFill></a:ln>");

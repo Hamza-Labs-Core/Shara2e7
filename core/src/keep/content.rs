@@ -794,7 +794,8 @@ pub(super) fn write(
                 repaint(&mut patch, pr, &paint, &later);
             }
             if spell.paint || stroke != old_stroke {
-                line(&mut patch, pr, *stroke, &after_line);
+                let known = (!spell.paint).then_some(*old_stroke);
+                line(&mut patch, pr, known, *stroke, &after_line);
             }
             let body = object.child("txBody");
             let framed = el.text_frame != was.text_frame;
@@ -909,32 +910,41 @@ pub(super) fn write(
     Ok((patch.finish(object.range()), lost))
 }
 
-fn line(patch: &mut Patch, pr: N, stroke: Option<([u8; 4], f32)>, later: &[&str]) {
+/// Change the outline of a shape. Only what differs from `known`, the outline
+/// it had, is written: a new width leaves a theme colour or a gradient alone, a
+/// new colour the width, and both the dashes, the corners and the arrowheads.
+/// Those stay without an outline too, for when it comes back. Everything is
+/// written when it is not `known`.
+fn line(
+    patch: &mut Patch,
+    pr: N,
+    known: Option<Option<Outline>>,
+    stroke: Option<Outline>,
+    later: &[&str],
+) {
+    let paint = stroke.map_or("<a:noFill/>".into(), |(ink, _)| color(ink));
+    let width = stroke.map(|(_, width)| crate::write::line_width(width).to_string());
     let old = pr.child("ln");
-    let Some((ink, width)) = stroke else {
-        let none = "<a:ln><a:noFill/></a:ln>";
-        if old.is_element() {
-            patch.replace(old.range(), none);
-        } else {
-            patch.insert(pr, later, none);
-        }
+    if !old.is_element() {
+        let width = width.map_or(String::new(), |w| format!(r#" w="{w}""#));
+        patch.insert(pr, later, &format!("<a:ln{width}>{paint}</a:ln>"));
         return;
-    };
-    let width = px_to_emu(width.max(0.5)).to_string();
-    if old.is_element() {
-        patch.attr(old, "w", Some(&width));
+    }
+    let ink = |line: Option<Outline>| line.map(|(ink, _)| ink);
+    let size = |line: Option<Outline>| line.map(|(_, width)| width);
+    if width.is_some() && known.map(size) != Some(size(stroke)) {
+        patch.attr(old, "w", width.as_deref());
+    }
+    if known.map(ink) != Some(ink(stroke)) {
         let after = [
             "prstDash", "custDash", "round", "bevel", "miter", "headEnd", "tailEnd", "extLst",
         ];
-        repaint(patch, old, &color(ink), &after);
-    } else {
-        patch.insert(
-            pr,
-            later,
-            &format!(r#"<a:ln w="{width}">{}</a:ln>"#, color(ink)),
-        );
+        repaint(patch, old, &paint, &after);
     }
 }
+
+/// The colour and the width of an outline.
+type Outline = ([u8; 4], f32);
 
 /// Put other paragraphs into a text body.
 pub(super) fn set_paragraphs(patch: &mut Patch, body: N, xml: &str) {

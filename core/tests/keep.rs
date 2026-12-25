@@ -303,6 +303,137 @@ fn colours_change_without_the_rest_of_the_look() {
     read(&saved);
 }
 
+/// A slide with one shape that has this outline, and its XML.
+fn outlined(line: &str) -> (String, DeckSession) {
+    let (mut parts, _) = only("effects and lines");
+    let xml = text(&parts, "ppt/slides/slide1.xml");
+    let (from, to) = (xml.find("<a:ln ").unwrap(), xml.find("</a:ln>").unwrap());
+    let xml = format!("{}{line}{}", &xml[..from], &xml[to + "</a:ln>".len()..]);
+    parts.insert("ppt/slides/slide1.xml".into(), xml.clone().into_bytes());
+    let session = read(&parts);
+    (xml, session)
+}
+
+fn outline(s: &DeckSession) -> Option<([u8; 4], f32)> {
+    match s.slides()[0].elements[0].kind {
+        ElementKind::Shape { stroke, .. } => stroke,
+        ref other => panic!("{other:?}"),
+    }
+}
+
+/// Give the shape another outline and save it.
+fn with_outline(s: &mut DeckSession, stroke: Option<([u8; 4], f32)>) -> String {
+    let el = &s.slides()[0].elements[0];
+    let (id, ElementKind::Shape { fill, .. }) = (el.id, &el.kind) else {
+        panic!()
+    };
+    let fill = *fill;
+    s.set_shape_paint(0, id, fill, stroke).unwrap();
+    let saved = save(s);
+    // What the session has is what the file says.
+    assert_eq!(outline(&read(&saved)), stroke);
+    text(&saved, "ppt/slides/slide1.xml")
+}
+
+const REST: &str = r#"<a:prstDash val="dash"/><a:round/><a:headEnd type="oval"/><a:tailEnd type="triangle" w="lg"/>"#;
+
+#[test]
+fn a_new_width_of_an_outline_leaves_its_colour_alone() {
+    for paint in [
+        r#"<a:solidFill><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:solidFill>"#,
+        r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="AA0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000AA"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#,
+        "",
+    ] {
+        let line = format!(r#"<a:ln w="38100" cap="rnd">{paint}{REST}</a:ln>"#);
+        let (before, mut s) = outlined(&line);
+        let (ink, width) = outline(&s).unwrap();
+        assert_eq!(width, 4.);
+        let after = with_outline(&mut s, Some((ink, 6.)));
+        let wide = line.replace("38100", "57150");
+        assert_eq!(after, before.replace(&line, &wide));
+        s.undo();
+        assert_eq!(text(&save(&s), "ppt/slides/slide1.xml"), before);
+    }
+}
+
+#[test]
+fn a_new_colour_of_an_outline_leaves_its_width_alone() {
+    // The thinnest line, thin ones, and one that doesn't say how wide it is.
+    for width in [
+        r#" w="0""#,
+        r#" w="1""#,
+        r#" w="3175""#,
+        r#" w="38100""#,
+        "",
+    ] {
+        let line = |ink: &str| {
+            format!(
+                r#"<a:ln{width} cap="rnd"><a:solidFill><a:srgbClr val="{ink}"/></a:solidFill>{REST}</a:ln>"#
+            )
+        };
+        let (before, mut s) = outlined(&line("102030"));
+        let (_, now) = outline(&s).unwrap();
+        let after = with_outline(&mut s, Some(([9, 8, 7, 255], now)));
+        assert_eq!(after, before.replace(&line("102030"), &line("090807")));
+    }
+}
+
+#[test]
+fn a_thin_outline_is_known_as_thin_and_can_be_chosen() {
+    let ink = r#"<a:solidFill><a:srgbClr val="102030"/></a:solidFill>"#;
+    let (_, mut s) = outlined(&format!(r#"<a:ln w="3175">{ink}</a:ln>"#));
+    let (color, width) = outline(&s).unwrap();
+    assert!((width * 9525. - 3175.).abs() < 0.01, "{width}");
+    // It is still drawn wide enough to be seen.
+    let drawn = |s: &DeckSession| -> Vec<f32> {
+        let deck = open(&zip_up(&save(s))).unwrap();
+        let slide = deck.slide(0).unwrap();
+        slide
+            .page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                shara2e7_core::Item::Shape(shape) => shape.stroke.as_ref().map(|s| s.width),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(drawn(&s), [0.5]);
+    let xml = with_outline(&mut s, Some((color, 2400. / 9525.)));
+    assert!(xml.contains(r#"<a:ln w="2400">"#), "{xml}");
+    assert_eq!(drawn(&s), [0.5]);
+    // A shape that was drawn here has it too.
+    let mut new = blank();
+    let shape = ElementKind::Shape {
+        shape: ShapeKind::Rect,
+        fill: None,
+        stroke: Some((color, 3175. / 9525.)),
+        paragraphs: vec![],
+    };
+    new.add_element(0, Box2::new(10., 10., 100., 50.), shape)
+        .unwrap();
+    assert!(text(&save(&new), "ppt/slides/slide1.xml").contains(r#"<a:ln w="3175">"#));
+}
+
+#[test]
+fn an_outline_that_is_taken_away_comes_back_as_it_was() {
+    let ink = |hex: &str| format!(r#"<a:solidFill><a:srgbClr val="{hex}"/></a:solidFill>"#);
+    let line = |paint: &str| format!(r#"<a:ln w="38100" cap="rnd">{paint}{REST}</a:ln>"#);
+    let (before, mut s) = outlined(&line(&ink("102030")));
+    let none = with_outline(&mut s, None);
+    assert_eq!(
+        none,
+        before.replace(&line(&ink("102030")), &line("<a:noFill/>"))
+    );
+    // Also when the file was closed in between.
+    let mut again = read(&save(&s));
+    let back = with_outline(&mut again, Some(([9, 8, 7, 255], 4.)));
+    assert_eq!(
+        back,
+        before.replace(&line(&ink("102030")), &line(&ink("090807")))
+    );
+}
+
 #[test]
 fn a_merged_table_is_edited_in_its_visible_cells() {
     let (_, mut s) = only("merged table");
