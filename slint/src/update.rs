@@ -1046,6 +1046,8 @@ impl UpdateHost for EditorWindow {
     fn settle(&self) -> bool {
         // The question must not end up under the print window.
         crate::editor::print_window::dismiss(self);
+        // It would drop a word that an input method has not finished.
+        crate::composing::finish(self.window());
         self.invoke_end_show();
         self.invoke_close_dialogs();
         let rtl = self.get_ui_rtl();

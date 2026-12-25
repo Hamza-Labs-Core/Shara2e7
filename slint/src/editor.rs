@@ -1261,6 +1261,8 @@ fn editor_internal(
             }
             // The question must not end up under the print window.
             print_window::dismiss(&ui);
+            // It would drop a word that an input method has not finished.
+            crate::composing::finish(ui.window());
             ui.invoke_end_show();
             if !ui.invoke_flush() || !ui.invoke_settle_menus() {
                 return slint::CloseRequestResponse::KeepWindowShown;

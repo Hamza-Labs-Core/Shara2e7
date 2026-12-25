@@ -2,6 +2,7 @@
 //! The question about unsaved changes as the user meets it: with a pointer that is too
 //! fast, long names, another language while it is open, and a save that fails.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::{Command, EditorWindow, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -279,4 +280,56 @@ fn an_update_asks_again_after_a_save_that_failed_or_was_cancelled() {
     ui.invoke_place_chosen(place, false);
     assert_eq!(answers.take(), [true]);
     assert!(!ui.get_dirty());
+}
+
+/// A word as an input method shows it before it is finished.
+fn compose(ui: &EditorWindow, word: &str) {
+    let event = InternalKeyEvent {
+        event_type: KeyEventType::UpdateComposition,
+        preedit_text: word.into(),
+        ..Default::default()
+    };
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    wait(1);
+}
+
+/// A text box of a saved presentation is open for writing.
+fn writing() -> (tempfile::TempDir, EditorWindow) {
+    let (dir, ui) = changed("plan.pptx");
+    ui.invoke_text_changed("Plan".into());
+    assert!(ui.invoke_save_to(text(&dir.path().join("plan.pptx")), false));
+    ui.invoke_write_here();
+    wait(1);
+    press(&ui, Key::End);
+    assert!(ui.get_inline_open() && !ui.get_dirty());
+    (dir, ui)
+}
+
+#[test]
+fn a_word_that_is_still_composed_is_asked_about() {
+    let (dir, ui) = writing();
+    compose(&ui, "\u{6f22}");
+    assert!(!ui.get_dirty() && ui.get_body() == "Plan");
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_body() == "Plan\u{6f22}");
+    press(&ui, Key::Escape);
+    assert!(ui.window().is_visible() && ui.get_body() == "Plan\u{6f22}");
+    close(&ui);
+    press(&ui, Key::Return);
+    assert!(!ui.window().is_visible());
+    let saved = std::fs::read(dir.path().join("plan.pptx")).unwrap();
+    let slide = shara2e7_core::open(&saved).unwrap().slide(0).unwrap();
+    let mut texts = slide.paragraphs.iter().map(|p| p.text.as_str());
+    assert!(texts.any(|text| text == "Plan\u{6f22}"));
+}
+
+#[test]
+fn a_text_that_is_only_open_is_not_asked_about() {
+    let (_dir, ui) = writing();
+    // The input method was called off.
+    compose(&ui, "\u{6f22}");
+    compose(&ui, "");
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait(1);
+    assert!(!ui.get_unsaved_open() && !ui.window().is_visible());
 }

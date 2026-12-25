@@ -15,6 +15,8 @@ anyhow.workspace=true
 shara2e7-core={path="../core"}
 shara2e7-render={path="../render"}
 slint.workspace=true
+# A word that an input method has not finished. Slint has no public way to take it.
+i-slint-core={version="=1.19.1",default-features=false}
 # Pictures and files from the clipboard, read only when the user pastes.
 arboard={version="3.7",default-features=false,features=["image-data"]}
 image={version="0.25",default-features=false,features=["png","jpeg","gif","bmp"]}

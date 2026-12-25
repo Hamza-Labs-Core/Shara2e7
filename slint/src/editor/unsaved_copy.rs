@@ -106,6 +106,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return s.spelling.keep_words(rest()).is_ok();
         }
         drop(s);
+        // A word that an input method has not finished is typed text too.
+        crate::composing::finish(ui.window());
         // A number that is typed belongs to the work. One that cannot be used is missing.
         let number = ui.invoke_settle_typed();
         let menus = ui.invoke_settle_menus();
