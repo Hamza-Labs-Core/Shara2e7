@@ -13,14 +13,12 @@ pub fn deck(objects: &str) -> Vec<u8> {
 /// The same with a slide of this size.
 pub fn deck_of(size: [f32; 2], objects: &str) -> Vec<u8> {
     let [width, height] = size.map(emu);
+    let presentation = format!(
+        r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="a"/></sldIdLst><sldSz cx="{width}" cy="{height}"/></presentation>"#
+    );
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     for (name, xml) in [
-        (
-            "ppt/presentation.xml",
-            &format!(
-                r#"<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="a"/></sldIdLst><sldSz cx="{width}" cy="{height}"/></presentation>"#
-            ),
-        ),
+        ("ppt/presentation.xml", presentation.as_str()),
         (
             "ppt/_rels/presentation.xml.rels",
             r#"<Relationships><Relationship Id="a" Target="slides/one.xml"/></Relationships>"#,

@@ -688,7 +688,7 @@ fn dashes(slide: &Slide) -> (usize, usize) {
 /// and how many outlines the shape has.
 fn outlines(path: &Path) -> (f32, f32) {
     use shara2e7_core::usvg::tiny_skia_path::PathSegment;
-    let mut rows = vec![0f32; 720];
+    let mut rows = [0f32; 720];
     let mut side = |a: f32, b: f32| {
         let (top, bottom) = (a.min(b).floor().max(0.), a.max(b).ceil().min(720.));
         let height = (bottom - top).max(0.) as usize;
@@ -784,7 +784,7 @@ fn check_cost(slide: &Slide, what: &str) {
 fn many_long_dashed_lines_are_little_work_and_stay_dashed() {
     for (paint, strokes) in [(BLACK, 120), (GLASS, 0)] {
         let inside = format!(r#"{paint}<prstDash val="sysDash"/><tailEnd type="triangle"/>"#);
-        let line = outline("", 2., &inside);
+        let line = outline("", 1.6, &inside);
         let objects: String = (0..60)
             .map(|i| {
                 let y = 10. + i as f32 * 11.;
