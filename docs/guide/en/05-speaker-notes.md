@@ -12,6 +12,8 @@ The preview beside the box shows the formatting you will see in presenter view. 
 
 ## Format notes
 
+Choose **Speaker notes** beside the box to show or hide the formatting buttons. The keyboard shortcuts work with the buttons hidden.
+
 - Select words and choose **Bold**, **Italic** or **Underline**. You can also press <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd> or <kbd>Ctrl+U</kbd>. Repeat to remove the formatting.
 - Put the cursor in a paragraph or select several paragraphs. Choose **Bulleted list** or **Numbered list**. Choose the same button again to remove the list.
 - Choose **Right to left** or **Left to right** for the selected paragraphs. Use <kbd>Ctrl+R</kbd> or <kbd>Ctrl+L</kbd> to change direction without leaving the box.

@@ -1927,15 +1927,17 @@ export component EditorWindow inherits Window {
                         }
                     }
 
-                    Rectangle {
-                        x: stage.x; width: stage.width; y: parent.height - 98px; height: 98px;
+                    notes-pane := Rectangle {
+                        private property <bool> expanded: false;
+                        x: stage.x; width: stage.width; y: parent.height - self.height;
+                        height: self.expanded ? 98px : 56px;
                         background: Tokens.card;
                         Rectangle { y: 0px; height: 1px; background: Tokens.border-stage; }
                         Strip {
+                            visible: notes-pane.expanded;
                             height: 34px; inset: 10px; gap: 3px;
                             private property <string> words: root.ui-rtl ? "طبّق على النص المحدد" : "Apply to selected text";
                             private property <string> paragraphs: root.ui-rtl ? "طبّق على الفقرات المحددة" : "Apply to selected paragraphs";
-                            Text { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; font-size: 13px; font-weight: 700; color: Tokens.ink; }
                             Tool { label: "B"; description: root.ui-rtl ? "عريض" : "Bold"; tip: self.description;
                                 details: parent.words; enabled: !root.locked; trigger => { root.style-notes("b"); } }
                             Tool { label: "I"; description: root.ui-rtl ? "مائل" : "Italic"; tip: self.description;
@@ -1952,11 +1954,24 @@ export component EditorWindow inherits Window {
                                 details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("r"); } }
                         }
                         Strip {
-                            y: 34px; height: 60px; inset: 10px; gap: 10px; distribute: true;
+                            y: notes-pane.expanded ? 34px : 0px;
+                            height: notes-pane.expanded ? 60px : 56px;
+                            inset: 10px; gap: 10px; distribute: true;
+                            private property <length> toggle-width: 128px;
+                            private property <length> column-width: (self.width - 40px - self.toggle-width) / 2;
+                            Tool {
+                                width: parent.toggle-width;
+                                label: (root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes") + (notes-pane.expanded ? " ▾" : " ▴");
+                                description: notes-pane.expanded
+                                    ? (root.ui-rtl ? "إخفاء تنسيق الملاحظات" : "Hide notes formatting")
+                                    : (root.ui-rtl ? "إظهار تنسيق الملاحظات" : "Show notes formatting");
+                                tip: self.description; active: notes-pane.expanded;
+                                trigger => { notes-pane.expanded = !notes-pane.expanded; }
+                            }
                             notes-memo := Memo {
                                 name: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes";
                                 details: root.ui-rtl ? "حدّد نصًا ثم استخدم أزرار التنسيق أو Ctrl+B أو Ctrl+I أو Ctrl+U" : "Select text and use the formatting buttons or Ctrl+B, Ctrl+I, Ctrl+U";
-                                height: 56px; width: (parent.width - 30px) / 2;
+                                height: notes-pane.expanded ? 56px : 40px; width: parent.column-width;
                                 focus-changed(f) => { if f { root.end-writing(); } }
                                 value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing;
                                 edited(t) => { root.notes-changed(t); }
@@ -1964,7 +1979,7 @@ export component EditorWindow inherits Window {
                                 placed(start, end) => { root.note-anchor = start; root.note-caret = end; }
                                 note-format(key, start, end) => { root.format-notes(key, start, end); }
                             }
-                            NotesPreview { fallback: root.notes; rows: root.note-rows; height: 56px; width: (parent.width - 30px) / 2; }
+                            NotesPreview { fallback: root.notes; rows: root.note-rows; height: notes-pane.expanded ? 56px : 40px; width: parent.column-width; }
                         }
                     }
                     find-bar := FindBar {
@@ -1982,7 +1997,7 @@ export component EditorWindow inherits Window {
                         close => { root.end-finding(); }
                     }
                     stage := Rectangle {
-                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: parent.height - 98px - self.y;
+                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: notes-pane.y - self.y;
                         x: root.ui-rtl ? root.inspector-width : root.slides-width;
                         width: parent.width - root.inspector-width - root.slides-width;
                         clip: true;
