@@ -514,6 +514,11 @@ impl<'a> Writer<'a, '_> {
         let content = root.child("cSld");
         let tree = content.child("spTree");
         ensure!(tree.is_element(), "missing slide artwork");
+        // Existing objects can use a different prefix. New objects and
+        // edits to backgrounds or transitions use the standard one.
+        if !self.names.contains_key(&Some("p".into())) {
+            patch.declare(root, Some("p"), NS_P);
+        }
         super::show::timing(&mut patch, root, slide.advance_ms);
         if slide.hidden != origin.hidden {
             patch.attr(root, "show", slide.hidden.then_some("0"));

@@ -78,7 +78,7 @@ export struct SlideCaret { left: float, top: float, w: float, h: float, ink: col
 export struct Span { from: int, to: int }
 export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
-export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
+export enum Kept { none, chart, diagram, ole, model, media, connector, picture, group, ink, object }
 export struct Selection {
     group-depth: int,
     active: bool, shape: bool, writable: bool,
@@ -198,6 +198,12 @@ export component EditorWindow inherits Window {
     in-out property <string> unread-document;
     /// Some windows of an update could not be opened again.
     in-out property <bool> lost-windows;
+    in-out property <string> preserved-en;
+    in-out property <string> preserved-ar;
+    out property <string> preserved-notice: root.ui-rtl ? root.preserved-ar : root.preserved-en;
+    private property <bool> preserved-dismissed;
+    out property <bool> preserved-focused: notice-scope.has-focus && root.notice == root.preserved-notice;
+    changed preserved-notice => { root.preserved-dismissed = false; }
     private property <string> notice: root.error != "" ? root.error
         : root.help-refused ? (root.ui-rtl ? "لا يُفتح الموقع أثناء تحديث شرائح. حاول مرة أخرى بعد انتهاء التحديث." : "The website does not open while Shara2e7 updates. Try again after the update.")
         : root.unread-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.unread-document + "». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من \u{2066}32 MB\u{2069}." : "Could not open “" + root.unread-document + "”. The file may be missing, damaged, protected by a password or larger than 32 MB.")
@@ -208,7 +214,7 @@ export component EditorWindow inherits Window {
         : root.read-only-notice && root.read-only-reason == 2 ? (root.ui-rtl ? "لا يدعم المحرّر حجم هذا العرض أو محتواه، لذلك فُتح للقراءة فقط." : "The editor does not support the size or contents of this presentation, so it is open for reading only.")
         : root.flattened ? (root.ui-rtl ? "فُتحت بعض الشرائح كصور، فلا يمكن تعديل عناصرها منفردة." : "Some slides opened as images, so individual elements can't be edited.")
         : root.missing-fonts.length > 0 ? root.fonts-note(root.missing-fonts, root.ui-rtl)
-        : "";
+        : !root.read-only && !root.preserved-dismissed ? root.preserved-notice : "";
     /// Fonts of the presentation that this computer does not have.
     in-out property <[string]> missing-fonts;
     pure callback fonts-note([string], bool) -> string;
@@ -255,6 +261,8 @@ export component EditorWindow inherits Window {
     in-out property <string> description;
     property <string> kept-kind: selection.kept == Kept.chart ? (ui-rtl ? "مخطط بياني" : "Chart")
         : selection.kept == Kept.diagram ? (ui-rtl ? "رسم تخطيطي" : "Diagram")
+        : selection.kept == Kept.ole ? (ui-rtl ? "كائن OLE" : "OLE object")
+        : selection.kept == Kept.model ? (ui-rtl ? "نموذج ثلاثي الأبعاد" : "3D model")
         : selection.kept == Kept.media ? (ui-rtl ? "صوت أو فيديو" : "Sound or video")
         : selection.kept == Kept.connector ? (ui-rtl ? "خط أو رابط بين العناصر" : "Line or connector")
         : selection.kept == Kept.picture ? (ui-rtl ? "صورة" : "Picture")
@@ -1394,6 +1402,7 @@ export component EditorWindow inherits Window {
     }
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
+        root.preserved-dismissed = false;
         root.note-anchor = 0; root.note-caret = 0;
         inline-open = false;
         cropping = false;
@@ -1559,6 +1568,16 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { if !e.repeat { root.check-spelling(); } return accept; }
                 if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && inline-input.has-focus && !root.locked {
                     inline-input.tell(); Spelling.run("here", ""); return accept;
+                }
+                if e.text == Key.F6 && !e.modifiers.shift && root.preserved-notice != "" && !root.read-only && !e.repeat {
+                    root.preserved-dismissed = false;
+                    notice-scope.focus();
+                    return accept;
+                }
+                if e.text == Key.Escape && root.preserved-focused {
+                    keys.focus();
+                    root.preserved-dismissed = true;
+                    return accept;
                 }
                 if e.text == Key.F12 { root.save(false); return accept; }
                 if e.text == Key.F5 && e.modifiers.control && !root.locked { root.load-show(); setup.show(); return accept; }
@@ -3102,22 +3121,29 @@ export component EditorWindow inherits Window {
                 }
                 cancel => { root.cancel-dialog(); }
             }
-            if root.notice != "": Rectangle {
+            notice-scope := FocusScope {
+                visible: root.notice != "";
+                focus-on-click: false;
+                focus-on-tab-navigation: false;
+                accessible-role: text;
+                accessible-label: root.notice;
                 // Beside the slides pane, on a solid ground: both tints are translucent.
                 x: root.ui-rtl ? 0px : root.slides-width; y: main.y + root.ribbon-height; height: 34px; width: main.width - root.slides-width;
-                background: Tokens.base;
+                Rectangle { background: Tokens.base; }
                 Rectangle { background: root.error != "" ? Tokens.err-bg : Tokens.warn-bg; }
                 Rectangle { y: parent.height - 1px; height: 1px; background: root.error != "" ? Tokens.err-border : Tokens.warn-border; }
                 Text {
                     text: root.notice;
+                    x: 40px; width: parent.width - 80px; overflow: elide;
                     color: root.error != "" ? Tokens.err-ink : Tokens.warn-ink; font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
                     accessible-role: none;
                 }
+                if root.preserved-focused: Rectangle { border-width: 2px; border-color: Tokens.ink; }
                 StateIcon { x: root.ui-rtl ? parent.width - 28px : 12px; y: 9px;
                     state: root.error != "" ? StateKind.error : StateKind.warning;
                     text: root.notice; }
                 IconButton { x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
-                    clicked => { if root.error != "" { root.error = ""; } else if root.help-refused { root.help-refused = false; } else if root.unread-document != "" { root.unread-document = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else if root.flattened { root.flattened = false; } else { root.missing-fonts = []; } } }
+                    clicked => { if root.error != "" { root.error = ""; } else if root.help-refused { root.help-refused = false; } else if root.unread-document != "" { root.unread-document = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else if root.flattened { root.flattened = false; } else if root.missing-fonts.length > 0 { root.missing-fonts = []; } else { root.preserved-dismissed = true; } } }
             }
             if root.presenting: Rectangle {
                 y: 0px; height: parent.height;

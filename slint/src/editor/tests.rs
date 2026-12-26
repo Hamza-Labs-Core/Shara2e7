@@ -852,3 +852,34 @@ fn kiosk_uses_timer_steps_and_wraps_within_range() {
     assert_eq!(ui.get_current(), 1);
     ui.invoke_end_show();
 }
+
+#[test]
+fn read_only_contents_are_listed_in_both_directions() {
+    let ui = window();
+    ui.set_ui_rtl(false);
+    ui.set_preserved_en(
+        preserved_notice(&[KeptKind::Chart, KeptKind::Diagram, KeptKind::Ole], false).into(),
+    );
+    ui.set_preserved_ar(
+        preserved_notice(&[KeptKind::Chart, KeptKind::Diagram, KeptKind::Ole], true).into(),
+    );
+    assert_eq!(
+        ui.get_preserved_notice().as_str(),
+        "Read-only content: Chart, SmartArt, OLE object"
+    );
+    ui.set_ui_rtl(true);
+    assert_eq!(
+        ui.get_preserved_notice().as_str(),
+        "محتوى للقراءة فقط: مخطط بياني، SmartArt، كائن OLE"
+    );
+    use slint::platform::{Key, WindowEvent};
+    let press = |key: Key| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() })
+    };
+    press(Key::F6);
+    assert!(ui.get_preserved_focused());
+    press(Key::Escape);
+    assert!(!ui.get_preserved_focused());
+    assert!(preserved_notice(&[], true).is_empty());
+}
