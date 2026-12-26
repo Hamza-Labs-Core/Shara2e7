@@ -4,7 +4,7 @@ use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     comments::{self, Remarks},
     content::{self, NEW_PICTURE, Spell},
-    link, notes,
+    link,
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
@@ -796,6 +796,7 @@ impl<'a> Writer<'a, '_> {
             let blip = self.blip(el, bytes, *format)?;
             xml = xml.replace(NEW_PICTURE, &blip);
         }
+        self.decorate_xml(&mut xml, el, Some(object))?;
         Ok(Piece { xml, same: None })
     }
 
@@ -817,19 +818,66 @@ impl<'a> Writer<'a, '_> {
         self.relate("image", part)
     }
 
-    /// Keep the source and provide a PNG for applications without this decoder.
+    // Run after adoption so a replacement picture belongs to this slide,
+    // and after geometry/text edits so their patches cannot overlap ours.
+    fn decorate_xml(
+        &mut self,
+        xml: &mut String,
+        el: &SlideElement,
+        source: Option<N>,
+    ) -> Result<()> {
+        let look = &el.appearance;
+        if *look == Default::default() {
+            return Ok(());
+        }
+        let mut wrapper = format!(r#"<x xmlns:a="{NS_A}" xmlns:p="{NS_P}" xmlns:r="{NS_R}""#);
+        if let Some(parent) = source.and_then(|s| s.parent()) {
+            for ns in parent.namespaces() {
+                if let Some(prefix) = ns.name().filter(|p| !matches!(*p, "xml" | "a" | "p" | "r")) {
+                    wrapper.push_str(&format!(r#" xmlns:{prefix}="{}""#, escape(ns.uri())));
+                }
+            }
+        }
+        let wrapped = format!("{wrapper}>{xml}</x>");
+        let doc = parse_text(&wrapped)?;
+        let object = doc
+            .root_element()
+            .children()
+            .find(Node::is_element)
+            .context("missing shape")?;
+        let picture = match &look.fill {
+            Some(crate::edit::Brush::Picture(format, bytes, opacity, _)) => {
+                let alpha = (u32::from(*opacity) * 100000 + 127) / 255;
+                let fx = format!(r#"<a:alphaModFix amt="{alpha}"/>"#);
+                Some(self.embedded_blip(bytes, *format, fx)?)
+            }
+            _ => None,
+        };
+        *xml = content::decorate(&wrapped, object, look, picture.as_deref())?;
+        Ok(())
+    }
+
     fn blip(
         &mut self,
         el: &SlideElement,
         bytes: &std::sync::Arc<[u8]>,
         format: crate::edit::ImageFormat,
     ) -> Result<String> {
-        use crate::edit::ImageFormat;
         let ElementKind::Image { effects, .. } = el.kind else {
             anyhow::bail!("not a picture")
         };
+        self.embedded_blip(bytes, format, crate::write::picture_fx(effects))
+    }
+
+    /// Keep the source and provide a PNG for applications without this decoder.
+    fn embedded_blip(
+        &mut self,
+        bytes: &std::sync::Arc<[u8]>,
+        format: crate::edit::ImageFormat,
+        mut fx: String,
+    ) -> Result<String> {
+        use crate::edit::ImageFormat;
         let original = self.picture(bytes, format);
-        let mut fx = crate::write::picture_fx(effects);
         let rid = if matches!(format, ImageFormat::Svg | ImageFormat::WebP) {
             let img = format.decode(bytes)?;
             let mut png = std::io::Cursor::new(Vec::new());
@@ -864,6 +912,7 @@ impl<'a> Writer<'a, '_> {
         self.numbers.insert(el.id, id.to_string());
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
+        self.decorate_xml(&mut xml, el, None)?;
         Ok(Piece { xml, same: None })
     }
 
@@ -1050,7 +1099,7 @@ impl<'a> Writer<'a, '_> {
         };
         let (origin, mut rel) = match old {
             Some((origin, rel, true)) => (origin, rel),
-            _ if !slide.notes.is_empty() => return self.new_notes(&slide.notes, path),
+            _ if !slide.notes.is_empty() => return self.new_notes(slide, path),
             // The file never had the notes this leads to: leave it as it was.
             Some((_, rel, false)) if in_place => {
                 self.rels.push(rel);
@@ -1059,12 +1108,10 @@ impl<'a> Writer<'a, '_> {
             _ => return Ok(()),
         };
         let from = rel.part.clone().context("no notes")?;
-        let xml = if slide.notes == origin.notes {
+        let xml = if slide.notes == origin.notes && slide.formatted_notes.is_none() {
             None
         } else {
-            let doc = super::parse(origin.deck.parts().context("no parts")?, &from)?;
-            let text = doc.input_text();
-            match notes::write(text, doc.root(), &slide.notes) {
+            match slide.note_xml()? {
                 Some((xml, lost)) => {
                     for (kind, count) in [
                         (LossKind::Fields, lost.fields),
@@ -1076,7 +1123,7 @@ impl<'a> Writer<'a, '_> {
                     }
                     Some(xml)
                 }
-                None => return self.new_notes(&slide.notes, path),
+                None => return self.new_notes(slide, path),
             }
         };
         let part = if in_place {
@@ -1094,11 +1141,10 @@ impl<'a> Writer<'a, '_> {
         Ok(())
     }
 
-    fn new_notes(&mut self, notes: &str, slide: &str) -> Result<()> {
+    fn new_notes(&mut self, source: &EditableSlide, slide: &str) -> Result<()> {
         let path = self.package.free("ppt/notesSlides/notesSlide1.xml");
         let master = self.package.notes_master()?;
-        self.package
-            .write(&path, crate::write::build_notes_xml(notes)?, NOTES_TYPE);
+        self.package.write(&path, source.note_page()?.0, NOTES_TYPE);
         self.package.set_relations(
             &path,
             &[
@@ -1115,6 +1161,7 @@ fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
         && el.text_frame == was.text_frame
         && !el.rerouted()
+        && el.appearance == Default::default()
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

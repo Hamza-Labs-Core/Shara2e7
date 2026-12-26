@@ -326,6 +326,8 @@ impl<'a> Reader<'a> {
             text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
+                linear_fill: n.child("spPr").child("gradFill").child("lin").is_element(),
+                picture_fill: n.child("spPr").child("blipFill").child("blip").is_element(),
                 deck: self.deck.clone(),
                 path: self.path.into(),
                 range: n.range(),
@@ -343,6 +345,7 @@ impl<'a> Reader<'a> {
             }),
             kind,
             keep_look: false,
+            appearance: Default::default(),
             connector: if n.tag() == "cxnSp" && !hidden {
                 Ready::read(n.child("spPr").child("prstGeom"))
                     .filter(Ready::is_line)
@@ -596,6 +599,7 @@ impl PptxSource {
             fade: crate::loss::plain_fade(slide.child("transition")),
             hidden,
             notes: String::new(),
+            formatted_notes: None,
             background,
             elements,
             origin: Origin::of(SlideOrigin {

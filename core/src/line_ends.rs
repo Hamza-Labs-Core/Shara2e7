@@ -42,6 +42,7 @@ pub(crate) fn dash_work(edge: f32) -> f32 {
 #[derive(Clone)]
 pub(crate) struct Line {
     pub stroke: Stroke,
+    pub compound: u8,
     pub ends: [Option<End>; 2],
 }
 
@@ -50,6 +51,7 @@ impl From<Stroke> for Line {
         Self {
             stroke,
             ends: [None; 2],
+            compound: 0,
         }
     }
 }
@@ -653,10 +655,102 @@ fn push(
     items.extend(ends.map(|path| filled(path, color, FillRule::EvenOdd)));
 }
 
+/// Shift a gutter toward one side of the path for asymmetric double lines.
+/// Adjacent pieces share a normal at their join so corners stay connected.
+fn offset(path: &Path, by: f32) -> Option<Path> {
+    let mut parts = parts(path);
+    for part in &mut parts {
+        let normals: Vec<_> = part
+            .way
+            .iter()
+            .map(|piece| {
+                let (x, y) = piece.at[0];
+                let (u, v) = piece.at[piece.degree];
+                let scale = by / (u - x).hypot(v - y).max(0.0001);
+                ((y - v) * scale, (u - x) * scale)
+            })
+            .collect();
+        let join = |a: Point, b: Point| {
+            let dot = (a.0 * b.0 + a.1 * b.1) / (by * by);
+            let scale = 1. / (1. + dot).max(0.5);
+            ((a.0 + b.0) * scale, (a.1 + b.1) * scale)
+        };
+        for (i, piece) in part.way.iter_mut().enumerate() {
+            let normal = normals[i];
+            let start = if i > 0 {
+                join(normals[i - 1], normal)
+            } else {
+                normal
+            };
+            let end = if i + 1 < normals.len() {
+                join(normal, normals[i + 1])
+            } else {
+                normal
+            };
+            for j in 0..=piece.degree {
+                let t = j as f32 / piece.degree as f32;
+                piece.at[j].0 += start.0 * (1. - t) + end.0 * t;
+                piece.at[j].1 += start.1 * (1. - t) + end.1 * t;
+            }
+        }
+    }
+    let mut shifted = PathBuilder::new();
+    put(&mut shifted, &parts);
+    shifted.finish()
+}
+
+/// Cut transparent gutters out of a stroke. Dash once so the parallel
+/// bands start and stop together, even at corners.
+fn compound(path: &Path, line: &Line, budget: &mut Budget) -> Option<Item> {
+    let widths: &[f32] = match line.compound {
+        1 => &[1., 1. / 3.],
+        2 | 3 => &[1., 0.25],
+        4 => &[1., 0.6, 0.2],
+        _ => return None,
+    };
+    if path.len() > 4096 || budget.points < 16 {
+        return None;
+    }
+    let stroke = &line.stroke;
+    let dashed =
+        StrokeDash::new(stroke.dash.clone(), stroke.dash_offset).and_then(|d| path.dash(&d, 2.));
+    let path = dashed.as_ref().unwrap_or(path);
+    let mut bands = PathBuilder::new();
+    for scale in widths {
+        let pen = Pen {
+            width: stroke.width * scale,
+            miter_limit: stroke.miter,
+            line_cap: stroke.cap,
+            line_join: stroke.join,
+            dash: None,
+        };
+        let shifted = match (line.compound, *scale < 1.) {
+            (2, true) => offset(path, stroke.width / 8.),
+            (3, true) => offset(path, -stroke.width / 8.),
+            _ => None,
+        };
+        let band = shifted.as_ref().unwrap_or(path).stroke(&pen, 2.)?;
+        if band.len() > budget.points {
+            return None;
+        }
+        budget.points -= band.len();
+        bands.push_path(&band);
+    }
+    Some(filled(bands.finish()?, stroke.color, FillRule::EvenOdd))
+}
+
 /// Puts a shape with this outline on the slide.
 pub(crate) fn draw(items: &mut Vec<Item>, mut shape: Shape, mut line: Line, budget: &mut Budget) {
     limit(&mut line.stroke, &shape.path, budget);
     let Some(parts) = cut(&shape.path, &line, budget) else {
+        if let Some(bands) = compound(&shape.path, &line, budget) {
+            if shape.fill.is_some() {
+                shape.stroke = None;
+                items.push(Item::Shape(shape));
+            }
+            items.push(bands);
+            return;
+        }
         shape.stroke = Some(line.stroke);
         items.push(Item::Shape(shape));
         return;
@@ -666,7 +760,12 @@ pub(crate) fn draw(items: &mut Vec<Item>, mut shape: Shape, mut line: Line, budg
         shape.stroke = None;
         items.push(Item::Shape(shape));
     }
-    push(items, parts, line.stroke, false, budget);
+    if let Some(bands) = parts.0.as_ref().and_then(|p| compound(p, &line, budget)) {
+        items.push(bands);
+        push(items, (None, parts.1), line.stroke, false, budget);
+    } else {
+        push(items, parts, line.stroke, false, budget);
+    }
 }
 
 /// Puts a straight line on the slide.
@@ -682,7 +781,15 @@ pub(crate) fn connect(
     if let Some(path) = path.finish() {
         limit(&mut line.stroke, &path, budget);
         if let Some(parts) = cut(&path, &line, budget) {
+            if let Some(bands) = parts.0.as_ref().and_then(|p| compound(p, &line, budget)) {
+                items.push(bands);
+                return push(items, (None, parts.1), line.stroke, true, budget);
+            }
             return push(items, parts, line.stroke, true, budget);
+        }
+        if let Some(bands) = compound(&path, &line, budget) {
+            items.push(bands);
+            return;
         }
     }
     items.push(Item::Connector {

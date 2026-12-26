@@ -366,6 +366,7 @@ impl DeckSession {
             text_frame: TextFrame::default(),
             origin: Origin::default(),
             keep_look: false,
+            appearance: Default::default(),
             connector: Some(connector),
             kind: ElementKind::Kept {
                 what: KeptKind::Connector,

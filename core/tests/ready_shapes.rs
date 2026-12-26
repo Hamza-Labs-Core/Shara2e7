@@ -695,3 +695,177 @@ fn rtl_elbows_copies_and_detached_ends() {
     assert_eq!(xml.matches("<a:stCxn ").count(), 1);
     assert_eq!(xml.matches("<a:endCxn ").count(), 2);
 }
+
+#[test]
+fn edits_keep_theme_stops_and_each_end_across_reopen() {
+    use shara2e7_core::edit::{Brush, Decoration as D, Ink};
+    let mut s = blank();
+    let id = add(&mut s, 0, Box2::new(10., 20., 220., 100.), find("rect"));
+    let gradient = Brush::Linear(
+        315,
+        vec![
+            (0, Ink::Theme(4, 255)),
+            (43210, Ink::Rgb([17, 34, 51, 128])),
+            (100000, Ink::Theme(5, 0)),
+        ],
+    );
+    s.decorate(0, id, D::Fill(gradient)).unwrap();
+    let before = slide(&write_pptx_bytes(&s).unwrap());
+    s.together(|s| {
+        for change in [
+            D::Dash(6),
+            D::Start(2),
+            D::End(4),
+            D::Width(3.),
+            D::Outline(Some(Ink::Theme(6, 128))),
+            D::Join(1),
+            D::Cap(1),
+            D::Compound(1),
+        ] {
+            s.decorate(0, id, change)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let xml = slide(&bytes);
+    for expected in [
+        r#"ang="18900000""#,
+        r#"pos="43210""#,
+        "accent1",
+        "accent2",
+        "accent3",
+        "112233",
+        "lgDashDotDot",
+        "stealth",
+        "oval",
+        "bevel",
+        r#"cap="rnd""#,
+        r#"cmpd="dbl""#,
+        r#"w="28575""#,
+    ] {
+        assert!(xml.contains(expected), "{expected} in {xml}");
+    }
+    assert!(s.undo());
+    assert_eq!(slide(&write_pptx_bytes(&s).unwrap()), before);
+    assert!(s.redo());
+    assert_eq!(slide(&write_pptx_bytes(&s).unwrap()), xml);
+    let mut again = read(&bytes);
+    let id = again.slides()[0].elements[0].id;
+    again.decorate(0, id, D::Angle(90)).unwrap();
+    again.decorate(0, id, D::End(5)).unwrap();
+    let saved = slide(&write_pptx_bytes(&again).unwrap());
+    assert!(saved.contains("stealth") && saved.contains("arrow") && saved.contains("lgDashDotDot"));
+    assert!(saved.contains("accent3") && saved.contains("43210"));
+    assert!(saved.contains(r#"ang="5400000""#));
+    assert!(!saved.contains("oval"));
+}
+
+#[test]
+fn custom_dash_and_arrow_dimensions_survive_fill_changes() {
+    use shara2e7_core::edit::{Brush, Decoration as D, Ink};
+    let line = r#"<a:ln w="19050"><a:solidFill><a:schemeClr val="accent4"/></a:solidFill><a:custDash><a:ds d="200000" sp="150000"/></a:custDash><a:headEnd type="triangle" w="lg" len="sm"/></a:ln>"#;
+    let parts = file(shape(4, [12, 30, 200, 100], line, ""));
+    let mut s = read(&zip_up(&parts));
+    let id = s.slides()[0].elements[0].id;
+    s.decorate(
+        0,
+        id,
+        D::Fill(Brush::Pattern(
+            5,
+            Ink::Theme(5, 255),
+            Ink::Rgb([10, 20, 30, 0]),
+        )),
+    )
+    .unwrap();
+    s.decorate(0, id, D::Start(3)).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let xml = slide(&bytes);
+    for part in [
+        "diagCross",
+        "accent2",
+        "accent4",
+        "custDash",
+        "150000",
+        r#"type="diamond" w="lg" len="sm""#,
+    ] {
+        assert!(xml.contains(part), "{xml}");
+    }
+    let mut again = read(&bytes);
+    let id = again.slides()[0].elements[0].id;
+    again.decorate(0, id, D::Dash(0)).unwrap();
+    let xml = slide(&write_pptx_bytes(&again).unwrap());
+    assert!(!xml.contains("custDash"));
+    assert!(xml.contains("prstDash") && xml.contains("diagCross"));
+}
+
+#[test]
+fn picture_fill_embeds_media_and_styles_remove_direct_paint() {
+    use shara2e7_core::edit::{Brush, Decoration as D, ImageFormat, Ink};
+    let mut s = blank();
+    let id = add(&mut s, 0, Box2::new(20., 40., 250., 140.), find("ellipse"));
+    let png = samples::png(89);
+    s.decorate(
+        0,
+        id,
+        D::Fill(Brush::Picture(
+            ImageFormat::Png,
+            png.clone().into(),
+            128,
+            true,
+        )),
+    )
+    .unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let xml = slide(&bytes);
+    assert!(xml.contains("blipFill") && xml.contains("alphaModFix") && xml.contains("<a:tile/>"));
+    let parts = unzip(&bytes);
+    assert!(
+        parts
+            .values()
+            .any(|bytes| bytes.as_slice() == png.as_slice())
+    );
+    assert!(text(&parts, "ppt/slides/_rels/slide1.xml.rels").contains("/image"));
+    let mut again = read(&bytes);
+    let id = again.slides()[0].elements[0].id;
+    again.decorate(0, id, D::PictureOpacity(0)).unwrap();
+    again.decorate(0, id, D::Dash(2)).unwrap();
+    let bytes = write_pptx_bytes(&again).unwrap();
+    assert!(slide(&bytes).contains("blipFill"));
+    assert!(slide(&bytes).contains(r#"alphaModFix amt="0""#));
+    again
+        .decorate(0, id, D::Style(2, Ink::Theme(8, 255)))
+        .unwrap();
+    let xml = slide(&write_pptx_bytes(&again).unwrap());
+    assert!(
+        xml.contains(r#"fillRef idx="2""#)
+            && xml.contains(r#"lnRef idx="2""#)
+            && xml.contains("accent5")
+    );
+    assert!(!xml.contains("blipFill"));
+}
+
+#[test]
+fn invalid_appearance_does_not_change_history() {
+    use shara2e7_core::edit::{Brush, Decoration as D, ImageFormat, Ink};
+    let mut s = blank();
+    let id = add(&mut s, 0, Box2::new(10., 20., 120., 60.), find("rect"));
+    let revision = s.revision();
+    for change in [
+        D::Start(6),
+        D::Dash(11),
+        D::Width(f32::NAN),
+        D::Fill(Brush::Linear(0, vec![])),
+        D::Style(0, Ink::Theme(4, 255)),
+        D::Fill(Brush::Solid(Some(Ink::Theme(10, 255)))),
+        D::Fill(Brush::Picture(
+            ImageFormat::Png,
+            vec![1, 2, 3].into(),
+            255,
+            false,
+        )),
+    ] {
+        assert!(s.decorate(0, id, change).is_err());
+    }
+    assert_eq!(revision, s.revision());
+}
