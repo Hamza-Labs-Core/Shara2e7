@@ -384,3 +384,64 @@ fn changing_and_removing_tabs_preserves_other_properties() {
         );
     }
 }
+
+#[test]
+fn arabic_spacing_survives_edits_and_both_writers() {
+    let arabic = "مَرْحَبًا بِالْعَالَمِ ".repeat(12);
+    let props = r#"<a:pPr rtl="1"><a:lnSpc><a:spcPct val="115.125%"/></a:lnSpc><a:spcBef><a:spcPts val="625"/></a:spcBef><a:spcAft><a:spcPct val="25.001%"/></a:spcAft></a:pPr>"#;
+    let mut s = read(&file(&line(props, &arabic)));
+    let original = Spacing {
+        lines: Space::Percent(115_125),
+        before: Space::Points(625),
+        after: Space::Percent(25_001),
+    };
+    assert_eq!(lines(&s)[0].space, original);
+    let positions = |line| {
+        let layout = written(line);
+        arabic
+            .char_indices()
+            .map(|(at, _)| layout.caret(at).y)
+            .collect::<Vec<_>>()
+    };
+    let heights = positions(lines(&s)[0].clone());
+    assert!(heights.iter().any(|y| *y > heights[0]));
+    let fresh = save("arabic-percent.pptx", &blank_with(lines(&s)));
+    assert_eq!(positions(lines(&read(&fresh))[0].clone()), heights);
+    let changed = Spacing {
+        lines: Space::Points(1825),
+        before: Space::Percent(33_333),
+        after: Space::Points(75),
+    };
+    edit(&mut s, |lines| lines[0].space = changed);
+    s.undo();
+    assert_eq!(lines(&s)[0].space, original);
+    let positions = |line| {
+        let layout = written(line);
+        arabic
+            .char_indices()
+            .map(|(at, _)| layout.caret(at).y)
+            .collect::<Vec<_>>()
+    };
+    let heights = positions(lines(&s)[0].clone());
+    assert!(heights.iter().any(|y| *y > heights[0]));
+    let fresh = save("arabic-percent.pptx", &blank_with(lines(&s)));
+    assert_eq!(positions(lines(&read(&fresh))[0].clone()), heights);
+    s.redo();
+    for parts in [
+        save("arabic-spacing.pptx", &s),
+        save("arabic-spacing-new.pptx", &blank_with(lines(&s))),
+    ] {
+        let reopened = lines(&read(&parts));
+        assert!(reopened[0].rtl);
+        assert_eq!(reopened[0].plain_text(), arabic);
+        assert_eq!(reopened[0].space, changed);
+        assert!(text(&parts, SLIDE).contains(r#"<a:lnSpc><a:spcPts val="1825"/></a:lnSpc><a:spcBef><a:spcPct val="33333"/></a:spcBef><a:spcAft><a:spcPts val="75"/></a:spcAft>"#));
+    }
+}
+
+#[test]
+fn line_height_preserves_small_percentages() {
+    let (_, small) = second(|line| line.space.lines = Space::Percent(5_000));
+    let (_, larger) = second(|line| line.space.lines = Space::Percent(10_000));
+    assert!(larger > small);
+}
