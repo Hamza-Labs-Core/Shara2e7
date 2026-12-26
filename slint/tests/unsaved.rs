@@ -3,8 +3,15 @@
 //! fast, long names, another language while it is open, and a save that fails.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
+use maktab_kit::{
+    files::{self, Answer},
+    session::Unsaved,
+};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::{Command, EditorWindow, PrintState, TextFormat, editor};
+use shara2e7_slint::{
+    Command, EditorWindow, Geometry, PrintState, TextFormat, editor,
+    leaving::{is_closing, unsaved},
+};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
 use std::{
@@ -352,6 +359,104 @@ fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     press(&ui, Key::Backspace);
     close(&ui);
     assert_eq!(ui.get_selection().margin_top, "1");
+    press(&ui, Key::Escape);
+    // The value that is there already, typed once more, is nothing new.
+    type_in("1");
+    close(&ui);
+    assert!(!says_applied(&ui));
+}
+
+/// A number in the inspector counts without its Enter, and the question says so.
+#[test]
+fn a_number_typed_in_the_inspector_is_mentioned() {
+    let (_dir, ui) = saved();
+    let before = ui.get_selection().left;
+    ui.invoke_draft(Geometry::Left, "3".into());
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_selection().left != before);
+    assert!(says_applied(&ui));
+    press(&ui, Key::Escape);
+    close(&ui);
+    assert!(!says_applied(&ui), "it is no news any more");
+}
+
+/// What the end of the session hears: whether something is unsaved, and whether the window
+/// is on its way to close. The copy comes first, as there.
+fn heard(ui: &EditorWindow) -> (Unsaved, bool) {
+    ui.invoke_keep_now(3_000);
+    (unsaved(ui), is_closing(ui))
+}
+
+const CHANGES: Unsaved = Unsaved::of(true, false);
+const BOTH: Unsaved = Unsaved::of(true, true);
+
+/// tests/session_end of the app has the messages of the system for some of these.
+#[test]
+fn the_end_of_the_session_hears_what_is_unsaved() {
+    let (_dir, ui) = saved();
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    // A size that cannot be used counts, and one that is taken back does not.
+    let format = ui.global::<TextFormat>();
+    format.set_waiting_size("900".into());
+    assert_eq!(heard(&ui), (CHANGES, false));
+    assert!(!ui.get_dirty());
+    format.set_waiting_size("".into());
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    // A job on its way to the printer.
+    ui.global::<PrintState>().set_open(true);
+    ui.global::<PrintState>().set_printing(true);
+    assert_eq!(heard(&ui), (Unsaved::of(false, true), true));
+    ui.global::<PrintState>().set_printing(false);
+    ui.global::<PrintState>().set_open(false);
+    // What the copy brought into the presentation is news in the question after it.
+    ui.invoke_draft(Geometry::Left, "3".into());
+    assert_eq!(heard(&ui), (CHANGES, false));
+    close(&ui);
+    assert!(says_applied(&ui));
+    assert_eq!(heard(&ui), (CHANGES, true));
+    press(&ui, Key::Escape);
+    assert_eq!(heard(&ui), (CHANGES, false));
+    close(&ui);
+    assert!(!says_applied(&ui));
+    press(&ui, Key::Escape);
+    // The question is over once the window agreed to an update.
+    ui.set_update_installing(true);
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    ui.set_update_installing(false);
+}
+
+/// The system's window asks where to save, for the answer Save.
+#[test]
+fn the_end_of_the_session_hears_of_an_open_save_as() {
+    let (dir, first) = changed("plan.pptx");
+    first.hide().unwrap();
+    // One without a file asks for its place.
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    shara2e7_slint::launch::remember_files(&ui, None, Some(dir.path().to_owned()));
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_focus_canvas();
+    wait(1);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (weak, list) = (ui.as_weak(), seen.clone());
+    files::stand_in_save(move |_| {
+        let heard = heard(&weak.unwrap());
+        list.borrow_mut().push(heard);
+        Answer::Cancelled
+    });
+    close(&ui);
+    wait(600);
+    click(&ui, answer(&ui, "Save"));
+    assert_eq!(*seen.borrow(), [(BOTH, true)]);
+    // Cancelled, the window stays, with its changes.
+    assert!(ui.window().is_visible());
+    assert_eq!(heard(&ui), (CHANGES, false));
 }
 
 /// The window of the system can answer when the question is open already.

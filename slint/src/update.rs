@@ -1050,6 +1050,7 @@ impl UpdateHost for EditorWindow {
         crate::composing::finish(self.window());
         self.invoke_end_show();
         let rtl = self.get_ui_rtl();
+        self.set_typed_in(false);
         let is_typed = self.invoke_settle_typed();
         let is_chosen = !is_typed || self.invoke_settle_dialogs();
         if is_chosen {

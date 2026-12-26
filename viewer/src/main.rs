@@ -366,12 +366,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
             let folder = shara2e7_slint::launch::data_folder();
             shara2e7_slint::launch::remember_files(&ui, file.as_deref(), folder);
             ui.set_app_menu(cfg!(target_os = "macos"));
-            // The computer shuts down, or the user signs out: the window gets no time to ask.
-            maktab_kit::session::install(
-                &ui,
-                |ui, left| ui.invoke_keep_now(left.as_millis() as i64),
-                |ui| ui.get_unsaved_open(),
-            );
+            shara2e7_slint::leaving::hear_the_end(&ui);
             let run = ui.run();
             shara2e7_slint::keep_last_copy(&ui);
             run?;

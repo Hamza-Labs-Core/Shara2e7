@@ -85,7 +85,7 @@ export component ListMenu inherits VerticalLayout {
             opacity: self.enabled ? 1 : 0.45;
             name: Tokens.rtl ? "البدء من" : "Start at";
             text: root.number;
-            edited => { root.refused = false; ParagraphFormat.waiting-kind = "start"; ParagraphFormat.waiting = self.text; }
+            edited => { root.refused = false; ParagraphFormat.waiting-kind = self.text == root.number ? "" : "start"; ParagraphFormat.waiting = self.text; }
             accepted => { ParagraphFormat.waiting-kind = ""; root.refused = !root.begin(self.text); }
         }
     }

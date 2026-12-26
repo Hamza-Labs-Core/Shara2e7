@@ -2,7 +2,7 @@
 [package]
 name="shara2e7"
 edition="2024"
-version = "0.1.65"
+version = "0.1.66"
 license = "MPL-2.0"
 
 [dependencies]
@@ -17,3 +17,14 @@ image={version="0.25",default-features=false,features=["png"]}
 shara2e7-slint={path="../slint",features=["test-settings"]}
 maktab-kit={workspace=true,features=["settings"]}
 i-slint-backend-testing="=1.19.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Shutdown", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+
+# Starts copies of itself, which the end of the session then reaches.
+[[test]]
+name = "session_end"
+harness = false

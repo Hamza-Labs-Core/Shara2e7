@@ -57,7 +57,8 @@ export component Value inherits Strip {
             enabled: root.enabled;
             accessible-label: root.label;
             accessible-description: root.value == "" ? root.mixed : "";
-            edited => { ParagraphFormat.waiting-kind = root.kind; ParagraphFormat.waiting = self.text; }
+            // What says the same as before does not wait for anything.
+            edited => { ParagraphFormat.waiting-kind = self.text == root.value ? "" : root.kind; ParagraphFormat.waiting = self.text; }
             // Escape closes the menu without what is typed.
             pressed(e) => {
                 if e.text == Key.Escape { ParagraphFormat.waiting-kind = ""; }

@@ -500,6 +500,8 @@ export component EditorWindow inherits Window {
     out property <bool> unsaved-open: unsaved.open;
     /// The session ends: have a copy of the unsaved work when this returns.
     callback keep-now(duration) -> bool;
+    /// Whether there are changes, or a value that was typed and could not be used.
+    callback has-unsaved() -> bool;
     /// The window may close with what is not saved, so no copy of it stays.
     callback let-work-go();
     /// The copy of unsaved work that is on offer: its file, its age and what it lacks.
@@ -521,7 +523,7 @@ export component EditorWindow inherits Window {
     /// Why the last try before an update did not save.
     private property <string> why;
     /// The system asks where to save.
-    private property <bool> placing;
+    out property <bool> placing;
     changed save-question => { if root.save-question { unsaved.ask(); } else if !root.confirm-close { root.leave-question(); } }
     changed confirm-close => { if root.confirm-close { unsaved.ask(); } else if !root.save-question { root.leave-question(); } }
     function leave-question() {
@@ -806,6 +808,8 @@ export component EditorWindow inherits Window {
     public function settle-dialogs() -> bool {
         // The question that is open already goes on saying what it counts.
         if !unsaved.open { root.brought-in = false; }
+        if root.typed-in { root.brought-in = true; }
+        root.typed-in = false;
         if root.colouring != "" && TextFormat.waiting-colour != "" {
             root.colour-message = TextFormat.apply(root.colouring, TextFormat.waiting-colour);
             if root.colour-message != "" { root.error = ""; return false; }
@@ -822,6 +826,9 @@ export component EditorWindow inherits Window {
     }
     /// The question about unsaved changes counts something that was not applied yet, and says so.
     in-out property <bool> brought-in;
+    /// A number typed in the inspector went into the presentation. Who asks for that before the
+    /// window closes takes this back first.
+    in-out property <bool> typed-in;
     /// Before the window closes: no menu stays over the question, and what is
     /// typed in one counts. False, with the reason in the window, when that
     /// value cannot be used.
