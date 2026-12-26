@@ -196,6 +196,38 @@ impl DeckSession {
         self.importing = true;
         let done = edits(self);
         self.importing = false;
+        // Apply attachments after the complete transform. A selection may
+        // include both the targets and their connector in any order.
+        if done.is_ok() {
+            for slide in &mut self.slides {
+                if !slide.elements.iter().any(|el| {
+                    matches!(
+                        el.kind,
+                        ElementKind::Kept {
+                            what: KeptKind::Connector,
+                            ..
+                        }
+                    )
+                }) {
+                    continue;
+                }
+                let Some(old) = slides.iter().find(|s| s.id == slide.id) else {
+                    continue;
+                };
+                let before: HashMap<_, _> = old.elements.iter().map(|el| (el.id, el)).collect();
+                let changed: Vec<_> = slide
+                    .elements
+                    .iter()
+                    .filter_map(|el| {
+                        let was = before.get(&el.id)?;
+                        ((el.bounds, el.rotation_deg, el.flip)
+                            != (was.bounds, was.rotation_deg, was.flip))
+                            .then_some(el.id)
+                    })
+                    .collect();
+                slide.follow(&changed);
+            }
+        }
         let edited = std::mem::replace(&mut self.slides, slides);
         let lines = std::mem::replace(&mut self.guides.lines, guides);
         if done.is_ok() && (edited != self.slides || lines != self.guides.lines) {

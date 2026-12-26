@@ -82,6 +82,7 @@ struct Writer<'a, 'p> {
     rels: Vec<Rel>,
     next_rel: u32,
     next_shape: u32,
+    numbers: HashMap<u64, String>,
     /// Objects of the file that are already on the slide.
     used: HashSet<usize>,
     /// The oldest object or group for each of the file. Others are copies.
@@ -141,6 +142,7 @@ pub(super) fn write<'a>(
         next_rel: next_id(&old),
         rels: vec![],
         next_shape: 2,
+        numbers: HashMap::new(),
         used: HashSet::new(),
         owners: owners(session, slide),
         names: HashMap::new(),
@@ -220,7 +222,7 @@ pub(super) fn write<'a>(
         }
         None => (None, writer.new_slide(slide)?),
     };
-    let xml = writer.tie(xml);
+    let xml = writer.attach(writer.tie(xml))?;
     if !behind.is_empty() && !behind.is_disjoint(&named(&xml)?) {
         writer.package.lose(LossKind::Links, "links".into());
     }
@@ -332,6 +334,11 @@ fn clean(
     let doc = parse_text(xml)?;
     let root = doc.root_element();
     let mut patch = Patch::new(xml);
+    let present: HashSet<_> = root
+        .descendants()
+        .filter(|n| n.tag() == "cNvPr")
+        .map(|n| plain(n, "id"))
+        .collect();
     for n in root.descendants() {
         let lost = rel_ids(n).any(|(_, id)| dead.contains(id));
         if lost && n.tag() == "commentRel" {
@@ -339,7 +346,7 @@ fn clean(
         }
         let link = matches!(n.tag(), "hlinkClick" | "hlinkHover" | "hlinkMouseOver");
         // A connector lets go of objects that did not come along.
-        let loose = matches!(n.tag(), "stCxn" | "endCxn") && plain(n, "id").starts_with(TIE);
+        let loose = matches!(n.tag(), "stCxn" | "endCxn") && !present.contains(plain(n, "id"));
         if lost && link || loose {
             patch.remove(n);
         }
@@ -359,6 +366,63 @@ impl<'a> Writer<'a, '_> {
             }
         }
         xml
+    }
+
+    // Resolve session IDs only once all shapes (including copies and groups)
+    // have their final numbers, independent of stacking order.
+    fn attach(&self, xml: String) -> Result<String> {
+        let links: HashMap<_, _> = self
+            .slide
+            .elements
+            .iter()
+            .filter(|el| el.origin.get().is_none())
+            .filter_map(|el| Some((self.numbers.get(&el.id)?.as_str(), el.connector.as_ref()?)))
+            .collect();
+        if links.is_empty() {
+            return Ok(xml);
+        }
+        let doc = parse_text(&xml)?;
+        let mut patch = Patch::new(&xml);
+        for nv in doc.descendants().filter(|n| n.tag() == "nvCxnSpPr") {
+            let Some(link) = links.get(plain(nv.child("cNvPr"), "id")) else {
+                continue;
+            };
+            let mut tags = String::new();
+            for (tag, end) in ["stCxn", "endCxn"].into_iter().zip(link.ends) {
+                let Some((id, idx)) = end else { continue };
+                let Some(target) = self.slide.element(id) else {
+                    continue;
+                };
+                let Some(number) = self
+                    .numbers
+                    .get(&id)
+                    .map(String::as_str)
+                    .or_else(|| target.origin.get().map(|o| o.number.as_str()))
+                else {
+                    continue;
+                };
+                let idx = target.joint(idx).unwrap_or(idx);
+                tags.push_str(&format!(
+                    r#"<a:{tag} id="{}" idx="{idx}"/>"#,
+                    escape(number)
+                ));
+            }
+            if !tags.is_empty() {
+                patch.append(nv.child("cNvCxnSpPr"), &tags);
+            }
+        }
+        Ok(patch.finish(0..xml.len()))
+    }
+
+    fn remember_copy(&mut self, el: &SlideElement) {
+        if let Some(o) = el.origin.get()
+            && let Some((_, number)) = self
+                .renumbered
+                .get(&(o.deck.key(), o.path.clone(), o.number.clone()))
+                .and_then(|copies| copies.last())
+        {
+            self.numbers.insert(el.id, number.clone());
+        }
     }
 
     fn relate(&mut self, what: &str, part: String) -> String {
@@ -569,6 +633,9 @@ impl<'a> Writer<'a, '_> {
             }
             let look = members.iter().any(|el| el.keep_look);
             let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, look)?;
+            for el in members {
+                self.remember_copy(el);
+            }
             return Ok(Piece { xml, same: None });
         }
         let still = members.len() == origin.members.len()
@@ -683,6 +750,7 @@ impl<'a> Writer<'a, '_> {
                 &origin.range,
                 el.keep_look,
             )?;
+            self.remember_copy(el);
         }
         if xml.contains(NEW_PICTURE)
             && let ElementKind::Image { bytes, format, .. } = &el.kind
@@ -717,6 +785,7 @@ impl<'a> Writer<'a, '_> {
             _ => None,
         };
         let id = self.shape_id();
+        self.numbers.insert(el.id, id.to_string());
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
         Ok(Piece { xml, same: None })
@@ -969,6 +1038,7 @@ impl<'a> Writer<'a, '_> {
 fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
         && el.text_frame == was.text_frame
+        && !el.rerouted()
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

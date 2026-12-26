@@ -85,12 +85,15 @@ impl SlideElement {
     }
 
     /// The joint that took the place of one the shape had in the file.
-    fn joint(&self, joint: usize) -> Option<usize> {
+    pub(crate) fn joint(&self, joint: usize) -> Option<usize> {
         let ElementKind::Shape { shape, .. } = &self.kind else {
             return None;
         };
         let now = shape.ready()?;
-        match &self.origin.get()?.kind {
+        let Some(origin) = self.origin.get() else {
+            return Some(joint);
+        };
+        match &origin.kind {
             ElementKind::Shape { shape, .. } => match shape.ready() {
                 Some(was) => was.joint_in(joint, &now),
                 None => {
@@ -121,6 +124,10 @@ impl SlideElement {
     /// The object that an end of a connector holds on to, and which joint it
     /// was in the file. Of several copies, it is the closest one.
     fn held<'a>(&self, slide: &'a EditableSlide, end: usize) -> Option<(&'a Self, usize)> {
+        if let Some(link) = &self.connector {
+            let (id, joint) = link.ends[end]?;
+            return Some((slide.element(id)?, joint));
+        }
         let own = self.origin.get()?;
         let (number, joint) = own.holds[end].as_ref()?;
         let away = |el: &&Self| {
@@ -150,6 +157,9 @@ impl SlideElement {
     fn move_end(&mut self, end: usize, to: Point) {
         let mut ends = [self.end(0), self.end(1)];
         ends[end] = to;
+        self.set_ends(ends);
+    }
+    fn set_ends(&mut self, ends: [Point; 2]) -> bool {
         let [(x0, y0), (x1, y1)] = ends;
         let (dx, dy) = (x1 - x0, y1 - y0);
         let (sin, cos) = self.rotation_deg.to_radians().sin_cos();
@@ -157,7 +167,7 @@ impl SlideElement {
         let (w, h) = (x.abs().max(THIN), y.abs().max(THIN));
         let b = Box2::new((x0 + x1 - w) / 2., (y0 + y1 - h) / 2., w, h);
         if validate_bounds(b).is_err() {
-            return;
+            return false;
         }
         self.bounds = b;
         if w > THIN {
@@ -166,6 +176,7 @@ impl SlideElement {
         if h > THIN {
             self.flip.down = y < 0.;
         }
+        true
     }
 
     /// Its shape after one of the handles was pulled to a place on the slide.
@@ -229,10 +240,10 @@ impl DeckSession {
         let slide = &mut self.slides[index];
         for (id, to) in next {
             let was = slide.element(id).context("element not found")?.clone();
-            let other = was.ready().is_none_or(|now| now.id() != to.id());
+
             // The connectors that end at one of its joints.
             let mut held = vec![];
-            for el in slide.elements.iter().filter(|_| other) {
+            for el in &slide.elements {
                 for end in [0, 1] {
                     if let Some((shape, joint)) = el.held(slide, end)
                         && shape.id == id
@@ -261,5 +272,205 @@ impl DeckSession {
             }
         }
         Ok(())
+    }
+}
+
+/// PowerPoint routing presets offered by the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Straight,
+    Elbow,
+    Curve,
+}
+impl Route {
+    fn preset(self) -> Result<Ready> {
+        let name = match self {
+            Self::Straight => "straightConnector1",
+            Self::Elbow => "bentConnector3",
+            Self::Curve => "curvedConnector3",
+        };
+        let preset = Ready::find(name).context("unknown route")?;
+        // Keep the bend nearer the start, including for a right-to-left arrow.
+        Ok(if self == Self::Elbow {
+            preset.pulled(0, (300., 100.), (100., 0.))
+        } else {
+            preset
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Connector {
+    pub preset: Ready,
+    pub original: Option<Ready>,
+    pub ends: [Option<(u64, usize)>; 2],
+}
+
+pub(super) fn remap(elements: &mut [SlideElement], ids: &std::collections::HashMap<u64, u64>) {
+    for link in elements.iter_mut().filter_map(|el| el.connector.as_mut()) {
+        for end in &mut link.ends {
+            *end = end.and_then(|(id, site)| Some((*ids.get(&id)?, site)));
+        }
+    }
+}
+
+impl SlideElement {
+    pub(crate) fn rerouted(&self) -> bool {
+        self.connector
+            .as_ref()
+            .is_some_and(|link| Some(link.preset) != link.original)
+    }
+
+    fn nearest_site(&self, to: Point) -> Option<(usize, Point)> {
+        let b = Box2::new(0., 0., self.bounds.w, self.bounds.h);
+        self.ready()?
+            .joints(b)
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| (i, self.turned(p, false)))
+            .min_by(|a, b| far(a.1, to).total_cmp(&far(b.1, to)))
+    }
+}
+
+impl DeckSession {
+    /// Join two shapes at the sites facing each other. Elbows start at the
+    /// reading edge, so the first horizontal segment mirrors with direction.
+    pub fn connect(
+        &mut self,
+        index: usize,
+        from: u64,
+        to: u64,
+        route: Route,
+        rtl: bool,
+    ) -> Result<u64> {
+        ensure!(from != to, "choose two shapes");
+        let slide = self.slide(index).context("missing slide")?;
+        let mut a = slide.element(from).context("missing start")?;
+        let mut b = slide.element(to).context("missing end")?;
+        if route == Route::Elbow && (a.bounds.center().0 > b.bounds.center().0) != rtl {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let (i, start) = a.nearest_site(b.bounds.center()).context("no start site")?;
+        let (j, end) = b.nearest_site(a.bounds.center()).context("no end site")?;
+        let connector = Connector {
+            preset: route.preset()?,
+            original: None,
+            ends: [Some((a.id, i)), Some((b.id, j))],
+        };
+        let mut el = SlideElement {
+            id: 0,
+            bounds: Box2::new(start.0, start.1, THIN, THIN),
+            rotation_deg: 0.,
+            flip: Flip::default(),
+            groups: vec![],
+            text_frame: TextFrame::default(),
+            origin: Origin::default(),
+            keep_look: false,
+            connector: Some(connector),
+            kind: ElementKind::Kept {
+                what: KeptKind::Connector,
+                name: String::new(),
+                hidden: false,
+                stroke: Some(([38, 134, 235, 255], 2.)),
+            },
+        };
+        ensure!(el.set_ends([start, end]), "connector exceeds slide limits");
+        self.add(index, el)
+    }
+
+    /// Replace only the route, preserving the shape references and line style.
+    pub fn reroute(&mut self, index: usize, id: u64, route: Route) -> Result<()> {
+        let el = self
+            .slide(index)
+            .and_then(|s| s.element(id))
+            .context("missing connector")?;
+        ensure!(
+            matches!(
+                el.kind,
+                ElementKind::Kept {
+                    what: KeptKind::Connector,
+                    hidden: false,
+                    ..
+                }
+            ),
+            "choose a connector"
+        );
+        let preset = route.preset()?;
+        if el.connector.as_ref().is_some_and(|c| c.preset == preset) {
+            return Ok(());
+        }
+        self.push_undo();
+        let el = self.slides[index].element_mut(id)?;
+        el.connector
+            .get_or_insert(Connector {
+                preset,
+                original: None,
+                ends: [None; 2],
+            })
+            .preset = preset;
+        Ok(())
+    }
+
+    pub(super) fn follow_shape(&mut self, index: usize, id: u64) {
+        if !self.importing {
+            self.slides[index].follow(&[id]);
+        }
+    }
+}
+
+impl EditableSlide {
+    /// Resolve the file numbers once. Moving a shape past a duplicate must
+    /// never cause a connector to jump to that duplicate.
+    pub(super) fn resolve_connections(&mut self) {
+        let ids: HashMap<_, _> = self
+            .elements
+            .iter()
+            .filter_map(|el| Some((el.origin.get()?.number.clone(), el.id)))
+            .collect();
+        for el in &mut self.elements {
+            if let Some(link) = &mut el.connector
+                && let Some(origin) = el.origin.get()
+            {
+                link.ends = origin.holds.each_ref().map(|end| {
+                    let (number, idx) = end.as_ref()?;
+                    Some((*ids.get(number)?, *idx))
+                });
+            }
+        }
+    }
+
+    pub(super) fn follow(&mut self, changed: &[u64]) {
+        if changed.is_empty() {
+            return;
+        }
+        let mut updates = vec![];
+        for (i, el) in self.elements.iter().enumerate() {
+            if !matches!(
+                el.kind,
+                ElementKind::Kept {
+                    what: KeptKind::Connector,
+                    ..
+                }
+            ) {
+                continue;
+            }
+            let mut ends = [el.end(0), el.end(1)];
+            let mut moved = false;
+            for (end, at) in ends.iter_mut().enumerate() {
+                if let Some((shape, joint)) = el.held(self, end)
+                    && (changed.contains(&shape.id) || changed.contains(&el.id))
+                    && let Some(site) = shape.joint_place(joint)
+                {
+                    *at = site;
+                    moved = true;
+                }
+            }
+            if moved {
+                updates.push((i, ends));
+            }
+        }
+        for (i, ends) in updates {
+            self.elements[i].set_ends(ends);
+        }
     }
 }

@@ -723,6 +723,7 @@ impl DeckSession {
         dx: f32,
         dy: f32,
     ) -> Result<Vec<u64>> {
+        let old_ids: Vec<_> = elements.iter().map(|el| el.id).collect();
         self.renew_groups(&mut elements);
         // Older ones stay older: that tells the one of the file from a copy.
         let mut by_age: Vec<usize> = (0..elements.len()).collect();
@@ -742,6 +743,10 @@ impl DeckSession {
         for (el, id) in elements[first..].iter_mut().zip(&placed) {
             el.id = *id;
         }
+        ready::remap(
+            &mut elements[first..],
+            &old_ids.into_iter().zip(placed.iter().copied()).collect(),
+        );
         Ok(placed)
     }
 }

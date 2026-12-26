@@ -170,10 +170,12 @@ impl DeckSession {
             }
         }
         self.push_undo();
+        let changed: Vec<_> = next.iter().map(|el| el.id).collect();
         for el in next {
             let id = el.id;
             *self.slides[index].element_mut(id)? = el;
         }
+        self.slides[index].follow(&changed);
         Ok(())
     }
 

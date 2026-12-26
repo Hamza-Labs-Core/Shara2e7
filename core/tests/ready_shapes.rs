@@ -523,11 +523,11 @@ fn a_connector_holds_on_to_another_shape() {
     let xml = slide(&write_pptx_bytes(&s).unwrap());
     assert!(xml.contains(r#"<a:stCxn id="2" idx="5"/>"#));
 
-    // A connector that ends somewhere else stays there.
+    // Moving the ellipse now carries the end along before changing its shape.
     s.move_element(0, id, 0., 40.).unwrap();
     let was = s.slides()[0].elements[2].bounds;
     s.change_shapes(0, &[id], find("rect")).unwrap();
-    assert_eq!(s.slides()[0].elements[2].bounds, was);
+    assert_ne!(s.slides()[0].elements[2].bounds, was);
 }
 
 /// The shape and the connector are in two groups, and change in one step.
@@ -619,4 +619,79 @@ fn values_that_are_formulas_stay_in_the_file() {
     let id = s.slides()[0].elements[0].id;
     s.move_element(0, id, 30., 40.).unwrap();
     assert!(slide(&save("ready-formula.pptx", &s)).contains(odd));
+}
+
+#[test]
+fn attached_routes_survive_reordering_save_and_history() {
+    use shara2e7_core::edit::Route;
+    for (route, preset) in [
+        (Route::Straight, "straightConnector1"),
+        (Route::Elbow, "bentConnector3"),
+        (Route::Curve, "curvedConnector3"),
+    ] {
+        let mut s = blank();
+        let a = add(&mut s, 0, Box2::new(20., 20., 100., 80.), find("rect"));
+        let b = add(&mut s, 0, Box2::new(420., 20., 100., 80.), find("rect"));
+        assert!(s.connect(0, a, a, route, false).is_err());
+        let c = s.connect(0, a, b, route, false).unwrap();
+        assert!(s.undo());
+        assert!(s.slides()[0].element(c).is_none());
+        assert!(s.redo());
+        s.send_to_back(0, c).unwrap();
+        let bytes = write_pptx_bytes(&s).unwrap();
+        let xml = slide(&bytes);
+        assert!(xml.contains(preset));
+        assert!(xml.contains(r#"<a:stCxn id="3" idx="3"/>"#), "{xml}");
+        assert!(xml.contains(r#"<a:endCxn id="4" idx="1"/>"#));
+        let mut s = read(&bytes);
+        let a = s.slides()[0].elements[1].id;
+        let bounds = |s: &DeckSession| s.slides()[0].elements[0].bounds;
+        let old = bounds(&s);
+        s.move_element(0, a, 30., 50.).unwrap();
+        let moved = bounds(&s);
+        assert!((moved.x - 150.).abs() < 0.1 && (moved.h - 50.).abs() < 0.1);
+        assert!(s.undo());
+        assert_eq!(bounds(&s), old);
+        assert!(s.redo());
+        assert_eq!(bounds(&s), moved);
+        s.resize_element(0, a, Box2::new(50., 70., 120., 80.))
+            .unwrap();
+        assert!((bounds(&s).x - 170.).abs() < 0.1);
+        s.rotate_element(0, a, 90.).unwrap();
+        assert!((bounds(&s).x - 110.).abs() < 0.1);
+        assert!((bounds(&s).h - 110.).abs() < 0.1);
+        let again = read(&write_pptx_bytes(&s).unwrap());
+        assert!((bounds(&again).h - 110.).abs() < 0.1);
+    }
+}
+
+#[test]
+fn rtl_elbows_copies_and_detached_ends() {
+    use shara2e7_core::edit::Route;
+    let mut s = blank();
+    let left = add(&mut s, 0, Box2::new(30., 20., 100., 80.), find("rect"));
+    let right = add(&mut s, 0, Box2::new(430., 120., 100., 80.), find("rect"));
+    let c = s.connect(0, left, right, Route::Elbow, true).unwrap();
+    assert!(s.slides()[0].element(c).unwrap().flip.across);
+    let xml = slide(&write_pptx_bytes(&s).unwrap());
+    assert!(xml.contains(r#"<a:stCxn id="3" idx="1"/>"#));
+    let copy = s.duplicate_elements(0, &[left, right, c]).unwrap();
+    let old = s.slides()[0].element(c).unwrap().bounds;
+    let copied = s.slides()[0].element(copy[2]).unwrap().bounds;
+    s.move_element(0, copy[0], 40., 0.).unwrap();
+    assert_eq!(s.slides()[0].element(c).unwrap().bounds, old);
+    assert_ne!(s.slides()[0].element(copy[2]).unwrap().bounds, copied);
+    let mut s = read(&write_pptx_bytes(&s).unwrap());
+    let c = s.slides()[0].elements[2].id;
+    s.reroute(0, c, Route::Curve).unwrap();
+    let xml = slide(&write_pptx_bytes(&s).unwrap());
+    assert!(xml.contains("curvedConnector3"));
+    assert_eq!(xml.matches("<a:stCxn ").count(), 2);
+    assert!(s.undo());
+    assert!(!slide(&write_pptx_bytes(&s).unwrap()).contains("curvedConnector3"));
+    let right = s.slides()[0].elements[1].id;
+    s.delete_element(0, right).unwrap();
+    let xml = slide(&write_pptx_bytes(&s).unwrap());
+    assert_eq!(xml.matches("<a:stCxn ").count(), 1);
+    assert_eq!(xml.matches("<a:endCxn ").count(), 2);
 }
