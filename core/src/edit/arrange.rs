@@ -55,7 +55,7 @@ impl EditableSlide {
 
     /// The groups the chosen objects are inside of. A group chosen whole is
     /// itself an object, so it does not count.
-    fn scope(&self, ids: &[u64]) -> &[u64] {
+    pub fn scope(&self, ids: &[u64]) -> &[u64] {
         let mut chosen = self.elements.iter().filter(|el| ids.contains(&el.id));
         let Some(first) = chosen.next() else {
             return &[];
@@ -88,6 +88,35 @@ impl EditableSlide {
             0
         };
         self.members(el, depth)
+    }
+
+    /// Select the nearest enclosing group, one level at a time.
+    pub fn enclosing(&self, ids: &[u64]) -> Vec<u64> {
+        let scope = self.scope(ids);
+        if scope.is_empty() {
+            return vec![];
+        }
+        self.elements
+            .iter()
+            .filter(|el| el.groups.starts_with(scope))
+            .map(|el| el.id)
+            .collect()
+    }
+
+    /// Visible peers in the current editing scope, in slide order.
+    pub fn peers(&self, ids: &[u64]) -> Vec<Vec<u64>> {
+        let scope = self.scope(ids);
+        let mut units: Vec<Vec<u64>> = vec![];
+        for el in self
+            .elements
+            .iter()
+            .filter(|el| !el.kind.is_hidden() && el.groups.starts_with(scope))
+        {
+            if !units.iter().any(|unit| unit.contains(&el.id)) {
+                units.push(self.members(el, scope.len()));
+            }
+        }
+        units
     }
 
     /// The part of the chosen group a second click on element `id` means.
@@ -542,6 +571,26 @@ impl DeckSession {
             })
             .collect();
         self.shift(index, moves)
+    }
+
+    /// Exchange left and right positions throughout the deck, keeping
+    /// text direction, artwork and spacing within each group intact.
+    pub fn mirror_layout(&mut self) -> Result<()> {
+        let width = self.width();
+        self.together(|deck| {
+            for index in 0..deck.slide_count() {
+                let slide = &deck.slides()[index];
+                for unit in slide.peers(&[]) {
+                    if let Some(b) = deck.slides()[index].frame(&unit) {
+                        let dx = width - 2. * b.center().0;
+                        if dx.abs() > 1e-3 {
+                            deck.move_elements(index, &unit, dx, 0.)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     fn shift(&mut self, index: usize, moves: Vec<(Vec<u64>, f32, f32)>) -> Result<()> {

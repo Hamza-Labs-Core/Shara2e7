@@ -265,7 +265,10 @@ impl State {
         ui.set_slide_hidden(self.current().hidden);
         ui.set_paper(color(self.current().background));
         ui.set_notes(self.current().notes.as_str().into());
-        let mut s = Selection::default();
+        let mut s = Selection {
+            group_depth: self.current().scope(&self.chosen).len() as i32,
+            ..Default::default()
+        };
         let mut text = String::new();
         let mut description = "";
         if self.chosen.len() > 1 {

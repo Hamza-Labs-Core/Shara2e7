@@ -50,6 +50,7 @@ export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
 export enum Kept { none, chart, diagram, media, connector, picture, group, ink, object }
 export struct Selection {
+    group-depth: int,
     active: bool, shape: bool, writable: bool,
     // A table, and its chosen cells: which, how many, whether they are one
     // cell, a row, a column or all of it (0 to 3), and their box in it.
@@ -284,6 +285,8 @@ export component EditorWindow inherits Window {
     callback crop-pan(float, float);
     callback nudge(float, float);
     callback describe(string);
+    callback group-level(bool);
+    callback mirror-layout();
     callback select-next(bool) -> bool;
     pure callback whole-picture(string) -> image;
     public function ask-path() {
@@ -1549,6 +1552,10 @@ export component EditorWindow inherits Window {
                 // With the keyboard on the slide, Tab goes from object to
                 // object and leaves after the last. Arrows move the object,
                 // or the picture behind its crop frame.
+                if keys.has-focus && !root.locked && e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta {
+                    if e.text == Key.DownArrow && root.selection.grouped && root.selection.objects == 1 { root.group-level(true); return accept; }
+                    if e.text == Key.UpArrow && root.selection.group-depth > 0 { root.group-level(false); return accept; }
+                }
                 // With Alt, arrows go from cell to cell of a table.
                 if keys.has-focus && e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta
                     && root.selection.table && !root.selection.several {
@@ -2530,6 +2537,17 @@ export component EditorWindow inherits Window {
                                 if root.selection.active: VerticalLayout {
                                     padding: 14px; padding-top: 0px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "محاذاة وتجميع" : "Align & group"; }
+                                    Strip {
+                                        height: 30px;
+                                        IconButton { icon: SlideIcons.down; text: root.ui-rtl ? "الدخول إلى المجموعة" : "Enter group"; shortcut: "Alt+↓"; enabled: !root.locked && root.selection.grouped && root.selection.objects == 1; clicked => { root.group-level(true); keys.focus(); } }
+                                        IconButton { icon: SlideIcons.up; text: root.ui-rtl ? "تحديد المجموعة الحاوية" : "Select parent group"; shortcut: "Alt+↑"; enabled: !root.locked && root.selection.group-depth > 0; clicked => { root.group-level(false); keys.focus(); } }
+                                        IconButton { icon: SlideIcons.flip-across; text: root.ui-rtl ? "عكس مواضع العناصر في كل الشرائح" : "Mirror positions on all slides"; enabled: !root.locked; clicked => { root.mirror-layout(); } }
+                                    }
+                                    if root.selection.group-depth > 0: Text {
+                                        accessible-role: text;
+                                        text: (root.ui-rtl ? "داخل المجموعة، المستوى " : "Inside group, level ") + root.selection.group-depth;
+                                        color: Tokens.ink-body;
+                                    }
                                     // Left and right are the slide's sides, whatever the language.
                                     HorizontalLayout {
                                         height: 30px; spacing: 4px; alignment: start;

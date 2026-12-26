@@ -149,14 +149,36 @@ impl State {
         self.choose(chosen);
     }
 
+    pub(super) fn group_level(&mut self, enter: bool) {
+        let slide = self.current();
+        let next = if enter {
+            if !slide.grouped(&self.chosen) || slide.units(&self.chosen).len() != 1 {
+                return;
+            }
+            let Some(el) = slide
+                .elements
+                .iter()
+                .find(|el| self.chosen.contains(&el.id) && !el.kind.is_hidden())
+            else {
+                return;
+            };
+            slide.inside(el.id, &self.chosen)
+        } else {
+            slide.enclosing(&self.chosen)
+        };
+        if !next.is_empty() {
+            tracing::debug!(enter, count = next.len(), "group selection");
+            self.choose(next);
+        }
+    }
+
     /// The next object or group in the order of the slide.
     pub(super) fn step(&mut self, forward: bool) -> bool {
         if self.reading() {
             return false;
         }
         let slide = self.current();
-        let all = shown(slide);
-        let units = slide.units(&all);
+        let units = slide.peers(&self.chosen);
         let at = units
             .iter()
             .position(|unit| unit.iter().any(|id| self.chosen.contains(id)));

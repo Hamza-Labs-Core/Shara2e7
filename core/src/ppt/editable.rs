@@ -3,10 +3,11 @@
 //! Use the viewer raster for artwork that cannot be expressed by DeckSession.
 use super::*;
 use crate::edit::{
-    Crop, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
-    MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX,
-    MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged, Proofing, Ready,
-    ShapeKind, SlideElement, Source, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    Crop, EditableSlide, ElementKind, Flip, ImageFormat, MAX_ALT_TEXT_BYTES,
+    MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX,
+    MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged,
+    Proofing, Ready, ShapeKind, SlideElement, Source, TableCell, TableRow, TextAlign,
+    TextParagraph, TextRun,
 };
 use crate::{lists, paragraph};
 
@@ -62,18 +63,19 @@ impl Media {
 }
 
 /// How the coordinates inside of a group become those of the slide.
-#[derive(Clone, Copy)]
-pub(super) struct Placement {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Placement {
     // The box of the group on the slide or in the group around it, and the
     // same box in the coordinates of its objects.
     outer: Box2,
     inner: Box2,
     angle: f32,
+    flip: Flip,
 }
 
 impl Placement {
     /// None for a group that is drawn in a way objects can't be on their own.
-    pub(super) fn of(group: N) -> Option<Option<Self>> {
+    pub(crate) fn of(group: N) -> Option<Option<Self>> {
         let pr = group.child("grpSpPr");
         if pr
             .children()
@@ -86,9 +88,10 @@ impl Placement {
         if !xf.is_element() {
             return Some(None);
         }
-        if xf.yes("flipH") || xf.yes("flipV") {
-            return None;
-        }
+        let flip = Flip {
+            across: xf.yes("flipH"),
+            down: xf.yes("flipV"),
+        };
         let area = |at: &str, size: &str| {
             let (at, size) = (xf.child(at), xf.child(size));
             Box2::new(at.px("x"), at.px("y"), size.px("cx"), size.px("cy"))
@@ -106,31 +109,83 @@ impl Placement {
                 outer,
                 inner,
                 angle,
+                flip,
             }))
     }
 
-    /// The box and the angle of an object, outside of the group.
-    pub(super) fn apply(self, b: Box2, angle: f32) -> Option<(Box2, f32)> {
+    pub(crate) fn translate(&mut self, dx: f32, dy: f32) {
+        self.outer.x += dx;
+        self.outer.y += dy;
+    }
+
+    // A reflection reverses the sense of every rotation below it.
+    fn reflect(self, x: f32, y: f32, angle: f32, flip: &mut Flip) -> (f32, f32, f32) {
+        flip.across ^= self.flip.across;
+        flip.down ^= self.flip.down;
+        (
+            if self.flip.across { -x } else { x },
+            if self.flip.down { -y } else { y },
+            if self.flip.across ^ self.flip.down {
+                -angle
+            } else {
+                angle
+            },
+        )
+    }
+
+    // Lengths of the two scaled local axes. The editor represents an
+    // obliquely stretched rectangle by an orthogonal box. Keep the actual
+    // scale on the group in the file so PowerPoint retains the shear.
+    fn scale(self, angle: f32) -> (f32, f32) {
         let (sx, sy) = (self.outer.w / self.inner.w, self.outer.h / self.inner.h);
-        let quarter = (angle.rem_euclid(90.)).min(90. - angle.rem_euclid(90.)) < 0.01;
-        if (sx / sy - 1.).abs() > 1e-3 && !quarter {
-            // It would be drawn slanted.
-            return None;
-        }
-        let turned = (45. ..135.).contains(&angle.rem_euclid(180.));
-        let (w, h) = if turned {
-            (b.w * sy, b.h * sx)
-        } else {
-            (b.w * sx, b.h * sy)
-        };
+        let (s, c) = angle.to_radians().sin_cos();
+        ((sx * c).hypot(sy * s), (sx * s).hypot(sy * c))
+    }
+
+    pub(super) fn apply(self, b: Box2, angle: f32, flip: &mut Flip) -> (Box2, f32) {
+        let (w, h) = self.scale(angle);
         let (cx, cy) = b.center();
-        let x = self.outer.x + (cx - self.inner.x) * sx;
-        let y = self.outer.y + (cy - self.inner.y) * sy;
+        let (ix, iy) = self.inner.center();
         let (ox, oy) = self.outer.center();
-        let (sin, cos) = self.angle.to_radians().sin_cos();
-        let (dx, dy) = (x - ox, y - oy);
-        let (x, y) = (ox + dx * cos - dy * sin, oy + dx * sin + dy * cos);
-        Some((Box2::new(x - w / 2., y - h / 2., w, h), angle + self.angle))
+        let (x, y, angle) = self.reflect(
+            (cx - ix) * self.outer.w / self.inner.w,
+            (cy - iy) * self.outer.h / self.inner.h,
+            angle,
+            flip,
+        );
+        let (s, c) = self.angle.to_radians().sin_cos();
+        let (w, h) = (w * b.w, h * b.h);
+        (
+            Box2::new(
+                ox + x * c - y * s - w / 2.,
+                oy + x * s + y * c - h / 2.,
+                w,
+                h,
+            ),
+            angle + self.angle,
+        )
+    }
+
+    pub(crate) fn local(self, (b, angle, mut flip): (Box2, f32, Flip)) -> (Box2, f32, Flip) {
+        let (cx, cy) = b.center();
+        let (ix, iy) = self.inner.center();
+        let (ox, oy) = self.outer.center();
+        let (x, y) = (cx - ox, cy - oy);
+        let (s, c) = self.angle.to_radians().sin_cos();
+        let (x, y, angle) =
+            self.reflect(x * c + y * s, y * c - x * s, angle - self.angle, &mut flip);
+        let (w, h) = self.scale(angle);
+        let (w, h) = (b.w / w, b.h / h);
+        (
+            Box2::new(
+                ix + x * self.inner.w / self.outer.w - w / 2.,
+                iy + y * self.inner.h / self.outer.h - h / 2.,
+                w,
+                h,
+            ),
+            angle.rem_euclid(360.),
+            flip,
+        )
     }
 }
 
@@ -277,8 +332,7 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
-                || n.yes("flipH")
-                || n.yes("flipV")
+                || (n.tag() != "xfrm" && (n.yes("flipH") || n.yes("flipV")))
                 || n.yes("hidden")
                 || n.num("gridSpan", 1.) > 1.
                 || n.num("rowSpan", 1.) > 1.
@@ -877,11 +931,12 @@ impl PptxSource {
             };
             let mut bounds = Box2::new(o.px("x"), o.px("y"), w, h);
             let mut rotation_deg = xf.num("rot", 0.) / 60000.;
+            let mut flip = Flip {
+                across: xf.yes("flipH"),
+                down: xf.yes("flipV"),
+            };
             for placement in placements.iter().rev() {
-                let Some(placed) = placement.apply(bounds, rotation_deg) else {
-                    return Ok(None);
-                };
-                (bounds, rotation_deg) = placed;
+                (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
                 id: 0,
@@ -891,7 +946,7 @@ impl PptxSource {
                 } else {
                     rotation_deg.rem_euclid(360.)
                 },
-                flip: Default::default(),
+                flip,
                 text_frame: crate::text_frame::TextFrame::read(
                     &chain.map(|n| n.child("txBody").child("bodyPr")),
                 ),

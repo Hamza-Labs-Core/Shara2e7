@@ -165,6 +165,14 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let id = s.element()?.id;
         s.deck.pan_picture(s.index, id, dx, dy)
     });
+    bind!(on_mirror_layout, |s| {
+        tracing::debug!(slides = s.deck.slide_count(), "mirror layout");
+        s.deck.mirror_layout()
+    });
+    bind!(on_group_level, |s, enter| {
+        s.group_level(enter);
+        Ok(())
+    });
     bind!(on_nudge, |s, dx, dy| {
         let ids = s.chosen.clone();
         s.deck.move_elements(s.index, &ids, dx, dy)
