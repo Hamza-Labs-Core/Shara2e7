@@ -653,7 +653,11 @@ impl<'a> CellStyle<'a> {
             ),
             (
                 tp.yes("bandCol"),
-                if j % 2 == 0 { "band1V" } else { "band2V" },
+                if j % 2 == usize::from(tp.yes("firstCol")) {
+                    "band1V"
+                } else {
+                    "band2V"
+                },
             ),
             (true, "wholeTbl"),
         ]
@@ -1338,14 +1342,32 @@ impl ContextP<'_> {
                                     if !builtin {
                                         return None;
                                     }
+                                    let id =
+                                        tp.child("tableStyleId").text().unwrap_or_default().trim();
+                                    let accent = match crate::edit::STYLES
+                                        .iter()
+                                        .position(|style| style.eq_ignore_ascii_case(id))
+                                    {
+                                        Some(1) => "accent2",
+                                        Some(2) => "accent3",
+                                        _ => "accent1",
+                                    };
                                     let mut c = self
                                         .theme
                                         .colors
-                                        .get("accent1")
+                                        .get(accent)
                                         .copied()
                                         .unwrap_or([68, 114, 196, 255]);
                                     if !builtin_header {
-                                        let factor = if tp.yes("bandRow") && i % 2 == 1 {
+                                        let factor = if (tp.yes("lastRow") && i + 1 == rows.len())
+                                            || (tp.yes("lastCol") && j + 1 == widths.len())
+                                        {
+                                            0.45
+                                        } else if (tp.yes("bandRow")
+                                            && i % 2 == usize::from(tp.yes("firstRow")))
+                                            || (tp.yes("bandCol")
+                                                && j % 2 == usize::from(tp.yes("firstCol")))
+                                        {
                                             0.26
                                         } else {
                                             0.12
