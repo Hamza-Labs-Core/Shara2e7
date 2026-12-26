@@ -21,6 +21,8 @@ mod flip;
 mod fragment;
 mod grid;
 mod guides;
+mod notes;
+pub use notes::{NoteFormat, NoteLine, NoteRun};
 mod part;
 mod picture;
 mod proof;
@@ -1062,6 +1064,7 @@ pub struct EditableSlide {
     pub hidden: bool,
     pub background: [u8; 4],
     pub notes: String,
+    pub(crate) formatted_notes: Option<Arc<notes::Page>>,
     pub elements: Vec<SlideElement>,
     pub(crate) origin: Origin<SlideOrigin>,
     pub(crate) layout: Origin<Layout>,
@@ -1093,6 +1096,10 @@ impl EditableSlide {
 
     fn approx_snapshot_bytes(&self) -> usize {
         64 + self.notes.len()
+            + self
+                .formatted_notes
+                .as_ref()
+                .map_or(0, |page| page.xml.len() + page.words.len())
             + self
                 .elements
                 .iter()
@@ -2463,6 +2470,7 @@ impl DeckSession {
             hidden: false,
             background,
             notes: String::new(),
+            formatted_notes: None,
             elements,
             origin: Origin::default(),
             layout: design.map(Origin::of).unwrap_or_default(),
