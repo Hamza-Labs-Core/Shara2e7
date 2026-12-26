@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The notes of a slide. The app shows them as plain lines, so an edit is
+//! The notes of a slide. An edit to the text is
 //! matched with the lines and words of the file, which keep their look.
 use super::patch::{Patch, escape};
 use crate::{Element, N};
@@ -16,15 +16,15 @@ pub(crate) fn spoken(paragraph: N) -> String {
 }
 
 /// One line of the notes as the file has it.
-struct Line<'a> {
-    paragraph: N<'a>,
+pub(crate) struct Line<'a> {
+    pub(crate) paragraph: N<'a>,
     /// The line break before it. The others start a paragraph.
-    after: Option<N<'a>>,
-    runs: Vec<(N<'a>, String)>,
-    text: String,
+    pub(crate) after: Option<N<'a>>,
+    pub(crate) runs: Vec<(N<'a>, String)>,
+    pub(crate) text: String,
 }
 
-fn lines_of<'a>(paragraph: N<'a>) -> Vec<Line<'a>> {
+pub(crate) fn lines_of<'a>(paragraph: N<'a>) -> Vec<Line<'a>> {
     let line = |after| Line {
         paragraph,
         after,
@@ -143,10 +143,10 @@ struct Look {
 }
 
 /// What is ordinary text now, because other text is in its place.
-#[derive(Default)]
-pub(super) struct Lost {
-    pub(super) fields: usize,
-    pub(super) links: usize,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Lost {
+    pub(crate) fields: usize,
+    pub(crate) links: usize,
 }
 
 /// The new notes, letter by letter.
@@ -552,7 +552,7 @@ impl<'a> Writer<'a> {
 
 /// The notes with other text, and what is ordinary text now. None when there is
 /// no place for text.
-pub(super) fn write(text: &str, root: N, notes: &str) -> Option<(String, Lost)> {
+pub(crate) fn write(text: &str, root: N, notes: &str) -> Option<(String, Lost)> {
     let bodies: Vec<N> = root
         .descendants()
         .filter(|n| n.tag() == "sp" && matches!(n.find("ph").a("type"), "" | "body"))

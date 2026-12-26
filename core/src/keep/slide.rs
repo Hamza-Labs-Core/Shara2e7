@@ -4,7 +4,7 @@ use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     comments::{self, Remarks},
     content::{self, NEW_PICTURE, Spell},
-    link, notes,
+    link,
     package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
@@ -1050,7 +1050,7 @@ impl<'a> Writer<'a, '_> {
         };
         let (origin, mut rel) = match old {
             Some((origin, rel, true)) => (origin, rel),
-            _ if !slide.notes.is_empty() => return self.new_notes(&slide.notes, path),
+            _ if !slide.notes.is_empty() => return self.new_notes(slide, path),
             // The file never had the notes this leads to: leave it as it was.
             Some((_, rel, false)) if in_place => {
                 self.rels.push(rel);
@@ -1059,12 +1059,10 @@ impl<'a> Writer<'a, '_> {
             _ => return Ok(()),
         };
         let from = rel.part.clone().context("no notes")?;
-        let xml = if slide.notes == origin.notes {
+        let xml = if slide.notes == origin.notes && slide.formatted_notes.is_none() {
             None
         } else {
-            let doc = super::parse(origin.deck.parts().context("no parts")?, &from)?;
-            let text = doc.input_text();
-            match notes::write(text, doc.root(), &slide.notes) {
+            match slide.note_xml()? {
                 Some((xml, lost)) => {
                     for (kind, count) in [
                         (LossKind::Fields, lost.fields),
@@ -1076,7 +1074,7 @@ impl<'a> Writer<'a, '_> {
                     }
                     Some(xml)
                 }
-                None => return self.new_notes(&slide.notes, path),
+                None => return self.new_notes(slide, path),
             }
         };
         let part = if in_place {
@@ -1094,11 +1092,10 @@ impl<'a> Writer<'a, '_> {
         Ok(())
     }
 
-    fn new_notes(&mut self, notes: &str, slide: &str) -> Result<()> {
+    fn new_notes(&mut self, source: &EditableSlide, slide: &str) -> Result<()> {
         let path = self.package.free("ppt/notesSlides/notesSlide1.xml");
         let master = self.package.notes_master()?;
-        self.package
-            .write(&path, crate::write::build_notes_xml(notes)?, NOTES_TYPE);
+        self.package.write(&path, source.note_page()?.0, NOTES_TYPE);
         self.package.set_relations(
             &path,
             &[

@@ -4,7 +4,7 @@
 //! somebody edits them.
 use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{DeckSession, SlideAspect},
+    edit::{DeckSession, NoteFormat, SlideAspect},
     loss::LossKind,
     open,
     write::write_pptx_bytes,
@@ -330,4 +330,47 @@ fn new_notes_in_arabic_go_from_right_to_left() {
     assert_eq!(xml.matches(ARABIC).count(), 1, "{xml}");
     assert!(xml.contains(&format!("{ARABIC}<a:r><a:t>«مرحبًا»")));
     assert_eq!(read(&saved).slides()[0].notes, notes);
+}
+
+#[test]
+fn format_only_edits_keep_other_runs_and_undo_to_the_original_part() {
+    let parts = file();
+    let mut s = read(&parts);
+    s.format_notes(0, 4..9, NoteFormat::Bold).unwrap();
+    let saved = save("notes-toggle.pptx", &s);
+    let xml = text(&saved, NOTES);
+    assert!(xml.contains(r#"b="0""#));
+    assert!(xml.contains(LIST) && xml.contains(BREAK) && xml.contains(ARABIC));
+    assert_eq!(read(&saved).slides()[0].notes, TEXT);
+    s.undo();
+    assert_eq!(save("notes-original.pptx", &s)[NOTES], parts[NOTES]);
+}
+
+#[test]
+fn new_notes_keep_partial_run_styles_and_independent_paragraph_directions() {
+    let mut s = read(&file());
+    let i = s
+        .add_slide(None, shara2e7_core::edit::SlideLayoutKind::Blank, false)
+        .unwrap();
+    let words = "One two\nثلاثة";
+    s.set_slide_notes(i, words.into()).unwrap();
+    for style in [NoteFormat::Bold, NoteFormat::Italic, NoteFormat::Underline] {
+        s.format_notes(i, 4..7, style).unwrap();
+    }
+    s.format_notes(i, 0..0, NoteFormat::Numbers).unwrap();
+    s.format_notes(i, 0..0, NoteFormat::Right).unwrap();
+    s.format_notes(i, 8..8, NoteFormat::Bullets).unwrap();
+    s.format_notes(i, 8..8, NoteFormat::Left).unwrap();
+    assert!(s.format_notes(i, 9..10, NoteFormat::Bold).is_err());
+    let mut reopened = read(&save("notes-rich.pptx", &s));
+    reopened
+        .set_slide_notes(i, words.replace("One", "First"))
+        .unwrap();
+    let again = read(&save("notes-rich-edit.pptx", &reopened));
+    let lines = again.slides()[i].note_lines().unwrap();
+    assert!(lines[0].rtl && !lines[1].rtl);
+    assert_eq!(lines[0].marker, "1.");
+    assert_eq!(lines[1].marker, "•");
+    let two = lines[0].runs.iter().find(|r| r.text == "two").unwrap();
+    assert!(two.bold && two.italic && two.underline);
 }

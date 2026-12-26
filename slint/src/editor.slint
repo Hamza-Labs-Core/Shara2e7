@@ -26,6 +26,34 @@ import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
+export struct NoteRow {
+    words: styled-text,
+    right: bool,
+    description: string,
+}
+
+component NotesPreview inherits Rectangle {
+    in property <[NoteRow]> rows;
+    in property <string> fallback;
+    in property <length> size: 13px;
+    if root.rows.length == 0: plain-notes := ScrollView {
+        content-width: self.visible-width;
+        Text { width: plain-notes.visible-width; text: root.fallback; wrap: word-wrap; color: Tokens.ink; font-size: root.size; }
+    }
+    if root.rows.length > 0: rich := ListView {
+        for row in root.rows: StyledText {
+            width: rich.visible-width;
+            height: max(root.size + 4px, self.preferred-height);
+            text: row.words;
+            default-color: Tokens.ink;
+            default-font-size: root.size;
+            horizontal-alignment: row.right ? right : left;
+            accessible-role: text;
+            accessible-label: row.description;
+        }
+    }
+}
+
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
@@ -211,6 +239,15 @@ export component EditorWindow inherits Window {
     in property <float> page-height: 540;
     in property <Selection> selection;
     in-out property <string> notes;
+    in property <[NoteRow]> note-rows;
+    callback format-notes(string, int, int);
+    private property <int> note-anchor;
+    private property <int> note-caret;
+    function style-notes(key: string) {
+        root.format-notes(key, root.note-anchor, root.note-caret);
+        notes-memo.mark(root.note-anchor, root.note-caret);
+        notes-memo.focus-input();
+    }
     in-out property <string> body;
     /// What a screen reader says about the selected picture.
     in-out property <string> description;
@@ -1347,6 +1384,7 @@ export component EditorWindow inherits Window {
     }
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
+        root.note-anchor = 0; root.note-caret = 0;
         inline-open = false;
         cropping = false;
         root.body-focused = false;
@@ -1890,13 +1928,43 @@ export component EditorWindow inherits Window {
                     }
 
                     Rectangle {
-                        x: stage.x; width: stage.width; y: parent.height - 56px; height: 56px;
+                        x: stage.x; width: stage.width; y: parent.height - 98px; height: 98px;
                         background: Tokens.card;
                         Rectangle { y: 0px; height: 1px; background: Tokens.border-stage; }
                         Strip {
-                            inset: 16px; gap: 10px; distribute: true;
-                            Text { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; font-size: 14px; font-weight: 700; color: Tokens.ink; }
-                            notes-memo := Memo { height: 40px; focus-changed(f) => { if f { root.end-writing(); } } horizontal-stretch: 1; value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing; edited(t) => { root.notes-changed(t); } }
+                            height: 34px; inset: 10px; gap: 3px;
+                            private property <string> words: root.ui-rtl ? "طبّق على النص المحدد" : "Apply to selected text";
+                            private property <string> paragraphs: root.ui-rtl ? "طبّق على الفقرات المحددة" : "Apply to selected paragraphs";
+                            Text { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; font-size: 13px; font-weight: 700; color: Tokens.ink; }
+                            Tool { label: "B"; description: root.ui-rtl ? "عريض" : "Bold"; tip: self.description;
+                                details: parent.words; enabled: !root.locked; trigger => { root.style-notes("b"); } }
+                            Tool { label: "I"; description: root.ui-rtl ? "مائل" : "Italic"; tip: self.description;
+                                details: parent.words; enabled: !root.locked; trigger => { root.style-notes("i"); } }
+                            Tool { label: "U"; description: root.ui-rtl ? "تسطير" : "Underline"; tip: self.description;
+                                details: parent.words; enabled: !root.locked; trigger => { root.style-notes("u"); } }
+                            Tool { label: "•"; description: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("bullet"); } }
+                            Tool { label: "1."; description: root.ui-rtl ? "قائمة مرقمة" : "Numbered list"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("number"); } }
+                            Tool { label: "→"; description: root.ui-rtl ? "من اليسار إلى اليمين" : "Left to right"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("l"); } }
+                            Tool { label: "←"; description: root.ui-rtl ? "من اليمين إلى اليسار" : "Right to left"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("r"); } }
+                        }
+                        Strip {
+                            y: 34px; height: 60px; inset: 10px; gap: 10px; distribute: true;
+                            notes-memo := Memo {
+                                name: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes";
+                                details: root.ui-rtl ? "حدّد نصًا ثم استخدم أزرار التنسيق أو Ctrl+B أو Ctrl+I أو Ctrl+U" : "Select text and use the formatting buttons or Ctrl+B, Ctrl+I, Ctrl+U";
+                                height: 56px; width: (parent.width - 30px) / 2;
+                                focus-changed(f) => { if f { root.end-writing(); } }
+                                value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing;
+                                edited(t) => { root.notes-changed(t); }
+                                note-keys: true;
+                                placed(start, end) => { root.note-anchor = start; root.note-caret = end; }
+                                note-format(key, start, end) => { root.format-notes(key, start, end); }
+                            }
+                            NotesPreview { fallback: root.notes; rows: root.note-rows; height: 56px; width: (parent.width - 30px) / 2; }
                         }
                     }
                     find-bar := FindBar {
@@ -1914,7 +1982,7 @@ export component EditorWindow inherits Window {
                         close => { root.end-finding(); }
                     }
                     stage := Rectangle {
-                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: parent.height - 56px - self.y;
+                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: parent.height - 98px - self.y;
                         x: root.ui-rtl ? root.inspector-width : root.slides-width;
                         width: parent.width - root.inspector-width - root.slides-width;
                         clip: true;
@@ -3051,11 +3119,7 @@ export component EditorWindow inherits Window {
                                 : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
-                            speaker := ScrollView {
-                                content-width: self.visible-width;
-                                Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Tokens.ink;
-                                    font-size: 16px; horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: top; }
-                            }
+                            NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
                         }
                     }
                 }

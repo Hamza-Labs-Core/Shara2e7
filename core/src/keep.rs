@@ -5,7 +5,7 @@
 mod comments;
 mod content;
 mod guides;
-mod notes;
+pub(crate) mod notes;
 mod package;
 mod patch;
 pub(crate) mod show;
