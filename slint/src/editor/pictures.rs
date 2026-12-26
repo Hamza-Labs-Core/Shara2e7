@@ -15,6 +15,11 @@ pub(super) enum Reduction {
         replace: bool,
         remaining: Vec<PathBuf>,
     },
+    Fill {
+        bytes: Vec<u8>,
+        opacity: u8,
+        tiled: bool,
+    },
     Clipboard(usize, usize, Vec<u8>),
 }
 
@@ -144,6 +149,17 @@ impl State {
 /// and the message is about the first that cannot.
 pub(super) fn insert_files(ui: &EditorWindow, state: &SharedState, files: &[PathBuf]) -> bool {
     use_files(ui, state, files, false)
+}
+
+fn apply_fill(s: &mut State, bytes: &[u8], opacity: u8, tiled: bool) -> Result<()> {
+    use shara2e7_core::edit::{Brush, Decoration};
+    let picture = Picture::read(bytes)?;
+    s.decorate(Decoration::Fill(Brush::Picture(
+        picture.format,
+        picture.bytes,
+        opacity,
+        tiled,
+    )))
 }
 
 fn apply_file(s: &mut State, bytes: &[u8], replace: bool) -> Result<()> {
@@ -341,6 +357,29 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
 
     let shared = state.clone();
     let weak = ui.as_weak();
+    ui.on_fill_picture(move |path| {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        change(&ui, &shared, |s| {
+            let opacity = super::appearance::opacity(ui.get_fill_opacity().as_str())
+                .context("invalid opacity")?;
+            let bytes = read(Path::new(path.as_str()))?;
+            let tiled = ui.get_fill_tiled();
+            if Picture::needs_reduction(&bytes) {
+                s.reduction = Some(Reduction::Fill {
+                    bytes,
+                    opacity,
+                    tiled,
+                });
+                ui.set_reducing(true);
+                return Ok(());
+            }
+            apply_fill(s, &bytes, opacity, tiled)
+        })
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
     ui.on_use_picture(move |path, replace| {
         let Some(ui) = weak.upgrade() else {
             return false;
@@ -371,6 +410,15 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                     insert_files(&ui, &shared, &remaining);
                 }
             }
+            Reduction::Fill {
+                bytes,
+                opacity,
+                tiled,
+            } => {
+                if yes {
+                    change(&ui, &shared, |s| apply_fill(s, &bytes, opacity, tiled));
+                }
+            }
             Reduction::Clipboard(w, h, rgba) => {
                 if yes && change(&ui, &shared, |s| s.place(Picture::from_rgba(w, h, rgba)?)) {
                     ui.set_inspector_open(true);
@@ -385,6 +433,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     ui.on_picture_chosen(move |path, replace, typed| {
         answered.set(false);
         let Some(ui) = weak.upgrade() else { return };
+        let fill=ui.get_picking()==4;
+        if fill {ui.set_picking(0);}
         if ui.get_modal() && (typed || !path.is_empty()) {
             // Nothing changes behind a question.
             ui.set_error(
@@ -398,10 +448,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return;
         }
         if typed {
-            ui.set_picking(if replace { 2 } else { 1 });
+            ui.set_picking(if fill {4} else if replace { 2 } else { 1 });
             ui.invoke_ask_path();
         } else if !path.is_empty() {
-            ui.invoke_use_picture(path, replace);
+            if fill {ui.invoke_fill_picture(path);}else{ui.invoke_use_picture(path, replace);}
         }
     });
     let weak = ui.as_weak();
@@ -409,6 +459,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let Some(ui) = weak.upgrade() else { return };
         // One dialog at a time.
         if asking.get() || !ready(&ui) {
+            if ui.get_picking() == 4 {
+                ui.set_picking(0);
+            }
             return;
         }
         asking.set(true);

@@ -287,3 +287,13 @@ Move, resize or turn either shape and the line follows. To send the arrow anothe
 ## If an edit is not made
 
 A line says **Could not apply edit. Check the values and slide limits.** For example, an object cannot be 0 wide. Click **Dismiss** to close the line, or change the value.
+
+## Fill and line styles
+
+Select a shape or connector, open the side pane and expand **Fill and line styles** below the color swatches. Each check mark applies the choice beside it to the selection. Press **Tab** to move between controls, use the arrow keys in a list, then press **Enter** on the apply button. Undo with **Ctrl+Z**.
+
+- Enter a color such as `#3366AA`. Add two hex digits for opacity, from `00` (invisible) to `FF` (opaque). For a color that follows the theme use `accent1` through `accent6`, `bg1`, `bg2`, `tx1` or `tx2`. For example, `accent2@50` is the second accent at 50% opacity.
+- **Theme style** applies a matching fill and outline from the presentation. Choose it first, then customize individual properties.
+- **Gradient** runs from the first color to the second. Zero degrees goes from left to right and 90° goes down, including in Arabic. Use **Change angle only** to keep all stops in an existing linear gradient. **Pattern** uses the first color for the marks and the second for the background.
+- For **Picture fill**, set opacity, choose **Stretch** or **Tile**, apply and choose an image or enter its path. The picture is embedded. **Change opacity only** keeps the current picture and crop. Choose **Solid fill** or **No color** to replace it.
+- **Apply line color** uses the first color. Set width in points, dash style, cap, join and line kind separately. **Line start** and **Line end** set independent ends on an open line. Choose **None** to remove one. Save as PowerPoint to keep the values.

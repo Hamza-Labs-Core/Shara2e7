@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MPL-2.0
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { Tool, Caption } from "editor-controls.slint";
+
+// Each Apply changes just the named property, including on a mixed selection.
+component Choice inherits VerticalLayout {
+    in property <string> title;
+    in property <[string]> choices;
+    in property <bool> enabled;
+    callback apply(int);
+    spacing: 3px;
+    Caption { text: root.title; }
+    HorizontalLayout {
+        spacing: 4px;
+        pick := ComboBox { model: root.choices; accessible-label: root.title; enabled: root.enabled; min-width: 0px; horizontal-stretch: 1; }
+        Tool { label: "✓"; description: root.title + " " + pick.current-value; enabled: root.enabled;
+            trigger => { root.apply(pick.current-index); } }
+    }
+}
+
+export component AppearancePanel inherits VerticalLayout {
+    in property <bool> rtl;
+    in property <bool> shape;
+    in property <bool> enabled;
+    callback apply(string,int,string,string,string);
+    callback picture(string,bool);
+    private property <bool> expanded;
+    private property <[string]> ends: rtl ? ["بلا", "مثلث", "سهم مقعّر", "معيّن", "بيضاوي", "سهم مفتوح"] : ["None", "Triangle", "Stealth", "Diamond", "Oval", "Open arrow"];
+    spacing: 6px;
+    Tool { label: root.rtl ? "أنماط التعبئة والخط" : "Fill and line styles"; active: root.expanded;
+        enabled: root.enabled; trigger => { root.expanded = !root.expanded; } }
+    if root.expanded: VerticalLayout {
+        spacing: 6px;
+        Caption { text: root.rtl ? "اللون · #RRGGBBAA أو accent1" : "Color · #RRGGBBAA or accent1"; }
+        first := LineEdit { text: "accent1"; enabled: root.enabled; accessible-label: root.rtl ? "اللون الأول ولون الخط" : "First color and line color"; }
+        if root.shape: VerticalLayout {
+            spacing: 5px;
+            Caption { text: root.rtl ? "اللون الثاني" : "Second color"; }
+            second := LineEdit { text: "#FFFFFF"; enabled: root.enabled; accessible-label: root.rtl ? "اللون الثاني" : "Second color"; }
+            Caption { text: root.rtl ? "الزاوية مع عقارب الساعة (°)" : "Clockwise angle (°)"; }
+            angle := LineEdit { text: "0"; enabled: root.enabled; accessible-label: root.rtl ? "زاوية التدرج" : "Gradient angle"; }
+            HorizontalLayout {
+                spacing: 4px;
+                Tool { label: root.rtl ? "تعبئة موحّدة" : "Solid fill"; enabled: root.enabled; trigger => { root.apply("solid",0,first.text,"",""); } }
+                Tool { label: root.rtl ? "تدرّج" : "Gradient"; enabled: root.enabled; trigger => { root.apply("gradient",0,first.text,second.text,angle.text); } }
+            }
+            Tool { label: root.rtl ? "تغيير الزاوية فقط" : "Change angle only"; enabled: root.enabled; trigger => { root.apply("angle",0,"","",angle.text); } }
+            Choice { title: root.rtl ? "النقش" : "Pattern"; enabled: root.enabled;
+                choices: root.rtl ? ["أفقي", "رأسي", "متقاطع", "قطري هابط", "قطري صاعد", "قطري متقاطع", "مربعات صغيرة", "مربعات كبيرة", "٥٪", "١٠٪", "٢٠٪", "٢٥٪", "٣٠٪", "٤٠٪", "٥٠٪", "٦٠٪", "٧٠٪", "٧٥٪", "٨٠٪", "٩٠٪", "أفقي خفيف", "رأسي خفيف", "أفقي داكن", "رأسي داكن", "أفقي ضيق", "رأسي ضيق", "أفقي متقطع", "رأسي متقطع", "هابط خفيف", "صاعد خفيف", "هابط داكن", "صاعد داكن", "هابط عريض", "صاعد عريض", "هابط متقطع", "صاعد متقطع", "شبكة صغيرة", "شبكة كبيرة", "شبكة منقطة", "قصاصات صغيرة", "قصاصات كبيرة", "طوب أفقي", "طوب مائل", "معيّن ممتلئ", "معيّن مفرغ", "معيّن منقط", "مربعات متداخلة", "كرة", "نسيج", "حفر", "قرميد", "موج", "تعريشة", "متعرج"]
+                : ["Horizontal","Vertical","Cross","Down diagonal","Up diagonal","Diagonal cross","Small check","Large check","5%","10%","20%","25%","30%","40%","50%","60%","70%","75%","80%","90%","Light horizontal","Light vertical","Dark horizontal","Dark vertical","Narrow horizontal","Narrow vertical","Dashed horizontal","Dashed vertical","Light down","Light up","Dark down","Dark up","Wide down","Wide up","Dashed down","Dashed up","Small grid","Large grid","Dotted grid","Small confetti","Large confetti","Horizontal brick","Diagonal brick","Solid diamond","Open diamond","Dotted diamond","Plaid","Sphere","Weave","Divot","Shingle","Wave","Trellis","Zigzag"];
+                apply(i) => { root.apply("pattern",i,first.text,second.text,""); }
+            }
+            Caption { text: root.rtl ? "عتامة الصورة (%)" : "Picture opacity (%)"; }
+            alpha := LineEdit { text: "100"; enabled: root.enabled; accessible-label: root.rtl ? "عتامة الصورة" : "Picture opacity"; }
+            Tool { label: root.rtl ? "تغيير العتامة فقط" : "Change opacity only"; enabled: root.enabled; trigger => { root.apply("opacity",0,"","",alpha.text); } }
+            Choice { title: root.rtl ? "تعبئة بصورة" : "Picture fill"; enabled: root.enabled;
+                choices: root.rtl ? ["تمديد", "تكرار"] : ["Stretch", "Tile"];
+                apply(i) => { root.picture(alpha.text,i == 1); }
+            }
+        }
+        Choice { title: root.rtl ? "نمط من النسق" : "Theme style"; enabled: root.enabled;
+            choices: root.rtl ? ["الأول", "الثاني", "الثالث"] : ["Style 1","Style 2","Style 3"];
+            apply(i) => { root.apply("style",i,first.text,"",""); } }
+        Tool { label: root.rtl ? "تطبيق لون الخط" : "Apply line color"; enabled: root.enabled; trigger => { root.apply("ink",0,first.text,"",""); } }
+        Caption { text: root.rtl ? "سُمك الخط بالنقاط" : "Line width (pt)"; }
+        HorizontalLayout {
+            spacing: 4px;
+            weight := LineEdit { text: "1.5"; enabled: root.enabled; accessible-label: root.rtl ? "سُمك الخط" : "Line width"; min-width: 0px; horizontal-stretch: 1; }
+            Tool { label: "✓"; description: root.rtl ? "تطبيق سُمك الخط" : "Apply line width"; enabled: root.enabled; trigger => { root.apply("width",0,"","",weight.text); } }
+        }
+        Choice { title: root.rtl ? "شرطات الخط" : "Dash style"; enabled: root.enabled;
+            choices: root.rtl ? ["متصل", "نقاط", "شرطات", "شرطات طويلة", "شرطة ونقطة", "شرطة طويلة ونقطة", "شرطة طويلة ونقطتان", "شرطات قصيرة", "نقاط صغيرة", "شرطة قصيرة ونقطة", "شرطة قصيرة ونقطتان"]
+            : ["Solid","Dot","Dash","Long dash","Dash dot","Long dash dot","Long dash dot dot","Short dash","Small dot","Short dash dot","Short dash dot dot"];
+            apply(i) => { root.apply("dash",i,"","",""); } }
+        Choice { title: root.rtl ? "بداية الخط" : "Line start"; enabled: root.enabled; choices: root.ends; apply(i) => { root.apply("start",i,"","",""); } }
+        Choice { title: root.rtl ? "نهاية الخط" : "Line end"; enabled: root.enabled; choices: root.ends; apply(i) => { root.apply("end",i,"","",""); } }
+        Choice { title: root.rtl ? "طرف الخط" : "Line cap"; enabled: root.enabled; choices: root.rtl ? ["مسطّح", "مستدير", "مربّع"] : ["Flat","Round","Square"]; apply(i) => { root.apply("cap",i,"","",""); } }
+        Choice { title: root.rtl ? "التقاء الخطوط" : "Line join"; enabled: root.enabled; choices: root.rtl ? ["مستدير", "مشطوف", "حاد"] : ["Round","Bevel","Miter"]; apply(i) => { root.apply("join",i,"","",""); } }
+        Choice { title: root.rtl ? "نوع الخط" : "Line kind"; enabled: root.enabled; choices: root.rtl ? ["مفرد", "مزدوج", "سميك ورفيع", "رفيع وسميك", "ثلاثي"] : ["Single","Double","Thick thin","Thin thick","Triple"]; apply(i) => { root.apply("compound",i,"","",""); } }
+    }
+}

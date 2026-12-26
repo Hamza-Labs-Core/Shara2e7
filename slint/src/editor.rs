@@ -22,6 +22,7 @@ use std::{
     rc::Rc,
 };
 
+mod appearance;
 mod case;
 mod cells;
 mod finder;
@@ -737,6 +738,10 @@ impl State {
             return self.deck.set_slide_background(self.index, value);
         }
         let next = (c.alpha() != 0).then_some(value);
+        if kind == Paint::Fill {
+            use shara2e7_core::edit::{Brush, Decoration, Ink};
+            return self.decorate(Decoration::Fill(Brush::Solid(next.map(Ink::Rgb))));
+        }
         if matches!(kind, Paint::Ink | Paint::Highlight) {
             return self.letters(false, |lines| {
                 for r in lines.iter_mut().flat_map(|p| &mut p.runs) {
@@ -747,28 +752,8 @@ impl State {
                 }
             });
         }
-        let index = self.index;
-        let slide = self.current();
-        let changes: Vec<_> = slide
-            .elements
-            .iter()
-            .filter(|el| self.chosen.contains(&el.id))
-            .filter_map(|el| {
-                let stroke = el.kind.outline()?;
-                let line = || next.map(|v| (v, stroke.map_or(2., |s| s.1)));
-                match &el.kind {
-                    ElementKind::Shape { .. } if kind == Paint::Fill => Some((el.id, next, stroke)),
-                    ElementKind::Shape { fill, .. } => Some((el.id, *fill, line())),
-                    _ => (kind == Paint::Stroke).then(|| (el.id, None, line())),
-                }
-            })
-            .collect();
-        ensure!(!changes.is_empty(), "expected shape");
-        self.deck.together(|deck| {
-            changes
-                .into_iter()
-                .try_for_each(|(id, fill, stroke)| deck.set_shape_paint(index, id, fill, stroke))
-        })
+        use shara2e7_core::edit::{Decoration, Ink};
+        self.decorate(Decoration::Outline(next.map(Ink::Rgb)))
     }
 
     fn save(
@@ -1300,6 +1285,11 @@ fn editor_internal(
     });
     bind!(on_typed, true, |s, ui, text, caret| {
         s.type_in(&text, usize::try_from(caret)?, ui.get_ui_rtl())
+    });
+    bind!(on_decorate, true, |s, ui, key, choice, a, b, value| {
+        let edit = appearance::read(key.as_str(), choice, a.as_str(), b.as_str(), value.as_str())
+            .context("invalid appearance")?;
+        s.decorate(edit)
     });
     bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
 

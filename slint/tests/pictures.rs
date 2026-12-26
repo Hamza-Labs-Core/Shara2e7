@@ -370,3 +370,30 @@ fn reducing_a_large_file_requires_an_answer_before_the_edit() {
     ui.invoke_reduce_answer(true);
     assert!(ui.get_selection().picture && ui.get_dirty());
 }
+
+#[test]
+fn picture_fill_decodes_files_and_waits_for_reduction_consent() {
+    let dir = Folder::new("fill");
+    let ui = window(Memory::default());
+    ui.invoke_action(Command::Rounded);
+    ui.invoke_paint(
+        shara2e7_slint::Paint::Fill,
+        slint::Color::from_rgb_u8(255, 0, 0),
+    );
+    let before = ui.get_selection().fill;
+    let wide = text(&dir.picture("wide.png", 3000, 20));
+    ui.invoke_fill_picture(wide.clone());
+    assert!(ui.get_reducing());
+    ui.invoke_reduce_answer(false);
+    assert_eq!(ui.get_selection().fill, before);
+    ui.invoke_fill_picture(wide);
+    ui.invoke_reduce_answer(true);
+    assert_eq!(ui.get_error(), "");
+    assert!(ui.get_selection().shape);
+    assert_ne!(ui.get_selection().fill, before);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().fill, before);
+    assert!(ui.invoke_fill_picture(text(&dir.picture("small.png", 80, 40))));
+    assert!(!ui.get_reducing());
+    assert!(ui.get_selection().shape);
+}

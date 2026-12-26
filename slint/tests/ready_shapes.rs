@@ -277,3 +277,49 @@ fn arabic_names_and_arrows_that_are_not_mirrored() {
     let s = ui.get_selection();
     assert!(handles(&ui)[1].0 > s.left + s.w / 2.);
 }
+
+fn appearance(rtl: bool) {
+    let ui = window(rtl);
+    // The accessibility lookup skips controls clipped by the inspector.
+    // Leave room below the swatches for the expanded gradient controls.
+    ui.window().set_size(PhysicalSize::new(1440, 3000));
+    ui.invoke_action(Command::Rounded);
+    ui.set_inspector_open(true);
+    settle();
+    click(
+        &ui,
+        if rtl {
+            "أنماط التعبئة والخط"
+        } else {
+            "Fill and line styles"
+        },
+    );
+    click(&ui, if rtl { "تدرّج" } else { "Gradient" });
+    assert_eq!(ui.get_error(), "");
+    ui.invoke_decorate(
+        "pattern".into(),
+        5,
+        "accent2@50".into(),
+        "#332211".into(),
+        "".into(),
+    );
+    assert_eq!(ui.get_error(), "");
+    ui.invoke_decorate("dash".into(), 2, "".into(), "".into(), "".into());
+    assert_eq!(ui.get_error(), "");
+    ui.invoke_decorate(
+        "gradient".into(),
+        0,
+        "invalid".into(),
+        "#332211".into(),
+        "90".into(),
+    );
+    assert!(!ui.get_error().is_empty());
+}
+#[test]
+fn english_fill_and_line_controls() {
+    appearance(false);
+}
+#[test]
+fn arabic_fill_and_line_controls() {
+    appearance(true);
+}
