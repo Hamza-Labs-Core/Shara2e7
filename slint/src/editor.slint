@@ -33,7 +33,7 @@ export enum Command {
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
     object-top, object-middle, object-bottom, spread-across, spread-down,
-    justify, strikethrough, superscript, subscript,
+    justify, distribute, strikethrough, superscript, subscript,
     sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
     very-tight, tight, normal-spacing, loose, very-loose,
     row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns,
@@ -67,7 +67,7 @@ export struct Selection {
     // it and its first line are from the side, as the menu shows them. Empty
     // when it is not the same for all.
     // Lines can be of a height in points.
-    lines: string, lines-exact: bool, before: string, after: string, indent: string, first-line: string,
+    lines: string, lines-exact: bool, before: string, after: string, indent: string, after-indent: string, first-line: string, tabs: string,
     // How text stands in its box: 0 top, 1 middle, 2 bottom, 3 another way;
     // 0 it overflows, 1 it shrinks, 2 the box grows; 0 or 1 for wrapped lines;
     // 0 not turned, 1 clockwise, 2 counterclockwise, 3 another way. -1 when it
@@ -1122,6 +1122,7 @@ export component EditorWindow inherits Window {
         { id: 45, ar: "الشريحة السابقة", en: "Previous slide", keys: "PgUp" },
         { id: 47, ar: "خط Alexandria", en: "Font Alexandria", keys: "" },
         { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
+        { id: 146, ar: "توزيع", en: "Distribute", keys: "" },
         { id: 75, ar: "ضبط", en: "Justify", keys: "Ctrl+J" },
         { id: 76, ar: "يتوسطه خط", en: "Strikethrough", keys: "" },
         { id: 77, ar: "لون نص آخر", en: "More text colors", keys: "" },
@@ -1275,6 +1276,7 @@ export component EditorWindow inherits Window {
         else if id == 9200 { MaktabSettings.open(); } else if id == 9201 { MaktabHelp.open(""); }
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 74 { toggle-page(); resume(); }
+        else if id == 146 { format(Command.distribute); }
         else if id == 75 { format(Command.justify); } else if id == 76 { format(Command.strikethrough); }
         else if id == 77 { choose-colour("ink"); } else if id == 78 { choose-colour("highlight"); }
         else if id == 79 { choose-colour("fill"); } else if id == 80 { choose-colour("stroke"); }
@@ -1690,7 +1692,7 @@ export component EditorWindow inherits Window {
                         }
                     }
                     paragraphs := PopupWindow {
-                        x: root.ui-rtl ? paragraph-button.x + paragraph-button.width - self.width : paragraph-button.x; y: 40px; width: 300px; height: 312px;
+                        x: root.ui-rtl ? paragraph-button.x + paragraph-button.width - self.width : paragraph-button.x; y: 40px; width: 300px; height: 414px;
                         close-policy: close-on-click-outside;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
@@ -1698,6 +1700,9 @@ export component EditorWindow inherits Window {
                             ParagraphMenu {
                                 lines: root.selection.lines; exact: root.selection.lines-exact; before: root.selection.before; after: root.selection.after;
                                 indent: root.selection.indent; first-line: root.selection.first-line;
+                                after-indent: root.selection.after-indent; tabs: root.selection.tabs;
+                                distributed: root.selection.alignment == 4;
+                                distribute => { root.format(Command.distribute); }
                                 enabled: root.formattable;
                             }
                         }

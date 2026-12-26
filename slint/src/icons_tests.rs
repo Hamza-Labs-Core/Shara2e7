@@ -275,6 +275,7 @@ fn ribbon_preserves_quick_commands() {
         (45, "Previous slide"),
         (47, "Font Alexandria"),
         (48, "Font Noto Naskh Arabic"),
+        (146, "Distribute"),
         (75, "Justify"),
         (76, "Strikethrough"),
         (77, "More text colors"),

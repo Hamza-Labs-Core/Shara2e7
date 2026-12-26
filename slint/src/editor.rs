@@ -643,6 +643,7 @@ impl State {
                             Center => p.align = TextAlign::Center,
                             Right => p.align = TextAlign::Right,
                             Justify => p.align = TextAlign::Justify,
+                            Distribute => p.align = TextAlign::Distribute,
                             _ => {
                                 for run in &mut p.runs {
                                     run.spacing = spacing.unwrap_or(run.spacing);
@@ -670,7 +671,10 @@ impl State {
                     }
                 };
                 match cmd {
-                    Ltr | Rtl | Left | Center | Right | Justify => self.lines(rtl, change)?,
+                    Ltr | Rtl | Left | Center | Right | Justify | Distribute => {
+                        self.lines(rtl, change)?;
+                        tracing::debug!(?cmd, "paragraph alignment or direction");
+                    }
                     _ => self.letters(rtl, change)?,
                 }
             }

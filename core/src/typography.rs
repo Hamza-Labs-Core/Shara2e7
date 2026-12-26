@@ -57,6 +57,7 @@ pub struct Paragraph {
     pub spacing: Option<f32>,
     pub leading: f32,
     pub align: String,
+    pub tabs: Arc<[crate::edit::TabStop]>,
     pub spans: Vec<Span>,
     pub colors: Vec<Color>,
     /// The lines and the colour behind each of the spans.
@@ -99,6 +100,7 @@ impl Paragraph {
             spacing: None,
             leading: 1.,
             align: String::new(),
+            tabs: Default::default(),
             spans: vec![],
             colors: vec![],
             marks: vec![],
@@ -440,6 +442,58 @@ impl PlacedLine {
     }
 }
 
+fn has_arabic(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{0600}'..='\u{08ff}'))
+}
+
+/// Fill the remaining width, including on the last line. Never split a
+/// shaped cluster, a joining Arabic word, or a field positioned by a tab.
+fn distribute(line: &mut nosos_text::Line, text: &str, trim: usize, width: f32) {
+    let extra = width - line.width;
+    let Some(body) = text.get(line.range.clone()) else {
+        return;
+    };
+    if extra <= 0. || body.contains('\t') {
+        return;
+    }
+    let joining = has_arabic(body);
+    let mut edges = Vec::new();
+    let mut previous = None;
+    for g in &line.glyphs {
+        if g.byte >= trim || g.advance <= 0. || previous == Some(g.byte) {
+            continue;
+        }
+        if previous.is_some()
+            && (!joining
+                || text
+                    .get(g.byte..)
+                    .is_some_and(|s| s.starts_with(char::is_whitespace)))
+        {
+            edges.push(g.x);
+        }
+        previous = Some(g.byte);
+    }
+    if edges.is_empty() {
+        return;
+    }
+    edges.sort_by(f32::total_cmp);
+    let step = extra / edges.len() as f32;
+    let shift = |x: f32| edges.partition_point(|edge| *edge <= x + 0.01) as f32 * step;
+    let mut cluster = None;
+    let mut offset = 0.;
+    for g in &mut line.glyphs {
+        if cluster != Some(g.byte) {
+            offset = shift(g.x);
+            cluster = Some(g.byte);
+        }
+        g.x += offset;
+    }
+    for caret in &mut line.carets {
+        caret.x += shift(caret.x);
+    }
+    line.width = width;
+}
+
 /// Where a line without letters is, for the caret in it.
 fn blank_line(size: f32, rtl: bool) -> nosos_text::Line {
     nosos_text::Line {
@@ -697,7 +751,23 @@ pub(crate) fn lay_out(
         let shaped = if body_text.is_empty() {
             Ok(vec![])
         } else {
-            nosos_text::layout(
+            use crate::edit::TabAlignment;
+            let mut stops: Vec<_> = p
+                .tabs
+                .iter()
+                .map(|tab| nosos_text::TabStop {
+                    position: tab.position as f32 / 9525.,
+                    alignment: match tab.alignment {
+                        TabAlignment::Left => nosos_text::TabAlignment::Left,
+                        TabAlignment::Center => nosos_text::TabAlignment::Center,
+                        TabAlignment::Right => nosos_text::TabAlignment::Right,
+                        TabAlignment::Decimal => nosos_text::TabAlignment::Decimal,
+                    },
+                    leader: None,
+                })
+                .collect();
+            stops.sort_by(|a, b| a.position.total_cmp(&b.position));
+            nosos_text::layout_with_stops(
                 body_text,
                 &body_spans,
                 Options {
@@ -706,9 +776,11 @@ pub(crate) fn lay_out(
                     first_line_indent: body_first_indent,
                     rtl: Some(p.rtl),
                     justify: columns.wrap
-                        && matches!(p.align.as_str(), "just" | "dist" | "justLow" | "justify"),
+                        && (matches!(p.align.as_str(), "just" | "justLow" | "justify")
+                            || (p.align == "dist" && has_arabic(body_text))),
                     ..Default::default()
                 },
+                &stops,
             )
         };
         let Ok(shaped) = shaped else {
@@ -822,6 +894,9 @@ pub(crate) fn lay_out(
             } else {
                 available
             };
+            if p.align == "dist" {
+                distribute(&mut line, body_text, trim, line_available + trailing);
+            }
             let unused = line_available - line.width + trailing;
             let align = match p.align.as_str() {
                 "ctr" | "center" => unused / 2.,
@@ -1055,4 +1130,17 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
         }
     }
     (out, whole)
+}
+
+#[test]
+fn rtl_columns_start_on_the_right_and_keep_the_gap() {
+    let frame = crate::text_frame::TextFrame {
+        columns: 3,
+        columns_rtl: true,
+        gap: 95250,
+        ..Default::default()
+    };
+    let columns = Columns::of(&frame);
+    let b = Box2::new(5., 0., 320., 100.);
+    assert_eq!([0, 1, 2].map(|i| columns.left(&b, i)), [225., 115., 5.]);
 }
