@@ -3,8 +3,15 @@
 //! fast, long names, another language while it is open, and a save that fails.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
+use maktab_kit::{
+    files::{self, Answer},
+    session::Unsaved,
+};
 use shara2e7_core::edit::{DeckSession, SlideAspect};
-use shara2e7_slint::{Command, EditorWindow, PrintState, TextFormat, editor};
+use shara2e7_slint::{
+    Command, EditorWindow, Geometry, PrintState, TextFormat, editor,
+    leaving::{is_closing, unsaved},
+};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
 use std::{
@@ -297,10 +304,9 @@ fn quitting_asks_like_the_close_button() {
     assert!(!ui.window().is_visible());
 }
 
-/// The window can close while a menu is open, with Alt+F4 or from the taskbar.
-#[test]
-fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
-    let (_dir, ui) = changed("plan.pptx");
+/// A saved presentation, with a button for the menu of its text box.
+fn with_menu() -> (tempfile::TempDir, EditorWindow) {
+    let (dir, ui) = changed("plan.pptx");
     // The button of the menu is the last of the text in the inspector. In a
     // lower window it is scrolled out of sight, where the test cannot find it.
     ui.window().set_size(LogicalSize::new(1360., 900.));
@@ -310,48 +316,230 @@ fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
     assert_eq!(ui.get_save_warning(), "");
     assert!(!ui.get_dirty(), "{}", ui.get_error());
     assert!(ui.get_selection().boxed);
-    let menu = || {
-        ElementHandle::find_by_accessible_label(&ui, "Top margin (cm)").any(|e| e.size().width > 0.)
-    };
-    let type_in = |value: &str| {
-        ElementHandle::find_by_accessible_label(&ui, "Text box settings")
-            .find(|e| e.size().width > 0.)
-            .expect("the button of the menu")
-            .invoke_accessible_default_action();
-        wait(1);
-        assert!(menu());
-        press(&ui, Key::Tab);
-        for c in value.chars() {
-            let text = SharedString::from(c);
-            ui.window()
-                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            ui.window()
-                .dispatch_event(WindowEvent::KeyReleased { text });
-        }
-        wait(1);
-    };
-    type_in("1");
+    (dir, ui)
+}
+
+/// Whether that menu is open.
+fn menu(ui: &EditorWindow) -> bool {
+    ElementHandle::find_by_accessible_label(ui, "Top margin (cm)").any(|e| e.size().width > 0.)
+}
+
+/// Open the menu and type the top margin in it.
+fn type_in(ui: &EditorWindow, value: &str) {
+    ElementHandle::find_by_accessible_label(ui, "Text box settings")
+        .find(|e| e.size().width > 0.)
+        .expect("the button of the menu")
+        .invoke_accessible_default_action();
+    wait(1);
+    assert!(menu(ui));
+    press(ui, Key::Tab);
+    for c in value.chars() {
+        let text = SharedString::from(c);
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    wait(1);
+}
+
+/// The window can close while a menu is open, with Alt+F4 or from the taskbar.
+#[test]
+fn a_value_typed_in_an_open_menu_counts_before_the_window_closes() {
+    let (_dir, ui) = with_menu();
+    type_in(&ui, "1");
     assert!(!ui.get_dirty(), "the value still waits in the menu");
     close(&ui);
     assert_eq!(ui.get_selection().margin_top, "1");
-    assert!(!menu(), "nothing stays over the question");
+    assert!(!menu(&ui), "nothing stays over the question");
     assert!(says_applied(&ui));
     press(&ui, Key::Escape);
     assert!(!ui.get_unsaved_open() && ui.get_dirty());
     // A value that cannot be used holds the window, and says why.
-    type_in("far");
+    type_in(&ui, "far");
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     wait(1);
     assert!(!ui.get_unsaved_open() && ui.window().is_visible());
     assert_eq!(ui.get_error(), "Type centimeters from 0 to 55.88.");
     assert_eq!(ui.get_selection().margin_top, "1");
+    // It stays in its menu until the person gives it up.
+    assert!(menu(&ui));
+    press(&ui, Key::Escape);
+    assert!(!menu(&ui));
     close(&ui);
     press(&ui, Key::Escape);
     // An emptied field changes nothing, and holds nothing up.
-    type_in("2");
+    type_in(&ui, "2");
     press(&ui, Key::Backspace);
     close(&ui);
     assert_eq!(ui.get_selection().margin_top, "1");
+    press(&ui, Key::Escape);
+    // The value that is there already, typed once more, is nothing new.
+    type_in(&ui, "1");
+    close(&ui);
+    assert!(!says_applied(&ui));
+}
+
+/// A number in the inspector counts without its Enter, and the question says so.
+#[test]
+fn a_number_typed_in_the_inspector_is_mentioned() {
+    let (_dir, ui) = saved();
+    let before = ui.get_selection().left;
+    ui.invoke_draft(Geometry::Left, "3".into());
+    close(&ui);
+    assert!(ui.get_dirty() && ui.get_selection().left != before);
+    assert!(says_applied(&ui));
+    press(&ui, Key::Escape);
+    close(&ui);
+    assert!(!says_applied(&ui), "it is no news any more");
+}
+
+/// What the end of the session hears: whether something is unsaved, and whether the window
+/// is on its way to close. The copy comes first, as there.
+fn heard(ui: &EditorWindow) -> (Unsaved, bool) {
+    ui.invoke_keep_now(3_000);
+    (unsaved(ui), is_closing(ui))
+}
+
+const CHANGES: Unsaved = Unsaved::of(true, false);
+const BOTH: Unsaved = Unsaved::of(true, true);
+
+/// tests/session_end of the app has the messages of the system for some of these.
+#[test]
+fn the_end_of_the_session_hears_what_is_unsaved() {
+    let (_dir, ui) = saved();
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    // A size that cannot be used counts, and one that is taken back does not.
+    let format = ui.global::<TextFormat>();
+    format.set_waiting_size("900".into());
+    assert_eq!(heard(&ui), (CHANGES, false));
+    assert!(!ui.get_dirty());
+    format.set_waiting_size("".into());
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    // A job on its way to the printer.
+    ui.global::<PrintState>().set_open(true);
+    ui.global::<PrintState>().set_printing(true);
+    assert_eq!(heard(&ui), (Unsaved::of(false, true), true));
+    ui.global::<PrintState>().set_printing(false);
+    ui.global::<PrintState>().set_open(false);
+    // What the copy brought into the presentation is news in the question after it.
+    ui.invoke_draft(Geometry::Left, "3".into());
+    assert_eq!(heard(&ui), (CHANGES, false));
+    close(&ui);
+    assert!(says_applied(&ui));
+    assert_eq!(heard(&ui), (CHANGES, true));
+    press(&ui, Key::Escape);
+    assert_eq!(heard(&ui), (CHANGES, false));
+    close(&ui);
+    assert!(!says_applied(&ui));
+    press(&ui, Key::Escape);
+    // The question is over once the window agreed to an update.
+    ui.set_update_installing(true);
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    ui.set_update_installing(false);
+}
+
+/// The copy comes before the request to close, and looks at the open menu too. What it cannot use
+/// is still there for the request, with the reason.
+#[test]
+fn a_menu_value_is_still_there_after_the_copy_for_the_shutdown() {
+    let (_dir, ui) = with_menu();
+    type_in(&ui, "far");
+    for _ in 0..2 {
+        assert_eq!(heard(&ui), (CHANGES, false));
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(ui.window().is_visible() && !ui.get_unsaved_open());
+        assert_eq!(ui.get_error(), "Type centimeters from 0 to 55.88.");
+        assert!(menu(&ui) && !ui.get_dirty());
+    }
+    press(&ui, Key::Escape);
+    assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    // One that can be used is in the question.
+    type_in(&ui, "1");
+    assert_eq!(heard(&ui), (CHANGES, false));
+    close(&ui);
+    assert_eq!(ui.get_selection().margin_top, "1");
+    assert!(says_applied(&ui) && !menu(&ui));
+}
+
+/// The same for a number in the inspector and for a size of text.
+#[test]
+fn a_refused_number_is_still_there_after_the_copy_for_the_shutdown() {
+    let (_dir, ui) = saved();
+    let before = ui.get_selection().left;
+    ui.invoke_draft(Geometry::Left, "12x".into());
+    for _ in 0..3 {
+        assert_eq!(heard(&ui), (CHANGES, false));
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(ui.window().is_visible() && !ui.get_unsaved_open());
+        assert!(!ui.get_error().is_empty() && ui.get_pending_edit());
+    }
+    // Put right, it is in the question.
+    ui.invoke_draft(Geometry::Left, "3".into());
+    close(&ui);
+    assert!(says_applied(&ui) && ui.get_selection().left != before);
+    ui.invoke_discard();
+
+    let (_dir, ui) = saved();
+    let format = ui.global::<TextFormat>();
+    format.set_waiting_size("900".into());
+    for _ in 0..3 {
+        assert_eq!(heard(&ui), (CHANGES, false));
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(1);
+        assert!(ui.window().is_visible() && !ui.get_unsaved_open());
+        assert!(!ui.get_error().is_empty() && format.get_waiting_size() == "900");
+    }
+}
+
+/// The session goes on, and the person saves. The next question is about later changes only.
+#[test]
+fn what_was_brought_in_and_saved_is_no_news() {
+    let (_dir, ui) = saved();
+    ui.invoke_draft(Geometry::Left, "3".into());
+    assert_eq!(heard(&ui), (CHANGES, false));
+    ui.invoke_quick_save(false);
+    wait(1);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    ui.invoke_action(Command::TextBox);
+    close(&ui);
+    assert!(!says_applied(&ui));
+}
+
+/// The system's window asks where to save, for the answer Save.
+#[test]
+fn the_end_of_the_session_hears_of_an_open_save_as() {
+    let (dir, first) = changed("plan.pptx");
+    first.hide().unwrap();
+    // One without a file asks for its place.
+    let ui = editor(
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        None,
+    )
+    .unwrap();
+    ui.set_ui_rtl(false);
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.show().unwrap();
+    shara2e7_slint::launch::remember_files(&ui, None, Some(dir.path().to_owned()));
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_focus_canvas();
+    wait(1);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (weak, list) = (ui.as_weak(), seen.clone());
+    files::stand_in_save(move |_| {
+        let heard = heard(&weak.unwrap());
+        list.borrow_mut().push(heard);
+        Answer::Cancelled
+    });
+    close(&ui);
+    wait(600);
+    click(&ui, answer(&ui, "Save"));
+    assert_eq!(*seen.borrow(), [(BOTH, true)]);
+    // Cancelled, the window stays, with its changes.
+    assert!(ui.window().is_visible());
+    assert_eq!(heard(&ui), (CHANGES, false));
 }
 
 /// The window of the system can answer when the question is open already.

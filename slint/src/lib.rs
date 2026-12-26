@@ -10,6 +10,7 @@ mod editor;
 #[cfg(test)]
 mod icons_tests;
 pub mod launch;
+pub mod leaving;
 mod picker;
 pub mod reopen;
 mod screen;

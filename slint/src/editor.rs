@@ -777,6 +777,16 @@ fn update(
     result.is_ok()
 }
 
+/// Apply what is typed in the inspector, and note whether that changed something.
+fn bring_in(ui: &EditorWindow, state: &SharedState, edit: InspectorEdit) -> bool {
+    let before = state.borrow().deck.revision();
+    let applied = update(ui, state, true, |s| s.apply(edit));
+    if applied && state.borrow().deck.revision() != before {
+        ui.set_typed_in(true);
+    }
+    applied
+}
+
 /// Change it like `update`. Gives what is wrong, or nothing.
 fn try_update(
     ui: &EditorWindow,
@@ -1007,7 +1017,7 @@ fn editor_internal(
         ui.set_pending_edit(false);
         ui.set_completed(s.ticket);
         drop(s);
-        update(&ui, &shared, true, |s| s.apply(edit))
+        bring_in(&ui, &shared, edit)
     });
     let shared = state.clone();
     let weak = ui.as_weak();
@@ -1019,7 +1029,7 @@ fn editor_internal(
             return true;
         };
         let typed = edit.clone();
-        let applied = update(&ui, &shared, true, |s| s.apply(edit));
+        let applied = bring_in(&ui, &shared, edit);
         if applied {
             ui.set_pending_edit(false);
             ui.set_completed(shared.borrow().ticket);
@@ -1264,7 +1274,13 @@ fn editor_internal(
             // It would drop a word that an input method has not finished.
             crate::composing::finish(ui.window());
             ui.invoke_end_show();
-            if !ui.invoke_flush() || !ui.invoke_settle_dialogs() || !ui.invoke_settle_menus() {
+            ui.set_typed_in(closing.borrow_mut().take_brought());
+            // A number that cannot be used stays in its field: gone from there, nobody would
+            // be asked the next time.
+            let settled =
+                ui.invoke_settle_typed() && ui.invoke_settle_dialogs() && ui.invoke_settle_menus();
+            closing.borrow_mut().tell_refused(!settled);
+            if !settled {
                 crate::reopen::raise(ui.window());
                 return slint::CloseRequestResponse::KeepWindowShown;
             }

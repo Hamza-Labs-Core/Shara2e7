@@ -1050,6 +1050,7 @@ impl UpdateHost for EditorWindow {
         crate::composing::finish(self.window());
         self.invoke_end_show();
         let rtl = self.get_ui_rtl();
+        self.set_typed_in(false);
         let is_typed = self.invoke_settle_typed();
         let is_chosen = !is_typed || self.invoke_settle_dialogs();
         if is_chosen {
@@ -1065,7 +1066,7 @@ impl UpdateHost for EditorWindow {
                 .into(),
             );
         } else if !is_chosen || !self.invoke_settle_menus() {
-            // A menu is closed, and what was typed in it is gone. A dialog says why itself.
+            // The menu stays, with what was typed in it. A dialog says why itself.
             let stopped = if rtl {
                 "توقّف التحديث."
             } else {

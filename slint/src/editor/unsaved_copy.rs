@@ -81,6 +81,11 @@ pub(super) struct Copies {
     in_file: bool,
     /// The window was closed, and its changes are saved or discarded.
     closed: bool,
+    /// Something typed could not be used when the window was asked to close.
+    refused: bool,
+    /// The copy for the end of the session brought something typed into the
+    /// presentation. The question that comes next says so.
+    brought: bool,
 }
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
@@ -105,6 +110,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         if s.work_may_go(&ui) {
             return s.spelling.keep_words(rest()).is_ok();
         }
+        ui.set_typed_in(s.take_brought());
         drop(s);
         // A word that an input method has not finished is typed text too.
         crate::composing::finish(ui.window());
@@ -114,6 +120,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let menus = ui.invoke_settle_menus();
         let settled = dialogs && menus;
         let mut s = shared.borrow_mut();
+        s.tell_refused(!settled);
+        if !ui.get_unsaved_open() {
+            s.copies.brought = ui.get_brought_in();
+        }
         if !s.deck.is_dirty() {
             return s.spelling.keep_words(rest()).is_ok() && settled;
         }
@@ -125,6 +135,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             words = s.spelling.keep_words(rest());
         }
         kept && words.is_ok() && settled
+    });
+    let shared = state.clone();
+    ui.on_has_unsaved(move || {
+        // In the middle of a command nobody can tell.
+        shared
+            .try_borrow()
+            .map_or(true, |s| s.copies.refused || s.has_unsaved_work())
     });
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -337,6 +354,14 @@ impl State {
         })
     }
 
+    pub(super) fn tell_refused(&mut self, is_refused: bool) {
+        self.copies.refused = is_refused;
+    }
+
+    pub(super) fn take_brought(&mut self) -> bool {
+        std::mem::take(&mut self.copies.brought)
+    }
+
     /// Something would be lost if the window went away now.
     fn has_unsaved_work(&self) -> bool {
         self.deck.is_dirty() || self.typed_number().is_some()
@@ -496,6 +521,8 @@ impl State {
         self.copies.missing.clear();
         self.copies.restored = false;
         self.copies.in_file = true;
+        // What the last copy brought in is saved now, and no news.
+        self.copies.brought = false;
         self.drop_needless_copy();
     }
 
