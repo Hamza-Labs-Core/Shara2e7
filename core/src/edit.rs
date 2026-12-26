@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod appearance;
 mod arrange;
+pub use appearance::*;
 mod case;
 mod cells;
 mod find;
@@ -981,6 +983,7 @@ impl ElementKind {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub(crate) appearance: Appearance,
     /// Endpoints use stable session IDs. The original preset allows lossless saves.
     pub(crate) connector: Option<Connector>,
     pub id: u64,
@@ -1008,7 +1011,9 @@ impl SlideElement {
     }
 
     fn approx_snapshot_bytes(&self) -> usize {
-        64 + self.groups.len() * 8 + self.kind.approx_snapshot_bytes()
+        64 + self.groups.len() * 8
+            + self.kind.approx_snapshot_bytes()
+            + self.appearance.snapshot_bytes()
     }
 }
 
@@ -1688,6 +1693,7 @@ impl DeckSession {
                 kind,
                 origin: Origin::default(),
                 keep_look: false,
+                appearance: Default::default(),
                 connector: None,
             },
         )
@@ -1710,6 +1716,16 @@ impl DeckSession {
                 shape, paragraphs, ..
             } => {
                 ensure!(known || *shape != ShapeKind::Other, "unknown shape");
+                if let Some((bytes, format)) = el.appearance.picture() {
+                    let pixels = validate_image_payload(format, bytes)?;
+                    ensure!(
+                        self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES
+                            && slide_image_pixels(&self.slides[slide_index])?
+                                .saturating_add(pixels)
+                                <= MAX_SLIDE_IMAGE_PIXELS,
+                        "picture limit"
+                    );
+                }
                 validate_paragraphs(paragraphs)?;
             }
             ElementKind::Image {
@@ -1911,7 +1927,19 @@ impl DeckSession {
             return Ok(());
         }
         self.push_undo();
-        match &mut self.slides[index].element_mut(id)?.kind {
+        let el = self.slides[index].element_mut(id)?;
+        if old != fill {
+            el.appearance.angle = None;
+            el.appearance.opacity = None;
+            el.appearance.fill = Some(Brush::Solid(fill.map(Ink::Rgb)));
+        }
+        if line.map(|s| s.1) != stroke.map(|s| s.1) {
+            el.appearance.width = stroke.map(|s| s.1);
+        }
+        if line.map(|s| s.0) != stroke.map(|s| s.0) {
+            el.appearance.ink = Some(stroke.map(|s| Ink::Rgb(s.0)));
+        }
+        match &mut el.kind {
             ElementKind::Shape {
                 fill: f, stroke: s, ..
             } => (*f, *s) = (fill, stroke),
@@ -2173,6 +2201,7 @@ impl DeckSession {
             groups: vec![],
             origin: Origin::default(),
             keep_look: false,
+            appearance: Default::default(),
             connector: None,
             kind: ElementKind::Shape {
                 shape: ShapeKind::TextBox,
@@ -2437,7 +2466,7 @@ impl DeckSession {
 fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
     slide.elements.iter().filter_map(|el| match &el.kind {
         ElementKind::Image { bytes, .. } => Some(bytes),
-        _ => None,
+        _ => el.appearance.picture().map(|(bytes, _)| bytes),
     })
 }
 
@@ -2517,10 +2546,8 @@ fn validate_bounds(b: Box2) -> Result<()> {
 
 fn slide_image_pixels(slide: &EditableSlide) -> Result<u64> {
     let mut total = 0u64;
-    for el in &slide.elements {
-        if let ElementKind::Image { bytes, .. } = &el.kind {
-            total = total.saturating_add(picture::image_pixels(bytes)?);
-        }
+    for bytes in slide_media(slide) {
+        total = total.saturating_add(picture::image_pixels(bytes)?);
     }
     Ok(total)
 }

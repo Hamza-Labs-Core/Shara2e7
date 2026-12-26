@@ -114,6 +114,8 @@ pub(crate) struct Layout {
 
 /// An object as it was opened: its XML, and what the session read from it.
 pub(crate) struct ElementOrigin {
+    pub(crate) linear_fill: bool,
+    pub(crate) picture_fill: bool,
     pub(crate) deck: Deck,
     pub(crate) path: String,
     pub(crate) range: Range<usize>,

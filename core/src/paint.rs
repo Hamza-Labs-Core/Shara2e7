@@ -57,6 +57,7 @@ struct Pen {
     width: Option<f32>,
     cap: Option<LineCap>,
     join: Option<LineJoin>,
+    compound: Option<u8>,
     dashes: Option<Dashes>,
     ends: [Option<End>; 2],
 }
@@ -64,6 +65,14 @@ impl Pen {
     fn read(line: N) -> Self {
         Self {
             width: (!line.a("w").is_empty()).then(|| line.num("w", 9525.)),
+            compound: match line.a("cmpd") {
+                "" => None,
+                "dbl" => Some(1),
+                "thickThin" => Some(2),
+                "thinThick" => Some(3),
+                "tri" => Some(4),
+                _ => Some(0),
+            },
             cap: match line.a("cap") {
                 "" => None,
                 "rnd" => Some(LineCap::Round),
@@ -83,6 +92,7 @@ impl Pen {
     fn or(self, next: Self) -> Self {
         Self {
             width: self.width.or(next.width),
+            compound: self.compound.or(next.compound),
             cap: self.cap.or(next.cap),
             join: self.join.or(next.join),
             dashes: self.dashes.or(next.dashes),
@@ -106,6 +116,8 @@ pub struct Theme {
     pub minor_ea: String,
     /// The lines that the style of a shape chooses from.
     lines: Vec<Pen>,
+    fills: Vec<String>,
+    backgrounds: Vec<String>,
 }
 impl Theme {
     pub fn new(root: N) -> Self {
@@ -127,7 +139,34 @@ impl Theme {
             let own = root.find("theme").a("name") == "Shara2e7" && name == "DejaVu Sans";
             if own { String::new() } else { name }
         };
+        // Keep small style fragments so phClr is evaluated per shape, after
+        // the master and slide colour maps have been applied.
+        let styles = |tag| {
+            root.find(tag)
+                .children()
+                .filter(Node::is_element)
+                .take(32)
+                .map(|n| {
+                    let raw = &n.document().input_text()[n.range()];
+                    if raw.len() > 32768 {
+                        return String::new();
+                    }
+                    let mut xml = String::from("<x");
+                    for ns in n.namespaces().take(32) {
+                        if let Some(name) = ns.name().filter(|name| *name != "xml") {
+                            xml.push_str(&format!(
+                                r#" xmlns:{name}="{}""#,
+                                crate::keep::escape(ns.uri())
+                            ));
+                        }
+                    }
+                    format!("{xml}>{raw}</x>")
+                })
+                .collect()
+        };
         let mut t = Self {
+            fills: styles("fillStyleLst"),
+            backgrounds: styles("bgFillStyleLst"),
             major_cs: complex(major),
             minor_cs: complex(minor),
             major: latin(major),
@@ -251,7 +290,43 @@ impl Theme {
         }
         Some([channels[0], channels[1], channels[2], a].map(|x| (x * 255.).round() as u8))
     }
+    pub fn styled_fill(&self, reference: N, b: Box2) -> Option<Fill> {
+        let idx = reference.num("idx", 0.) as usize;
+        if idx == 0 || idx == 1000 {
+            return None;
+        }
+        let color = self.color(reference)?;
+        let xml = if idx > 1000 {
+            self.backgrounds.get(idx - 1001)
+        } else {
+            self.fills.get(idx - 1)
+        };
+        if let Some(xml) = xml
+            && let Ok(doc) = roxmltree::Document::parse(xml)
+        {
+            let root = doc.root_element();
+            if root.child("noFill").is_element() {
+                return None;
+            }
+            let mut local = Theme {
+                map: self.map.clone(),
+                colors: self.colors.clone(),
+                ..Default::default()
+            };
+            local.colors.insert("phClr".into(), color);
+            if let Some(fill) = local.fill(root, b) {
+                return Some(fill);
+            }
+        }
+        Some(Fill::Solid(color))
+    }
     pub fn fill(&self, n: N, b: Box2) -> Option<Fill> {
+        let pattern = n.child("pattFill");
+        if pattern.is_element() {
+            let fg = self.color(pattern.child("fgClr")).unwrap_or(INK);
+            let bg = self.color(pattern.child("bgClr")).unwrap_or([255; 4]);
+            return Some(tile(pattern.a("prst"), fg, bg));
+        }
         let g = n.child("gradFill");
         if g.is_element() {
             let mut stops = g
@@ -323,6 +398,7 @@ impl Theme {
                 dash: dashes.map_or(vec![], |dashes| dashes.lengths(width, cap)),
                 ..Default::default()
             },
+            compound: pen.compound.unwrap_or_default(),
             ends: pen.ends.map(|end| end.filter(End::is_seen)),
         })
     }
@@ -688,9 +764,130 @@ pub fn connector(items: &mut Vec<Item>, b: Box2, geom: N, line: Line, budget: &m
     connect(items, [(b.x, b.y), (b.x + b.w, b.y + b.h)], line, budget);
 }
 
+/// A single repeating, unscaled DrawingML hatch tile. Keep alpha in both inks.
+fn tile(name: &str, fg: Color, bg: Color) -> Fill {
+    let mut pixels = Vec::with_capacity(256);
+    let premultiply = |[r, g, b, a]: Color| {
+        let channel = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+        [channel(r), channel(g), channel(b), a]
+    };
+    let [fg, bg] = [fg, bg].map(premultiply);
+    let density = name
+        .strip_prefix("pct")
+        .and_then(|n| n.parse::<usize>().ok());
+    for y in 0usize..8 {
+        for x in 0usize..8 {
+            let d = (8 + x - y) % 8;
+            let a = (x + y) % 8;
+            let diamond = x.abs_diff(4) + y.abs_diff(4);
+            let on = match name {
+                "horz" => y == 0,
+                "vert" => x == 0,
+                "cross" | "lgGrid" => x == 0 || y == 0,
+                "dnDiag" => d == 0,
+                "upDiag" => a == 0,
+                "diagCross" => a == 0 || d == 0,
+                "smCheck" => (x / 2 + y / 2).is_multiple_of(2),
+                "lgCheck" => (x / 4 + y / 4).is_multiple_of(2),
+                "ltHorz" => y.is_multiple_of(4),
+                "ltVert" => x.is_multiple_of(4),
+                "dkHorz" => y % 4 < 2,
+                "dkVert" => x % 4 < 2,
+                "narHorz" => y.is_multiple_of(2),
+                "narVert" => x.is_multiple_of(2),
+                "dashHorz" => y.is_multiple_of(4) && (x + y) % 8 < 5,
+                "dashVert" => x.is_multiple_of(4) && (x + y) % 8 < 5,
+                "ltDnDiag" => d.is_multiple_of(4),
+                "ltUpDiag" => a.is_multiple_of(4),
+                "dkDnDiag" => d % 4 < 2,
+                "dkUpDiag" => a % 4 < 2,
+                "wdDnDiag" => d < 3,
+                "wdUpDiag" => a < 3,
+                "dashDnDiag" => d.is_multiple_of(4) && x < 5,
+                "dashUpDiag" => a.is_multiple_of(4) && x < 5,
+                "smGrid" => x.is_multiple_of(4) || y.is_multiple_of(4),
+                "dotGrid" => {
+                    (x.is_multiple_of(4) || y.is_multiple_of(4)) && (x + y).is_multiple_of(2)
+                }
+                "smConfetti" => (x * 3 + y * 5).is_multiple_of(11),
+                "lgConfetti" => (x / 2 * 3 + y / 2 * 5).is_multiple_of(7),
+                "horzBrick" => y.is_multiple_of(4) || x == y / 4 * 4,
+                "diagBrick" => d.is_multiple_of(4) || a == d / 4 * 4,
+                "solidDmnd" => diamond <= 3,
+                "openDmnd" => diamond == 4,
+                "dotDmnd" => diamond == 4 && x.is_multiple_of(2),
+                "plaid" => x < 2 || y < 2 || (x + y).is_multiple_of(2),
+                "sphere" => matches!(x.abs_diff(4).pow(2) + y.abs_diff(4).pow(2), 9..=15),
+                "weave" => {
+                    if (x / 4 + y / 4).is_multiple_of(2) {
+                        a % 4 < 2
+                    } else {
+                        d % 4 < 2
+                    }
+                }
+                "divot" => y % 4 == x.abs_diff(4) && y % 4 < 2,
+                "shingle" => y == x.abs_diff(4) || x == 0 && y >= 4,
+                "wave" => y % 4 == [1, 0, 0, 1, 2, 3, 3, 2][x],
+                "trellis" => a < 2 || d < 2,
+                "zigZag" => y % 4 == x.abs_diff(4) % 4,
+                _ => {
+                    // Bayer thresholds distribute sparse and dense dots uniformly.
+                    let rank = (0..3).fold(0, |v, i| {
+                        v * 4 + [0, 2, 3, 1][((x >> i) & 1) + 2 * ((y >> i) & 1)]
+                    });
+                    rank * 100 < density.unwrap_or(50).min(100) * 64
+                }
+            };
+            pixels.extend_from_slice(if on { &fg } else { &bg });
+        }
+    }
+    Fill::Image {
+        width: 8,
+        height: 8,
+        rgba: pixels.into(),
+        repeat: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patterns_have_transparent_gaps_and_premultiplied_foreground() {
+        for name in crate::edit::PATTERNS {
+            let Fill::Image {
+                width,
+                height,
+                rgba,
+                repeat,
+            } = tile(name, [255, 0, 0, 128], [0; 4])
+            else {
+                panic!("not a tile")
+            };
+            assert_eq!((width, height, repeat), (8, 8, true));
+            assert!(
+                rgba.chunks_exact(4).any(|p| p == [128, 0, 0, 128]),
+                "{name}"
+            );
+            assert!(rgba.chunks_exact(4).any(|p| p == [0; 4]), "{name}");
+        }
+    }
+
+    #[test]
+    fn theme_gradient_uses_reference_color_and_physical_direction() {
+        let doc=roxmltree::Document::parse(r#"<theme><fillStyleLst><gradFill><gsLst><gs pos="0"><schemeClr val="phClr"/></gs><gs pos="100000"><srgbClr val="FFFFFF"/></gs></gsLst><lin ang="0"/></gradFill></fillStyleLst><fillRef idx="1"><srgbClr val="123456"/></fillRef></theme>"#).unwrap();
+        let root = doc.root_element();
+        let theme = Theme::new(root);
+        let Some(Fill::Linear { start, end, stops }) =
+            theme.styled_fill(root.child("fillRef"), Box2::new(20., 10., 100., 50.))
+        else {
+            panic!("lost gradient")
+        };
+        assert_eq!(start, (20., 35.));
+        assert_eq!(end, (120., 35.));
+        assert_eq!(stops[0].1, [18, 52, 86, 255]);
+    }
+
     #[test]
     fn picture_crop_alpha_and_repeat() {
         let mut bytes = Cursor::new(Vec::new());

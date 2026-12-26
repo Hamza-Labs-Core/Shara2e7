@@ -758,6 +758,7 @@ impl<'a> Writer<'a, '_> {
             let id = self.picture(bytes, *format);
             xml = xml.replace(NEW_PICTURE, &id);
         }
+        self.decorate_xml(&mut xml, el, Some(object))?;
         Ok(Piece { xml, same: None })
     }
 
@@ -779,6 +780,40 @@ impl<'a> Writer<'a, '_> {
         self.relate("image", part)
     }
 
+    // Run after adoption so a replacement picture belongs to this slide,
+    // and after geometry/text edits so their patches cannot overlap ours.
+    fn decorate_xml(
+        &mut self,
+        xml: &mut String,
+        el: &SlideElement,
+        source: Option<N>,
+    ) -> Result<()> {
+        let look = &el.appearance;
+        if *look == Default::default() {
+            return Ok(());
+        }
+        let mut wrapper = format!(r#"<x xmlns:a="{NS_A}" xmlns:p="{NS_P}" xmlns:r="{NS_R}""#);
+        if let Some(parent) = source.and_then(|s| s.parent()) {
+            for ns in parent.namespaces() {
+                if let Some(prefix) = ns.name().filter(|p| !matches!(*p, "xml" | "a" | "p" | "r")) {
+                    wrapper.push_str(&format!(r#" xmlns:{prefix}="{}""#, escape(ns.uri())));
+                }
+            }
+        }
+        let wrapped = format!("{wrapper}>{xml}</x>");
+        let doc = parse_text(&wrapped)?;
+        let object = doc
+            .root_element()
+            .children()
+            .find(Node::is_element)
+            .context("missing shape")?;
+        let picture = look
+            .picture()
+            .map(|(bytes, format)| self.picture(bytes, format));
+        *xml = content::decorate(&wrapped, object, look, picture.as_deref())?;
+        Ok(())
+    }
+
     fn new_element(&mut self, el: &'a SlideElement) -> Result<Piece> {
         let picture = match &el.kind {
             ElementKind::Image { bytes, format, .. } => Some(self.picture(bytes, *format)),
@@ -788,6 +823,7 @@ impl<'a> Writer<'a, '_> {
         self.numbers.insert(el.id, id.to_string());
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
+        self.decorate_xml(&mut xml, el, None)?;
         Ok(Piece { xml, same: None })
     }
 
@@ -1039,6 +1075,7 @@ fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
         && el.text_frame == was.text_frame
         && !el.rerouted()
+        && el.appearance == Default::default()
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

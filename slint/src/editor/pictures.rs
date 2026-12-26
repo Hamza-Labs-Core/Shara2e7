@@ -223,6 +223,27 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
 
     let shared = state.clone();
     let weak = ui.as_weak();
+    ui.on_fill_picture(move |path| {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        change(&ui, &shared, |s| {
+            let opacity = super::appearance::opacity(ui.get_fill_opacity().as_str())
+                .context("invalid opacity")?;
+            let picture = read(Path::new(path.as_str()))
+                .map_err(|_| anyhow::anyhow!("picture unavailable"))?;
+            s.decorate(shara2e7_core::edit::Decoration::Fill(
+                shara2e7_core::edit::Brush::Picture(
+                    picture.format,
+                    picture.bytes,
+                    opacity,
+                    ui.get_fill_tiled(),
+                ),
+            ))
+        })
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
     ui.on_use_picture(move |path, replace| {
         let Some(ui) = weak.upgrade() else {
             return false;
@@ -243,6 +264,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     ui.on_picture_chosen(move |path, replace, typed| {
         answered.set(false);
         let Some(ui) = weak.upgrade() else { return };
+        let fill=ui.get_picking()==4;
+        if fill {ui.set_picking(0);}
         if ui.get_modal() && (typed || !path.is_empty()) {
             // Nothing changes behind a question.
             ui.set_error(
@@ -256,10 +279,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return;
         }
         if typed {
-            ui.set_picking(if replace { 2 } else { 1 });
+            ui.set_picking(if fill {4} else if replace { 2 } else { 1 });
             ui.invoke_ask_path();
         } else if !path.is_empty() {
-            ui.invoke_use_picture(path, replace);
+            if fill {ui.invoke_fill_picture(path);}else{ui.invoke_use_picture(path, replace);}
         }
     });
     let weak = ui.as_weak();
@@ -267,6 +290,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let Some(ui) = weak.upgrade() else { return };
         // One dialog at a time.
         if asking.get() || !ready(&ui) {
+            if ui.get_picking() == 4 {
+                ui.set_picking(0);
+            }
             return;
         }
         asking.set(true);
