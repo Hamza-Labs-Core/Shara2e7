@@ -937,7 +937,7 @@ impl<'a> Writer<'a, '_> {
                     let to = (deck.key(), path.to_owned(), plain(n, "id").to_owned());
                     self.ties.push((to, self.adopted));
                 }
-                "ph" => patch.remove(n),
+                "ph" if crate::edit::footer::Slot::read(n.a("type")).is_none() => patch.remove(n),
                 _ => {}
             }
         }

@@ -408,3 +408,17 @@ fn a_part_of_one_item_is_only_its_letters() {
     control(&ui, "c");
     assert!(clipboard.0.borrow().is_none());
 }
+
+#[test]
+fn footer_panel_by_keyboard_and_accessible_names() {
+    let ui = window(&Memory::default(), "Body");
+    press(&ui, &[Key::Control.into(), Key::Shift.into(), "h".into()]);
+    settle();
+    click(&ui, "Slide number");
+    click(&ui, "Apply to this slide");
+    assert_eq!(saved(&ui)[0].plain_text(), "1");
+    ui.invoke_action(Command::Undo);
+    assert_eq!(saved(&ui)[0].plain_text(), "Body");
+    ui.invoke_action(Command::Redo);
+    assert_eq!(saved(&ui)[0].plain_text(), "1");
+}

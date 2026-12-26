@@ -319,6 +319,10 @@ impl<'a> Reader<'a> {
         });
         let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
         self.elements.push(SlideElement {
+            footer: chain
+                .0
+                .into_iter()
+                .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),
             id: 0,
             bounds,
             rotation_deg,
@@ -590,6 +594,8 @@ impl PptxSource {
         let drawn = deck.slide(index);
         let background = bg.map_or([255; 4], |bg| ground(&theme, bg));
         let opened = EditableSlide {
+            title_layout: layout_doc.root_element().a("type") == "title",
+            skip_title: false,
             id: 0,
             opened: None,
             advance_ms: crate::keep::show::advance(slide),
