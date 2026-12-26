@@ -538,12 +538,21 @@ impl<'a> Writer<'a, '_> {
                 .zip(&old)
                 .all(|(piece, n)| piece.same == Some(n.range().start));
         if !same {
-            let xml: String = pieces.into_iter().map(|piece| piece.xml).collect();
-            match (old.first(), old.last()) {
-                (Some(first), Some(last)) => {
-                    patch.replace(first.range().start..last.range().end, xml);
+            if pieces.len() == old.len() {
+                // Leave comments and whitespace between objects in place.
+                for (piece, node) in pieces.into_iter().zip(&old) {
+                    if piece.same != Some(node.range().start) {
+                        patch.replace(node.range(), piece.xml);
+                    }
                 }
-                _ => patch.insert(tree, &["extLst"], &xml),
+            } else {
+                let xml: String = pieces.into_iter().map(|piece| piece.xml).collect();
+                match (old.first(), old.last()) {
+                    (Some(first), Some(last)) => {
+                        patch.replace(first.range().start..last.range().end, xml);
+                    }
+                    _ => patch.insert(tree, &["extLst"], &xml),
+                }
             }
             if !self.names.contains_key(&Some("r".into())) {
                 patch.declare(root, Some("r"), NS_R);

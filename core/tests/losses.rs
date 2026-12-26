@@ -37,6 +37,24 @@ fn check(what: &str, package: Package, expected: &[(LossKind, &[usize])]) {
 }
 
 #[test]
+fn preview_cannot_replace_the_original_slide() {
+    let package = Package::plain().swap(
+        S2,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        r#"<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    let mut session = package.import_apart();
+    assert!(session.import_flattened());
+    let baseline = session.slides().to_vec();
+    session.set_slide_hidden(0, true).unwrap();
+    let bytes =
+        shara2e7_core::write::with_original_slides(&package.bytes(), &baseline, &session).unwrap();
+    assert_eq!(Package::read(&bytes).text(S2), package.text(S2));
+    session.set_slide_notes(0, "new".into()).unwrap();
+    assert!(!session.can_rewrite_original());
+}
+
+#[test]
 fn a_file_written_by_the_app_loses_nothing() {
     check("plain", Package::plain(), &[]);
 }

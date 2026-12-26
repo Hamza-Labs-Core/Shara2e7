@@ -7,7 +7,7 @@ use shara2e7_core::{
     edit::{DeckSession, ElementKind, SlideAspect, SlideLayoutKind, TextParagraph},
     loss::{Loss, LossKind, message},
     open,
-    write::write_pptx_bytes,
+    write::{write_pptm_bytes, write_pptx_bytes},
 };
 
 #[cfg(not(feature = "bundled-fonts"))]
@@ -477,6 +477,22 @@ fn macros_and_signatures_are_named_and_the_rest_stays() {
         "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
         "vbaProject.bin",
     );
+    let mut session = kept(&parts);
+    assert_eq!(unzip(&write_pptm_bytes(&session).unwrap()), parts);
+    assert!(
+        shara2e7_core::write::with_original_slides(&zip_up(&parts), session.slides(), &session)
+            .is_none()
+    );
+    session.set_slide_hidden(0, true).unwrap();
+    let edited = unzip(&write_pptm_bytes(&session).unwrap());
+    assert_ne!(edited[SLIDE], parts[SLIDE]);
+    for (path, bytes) in &parts {
+        if path != SLIDE {
+            assert_eq!(&edited[path], bytes, "{path}");
+        }
+    }
+    session.accept_pptm_losses();
+    assert_eq!(session.losses(), [whole(LossKind::Macros)]);
     let package = "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature";
     let signature = "application/vnd.openxmlformats-package.digital-signature";
     add(

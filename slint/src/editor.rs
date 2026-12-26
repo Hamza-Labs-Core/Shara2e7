@@ -766,10 +766,7 @@ impl State {
         rtl: bool,
     ) -> std::result::Result<Option<Refused>, SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
-            tracing::warn!(
-                path = %path.display(),
-                "refusing to save presentation inside managed installation directory"
-            );
+            tracing::warn!("refusing to save presentation inside managed installation directory");
             return Err(SaveFailure::InsideInstallDir);
         }
         if !path
@@ -793,7 +790,7 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let (bytes, retained) = self.packed().map_err(|_| SaveFailure::Other)?;
+        let (bytes, retained) = self.packed(false).map_err(|_| SaveFailure::Other)?;
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }

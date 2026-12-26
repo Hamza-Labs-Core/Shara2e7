@@ -36,7 +36,7 @@ pub(crate) use notes::{
     languages::{self, Languages},
     spoken,
 };
-pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
+pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, macro_enabled, parse, relations};
 pub(crate) use patch::{Patch, escape};
 pub(crate) use slide::same_texts;
 pub(crate) use worn::{Worn, line_of_theme, worn};
@@ -277,6 +277,14 @@ pub(crate) fn leading_to(session: &DeckSession, path: &str) -> Vec<LossKind> {
 /// The parts of a presentation, and what its edits have taken away. `away` has
 /// the slides that were left behind when these were copied.
 pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<Lost>)> {
+    build_for(session, away, false)
+}
+
+pub(crate) fn build_for(
+    session: &DeckSession,
+    away: &Places,
+    pptm: bool,
+) -> Result<(Parts, Vec<Lost>)> {
     let opened = session.origin.as_ref();
     let parts = match opened.and_then(Deck::parts) {
         Some(parts) => parts.clone(),
@@ -327,7 +335,7 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     package.moved = moved.map(|(_, name)| name.clone()).collect();
     guides::write(&mut package, &session.guides)?;
     let follow = show::write(&mut package, &session.show)?;
-    package.close(&names, follow)
+    package.close(&names, follow, pptm)
 }
 
 /// The layout of `deck` that is most like the one at `path` of another

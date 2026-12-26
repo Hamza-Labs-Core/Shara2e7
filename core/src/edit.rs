@@ -1465,6 +1465,24 @@ impl DeckSession {
         (slide.map(|slide| slide.id), lost.what.clone())
     }
 
+    /// A preview may be exported after confirmation, but must never take
+    /// the place of the original slide. Direct XML patches are still safe.
+    pub fn can_rewrite_original(&self) -> bool {
+        !self.losses.iter().any(|(kind, opened)| {
+            *kind == crate::loss::LossKind::Picture
+                && self.slides.iter().any(|s| s.opened == *opened)
+        })
+    }
+
+    /// Keep the warning for a future conversion to .pptx.
+    pub fn accept_pptm_losses(&mut self) {
+        let macros = self.losses.contains(&(crate::loss::LossKind::Macros, None));
+        self.accept_losses();
+        if macros {
+            self.losses.push((crate::loss::LossKind::Macros, None));
+        }
+    }
+
     /// The document is now a file without this content, so the next save has
     /// nothing more to say about it. A deleted slide that undo brings back does.
     pub fn accept_losses(&mut self) {

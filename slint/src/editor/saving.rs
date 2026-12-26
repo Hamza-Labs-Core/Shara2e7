@@ -2,7 +2,9 @@
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
 use crate::store::{Stop, replace};
-use shara2e7_core::write::{with_original_slides, write_bytes_atomic, write_pptx_bytes};
+use shara2e7_core::write::{
+    patch_original, write_bytes_atomic, write_pptm_bytes, write_pptx_bytes,
+};
 
 impl State {
     /// Whether Ctrl+S writes to the file as it was opened. Other formats, and
@@ -14,20 +16,21 @@ impl State {
                 .source
                 .as_ref()
                 .and_then(|path| path.extension())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
+                .is_some_and(|e| e.eq_ignore_ascii_case("pptx") || e.eq_ignore_ascii_case("pptm"))
     }
 
     /// The opened file with only the edited places changed.
-    fn kept(&self) -> Option<Vec<u8>> {
+    fn kept(&self, pptm: bool) -> Option<Vec<u8>> {
         let input = self.document.input()?;
-        with_original_slides(input, &self.baseline, &self.deck)
+        patch_original(input, &self.baseline, &self.deck, pptm)
     }
 
     /// The file to write, and whether it is the opened one with only the
     /// edited places changed.
-    pub fn packed(&self) -> Result<(Vec<u8>, bool)> {
-        Ok(match self.kept() {
+    pub fn packed(&self, pptm: bool) -> Result<(Vec<u8>, bool)> {
+        Ok(match self.kept(pptm) {
             Some(bytes) => (bytes, true),
+            None if pptm => (write_pptm_bytes(&self.deck)?, false),
             None => (write_pptx_bytes(&self.deck)?, false),
         })
     }
@@ -48,8 +51,11 @@ impl State {
 
     /// What the file loses when it is written again from the slides, one kind
     /// a line.
-    fn losses(&self, rtl: bool) -> String {
+    fn losses(&self, rtl: bool, pptm: bool) -> String {
         let mut losses = self.deck.losses();
+        if pptm {
+            losses.retain(|loss| loss.kind != shara2e7_core::loss::LossKind::Macros);
+        }
         for &kind in self.missing() {
             if losses.iter().all(|loss| loss.kind != kind) {
                 let slides = vec![];
@@ -78,11 +84,23 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(inside_install_dir(rtl).into());
             return;
         }
-        let Ok((bytes, kept)) = s.packed() else {
+        let pptm = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pptm"));
+        ui.set_macro_source(pptm);
+        if !s.deck.can_rewrite_original() && s.kept(pptm).is_none() {
+            tracing::info!(pptm, "offering a copy to protect original slide XML");
+            ui.set_copy_only(true);
+            ui.set_save_warning(if rtl {
+                "سيؤدي استبدال الملف إلى تحويل شرائح إلى صور وفقدان النصوص والعناصر القابلة للتحرير. احفظ نسخة للاحتفاظ بالأصل."
+            } else {
+                "Replacing this file would turn slides into pictures and lose editable text and objects. Save a copy to keep the original."
+            }.into());
+            return;
+        }
+        let Ok((bytes, kept)) = s.packed(pptm) else {
             ui.set_error(crate::store::failure(rtl).into());
             return;
         };
-        let mut loss = if kept { String::new() } else { s.losses(rtl) };
+        let mut loss = if kept { String::new() } else { s.losses(rtl, pptm) };
         if !loss.is_empty() {
             loss.insert_str(
                 0,
@@ -107,7 +125,11 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
                 if kept {
                     s.update_source();
                 } else {
-                    s.deck.accept_losses();
+                    if pptm {
+                        s.deck.accept_pptm_losses();
+                    } else {
+                        s.deck.accept_losses();
+                    }
                     ui.set_flattened(false);
                 }
                 s.deck.mark_clean();
@@ -129,8 +151,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {
         let s = shared.borrow();
-        let losses = s.losses(rtl);
-        if losses.is_empty() || s.kept().is_some() {
+        let losses = s.losses(rtl, false);
+        if losses.is_empty() || s.kept(false).is_some() {
             return Default::default();
         }
         losses.into()
