@@ -280,6 +280,9 @@ fn arabic_names_and_arrows_that_are_not_mirrored() {
 
 fn appearance(rtl: bool) {
     let ui = window(rtl);
+    // The accessibility lookup skips controls clipped by the inspector.
+    // Leave room below the swatches for the expanded gradient controls.
+    ui.window().set_size(PhysicalSize::new(1440, 3000));
     ui.invoke_action(Command::Rounded);
     ui.set_inspector_open(true);
     settle();
