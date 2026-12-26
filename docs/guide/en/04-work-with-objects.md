@@ -33,7 +33,7 @@ An arrow keeps its direction when you work in Arabic. To turn it around, [flip i
 - Or drag a picture file onto the window.
 - Or copy a picture, or a picture file, and press <kbd>Ctrl+V</kbd>.
 
-PNG, JPEG, GIF, BMP and WebP files work. A very large picture is made smaller: one that is wider or taller than 2933 pixels, or over 4 MB. A moving GIF stands still in Shara2e7.
+You can insert PNG, JPEG, GIF, BMP, WebP, TIFF, SVG, EMF and WMF pictures. Animated GIFs appear still. For a raster picture over 2933 pixels on either side or a file over 4 MB, choose **Make smaller** to store a reduced copy or **Cancel** to skip it. The original file stays unchanged. To recover full resolution later, replace the picture from that file.
 
 ## Select an object
 
@@ -108,6 +108,12 @@ Select the picture. These are under **Picture** in the inspector.
 
 - **Crop** cuts away the edges. You can also double-click the picture. Drag a handle to cut, or drag inside the frame to move the picture behind it. Press <kbd>Enter</kbd> or <kbd>Esc</kbd> to finish. You can also type how much to cut from each edge, in percent.
 - **Remove crop** brings back the whole picture. The parts you cut away stay in the file.
+- **Crop to oval** clips the picture to an ellipse. Choose it again for a rectangle. Use a square frame for a circle.
+- Under **Adjust picture**, enter **Brightness**, **Contrast** and **Saturation** changes from −100 to 100%. Set **Transparency** from 0% (opaque) to 100% (invisible). Set **Border width** from 0 to 100 pixels. Zero removes the border.
+- Choose **Grayscale** or **Sepia** to recolor the picture. Choose the same option again to restore its colors.
+- **Remove plain background** makes every pixel matching the original upper left corner transparent, including matching areas inside the subject. Choose it again to restore them.
+- **Reset picture** restores the full picture and removes all adjustments in one step. You can undo it. The PPTX keeps the inserted picture separately from the crop and effects so you can reset it in PowerPoint too.
+- Use <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> to reach a labeled field or button. Press <kbd>Enter</kbd> to apply a number or activate a button. Left and right refer to the visible edges in both languages.
 - **Replace picture** puts another picture in the same place.
 - **Description** is what a screen reader says about the picture.
 
