@@ -153,6 +153,7 @@ impl State {
         };
         ui.set_count(original.deck.len() as i32);
         ui.set_current(self.index as i32);
+        ui.set_comment_count(0);
         ui.set_dirty(false);
         ui.set_can_undo(false);
         ui.set_can_redo(false);

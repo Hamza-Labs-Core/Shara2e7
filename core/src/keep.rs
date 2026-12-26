@@ -91,6 +91,7 @@ impl ThemeCell {
 
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
+    pub(crate) comment_count: OnceLock<usize>,
     pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,

@@ -602,6 +602,7 @@ impl PptxSource {
             background,
             elements,
             origin: Origin::of(SlideOrigin {
+                comment_count: Default::default(),
                 theme: Default::default(),
                 deck: deck.clone(),
                 path: path.into(),
