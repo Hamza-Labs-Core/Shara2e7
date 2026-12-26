@@ -70,6 +70,149 @@ impl Crop {
     }
 }
 
+impl ImageFormat {
+    pub(crate) fn vector(self) -> bool {
+        matches!(self, Self::Svg | Self::Emf | Self::Wmf)
+    }
+
+    /// Resolve only embedded images. A presentation must never read paths from SVG.
+    pub(crate) fn rasterize(self, bytes: &[u8]) -> Result<DynamicImage> {
+        use resvg::{tiny_skia, usvg};
+        ensure!(bytes.len() <= MAX_IMAGE_BYTES, "vector image too large");
+        let rendered;
+        let xml = if self == Self::Svg {
+            std::str::from_utf8(bytes)?
+        } else {
+            let mut options = metafile::RenderOptions::default();
+            options.limits.max_svg_bytes = 16 * 1024 * 1024;
+            options.limits.max_pixels = 16_777_216;
+            rendered = metafile::to_svg(bytes, options)?;
+            &rendered.svg
+        };
+        let mut options = usvg::Options::default();
+        #[cfg(feature = "bundled-fonts")]
+        if xml.contains("<text") {
+            for family in ["Carlito", "Noto Naskh Arabic"] {
+                let face = nosos_text::Font::resolve(family, false, false).face();
+                options
+                    .fontdb_mut()
+                    .load_font_data(face.raw_face().data.to_vec());
+            }
+            options.font_family = "Carlito".into();
+            options.fontdb_mut().set_sans_serif_family("Carlito");
+        }
+        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+        let tree = usvg::Tree::from_str(xml, &options)?;
+        let size = tree.size();
+        let scale = (LONG_EDGE as f32 / size.width().max(size.height())).min(1.);
+        let (w, h) = (
+            (size.width() * scale).round().max(1.) as u32,
+            (size.height() * scale).round().max(1.) as u32,
+        );
+        let mut map = tiny_skia::Pixmap::new(w, h).context("vector dimensions")?;
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut map.as_mut(),
+        );
+        let mut pixels = map.take();
+        for p in pixels.as_chunks_mut::<4>().0 {
+            let a = u16::from(p[3]);
+            if a != 0 && a != 255 {
+                for c in &mut p[..3] {
+                    *c = ((u16::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        Ok(image::RgbaImage::from_raw(w, h, pixels)
+            .context("vector pixels")?
+            .into())
+    }
+
+    pub fn decode(self, bytes: &[u8]) -> Result<DynamicImage> {
+        if self.vector() {
+            self.rasterize(bytes)
+        } else {
+            Ok(image::load_from_memory(bytes)?)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Recolor {
+    #[default]
+    Original,
+    Grayscale,
+    Duotone([u8; 3], [u8; 3]),
+}
+
+/// Signed percentage changes, except transparency (0 to 100) and border (slide pixels).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureEffects {
+    pub brightness: i16,
+    pub contrast: i16,
+    pub saturation: i16,
+    pub transparency: u8,
+    pub recolor: Recolor,
+    pub background: Option<[u8; 3]>,
+    pub oval: bool,
+    pub border: u8,
+    pub border_color: [u8; 3],
+}
+
+impl PictureEffects {
+    pub(super) fn validate(self) -> Result<()> {
+        ensure!(
+            [self.brightness, self.contrast, self.saturation]
+                .into_iter()
+                .all(|v| (-100..=100).contains(&v))
+                && self.transparency <= 100
+                && self.border <= 100,
+            "picture adjustment out of range"
+        );
+        Ok(())
+    }
+
+    pub fn adjust(self, p: &mut [u8; 4]) {
+        let original = [p[0], p[1], p[2]];
+        if self.background == Some(original) {
+            p[3] = 0;
+        }
+        p[3] = (u16::from(p[3]) * u16::from(100u8.saturating_sub(self.transparency)) + 50)
+            .div_euclid(100) as u8;
+        if self.brightness == 0
+            && self.contrast == 0
+            && self.saturation == 0
+            && self.recolor == Recolor::Original
+        {
+            return;
+        }
+        let mut channels = original.map(|v| {
+            ((f32::from(v) - 127.5) * (1. + f32::from(self.contrast) / 100.)
+                + 127.5
+                + f32::from(self.brightness) * 2.55)
+                .clamp(0., 255.)
+        });
+        if self.saturation != 0 {
+            let [h, s, l] = crate::paint::hsl(channels.map(|v| v / 255.));
+            channels =
+                crate::paint::rgb([h, (s + f32::from(self.saturation) / 100.).clamp(0., 1.), l])
+                    .map(|v| v * 255.);
+        }
+        let gray = channels[0] * 0.299 + channels[1] * 0.587 + channels[2] * 0.114;
+        for i in 0..3 {
+            p[i] = match self.recolor {
+                Recolor::Original => channels[i],
+                Recolor::Grayscale => gray,
+                Recolor::Duotone(a, b) => {
+                    f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * gray / 255.
+                }
+            }
+            .round() as u8;
+        }
+    }
+}
+
 /// A picture that is ready to go on a slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
@@ -80,13 +223,41 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Read a picture file. It is kept byte for byte when a slide can hold it;
-    /// a larger one is made smaller, one stored on its side is turned, and a
-    /// format PowerPoint does not read is converted.
+    /// Whether importing a raster file would reduce its dimensions or recompress it.
+    pub fn needs_reduction(bytes: &[u8]) -> bool {
+        if ImageFormat::of(bytes).is_none_or(ImageFormat::vector) {
+            return false;
+        }
+        bytes.len() > KEEP_BYTES
+            || image::ImageReader::new(Cursor::new(bytes))
+                .with_guessed_format()
+                .ok()
+                .and_then(|r| r.into_dimensions().ok())
+                .is_some_and(|(w, h)| w.max(h) > LONG_EDGE)
+    }
+
+    pub fn large_bitmap(width: usize, height: usize) -> bool {
+        width.max(height) > LONG_EDGE as usize
+    }
+
+    /// Read a picture file, orienting and reducing large raster images.
+    /// Interactive callers should ask before reduction using `needs_reduction`.
     pub fn read(bytes: &[u8]) -> std::result::Result<Self, PictureError> {
         use PictureError::*;
         if bytes.len() > MAX_PICTURE_FILE_BYTES {
             return Err(TooLarge);
+        }
+        if let Some(format) = ImageFormat::of(bytes).filter(|f| f.vector()) {
+            if bytes.len() > MAX_IMAGE_BYTES {
+                return Err(TooLarge);
+            }
+            let img = format.rasterize(bytes).map_err(|_| Damaged)?;
+            return Ok(Self {
+                format,
+                bytes: bytes.into(),
+                width: img.width(),
+                height: img.height(),
+            });
         }
         let mut reader = image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
@@ -117,6 +288,8 @@ impl Picture {
             image::ImageFormat::Jpeg => Some(ImageFormat::Jpeg),
             image::ImageFormat::Gif => Some(ImageFormat::Gif),
             image::ImageFormat::Bmp => Some(ImageFormat::Bmp),
+            image::ImageFormat::WebP => Some(ImageFormat::WebP),
+            image::ImageFormat::Tiff => Some(ImageFormat::Tiff),
             _ => None,
         };
         if let Some(format) = kept
@@ -245,6 +418,7 @@ impl DeckSession {
                 bytes: picture.bytes,
                 alt: String::new(),
                 crop: Crop::default(),
+                effects: Default::default(),
                 lock_ratio: true,
             },
         )
@@ -269,6 +443,7 @@ impl DeckSession {
             format,
             bytes,
             alt,
+            effects,
             crop,
             ..
         } = &mut el.kind
@@ -276,6 +451,7 @@ impl DeckSession {
             *format = picture.format;
             *bytes = picture.bytes;
             alt.clear();
+            *effects = PictureEffects::default();
             *crop = Crop::default();
         }
         self.trim_history();
@@ -313,9 +489,52 @@ impl DeckSession {
 
     /// Set the four cuts. What stays visible keeps its size and its place.
     pub fn set_picture_crop(&mut self, slide_index: usize, id: u64, next: Crop) -> Result<()> {
+        self.set_crop_and_effects(slide_index, id, next, None)
+    }
+
+    pub fn reset_picture(&mut self, slide_index: usize, id: u64) -> Result<()> {
+        self.set_crop_and_effects(
+            slide_index,
+            id,
+            Crop::default(),
+            Some(PictureEffects::default()),
+        )
+    }
+
+    pub fn set_picture_effects(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        effects: PictureEffects,
+    ) -> Result<()> {
+        let crop = self.picture(slide_index, id)?.1;
+        self.set_crop_and_effects(slide_index, id, crop, Some(effects))
+    }
+
+    fn set_crop_and_effects(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        next: Crop,
+        change: Option<PictureEffects>,
+    ) -> Result<()> {
         let (el, crop) = self.picture(slide_index, id)?;
+        let ElementKind::Image { effects: old, .. } = el.kind else {
+            bail!("not a picture")
+        };
+        let effects = change.unwrap_or(old);
+        effects.validate()?;
         ensure!(next.valid(), "nothing left of the picture");
         if next == crop {
+            if effects != old {
+                self.push_undo();
+                if let ElementKind::Image {
+                    effects: current, ..
+                } = &mut self.slides[slide_index].element_mut(id)?.kind
+                {
+                    *current = effects;
+                }
+            }
             return Ok(());
         }
         let b = el.bounds;
@@ -344,7 +563,13 @@ impl DeckSession {
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
         el.bounds = bounds;
-        if let ElementKind::Image { crop, .. } = &mut el.kind {
+        if let ElementKind::Image {
+            crop,
+            effects: style,
+            ..
+        } = &mut el.kind
+        {
+            *style = effects;
             *crop = next;
         }
         Ok(())
@@ -478,6 +703,10 @@ pub(super) fn drawn_pixels(w: u32, h: u32) -> u64 {
 }
 
 pub(super) fn image_pixels(bytes: &[u8]) -> Result<u64> {
+    if let Some(format) = ImageFormat::of(bytes).filter(|f| f.vector()) {
+        let img = format.rasterize(bytes)?;
+        return Ok(drawn_pixels(img.width(), img.height()));
+    }
     let (w, h) = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .context("inspect slide image dimensions")?

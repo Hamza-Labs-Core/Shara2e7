@@ -110,6 +110,7 @@ fn a_presentation_that_is_too_large_to_save_still_has_a_copy() {
         bytes: png.into_inner().into(),
         alt: "Noise".into(),
         crop: Default::default(),
+        effects: Default::default(),
         lock_ratio: true,
     };
     session
