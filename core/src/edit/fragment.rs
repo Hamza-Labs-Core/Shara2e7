@@ -371,6 +371,7 @@ impl DeckSession {
             hidden: false,
             background: slide.background,
             notes: String::new(),
+            formatted_notes: None,
             elements: slide.lift(ids),
             // Titles and lists take their place and look from the slide.
             origin: slide.origin.clone(),
@@ -544,6 +545,7 @@ impl DeckSession {
                         let at = s.add_slide(Some(index + i), SlideLayoutKind::Blank, false)?;
                         s.set_slide_background(at, slide.background)?;
                         s.set_slide_notes(at, slide.notes)?;
+                        s.slides[at].formatted_notes = slide.formatted_notes;
                         s.set_slide_hidden(at, slide.hidden)?;
                         s.slides[at].fade = slide.fade;
                         s.slides[at].advance_ms = slide.advance_ms;
