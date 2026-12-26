@@ -595,9 +595,7 @@ fn a_strict_file_is_never_written_anew_in_silence() {
     save("from-strict.pptx", &s);
 }
 
-#[test]
-fn one_unusual_slide_is_named_and_the_others_are_kept() {
-    use LossKind::*;
+fn alternate_slide_prefix() -> Parts {
     let mut parts = file(&pages());
     // The first slide has a link to this one.
     let path = "ppt/slides/slide5.xml";
@@ -606,6 +604,36 @@ fn one_unusual_slide_is_named_and_the_others_are_kept() {
         .replace("</p:", "</q:")
         .replace("xmlns:p=", "xmlns:q=");
     parts.insert(path.into(), xml.into_bytes());
+    parts
+}
+
+#[test]
+fn alternate_slide_prefix_keeps_the_table_and_its_incoming_link() {
+    let parts = alternate_slide_prefix();
+    let s = kept(&parts);
+    assert_eq!(s.losses(), []);
+    let saved = save("alternate-prefix.pptx", &s);
+    let reopened = kept(&saved);
+    assert!(matches!(
+        reopened.slides()[4].elements[0].kind,
+        ElementKind::Table { .. }
+    ));
+    let rels = "ppt/slides/_rels/slide1.xml.rels";
+    assert_eq!(saved[rels], parts[rels]);
+    assert_eq!(saved[SLIDE], parts[SLIDE]);
+}
+
+#[test]
+fn conflicting_slide_prefix_is_named_and_the_others_are_kept() {
+    use LossKind::*;
+    let mut parts = alternate_slide_prefix();
+    // The writer cannot use its standard prefix for new objects here.
+    swap(
+        &mut parts,
+        "ppt/slides/slide5.xml",
+        "<q:sld ",
+        r#"<q:sld xmlns:p="urn:other" "#,
+    );
     let (_, mut s) = read(&parts);
     for (i, slide) in s.slides().iter().enumerate() {
         assert_eq!(slide.is_kept(), i != 4, "slide {}", i + 1);
