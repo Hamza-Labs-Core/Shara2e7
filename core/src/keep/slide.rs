@@ -477,7 +477,12 @@ impl<'a> Writer<'a, '_> {
             s.push_str(&piece.xml);
         }
         s.push_str("</p:spTree></p:cSld>");
-        if slide.fade {
+        if let Some(ms) = slide.advance_ms {
+            let effect = if slide.fade { "<p:fade/>" } else { "" };
+            s.push_str(&format!(
+                r#"<p:transition advTm="{ms}">{effect}</p:transition>"#
+            ));
+        } else if slide.fade {
             s.push_str("<p:transition><p:fade/></p:transition>");
         }
         s.push_str("</p:sld>");
@@ -508,6 +513,7 @@ impl<'a> Writer<'a, '_> {
         let content = root.child("cSld");
         let tree = content.child("spTree");
         ensure!(tree.is_element(), "missing slide artwork");
+        super::show::timing(&mut patch, root, slide.advance_ms);
         if slide.hidden != origin.hidden {
             patch.attr(root, "show", slide.hidden.then_some("0"));
         }

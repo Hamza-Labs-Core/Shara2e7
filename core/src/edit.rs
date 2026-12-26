@@ -1050,6 +1050,7 @@ impl SlideElement {
 pub struct EditableSlide {
     /// A simple fade has no references to shapes, media or other slides.
     pub fade: bool,
+    pub advance_ms: Option<u32>,
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
     pub opened: Option<usize>,
@@ -1119,6 +1120,7 @@ fn missed(number: u64) -> (Option<u64>, String) {
 
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
+    show: ShowSettings,
     slides: Vec<EditableSlide>,
     guides: Vec<Guide>,
     revision: u64,
@@ -1127,9 +1129,23 @@ struct DeckSnapshot {
 
 pub(crate) type Groups = HashMap<u64, Arc<GroupOrigin>>;
 
+/// One-based inclusive slide range, or a presentation custom show ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShowSettings {
+    pub looping: bool,
+    pub kiosk: bool,
+    pub manual: bool,
+    pub no_animation: bool,
+    pub no_narration: bool,
+    pub range: Option<(usize, usize)>,
+    pub custom: Option<u32>,
+    pub pen: Option<u32>,
+}
+
 /// Stateful slide-deck editing session with bounded undo/redo history.
 #[derive(Clone)]
 pub struct DeckSession {
+    pub(crate) show: ShowSettings,
     width: f32,
     height: f32,
     slides: Vec<EditableSlide>,
@@ -1183,6 +1199,7 @@ impl DeckSession {
         copy.next_id = self.next_id;
         copy.origin = self.origin.clone();
         copy.guides = self.guides.clone();
+        copy.show = self.show.clone();
         copy.group_origins = self.group_origins.clone();
         Ok(copy)
     }
@@ -1195,6 +1212,7 @@ impl DeckSession {
             height: self.height,
             slides: self.slides.clone(),
             guides: self.guides.clone(),
+            show: self.show.clone(),
             next_id: self.next_id,
             revision: self.revision,
             next_revision: self.next_revision,
@@ -1311,6 +1329,7 @@ impl DeckSession {
                 }
                 let new = &mut session.slides[i];
                 new.fade = opened.slide.fade;
+                new.advance_ms = opened.slide.advance_ms;
                 new.background = opened.slide.background;
                 new.elements = opened.slide.elements;
                 new.resolve_connections();
@@ -1328,6 +1347,7 @@ impl DeckSession {
             let paper = session.slides[i].background;
             let mut place = |source: EditableSlide| -> Result<()> {
                 session.slides[i].fade = source.fade;
+                session.slides[i].advance_ms = source.advance_ms;
                 session.set_slide_background(i, source.background)?;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
@@ -1349,6 +1369,7 @@ impl DeckSession {
                 session.slides[i].elements.clear();
                 session.slides[i].background = paper;
                 session.slides[i].fade = false;
+                session.slides[i].advance_ms = deck.advance_ms(i);
                 (media, remaining_text) = room;
                 // The picture stays as it is, so it waits for the right fonts.
                 crate::fonts::wait_for_fonts();
@@ -1369,6 +1390,7 @@ impl DeckSession {
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
             session.guides = crate::keep::guides(parts);
+            session.show = crate::keep::show::read(parts);
         }
         session.importing = false;
         session.import_flattened = held.contains(&Held::Picture);
@@ -1463,6 +1485,7 @@ impl DeckSession {
             height,
             slides: Vec::new(),
             guides: Guides::default(),
+            show: ShowSettings::default(),
             next_id: 1,
             revision: 0,
             next_revision: 1,
@@ -1541,6 +1564,7 @@ impl DeckSession {
             }
         }
         self.slides = prev.slides;
+        self.show = prev.show;
         self.guides.lines = prev.guides;
         self.revision = prev.revision;
         self.trim_history();
@@ -1563,6 +1587,7 @@ impl DeckSession {
             }
         }
         self.slides = next.slides;
+        self.show = next.show;
         self.guides.lines = next.guides;
         self.revision = next.revision;
         self.trim_history();
@@ -1654,6 +1679,48 @@ impl DeckSession {
         let mut slide = self.slides.remove(from);
         slide.moved = true;
         self.slides.insert(to, slide);
+        Ok(())
+    }
+
+    pub fn show_settings(&self) -> &ShowSettings {
+        &self.show
+    }
+
+    /// Apply a rehearsal (or a single slide edit) in one undo step.
+    pub fn set_show(&mut self, show: ShowSettings, times: &[(usize, Option<u32>)]) -> Result<()> {
+        ensure!(
+            times.iter().all(|(i, _)| *i < self.slides.len()),
+            "invalid slide"
+        );
+        ensure!(show.pen.is_none_or(|rgb| rgb <= 0xffffff), "invalid pen");
+        ensure!(
+            show.range.is_none() || show.custom.is_none(),
+            "choose a range or custom show"
+        );
+        if show.custom != self.show.custom
+            && let Some(id) = show.custom
+        {
+            ensure!(
+                self.origin.as_ref().is_some_and(|d| d.has_custom_show(id)),
+                "unknown custom show"
+            );
+        }
+        if show.range != self.show.range
+            && let Some((a, b)) = show.range
+        {
+            ensure!(
+                a >= 1 && a <= b && b <= self.slides.len() && show.custom.is_none(),
+                "invalid range"
+            );
+        }
+        if self.show == show && times.iter().all(|(i, t)| self.slides[*i].advance_ms == *t) {
+            return Ok(());
+        }
+        self.push_undo();
+        self.show = show;
+        for &(i, t) in times {
+            self.slides[i].advance_ms = t;
+        }
         Ok(())
     }
 
@@ -2360,6 +2427,7 @@ impl DeckSession {
             }
         }
         EditableSlide {
+            advance_ms: None,
             fade: false,
             id: slide_id,
             opened: None,
@@ -2418,6 +2486,7 @@ impl DeckSession {
         DeckSnapshot {
             slides: self.slides.clone(),
             guides: self.guides.lines.clone(),
+            show: self.show.clone(),
             revision: self.revision,
             bytes,
         }

@@ -30,7 +30,7 @@ pub use editor::{
 };
 
 use anyhow::Result;
-use shara2e7_core::{Deck, Slide};
+use shara2e7_core::Slide;
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -47,22 +47,6 @@ pub fn document_fonts() -> anyhow::Result<()> {
 pub fn image(slide: &Slide, edge: u32) -> Result<Image> {
     let buffer = buffer(slide, edge)?;
     Ok(Image::from_rgba8_premultiplied(buffer))
-}
-fn next(deck: &Deck, from: i32, delta: i32, skip: bool) -> Option<i32> {
-    let mut i = from;
-    if delta == 0 {
-        return None;
-    }
-    let len = deck.len();
-    loop {
-        i = i.checked_add(delta.signum())?;
-        if i < 0 || (i as usize) >= len {
-            return None;
-        }
-        if !skip || !deck.is_hidden(i as usize) {
-            return Some(i);
-        }
-    }
 }
 fn secondary<T: PartialEq>(current: Option<T>, mut monitors: impl Iterator<Item = T>) -> Option<T> {
     let here = current?;

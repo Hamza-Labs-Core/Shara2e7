@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::opened::{Page, Target};
 use super::*;
-use shara2e7_core::{Slide, edit::EditableSlide};
+use shara2e7_core::{
+    Slide,
+    edit::{EditableSlide, ShowSettings},
+};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -10,7 +13,7 @@ use std::{
         atomic::{AtomicI32, AtomicU32, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // Only the wakeup crosses the channel. Replacing the slot drops the old
@@ -444,7 +447,129 @@ pub(super) fn install(
     presenter(ui, state)
 }
 
+fn options(ui: &EditorWindow, state: &SharedState) {
+    let host = ui.as_weak();
+    let shared = state.clone();
+    ui.on_load_show(move || {
+        let Some(ui) = host.upgrade() else { return };
+        let s = shared.borrow();
+        let o = s.deck.show_settings();
+        let slides = o
+            .custom
+            .map(|id| format!("#{id}"))
+            .or_else(|| o.range.map(|(a, b)| format!("{a}-{b}")))
+            .unwrap_or_default();
+        ui.set_options(crate::ShowOptions {
+            looping: o.looping,
+            kiosk: o.kiosk,
+            manual: o.manual,
+            no_animation: o.no_animation,
+            no_narration: o.no_narration,
+            slides: slides.into(),
+            pen: o.pen.map(|v| format!("{v:06X}")).unwrap_or_default().into(),
+            seconds: s
+                .deck
+                .slide(s.index)
+                .and_then(|page| page.advance_ms)
+                .map(|v| (v as f64 / 1000.).to_string())
+                .unwrap_or_default()
+                .into(),
+        });
+    });
+    let host = ui.as_weak();
+    let shared = state.clone();
+    ui.on_apply_show(move || {
+        let Some(ui) = host.upgrade() else {
+            return false;
+        };
+        if ui.get_read_only()
+            || ui.get_presenting()
+            || ui.get_update_installing()
+            || !ui.invoke_flush()
+        {
+            return false;
+        }
+        let input = ui.get_options();
+        update(&ui, &shared, false, |s| {
+            let mut o = ShowSettings {
+                looping: input.looping,
+                kiosk: input.kiosk,
+                manual: input.manual,
+                no_animation: input.no_animation,
+                no_narration: input.no_narration,
+                ..Default::default()
+            };
+            let slides = input.slides.trim();
+            if let Some(id) = slides.strip_prefix('#') {
+                o.custom = Some(id.parse()?);
+            } else if !slides.is_empty() {
+                let (a, b) = slides.split_once('-').context("invalid range")?;
+                o.range = Some((a.trim().parse()?, b.trim().parse()?));
+            }
+            let pen = input.pen.trim().trim_start_matches('#');
+            if !pen.is_empty() {
+                ensure!(pen.len() == 6, "invalid colour");
+                o.pen = Some(u32::from_str_radix(pen, 16)?);
+            }
+            let seconds = input.seconds.trim();
+            let time = if seconds.is_empty() {
+                None
+            } else {
+                let ms = (seconds.parse::<f64>()? * 1000.).round();
+                ensure!((0.0..=u32::MAX as f64).contains(&ms), "invalid time");
+                Some(ms as u32)
+            };
+            s.deck.set_show(o, &[(s.index, time)])?;
+            tracing::debug!("show settings applied");
+            Ok(())
+        })
+    });
+}
+
+struct Stopwatch {
+    since: Instant,
+    total: Duration,
+    page: Duration,
+    paused: bool,
+}
+impl Stopwatch {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            total: Duration::ZERO,
+            page: Duration::ZERO,
+            paused: false,
+        }
+    }
+    fn tick(&mut self, now: Instant) {
+        if !self.paused {
+            let d = now.duration_since(self.since);
+            self.total += d;
+            self.page += d;
+        }
+        self.since = now;
+    }
+    fn reset(&mut self) {
+        self.since = Instant::now();
+        self.page = Duration::ZERO;
+    }
+    fn due(&self, delay: Option<Duration>) -> bool {
+        !self.paused && delay.is_some_and(|d| self.page >= d)
+    }
+    fn display(t: Duration) -> SharedString {
+        let sec = t.as_secs();
+        format!("{:02}:{:02}", sec / 60, sec % 60).into()
+    }
+}
+
 struct Show {
+    order: Vec<usize>,
+    position: usize,
+    settings: ShowSettings,
+    watch: Stopwatch,
+    rehearsal: bool,
+    times: HashMap<usize, Option<u32>>,
+    delay: Option<Duration>,
     deck: Deck,
     /// The opened slides to draw in place of those of `deck`.
     original: Vec<Option<(Deck, usize)>>,
@@ -452,6 +577,25 @@ struct Show {
 }
 
 impl Show {
+    fn record(&mut self) {
+        if self.rehearsal {
+            self.watch.tick(Instant::now());
+            self.times.insert(
+                self.index as usize,
+                Some(self.watch.page.as_millis().clamp(1, u32::MAX as u128) as u32),
+            );
+        }
+    }
+    fn following(&self) -> Option<usize> {
+        if self.position + 1 < self.order.len() {
+            Some(self.position + 1)
+        } else if self.settings.looping && !self.rehearsal {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
     fn slide(&self, index: i32) -> Result<Arc<Slide>> {
         match self.original.get(index as usize) {
             Some(Some((deck, at))) => deck.slide(*at),
@@ -469,7 +613,7 @@ impl Show {
     ) -> Result<()> {
         let page = self.slide(index)?;
         let frame = image(&page, 2048)?;
-        let following = next(&self.deck, index, 1, true);
+        let following = self.following().map(|p| self.order[p] as i32);
         let preview = if let Some(i) = following {
             let page = self.slide(i)?;
             image(&page, 480)?
@@ -483,6 +627,15 @@ impl Show {
         s.sync(ui);
         drop(s);
         self.index = index;
+        self.delay = if self.rehearsal || self.settings.manual {
+            None
+        } else {
+            self.deck
+                .advance_ms(index as usize)
+                .map(|v| Duration::from_millis(v as u64))
+        };
+        self.watch.reset();
+        ui.set_slide_time("00:00".into());
         ui.set_epoch(ui.get_epoch().wrapping_add(1));
         ui.set_frame(frame.clone());
         ui.set_night_frame(Image::default());
@@ -494,6 +647,7 @@ impl Show {
 }
 
 fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
+    options(ui, &state);
     let audience = Audience::new()?;
     let show = Rc::new(RefCell::new(None::<Show>));
     let weak = audience.as_weak();
@@ -506,21 +660,31 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         };
         let mut guard = active.borrow_mut();
         let Some(show) = guard.as_mut() else { return };
-        let from = if !boundary {
-            show.index
-        } else if step > 0 {
-            -1
-        } else {
-            show.deck.len() as i32
-        };
-        // No step draws the same slide again.
-        let to = match step {
-            0 => Some(from),
-            _ => next(&show.deck, from, step, true),
-        };
-        if let Some(i) = to
-            && show.display(&win, &ui, &shared, i).is_err()
+        // Step 0 comes from the presentation timer.
+        if !show.rehearsal
+            && ((step != 0 && show.settings.kiosk)
+                || (step == 2 && !show.deck.click_advances(show.index as usize)))
         {
+            return;
+        }
+        let to = if boundary {
+            Some(if step > 0 { 0 } else { show.order.len() - 1 })
+        } else if step < 0 {
+            show.position.checked_sub(1)
+        } else {
+            show.following()
+        };
+        let Some(pos) = to else {
+            if step == 0 {
+                drop(guard);
+                ui.invoke_end_show();
+            }
+            return;
+        };
+        show.record();
+        show.position = pos;
+        let i = show.order[pos] as i32;
+        if show.display(&win, &ui, &shared, i).is_err() {
             drop(guard);
             ui.invoke_end_show();
             ui.set_error("تعذّر العرض · Presentation failed".into());
@@ -535,14 +699,24 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         if ui.get_update_installing() {
             return;
         }
+        if active
+            .borrow()
+            .as_ref()
+            .is_some_and(|show| show.rehearsal || show.settings.kiosk)
+        {
+            return;
+        }
         let target = shared.borrow().target(x, y);
         match target {
             Some(Target::Slide(i)) if ui.get_presenting() => {
                 let mut guard = active.borrow_mut();
                 if let (Some(show), Some(win)) = (guard.as_mut(), weak.upgrade())
-                    && !show.deck.is_hidden(i)
-                    && show.display(&win, &ui, &shared, i as i32).is_err()
+                    && let Some(pos) = show.order.iter().position(|v| *v == i)
                 {
+                    show.position = pos;
+                    if show.display(&win, &ui, &shared, i as i32).is_ok() {
+                        return;
+                    }
                     drop(guard);
                     ui.invoke_end_show();
                     ui.set_error("تعذّر العرض · Presentation failed".into());
@@ -561,6 +735,12 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 ),
             },
             None => {}
+        }
+    });
+    let host = ui.as_weak();
+    audience.on_rehearsal(move |action| {
+        if let Some(ui) = host.upgrade() {
+            ui.invoke_rehearsal(action);
         }
     });
     let host = ui.as_weak();
@@ -603,10 +783,47 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             win.set_frame(Image::default());
         }
         if let Some(ui) = host.upgrade() {
+            ui.set_rehearsing(false);
+            ui.set_paused(false);
             ui.set_presenting(false);
             ui.set_preview(Image::default());
             ui.set_following(-1);
             ui.invoke_refresh();
+        }
+    });
+    let host = ui.as_weak();
+    let active = show.clone();
+    let shared = state.clone();
+    ui.on_rehearsal(move |action| {
+        let Some(ui) = host.upgrade() else { return };
+        let mut guard = active.borrow_mut();
+        let Some(show) = guard.as_mut().filter(|s| s.rehearsal) else {
+            return;
+        };
+        show.watch.tick(Instant::now());
+        match action {
+            0 => {
+                show.watch.paused = !show.watch.paused;
+                ui.set_paused(show.watch.paused);
+            }
+            1 => {
+                show.watch.reset();
+                ui.set_slide_time("00:00".into());
+            }
+            2 if !ui.get_read_only() && !ui.get_update_installing() => {
+                show.record();
+                let times: Vec<_> = show.times.iter().map(|(&i, &t)| (i, t)).collect();
+                drop(guard);
+                ui.invoke_end_show();
+                update(&ui, &shared, false, |s| {
+                    let mut settings = s.deck.show_settings().clone();
+                    settings.manual = false;
+                    s.deck.set_show(settings, &times)?;
+                    tracing::debug!(slides = times.len(), "rehearsal saved");
+                    Ok(())
+                });
+            }
+            _ => {}
         }
     });
     let host = ui.as_weak();
@@ -626,18 +843,34 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 _ => s.deck.to_deck()?,
             };
             let original = (0..s.count()).map(|i| s.drawn_from_original(i)).collect();
-            let from = if current { s.index as i32 - 1 } else { -1 };
+            let order = deck.show_order();
+            let position = if current {
+                order
+                    .iter()
+                    .position(|i| *i == s.index)
+                    .or_else(|| order.iter().position(|i| *i > s.index))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             drop(s);
-            let index = next(&deck, from, 1, true)
-                .or_else(|| next(&deck, -1, 1, true))
-                .context("no visible slides")?;
+            let index = *order.get(position).context("no visible slides")? as i32;
             let mut show = Show {
+                settings: deck.show_settings(),
+                position,
+                order,
+                watch: Stopwatch::new(),
+                times: HashMap::new(),
+                delay: None,
+                rehearsal: ui.get_rehearsing() && !ui.get_read_only(),
                 deck,
                 original,
                 index,
             };
             show.display(&audience, &ui, &state, index)?;
+            audience.set_rehearsing(show.rehearsal);
             crate::show_audience(ui.window(), &audience)?;
+            show.watch.reset();
             Ok(show)
         };
         match start() {
@@ -647,19 +880,28 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 ui.set_presenting(true);
                 ui.set_elapsed("00:00".into());
                 let weak = ui.as_weak();
-                let started = std::time::Instant::now();
+                let active = show.clone();
                 clock.start(
                     slint::TimerMode::Repeated,
-                    Duration::from_secs(1),
+                    Duration::from_millis(50),
                     move || {
                         if let Some(ui) = weak.upgrade() {
-                            let t = started.elapsed().as_secs();
-                            ui.set_elapsed(format!("{:02}:{:02}", t / 60, t % 60).into());
+                            let mut guard = active.borrow_mut();
+                            let Some(show) = guard.as_mut() else { return };
+                            show.watch.tick(Instant::now());
+                            ui.set_elapsed(Stopwatch::display(show.watch.total));
+                            ui.set_slide_time(Stopwatch::display(show.watch.page));
+                            let due = show.watch.due(show.delay);
+                            drop(guard);
+                            if due {
+                                ui.invoke_show_step(0, false);
+                            }
                         }
                     },
                 );
             }
             Err(_) => {
+                ui.set_rehearsing(false);
                 ui.set_preview(Image::default());
                 ui.set_following(-1);
                 ui.set_error(
@@ -674,4 +916,21 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         }
     });
     Ok(())
+}
+
+#[test]
+fn pause_excludes_waiting_and_repeat_keeps_total() {
+    let mut watch = Stopwatch::new();
+    watch.tick(watch.since + Duration::from_secs(3));
+    watch.paused = true;
+    watch.tick(watch.since + Duration::from_secs(20));
+    assert_eq!(watch.page, Duration::from_secs(3));
+    watch.reset();
+    watch.paused = false;
+    watch.tick(watch.since + Duration::from_secs(2));
+    assert_eq!(watch.page, Duration::from_secs(2));
+    assert_eq!(watch.total, Duration::from_secs(5));
+    assert!(!watch.due(None));
+    assert!(!watch.due(Some(Duration::from_millis(2001))));
+    assert!(watch.due(Some(Duration::from_secs(2))));
 }

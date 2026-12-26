@@ -541,9 +541,11 @@ impl<'a> Package<'a> {
 
     /// Write the list of slides, and take away what no longer belongs to the
     /// presentation. `slides` has the parts in their order.
-    pub(super) fn close(mut self, slides: &[String]) -> Result<(Parts, Vec<Lost>)> {
+    pub(super) fn close(mut self, slides: &[String], follow: bool) -> Result<(Parts, Vec<Lost>)> {
         self.slide = None;
-        self.show_range(slides)?;
+        if follow {
+            self.show_range(slides)?;
+        }
         let masters = self.number_masters()?;
         let mut rels = relations(&self.parts, PRESENTATION)?;
         let xml = {

@@ -8,6 +8,7 @@ mod guides;
 mod notes;
 mod package;
 mod patch;
+pub(crate) mod show;
 mod slide;
 mod styles;
 mod timing;
@@ -322,7 +323,8 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
     package.moved = moved.map(|(_, name)| name.clone()).collect();
     guides::write(&mut package, &session.guides)?;
-    package.close(&names)
+    let follow = show::write(&mut package, &session.show)?;
+    package.close(&names, follow)
 }
 
 /// The layout of `deck` that is most like the one at `path` of another
