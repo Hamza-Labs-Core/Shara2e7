@@ -796,6 +796,7 @@ impl<'a> Writer<'a, '_> {
             let blip = self.blip(el, bytes, *format)?;
             xml = xml.replace(NEW_PICTURE, &blip);
         }
+        self.decorate_xml(&mut xml, el, Some(object))?;
         Ok(Piece { xml, same: None })
     }
 
@@ -817,19 +818,66 @@ impl<'a> Writer<'a, '_> {
         self.relate("image", part)
     }
 
-    /// Keep the source and provide a PNG for applications without this decoder.
+    // Run after adoption so a replacement picture belongs to this slide,
+    // and after geometry/text edits so their patches cannot overlap ours.
+    fn decorate_xml(
+        &mut self,
+        xml: &mut String,
+        el: &SlideElement,
+        source: Option<N>,
+    ) -> Result<()> {
+        let look = &el.appearance;
+        if *look == Default::default() {
+            return Ok(());
+        }
+        let mut wrapper = format!(r#"<x xmlns:a="{NS_A}" xmlns:p="{NS_P}" xmlns:r="{NS_R}""#);
+        if let Some(parent) = source.and_then(|s| s.parent()) {
+            for ns in parent.namespaces() {
+                if let Some(prefix) = ns.name().filter(|p| !matches!(*p, "xml" | "a" | "p" | "r")) {
+                    wrapper.push_str(&format!(r#" xmlns:{prefix}="{}""#, escape(ns.uri())));
+                }
+            }
+        }
+        let wrapped = format!("{wrapper}>{xml}</x>");
+        let doc = parse_text(&wrapped)?;
+        let object = doc
+            .root_element()
+            .children()
+            .find(Node::is_element)
+            .context("missing shape")?;
+        let picture = match &look.fill {
+            Some(crate::edit::Brush::Picture(format, bytes, opacity, _)) => {
+                let alpha = (u32::from(*opacity) * 100000 + 127) / 255;
+                let fx = format!(r#"<a:alphaModFix amt="{alpha}"/>"#);
+                Some(self.embedded_blip(bytes, *format, fx)?)
+            }
+            _ => None,
+        };
+        *xml = content::decorate(&wrapped, object, look, picture.as_deref())?;
+        Ok(())
+    }
+
     fn blip(
         &mut self,
         el: &SlideElement,
         bytes: &std::sync::Arc<[u8]>,
         format: crate::edit::ImageFormat,
     ) -> Result<String> {
-        use crate::edit::ImageFormat;
         let ElementKind::Image { effects, .. } = el.kind else {
             anyhow::bail!("not a picture")
         };
+        self.embedded_blip(bytes, format, crate::write::picture_fx(effects))
+    }
+
+    /// Keep the source and provide a PNG for applications without this decoder.
+    fn embedded_blip(
+        &mut self,
+        bytes: &std::sync::Arc<[u8]>,
+        format: crate::edit::ImageFormat,
+        mut fx: String,
+    ) -> Result<String> {
+        use crate::edit::ImageFormat;
         let original = self.picture(bytes, format);
-        let mut fx = crate::write::picture_fx(effects);
         let rid = if matches!(format, ImageFormat::Svg | ImageFormat::WebP) {
             let img = format.decode(bytes)?;
             let mut png = std::io::Cursor::new(Vec::new());
@@ -864,6 +912,7 @@ impl<'a> Writer<'a, '_> {
         self.numbers.insert(el.id, id.to_string());
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
+        self.decorate_xml(&mut xml, el, None)?;
         Ok(Piece { xml, same: None })
     }
 
@@ -1115,6 +1164,7 @@ fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
         && el.text_frame == was.text_frame
         && !el.rerouted()
+        && el.appearance == Default::default()
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

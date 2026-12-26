@@ -375,7 +375,7 @@ mod tests {
         let mut found = false;
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
-            if !file.name().starts_with("ppt/slides/slide") {
+            if !file.name()?.starts_with("ppt/slides/slide") {
                 continue;
             }
             let mut xml = String::new();

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { AppearancePanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
 import { Palette as WidgetPalette } from "std-widgets.slint";
 import { CheckBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
@@ -743,6 +744,10 @@ export component EditorWindow inherits Window {
     callback bounds(float,float,float,float);
     callback angle(float);
     callback paint(Paint,color);
+    callback decorate(string,int,string,string,string);
+    in-out property <string> fill-opacity: "100";
+    in-out property <bool> fill-tiled;
+    callback fill-picture(string) -> bool;
     callback text-changed(string);
     callback notes-changed(string);
     out property <int> preview-edge: round(1600 * clamp((1px / 1phx) * root.zoom / 100, 1, 2));
@@ -1065,6 +1070,10 @@ export component EditorWindow inherits Window {
     private property <string> agreed;
     function submit() {
         if root.update-installing { return; }
+        if picking == 4 {
+            if fill-picture(target.text) { cancel-dialog(); }
+            return;
+        }
         if picking == 3 {
             if root.open-typed(target.text) { cancel-dialog(); }
             return;
@@ -2954,6 +2963,14 @@ export component EditorWindow inherits Window {
                                         ColourCaption { title: root.selection.shape ? (root.ui-rtl ? "الحدود" : "Stroke") : (root.ui-rtl ? "خط الوصل" : "Line"); button: root.selection.shape ? (root.ui-rtl ? "لون حدود آخر" : "More outline colors") : (root.ui-rtl ? "لون آخر لخط الوصل" : "More line colors"); enabled: !root.locked;
                                             colour: root.selection.stroke; listed: strokes.listed; more => { root.choose-colour("stroke"); } }
                                         strokes := Swatches { clearable: true; chosen: root.selection.stroke; enabled: !root.locked; picked(c) => { root.paint(Paint.stroke, c); } }
+                                        AppearancePanel {
+                                            rtl: root.ui-rtl; shape: root.selection.shape; enabled: !root.locked;
+                                            apply(k,i,a,b,v) => { root.decorate(k,i,a,b,v); }
+                                            picture(opacity,tiled) => {
+                                                root.fill-opacity = opacity; root.fill-tiled = tiled;
+                                                root.picking = 4; root.pick-picture(false);
+                                            }
+                                        }
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
