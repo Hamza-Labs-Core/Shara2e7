@@ -4646,6 +4646,7 @@ version = "0.1.67"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "chrono",
  "fontdb",
  "image",
  "jpeg-decoder",

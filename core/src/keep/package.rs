@@ -551,6 +551,7 @@ impl<'a> Package<'a> {
         mut self,
         slides: &[String],
         follow: bool,
+        first_number: i64,
         pptm: bool,
     ) -> Result<(Parts, Vec<Lost>)> {
         self.slide = None;
@@ -561,7 +562,7 @@ impl<'a> Package<'a> {
         let mut rels = relations(&self.parts, PRESENTATION)?;
         let xml = {
             let doc = parse(&self.parts, PRESENTATION)?;
-            self.presentation(&doc, &mut rels, slides, &masters)?
+            self.presentation(&doc, &mut rels, slides, &masters, first_number)?
         };
         if let Some(xml) = xml {
             self.parts
@@ -691,10 +692,14 @@ impl<'a> Package<'a> {
         rels: &mut Vec<Rel>,
         slides: &[String],
         masters: &[(String, u32)],
+        first_number: i64,
     ) -> Result<Option<String>> {
         let text = doc.input_text();
         let root = doc.root_element();
         let mut patch = Patch::new(text);
+        if first_number != 1 {
+            patch.attr(root, "firstSlideNum", Some(&first_number.to_string()));
+        }
         let mut next = next_id(rels);
         let mut link = |rels: &mut Vec<Rel>, what: &str, part: &str| {
             let known = rels

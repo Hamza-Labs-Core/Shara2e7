@@ -73,6 +73,7 @@ fn swap(paragraph: &mut TextParagraph, range: &Range<usize>, with: &str) {
         let end = from + run.text.len();
         if from < range.end && range.start < end {
             let part = range.start.max(from) - from..range.end.min(end) - from;
+            run.origin = run.origin.as_text();
             run.text.replace_range(part, with.take().unwrap_or(""));
         }
         from = end;
@@ -196,6 +197,7 @@ impl DeckSession {
                     "slide glyph budget exceeded"
                 );
                 for was in &before {
+                    slide.element_mut(was.id)?.detach_number_if_replaced();
                     slide.refit(was);
                 }
             }

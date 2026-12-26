@@ -1216,6 +1216,49 @@ fn editor_internal(
             });
         }};
     }
+    {
+        let shared = state.clone();
+        let weak = ui.as_weak();
+        ui.on_load_footers(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let s = shared.borrow();
+            let values = s.deck.footers(s.index);
+            ui.set_footer_number(values.number);
+            ui.set_footer_date(values.date.is_some());
+            ui.set_footer_auto(values.date.as_ref().is_none_or(String::is_empty));
+            ui.set_footer_fixed(values.date.unwrap_or_default().into());
+            ui.set_footer_visible(values.footer.is_some());
+            ui.set_footer_text(values.footer.unwrap_or_default().into());
+            ui.set_footer_skip_title(values.skip_title);
+        });
+    }
+    bind!(on_apply_footers, true, |s, ui, all| {
+        let rtl = ui.get_ui_rtl();
+        let settings = shara2e7_core::edit::footer::Footers {
+            number: ui.get_footer_number(),
+            date: ui.get_footer_date().then(|| {
+                if ui.get_footer_auto() {
+                    String::new()
+                } else {
+                    ui.get_footer_fixed().to_string()
+                }
+            }),
+            footer: ui
+                .get_footer_visible()
+                .then(|| ui.get_footer_text().to_string()),
+            skip_title: ui.get_footer_skip_title(),
+        };
+        tracing::debug!(
+            all,
+            rtl,
+            number = settings.number,
+            date = settings.date.is_some(),
+            footer = settings.footer.is_some(),
+            skip_title = settings.skip_title,
+            "applying slide footers"
+        );
+        s.deck.set_footers(s.index, all, settings, rtl)
+    });
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())
     });
