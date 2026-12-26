@@ -129,6 +129,7 @@ pub(crate) struct ElementOrigin {
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,
     pub(crate) placeholder: bool,
+    pub(crate) number_slot: bool,
     /// Its number on the slide.
     pub(crate) number: String,
     /// What the start and the end of a connector hold on to: the number of the
@@ -327,7 +328,7 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     package.moved = moved.map(|(_, name)| name.clone()).collect();
     guides::write(&mut package, &session.guides)?;
     let follow = show::write(&mut package, &session.show)?;
-    package.close(&names, follow)
+    package.close(&names, follow, session.first_number)
 }
 
 /// The layout of `deck` that is most like the one at `path` of another

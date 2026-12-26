@@ -717,9 +717,13 @@ pub(crate) fn append_element_xml(
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
+            let nv = el.footer.map_or_else(
+                || "<p:nvPr/>".to_owned(),
+                |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
+            );
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
@@ -988,6 +992,16 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
 
 /// A run with `style`, its `rPr`. With `breaks`, lines end with real breaks.
 pub(crate) fn append_run_xml(out: &mut String, run: &TextRun, style: &str, breaks: bool) {
+    if let Some(field) = run.origin.live {
+        let id = out.len();
+        let _ = write!(
+            out,
+            r#"<a:fld id="{{88C28A7B-4B86-42DB-8BA7-{id:012X}}}" type="{}">{style}<a:t>{}</a:t></a:fld>"#,
+            field.name(),
+            escape(&run.text)
+        );
+        return;
+    }
     if !breaks || !run.text.contains('\n') {
         let _ = write!(out, "<a:r>{style}<a:t>{}</a:t></a:r>", escape(&run.text));
         return;
@@ -1058,7 +1072,7 @@ pub(crate) fn append_paragraphs_xml(
 
 #[cfg(all(test, not(feature = "bundled-fonts"), not(target_arch = "wasm32")))]
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 #[cfg(test)]
 mod tests {

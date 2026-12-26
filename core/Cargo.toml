@@ -11,6 +11,7 @@ bundled-fonts = ["nosos-text/bundled-fonts"]
 
 [dependencies]
 anyhow.workspace=true
+chrono="0.4"
 rosoom-core.workspace=true
 nosos-text = { git = "https://github.com/Hamza-Labs-Core/Nosos", rev = "8ad9f051067a2a753cafa001ed0b2bd99e054d9d", default-features = false }
 zip={version="9.9.0",default-features=false,features=["deflate-flate2-zlib-rs"]}
