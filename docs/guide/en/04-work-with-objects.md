@@ -157,6 +157,16 @@ For the rest, click a cell first. To work on several rows or columns at once, ch
 
 A merged cell stays merged when you add or delete rows and columns inside it. <kbd>Ctrl+Z</kbd> takes back each change in one step.
 
+## Merge and format table cells
+
+Choose a cell, then hold `Shift` and click another cell to select a rectangle. You can also choose **Whole row**, **Whole column** or **Whole table** in the inspector.
+
+- Choose **Merge cells** or press `Ctrl+Alt+M` with the slide focused. The first cell stays visible. Choose **Split cell** or press `Ctrl+Alt+S` to see the other cells and their text again.
+- Under **Table styles**, pick an accent or keep the original PowerPoint style. The style stays linked when you save. Turn the header, total, first or last column and alternating row or column colors on or off. In a right-to-left table, **First column** is on the right.
+- Under **Borders and shading**, add or remove borders and choose a fill. Direct cell formatting takes precedence over the style.
+- Choose **Top**, **Middle** or **Bottom** for vertical alignment. Use the text toolbar for horizontal alignment. Under **Cell margins**, choose how much space to leave around the text.
+- Press `Tab` to move between controls and `Space` or `Enter` to activate one. Use Undo or Redo to reverse or repeat a change.
+
 ## Paste cells from a spreadsheet
 
 Copy the cells in Excel, LibreOffice Calc or Google Sheets, then press <kbd>Ctrl+V</kbd> on the slide.

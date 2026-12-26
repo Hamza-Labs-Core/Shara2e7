@@ -122,6 +122,7 @@ fn deck(rtl: bool) -> (DeckSession, u64) {
     rows[1].cells[2].merged = Merged::Before;
     rows[2].cells[2].paragraphs[0].runs[0].bold = true;
     let kind = ElementKind::Table {
+        style: Default::default(),
         rtl,
         col_widths: vec![100.; 3],
         rows,
@@ -347,5 +348,39 @@ fn the_time_of_a_new_row_in_a_large_table() {
     std::io::stderr().write_all(line.as_bytes()).unwrap();
     if let Err(error) = done {
         refused(&error);
+    }
+}
+
+#[test]
+fn new_table_writes_a_linked_style_and_rectangular_merge() {
+    let (mut deck, id) = deck(true);
+    for edit in [
+        TableEdit::Style(1),
+        TableEdit::Toggle("firstCol"),
+        TableEdit::Toggle("bandCol"),
+        TableEdit::Merge((0, 0), (1, 2)),
+    ] {
+        deck.edit_table(0, id, edit).unwrap();
+    }
+    let bytes = write_pptx_bytes(&deck).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml)
+        .unwrap();
+    for expected in [
+        r#"firstCol="1""#,
+        r#"bandCol="1""#,
+        r#"rtl="1""#,
+        "<a:tableStyleId>{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}</a:tableStyleId>",
+    ] {
+        assert!(xml.contains(expected), "{expected}");
+    }
+    for (attribute, count) in [
+        (r#"gridSpan="3""#, 2),
+        (r#"rowSpan="2""#, 3),
+        (r#"hMerge="1""#, 4),
+        (r#"vMerge="1""#, 3),
+    ] {
+        assert_eq!(xml.matches(attribute).count(), count);
     }
 }

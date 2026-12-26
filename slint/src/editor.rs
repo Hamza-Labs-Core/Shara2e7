@@ -445,6 +445,7 @@ impl State {
                 bw,
                 bh,
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl,
                     col_widths: vec![bw / 3.; 3],
                     rows,
@@ -665,7 +666,12 @@ impl State {
             }
             LockRatio | ResetCrop => self.picture_action(cmd)?,
             RowAbove | RowBelow | ColumnLeft | ColumnRight | DeleteRows | DeleteColumns
-            | EqualRows | EqualColumns => self.table_action(cmd)?,
+            | EqualRows | EqualColumns | MergeCells | SplitCell | AccentOne | AccentTwo
+            | AccentThree | HeaderRow | TotalRow | FirstColumn | LastColumn | BandRows
+            | BandColumns | CellBorders | ClearBorders | ShadeBlue | ShadeGold | ClearShade
+            | CellTop | CellMiddle | CellBottom | TightMargins | NormalMargins | WideMargins => {
+                self.table_action(cmd)?
+            }
             Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
             | ObjectBottom | SpreadAcross | SpreadDown | FlipAcross | FlipDown | SameWidth

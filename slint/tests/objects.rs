@@ -630,6 +630,7 @@ fn a_table_of_low_rows_is_still_moved() {
         cells: vec![TableCell::text("", false); 3],
     };
     let kind = ElementKind::Table {
+        style: Default::default(),
         rtl: false,
         col_widths: vec![100.; 3],
         rows: vec![row; 3],

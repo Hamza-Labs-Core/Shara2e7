@@ -13,9 +13,6 @@ use crate::{
 /// New paragraphs for one cell: its row, its column and the text.
 pub type CellText = ((usize, usize), Vec<TextParagraph>);
 
-/// The room around the text of a cell in PowerPoint, both sides together.
-pub(super) const MARGINS: (f32, f32) = (19.2, 9.6);
-
 impl ElementKind {
     /// The cells from one corner to the other, each once: a merged one counts
     /// for all of the places it covers. The box grows until no merged cell
@@ -69,6 +66,7 @@ impl ElementKind {
             rows,
             col_widths,
             rtl,
+            ..
         } = self
         else {
             return None;
@@ -185,7 +183,8 @@ fn put(
     footer::detach_replacements(dst, &mut new);
     let old = std::mem::replace(dst, new);
     let Some(place) = place else { return };
-    let needs = |lines: &[TextParagraph]| height(lines, place.w - MARGINS.0, theme) + MARGINS.1;
+    let margins = rows[cell.0].cells[cell.1].format.padding();
+    let needs = |lines: &[TextParagraph]| height(lines, place.w - margins.0, theme) + margins.1;
     let needed = needs(&rows[cell.0].cells[cell.1].paragraphs);
     if needed <= place.h + 0.5 || needed <= needs(&old) {
         return;
