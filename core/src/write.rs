@@ -717,9 +717,13 @@ pub(crate) fn append_element_xml(
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
+            let nv = el.footer.map_or_else(
+                || "<p:nvPr/>".to_owned(),
+                |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
+            );
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
@@ -752,40 +756,44 @@ pub(crate) fn append_element_xml(
             out.push_str("</p:sp>");
         }
         ElementKind::Table {
+            style,
             rtl,
             col_widths,
             rows,
         } => {
             *nodes = nodes.saturating_add(16 + col_widths.len());
-            let rtl_attr = if *rtl { r#" rtl="1""# } else { "" };
+            let props = table_properties(style, *rtl);
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"{rtl_attr}/><a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
             }
             out.push_str("</a:tblGrid>");
             check_xml_budget(out, *nodes)?;
-            for row in rows {
+            for (r, row) in rows.iter().enumerate() {
                 *nodes = nodes.saturating_add(1);
                 let _ = write!(out, r#"<a:tr h="{}">"#, px_to_emu(row.height));
-                for cell in &row.cells {
-                    *nodes = nodes.saturating_add(8);
-                    out.push_str("<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>");
+                for (c, cell) in row.cells.iter().enumerate() {
+                    *nodes =
+                        nodes.saturating_add(8 + 3 * cell.format.borders.iter().flatten().count());
+                    out.push_str("<a:tc");
+                    for (name, value) in el.kind.spans((r, c)) {
+                        if let Some(value) = value {
+                            let _ = write!(out, r#" {name}="{value}""#);
+                        }
+                    }
+                    out.push_str("><a:txBody><a:bodyPr/><a:lstStyle/>");
                     if cell.paragraphs.is_empty() {
                         *nodes = nodes.saturating_add(1);
                         out.push_str("<a:p/>");
                     } else {
                         append_paragraphs_xml(out, nodes, &cell.paragraphs)?;
                     }
-                    out.push_str("</a:txBody><a:tcPr>");
-                    if let Some(fill) = cell.fill {
-                        out.push_str("<a:solidFill>");
-                        append_srgb_clr(out, fill);
-                        out.push_str("</a:solidFill>");
-                    }
-                    out.push_str("</a:tcPr></a:tc>");
+                    out.push_str("</a:txBody>");
+                    out.push_str(&cell_properties(cell));
+                    out.push_str("</a:tc>");
                     check_xml_budget(out, *nodes)?;
                 }
                 out.push_str("</a:tr>");
@@ -988,6 +996,16 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
 
 /// A run with `style`, its `rPr`. With `breaks`, lines end with real breaks.
 pub(crate) fn append_run_xml(out: &mut String, run: &TextRun, style: &str, breaks: bool) {
+    if let Some(field) = run.origin.live {
+        let id = out.len();
+        let _ = write!(
+            out,
+            r#"<a:fld id="{{88C28A7B-4B86-42DB-8BA7-{id:012X}}}" type="{}">{style}<a:t>{}</a:t></a:fld>"#,
+            field.name(),
+            escape(&run.text)
+        );
+        return;
+    }
     if !breaks || !run.text.contains('\n') {
         let _ = write!(out, "<a:r>{style}<a:t>{}</a:t></a:r>", escape(&run.text));
         return;
@@ -1058,7 +1076,69 @@ pub(crate) fn append_paragraphs_xml(
 
 #[cfg(all(test, not(feature = "bundled-fonts"), not(target_arch = "wasm32")))]
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
+
+pub(crate) fn table_properties(style: &crate::edit::TableStyle, rtl: bool) -> String {
+    let mut out = String::from("<a:tblPr");
+    for (flag, on) in crate::edit::FLAGS.into_iter().zip(style.flags) {
+        if on {
+            let _ = write!(out, r#" {flag}="1""#);
+        }
+    }
+    if rtl {
+        out.push_str(r#" rtl="1""#);
+    }
+    if style.id.is_empty() {
+        out.push_str("/>");
+    } else {
+        let _ = write!(
+            out,
+            "><a:tableStyleId>{}</a:tableStyleId></a:tblPr>",
+            escape(&style.id)
+        );
+    }
+    out
+}
+
+pub(crate) fn border_xml(edge: &str, (width, color): (u32, [u8; 4])) -> String {
+    let mut out = format!(r#"<a:{edge} w="{width}">"#);
+    if width == 0 {
+        out.push_str("<a:noFill/>");
+    } else {
+        out.push_str("<a:solidFill>");
+        append_srgb_clr(&mut out, color);
+        out.push_str("</a:solidFill>");
+    }
+    let _ = write!(out, "</a:{edge}>");
+    out
+}
+
+pub(crate) fn cell_properties(cell: &crate::edit::TableCell) -> String {
+    let mut out = String::from("<a:tcPr");
+    for (name, value) in crate::edit::SIDES.into_iter().zip(cell.format.margins) {
+        if let Some(px) = value {
+            let _ = write!(out, r#" {name}="{}""#, px_to_emu(px));
+        }
+    }
+    if let Some(anchor) = cell.format.anchor {
+        let _ = write!(out, r#" anchor="{}""#, escape(anchor));
+    }
+    out.push('>');
+    for (edge, line) in crate::edit::EDGES.into_iter().zip(cell.format.borders) {
+        if let Some(line) = line {
+            out.push_str(&border_xml(edge, line));
+        }
+    }
+    if let Some(fill) = cell.fill {
+        out.push_str("<a:solidFill>");
+        append_srgb_clr(&mut out, fill);
+        out.push_str("</a:solidFill>");
+    } else if cell.format.no_fill {
+        out.push_str("<a:noFill/>");
+    }
+    out.push_str("</a:tcPr>");
+    out
+}
 
 #[cfg(test)]
 mod tests {
@@ -1137,6 +1217,7 @@ mod tests {
             s2,
             Box2::new(60.0, 320.0, 420.0, 140.0),
             ElementKind::Table {
+                style: Default::default(),
                 rtl: true,
                 col_widths: vec![210.0, 210.0],
                 rows: vec![TableRow {

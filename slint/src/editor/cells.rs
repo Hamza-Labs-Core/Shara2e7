@@ -2,7 +2,7 @@
 //! The cells of a table: which ones are chosen, and their text.
 use super::*;
 use crate::{TableLine, clipboard::Clipboard};
-use shara2e7_core::edit::{CellText, Grid, GridError, NARROWEST_COLUMN, TableEdit};
+use shara2e7_core::edit::{CellEdit, CellText, Grid, GridError, NARROWEST_COLUMN, TableEdit};
 
 /// Two corners of the chosen cells, each a row and a column.
 pub(super) type Range = [(usize, usize); 2];
@@ -13,6 +13,7 @@ pub(super) fn at(el: &SlideElement, x: f32, y: f32) -> (usize, usize) {
         rows,
         col_widths,
         rtl,
+        ..
     } = &el.kind
     else {
         return (0, 0);
@@ -108,7 +109,10 @@ impl State {
     /// What the inspector and the slide show of the chosen cells.
     pub(super) fn describe_cells(&self, el: &SlideElement, s: &mut Selection) {
         let ElementKind::Table {
-            rows, col_widths, ..
+            rows,
+            col_widths,
+            style,
+            ..
         } = &el.kind
         else {
             return;
@@ -116,6 +120,17 @@ impl State {
         let name = |(r, c): (usize, usize)| format!("{} × {}", r + 1, c + 1);
         let picked = self.picked(el);
         s.table = true;
+        let palette = self.deck.theme_colors(self.index);
+        s.accent_one = color(palette[4]);
+        s.accent_two = color(palette[5]);
+        s.accent_three = color(palette[6]);
+        s.table_accent = style.gallery_index().map_or(0, |i| i as i32 + 1);
+        s.header_row = style.flags[0];
+        s.total_row = style.flags[1];
+        s.first_column = style.flags[2];
+        s.last_column = style.flags[3];
+        s.band_rows = style.flags[4];
+        s.band_columns = style.flags[5];
         s.row_height = rows.get(self.cell.0).map_or(0., |row| row.height);
         s.column_width = col_widths.get(self.cell.1).copied().unwrap_or(0.);
         s.cells = picked.len() as i32;
@@ -235,6 +250,7 @@ impl State {
             rows,
             col_widths,
             rtl,
+            ..
         } = &el.kind
         else {
             return;
@@ -279,6 +295,7 @@ impl State {
             rtl,
             rows,
             col_widths,
+            ..
         } = &el.kind
         else {
             bail!("expected table")
@@ -291,6 +308,34 @@ impl State {
         let before = (cmd == Command::ColumnLeft) != rtl;
         // As many new ones as are chosen, in front of or behind them.
         let edit = match cmd {
+            Command::MergeCells => TableEdit::Merge(top, end),
+            Command::SplitCell => TableEdit::Split(top),
+            Command::AccentOne => TableEdit::Style(0),
+            Command::AccentTwo => TableEdit::Style(1),
+            Command::AccentThree => TableEdit::Style(2),
+            Command::HeaderRow => TableEdit::Toggle("firstRow"),
+            Command::TotalRow => TableEdit::Toggle("lastRow"),
+            Command::FirstColumn => TableEdit::Toggle("firstCol"),
+            Command::LastColumn => TableEdit::Toggle("lastCol"),
+            Command::BandRows => TableEdit::Toggle("bandRow"),
+            Command::BandColumns => TableEdit::Toggle("bandCol"),
+            Command::CellBorders => TableEdit::Format(top, end, CellEdit::Borders(true)),
+            Command::ClearBorders => TableEdit::Format(top, end, CellEdit::Borders(false)),
+            Command::ShadeBlue => {
+                TableEdit::Format(top, end, CellEdit::Shade(Some([193, 221, 252, 255])))
+            }
+            Command::ShadeGold => {
+                TableEdit::Format(top, end, CellEdit::Shade(Some([255, 231, 159, 255])))
+            }
+            Command::ClearShade => TableEdit::Format(top, end, CellEdit::Shade(None)),
+            Command::CellTop => TableEdit::Format(top, end, CellEdit::Anchor("t")),
+            Command::CellMiddle => TableEdit::Format(top, end, CellEdit::Anchor("ctr")),
+            Command::CellBottom => TableEdit::Format(top, end, CellEdit::Anchor("b")),
+            Command::TightMargins => TableEdit::Format(top, end, CellEdit::Margins([2.; 4])),
+            Command::NormalMargins => {
+                TableEdit::Format(top, end, CellEdit::Margins([9.6, 9.6, 4.8, 4.8]))
+            }
+            Command::WideMargins => TableEdit::Format(top, end, CellEdit::Margins([16.; 4])),
             Command::RowAbove => TableEdit::AddRows {
                 at: top.0,
                 count: down.len(),
@@ -327,9 +372,16 @@ impl State {
             _ => bail!("nothing to do with a table"),
         };
         self.deck.edit_table(self.index, id, edit.clone())?;
+        tracing::debug!(
+            rows = end.0 - top.0 + 1,
+            columns = end.1 - top.1 + 1,
+            "table edit applied"
+        );
         self.choose_part(None);
         // The new ones are chosen, so that they can be filled in.
         let corners = match edit {
+            TableEdit::Merge(..) => [top; 2],
+            TableEdit::Split(_) => [top, end],
             TableEdit::AddRows { at, count, .. } => [(at, top.1), (at + count - 1, end.1)],
             TableEdit::AddColumns { at, count, .. } => [(top.0, at), (end.0, at + count - 1)],
             TableEdit::DeleteRows(_) | TableEdit::DeleteColumns(_) => [top; 2],
@@ -378,6 +430,7 @@ impl State {
             rows,
             col_widths,
             rtl,
+            ..
         } = &el.kind
         else {
             return none;
@@ -448,6 +501,7 @@ impl State {
             rows,
             col_widths,
             rtl,
+            ..
         } = &el.kind
         else {
             bail!("expected table")

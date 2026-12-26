@@ -18,6 +18,7 @@ mod case;
 mod cells;
 mod find;
 mod flip;
+pub mod footer;
 mod fragment;
 mod grid;
 mod guides;
@@ -56,8 +57,8 @@ pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureEffects, PictureError, Recolor};
 pub use proof::Passage;
-pub(crate) use table::{Looks, relook};
-pub use table::{NARROWEST_COLUMN, TableEdit};
+pub use table::{CellEdit, CellFormat, NARROWEST_COLUMN, TableEdit, TableStyle};
+pub(crate) use table::{EDGES, FLAGS, Looks, SIDES, STYLES, relook};
 
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
@@ -160,17 +161,18 @@ pub struct TextFont {
 
 /// Where text was in the file it was opened from, so that what the editor has
 /// no tools for stays with it. New text has none. It is no part of what a
-/// person sees, so it does not count when text is compared.
+/// person sees. Only the live field kind matters when comparing text.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Source {
     at: Option<u32>,
     /// It was a field, as the number of the slide, that fills itself in.
     field: bool,
+    pub(crate) live: Option<footer::Field>,
 }
 
 impl PartialEq for Source {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        self.live == other.live
     }
 }
 
@@ -179,9 +181,11 @@ impl Source {
         Self {
             at: u32::try_from(at).ok(),
             field: false,
+            live: None,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn as_field(self) -> Self {
         Self {
             field: self.at.is_some(),
@@ -192,6 +196,7 @@ impl Source {
     pub(crate) fn as_text(self) -> Self {
         Self {
             field: false,
+            live: None,
             ..self
         }
     }
@@ -722,6 +727,7 @@ pub enum Merged {
 /// A single cell in a slide table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
+    pub format: CellFormat,
     pub origin: Source,
     /// For a new cell, the one of the file it looks like.
     pub like: Source,
@@ -736,6 +742,7 @@ impl TableCell {
             origin: Source::default(),
             like: Source::default(),
             merged: Merged::No,
+            format: CellFormat::default(),
             fill: None,
             paragraphs: vec![TextParagraph::plain(text, 14.0, rtl)],
         }
@@ -756,11 +763,12 @@ impl TableCell {
     }
 
     fn approx_bytes(&self) -> usize {
-        32 + self
-            .paragraphs
-            .iter()
-            .map(TextParagraph::approx_bytes)
-            .fold(0usize, usize::saturating_add)
+        std::mem::size_of::<Self>()
+            + self
+                .paragraphs
+                .iter()
+                .map(TextParagraph::approx_bytes)
+                .fold(0usize, usize::saturating_add)
     }
 }
 
@@ -895,6 +903,7 @@ pub enum ElementKind {
         paragraphs: Vec<TextParagraph>,
     },
     Table {
+        style: TableStyle,
         rtl: bool,
         col_widths: Vec<f32>,
         rows: Vec<TableRow>,
@@ -1004,9 +1013,13 @@ impl ElementKind {
                     .fold(0usize, usize::saturating_add)
             }
             Self::Table {
-                col_widths, rows, ..
+                col_widths,
+                rows,
+                style,
+                ..
             } => {
-                64 + col_widths.len() * 4
+                64 + style.id.len()
+                    + col_widths.len() * 4
                     + rows
                         .iter()
                         .map(TableRow::approx_bytes)
@@ -1021,6 +1034,7 @@ impl ElementKind {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub(crate) footer: Option<footer::Slot>,
     pub(crate) appearance: Appearance,
     /// Endpoints use stable session IDs. The original preset allows lossless saves.
     pub(crate) connector: Option<Connector>,
@@ -1058,6 +1072,8 @@ impl SlideElement {
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
+    pub(crate) title_layout: bool,
+    pub(crate) skip_title: bool,
     /// A simple fade has no references to shapes, media or other slides.
     pub fade: bool,
     pub advance_ms: Option<u32>,
@@ -1161,6 +1177,7 @@ pub struct ShowSettings {
 /// Stateful slide-deck editing session with bounded undo/redo history.
 #[derive(Clone)]
 pub struct DeckSession {
+    pub(crate) first_number: i64,
     pub(crate) show: ShowSettings,
     width: f32,
     height: f32,
@@ -1213,6 +1230,7 @@ impl DeckSession {
             height: self.height,
         })?;
         copy.slides[0] = self.slide(index).context("invalid slide")?.clone();
+        copy.first_number = self.first_number + index as i64;
         copy.next_id = self.next_id;
         copy.origin = self.origin.clone();
         copy.guides = self.guides.clone();
@@ -1227,6 +1245,7 @@ impl DeckSession {
         Self {
             width: self.width,
             height: self.height,
+            first_number: self.first_number,
             slides: self.slides.clone(),
             sections: self.sections.clone(),
             guides: self.guides.clone(),
@@ -1313,6 +1332,9 @@ impl DeckSession {
         let mut held = vec![];
         let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
+        if let crate::DeckSource::Pptx(src) = &deck.inner.source {
+            session.first_number = src.first_number;
+        }
         session.importing = true;
         ensure!(deck.len() <= MAX_EDIT_SLIDES, "incomplete presentation");
         for i in 0..deck.len() {
@@ -1346,6 +1368,7 @@ impl DeckSession {
                     el.id = session.alloc_id();
                 }
                 let new = &mut session.slides[i];
+                new.title_layout = opened.slide.title_layout;
                 new.fade = opened.slide.fade;
                 new.advance_ms = opened.slide.advance_ms;
                 new.background = opened.slide.background;
@@ -1364,6 +1387,7 @@ impl DeckSession {
             };
             let paper = session.slides[i].background;
             let mut place = |source: EditableSlide| -> Result<()> {
+                session.slides[i].title_layout = source.title_layout;
                 session.slides[i].fade = source.fade;
                 session.slides[i].advance_ms = source.advance_ms;
                 session.set_slide_background(i, source.background)?;
@@ -1372,6 +1396,7 @@ impl DeckSession {
                 for el in elements {
                     let id = session.add_element(i, el.bounds, el.kind)?;
                     let new = session.slides[i].element_mut(id)?;
+                    new.footer = el.footer;
                     new.rotation_deg = el.rotation_deg;
                     new.flip = el.flip;
                     new.text_frame = el.text_frame;
@@ -1411,6 +1436,7 @@ impl DeckSession {
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
         }
+        session.refresh_fields();
         session.importing = false;
         session.import_flattened = held.contains(&Held::Picture);
         session.losses = match &deck.inner.source {
@@ -1500,6 +1526,7 @@ impl DeckSession {
     ) -> Result<Self> {
         let (width, height) = aspect.dimensions()?;
         let mut session = Self {
+            first_number: 1,
             width,
             height,
             slides: Vec::new(),
@@ -1643,6 +1670,9 @@ impl DeckSession {
         );
         self.push_undo();
         self.slides.insert(insert_at, slide);
+        if insert_at + 1 < self.slides.len() {
+            self.refresh_fields();
+        }
         self.trim_history();
         Ok(insert_at)
     }
@@ -1675,6 +1705,7 @@ impl DeckSession {
         self.renew_groups(&mut copy.elements);
         let insert_at = index + 1;
         self.slides.insert(insert_at, copy);
+        self.refresh_fields();
         self.trim_history();
         Ok(insert_at)
     }
@@ -1685,6 +1716,7 @@ impl DeckSession {
         ensure!(self.slides.len() > 1, "cannot delete the only slide");
         self.push_undo();
         self.slides.remove(index);
+        self.refresh_fields();
         Ok(())
     }
 
@@ -1701,6 +1733,7 @@ impl DeckSession {
         let mut slide = self.slides.remove(from);
         slide.moved = true;
         self.slides.insert(to, slide);
+        self.refresh_fields();
         Ok(())
     }
 
@@ -1802,6 +1835,7 @@ impl DeckSession {
         self.add(
             slide_index,
             SlideElement {
+                footer: None,
                 id: 0,
                 bounds,
                 rotation_deg: 0.,
@@ -2128,11 +2162,15 @@ impl DeckSession {
         );
         self.push_undo();
         let was = self.slides[slide_index].element_mut(id)?.clone();
+        let el = self.slides[slide_index].element_mut(id)?;
         if let ElementKind::Shape {
             paragraphs: dst, ..
-        } = &mut self.slides[slide_index].element_mut(id)?.kind
+        } = &mut el.kind
         {
+            let mut paragraphs = paragraphs;
+            footer::detach_replacements(dst, &mut paragraphs);
             *dst = paragraphs;
+            el.detach_number_if_replaced();
         }
         self.slides[slide_index].refit(&was);
         Ok(())
@@ -2208,6 +2246,7 @@ impl DeckSession {
                     origin: Source::default(),
                     like: above.looks_like(),
                     merged: Merged::No,
+                    format: above.format,
                     fill: above.fill,
                     paragraphs: TextParagraph::reconcile(&above.paragraphs[..1], &text, 14., rtl)
                         .unwrap_or_else(|_| TableCell::text(text, rtl).paragraphs),
@@ -2313,6 +2352,7 @@ impl DeckSession {
         let content_w = (w - 2.0 * pad_x).max(64.0);
         let mut elements = Vec::new();
         let make_text = |id: u64, bounds: Box2, text: &str, size: f32, bold: bool| SlideElement {
+            footer: None,
             id,
             bounds,
             rotation_deg: 0.0,
@@ -2473,6 +2513,8 @@ impl DeckSession {
             }
         }
         EditableSlide {
+            title_layout: layout == SlideLayoutKind::Title,
+            skip_title: false,
             advance_ms: None,
             fade: false,
             id: slide_id,
@@ -2839,6 +2881,7 @@ mod tests {
                 0,
                 Box2::new(10., 10., 300., 100.),
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl: true,
                     col_widths: vec![300.],
                     rows: vec![TableRow {
@@ -2887,6 +2930,7 @@ mod tests {
                 0,
                 Box2::new(40.0, 180.0, 400.0, 80.0),
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl: true,
                     col_widths: vec![200.0, 200.0],
                     rows: vec![TableRow {

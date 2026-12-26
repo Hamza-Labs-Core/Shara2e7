@@ -60,3 +60,15 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 - Use **+** or **−** to expand or collapse a section. This changes only the slide list. The show still includes those slides.
 - Choose **…** beside a heading to rename it or move it up or down with all its slides. **Remove section** keeps the slides and merges them into the preceding section, or the next one for the first heading.
 - Press <kbd>Tab</kbd> to reach an action and <kbd>Enter</kbd> to apply it. Use Undo and Redo for section edits. Save as PowerPoint to keep names and order.
+
+## Slide numbers, dates and footers
+
+Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> on Mac).
+
+- Select **Slide number** to follow the slide’s position when you move it, including in PowerPoint.
+- Select **Date** and leave **Update date automatically** on for today’s date. Turn it off and type a date to keep it fixed.
+- Select **Footer** and enter the text. Clear any of these options to hide that item.
+- Select **Don't show on title slide** to skip slides with the title layout. Those slides still count in the numbering.
+- Choose **Apply to this slide** or **Apply to all**. Undo or redo changes for all affected slides in one step.
+
+The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for automatic dates. Local moon sightings can differ by a day. Use a fixed date if the exact wording matters.

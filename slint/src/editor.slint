@@ -30,6 +30,17 @@ import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourD
 export enum SectionAction { add, rename, remove, earlier, later, fold }
 export struct SectionHeader { name: string, count: int, folded: bool }
 
+// A miniature header and two alternating rows in the slide theme.
+component TableAccent inherits Tool {
+    in property <color> accent;
+    quiet: true;
+    ghost: true;
+    height: 46px;
+    Rectangle { x: 5px; y: 4px; width: parent.width - 10px; height: 6px; background: root.accent; }
+    Rectangle { x: 5px; y: 35px; width: parent.width - 10px; height: 3px; background: root.accent; opacity: 0.35; }
+    Rectangle { x: 5px; y: 39px; width: parent.width - 10px; height: 3px; background: root.accent; opacity: 0.15; }
+}
+
 export struct NoteRow {
     words: styled-text,
     right: bool,
@@ -68,6 +79,7 @@ export enum Command {
     justify, distribute, strikethrough, superscript, subscript,
     sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
     very-tight, tight, normal-spacing, loose, very-loose,
+    merge-cells, split-cell, accent-one, accent-two, accent-three, header-row, total-row, first-column, last-column, band-rows, band-columns, cell-borders, clear-borders, shade-blue, shade-gold, clear-shade, cell-top, cell-middle, cell-bottom, tight-margins, normal-margins, wide-margins,
     row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns,
     flip-across, flip-down, same-width, same-height, same-size
 }
@@ -88,6 +100,8 @@ export struct Selection {
     // A table, and its chosen cells: which, how many, whether they are one
     // cell, a row, a column or all of it (0 to 3), and their box in it.
     table: bool, cell: string, cells: int, cells-are: int,
+    accent-one: color, accent-two: color, accent-three: color,
+    table-accent: int, header-row: bool, total-row: bool, first-column: bool, last-column: bool, band-rows: bool, band-columns: bool,
     cells-left: float, cells-top: float, cells-w: float, cells-h: float,
     // Of the first chosen row and column.
     row-height: float, column-width: float,
@@ -783,6 +797,23 @@ export component EditorWindow inherits Window {
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
     callback action(Command);
+    in-out property <bool> footer-number;
+    in-out property <bool> footer-date;
+    in-out property <bool> footer-auto;
+    in-out property <string> footer-fixed;
+    in-out property <bool> footer-visible;
+    in-out property <string> footer-text;
+    in-out property <bool> footer-skip-title;
+    callback load-footers();
+    callback apply-footers(bool);
+    function open-footers() {
+        if !root.locked && root.flush() { root.load-footers(); footers.show(); }
+    }
+    function submit-footers(all: bool) {
+        root.apply-footers(all);
+        footers.close();
+        root.resume();
+    }
     callback navigate(int);
     callback hit(float,float);
     callback bounds(float,float,float,float);
@@ -889,7 +920,7 @@ export component EditorWindow inherits Window {
     changed window-active => { if root.window-active { Spelling.run("look", ""); } }
     function close-menus() {
         titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
+        footers.close(); layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
     }
     /// Before the window closes: a colour that is picked in its dialog and a size that is typed
     /// count too. One that cannot be used stays there, with the reason. `flush` comes first.
@@ -1584,6 +1615,10 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
+                if keys.has-focus && root.selection.table && !root.selection.several && !root.locked && e.modifiers.control && e.modifiers.alt && !e.modifiers.shift {
+                    if Letters.key(e.text) == "m" { if !e.repeat { root.run(Command.merge-cells); } return accept; }
+                    if Letters.key(e.text) == "s" { if !e.repeat { root.run(Command.split-cell); } return accept; }
+                }
                 if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { if !e.repeat { root.check-spelling(); } return accept; }
                 if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && inline-input.has-focus && !root.locked {
                     inline-input.tell(); Spelling.run("here", ""); return accept;
@@ -1603,6 +1638,10 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.modifiers.control || e.modifiers.meta {
+                    if e.modifiers.shift && !e.modifiers.alt && Letters.key(e.text) == "h" {
+                        if !e.repeat { root.open-footers(); }
+                        return accept;
+                    }
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && Letters.is-nine(e.text, root.ui-rtl) { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
@@ -1719,6 +1758,50 @@ export component EditorWindow inherits Window {
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
                     Tool { label: root.ui-rtl ? "إعداد العرض" : "Set up show"; enabled: !root.locked;
                         trigger => { root.load-show(); setup.show(); }
+                    }
+                    IconButton {
+                        icon: SlideIcons.text-bottom;
+                        text: root.ui-rtl ? "رقم الشريحة والتاريخ والتذييل" : "Slide number, date and footer";
+                        shortcut: "Ctrl+Shift+H"; enabled: !root.locked;
+                        clicked => { root.open-footers(); }
+                    }
+                    footers := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px;
+                        y: 42px; width: min(440px, root.width - 16px); height: 376px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { footers.close(); root.resume(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 6px;
+                                Caption { text: root.ui-rtl ? "رقم الشريحة والتاريخ والتذييل" : "Slide number, date and footer"; }
+                                CheckBox { text: root.ui-rtl ? "رقم الشريحة" : "Slide number";
+                                    accessible-description: root.ui-rtl ? "يتغيّر الرقم عند نقل الشريحة" : "Updates when you move the slide";
+                                    checked: root.footer-number; toggled => { root.footer-number = self.checked; } }
+                                CheckBox { text: root.ui-rtl ? "التاريخ" : "Date"; checked: root.footer-date; toggled => { root.footer-date = self.checked; } }
+                                CheckBox {
+                                    text: root.ui-rtl ? "تحديث التاريخ الهجري تلقائيًا" : "Update date automatically";
+                                    enabled: root.footer-date; checked: root.footer-auto; toggled => { root.footer-auto = self.checked; }
+                                }
+                                LineEdit {
+                                    accessible-label: root.ui-rtl ? "تاريخ ثابت" : "Fixed date";
+                                    accessible-description: root.ui-rtl ? "يبقى التاريخ كما تكتبه" : "The date stays exactly as entered";
+                                    placeholder-text: root.ui-rtl ? "تاريخ ثابت" : "Fixed date";
+                                    enabled: root.footer-date && !root.footer-auto; text: root.footer-fixed; edited(value) => { root.footer-fixed = value; }
+                                }
+                                CheckBox { text: root.ui-rtl ? "التذييل" : "Footer"; checked: root.footer-visible; toggled => { root.footer-visible = self.checked; } }
+                                LineEdit {
+                                    accessible-label: root.ui-rtl ? "نص التذييل" : "Footer text";
+                                    placeholder-text: root.ui-rtl ? "نص التذييل" : "Footer text";
+                                    enabled: root.footer-visible; text: root.footer-text; edited(value) => { root.footer-text = value; }
+                                }
+                                CheckBox { text: root.ui-rtl ? "عدم الإظهار على شريحة العنوان" : "Don't show on title slide"; checked: root.footer-skip-title; toggled => { root.footer-skip-title = self.checked; } }
+                                Strip { height: 34px; gap: 6px;
+                                    Tool { primary: true; label: root.ui-rtl ? "تطبيق على هذه الشريحة" : "Apply to this slide"; enabled: !root.footer-date || root.footer-auto || root.footer-fixed != ""; trigger => { root.submit-footers(false); } }
+                                    Tool { label: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; description: root.ui-rtl ? "تطبيق إعدادات التذييل على كل الشرائح" : "Apply footer settings to all slides"; enabled: !root.footer-date || root.footer-auto || root.footer-fixed != ""; trigger => { root.submit-footers(true); } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { footers.close(); root.resume(); } }
+                                }
+                            }
+                        }
                     }
                     setup := PopupWindow {
                         x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 426px;
@@ -3034,6 +3117,53 @@ export component EditorWindow inherits Window {
                                                 text: root.ui-rtl ? "محاذاة إلى اليسار" : "Align left"; clicked => { root.format(Command.left); } }
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: FormatIcons.justify; checked: root.selection.alignment == 3; enabled: !root.locked;
                                                 text: root.ui-rtl ? "ضبط" : "Justify"; clicked => { root.format(Command.justify); } }
+                                        }
+                                    }
+                                    if root.selection.table && !root.selection.several: VerticalLayout {
+                                        spacing: 4px;
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; details: "Ctrl+Alt+M"; label: root.ui-rtl ? "دمج الخلايا" : "Merge cells"; trigger => { root.run(Command.merge-cells); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; details: "Ctrl+Alt+S"; label: root.ui-rtl ? "تقسيم الخلية" : "Split cell"; trigger => { root.run(Command.split-cell); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "أنماط الجدول · متوسط ٢" : "Table styles · Medium 2"; }
+                                        Strip { height: 46px; distribute: true;
+                                            TableAccent { accent: root.selection.accent-one; width: (parent.width - 8px) / 3; enabled: !root.locked; active: root.selection.table-accent == 1; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "تمييز ١" : "Accent 1"; trigger => { root.run(Command.accent-one); } }
+                                            TableAccent { accent: root.selection.accent-two; width: (parent.width - 8px) / 3; enabled: !root.locked; active: root.selection.table-accent == 2; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "تمييز ٢" : "Accent 2"; trigger => { root.run(Command.accent-two); } }
+                                            TableAccent { accent: root.selection.accent-three; width: (parent.width - 8px) / 3; enabled: !root.locked; active: root.selection.table-accent == 3; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "تمييز ٣" : "Accent 3"; trigger => { root.run(Command.accent-three); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.header-row; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "صف العنوان" : "Header row"; trigger => { root.run(Command.header-row); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.total-row; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "صف الإجمالي" : "Total row"; trigger => { root.run(Command.total-row); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.first-column; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "العمود الأول" : "First column"; trigger => { root.run(Command.first-column); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.last-column; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "العمود الأخير" : "Last column"; trigger => { root.run(Command.last-column); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.band-rows; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "صفوف متناوبة" : "Banded rows"; trigger => { root.run(Command.band-rows); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.band-columns; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "أعمدة متناوبة" : "Banded columns"; trigger => { root.run(Command.band-columns); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "الحدود والتظليل" : "Borders and shading"; }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "كل الحدود" : "All borders"; trigger => { root.run(Command.cell-borders); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "بلا حدود" : "No borders"; trigger => { root.run(Command.clear-borders); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "تعبئة زرقاء" : "Blue fill"; trigger => { root.run(Command.shade-blue); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "تعبئة ذهبية" : "Gold fill"; trigger => { root.run(Command.shade-gold); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "بلا تعبئة" : "No fill"; trigger => { root.run(Command.clear-shade); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "المحاذاة الرأسية" : "Vertical alignment"; }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "المحاذاة الرأسية " : "Vertical alignment ") + self.label; label: root.ui-rtl ? "أعلى" : "Top"; trigger => { root.run(Command.cell-top); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "المحاذاة الرأسية " : "Vertical alignment ") + self.label; label: root.ui-rtl ? "وسط" : "Middle"; trigger => { root.run(Command.cell-middle); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "المحاذاة الرأسية " : "Vertical alignment ") + self.label; label: root.ui-rtl ? "أسفل" : "Bottom"; trigger => { root.run(Command.cell-bottom); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "هوامش الخلايا" : "Cell margins"; }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "هوامش الخلايا " : "Cell margins ") + self.label; label: root.ui-rtl ? "ضيقة" : "Narrow"; trigger => { root.run(Command.tight-margins); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "هوامش الخلايا " : "Cell margins ") + self.label; label: root.ui-rtl ? "عادية" : "Normal"; trigger => { root.run(Command.normal-margins); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "هوامش الخلايا " : "Cell margins ") + self.label; label: root.ui-rtl ? "واسعة" : "Wide"; trigger => { root.run(Command.wide-margins); } }
                                         }
                                     }
                                 }
