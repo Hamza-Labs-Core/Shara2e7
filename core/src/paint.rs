@@ -911,10 +911,16 @@ mod tests {
             };
             assert_eq!((width, height, repeat), (8, 8, true));
             assert!(
-                rgba.as_chunks::<4>().0.iter().any(|p| p == &[128, 0, 0, 128]),
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p == &[128, 0, 0, 128]),
                 "{name}"
             );
-            assert!(rgba.as_chunks::<4>().0.iter().any(|p| p == &[0; 4]), "{name}");
+            assert!(
+                rgba.as_chunks::<4>().0.iter().any(|p| p == &[0; 4]),
+                "{name}"
+            );
         }
     }
 
