@@ -141,7 +141,79 @@ pub(crate) fn patch(patch: &mut Patch, pr: N, now: Spacing, was: Spacing) {
 
 /// Whether a file that is made again says the same with this space.
 pub(crate) fn is_written(n: N) -> bool {
-    n.parent().is_some_and(|pr| pr.tag() == "pPr") && Space::read(n).is_some()
+    n.parent().is_some_and(|pr| pr.tag() == "pPr")
+        && if n.tag() == "tabLst" {
+            n.children()
+                .filter(|c| c.is_element())
+                .enumerate()
+                .all(|(i, c)| i < MAX_TAB_STOPS && tab(c).is_some())
+        } else {
+            Space::read(n).is_some()
+        }
+}
+
+/// DrawingML allows up to 32 stops per paragraph.
+pub const MAX_TAB_STOPS: usize = 32;
+
+/// A DrawingML tab stop in English metric units, from the paragraph origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabStop {
+    pub position: i32,
+    pub alignment: TabAlignment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabAlignment {
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+fn tab(n: N) -> Option<TabStop> {
+    if n.tag() != "tab" {
+        return None;
+    }
+    let position = n.a("pos").parse().ok()?;
+    let alignment = match n.a("algn") {
+        "l" | "" => TabAlignment::Left,
+        "ctr" => TabAlignment::Center,
+        "r" => TabAlignment::Right,
+        "dec" => TabAlignment::Decimal,
+        _ => return None,
+    };
+    Some(TabStop {
+        position,
+        alignment,
+    })
+}
+
+pub(crate) fn tabs(props: &[N]) -> std::sync::Arc<[TabStop]> {
+    props
+        .iter()
+        .map(|p| p.child("tabLst"))
+        .find(|n| n.is_element())
+        .map(|n| n.children().filter_map(tab).take(MAX_TAB_STOPS).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn tabs_xml(stops: &[TabStop]) -> String {
+    let mut out = String::from("<a:tabLst>");
+    for stop in stops {
+        let alignment = match stop.alignment {
+            TabAlignment::Left => "l",
+            TabAlignment::Center => "ctr",
+            TabAlignment::Right => "r",
+            TabAlignment::Decimal => "dec",
+        };
+        let _ = write!(
+            out,
+            r#"<a:tab pos="{}" algn="{alignment}"/>"#,
+            stop.position
+        );
+    }
+    out.push_str("</a:tabLst>");
+    out
 }
 
 #[cfg(test)]

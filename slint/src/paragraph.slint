@@ -5,7 +5,7 @@ import { Tokens } from "@maktab-kit/kit.slint";
 import { Tool, Strip, Caption, Field, Typing, Front } from "editor-controls.slint";
 
 export global ParagraphFormat {
-    /// Set "lines", "before", "after", "indent" or "first-line", the "start" of
+    /// Set spacing, indents, tab stops, the "start" of
     /// a list, or something of the box, which starts with "box-". Gives what is
     /// wrong with the value, or nothing.
     callback apply(string, string) -> string;
@@ -83,6 +83,10 @@ export component ParagraphMenu inherits VerticalLayout {
     in property <string> after;
     in property <string> indent;
     in property <string> first-line;
+    in property <string> after-indent;
+    in property <string> tabs;
+    in property <bool> distributed;
+    callback distribute();
     in property <bool> enabled: true;
     private property <string> message;
     padding: 8px; spacing: 4px; alignment: start;
@@ -102,6 +106,14 @@ export component ParagraphMenu inherits VerticalLayout {
     Caption { text: Tokens.rtl ? "المسافة البادئة" : "Indents"; }
     Value { kind: "indent"; name: Tokens.rtl ? "قبل النص (سم)" : "Before text (cm)"; value: root.indent; enabled: root.enabled; message <=> root.message; }
     Value { kind: "first-line"; name: Tokens.rtl ? "السطر الأول (سم)" : "First line (cm)"; value: root.first-line; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "after-indent"; name: Tokens.rtl ? "بعد النص (سم)" : "After text (cm)"; value: root.after-indent; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "tabs"; name: Tokens.rtl ? "مواضع الجدولة (سم)" : "Tab stops (cm)"; value: root.tabs; enabled: root.enabled; message <=> root.message; }
+    Tool {
+        width: 284px; height: 30px; label: Tokens.rtl ? "توزيع" : "Distribute";
+        enabled: root.enabled; active: root.distributed;
+        details: self.active ? (Tokens.rtl ? "المحاذاة الحالية" : "Current alignment") : "";
+        trigger => { root.distribute(); }
+    }
     Text {
         width: 284px; height: 32px; wrap: word-wrap; font-size: 12px; color: root.message != "" ? Tokens.err-ink : Tokens.ink-muted;
         text: root.message != "" ? root.message : Tokens.rtl ? "18 نقطة في خانة الأسطر تحدد ارتفاعًا ثابتًا." : "Type 18 pt under Lines for an exact height.";

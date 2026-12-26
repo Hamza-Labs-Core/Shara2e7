@@ -148,7 +148,7 @@ fn an_indent_from_right_to_left_counts_from_the_right() {
     assert_eq!(seen(&again)[0].1, (900_000, 0));
     let xml = text(&saved, SLIDE);
     assert!(
-        xml.contains(r#"marL="900000" marR="0" indent="0""#),
+        xml.contains(r#"marL="0" marR="900000" indent="0""#),
         "{xml}"
     );
 }
@@ -233,6 +233,7 @@ fn a_line_that_turns_around_keeps_its_indent() {
         });
         let again = read(&save(&format!("paragraphs-turned-{name}.pptx"), &s));
         assert_eq!(lines(&again)[0].rtl, rtl);
+        assert_eq!(lines(&again)[0].list.after, if rtl { 90000 } else { 0 });
         assert_eq!(seen(&again)[0].1, (457_200, 0), "{name}");
     }
 }
@@ -281,5 +282,105 @@ fn an_empty_line_has_its_caret_at_the_first_indent() {
         let moved = x(360_000) - x(0);
         let step = if rtl { -1. } else { 1. } * 360_000. / 9525.;
         assert!((moved - step).abs() < 0.5, "{moved}");
+    }
+}
+
+#[test]
+fn distribute_margins_and_tabs_survive_both_writers() {
+    use shara2e7_core::edit::TextAlign;
+    let tabs = r#"<a:tabLst><a:tab pos="360000" algn="l"/><a:tab pos="720000" algn="ctr"/><a:tab pos="1080000" algn="dec"/><a:tab pos="1440000" algn="r"/></a:tabLst>"#;
+    for rtl in [false, true] {
+        let (before, after) = if rtl {
+            ("marR", "marL")
+        } else {
+            ("marL", "marR")
+        };
+        let props = format!(
+            r#"<a:pPr rtl="{}" {before}="0" {after}="123456">{tabs}</a:pPr>"#,
+            u8::from(rtl)
+        );
+        let mut s = read(&file(&line(&props, "A\tB")));
+        let original = lines(&s);
+        assert_eq!(original[0].list.place().0, 0);
+        assert_eq!(original[0].list.after, 123456);
+        assert_eq!(original[0].tabs.len(), 4);
+        edit(&mut s, |p| {
+            p[0].align = TextAlign::Distribute;
+            p[0].list.after = 180000;
+        });
+        s.undo();
+        assert_eq!(lines(&s), original);
+        s.redo();
+        for saved in [
+            save("kept-tabs.pptx", &s),
+            save("new-tabs.pptx", &blank_with(lines(&s))),
+        ] {
+            let xml = text(&saved, SLIDE);
+            assert!(
+                xml.contains(tabs) && xml.contains(r#"algn="dist""#),
+                "{xml}"
+            );
+            assert!(xml.contains(&format!(r#"{after}="180000""#)), "{xml}");
+            let p = &lines(&read(&saved))[0];
+            assert_eq!(p.align, TextAlign::Distribute);
+            assert_eq!(p.list.after, 180000);
+            assert_eq!(p.list.place().0, 0);
+            assert_eq!(p.tabs, original[0].tabs);
+        }
+    }
+}
+
+#[test]
+fn distributed_last_lines_and_tabs_move_the_caret() {
+    use shara2e7_core::edit::{TabAlignment, TabStop, TextAlign};
+    let mut p = TextParagraph::plain("ABC", 18., false);
+    p.align = TextAlign::Justify;
+    let normal = written(p.clone());
+    p.align = TextAlign::Distribute;
+    let full = written(p.clone());
+    assert!(full.caret(2).x > normal.caret(2).x + 200.);
+    p.list.after = 952500;
+    let inset = written(p);
+    assert!((full.caret(3).x - inset.caret(3).x - 100.).abs() < 1.);
+    let mut p = TextParagraph::plain("A\tB", 18., false);
+    p.tabs = vec![TabStop {
+        position: 952500,
+        alignment: TabAlignment::Left,
+    }]
+    .into();
+    let t = written(p);
+    assert!((t.caret(2).x - t.caret(0).x - 100.).abs() < 1.);
+}
+
+#[test]
+fn changing_and_removing_tabs_preserves_other_properties() {
+    use shara2e7_core::edit::{TabAlignment, TabStop};
+    for props in [
+        "",
+        r#"<a:pPr><a:buNone/><a:defRPr sz="1200"/></a:pPr>"#,
+        r#"<a:pPr><a:tabLst><a:tab pos="720000" algn="r"/></a:tabLst></a:pPr>"#,
+    ] {
+        let mut s = read(&file(&line(props, "One")));
+        edit(&mut s, |p| {
+            p[0].tabs = vec![TabStop {
+                position: 360000,
+                alignment: TabAlignment::Center,
+            }]
+            .into()
+        });
+        let saved = save("changed-tabs.pptx", &s);
+        let xml = text(&saved, SLIDE);
+        assert_eq!(xml.matches("<a:tabLst>").count(), 1);
+        if props.contains("defRPr") {
+            assert!(xml.contains(r#"<a:buNone/><a:tabLst><a:tab pos="360000" algn="ctr"/></a:tabLst><a:defRPr sz="1200"/>"#),"{xml}");
+        }
+        let mut again = read(&saved);
+        assert_eq!(lines(&again)[0].tabs, lines(&s)[0].tabs);
+        edit(&mut again, |p| p[0].tabs = Default::default());
+        assert!(
+            lines(&read(&save("cleared-tabs.pptx", &again)))[0]
+                .tabs
+                .is_empty()
+        );
     }
 }

@@ -662,7 +662,7 @@ impl Scan<'_> {
                 }
                 return;
             }
-            "lnSpc" | "spcBef" | "spcAft" if crate::paragraph::is_written(n) => return,
+            "lnSpc" | "spcBef" | "spcAft" | "tabLst" if crate::paragraph::is_written(n) => return,
             "lnSpc" | "spcBef" | "spcAft" | "tabLst" | "defRPr" => return self.lost(Spacing),
             "normAutofit" | "spAutoFit" => return,
             "flatTx" => return self.lost(BoxSettings),
@@ -1039,14 +1039,13 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
             return (!plain).then_some(BoxSettings);
         }
         ("pPr", "algn") => {
-            return (!matches!(value, "l" | "ctr" | "r" | "just")).then_some(Spacing);
+            return (!matches!(value, "l" | "ctr" | "r" | "just" | "dist")).then_some(Spacing);
         }
         ("pPr", "rtl" | "eaLnBrk" | "latinLnBrk" | "hangingPunct" | "defTabSz") => true,
         ("pPr", "fontAlgn") => {
             return (!matches!(value, "auto" | "base")).then_some(Spacing);
         }
-        ("pPr", "marL" | "indent" | "lvl") => true,
-        ("pPr", "marR") => return (!off).then_some(Lists),
+        ("pPr", "marL" | "marR" | "indent" | "lvl") => true,
         ("graphicData", "uri") | ("gridCol", "w") | ("tr", "h") => true,
         ("tblPr", "rtl") => true,
         // Written as switched on.

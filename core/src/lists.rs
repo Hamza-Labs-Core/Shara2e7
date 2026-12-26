@@ -107,10 +107,8 @@ pub struct ListItem {
     /// How far the text and its first line are from the side, if the line
     /// says that itself.
     place: Option<(i32, i32)>,
-    /// A line from right to left says it with the margin at the right.
-    right: bool,
-    /// The file has a margin at the right, whichever way the line goes.
-    far: bool,
+    /// Distance from the trailing edge of the paragraph, in EMU.
+    pub after: i32,
     styles: [Style; 9],
 }
 
@@ -118,7 +116,8 @@ pub struct ListItem {
 /// the side. Where that is said in the file makes no difference.
 impl PartialEq for ListItem {
     fn eq(&self, other: &Self) -> bool {
-        (self.mark, self.level, self.place()) == (other.mark, other.level, other.place())
+        self.after == other.after
+            && (self.mark, self.level, self.place()) == (other.mark, other.level, other.place())
     }
 }
 
@@ -136,8 +135,7 @@ impl Default for ListItem {
             level: 0,
             own: false,
             place: None,
-            right: false,
-            far: false,
+            after: 0,
             styles,
         }
     }
@@ -254,13 +252,13 @@ impl ListItem {
 
 /// What a list looks like where a text gets its looks from: for each level the
 /// places that are asked, the closest first.
-pub(crate) fn styles<'a>(props: impl Fn(usize) -> Vec<N<'a>>) -> [Style; 9] {
+pub(crate) fn styles<'a>(props: impl Fn(usize) -> Vec<N<'a>>, rtl: bool) -> [Style; 9] {
     let mut styles = ListItem::default().styles;
     for (level, style) in styles.iter_mut().enumerate() {
         let props = props(level);
         style.mark = mark_of(&props);
         style.place = (
-            length(&props, "marL").unwrap_or(style.place.0),
+            length(&props, sides(rtl).0).unwrap_or(style.place.0),
             length(&props, "indent").unwrap_or(0),
         );
     }
@@ -344,25 +342,24 @@ fn sign_of(text: &str, font: &str) -> Mark {
 
 /// The place of a paragraph in a list. `props` are the places its look comes
 /// from, its own first.
-pub(crate) fn read(props: &[N], styles: &[Style; 9]) -> ListItem {
+pub(crate) fn read(props: &[N], styles: &[Style; 9], rtl: bool) -> ListItem {
     let own = &props[..1];
     let level = own[0].num("lvl", 0.).clamp(0., f32::from(DEEPEST)) as u8;
+    let (start, end) = sides(rtl);
+    let text = length(own, start);
+    let first = length(own, "indent");
     let there = styles[usize::from(level)].place;
-    let direction = props.iter().map(|n| n.a("rtl")).find(|v| !v.is_empty());
-    let far = length(props, "marR").filter(|text| *text != 0);
-    let right = far.filter(|_| matches!(direction, Some("1" | "true")));
-    let place = match (right, length(own, "marL"), length(own, "indent")) {
-        (Some(text), ..) => Some((text, length(props, "indent").unwrap_or(0))),
-        (None, None, None) => None,
-        (None, text, first) => Some((text.unwrap_or(there.0), first.unwrap_or(there.1))),
+    let place = if text.is_none() && first.is_none() {
+        None
+    } else {
+        Some((text.unwrap_or(there.0), first.unwrap_or(there.1)))
     };
     ListItem {
         mark: mark_of(props),
         level,
         own: kind_of(&own[0]).is_some(),
         place,
-        right: right.is_some(),
-        far: far.is_some(),
+        after: length(props, end).unwrap_or(0),
         styles: *styles,
     }
 }
@@ -538,11 +535,15 @@ fn mark_xml(mark: Mark) -> String {
 
 /// The level and the place of a line that gets nothing from a layout, for the
 /// start tag of its properties.
-pub(crate) fn whole_attributes(item: &ListItem) -> String {
+pub(crate) fn whole_attributes(item: &ListItem, rtl: bool) -> String {
     let mut out = String::new();
+    let (start, end) = sides(rtl);
     let (text, first) = item.place();
     if (text, first) != (0, 0) {
-        let _ = write!(out, r#" marL="{text}" indent="{first}""#);
+        let _ = write!(out, r#" {start}="{text}" indent="{first}""#);
+    }
+    if item.after != 0 {
+        let _ = write!(out, r#" {end}="{}""#, item.after);
     }
     if item.level > 0 {
         let _ = write!(out, r#" lvl="{}""#, item.level);
@@ -579,11 +580,12 @@ pub(crate) fn is_written(n: N) -> bool {
     }
 }
 
-/// The margin of the text, and none at the right when that one counted.
-fn margin(text: Option<i32>, right: bool) -> impl Iterator<Item = (&'static str, Option<String>)> {
-    let left = ("marL", text.map(|text| text.to_string()));
-    let right = right.then(|| ("marR", text.map(|_| "0".into())));
-    std::iter::once(left).chain(right)
+fn sides(rtl: bool) -> (&'static str, &'static str) {
+    if rtl {
+        ("marR", "marL")
+    } else {
+        ("marL", "marR")
+    }
 }
 
 /// What changes in the properties of a line that was in the file: attributes
@@ -596,29 +598,36 @@ struct Changes {
 
 impl Changes {
     /// `spell`: the line says all of its look, as it loses its layout. `said`:
-    /// it has a mark in the file. `turned`: it goes the other way now.
-    fn new(now: &ListItem, was: &ListItem, spell: bool, turned: bool, said: bool) -> Self {
+    /// it has a mark in the file. The direction gives RTL and whether it changed.
+    fn new(
+        now: &ListItem,
+        was: &ListItem,
+        spell: bool,
+        direction: (bool, bool),
+        said: bool,
+    ) -> Self {
         let mut attributes = vec![];
         if now.level != was.level {
             let level = (now.level > 0).then(|| now.level.to_string());
             attributes.push(("lvl", level));
         }
-        let spelled = spell && now.place.is_none() && now.place() != (0, 0);
-        if now.place != was.place || spelled {
-            let place = now.place.or(spelled.then(|| now.place()));
-            // One that stays as it was goes on following the layout.
-            let all = place.is_none() || spell || now.level != was.level;
-            let ((text, first), (old_text, old_first)) = (now.place(), was.place());
-            if all || text != old_text || (turned && now.far) {
-                let right = now.right || (turned && now.far);
-                attributes.extend(margin(place.map(|(text, _)| text), right));
-            }
-            if all || first != old_first {
-                attributes.push(("indent", place.map(|(_, first)| first.to_string())));
-            }
-        } else if turned && now.far {
-            // The other margin counts for the other way.
-            attributes.extend(margin(Some(now.place().0), true));
+        let (rtl, turned) = direction;
+        let (start, end) = sides(rtl);
+        let (text, first) = now.place();
+        let (old_text, old_first) = was.place();
+        let reset = now.place != was.place && (now.place.is_none() || now.level != was.level);
+        if turned || (spell && text != 0) || reset || text != old_text {
+            let keep = turned || spell || now.place.is_some();
+            attributes.push((start, keep.then(|| text.to_string())));
+        }
+        if turned || now.after != was.after || (spell && now.after != 0) {
+            attributes.push((end, Some(now.after.to_string())));
+        }
+        if reset || first != old_first || (spell && first != 0) {
+            attributes.push((
+                "indent",
+                (spell || now.place.is_some()).then(|| first.to_string()),
+            ));
         }
         let mark = if (now.mark, now.own) != (was.mark, was.own) {
             let own = now.own || (spell && now.mark != Mark::Other);
@@ -644,9 +653,9 @@ pub(crate) fn patch(
     now: &ListItem,
     was: &ListItem,
     spell: bool,
-    turned: bool,
+    direction: (bool, bool),
 ) {
-    let changes = Changes::new(now, was, spell, turned, kind_of(&pr).is_some());
+    let changes = Changes::new(now, was, spell, direction, kind_of(&pr).is_some());
     for (name, value) in &changes.attributes {
         patch.attr(pr, name, value.as_deref());
     }
@@ -674,8 +683,13 @@ pub(crate) fn patch(
 
 /// The same for a line without properties: what goes into the start tag, and
 /// what goes into the element.
-pub(crate) fn fresh(now: &ListItem, was: &ListItem, spell: bool, turned: bool) -> (String, String) {
-    let changes = Changes::new(now, was, spell, turned, false);
+pub(crate) fn fresh(
+    now: &ListItem,
+    was: &ListItem,
+    spell: bool,
+    direction: (bool, bool),
+) -> (String, String) {
+    let changes = Changes::new(now, was, spell, direction, false);
     let mut attributes = String::new();
     for (name, value) in changes.attributes {
         if let Some(value) = value {
