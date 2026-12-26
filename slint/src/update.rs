@@ -1066,7 +1066,7 @@ impl UpdateHost for EditorWindow {
                 .into(),
             );
         } else if !is_chosen || !self.invoke_settle_menus() {
-            // A menu is closed, and what was typed in it is gone. A dialog says why itself.
+            // The menu stays, with what was typed in it. A dialog says why itself.
             let stopped = if rtl {
                 "توقّف التحديث."
             } else {

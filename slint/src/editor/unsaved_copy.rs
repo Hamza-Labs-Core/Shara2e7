@@ -521,6 +521,8 @@ impl State {
         self.copies.missing.clear();
         self.copies.restored = false;
         self.copies.in_file = true;
+        // What the last copy brought in is saved now, and no news.
+        self.copies.brought = false;
         self.drop_needless_copy();
     }
 

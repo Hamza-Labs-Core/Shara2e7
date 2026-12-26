@@ -830,12 +830,24 @@ export component EditorWindow inherits Window {
     /// window closes takes this back first.
     in-out property <bool> typed-in;
     /// Before the window closes: no menu stays over the question, and what is
-    /// typed in one counts. False, with the reason in the window, when that
-    /// value cannot be used.
+    /// typed in one counts. False, with the reason in the window and the menu
+    /// still open, when that value cannot be used.
     public function settle-menus() -> bool {
+        // An emptied field keeps its value.
+        if ParagraphFormat.waiting == "" { ParagraphFormat.waiting-kind = ""; }
+        if ParagraphFormat.waiting-kind != "" {
+            root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
+            if root.paragraph-wrong != "" {
+                root.error = root.paragraph-wrong;
+                // Its menu stays, with the value: the next request to close finds it too.
+                if !root.paragraph-open { ParagraphFormat.waiting-kind = ""; }
+                return false;
+            }
+            ParagraphFormat.waiting-kind = "";
+            root.brought-in = true;
+        }
         root.close-menus();
-        if ParagraphFormat.waiting-kind != "" && ParagraphFormat.waiting != "" { root.brought-in = true; }
-        return root.apply-waiting();
+        return true;
     }
     /// Help wants to open a page of the website. Another question of this
     /// window comes first. The keyboard stays where it is, so that the user
@@ -919,15 +931,13 @@ export component EditorWindow inherits Window {
     changed paragraph-open => {
         if !root.paragraph-open { root.apply-waiting(); }
     }
-    function apply-waiting() -> bool {
+    function apply-waiting() {
         // An emptied field keeps its value.
         if ParagraphFormat.waiting == "" { ParagraphFormat.waiting-kind = ""; }
-        if ParagraphFormat.waiting-kind == "" { return true; }
+        if ParagraphFormat.waiting-kind == "" { return; }
         root.paragraph-wrong = ParagraphFormat.apply(ParagraphFormat.waiting-kind, ParagraphFormat.waiting);
         ParagraphFormat.waiting-kind = "";
-        if root.paragraph-wrong == "" { return true; }
-        root.error = root.paragraph-wrong;
-        return false;
+        if root.paragraph-wrong != "" { root.error = root.paragraph-wrong; }
     }
     private property <string> paragraph-wrong;
     function space-lines(value: string) {

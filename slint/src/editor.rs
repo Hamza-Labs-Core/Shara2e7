@@ -1275,8 +1275,10 @@ fn editor_internal(
             crate::composing::finish(ui.window());
             ui.invoke_end_show();
             ui.set_typed_in(closing.borrow_mut().take_brought());
+            // A number that cannot be used stays in its field: gone from there, nobody would
+            // be asked the next time.
             let settled =
-                ui.invoke_flush() && ui.invoke_settle_dialogs() && ui.invoke_settle_menus();
+                ui.invoke_settle_typed() && ui.invoke_settle_dialogs() && ui.invoke_settle_menus();
             closing.borrow_mut().tell_refused(!settled);
             if !settled {
                 crate::reopen::raise(ui.window());
