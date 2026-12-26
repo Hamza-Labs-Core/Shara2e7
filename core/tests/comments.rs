@@ -280,6 +280,54 @@ fn comments_stay_as_they_were_when_their_slide_changes() {
 }
 
 #[test]
+fn comments_and_writers_follow_slide_history() {
+    for (parts, part, authors, count) in [
+        (older(), OLD, "ppt/commentAuthors.xml", 2),
+        (newer(), NEW, "ppt/authors.xml", 3),
+    ] {
+        let mut s = read(&parts);
+        assert_eq!(s.comment_count(0), count);
+        assert_eq!(s.comment_count(1), 0);
+        s.move_slide(0, 1).unwrap();
+        let html = s.copy_slides(&[1]).unwrap().html;
+        s.paste(1, &html, Design::Keep).unwrap();
+        let saved = unzip(&write_pptx_bytes(&s).unwrap());
+        let mut reopened = read(&saved);
+        assert_eq!(comments(&saved).len(), 2);
+        assert_eq!(reopened.comment_count(0), 0);
+        for i in [1, 2] {
+            assert_eq!(reopened.comment_count(i), count);
+        }
+        assert!(text(&saved, authors).contains("سلمى"));
+        // The two saved slides now have distinct parts but share their writers.
+        reopened.delete_slide(1).unwrap();
+        let remaining = unzip(&write_pptx_bytes(&reopened).unwrap());
+        assert_eq!(comments(&remaining).len(), 1);
+        assert_eq!(remaining[authors], saved[authors]);
+        assert_eq!(read(&remaining).comment_count(1), count);
+        s.delete_slide(2).unwrap();
+        let one = unzip(&write_pptx_bytes(&s).unwrap());
+        assert_eq!(one[part], parts[part]);
+        assert_eq!(one[authors], parts[authors]);
+        s.delete_slide(1).unwrap();
+        let gone = unzip(&write_pptx_bytes(&s).unwrap());
+        assert!(comments(&gone).is_empty());
+        assert!(!gone.contains_key(authors));
+        assert!(!text(&gone, "[Content_Types].xml").contains(authors));
+        assert!(!text(&gone, "[Content_Types].xml").contains(part));
+        assert!(
+            !text(&gone, "ppt/_rels/presentation.xml.rels")
+                .contains(authors.strip_prefix("ppt/").unwrap())
+        );
+        assert!(s.undo());
+        assert_eq!(s.comment_count(1), count);
+        assert_eq!(unzip(&write_pptx_bytes(&s).unwrap()), one);
+        assert!(s.redo());
+        assert_eq!(unzip(&write_pptx_bytes(&s).unwrap()), gone);
+    }
+}
+
+#[test]
 fn a_copied_slide_has_its_own_older_comments() {
     let parts = older();
     let mut s = read(&parts);
@@ -527,6 +575,7 @@ fn comments_that_can_not_come_along_are_named() {
         for design in [Design::Keep, Design::Target] {
             let mut to = read(&file());
             to.paste(0, &html, design).unwrap();
+            assert_eq!(to.comment_count(1), 0);
             let saved = save(&format!("comments-{name}-pasted-{design:?}.pptx"), &to);
             assert!(comments(&saved).is_empty());
             // Nothing leads to comments that are not there.

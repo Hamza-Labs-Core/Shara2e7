@@ -256,6 +256,7 @@ export component EditorWindow inherits Window {
         keys.focus();
         root.section-action(operation, root.section-index, root.section-name);
     }
+    in property <int> comment-count;
     in property <int> current;
     in property <bool> slide-hidden;
     in property <color> paper;
@@ -3101,6 +3102,12 @@ export component EditorWindow inherits Window {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                     Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
                         font-size: 13px; color: Tokens.ink-body; }
+                    if root.comment-count > 0: Dot {}
+                    if root.comment-count > 0: Text {
+                        text: (root.ui-rtl ? "التعليقات: " : "Comments: ") + root.comment-count;
+                        accessible-label: self.text;
+                        font-size: 13px; color: Tokens.ink-body;
+                    }
                     if root.selection.several: Dot {}
                     if root.selection.several: Text {
                         text: root.selection.objects == 1 ? (root.ui-rtl ? "مجموعة محددة" : "Group selected")

@@ -753,6 +753,7 @@ impl<'a> Package<'a> {
             .filter(|rel| rel.part.as_ref().is_none_or(|part| !slides.contains(part)))
             .map(|rel| rel.id.clone())
             .collect();
+        super::comments::prune_authors(&self.parts, rels, &gone);
         rels.retain(|rel| !gone.contains(&rel.id));
         if let Some(groups) = &self.edited_sections {
             write_sections(&mut patch, root, groups, &order);
