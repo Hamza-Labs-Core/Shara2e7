@@ -74,9 +74,11 @@ You can print a presentation that is open for reading only.
 
 ## What a saved file loses
 
-A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. When you delete an object, its own steps leave the animation, and so do the steps that start with a click on it. Slides you move or copy keep their transition, animations and timings. Speaker notes are shown without formatting, but bold words, lists, links and line breaks stay in the file when you edit the notes. A whole line that you move takes them along. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
+A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. When you delete an object, its own steps leave the animation, and so do the steps that start with a click on it. Slides you move or copy keep their transition, animations and timings. In speaker notes, bold words, lists, links and line breaks stay in the file when you edit the notes. A whole line that you move takes them along. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
 
-Comments stay with their slide, with their writers and answers. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide. When you change the words a comment is about, the comment stays on their object.
+Use `Page Up` and `Page Down` to move between slides in the editor. When a slide has comments, the status bar shows their count, including replies and resolved comments. A screen reader can read the count. Open the saved file in PowerPoint to read the discussion.
+
+Saving keeps both older and threaded PowerPoint comments, including Arabic text and names, dates, times, positions and resolution status. Moving a slide moves its comments. Deleting the slide removes them. Undo restores both the slide and its comments. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide. When you change the words a comment is about, the comment stays on their object.
 
 These are lost:
 

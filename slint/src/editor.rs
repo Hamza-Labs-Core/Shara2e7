@@ -30,6 +30,7 @@ mod fonts;
 mod format;
 mod guides;
 mod lists;
+mod notes;
 mod objects;
 mod on_slide;
 mod opened;
@@ -288,8 +289,14 @@ impl State {
         ui.set_can_undo(self.deck.can_undo());
         ui.set_can_redo(self.deck.can_redo());
         ui.set_slide_hidden(self.current().hidden);
+        let comments = self.deck.comment_count(self.index) as i32;
+        if ui.get_comment_count() != comments {
+            tracing::debug!(slide = self.index, comments, "slide comment count changed");
+            ui.set_comment_count(comments);
+        }
         ui.set_paper(color(self.current().background));
         ui.set_notes(self.current().notes.as_str().into());
+        notes::show(ui, self.current().note_lines());
         let mut s = Selection {
             group_depth: self.current().scope(&self.chosen).len() as i32,
             ..Default::default()
@@ -1280,6 +1287,49 @@ fn editor_internal(
             });
         }};
     }
+    {
+        let shared = state.clone();
+        let weak = ui.as_weak();
+        ui.on_load_footers(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let s = shared.borrow();
+            let values = s.deck.footers(s.index);
+            ui.set_footer_number(values.number);
+            ui.set_footer_date(values.date.is_some());
+            ui.set_footer_auto(values.date.as_ref().is_none_or(String::is_empty));
+            ui.set_footer_fixed(values.date.unwrap_or_default().into());
+            ui.set_footer_visible(values.footer.is_some());
+            ui.set_footer_text(values.footer.unwrap_or_default().into());
+            ui.set_footer_skip_title(values.skip_title);
+        });
+    }
+    bind!(on_apply_footers, true, |s, ui, all| {
+        let rtl = ui.get_ui_rtl();
+        let settings = shara2e7_core::edit::footer::Footers {
+            number: ui.get_footer_number(),
+            date: ui.get_footer_date().then(|| {
+                if ui.get_footer_auto() {
+                    String::new()
+                } else {
+                    ui.get_footer_fixed().to_string()
+                }
+            }),
+            footer: ui
+                .get_footer_visible()
+                .then(|| ui.get_footer_text().to_string()),
+            skip_title: ui.get_footer_skip_title(),
+        };
+        tracing::debug!(
+            all,
+            rtl,
+            number = settings.number,
+            date = settings.date.is_some(),
+            footer = settings.footer.is_some(),
+            skip_title = settings.skip_title,
+            "applying slide footers"
+        );
+        s.deck.set_footers(s.index, all, settings, rtl)
+    });
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())
     });
@@ -1311,6 +1361,22 @@ fn editor_internal(
     bind!(on_angle, true, |s, ui, angle| {
         let id = s.element()?.id;
         s.deck.rotate_element(s.index, id, angle)
+    });
+    bind!(on_format_notes, false, |s, ui, key, anchor, caret| {
+        use shara2e7_core::edit::NoteFormat;
+        let style = match key.as_str() {
+            "b" => NoteFormat::Bold,
+            "i" => NoteFormat::Italic,
+            "u" => NoteFormat::Underline,
+            "bullet" => NoteFormat::Bullets,
+            "number" => NoteFormat::Numbers,
+            "l" => NoteFormat::Left,
+            "r" => NoteFormat::Right,
+            _ => bail!("unknown notes format"),
+        };
+        let range = usize::try_from(anchor.min(caret))?..usize::try_from(anchor.max(caret))?;
+        tracing::debug!(?style, "formatting speaker notes");
+        s.deck.format_notes(s.index, range, style)
     });
     bind!(on_notes_changed, false, |s, ui, notes| {
         s.apply(s.edit(EditValue::Notes(notes)))

@@ -630,15 +630,18 @@ impl Scan<'_> {
                 }
                 return;
             }
+            "ph" if crate::edit::footer::Slot::read(n.a("type")).is_some() => return,
             "ph" => {
                 self.lost(Placeholders);
-                if matches!(n.a("type"), "sldNum" | "dt" | "ftr" | "hdr") {
+                if n.a("type") == "hdr" {
                     self.lost(Fields);
                 }
                 return;
             }
             "fld" => {
-                self.lost(Fields);
+                if crate::edit::footer::Field::read(n.a("type")).is_none() {
+                    self.lost(Fields);
+                }
                 return self.run(n.child("rPr"));
             }
             "br" => {

@@ -11,6 +11,7 @@ pub(crate) use editable::{Media, Placement};
 pub(crate) use keep::{layout, restyled, theme_lines, theme_of, theme_of_layout, worn};
 
 pub(super) struct PptxSource {
+    pub(super) first_number: i64,
     parts: Parts,
     width: f32,
     height: f32,
@@ -181,6 +182,7 @@ impl PptxSource {
                     continue;
                 }
                 let ctx = ContextP {
+                    number: self.first_number + index as i64,
                     targets: &self.targets,
                     table_styles: &table_styles,
                     parts: &self.parts,
@@ -332,6 +334,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     let doc = xml(&parts, path, &mut b)?;
     let root = doc.root_element();
     let rel = Relations::load(&parts, path, &mut b, &mut external, &doc)?;
+    let first_number = root.a("firstSlideNum").parse::<i32>().map_or(1, i64::from);
     let size = root.child("sldSz");
     let width = size.px("cx");
     let height = size.px("cy");
@@ -463,6 +466,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
         any_truncated,
         failed_parts,
         DeckSource::Pptx(PptxSource {
+            first_number,
             parts,
             width,
             height,
@@ -573,6 +577,7 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget, theme: &Theme) 
 }
 
 struct ContextP<'a> {
+    number: i64,
     targets: &'a HashMap<String, usize>,
     table_styles: &'a HashMap<&'a str, N<'a>>,
     parts: &'a Parts,
@@ -954,6 +959,7 @@ impl ContextP<'_> {
                         }
                         self.text(
                             chain.map(|c| c.child("txBody")),
+                            kind == "sldNum",
                             style,
                             area,
                             s,
@@ -1031,6 +1037,7 @@ impl ContextP<'_> {
     fn text(
         &self,
         bodies: [N; 3],
+        number_slot: bool,
         style: N,
         b: Box2,
         s: &mut Slide,
@@ -1070,6 +1077,10 @@ impl ContextP<'_> {
         let (first_item, first_line) = (s.page.items.len(), s.lines.len());
         let mut counts = lists::Counts::default();
         let mut paras = vec![];
+        let mut number_pending = number_slot
+            && !bodies[0]
+                .descendants()
+                .any(|r| r.tag() == "fld" && r.a("type") == "slidenum");
         for para in bodies[0].children().filter(|p| p.tag() == "p") {
             budget.spend(512)?;
             let pp = para.child("pPr");
@@ -1171,10 +1182,13 @@ impl ContextP<'_> {
                 );
                 p.bullet_end = label.len();
             }
-            let runs: Vec<_> = para
+            let mut runs: Vec<_> = para
                 .children()
                 .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))
                 .collect();
+            if number_pending && runs.is_empty() {
+                runs.push(para);
+            }
             for (i, run) in runs.iter().enumerate() {
                 ensure!(p.spans.len() < 256, "span limit");
                 let r = run.child("rPr");
@@ -1197,7 +1211,17 @@ impl ContextP<'_> {
                     highlight: editable::highlight(self.theme, &props),
                 };
                 let spacing = editable::spacing(&props);
-                let text = if run.tag() == "br" {
+                let field = if std::mem::take(&mut number_pending) {
+                    Some(crate::edit::footer::Field::Number)
+                } else {
+                    crate::edit::footer::Field::read(run.a("type")).filter(|_| run.tag() == "fld")
+                };
+                let value = field.map(|field| {
+                    field.value(self.number, p.rtl || attr(&props, "lang").starts_with("ar"))
+                });
+                let text = if let Some(text) = value.as_deref() {
+                    text
+                } else if run.tag() == "br" {
                     "\n"
                 } else {
                     run.child("t").text().unwrap_or("")
@@ -1400,6 +1424,7 @@ impl ContextP<'_> {
                     let cell_text_start = s.page.items.len();
                     self.text(
                         [cell.child("txBody"), none, none],
+                        false,
                         none,
                         frame,
                         s,

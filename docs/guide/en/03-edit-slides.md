@@ -61,3 +61,15 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 - Search for **underline** to choose a pattern, colour or width. **Words only underline** skips spaces. **Underline in text colour** restores the text colour.
 - **Display all caps** and **Display small caps** change how letters look. **Display original case** shows the spelling you typed.
 - Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use **Ctrl+Z** to undo and **Ctrl+Y** to redo.
+
+## Slide numbers, dates and footers
+
+Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> on Mac).
+
+- Select **Slide number** to follow the slide’s position when you move it, including in PowerPoint.
+- Select **Date** and leave **Update date automatically** on for today’s date. Turn it off and type a date to keep it fixed.
+- Select **Footer** and enter the text. Clear any of these options to hide that item.
+- Select **Don't show on title slide** to skip slides with the title layout. Those slides still count in the numbering.
+- Choose **Apply to this slide** or **Apply to all**. Undo or redo changes for all affected slides in one step.
+
+The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for automatic dates. Local moon sightings can differ by a day. Use a fixed date if the exact wording matters.

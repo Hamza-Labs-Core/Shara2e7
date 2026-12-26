@@ -27,6 +27,34 @@ import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
+export struct NoteRow {
+    words: styled-text,
+    right: bool,
+    description: string,
+}
+
+component NotesPreview inherits Rectangle {
+    in property <[NoteRow]> rows;
+    in property <string> fallback;
+    in property <length> size: 13px;
+    if root.rows.length == 0: plain-notes := ScrollView {
+        content-width: self.visible-width;
+        Text { width: plain-notes.visible-width; text: root.fallback; wrap: word-wrap; color: Tokens.ink; font-size: root.size; }
+    }
+    if root.rows.length > 0: rich := ListView {
+        for row in root.rows: StyledText {
+            width: rich.visible-width;
+            height: max(root.size + 4px, self.preferred-height);
+            text: row.words;
+            default-color: Tokens.ink;
+            default-font-size: root.size;
+            horizontal-alignment: row.right ? right : left;
+            accessible-role: text;
+            accessible-label: row.description;
+        }
+    }
+}
+
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
@@ -212,6 +240,7 @@ export component EditorWindow inherits Window {
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <int> count;
+    in property <int> comment-count;
     in property <int> current;
     in property <bool> slide-hidden;
     in property <color> paper;
@@ -219,6 +248,15 @@ export component EditorWindow inherits Window {
     in property <float> page-height: 540;
     in property <Selection> selection;
     in-out property <string> notes;
+    in property <[NoteRow]> note-rows;
+    callback format-notes(string, int, int);
+    private property <int> note-anchor;
+    private property <int> note-caret;
+    function style-notes(key: string) {
+        root.format-notes(key, root.note-anchor, root.note-caret);
+        notes-memo.mark(root.note-anchor, root.note-caret);
+        notes-memo.focus-input();
+    }
     in-out property <string> body;
     /// What a screen reader says about the selected picture.
     in-out property <string> description;
@@ -729,6 +767,23 @@ export component EditorWindow inherits Window {
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
     callback action(Command);
+    in-out property <bool> footer-number;
+    in-out property <bool> footer-date;
+    in-out property <bool> footer-auto;
+    in-out property <string> footer-fixed;
+    in-out property <bool> footer-visible;
+    in-out property <string> footer-text;
+    in-out property <bool> footer-skip-title;
+    callback load-footers();
+    callback apply-footers(bool);
+    function open-footers() {
+        if !root.locked && root.flush() { root.load-footers(); footers.show(); }
+    }
+    function submit-footers(all: bool) {
+        root.apply-footers(all);
+        footers.close();
+        root.resume();
+    }
     callback navigate(int);
     callback hit(float,float);
     callback bounds(float,float,float,float);
@@ -835,7 +890,7 @@ export component EditorWindow inherits Window {
     changed window-active => { if root.window-active { Spelling.run("look", ""); } }
     function close-menus() {
         titlebar.close-menus();
-        layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
+        footers.close(); layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
     }
     /// Before the window closes: a colour that is picked in its dialog and a size that is typed
     /// count too. One that cannot be used stays there, with the reason. `flush` comes first.
@@ -1417,6 +1472,7 @@ export component EditorWindow inherits Window {
     }
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
+        root.note-anchor = 0; root.note-caret = 0;
         inline-open = false;
         cropping = false;
         root.body-focused = false;
@@ -1593,6 +1649,10 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.modifiers.control || e.modifiers.meta {
+                    if e.modifiers.shift && !e.modifiers.alt && Letters.key(e.text) == "h" {
+                        if !e.repeat { root.open-footers(); }
+                        return accept;
+                    }
                     if root.dark && e.modifiers.shift && !e.modifiers.alt && Letters.is-nine(e.text, root.ui-rtl) { root.toggle-page(); return accept; }
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
@@ -1709,6 +1769,50 @@ export component EditorWindow inherits Window {
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
                     Tool { label: root.ui-rtl ? "إعداد العرض" : "Set up show"; enabled: !root.locked;
                         trigger => { root.load-show(); setup.show(); }
+                    }
+                    IconButton {
+                        icon: SlideIcons.text-bottom;
+                        text: root.ui-rtl ? "رقم الشريحة والتاريخ والتذييل" : "Slide number, date and footer";
+                        shortcut: "Ctrl+Shift+H"; enabled: !root.locked;
+                        clicked => { root.open-footers(); }
+                    }
+                    footers := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px;
+                        y: 42px; width: min(440px, root.width - 16px); height: 376px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { footers.close(); root.resume(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 6px;
+                                Caption { text: root.ui-rtl ? "رقم الشريحة والتاريخ والتذييل" : "Slide number, date and footer"; }
+                                CheckBox { text: root.ui-rtl ? "رقم الشريحة" : "Slide number";
+                                    accessible-description: root.ui-rtl ? "يتغيّر الرقم عند نقل الشريحة" : "Updates when you move the slide";
+                                    checked: root.footer-number; toggled => { root.footer-number = self.checked; } }
+                                CheckBox { text: root.ui-rtl ? "التاريخ" : "Date"; checked: root.footer-date; toggled => { root.footer-date = self.checked; } }
+                                CheckBox {
+                                    text: root.ui-rtl ? "تحديث التاريخ الهجري تلقائيًا" : "Update date automatically";
+                                    enabled: root.footer-date; checked: root.footer-auto; toggled => { root.footer-auto = self.checked; }
+                                }
+                                LineEdit {
+                                    accessible-label: root.ui-rtl ? "تاريخ ثابت" : "Fixed date";
+                                    accessible-description: root.ui-rtl ? "يبقى التاريخ كما تكتبه" : "The date stays exactly as entered";
+                                    placeholder-text: root.ui-rtl ? "تاريخ ثابت" : "Fixed date";
+                                    enabled: root.footer-date && !root.footer-auto; text: root.footer-fixed; edited(value) => { root.footer-fixed = value; }
+                                }
+                                CheckBox { text: root.ui-rtl ? "التذييل" : "Footer"; checked: root.footer-visible; toggled => { root.footer-visible = self.checked; } }
+                                LineEdit {
+                                    accessible-label: root.ui-rtl ? "نص التذييل" : "Footer text";
+                                    placeholder-text: root.ui-rtl ? "نص التذييل" : "Footer text";
+                                    enabled: root.footer-visible; text: root.footer-text; edited(value) => { root.footer-text = value; }
+                                }
+                                CheckBox { text: root.ui-rtl ? "عدم الإظهار على شريحة العنوان" : "Don't show on title slide"; checked: root.footer-skip-title; toggled => { root.footer-skip-title = self.checked; } }
+                                Strip { height: 34px; gap: 6px;
+                                    Tool { primary: true; label: root.ui-rtl ? "تطبيق على هذه الشريحة" : "Apply to this slide"; enabled: !root.footer-date || root.footer-auto || root.footer-fixed != ""; trigger => { root.submit-footers(false); } }
+                                    Tool { label: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; description: root.ui-rtl ? "تطبيق إعدادات التذييل على كل الشرائح" : "Apply footer settings to all slides"; enabled: !root.footer-date || root.footer-auto || root.footer-fixed != ""; trigger => { root.submit-footers(true); } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { footers.close(); root.resume(); } }
+                                }
+                            }
+                        }
                     }
                     setup := PopupWindow {
                         x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 426px;
@@ -1959,14 +2063,59 @@ export component EditorWindow inherits Window {
                         }
                     }
 
-                    Rectangle {
-                        x: stage.x; width: stage.width; y: parent.height - 56px; height: 56px;
+                    notes-pane := Rectangle {
+                        private property <bool> expanded: false;
+                        x: stage.x; width: stage.width; y: parent.height - self.height;
+                        height: self.expanded ? 98px : 56px;
                         background: Tokens.card;
                         Rectangle { y: 0px; height: 1px; background: Tokens.border-stage; }
                         Strip {
-                            inset: 16px; gap: 10px; distribute: true;
-                            Text { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; font-size: 14px; font-weight: 700; color: Tokens.ink; }
-                            notes-memo := Memo { height: 40px; focus-changed(f) => { if f { root.end-writing(); } } horizontal-stretch: 1; value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing; edited(t) => { root.notes-changed(t); } }
+                            visible: notes-pane.expanded;
+                            height: 34px; inset: 10px; gap: 3px;
+                            private property <string> words: root.ui-rtl ? "طبّق على النص المحدد" : "Apply to selected text";
+                            private property <string> paragraphs: root.ui-rtl ? "طبّق على الفقرات المحددة" : "Apply to selected paragraphs";
+                            Tool { label: "B"; description: root.ui-rtl ? "عريض" : "Bold"; tip: self.description;
+                                details: parent.words; enabled: !root.locked; trigger => { root.style-notes("b"); } }
+                            Tool { label: "I"; description: root.ui-rtl ? "مائل" : "Italic"; tip: self.description;
+                                details: parent.words; enabled: !root.locked; trigger => { root.style-notes("i"); } }
+                            Tool { label: "U"; description: root.ui-rtl ? "تسطير" : "Underline"; tip: self.description;
+                                details: parent.words; enabled: !root.locked; trigger => { root.style-notes("u"); } }
+                            Tool { label: "•"; description: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("bullet"); } }
+                            Tool { label: "1."; description: root.ui-rtl ? "قائمة مرقمة" : "Numbered list"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("number"); } }
+                            Tool { label: "→"; description: root.ui-rtl ? "من اليسار إلى اليمين" : "Left to right"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("l"); } }
+                            Tool { label: "←"; description: root.ui-rtl ? "من اليمين إلى اليسار" : "Right to left"; tip: self.description;
+                                details: parent.paragraphs; enabled: !root.locked; trigger => { root.style-notes("r"); } }
+                        }
+                        Strip {
+                            y: notes-pane.expanded ? 34px : 0px;
+                            height: notes-pane.expanded ? 60px : 56px;
+                            inset: 10px; gap: 10px; distribute: true;
+                            private property <length> toggle-width: 128px;
+                            private property <length> column-width: (self.width - 40px - self.toggle-width) / 2;
+                            Tool {
+                                width: parent.toggle-width;
+                                label: (root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes") + (notes-pane.expanded ? " ▾" : " ▴");
+                                description: notes-pane.expanded
+                                    ? (root.ui-rtl ? "إخفاء تنسيق الملاحظات" : "Hide notes formatting")
+                                    : (root.ui-rtl ? "إظهار تنسيق الملاحظات" : "Show notes formatting");
+                                tip: self.description; active: notes-pane.expanded;
+                                trigger => { notes-pane.expanded = !notes-pane.expanded; }
+                            }
+                            notes-memo := Memo {
+                                name: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes";
+                                details: root.ui-rtl ? "حدّد نصًا ثم استخدم أزرار التنسيق أو Ctrl+B أو Ctrl+I أو Ctrl+U" : "Select text and use the formatting buttons or Ctrl+B, Ctrl+I, Ctrl+U";
+                                height: notes-pane.expanded ? 56px : 40px; width: parent.column-width;
+                                focus-changed(f) => { if f { root.end-writing(); } }
+                                value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing;
+                                edited(t) => { root.notes-changed(t); }
+                                note-keys: true;
+                                placed(start, end) => { root.note-anchor = start; root.note-caret = end; }
+                                note-format(key, start, end) => { root.format-notes(key, start, end); }
+                            }
+                            NotesPreview { fallback: root.notes; rows: root.note-rows; height: notes-pane.expanded ? 56px : 40px; width: parent.column-width; }
                         }
                     }
                     find-bar := FindBar {
@@ -1984,7 +2133,7 @@ export component EditorWindow inherits Window {
                         close => { root.end-finding(); }
                     }
                     stage := Rectangle {
-                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: parent.height - 56px - self.y;
+                        y: root.finding ? find-bar.y + find-bar.height : 0px; height: notes-pane.y - self.y;
                         x: root.ui-rtl ? root.inspector-width : root.slides-width;
                         width: parent.width - root.inspector-width - root.slides-width;
                         clip: true;
@@ -2984,6 +3133,12 @@ export component EditorWindow inherits Window {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                     Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
                         font-size: 13px; color: Tokens.ink-body; }
+                    if root.comment-count > 0: Dot {}
+                    if root.comment-count > 0: Text {
+                        text: (root.ui-rtl ? "التعليقات: " : "Comments: ") + root.comment-count;
+                        accessible-label: self.text;
+                        font-size: 13px; color: Tokens.ink-body;
+                    }
                     if root.selection.several: Dot {}
                     if root.selection.several: Text {
                         text: root.selection.objects == 1 ? (root.ui-rtl ? "مجموعة محددة" : "Group selected")
@@ -3129,11 +3284,7 @@ export component EditorWindow inherits Window {
                                 : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
-                            speaker := ScrollView {
-                                content-width: self.visible-width;
-                                Text { width: speaker.visible-width; text: root.notes; wrap: word-wrap; color: Tokens.ink;
-                                    font-size: 16px; horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: top; }
-                            }
+                            NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
                         }
                     }
                 }

@@ -180,7 +180,10 @@ fn put(
     let ElementKind::Table { rows, .. } = &mut el.kind else {
         return;
     };
-    let old = std::mem::replace(&mut rows[cell.0].cells[cell.1].paragraphs, new);
+    let dst = &mut rows[cell.0].cells[cell.1].paragraphs;
+    let mut new = new;
+    footer::detach_replacements(dst, &mut new);
+    let old = std::mem::replace(dst, new);
     let Some(place) = place else { return };
     let needs = |lines: &[TextParagraph]| height(lines, place.w - MARGINS.0, theme) + MARGINS.1;
     let needed = needs(&rows[cell.0].cells[cell.1].paragraphs);

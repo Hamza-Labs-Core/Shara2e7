@@ -15,6 +15,35 @@ fn window() -> EditorWindow {
 }
 
 #[test]
+fn notes_format_keyboard_preview_and_undo() {
+    use slint::{
+        Model,
+        platform::{Key, WindowEvent},
+    };
+    let ui = window();
+    ui.set_ui_rtl(false);
+    ui.invoke_notes_changed("One two\nثلاثة".into());
+    ui.invoke_focus_notes();
+    ui.invoke_mark_notes(4, 7);
+    for text in [Key::Control.into(), "b".into()] {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+    }
+    for text in ["b".into(), Key::Control.into()] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    let row = |i| ui.get_note_rows().row_data(i).unwrap();
+    assert!(row(0).description.contains("bold two"));
+    ui.set_ui_rtl(true);
+    ui.invoke_format_notes("l".into(), 8, 8);
+    assert!(!row(1).right);
+    assert!(row(1).description.contains("من اليسار"));
+    ui.invoke_action(Command::Undo);
+    assert!(row(1).right);
+    assert_eq!(ui.get_notes(), "One two\nثلاثة");
+}
+
+#[test]
 fn organize_and_restore() {
     let ui = window();
     assert!(!ui.get_dirty());
