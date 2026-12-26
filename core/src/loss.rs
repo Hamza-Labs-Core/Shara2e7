@@ -613,6 +613,9 @@ impl Scan<'_> {
             | "gridCol" | "tr" | "tc" | "tcPr" | "blipFill" | "blip" | "srcRect" | "stretch"
             | "fillRect" | "effectLst" | "noAutofit" | "AlternateContent" | "Choice"
             | "Fallback" => {}
+            "lum" | "hsl" | "alphaModFix" | "duotone" | "grayscl" | "clrChange"
+                if parent == "blip" => {}
+            "clrFrom" | "clrTo" if parent == "clrChange" => {}
             "noFill" if matches!(parent, "spPr" | "ln") => {}
             // The whole slide's own frame, always the same.
             "grpSpPr" if parent == "spTree" => return,
@@ -1055,6 +1058,10 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("tcPr", "horzOverflow") => true,
         ("tcPr", "anchor") => return (value != "t").then_some(TableStyles),
         ("tcPr", _) => return Some(TableStyles),
+        ("lum", "bright" | "contrast")
+        | ("hsl", "sat")
+        | ("alphaModFix", "amt")
+        | ("clrChange", "useA") => true,
         ("blip", "embed" | "cstate" | "link") => true,
         ("srcRect", "l" | "t" | "r" | "b") => true,
         ("blipFill", "dpi" | "rotWithShape") => true,

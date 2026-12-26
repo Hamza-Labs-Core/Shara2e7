@@ -49,7 +49,7 @@ pub use grid::{Grid, GridError};
 pub(crate) use guides::Guides;
 pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
-pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
+pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureEffects, PictureError, Recolor};
 pub use proof::Passage;
 pub(crate) use table::{Looks, relook};
 pub use table::{NARROWEST_COLUMN, TableEdit};
@@ -798,12 +798,34 @@ pub enum ImageFormat {
     Jpeg,
     Gif,
     Bmp,
+    WebP,
+    Tiff,
+    Svg,
+    Emf,
+    Wmf,
 }
 
 impl ImageFormat {
     /// Recognize an encoding PowerPoint and the slide renderer both read.
     pub(crate) fn of(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(&[1, 0, 0, 0]) && bytes.get(40..44) == Some(b" EMF") {
+            return Some(Self::Emf);
+        }
+        if bytes.starts_with(&[215, 205, 198, 154]) || matches!(bytes, [1 | 2, 0, 9, 0, ..]) {
+            return Some(Self::Wmf);
+        }
+        if bytes
+            .iter()
+            .take(1024)
+            .find(|b| !b.is_ascii_whitespace())
+            .is_some_and(|b| *b == b'<')
+            || bytes.starts_with(&[239, 187, 191])
+        {
+            return Some(Self::Svg);
+        }
         match image::guess_format(bytes).ok()? {
+            image::ImageFormat::WebP => Some(Self::WebP),
+            image::ImageFormat::Tiff => Some(Self::Tiff),
             image::ImageFormat::Png => Some(Self::Png),
             image::ImageFormat::Jpeg => Some(Self::Jpeg),
             image::ImageFormat::Gif => Some(Self::Gif),
@@ -818,6 +840,11 @@ impl ImageFormat {
             Self::Jpeg => "jpg",
             Self::Gif => "gif",
             Self::Bmp => "bmp",
+            Self::WebP => "webp",
+            Self::Tiff => "tiff",
+            Self::Svg => "svg",
+            Self::Emf => "emf",
+            Self::Wmf => "wmf",
         }
     }
 
@@ -827,6 +854,11 @@ impl ImageFormat {
             Self::Jpeg => "image/jpeg",
             Self::Gif => "image/gif",
             Self::Bmp => "image/bmp",
+            Self::WebP => "image/webp",
+            Self::Tiff => "image/tiff",
+            Self::Svg => "image/svg+xml",
+            Self::Emf => "image/x-emf",
+            Self::Wmf => "image/x-wmf",
         }
     }
 
@@ -869,6 +901,7 @@ pub enum ElementKind {
         alt: String,
         /// The parts cut away; `bounds` is the frame of what stays visible.
         crop: Crop,
+        effects: PictureEffects,
         /// Resizing by a corner keeps the proportions.
         lock_ratio: bool,
     },
@@ -1333,6 +1366,7 @@ impl DeckSession {
                         bytes: raster(&slide)?.into(),
                         alt: String::new(),
                         crop: Crop::default(),
+                        effects: Default::default(),
                         lock_ratio: true,
                     },
                 )?;
@@ -1733,8 +1767,10 @@ impl DeckSession {
                 format,
                 alt,
                 crop,
+                effects,
                 ..
             } => {
+                effects.validate()?;
                 ensure!(crop.valid(), "nothing left of the picture");
                 ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
                 let new_pixels = validate_image_payload(*format, bytes)?;
@@ -2558,13 +2594,13 @@ fn validate_image_payload(format: ImageFormat, bytes: &[u8]) -> Result<u64> {
         "invalid image payload size"
     );
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let expected = match format {
-        ImageFormat::Png => image::ImageFormat::Png,
-        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
-        ImageFormat::Gif => image::ImageFormat::Gif,
-        ImageFormat::Bmp => image::ImageFormat::Bmp,
-    };
-    ensure!(reader.format() == Some(expected), "image format mismatch");
+    ensure!(
+        ImageFormat::of(bytes) == Some(format),
+        "image format mismatch"
+    );
+    if format.vector() {
+        return picture::image_pixels(bytes);
+    }
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -2817,6 +2853,7 @@ mod tests {
                     bytes: Arc::from(b"\x89PNG\r\n\x1a\nnot-valid-chunks".as_slice()),
                     alt: String::new(),
                     crop: Crop::default(),
+                    effects: Default::default(),
                     lock_ratio: true,
                 },
             )

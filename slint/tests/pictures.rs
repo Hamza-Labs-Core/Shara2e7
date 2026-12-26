@@ -302,3 +302,67 @@ fn the_picture_controls_have_names_in_both_languages() {
         }
     }
 }
+
+#[test]
+fn picture_fields_and_actions_reset_together_in_both_languages() {
+    use shara2e7_slint::PictureAction;
+    let dir = Folder::new("adjust");
+    let ui = window(Memory::default());
+    assert!(ui.invoke_use_picture(text(&dir.picture("a.png", 200, 100)), false));
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        for (field, n) in [
+            (Geometry::CropRight, "20"),
+            (Geometry::Brightness, "-10"),
+            (Geometry::Contrast, "25"),
+            (Geometry::Saturation, "30"),
+            (Geometry::Transparency, "40"),
+            (Geometry::BorderWidth, "3"),
+        ] {
+            let ticket = ui.invoke_draft(field, n.into());
+            ui.invoke_finish(ticket);
+        }
+        for action in [
+            PictureAction::Oval,
+            PictureAction::Sepia,
+            PictureAction::Background,
+        ] {
+            ui.invoke_adjust_picture(action);
+        }
+        let s = ui.get_selection();
+        assert!(s.oval && s.sepia && s.clear_background);
+        assert_eq!(
+            (
+                s.brightness,
+                s.contrast,
+                s.saturation,
+                s.transparency,
+                s.border_width
+            ),
+            (-10., 25., 30., 40., 3.)
+        );
+        near(s.w, 160.);
+        ui.invoke_adjust_picture(PictureAction::Reset);
+        near(ui.get_selection().w, 200.);
+        assert_eq!(ui.get_selection().brightness, 0.);
+        ui.invoke_action(Command::Undo);
+        assert!(ui.get_selection().oval);
+        near(ui.get_selection().w, 160.);
+        ui.invoke_action(Command::Redo);
+        assert!(!ui.get_selection().oval);
+    }
+}
+
+#[test]
+fn reducing_a_large_file_requires_an_answer_before_the_edit() {
+    let dir = Folder::new("reduce");
+    let ui = window(Memory::default());
+    let path = text(&dir.picture("wide.png", 3000, 20));
+    assert!(!ui.invoke_use_picture(path.clone(), false));
+    assert!(ui.get_reducing() && ui.get_modal());
+    ui.invoke_reduce_answer(false);
+    assert!(!ui.get_dirty() && !ui.get_can_undo());
+    assert!(!ui.invoke_use_picture(path, false));
+    ui.invoke_reduce_answer(true);
+    assert!(ui.get_selection().picture && ui.get_dirty());
+}

@@ -2,17 +2,32 @@
 //! Pictures in the editor window: from a file or a drop, and
 //! the crop, replace and description controls of the selected one.
 use super::*;
+use crate::PictureAction;
 use crate::picker::{self, Choice};
+use shara2e7_core::edit::Recolor;
 use shara2e7_core::edit::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use std::{cell::Cell, io::Read};
 
-fn read(path: &Path) -> Result<Picture> {
+pub(super) enum Reduction {
+    File {
+        bytes: Vec<u8>,
+        replace: bool,
+        remaining: Vec<PathBuf>,
+    },
+    Clipboard(usize, usize, Vec<u8>),
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = vec![];
     std::fs::File::open(path)?
         .take(MAX_PICTURE_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    Ok(Picture::read(&bytes)?)
+    ensure!(
+        bytes.len() <= MAX_PICTURE_FILE_BYTES,
+        PictureError::TooLarge
+    );
+    Ok(bytes)
 }
 
 /// What went wrong, in the words of the window.
@@ -20,8 +35,8 @@ fn sentence(error: &anyhow::Error, rtl: bool) -> &'static str {
     use PictureError::*;
     let (ar, en) = match error.downcast_ref::<PictureError>() {
         Some(Unsupported) => (
-            "هذا الملف ليس صورة مدعومة. استخدم PNG أو JPEG أو GIF أو BMP أو WebP.",
-            "This file is not a supported picture. Use PNG, JPEG, GIF, BMP or WebP.",
+            "هذا الملف ليس صورة مدعومة. استخدم PNG أو JPEG أو GIF أو BMP أو WebP أو TIFF أو SVG أو EMF أو WMF.",
+            "This file is not a supported picture. Use PNG, JPEG, GIF, BMP, WebP, TIFF, SVG, EMF or WMF.",
         ),
         Some(Damaged) => (
             "الصورة تالفة، ولا يمكن قراءتها.",
@@ -50,7 +65,7 @@ fn sentence(error: &anyhow::Error, rtl: bool) -> &'static str {
 
 /// Whether the presentation can be edited now. Says so when it cannot yet.
 pub(super) fn ready(ui: &EditorWindow) -> bool {
-    if ui.get_update_installing() || ui.get_presenting() {
+    if ui.get_update_installing() || ui.get_presenting() || ui.get_reducing() {
         return false;
     }
     if ui.get_read_only() {
@@ -71,9 +86,10 @@ pub(super) fn change(
     let rtl = ui.get_ui_rtl();
     let mut why = "";
     let done = update(ui, state, true, |s| {
-        edit(s).inspect_err(|error| {
-            tracing::info!(%error, "picture edit refused");
-            why = sentence(error, rtl);
+        edit(s).map_err(|error| {
+            tracing::info!(reason=?error.downcast_ref::<PictureError>(), "picture edit refused");
+            why = sentence(&error, rtl);
+            anyhow::anyhow!("picture edit refused")
         })
     });
     if !why.is_empty() {
@@ -127,10 +143,57 @@ impl State {
 /// Put pictures from files on the slide. The ones that can be read go in,
 /// and the message is about the first that cannot.
 pub(super) fn insert_files(ui: &EditorWindow, state: &SharedState, files: &[PathBuf]) -> bool {
+    use_files(ui, state, files, false)
+}
+
+fn apply_file(s: &mut State, bytes: &[u8], replace: bool) -> Result<()> {
+    let picture = Picture::read(bytes)?;
+    if replace {
+        let id = s.element()?.id;
+        s.deck.replace_picture(s.index, id, picture)
+    } else {
+        s.place(picture)
+    }
+}
+
+pub(super) fn paste_pixels(
+    ui: &EditorWindow,
+    state: &SharedState,
+    w: usize,
+    h: usize,
+    rgba: Vec<u8>,
+) {
+    if !ready(ui) {
+        return;
+    }
+    if Picture::large_bitmap(w, h) {
+        state.borrow_mut().reduction = Some(Reduction::Clipboard(w, h, rgba));
+        ui.set_reducing(true);
+    } else if change(ui, state, |s| s.place(Picture::from_rgba(w, h, rgba)?)) {
+        ui.set_inspector_open(true);
+    }
+}
+
+fn use_files(ui: &EditorWindow, state: &SharedState, files: &[PathBuf], replace: bool) -> bool {
+    if !ready(ui) {
+        return false;
+    }
     let mut refused = SharedString::default();
     let mut placed = false;
-    for file in files {
-        if change(ui, state, |s| s.place(read(file)?)) {
+    for (index, file) in files.iter().enumerate() {
+        let bytes = match read(file) {
+            Ok(bytes) if Picture::needs_reduction(&bytes) => {
+                state.borrow_mut().reduction = Some(Reduction::File {
+                    bytes,
+                    replace,
+                    remaining: files[index + 1..].to_vec(),
+                });
+                ui.set_reducing(true);
+                break;
+            }
+            result => result,
+        };
+        if change(ui, state, |s| apply_file(s, &bytes?, replace)) {
             placed = true;
         } else if refused.is_empty() {
             refused = ui.get_error();
@@ -157,6 +220,48 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             });
         }};
     }
+    bind!(on_adjust_picture, |s, action| {
+        let el = s.element()?;
+        let id = el.id;
+        let ElementKind::Image {
+            mut effects,
+            ref bytes,
+            format,
+            ..
+        } = el.kind
+        else {
+            bail!("select a picture")
+        };
+        tracing::debug!(?action, "picture adjustment");
+        match action {
+            PictureAction::Reset => return s.deck.reset_picture(s.index, id),
+            PictureAction::Oval => effects.oval = !effects.oval,
+            PictureAction::Grayscale => {
+                effects.recolor = if effects.recolor == Recolor::Grayscale {
+                    Recolor::Original
+                } else {
+                    Recolor::Grayscale
+                }
+            }
+            PictureAction::Sepia => {
+                effects.recolor = if matches!(effects.recolor, Recolor::Duotone(..)) {
+                    Recolor::Original
+                } else {
+                    Recolor::Duotone([52, 31, 12], [255, 240, 196])
+                }
+            }
+            PictureAction::Background => {
+                effects.background = if effects.background.is_some() {
+                    None
+                } else {
+                    let img = format.decode(bytes)?.into_rgba8();
+                    let [r, g, b, _] = img.get_pixel(0, 0).0;
+                    Some([r, g, b])
+                }
+            }
+        }
+        s.deck.set_picture_effects(s.index, id, effects)
+    });
     bind!(on_crop_to, |s, x, y, w, h| {
         let id = s.element()?.id;
         s.deck.crop_picture(s.index, id, Box2::new(x, y, w, h))
@@ -196,10 +301,16 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let Ok(el) = s.element() else {
             return Image::default();
         };
-        let ElementKind::Image { bytes, .. } = &el.kind else {
+        let ElementKind::Image {
+            bytes,
+            format,
+            effects,
+            ..
+        } = &el.kind
+        else {
             return Image::default();
         };
-        let Ok(whole) = image::load_from_memory(bytes) else {
+        let Ok(whole) = format.decode(bytes) else {
             return Image::default();
         };
         let mut whole = if whole.width().max(whole.height()) > 1600 {
@@ -208,6 +319,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             whole
         }
         .into_rgba8();
+        for pixel in whole.pixels_mut() {
+            effects.adjust(&mut pixel.0);
+        }
         if el.flip.across {
             image::imageops::flip_horizontal_in_place(&mut whole);
         }
@@ -249,13 +363,37 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return false;
         };
         let path = PathBuf::from(path.as_str());
-        if !replace {
-            return insert_files(&ui, &shared, &[path]);
+        use_files(&ui, &shared, &[path], replace)
+    });
+
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_reduce_answer(move |yes| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_reducing(false);
+        let Some(pending) = shared.borrow_mut().reduction.take() else {
+            return;
+        };
+        tracing::debug!(yes, "picture reduction decision");
+        match pending {
+            Reduction::File {
+                bytes,
+                replace,
+                remaining,
+            } => {
+                if yes && change(&ui, &shared, |s| apply_file(s, &bytes, replace)) {
+                    ui.set_inspector_open(true);
+                }
+                if !remaining.is_empty() {
+                    insert_files(&ui, &shared, &remaining);
+                }
+            }
+            Reduction::Clipboard(w, h, rgba) => {
+                if yes && change(&ui, &shared, |s| s.place(Picture::from_rgba(w, h, rgba)?)) {
+                    ui.set_inspector_open(true);
+                }
+            }
         }
-        change(&ui, &shared, |s| {
-            let id = s.element()?.id;
-            s.deck.replace_picture(s.index, id, read(&path)?)
-        })
     });
 
     let weak = ui.as_weak();

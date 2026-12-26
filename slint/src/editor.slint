@@ -40,7 +40,8 @@ export enum Command {
     row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns,
     flip-across, flip-down, same-width, same-height, same-size
 }
-export enum Geometry { left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom, row-height, column-width }
+export enum PictureAction { oval, grayscale, sepia, background, reset }
+export enum Geometry { brightness, contrast, saturation, transparency, border-width, left, top, width, height, angle, crop-left, crop-top, crop-right, crop-bottom, row-height, column-width }
 /// Found text on the slide.
 export struct FoundMark { left: float, top: float, w: float, h: float, current: bool }
 /// The caret on the slide, and its colour on the white and the dark page.
@@ -96,6 +97,8 @@ export struct Selection {
     several: bool, objects: int, grouped: bool, groupable: bool, flippable: bool,
     // The first one is of another width, height, or either than the others.
     same-width: bool, same-height: bool, same-size: bool,
+    brightness: float, contrast: float, saturation: float, transparency: float, border-width: float,
+    oval: bool, grayscale: bool, sepia: bool, clear-background: bool,
     picture: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
     // Something kept as it was opened: what it is, and its name in the file.
@@ -220,6 +223,7 @@ export component EditorWindow inherits Window {
     in-out property <bool> dropping;
     /// The typed path is for a picture. 1: a new one, 2: in place of the selected one.
     in-out property <int> picking;
+    callback adjust-picture(PictureAction);
     callback pick-picture(bool);
     callback picture-chosen(string, bool, bool);
     callback use-picture(string, bool) -> bool;
@@ -753,7 +757,10 @@ export component EditorWindow inherits Window {
     private property <bool> geo-focused:
         root.geo-x-focused || root.geo-y-focused || root.geo-w-focused
         || root.geo-h-focused || root.geo-angle-focused || root.crop-focused || root.table-focused;
-    private property <bool> asking: about-open || link != "";
+    in-out property <bool> reducing;
+    callback reduce-answer(bool);
+    changed reducing => { if root.reducing { shrink-cancel.take-focus(); } }
+    private property <bool> asking: reducing || about-open || link != "";
     /// What a save leaves out of the opened file, one kind a line.
     pure callback save-losses(bool) -> string;
     /// Shown before the file name is asked for. Empty when nothing is lost.
@@ -866,6 +873,7 @@ export component EditorWindow inherits Window {
         root.link = address;
     }
     function answer(open: bool) {
+        if root.reducing { keys.focus(); root.reduce-answer(open); return; }
         if open && root.link != "" { root.open-link(root.link); }
         if !root.help-asks { keys.focus(); }
         root.link = ""; root.help-page = ""; root.about-open = false;
@@ -1458,6 +1466,10 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if root.asking {
+                    if root.reducing && (e.text == Key.Tab || e.text == Key.Backtab) {
+                        if shrink-cancel.focused { shrink-ok.take-focus(); } else { shrink-cancel.take-focus(); }
+                        return accept;
+                    }
                     if e.text == Key.Escape { root.answer(false); return accept; }
                     return reject;
                 }
@@ -2613,6 +2625,37 @@ export component EditorWindow inherits Window {
                                     Caption { text: root.ui-rtl ? "الوصف" : "Description"; }
                                     Memo { height: 76px; value <=> root.description; name: root.ui-rtl ? "وصف الصورة" : "Picture description"; enabled: !root.locked;
                                         focus-changed(f) => { root.body-focused = f; } edited(t) => { root.describe(t); } }
+                                    Caption { text: root.ui-rtl ? "ضبط الصورة" : "Adjust picture"; }
+                                    for setting in [
+                                        { field: Geometry.brightness, en: "Brightness", ar: "السطوع", value: root.selection.brightness },
+                                        { field: Geometry.contrast, en: "Contrast", ar: "التباين", value: root.selection.contrast },
+                                        { field: Geometry.saturation, en: "Saturation", ar: "التشبّع", value: root.selection.saturation },
+                                        { field: Geometry.transparency, en: "Transparency", ar: "الشفافية", value: root.selection.transparency },
+                                        { field: Geometry.border-width, en: "Border width", ar: "عرض الإطار", value: root.selection.border-width }
+                                    ]: HorizontalLayout {
+                                        spacing: 6px;
+                                        Caption { text: root.ui-rtl ? setting.ar : setting.en; width: 98px; }
+                                        NumberField {
+                                            unit: setting.field == Geometry.border-width ? "px" : "%";
+                                            name: (root.ui-rtl ? setting.ar : setting.en) + " " + self.unit;
+                                            value: setting.value; completed: root.completed; enabled: !root.locked;
+                                            focus-changed(f) => { if f { root.end-writing(); } root.crop-focused = f; }
+                                            draft(t) => { return root.draft(setting.field, t); }
+                                            finish(id) => { root.finish(id); }
+                                        }
+                                    }
+                                    for item in [
+                                        { action: PictureAction.oval, en: "Crop to oval", ar: "اقتصاص بيضاوي", on: root.selection.oval },
+                                        { action: PictureAction.grayscale, en: "Grayscale", ar: "تدرّج رمادي", on: root.selection.grayscale },
+                                        { action: PictureAction.sepia, en: "Sepia", ar: "بني داكن", on: root.selection.sepia },
+                                        { action: PictureAction.background, en: "Remove plain background", ar: "إزالة الخلفية الموحّدة", on: root.selection.clear-background },
+                                        { action: PictureAction.reset, en: "Reset picture", ar: "إعادة ضبط الصورة", on: false }
+                                    ]: Tool {
+                                        label: root.ui-rtl ? item.ar : item.en;
+                                        active: item.on; enabled: !root.locked;
+                                        details: item.on ? (root.ui-rtl ? "مفعّل" : "On") : "";
+                                        trigger => { root.adjust-picture(item.action); }
+                                    }
                                 }
                                 if root.selection.objects == 2 || root.selection.kept == Kept.connector: VerticalLayout {
                                     padding: 14px; spacing: 7px;
@@ -2961,7 +3004,28 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
-            if root.asking: Rectangle {
+            Rectangle {
+                visible: root.reducing;
+                y: 0px; height: parent.height; background: Tokens.scrim;
+                TouchArea {}
+                Field {
+                    width: min(420px, parent.width); height: 158px; background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text {
+                            text: root.ui-rtl ? "هل تريد تصغير الصورة لإضافتها؟ ستُحفظ نسخة أصغر في العرض ويبقى الملف الأصلي كما هو." : "Make this picture smaller to add it? The presentation will store a smaller copy. The original file stays unchanged.";
+                            color: Tokens.ink; font-size: 14px; wrap: word-wrap;
+                            horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        Strip {
+                            height: 30px; gap: 8px;
+                            shrink-cancel := Tool { details: root.ui-rtl ? "هل تريد تصغير الصورة لإضافتها؟" : "Make this picture smaller to add it?"; label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.answer(false); } }
+                            shrink-ok := Tool { primary: true; label: root.ui-rtl ? "تصغير الصورة" : "Make smaller"; trigger => { root.answer(true); } }
+                        }
+                    }
+                }
+            }
+            if root.asking && !root.reducing: Rectangle {
                 y: 0px; height: parent.height;
                 background: Tokens.scrim;
                 TouchArea {}

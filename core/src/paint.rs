@@ -25,7 +25,7 @@ fn srgb(x: f32) -> f32 {
         1.055 * x.powf(1. / 2.4) - 0.055
     }
 }
-fn hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
     let hi = r.max(g).max(b);
     let lo = r.min(g).min(b);
     let l = (hi + lo) / 2.;
@@ -42,7 +42,7 @@ fn hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
     };
     [h.rem_euclid(6.) * 60., d / (1. - (2. * l - 1.).abs()), l]
 }
-fn rgb([h, s, l]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn rgb([h, s, l]: [f32; 3]) -> [f32; 3] {
     let a = s.clamp(0., 1.) * l.min(1. - l);
     [0., 8., 4.].map(|n| {
         let k = (n + h / 30.).rem_euclid(12.);
@@ -226,6 +226,10 @@ impl Theme {
                 "srgbClr" | "schemeClr" | "sysClr" | "scrgbClr" | "prstClr"
             )
         })?;
+        self.color_value(base)
+    }
+
+    pub(crate) fn color_value(&self, base: N) -> Option<Color> {
         let v = base.a("val");
         let c = match base.tag() {
             "schemeClr" => self.scheme(v),
@@ -468,10 +472,33 @@ pub fn picture(
     repeat: bool,
     budget: &mut Budget,
 ) -> Result<Fill> {
+    adjusted_picture(
+        key,
+        data,
+        crop,
+        target,
+        alpha,
+        repeat,
+        budget,
+        Default::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn adjusted_picture(
+    key: &str,
+    data: &[u8],
+    crop: [f32; 4],
+    target: [f32; 4],
+    alpha: f32,
+    repeat: bool,
+    budget: &mut Budget,
+    effects: crate::edit::PictureEffects,
+) -> Result<Fill> {
     let [l, t, r, b] = crop.map(|x| x.clamp(-8., 1.));
     let [dl, dt, dr, db] = target.map(|x| x.clamp(-8., 1.));
     let id = (
-        key.to_owned(),
+        format!("{key}:{effects:?}"),
         [l, t, r, b, dl, dt, dr, db, alpha].map(|x| (x * 100000.).round() as i32),
         repeat,
     );
@@ -479,6 +506,10 @@ pub fn picture(
         return Ok(fill);
     }
     budget.spend(data.len())?;
+    let vector = crate::edit::ImageFormat::of(data)
+        .filter(|f| f.vector())
+        .map(|f| f.rasterize(data))
+        .transpose()?;
     let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let format = reader.format();
     let mut limits = image::Limits::default();
@@ -487,8 +518,16 @@ pub fn picture(
     limits.max_alloc = Some(64 * MIB as u64);
     reader.limits(limits);
     use image::ImageDecoder;
-    let decoder = reader.into_decoder()?;
-    let (w, h) = decoder.dimensions();
+    let decoder = if vector.is_none() {
+        Some(reader.into_decoder()?)
+    } else {
+        None
+    };
+    let (w, h) = if let Some(img) = &vector {
+        (img.width(), img.height())
+    } else {
+        decoder.as_ref().context("image decoder")?.dimensions()
+    };
     ensure!(
         w > 0 && h > 0 && w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
         "picture dimensions"
@@ -531,7 +570,7 @@ pub fn picture(
             row(sy, &mut line)?;
             let offset = (y * width * 4) as usize;
             let output = pixels[offset..].as_chunks_mut::<4>().0.iter_mut().zip(&xs);
-            if channels == 3 && alpha == 1. {
+            if channels == 3 && alpha == 1. && effects == crate::edit::PictureEffects::default() {
                 for (dst, sx) in output {
                     if let Some(x) = sx {
                         let i = *x as usize * 3;
@@ -554,7 +593,9 @@ pub fn picture(
                 } else {
                     255
                 };
-                let opacity = (a as f32 * alpha).round() as u8;
+                dst[3] = a;
+                effects.adjust(dst);
+                let opacity = (dst[3] as f32 * alpha).round() as u8;
                 dst[3] = opacity;
                 if opacity < 255 {
                     for value in &mut dst[..3] {
@@ -639,7 +680,11 @@ pub fn picture(
             }
         }
     } else {
-        let img = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+        let img = match vector {
+            Some(img) => img,
+            None => image::DynamicImage::from_decoder(decoder.context("image decoder")?)?,
+        }
+        .into_rgba8();
         draw(w, h, 4, &mut |sy, line| {
             let n = line.len();
             let i = sy as usize * n;

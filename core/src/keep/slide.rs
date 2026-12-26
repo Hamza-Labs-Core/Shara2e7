@@ -755,8 +755,8 @@ impl<'a> Writer<'a, '_> {
         if xml.contains(NEW_PICTURE)
             && let ElementKind::Image { bytes, format, .. } = &el.kind
         {
-            let id = self.picture(bytes, *format);
-            xml = xml.replace(NEW_PICTURE, &id);
+            let blip = self.blip(el, bytes, *format)?;
+            xml = xml.replace(NEW_PICTURE, &blip);
         }
         self.decorate_xml(&mut xml, el, Some(object))?;
         Ok(Piece { xml, same: None })
@@ -807,16 +807,67 @@ impl<'a> Writer<'a, '_> {
             .children()
             .find(Node::is_element)
             .context("missing shape")?;
-        let picture = look
-            .picture()
-            .map(|(bytes, format)| self.picture(bytes, format));
+        let picture = match &look.fill {
+            Some(crate::edit::Brush::Picture(format, bytes, opacity, _)) => {
+                let alpha = (u32::from(*opacity) * 100000 + 127) / 255;
+                let fx = format!(r#"<a:alphaModFix amt="{alpha}"/>"#);
+                Some(self.embedded_blip(bytes, *format, fx)?)
+            }
+            _ => None,
+        };
         *xml = content::decorate(&wrapped, object, look, picture.as_deref())?;
         Ok(())
     }
 
+    fn blip(
+        &mut self,
+        el: &SlideElement,
+        bytes: &std::sync::Arc<[u8]>,
+        format: crate::edit::ImageFormat,
+    ) -> Result<String> {
+        let ElementKind::Image { effects, .. } = el.kind else {
+            anyhow::bail!("not a picture")
+        };
+        self.embedded_blip(bytes, format, crate::write::picture_fx(effects))
+    }
+
+    /// Keep the source and provide a PNG for applications without this decoder.
+    fn embedded_blip(
+        &mut self,
+        bytes: &std::sync::Arc<[u8]>,
+        format: crate::edit::ImageFormat,
+        mut fx: String,
+    ) -> Result<String> {
+        use crate::edit::ImageFormat;
+        let original = self.picture(bytes, format);
+        let rid = if matches!(format, ImageFormat::Svg | ImageFormat::WebP) {
+            let img = format.decode(bytes)?;
+            let mut png = std::io::Cursor::new(Vec::new());
+            let preview = if img.width().max(img.height()) > 1400 {
+                img.thumbnail(1400, 1400)
+            } else {
+                img
+            };
+            preview.write_to(&mut png, image::ImageFormat::Png)?;
+            if format == ImageFormat::Svg {
+                fx.push_str(&format!(r#"<a:extLst><a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="{original}"/></a:ext></a:extLst>"#));
+            } else {
+                fx.push_str(&format!(r#"<a:extLst><a:ext uri="{{E1846719-3865-45D4-B217-01D672CD95EC}}"><s:webpBlip xmlns:s="urn:shara2e7:image" r:embed="{original}"/></a:ext></a:extLst>"#));
+            }
+            self.picture(&png.into_inner().into(), ImageFormat::Png)
+        } else {
+            original
+        };
+        Ok(if fx.is_empty() {
+            format!(r#"<a:blip r:embed="{rid}"/>"#)
+        } else {
+            format!(r#"<a:blip r:embed="{rid}">{fx}</a:blip>"#)
+        })
+    }
+
     fn new_element(&mut self, el: &'a SlideElement) -> Result<Piece> {
         let picture = match &el.kind {
-            ElementKind::Image { bytes, format, .. } => Some(self.picture(bytes, *format)),
+            ElementKind::Image { bytes, format, .. } => Some(self.blip(el, bytes, *format)?),
             _ => None,
         };
         let id = self.shape_id();
