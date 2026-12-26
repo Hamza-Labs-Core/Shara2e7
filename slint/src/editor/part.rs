@@ -91,6 +91,7 @@ fn side(line: &TextParagraph) -> i32 {
         TextAlign::Center => 1,
         TextAlign::Right => 2,
         TextAlign::Justify => 3,
+        TextAlign::Distribute => 4,
     }
 }
 

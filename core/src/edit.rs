@@ -29,7 +29,7 @@ pub use crate::lists::{
     ForeignLine, ListItem, Mark, Scheme, begin_at, bullets, copied, deeper, end_item, in_html,
     numbers, put_in, same_words, toggle,
 };
-pub use crate::paragraph::{Space, Spacing};
+pub use crate::paragraph::{MAX_TAB_STOPS, Space, Spacing, TabAlignment, TabStop};
 pub use crate::proofing::Proofing;
 pub use crate::ready_shapes::{Family, Named, Ready, families};
 pub use crate::spacing::can_space;
@@ -137,6 +137,7 @@ pub enum TextAlign {
     Center,
     Right,
     Justify,
+    Distribute,
 }
 
 /// The fonts of a text, one for each kind of letters. Without a name, the
@@ -272,6 +273,7 @@ pub struct TextParagraph {
     pub align: TextAlign,
     /// Between its lines, and before and after it.
     pub space: Spacing,
+    pub tabs: std::sync::Arc<[TabStop]>,
 }
 
 impl TextParagraph {
@@ -287,6 +289,7 @@ impl TextParagraph {
                 TextAlign::Left
             },
             space: Spacing::default(),
+            tabs: Default::default(),
         }
     }
 
@@ -386,6 +389,7 @@ impl TextParagraph {
                                     |p| p.align,
                                 ),
                                 space: template.map(|p| p.space).unwrap_or_default(),
+                                tabs: template.map(|p| p.tabs.clone()).unwrap_or_default(),
                             }
                         })
                         .collect()
@@ -509,6 +513,7 @@ impl TextParagraph {
             list: old[0].list,
             align: old[0].align,
             space: old[0].space,
+            tabs: old[0].tabs.clone(),
         };
 
         // 1. Emit unchanged prefix (preserving existing hard & soft breaks and styles).
@@ -525,6 +530,7 @@ impl TextParagraph {
                         list: p.list,
                         align: p.align,
                         space: p.space,
+                        tabs: p.tabs.clone(),
                     };
                 } else {
                     break;
@@ -555,6 +561,7 @@ impl TextParagraph {
                         list: prev.list,
                         align: prev.align,
                         space: prev.space,
+                        tabs: prev.tabs.clone(),
                     };
                 }
                 if !piece.is_empty() {
@@ -577,6 +584,7 @@ impl TextParagraph {
             current.list = old[pi].list;
             current.align = old[pi].align;
             current.space = old[pi].space;
+            current.tabs = old[pi].tabs.clone();
         }
         for (pi, p) in old.iter().enumerate() {
             if pi > 0 {
@@ -591,6 +599,7 @@ impl TextParagraph {
                         list: p.list,
                         align: p.align,
                         space: p.space,
+                        tabs: p.tabs.clone(),
                     };
                 }
             }
@@ -2165,6 +2174,7 @@ impl DeckSession {
                         TextAlign::Left
                     },
                     space: Spacing::default(),
+                    tabs: Default::default(),
                 }],
             },
         };

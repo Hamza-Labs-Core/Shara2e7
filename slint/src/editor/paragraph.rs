@@ -3,7 +3,7 @@
 //! read and type them.
 use super::*;
 use crate::ParagraphFormat;
-use shara2e7_core::edit::Space;
+use shara2e7_core::edit::{Space, TabAlignment, TabStop};
 
 /// EMU in a centimeter.
 pub(super) const CENTIMETER: f32 = 360_000.;
@@ -11,12 +11,14 @@ pub(super) const CENTIMETER: f32 = 360_000.;
 pub(super) const FURTHEST: f32 = 55.88;
 const MOST_POINTS: f32 = 1584.;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Lines,
     Before,
     After,
     Indent,
+    AfterIndent,
+    Tabs,
     First,
 }
 
@@ -34,6 +36,8 @@ impl Kind {
             "before" => Self::Before,
             "after" => Self::After,
             "indent" => Self::Indent,
+            "after-indent" => Self::AfterIndent,
+            "tabs" => Self::Tabs,
             "first-line" => Self::First,
             _ => return None,
         })
@@ -51,6 +55,26 @@ impl Kind {
             },
             Self::Before => around(line.space.before),
             Self::After => around(line.space.after),
+            Self::AfterIndent => short(line.list.after as f32 / CENTIMETER),
+            Self::Tabs => {
+                if line.tabs.is_empty() {
+                    "0".into()
+                } else {
+                    line.tabs
+                        .iter()
+                        .map(|tab| {
+                            let suffix = match tab.alignment {
+                                TabAlignment::Left => "",
+                                TabAlignment::Right => "r",
+                                TabAlignment::Center => "ctr",
+                                TabAlignment::Decimal => "dec",
+                            };
+                            format!("{}{suffix}", short(tab.position as f32 / CENTIMETER))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            }
             Self::Indent => short(line.list.place().0 as f32 / CENTIMETER),
             Self::First => short(line.list.place().1 as f32 / CENTIMETER),
         }
@@ -68,8 +92,10 @@ impl Kind {
             (Self::Before | Self::After, true) => {
                 "اكتب عدد النقاط من 0 إلى 1584، أو نسبة من ارتفاع السطر مثل 50%."
             }
-            (Self::Indent, false) => "Type centimeters from 0 to 55.88.",
-            (Self::Indent, true) => "اكتب المسافة بالسنتيمتر من 0 إلى 55.88.",
+            (Self::Tabs, false) => "Type increasing stops such as 2 4r 6dec, or 0 to clear.",
+            (Self::Tabs, true) => "اكتب مواضع متزايدة مثل ٢ ٤ ٦ أو ٠ للمسح.",
+            (Self::Indent | Self::AfterIndent, false) => "Type centimeters from 0 to 55.88.",
+            (Self::Indent | Self::AfterIndent, true) => "اكتب المسافة بالسنتيمتر من 0 إلى 55.88.",
             (Self::First, false) => {
                 "Type centimeters up to 55.88, with a minus for a hanging line."
             }
@@ -142,7 +168,7 @@ fn read(kind: Kind, text: &str) -> Option<Amount> {
         (Kind::Lines, Some("pt")) if value >= 1. => points()?,
         (Kind::Before | Kind::After, None | Some("pt")) => points()?,
         (Kind::Before | Kind::After, Some("%")) if (0. ..=999.).contains(&value) => percent(value),
-        (Kind::Indent | Kind::First, None | Some("cm")) => {
+        (Kind::Indent | Kind::AfterIndent | Kind::First, None | Some("cm")) => {
             let least = if kind == Kind::First { -FURTHEST } else { 0. };
             let fits = (least..=FURTHEST).contains(&value);
             return fits.then(|| Amount::Emu((value * CENTIMETER).round() as i32));
@@ -158,6 +184,7 @@ fn change(line: &mut TextParagraph, kind: Kind, to: Amount) {
         (Kind::Lines, Amount::Space(space)) => now.space.lines = space,
         (Kind::Before, Amount::Space(space)) => now.space.before = space,
         (Kind::After, Amount::Space(space)) => now.space.after = space,
+        (Kind::AfterIndent, Amount::Emu(emu)) => now.list.after = emu,
         (Kind::Indent, Amount::Emu(emu)) => now.list.indent(emu),
         (Kind::First, Amount::Emu(emu)) => now.list.indent_first(emu),
         _ => return,
@@ -187,7 +214,37 @@ pub(super) fn describe(lines: &[&TextParagraph], s: &mut Selection) {
     s.before = common(Kind::Before);
     s.after = common(Kind::After);
     s.indent = common(Kind::Indent);
+    s.after_indent = common(Kind::AfterIndent);
+    s.tabs = common(Kind::Tabs);
     s.first_line = common(Kind::First);
+}
+
+fn tab_stops(text: &str) -> Option<std::sync::Arc<[TabStop]>> {
+    if matches!(text.trim(), "0" | "٠" | "۰") {
+        return Some(Default::default());
+    }
+    let mut stops = Vec::new();
+    let mut last = 0;
+    for part in text.split_whitespace() {
+        let (cm, suffix) = number(part)?;
+        let alignment = match suffix.as_str() {
+            "" | "l" => TabAlignment::Left,
+            "r" => TabAlignment::Right,
+            "ctr" => TabAlignment::Center,
+            "dec" => TabAlignment::Decimal,
+            _ => return None,
+        };
+        let position = (cm * CENTIMETER).round() as i32;
+        if cm > FURTHEST || position <= last || stops.len() >= shara2e7_core::edit::MAX_TAB_STOPS {
+            return None;
+        }
+        stops.push(TabStop {
+            position,
+            alignment,
+        });
+        last = position;
+    }
+    (!stops.is_empty()).then(|| stops.into())
 }
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
@@ -217,11 +274,27 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             return SharedString::default();
         };
         let rtl = ui.get_ui_rtl();
+        if kind == Kind::Tabs {
+            let Some(tabs) = tab_stops(&value) else {
+                return kind.wrong(rtl).into();
+            };
+            return try_update(&ui, &shared, |s| {
+                s.lines(rtl, |lines| {
+                    tracing::debug!(?kind, "paragraph setting");
+                    for line in lines {
+                        if kind.shown(line) != value.as_str() {
+                            line.tabs = tabs.clone();
+                        }
+                    }
+                })
+            });
+        }
         let Some(to) = read(kind, &value) else {
             return kind.wrong(rtl).into();
         };
         try_update(&ui, &shared, |s| {
             s.lines(rtl, |lines| {
+                tracing::debug!(?kind, "paragraph setting");
                 for line in lines {
                     change(line, kind, to);
                 }
@@ -288,5 +361,18 @@ fn what_is_shown_can_be_typed() {
         let was = line.clone();
         change(&mut line, kind, read(kind, text).unwrap());
         assert_eq!(line, was);
+    }
+}
+
+#[test]
+fn tab_stops_accept_local_digits_and_reject_invalid_lists() {
+    let tabs = tab_stops("١٫٥ ٢ctr ٣r ٤dec").unwrap();
+    assert_eq!(tabs[0].position, 540000);
+    assert_eq!(tabs[1].alignment, TabAlignment::Center);
+    assert_eq!(tabs[2].alignment, TabAlignment::Right);
+    assert_eq!(tabs[3].alignment, TabAlignment::Decimal);
+    assert!(tab_stops("٠").unwrap().is_empty());
+    for bad in ["", "1 1", "-1", "2 1", "4pt", "56", "1 0"] {
+        assert!(tab_stops(bad).is_none());
     }
 }

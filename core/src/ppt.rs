@@ -1033,29 +1033,11 @@ impl ContextP<'_> {
             });
             let mut p = Paragraph::new(default_size, matches!(attr(&attrs, "rtl"), "1" | "true"));
             p.level = level;
-            let mar_l = attr(&attrs, "marL");
-            let mar_r = attr(&attrs, "marR");
             let default_mar = level as f32 * p.size;
-            if p.rtl {
-                // PowerPoint writes a zero there, and then the other one counts.
-                if number(mar_r, 0.) != 0. || (!mar_r.is_empty() && mar_l.is_empty()) {
-                    p.margin_right = number(mar_r, 0.) / 9525.;
-                    p.margin = number(mar_l, 0.) / 9525.;
-                } else if !mar_l.is_empty() {
-                    p.margin_right = number(mar_l, 0.) / 9525.;
-                    p.margin = 0.;
-                } else {
-                    p.margin_right = default_mar;
-                    p.margin = 0.;
-                }
-            } else {
-                p.margin = if mar_l.is_empty() {
-                    default_mar
-                } else {
-                    number(mar_l, 0.) / 9525.
-                };
-                p.margin_right = number(mar_r, 0.) / 9525.;
-            }
+            let margin = |name, default| number(attr(&attrs, name), default * 9525.) / 9525.;
+            p.margin = margin("marL", if p.rtl { 0. } else { default_mar });
+            p.margin_right = margin("marR", if p.rtl { default_mar } else { 0. });
+            p.tabs = crate::paragraph::tabs(&attrs);
             p.indent = number(attr(&attrs, "indent"), 0.) / 9525.;
             let space = |k: &str| {
                 let n = first(&attrs, k);

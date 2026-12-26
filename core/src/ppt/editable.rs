@@ -379,7 +379,7 @@ pub(super) fn paragraphs(
         None => Source::default(),
     };
     let bodies = [body, layout, master];
-    let styles = lists::styles(|level| level_props(level, bodies, tx_style));
+    let mut styles = [None, None];
     body.children()
         .filter(|p| p.tag() == "p")
         .map(|p| {
@@ -411,15 +411,23 @@ pub(super) fn paragraphs(
             let mut paragraph = TextParagraph {
                 origin: origin(p),
                 rtl,
-                list: lists::read(&props, &styles),
+                list: lists::read(
+                    &props,
+                    styles[usize::from(rtl)].get_or_insert_with(|| {
+                        lists::styles(|level| level_props(level, bodies, tx_style), rtl)
+                    }),
+                    rtl,
+                ),
                 align: match attr(&props, "algn") {
                     "ctr" => TextAlign::Center,
                     "r" => TextAlign::Right,
                     "just" => TextAlign::Justify,
+                    "dist" => TextAlign::Distribute,
                     "" if rtl => TextAlign::Right,
                     _ => TextAlign::Left,
                 },
                 space: paragraph::read(&props),
+                tabs: paragraph::tabs(&props),
                 runs: p
                     .children()
                     .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))

@@ -222,10 +222,14 @@ pub(super) fn measure(
             let black = [0, 0, 0, 255];
             let (text, first) = line.list.place();
             let from_side = text as f32 / 9525.;
+            p.tabs = line.tabs.clone();
+            let after = line.list.after as f32 / 9525.;
             if line.rtl {
                 p.margin_right = from_side;
+                p.margin = after;
             } else {
                 p.margin = from_side;
+                p.margin_right = after;
             }
             p.indent = first as f32 / 9525.;
             p.reduction = less as f32 / 100_000.;

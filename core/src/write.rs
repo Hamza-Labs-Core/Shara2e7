@@ -919,17 +919,22 @@ pub(crate) fn append_paragraphs_xml(
             TextAlign::Center => "ctr",
             TextAlign::Right => "r",
             TextAlign::Justify => "just",
+            TextAlign::Distribute => "dist",
         };
         let rtl_attr = if p.rtl { r#" rtl="1""# } else { "" };
         let _ = write!(
             out,
             r#"<a:p><a:pPr algn="{algn}"{rtl_attr}{}>"#,
-            crate::lists::whole_attributes(&p.list)
+            crate::lists::whole_attributes(&p.list, p.rtl)
         );
         let space = crate::paragraph::fresh(p.space, Default::default());
         *nodes = nodes.saturating_add(space.matches("<a:").count());
         out.push_str(&space);
         out.push_str(&crate::lists::whole_mark(&p.list));
+        if !p.tabs.is_empty() {
+            *nodes = nodes.saturating_add(1 + p.tabs.len());
+            out.push_str(&crate::paragraph::tabs_xml(&p.tabs));
+        }
         out.push_str("</a:pPr>");
         let breaks = breaks_fit(p);
         if let Some(run) = p.runs.first()
@@ -1268,6 +1273,7 @@ mod tests {
             list: crate::edit::ListItem::bullet(18.),
             align: TextAlign::Left,
             space: Default::default(),
+            tabs: Default::default(),
         };
         let too_many_runs = rs.add_element(
             0,

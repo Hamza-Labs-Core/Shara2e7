@@ -140,6 +140,9 @@ fn what_is_typed_counts_when_the_menu_is_left() {
     ui.set_ui_rtl(true);
     settle();
     click(&ui, "الفقرة");
+    for label in ["بعد النص (سم)", "مواضع الجدولة (سم)", "توزيع"] {
+        assert!(find(&ui, label).is_some(), "{label}");
+    }
     let field = find(&ui, "الأسطر").unwrap();
     assert_eq!(field.accessible_value().unwrap(), "18 نقطة");
 }
@@ -172,4 +175,28 @@ fn the_command_field_sets_the_line_spacing() {
     ui.invoke_palette_run(124);
     settle();
     assert!(find(&ui, "Before text (cm)").is_some());
+}
+
+#[test]
+fn after_text_tabs_and_distribute_are_independent_steps() {
+    let ui = window("One\nTwo");
+    let menu = ui.global::<ParagraphFormat>();
+    let apply = |key: &str, value: &str| menu.invoke_apply(key.into(), value.into());
+    assert_ne!(apply("after-indent", "-1"), "");
+    assert_eq!(apply("after-indent", "١٫٥ سم"), "");
+    assert_eq!(ui.get_selection().after_indent, "1.5");
+    assert_eq!(apply("tabs", "2 4r 6dec"), "");
+    assert_eq!(ui.get_selection().tabs, "2 4r 6dec");
+    assert_ne!(apply("tabs", "4 2"), "");
+    ui.invoke_palette_run(146);
+    assert_eq!(ui.get_selection().alignment, 4);
+    ui.invoke_action(Command::Undo);
+    assert_ne!(ui.get_selection().alignment, 4);
+    assert_eq!(ui.get_selection().tabs, "2 4r 6dec");
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_selection().alignment, 4);
+    click(&ui, "Paragraph");
+    for label in ["After text (cm)", "Tab stops (cm)", "Distribute"] {
+        assert!(find(&ui, label).is_some(), "{label}");
+    }
 }

@@ -373,10 +373,13 @@ impl<'a> Texts<'a> {
             TextAlign::Center => "ctr",
             TextAlign::Right => "r",
             TextAlign::Justify => "just",
+            TextAlign::Distribute => "dist",
         };
         let align = (self.spell || p.align != old.align).then_some(align);
         let rtl = (self.spell || p.rtl != old.rtl).then_some(if p.rtl { "1" } else { "0" });
-        let turned = p.rtl != old.rtl;
+        let direction = (p.rtl, p.rtl != old.rtl);
+        let tabs = (p.tabs != old.tabs || (self.spell && !p.tabs.is_empty()))
+            .then(|| paragraph::tabs_xml(&p.tabs));
         let pr = n.child("pPr");
         if pr.is_element() {
             let mut patch = Patch::new(self.text);
@@ -386,16 +389,24 @@ impl<'a> Texts<'a> {
                 }
             }
             paragraph::patch(&mut patch, pr, p.space, old.space);
-            lists::patch(&mut patch, pr, &p.list, &old.list, self.spell, turned);
+            lists::patch(&mut patch, pr, &p.list, &old.list, self.spell, direction);
+            if let Some(xml) = tabs {
+                let old = pr.child("tabLst");
+                if old.is_element() {
+                    patch.replace(old.range(), xml);
+                } else {
+                    patch.insert(pr, &["defRPr", "extLst"], &xml);
+                }
+            }
             out.push_str(&patch.finish(pr.range()));
         } else {
-            let (mut attributes, mark) = lists::fresh(&p.list, &old.list, self.spell, turned);
+            let (mut attributes, mark) = lists::fresh(&p.list, &old.list, self.spell, direction);
             for (name, value) in [("algn", align), ("rtl", rtl)] {
                 if let Some(value) = value {
                     let _ = write!(attributes, r#" {name}="{value}""#);
                 }
             }
-            let inside = paragraph::fresh(p.space, old.space) + &mark;
+            let inside = paragraph::fresh(p.space, old.space) + &mark + &tabs.unwrap_or_default();
             if !inside.is_empty() {
                 let _ = write!(out, "<a:pPr{attributes}>{inside}</a:pPr>");
             } else if !attributes.is_empty() {

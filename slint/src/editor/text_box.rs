@@ -159,6 +159,7 @@ pub(super) fn apply(
     let set = |change: &dyn Fn(&mut TextFrame)| {
         try_update(ui, state, |s| {
             let ids = s.chosen.clone();
+            tracing::debug!("text frame setting");
             s.deck.set_text_frame(s.index, &ids, change)
         })
     };
