@@ -39,6 +39,7 @@ mod part;
 mod pictures;
 mod preview;
 pub mod print;
+mod reuse;
 mod saving;
 mod shapes;
 mod spelling;
@@ -1395,6 +1396,7 @@ fn editor_internal(
     lists::install(&ui, &state, &clipboard);
     paragraph::install(&ui, &state);
     spelling::install(&ui, &state);
+    reuse::install(&ui, &state);
     objects::install(&ui, &state, clipboard);
     guides::install(&ui, &state);
     shapes::install(&ui, &state);

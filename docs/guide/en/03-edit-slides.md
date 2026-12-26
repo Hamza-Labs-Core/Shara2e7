@@ -5,6 +5,18 @@
 - Click **New slide** for a blank slide. It is added after the current slide.
 - Click **New slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
 
+## Reuse slides from another presentation
+
+Select the slide to insert after. In **File**, choose **Reuse slides with source formatting** to keep the original look or **Reuse slides with current theme** to use the selected slide’s design. You can also press **Ctrl+K**, search for the command and press **Enter**.
+
+Enter the path to a PPTX file and press **Enter**. The next field gives the slide count. Leave `*` for all slides or type numbers and ranges such as `1, 3-5`. Press **Enter** to insert in source order or **Esc** to cancel. Pictures, speaker notes and text direction travel with the slides. Undo removes the entire import in one step.
+
+## Insert slides from an outline
+
+Choose **File → Insert slides from outline**, enter the DOCX or UTF-8 TXT path and press **Enter**. In Word, use **Heading 1** for each slide title, **Heading 2** for bullets and **Heading 3** for nested bullets. Ordinary paragraphs become bullets. Explicit paragraph direction takes precedence.
+
+In text files, start each title at the left margin. Indent bullets with one tab or four spaces per level. You can also use `# Title`, `## Point` and `### Detail`. The first nonblank line starts a slide. Arabic and English lines can appear together.
+
 ## Duplicate a slide
 
 Click **Duplicate slide** at the bottom of the slides pane. The copy is added after the slide.
