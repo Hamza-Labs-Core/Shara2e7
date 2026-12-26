@@ -38,6 +38,7 @@ const PAINTS: [&str; 6] = [
 #[derive(Clone, Copy, Default)]
 pub(super) struct Spell {
     pub(super) place: bool,
+    pub(super) local: Option<Place>,
     pub(super) text: bool,
     pub(super) paint: bool,
     /// It is no placeholder any more, but the same object.
@@ -773,7 +774,7 @@ pub(super) fn write(
             }
         }
     }
-    let place = (el.bounds, el.rotation_deg, el.flip);
+    let place = spell.local.unwrap_or((el.bounds, el.rotation_deg, el.flip));
     let before = (was.bounds, was.rotation_deg, was.flip);
     if !matches!(&el.kind, ElementKind::Kept { hidden: true, .. })
         && (spell.place || place != before)

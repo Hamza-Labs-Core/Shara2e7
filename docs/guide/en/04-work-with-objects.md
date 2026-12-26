@@ -83,6 +83,10 @@ Type an angle in degrees under **Rotation**. Press <kbd>Enter</kbd> or leave the
 
 Select two or more objects and press <kbd>Ctrl+G</kbd>, or click **Group** in the inspector. The group moves, resizes and turns as one. To work on one object inside it, click that object a second time. To take the group apart, press <kbd>Ctrl+Shift+G</kbd> or click **Ungroup**. A table cannot be in a group.
 
+Select the group and choose **Enter group** (Alt+↓) to select its first visible object. Repeat for a nested group. Tab and Shift+Tab move between siblings. Use **Select parent group** (Alt+↑) to go up one level. The inspector shows the current level. Edit text, use the arrow keys to move a child, drag a handle to resize it, or change its fill. The other objects stay together. Undo and redo work as usual.
+
+To adapt the layout for right-to-left reading, select an object and choose **Mirror positions on all slides** under **Align & group**. This swaps left and right positions throughout the presentation in one undo step. A logo moves as one group and its lettering stays readable. Save as PPTX to keep nested groups, rotations and flips.
+
 ## Align objects
 
 Select the objects. In the inspector, click a button to line up their sides or centers, or to make the gaps between them equal. The objects line up with each other, or with the slide when **Align to the slide** is on.

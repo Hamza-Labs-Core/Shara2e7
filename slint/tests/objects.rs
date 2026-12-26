@@ -482,6 +482,9 @@ fn the_controls_have_names_in_both_languages() {
                 "Align objects left",
                 "Equal gaps across",
                 "Group",
+                "Enter group",
+                "Select parent group",
+                "Mirror positions on all slides",
                 "3 objects selected",
             ],
         ),
@@ -493,6 +496,9 @@ fn the_controls_have_names_in_both_languages() {
                 "محاذاة العناصر إلى اليسار",
                 "مسافات أفقية متساوية",
                 "تجميع",
+                "الدخول إلى المجموعة",
+                "تحديد المجموعة الحاوية",
+                "عكس مواضع العناصر في كل الشرائح",
                 "العناصر المحددة: 3",
             ],
         ),
@@ -652,6 +658,26 @@ fn a_click_on_a_line_chooses_the_cell_there() {
     drag(&ui, was.left + 40., was.top + 20., 33., 0.);
     assert!(ui.get_selection().left > was.left + 20.);
     assert_eq!(ui.get_selection().w, was.w);
+}
+
+#[test]
+fn keyboard_selects_siblings_and_returns_to_the_group() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    ctrl(&ui, "a");
+    ctrl(&ui, "g");
+    ui.invoke_focus_canvas();
+    press(&ui, &[Key::Alt.into(), Key::DownArrow.into()]);
+    assert_eq!(ui.get_selection().group_depth, 1);
+    near(ui.get_selection().left, 100.);
+    press(&ui, &[Key::Tab.into()]);
+    near(ui.get_selection().left, 300.);
+    press(&ui, &[Key::RightArrow.into()]);
+    near(ui.get_selection().left, 308.);
+    press(&ui, &[Key::Alt.into(), Key::UpArrow.into()]);
+    assert!(ui.get_selection().grouped);
+    assert_eq!(ui.get_selection().group_depth, 0);
+    near(ui.get_selection().w, 600.);
 }
 
 #[test]

@@ -126,8 +126,7 @@ fn objects_are_known_for_what_they_are() {
     assert_eq!(kinds("connector and style"), ["Rect", "Rect", "Connector"]);
     assert_eq!(kinds("chart"), ["Chart"]);
     assert_eq!(kinds("diagram"), ["Diagram"]);
-    // A mirrored group can't be taken apart, so it is one object.
-    assert_eq!(kinds("groups"), ["Rect", "Image", "Group"]);
+    assert_eq!(kinds("groups"), ["Rect", "Image", "Rect", "Rect"]);
     assert_eq!(kinds("recoloured picture"), ["Image"]);
     assert_eq!(kinds("hidden and choice"), ["Object hidden", "Object"]);
     let chart = &s.slides()[at("chart")].elements[0];
@@ -527,8 +526,8 @@ fn groups_come_apart_and_stay_in_place() {
     let saved = save(&s);
     publish("regrouped.pptx", &zip_up(&saved));
     let again = read(&saved);
-    for (el, was) in again.slides()[0].elements.iter().zip(&before) {
-        assert_eq!(el.groups.len(), 1);
+    for (i, (el, was)) in again.slides()[0].elements.iter().zip(&before).enumerate() {
+        assert_eq!(el.groups.len(), if i < 2 { 1 } else { 2 });
         assert!((el.bounds.x - was.x).abs() < 0.02 && (el.bounds.w - was.w).abs() < 0.02);
     }
     assert!(text(&saved, "ppt/slides/slide1.xml").contains("flipH"));
@@ -826,4 +825,84 @@ fn damaged_files_open_or_fail_without_loss() {
         }
     }
     assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+fn nested_group_transforms_survive_child_edits() {
+    let mut page = pages().into_iter().find(|p| p.name == "groups").unwrap();
+    // Put both source groups inside a rotated, vertically flipped parent.
+    page.objects = format!(
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9" name="Outer"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="1800000" flipV="1"><a:off x="1905000" y="952500"/><a:ext cx="5715000" cy="2857500"/><a:chOff x="571500" y="571500"/><a:chExt cx="3810000" cy="1905000"/></a:xfrm></p:grpSpPr>{}</p:grpSp>"#,
+        page.objects
+            .replace(r#"flipH="1""#, r#"flipH="1" rot="5400000""#)
+    );
+    let mut s = read(&file(&[page]));
+    let slide = &s.slides()[0];
+    let ids: Vec<_> = slide.elements.iter().map(|el| el.id).collect();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(slide.inside(ids[2], &ids), ids[2..]);
+    assert_eq!(slide.enclosing(&ids[2..]), ids);
+    let child = &slide.elements[2];
+    assert!(child.flip.across && child.flip.down);
+    assert!((child.rotation_deg - 300.).abs() < 0.01);
+    let id = child.id;
+    let mut b = child.bounds;
+    let sibling = slide.elements[3].bounds;
+    b.w += 12.;
+    b.h += 6.;
+    s.resize_element(0, id, b).unwrap();
+    s.move_element(0, id, 17., -8.).unwrap();
+    s.set_shape_paint(0, id, Some([10, 20, 30, 255]), None)
+        .unwrap();
+    s.set_shape_paragraphs(0, id, vec![TextParagraph::plain("شعار", 18., true)])
+        .unwrap();
+    assert!(s.undo() && s.redo());
+    assert_eq!(s.slides()[0].elements[3].bounds, sibling);
+    let saved = save(&s);
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(xml.contains(r#"rot="1800000" flipV="1""#));
+    assert!(xml.contains(r#"flipH="1" rot="5400000""#));
+    assert!(xml.contains("شعار") && xml.to_ascii_lowercase().contains("0a141e"));
+    let again = read(&saved);
+    assert_eq!(again.slides()[0].elements.len(), 4);
+    for (a, b) in s.slides()[0]
+        .elements
+        .iter()
+        .zip(&again.slides()[0].elements)
+    {
+        assert_eq!(b.groups.len(), 2);
+        assert_eq!(a.flip, b.flip);
+        assert!((a.rotation_deg - b.rotation_deg).abs() < 0.01);
+        let (a, b) = (a.bounds, b.bounds);
+        for d in [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h] {
+            assert!(d.abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn rtl_translation_moves_group_frames_and_keeps_local_coordinates() {
+    let (_, mut s) = only("groups");
+    let width = s.width();
+    let before = s.slides()[0].elements.clone();
+    s.mirror_layout().unwrap();
+    let saved = save(&s);
+    let slide = text(&saved, "ppt/slides/slide1.xml");
+    let doc = roxmltree::Document::parse(&slide).unwrap();
+    let groups: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("grpSp"))
+        .collect();
+    assert_eq!(groups.len(), 2);
+    for group in groups {
+        let off = group.descendants().find(|n| n.has_tag_name("off")).unwrap();
+        let x = off.attribute("x").unwrap().parse::<f32>().unwrap() / 9525.;
+        assert!((x - (width - 460.)).abs() < 0.01);
+    }
+    let again = read(&saved);
+    for (el, old) in again.slides()[0].elements.iter().zip(before) {
+        assert_eq!(el.flip, old.flip);
+        assert!((el.bounds.x - old.bounds.x - (width - 520.)).abs() < 0.01);
+        assert_eq!(el.bounds.y, old.bounds.y);
+    }
 }
