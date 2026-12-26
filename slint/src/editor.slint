@@ -751,6 +751,10 @@ export component EditorWindow inherits Window {
     pure callback default-save-target(bool) -> string;
     pure callback thumbnail(int) -> image;
     pure callback hidden(int) -> bool;
+    pure callback has-effects(int) -> bool;
+    public pure function effect-label(index: int) -> string {
+        return root.has-effects(index) ? (root.ui-rtl ? "انتقال أو حركة" : "Transition or animation") : "";
+    }
 
     private property <bool> grid;
     in-out property <int> zoom: 100;
@@ -1869,6 +1873,13 @@ export component EditorWindow inherits Window {
                                             if skipped: VerticalLayout { alignment: center; StateIcon { state: StateKind.custom; icon: SlideIcons.hide; color: Tokens.ink-body; text: root.ui-rtl ? "مخفية في العرض" : "Hidden in the show"; } }
                                         }
                                     }
+                                    if root.effect-label(i) != "": Text {
+                                        x: root.ui-rtl ? parent.width + 1px : -27px; y: 28px;
+                                        width: 26px; height: 18px; horizontal-alignment: center;
+                                        text: "★"; font-size: 13px; color: Tokens.accent;
+                                        accessible-role: text;
+                                        accessible-label: (root.ui-rtl ? "الشريحة " : "Slide ") + (i + 1) + ", " + root.effect-label(i);
+                                    }
                                     thumb-tap := TouchArea {
                                     property <bool> range;
                                     property <bool> also;
@@ -2922,6 +2933,8 @@ export component EditorWindow inherits Window {
                 Strip {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                     Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
+                        accessible-role: text;
+                        accessible-label: self.text + (root.effect-label(root.current) == "" ? "" : ", " + root.effect-label(root.current));
                         font-size: 13px; color: Tokens.ink-body; }
                     if root.selection.several: Dot {}
                     if root.selection.several: Text {

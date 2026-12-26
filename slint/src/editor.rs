@@ -1262,6 +1262,14 @@ fn editor_internal(
 
     let shared = state.clone();
     let weak = ui.as_weak();
+    ui.on_has_effects(move |i| {
+        let _ = weak.upgrade().map(|ui| ui.get_epoch());
+        let present = shared.borrow().has_effects(i as usize);
+        tracing::trace!(slide_index = i, present, "slide effect indicator");
+        present
+    });
+    let shared = state.clone();
+    let weak = ui.as_weak();
     ui.on_hidden(move |i| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         shared.borrow().is_hidden(i as usize)

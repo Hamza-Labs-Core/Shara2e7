@@ -91,6 +91,7 @@ impl ThemeCell {
 
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
+    pub(crate) effects: show::Effects,
     pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,

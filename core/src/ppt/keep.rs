@@ -602,6 +602,7 @@ impl PptxSource {
             background,
             elements,
             origin: Origin::of(SlideOrigin {
+                effects: crate::keep::show::effects(slide),
                 theme: Default::default(),
                 deck: deck.clone(),
                 path: path.into(),

@@ -4,7 +4,7 @@
 //! its transitions, its animations and its timings.
 use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
-    edit::{DeckSession, Design, SlideAspect, Stack},
+    edit::{DeckSession, Design, SlideAspect, Stack, TextParagraph},
     open,
     write::write_pptx_bytes,
 };
@@ -408,4 +408,56 @@ fn save_and_recovery_cannot_skip_a_show_only_edit() {
     assert!(pages[0].1.contains("bell.wav"));
     assert!(s.undo());
     assert_eq!(save("restored-time.pptx", &s), parts);
+}
+
+#[test]
+fn rtl_text_edit_and_slide_copy_keep_the_show_direction() {
+    let parts = file(&[animated(), morph(), vortex()]);
+    let mut s = read(&parts);
+    let id = s.slides()[0].elements[0].id;
+    s.set_shape_paragraphs(0, id, vec![TextParagraph::plain("كلمة", 18., true)])
+        .unwrap();
+    s.duplicate_slide(0).unwrap();
+    s.move_slide(0, 3).unwrap();
+    let saved = save("rtl-show.pptx", &s);
+    let before = slides(&parts);
+    let after = slides(&saved);
+    for (i, original) in [0, 1, 2, 0].into_iter().enumerate() {
+        assert!(s.has_effects(i));
+        assert_eq!(show(&after[i].1), show(&before[original].1));
+        if original == 0 {
+            assert!(after[i].1.contains(r#"dir="r""#));
+            assert!(after[i].1.contains("كلمة"));
+        }
+    }
+}
+
+#[test]
+fn independent_top_level_steps_follow_delete_undo_and_redo() {
+    let mut page = animated();
+    let first = effect(1, 2, "clickEffect", NOW);
+    let second = effect(3, 3, "clickEffect", NOW);
+    page.after = format!("<p:timing><p:tnLst>{first}{second}</p:tnLst></p:timing>");
+    let parts = file(&[page]);
+    let mut s = read(&parts);
+    let a = s.slides()[0].elements[0].id;
+    let b = s.slides()[0].elements[1].id;
+    s.delete_element(0, a).unwrap();
+    let saved = save("independent-steps.pptx", &s);
+    let xml = &slides(&saved)[0].1;
+    sound(xml);
+    assert!(xml.contains(&second) && !xml.contains(&first));
+    assert!(s.has_effects(0));
+    assert!(s.undo());
+    assert_eq!(save("independent-undo.pptx", &s), parts);
+    assert!(s.redo());
+    assert_eq!(save("independent-redo.pptx", &s), saved);
+    s.delete_element(0, b).unwrap();
+    assert!(!s.has_effects(0));
+    assert!(
+        !slides(&save("independent-none.pptx", &s))[0]
+            .1
+            .contains("p:timing")
+    );
+    assert!(s.undo() && s.has_effects(0));
 }
