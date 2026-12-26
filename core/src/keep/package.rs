@@ -751,6 +751,7 @@ impl<'a> Package<'a> {
             .filter(|rel| rel.part.as_ref().is_none_or(|part| !slides.contains(part)))
             .map(|rel| rel.id.clone())
             .collect();
+        super::comments::prune_authors(&self.parts, rels, &gone);
         rels.retain(|rel| !gone.contains(&rel.id));
         if order != old || !gone.is_empty() {
             if list.is_element() {

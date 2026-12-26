@@ -289,6 +289,11 @@ impl State {
         ui.set_can_undo(self.deck.can_undo());
         ui.set_can_redo(self.deck.can_redo());
         ui.set_slide_hidden(self.current().hidden);
+        let comments = self.deck.comment_count(self.index) as i32;
+        if ui.get_comment_count() != comments {
+            tracing::debug!(slide = self.index, comments, "slide comment count changed");
+            ui.set_comment_count(comments);
+        }
         ui.set_paper(color(self.current().background));
         ui.set_notes(self.current().notes.as_str().into());
         notes::show(ui, self.current().note_lines());
