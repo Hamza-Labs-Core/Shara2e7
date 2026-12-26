@@ -26,6 +26,17 @@ import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
+// A miniature header and two alternating rows in the slide theme.
+component TableAccent inherits Tool {
+    in property <color> accent;
+    quiet: true;
+    ghost: true;
+    height: 46px;
+    Rectangle { x: 5px; y: 4px; width: parent.width - 10px; height: 6px; background: root.accent; }
+    Rectangle { x: 5px; y: 35px; width: parent.width - 10px; height: 3px; background: root.accent; opacity: 0.35; }
+    Rectangle { x: 5px; y: 39px; width: parent.width - 10px; height: 3px; background: root.accent; opacity: 0.15; }
+}
+
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
@@ -36,6 +47,7 @@ export enum Command {
     justify, distribute, strikethrough, superscript, subscript,
     sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
     very-tight, tight, normal-spacing, loose, very-loose,
+    merge-cells, split-cell, accent-one, accent-two, accent-three, header-row, total-row, first-column, last-column, band-rows, band-columns, cell-borders, clear-borders, shade-blue, shade-gold, clear-shade, cell-top, cell-middle, cell-bottom, tight-margins, normal-margins, wide-margins,
     row-above, row-below, column-left, column-right, delete-rows, delete-columns, equal-rows, equal-columns,
     flip-across, flip-down, same-width, same-height, same-size
 }
@@ -56,6 +68,8 @@ export struct Selection {
     // A table, and its chosen cells: which, how many, whether they are one
     // cell, a row, a column or all of it (0 to 3), and their box in it.
     table: bool, cell: string, cells: int, cells-are: int,
+    accent-one: color, accent-two: color, accent-three: color,
+    table-accent: int, header-row: bool, total-row: bool, first-column: bool, last-column: bool, band-rows: bool, band-columns: bool,
     cells-left: float, cells-top: float, cells-w: float, cells-h: float,
     // Of the first chosen row and column.
     row-height: float, column-width: float,
@@ -1508,6 +1522,10 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
+                if keys.has-focus && root.selection.table && !root.selection.several && !root.locked && e.modifiers.control && e.modifiers.alt && !e.modifiers.shift {
+                    if Letters.key(e.text) == "m" { if !e.repeat { root.run(Command.merge-cells); } return accept; }
+                    if Letters.key(e.text) == "s" { if !e.repeat { root.run(Command.split-cell); } return accept; }
+                }
                 if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { if !e.repeat { root.check-spelling(); } return accept; }
                 if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && inline-input.has-focus && !root.locked {
                     inline-input.tell(); Spelling.run("here", ""); return accept;
@@ -2784,6 +2802,53 @@ export component EditorWindow inherits Window {
                                                 text: root.ui-rtl ? "صفوف بارتفاع واحد" : "Equal row heights"; clicked => { root.run(Command.equal-rows); } }
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.equal-columns; enabled: !root.locked;
                                                 text: root.ui-rtl ? "أعمدة بعرض واحد" : "Equal column widths"; clicked => { root.run(Command.equal-columns); } }
+                                        }
+                                    }
+                                    if root.selection.table && !root.selection.several: VerticalLayout {
+                                        spacing: 4px;
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; details: "Ctrl+Alt+M"; label: root.ui-rtl ? "دمج الخلايا" : "Merge cells"; trigger => { root.run(Command.merge-cells); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; details: "Ctrl+Alt+S"; label: root.ui-rtl ? "تقسيم الخلية" : "Split cell"; trigger => { root.run(Command.split-cell); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "أنماط الجدول · متوسط ٢" : "Table styles · Medium 2"; }
+                                        Strip { height: 46px; distribute: true;
+                                            TableAccent { accent: root.selection.accent-one; width: (parent.width - 8px) / 3; enabled: !root.locked; active: root.selection.table-accent == 1; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "تمييز ١" : "Accent 1"; trigger => { root.run(Command.accent-one); } }
+                                            TableAccent { accent: root.selection.accent-two; width: (parent.width - 8px) / 3; enabled: !root.locked; active: root.selection.table-accent == 2; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "تمييز ٢" : "Accent 2"; trigger => { root.run(Command.accent-two); } }
+                                            TableAccent { accent: root.selection.accent-three; width: (parent.width - 8px) / 3; enabled: !root.locked; active: root.selection.table-accent == 3; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "تمييز ٣" : "Accent 3"; trigger => { root.run(Command.accent-three); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.header-row; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "صف العنوان" : "Header row"; trigger => { root.run(Command.header-row); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.total-row; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "صف الإجمالي" : "Total row"; trigger => { root.run(Command.total-row); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.first-column; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "العمود الأول" : "First column"; trigger => { root.run(Command.first-column); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.last-column; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "العمود الأخير" : "Last column"; trigger => { root.run(Command.last-column); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.band-rows; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "صفوف متناوبة" : "Banded rows"; trigger => { root.run(Command.band-rows); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; active: root.selection.band-columns; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); label: root.ui-rtl ? "أعمدة متناوبة" : "Banded columns"; trigger => { root.run(Command.band-columns); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "الحدود والتظليل" : "Borders and shading"; }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "كل الحدود" : "All borders"; trigger => { root.run(Command.cell-borders); } }
+                                            Tool { width: (parent.width - 4px) / 2; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "بلا حدود" : "No borders"; trigger => { root.run(Command.clear-borders); } }
+                                        }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "تعبئة زرقاء" : "Blue fill"; trigger => { root.run(Command.shade-blue); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "تعبئة ذهبية" : "Gold fill"; trigger => { root.run(Command.shade-gold); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; label: root.ui-rtl ? "بلا تعبئة" : "No fill"; trigger => { root.run(Command.clear-shade); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "المحاذاة الرأسية" : "Vertical alignment"; }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "المحاذاة الرأسية " : "Vertical alignment ") + self.label; label: root.ui-rtl ? "أعلى" : "Top"; trigger => { root.run(Command.cell-top); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "المحاذاة الرأسية " : "Vertical alignment ") + self.label; label: root.ui-rtl ? "وسط" : "Middle"; trigger => { root.run(Command.cell-middle); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "المحاذاة الرأسية " : "Vertical alignment ") + self.label; label: root.ui-rtl ? "أسفل" : "Bottom"; trigger => { root.run(Command.cell-bottom); } }
+                                        }
+                                        Caption { text: root.ui-rtl ? "هوامش الخلايا" : "Cell margins"; }
+                                        Strip { height: 30px; distribute: true;
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "هوامش الخلايا " : "Cell margins ") + self.label; label: root.ui-rtl ? "ضيقة" : "Narrow"; trigger => { root.run(Command.tight-margins); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "هوامش الخلايا " : "Cell margins ") + self.label; label: root.ui-rtl ? "عادية" : "Normal"; trigger => { root.run(Command.normal-margins); } }
+                                            Tool { width: (parent.width - 8px) / 3; quiet: true; ghost: true; enabled: !root.locked; description: (root.ui-rtl ? "هوامش الخلايا " : "Cell margins ") + self.label; label: root.ui-rtl ? "واسعة" : "Wide"; trigger => { root.run(Command.wide-margins); } }
                                         }
                                     }
                                     if root.selection.table && !root.selection.several: HorizontalLayout {

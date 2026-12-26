@@ -20,7 +20,6 @@ These things do not work in this version of Shara2e7.
 
 - **Changing the dashes and arrowheads of a line.** Those in a PowerPoint file are drawn and stay as they are.
 - **A table in a group.**
-- **Merging the cells of a table and splitting them.**
 - **The look of cells you paste from a spreadsheet.** Their text comes without colors, fonts and formulas.
 
 ## Text

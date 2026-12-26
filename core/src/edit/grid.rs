@@ -311,6 +311,7 @@ impl DeckSession {
         let all = height * high as f32;
         let area = Box2::new((w - width) / 2., ((h - all) / 2.).max(h * 0.05), width, all);
         let kind = ElementKind::Table {
+            style: Default::default(),
             rtl,
             col_widths: vec![width / wide as f32; wide],
             rows,

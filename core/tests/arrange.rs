@@ -378,6 +378,7 @@ fn a_table_stays_out_of_groups() {
             0,
             Box2::new(10., 200., 200., 40.),
             ElementKind::Table {
+                style: Default::default(),
                 rtl: true,
                 col_widths: vec![100.; 2],
                 rows: vec![TableRow {

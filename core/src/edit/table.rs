@@ -1,18 +1,83 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Rows and columns of a table: more of them, fewer, and their sizes. What is
 //! merged stays merged, and new cells look like the ones beside them.
-use super::{
-    cells::{MARGINS, height},
-    *,
-};
+use super::{cells::height, *};
 use crate::paint::Theme;
 use std::ops::Range;
 
 type At = (usize, usize);
 
+pub(crate) const FLAGS: [&str; 6] = [
+    "firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol",
+];
+pub(crate) const SIDES: [&str; 4] = ["marL", "marR", "marT", "marB"];
+pub(crate) const EDGES: [&str; 4] = ["lnL", "lnR", "lnT", "lnB"];
+pub(crate) const STYLES: [&str; 3] = [
+    "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}",
+    "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}",
+    "{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableStyle {
+    pub id: String,
+    /// Header, total, first and last columns, row and column bands.
+    pub flags: [bool; 6],
+}
+
+impl TableStyle {
+    pub fn gallery_index(&self) -> Option<usize> {
+        STYLES
+            .iter()
+            .position(|id| id.eq_ignore_ascii_case(&self.id))
+    }
+}
+
+impl Default for TableStyle {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            flags: [true, false, false, false, true, false],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CellFormat {
+    /// Physical left, right, top and bottom in pixels. None inherits.
+    pub margins: [Option<f32>; 4],
+    pub anchor: Option<&'static str>,
+    /// Width in EMUs and colour. Zero width suppresses inherited lines.
+    pub borders: [Option<(u32, [u8; 4])>; 4],
+    pub no_fill: bool,
+}
+impl CellFormat {
+    pub(super) fn padding(self) -> (f32, f32) {
+        let [l, r, t, b] = self.margins;
+        (
+            l.unwrap_or(9.6) + r.unwrap_or(9.6),
+            t.unwrap_or(4.8) + b.unwrap_or(4.8),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CellEdit {
+    Borders(bool),
+    Shade(Option<[u8; 4]>),
+    Margins([f32; 4]),
+    Anchor(&'static str),
+    Align(TextAlign),
+}
+
 /// A change of the rows or columns of a table.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TableEdit {
+    Merge(At, At),
+    Split(At),
+    Format(At, At, CellEdit),
+    Style(usize),
+    Toggle(&'static str),
     /// New rows before the row `at`, which look like the row `like`.
     AddRows {
         at: usize,
@@ -104,6 +169,7 @@ pub(super) fn blank(cell: &TableCell, rtl: bool) -> TableCell {
         origin: Source::default(),
         like: cell.looks_like(),
         merged: Merged::No,
+        format: cell.format,
         fill: cell.fill,
         paragraphs,
     }
@@ -113,6 +179,7 @@ pub(super) fn blank(cell: &TableCell, rtl: bool) -> TableCell {
 /// of its cells comes from.
 fn rebuilt(kind: &ElementKind, down: &[Slot], across: &[Slot]) -> (ElementKind, Vec<Vec<At>>) {
     let ElementKind::Table {
+        style,
         rtl,
         col_widths,
         rows,
@@ -180,6 +247,7 @@ fn rebuilt(kind: &ElementKind, down: &[Slot], across: &[Slot]) -> (ElementKind, 
         }
     }
     let kind = ElementKind::Table {
+        style: style.clone(),
         rtl: *rtl,
         col_widths: across.iter().map(|slot| col_widths[slot.index()]).collect(),
         rows: new,
@@ -206,6 +274,7 @@ fn merged_areas(kind: &ElementKind) -> Vec<(At, At)> {
 
 /// The height a cell needs when it is this wide.
 fn needs(cell: &TableCell, width: f32, theme: Option<&Theme>) -> f32 {
+    let margins = cell.format.padding();
     let empty = cell
         .paragraphs
         .iter()
@@ -215,9 +284,9 @@ fn needs(cell: &TableCell, width: f32, theme: Option<&Theme>) -> f32 {
         let size = cell.paragraphs.first().and_then(|p| p.runs.first());
         size.map_or(18., |run| run.font_size) * 1.6
     } else {
-        height(&cell.paragraphs, width - MARGINS.0, theme)
+        height(&cell.paragraphs, width - margins.0, theme)
     };
-    text + MARGINS.1
+    text + margins.1
 }
 
 /// Make rows higher where the text had room before and has none now.
@@ -379,6 +448,7 @@ impl DeckSession {
             .context("slide index out of range")?;
         let el = slide.element(id).context("element not found")?;
         let ElementKind::Table {
+            style,
             rtl,
             col_widths,
             rows,
@@ -389,9 +459,23 @@ impl DeckSession {
         let mut down = slots(rows.len());
         let mut across = slots(col_widths.len());
         match &edit {
+            TableEdit::Merge(..)
+            | TableEdit::Split(_)
+            | TableEdit::Format(..)
+            | TableEdit::Style(_)
+            | TableEdit::Toggle(_) => {
+                let mut kind = el.kind.clone();
+                apply_format(&mut kind, &edit)?;
+                if kind != el.kind {
+                    self.push_undo();
+                    self.slides[slide_index].element_mut(id)?.kind = kind;
+                    self.trim_history();
+                }
+                return Ok(());
+            }
             TableEdit::AddRows { at, count, like } => {
                 // Below the heading comes another row of the others.
-                let heading = *like == 0 && *at == 1 && rows.len() > 1;
+                let heading = style.flags[0] && *like == 0 && *at == 1 && rows.len() > 1;
                 add(&mut down, *at, *count, if heading { 1 } else { *like }, 256)?;
             }
             TableEdit::AddColumns { at, count, like } => {
@@ -511,4 +595,83 @@ impl DeckSession {
         self.trim_history();
         Ok(())
     }
+}
+
+fn apply_format(kind: &mut ElementKind, edit: &TableEdit) -> Result<()> {
+    let ElementKind::Table { style, .. } = kind else {
+        bail!("expected table")
+    };
+    let (a, b) = match *edit {
+        TableEdit::Style(index) => {
+            style.id = STYLES
+                .get(index)
+                .context("unknown table style")?
+                .to_string();
+            return Ok(());
+        }
+        TableEdit::Toggle(name) => {
+            let index = FLAGS
+                .iter()
+                .position(|flag| *flag == name)
+                .context("unknown table option")?;
+            style.flags[index] ^= true;
+            return Ok(());
+        }
+        TableEdit::Split(at) => (at, at),
+        TableEdit::Merge(a, b) | TableEdit::Format(a, b, _) => (a, b),
+        _ => bail!("expected formatting"),
+    };
+    ensure!(
+        kind.cell_box(a).is_some() && kind.cell_box(b).is_some(),
+        "cell out of range"
+    );
+    let (top, end) = kind.reach(a, b);
+    let ElementKind::Table { rows, .. } = kind else {
+        bail!("expected table")
+    };
+    // Covered cells keep their own text and formatting for split and undo.
+    for (r, row) in rows[top.0..=end.0].iter_mut().enumerate() {
+        for (c, cell) in row.cells[top.1..=end.1].iter_mut().enumerate() {
+            match *edit {
+                TableEdit::Merge(..) => {
+                    cell.merged = if c > 0 {
+                        Merged::Before
+                    } else if r > 0 {
+                        Merged::Above
+                    } else {
+                        Merged::No
+                    }
+                }
+                TableEdit::Split(_) => cell.merged = Merged::No,
+                TableEdit::Format(_, _, change) => match change {
+                    CellEdit::Margins(m) => {
+                        ensure!(
+                            m.iter().all(|v| (0.0..=5376.).contains(v)),
+                            "invalid margin"
+                        );
+                        cell.format.margins = m.map(Some);
+                    }
+                    CellEdit::Anchor(value) => {
+                        ensure!(matches!(value, "t" | "ctr" | "b"), "invalid alignment");
+                        cell.format.anchor = Some(value);
+                    }
+                    CellEdit::Align(value) => {
+                        for p in &mut cell.paragraphs {
+                            p.align = value;
+                        }
+                    }
+                    CellEdit::Shade(fill) => {
+                        cell.fill = fill;
+                        cell.format.no_fill = fill.is_none();
+                    }
+                    CellEdit::Borders(on) => cell
+                        .format
+                        .borders
+                        .fill(Some((if on { 12700 } else { 0 }, [40, 50, 65, 255]))),
+                },
+                _ => unreachable!(),
+            }
+        }
+    }
+    Ok(())
 }
