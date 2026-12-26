@@ -42,6 +42,23 @@ fn a_file_written_by_the_app_loses_nothing() {
 }
 
 #[test]
+fn fallback_writes_back_the_placeholders_it_reports_as_kept() {
+    use shara2e7_core::write::write_pptx_bytes;
+    let package = Package::plain();
+    let session = package.import_apart();
+    let saved = Package::read(&write_pptx_bytes(&session).unwrap());
+    for (path, role) in [
+        (S1, r#"<p:ph type="ctrTitle"/>"#),
+        (S1, r#"<p:ph type="subTitle" idx="1"/>"#),
+        (S2, r#"<p:ph type="title"/>"#),
+        (S2, r#"<p:ph type="body" idx="1"/>"#),
+    ] {
+        assert!(saved.text(path).contains(role), "{role}");
+    }
+    assert!(saved.import_apart().losses().is_empty());
+}
+
+#[test]
 fn each_kind_of_content_is_named_with_its_slide() {
     use LossKind::*;
     let p = Package::plain;
@@ -126,11 +143,11 @@ fn each_kind_of_content_is_named_with_its_slide() {
         &[(Comments, &[1])],
     );
     check(
-        "title",
+        "placeholder with unsupported orientation",
         p().swap(
             S1,
-            "<p:nvPr/></p:nvSpPr>",
-            r#"<p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+            r#"<p:ph type="ctrTitle"/>"#,
+            r#"<p:ph type="ctrTitle" orient="vert"/>"#,
         ),
         &[(Placeholders, &[1])],
     );

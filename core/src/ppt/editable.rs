@@ -971,7 +971,7 @@ impl PptxSource {
                 kind,
                 origin: Default::default(),
                 keep_look: false,
-                starter: None,
+                starter: crate::edit::Starter::read(ph(n)),
                 appearance: Default::default(),
                 connector: None,
             });

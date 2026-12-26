@@ -6,6 +6,37 @@ use crate::{
     keep::{self, NS_A, NS_P, NS_R, escape},
 };
 
+impl Starter {
+    /// The fallback reader and the loss report must agree on exactly which
+    /// placeholders the shape writer can reproduce without the source XML.
+    pub(crate) fn read(ph: crate::N) -> Option<Self> {
+        let nv = ph.parent()?;
+        let props = nv.parent()?;
+        let shape = props.parent()?;
+        if ph.tag() != "ph"
+            || nv.tag() != "nvPr"
+            || props.tag() != "nvSpPr"
+            || shape.tag() != "sp"
+            || shape.parent()?.tag() != "spTree"
+            || shape.child("nvSpPr").child("nvPr").child("ph") != ph
+            || ph.first_element_child().is_some()
+            || ph
+                .attributes()
+                .any(|a| a.namespace().is_some() || !matches!(a.name(), "type" | "idx"))
+        {
+            return None;
+        }
+        match (ph.a("type"), ph.attribute("idx")) {
+            ("title", None) => Some(Self::Title),
+            ("ctrTitle", None) => Some(Self::CenteredTitle),
+            ("subTitle", Some("1")) => Some(Self::Subtitle),
+            ("body", Some("1")) => Some(Self::Body(1)),
+            ("body", Some("2")) => Some(Self::Body(2)),
+            _ => None,
+        }
+    }
+}
+
 impl DeckSession {
     /// Names in presentation order. An index identifies even repeated names.
     pub fn layout_names(&self) -> Result<Vec<String>> {

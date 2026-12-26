@@ -630,6 +630,7 @@ impl Scan<'_> {
                 }
                 return;
             }
+            "ph" if edit::Starter::read(n).is_some() => return,
             "ph" => {
                 self.lost(Placeholders);
                 if matches!(n.a("type"), "sldNum" | "dt" | "ftr" | "hdr") {

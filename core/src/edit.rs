@@ -1381,6 +1381,7 @@ impl DeckSession {
                     new.flip = el.flip;
                     new.text_frame = el.text_frame;
                     new.groups = el.groups;
+                    new.starter = el.starter;
                 }
                 Ok(())
             };
@@ -1835,8 +1836,6 @@ impl DeckSession {
             "slide element limit exceeded"
         );
         validate_bounds(el.bounds)?;
-        // Pasting a single object must not introduce a second slide title.
-        el.starter = None;
         let known = el.origin.get().is_some();
         match &el.kind {
             ElementKind::Kept { .. } => ensure!(
