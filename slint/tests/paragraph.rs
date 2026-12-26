@@ -200,3 +200,21 @@ fn after_text_tabs_and_distribute_are_independent_steps() {
         assert!(find(&ui, label).is_some(), "{label}");
     }
 }
+
+#[test]
+fn precise_arabic_percentages_are_separate_undo_steps() {
+    let ui = window("مَرْحَبًا");
+    let format = ui.global::<ParagraphFormat>();
+    for (kind, value) in [
+        ("lines", "١٠٠٫٠٠١٪"),
+        ("before", "٢٥٫٠٠١٪"),
+        ("after", "٦٫٢٥ نقطة"),
+    ] {
+        assert_eq!(format.invoke_apply(kind.into(), value.into()), "");
+    }
+    assert_eq!(seen(&ui), ["1.00001", "25.001%", "6.25", "0", "0"]);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(seen(&ui)[2], "0");
+    ui.invoke_action(Command::Redo);
+    assert_eq!(seen(&ui)[2], "6.25");
+}

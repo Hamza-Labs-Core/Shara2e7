@@ -34,7 +34,15 @@ impl Space {
         if let Some(points) = value("spcPts") {
             return Some(Self::Points(points.clamp(0., MOST_POINTS) as i32));
         }
-        value("spcPct").map(|part| Self::Percent(part.clamp(0., MOST_PERCENT) as i32))
+        // DrawingML percentages may also be decimal strings with a percent sign.
+        let raw = n.child("spcPct").a("val");
+        let part = if let Some(percent) = raw.strip_suffix('%') {
+            (percent.parse::<f64>().ok()? * 1000.).round() as f32
+        } else {
+            value("spcPct")?
+        };
+        part.is_finite()
+            .then(|| Self::Percent(part.clamp(0., MOST_PERCENT) as i32))
     }
 
     fn xml(self, name: &str) -> String {
@@ -87,6 +95,19 @@ const ORDER: [&str; 17] = [
 ];
 
 impl Spacing {
+    /// Use the same units and limits in the viewer and the editor.
+    pub(crate) fn apply(self, p: &mut crate::typography::Paragraph) {
+        p.before = self.before.px(p.size);
+        p.after = self.after.px(p.size);
+        match self.lines {
+            Space::Percent(part) => {
+                p.spacing = None;
+                p.leading = part as f32 / 100_000.;
+            }
+            exact => p.spacing = Some(exact.px(p.size)),
+        }
+    }
+
     fn parts(self) -> [Space; 3] {
         [self.lines, self.before, self.after]
     }
