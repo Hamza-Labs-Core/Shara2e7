@@ -433,11 +433,16 @@ fn rtl_text_edit_and_slide_copy_keep_the_show_direction() {
 }
 
 #[test]
-fn independent_top_level_steps_follow_delete_undo_and_redo() {
+fn independent_child_steps_follow_delete_undo_and_redo() {
     let mut page = animated();
-    let first = effect(1, 2, "clickEffect", NOW);
-    let second = effect(3, 3, "clickEffect", NOW);
-    page.after = format!("<p:timing><p:tnLst>{first}{second}</p:tnLst></p:timing>");
+    let first = effect(2, 2, "clickEffect", NOW);
+    let second = effect(4, 3, "clickEffect", NOW);
+    let timing = |steps: &str| {
+        format!(
+            r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>{steps}</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#
+        )
+    };
+    page.after = timing(&format!("{first}{second}"));
     let parts = file(&[page]);
     let mut s = read(&parts);
     let a = s.slides()[0].elements[0].id;
@@ -446,7 +451,7 @@ fn independent_top_level_steps_follow_delete_undo_and_redo() {
     let saved = save("independent-steps.pptx", &s);
     let xml = &slides(&saved)[0].1;
     sound(xml);
-    assert!(xml.contains(&second) && !xml.contains(&first));
+    assert!(xml.contains(&timing(&second)));
     assert!(s.has_effects(0));
     assert!(s.undo());
     assert_eq!(save("independent-undo.pptx", &s), parts);
