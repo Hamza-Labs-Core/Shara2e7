@@ -322,6 +322,8 @@ impl<'a> Reader<'a> {
         });
         let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
         self.elements.push(SlideElement {
+            info: crate::edit::ObjectInfo::for_element(n, &kind),
+            group_info: crate::edit::ObjectInfo::parents(n, groups, self.elements.last()),
             id: 0,
             bounds,
             rotation_deg,

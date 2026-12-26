@@ -266,6 +266,7 @@ export component Memo inherits Field {
     in-out property <string> value <=> input.text;
     /// What a screen reader calls the field.
     in property <string> name;
+    in property <string> details;
     in property <bool> rtl: Tokens.rtl;
     in property <bool> enabled: true;
     /// The text is on the slide, and so is its format.
@@ -302,7 +303,7 @@ export component Memo inherits Field {
             formats: root.formats;
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
-            accessible-label: root.name;
+            accessible-label: root.name; accessible-description: root.details;
             enabled: root.enabled || root.reading;
             read-only: !root.enabled;
             single-line: false; wrap: word-wrap;

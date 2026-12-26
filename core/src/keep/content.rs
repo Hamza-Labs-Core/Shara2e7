@@ -723,6 +723,7 @@ pub(super) fn write(
     joints: [Option<usize>; 2],
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    el.object_info().patch(&mut patch, object);
     if let Some(link) = &el.connector
         && el.rerouted()
     {
@@ -882,7 +883,6 @@ pub(super) fn write(
         (
             ElementKind::Image {
                 bytes,
-                alt,
                 crop,
                 effects,
                 lock_ratio,
@@ -890,7 +890,6 @@ pub(super) fn write(
             },
             ElementKind::Image {
                 bytes: old_bytes,
-                alt: old_alt,
                 crop: old_crop,
                 effects: old_effects,
                 lock_ratio: old_lock,
@@ -898,9 +897,6 @@ pub(super) fn write(
             },
         ) => {
             let name = object.child("nvPicPr");
-            if alt != old_alt {
-                patch.attr(name.child("cNvPr"), "descr", Some(alt));
-            }
             if lock_ratio != old_lock {
                 let pr = name.child("cNvPicPr");
                 let locks = pr.child("picLocks");

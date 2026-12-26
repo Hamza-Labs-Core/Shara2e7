@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures in the editor window: from a file or a drop, and
-//! the crop, replace and description controls of the selected one.
+//! the crop and replace controls of the selected one.
 use super::*;
 use crate::PictureAction;
 use crate::picker::{self, Choice};
@@ -273,10 +273,6 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     bind!(on_nudge, |s, dx, dy| {
         let ids = s.chosen.clone();
         s.deck.move_elements(s.index, &ids, dx, dy)
-    });
-    bind!(on_describe, |s, text| {
-        let id = s.element()?.id;
-        s.deck.set_picture_alt(s.index, id, text.to_string())
     });
 
     let shared = state.clone();

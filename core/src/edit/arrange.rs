@@ -55,7 +55,7 @@ impl EditableSlide {
 
     /// The groups the chosen objects are inside of. A group chosen whole is
     /// itself an object, so it does not count.
-    fn scope(&self, ids: &[u64]) -> &[u64] {
+    pub(super) fn scope(&self, ids: &[u64]) -> &[u64] {
         let mut chosen = self.elements.iter().filter(|el| ids.contains(&el.id));
         let Some(first) = chosen.next() else {
             return &[];
@@ -146,6 +146,7 @@ impl EditableSlide {
             .collect();
         for el in &mut lifted {
             el.groups.drain(..depth);
+            el.group_info.drain(..depth);
         }
         lifted
     }
@@ -171,7 +172,10 @@ impl EditableSlide {
         };
         while let Some(group) = alone(&self.elements) {
             for el in &mut self.elements {
-                el.groups.retain(|g| *g != group);
+                if let Some(depth) = el.groups.iter().position(|g| *g == group) {
+                    el.groups.remove(depth);
+                    el.group_info.remove(depth);
+                }
             }
         }
     }
@@ -431,6 +435,7 @@ impl DeckSession {
             .partition(|el| ids.contains(&el.id));
         for el in &mut members {
             el.groups.insert(scope.len(), group);
+            el.group_info.insert(scope.len(), Default::default());
         }
         *elements = rest;
         elements.splice(behind..behind, members);
@@ -447,6 +452,7 @@ impl DeckSession {
         for el in &mut self.slides[index].elements {
             if ids.contains(&el.id) && el.groups.len() > depth {
                 el.groups.remove(depth);
+                el.group_info.remove(depth);
             }
         }
         Ok(())

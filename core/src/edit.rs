@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod accessibility;
+pub use accessibility::ObjectInfo;
 mod arrange;
 mod case;
 mod cells;
@@ -80,7 +82,7 @@ pub const MAX_SLIDE_GLYPHS: usize = 30_000;
 pub const MAX_SLIDE_IMAGE_PIXELS: u64 = 33_554_432;
 /// Maximum aggregate text bytes across all slides, notes, shapes, and tables (4 MiB).
 pub const MAX_DECK_TEXT_BYTES: usize = 4 * 1024 * 1024;
-/// Maximum alt-text bytes per image (safely under the 4096-byte XML attribute limit).
+/// Maximum alt-text bytes per object edit (safely under the 4096-byte XML attribute limit).
 pub const MAX_ALT_TEXT_BYTES: usize = 2048;
 /// Maximum paragraphs permitted inside a single shape or table cell.
 pub const MAX_PARAGRAPHS_PER_BOX: usize = 512;
@@ -1025,6 +1027,9 @@ pub struct SlideElement {
     /// The groups the element is in, from the outermost to its own. Elements
     /// of a group are next to each other in the order of the slide.
     pub groups: Vec<u64>,
+    pub(crate) info: ObjectInfo,
+    // Same order as groups. Members share each group's immutable information.
+    pub(crate) group_info: Vec<Arc<ObjectInfo>>,
     pub kind: ElementKind,
     pub(crate) origin: Origin<ElementOrigin>,
     /// Colours and fonts by name are those of the presentation it comes from.
@@ -1036,12 +1041,19 @@ impl SlideElement {
         self.kind.glyph_count()
     }
 
-    fn text_bytes(&self) -> usize {
-        self.kind.text_bytes()
-    }
-
-    fn approx_snapshot_bytes(&self) -> usize {
-        64 + self.groups.len() * 8 + self.kind.approx_snapshot_bytes()
+    // Members of a group are contiguous. Charge the shared properties only
+    // on its first member, including during incremental import and paste.
+    fn metadata_bytes(&self, previous: Option<&Self>) -> usize {
+        self.info.bytes()
+            + self
+                .group_info
+                .iter()
+                .enumerate()
+                .filter(|(depth, _)| {
+                    previous.is_none_or(|el| el.groups.get(*depth) != self.groups.get(*depth))
+                })
+                .map(|(_, info)| info.bytes())
+                .sum::<usize>()
     }
 }
 
@@ -1078,7 +1090,8 @@ impl EditableSlide {
     pub(crate) fn body_text_bytes(&self) -> usize {
         self.elements
             .iter()
-            .map(SlideElement::text_bytes)
+            .enumerate()
+            .map(|(i, el)| el.kind.text_bytes() + el.metadata_bytes(self.elements[..i].last()))
             .fold(0usize, usize::saturating_add)
     }
 
@@ -1091,7 +1104,12 @@ impl EditableSlide {
             + self
                 .elements
                 .iter()
-                .map(SlideElement::approx_snapshot_bytes)
+                .enumerate()
+                .map(|(i, el)| {
+                    64 + el.groups.len() * 16
+                        + el.kind.approx_snapshot_bytes()
+                        + el.metadata_bytes(self.elements[..i].last())
+                })
                 .fold(0usize, usize::saturating_add)
     }
 
@@ -1352,12 +1370,7 @@ impl DeckSession {
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
                 for el in elements {
-                    let id = session.add_element(i, el.bounds, el.kind)?;
-                    let new = session.slides[i].element_mut(id)?;
-                    new.rotation_deg = el.rotation_deg;
-                    new.flip = el.flip;
-                    new.text_frame = el.text_frame;
-                    new.groups = el.groups;
+                    session.add(i, el)?;
                 }
                 Ok(())
             };
@@ -1786,6 +1799,8 @@ impl DeckSession {
                 flip: Flip::default(),
                 text_frame: TextFrame::default(),
                 groups: vec![],
+                info: Default::default(),
+                group_info: vec![],
                 kind,
                 origin: Origin::default(),
                 keep_look: false,
@@ -1841,7 +1856,8 @@ impl DeckSession {
                 validate_table(col_widths, rows)?;
             }
         }
-        let added_text = el.text_bytes();
+        let added_text =
+            el.kind.text_bytes() + el.metadata_bytes(self.slides[slide_index].elements.last());
         let added_glyphs = el.glyph_count();
         ensure!(
             self.slides[slide_index]
@@ -2274,6 +2290,8 @@ impl DeckSession {
             flip: Flip::default(),
             text_frame: TextFrame::default(),
             groups: vec![],
+            info: Default::default(),
+            group_info: vec![],
             origin: Origin::default(),
             keep_look: false,
             connector: None,

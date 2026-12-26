@@ -706,6 +706,19 @@ pub(crate) fn append_element_xml(
     };
     rot_attr.push_str(&flip_attrs(el.flip));
 
+    let info = el.object_info();
+    let nv = info.xml(
+        shape_id as u32,
+        match &el.kind {
+            ElementKind::Shape { .. } => "Shape",
+            ElementKind::Image { .. } => "Image",
+            ElementKind::Table { .. } => "Table",
+            ElementKind::Kept { .. } => "Connector",
+        },
+    );
+    if info.decorative {
+        *nodes += 3;
+    }
     match &el.kind {
         ElementKind::Shape {
             shape,
@@ -718,7 +731,7 @@ pub(crate) fn append_element_xml(
             let outline = ready.context("unknown shape")?.xml();
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr>{nv}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
@@ -759,7 +772,7 @@ pub(crate) fn append_element_xml(
             let rtl_attr = if *rtl { r#" rtl="1""# } else { "" };
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"{rtl_attr}/><a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"{rtl_attr}/><a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
@@ -792,7 +805,6 @@ pub(crate) fn append_element_xml(
             out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         }
         ElementKind::Image {
-            alt,
             crop,
             effects,
             lock_ratio,
@@ -800,11 +812,6 @@ pub(crate) fn append_element_xml(
         } => {
             if let Some(blip) = image_blip {
                 *nodes = nodes.saturating_add(18);
-                let _ = write!(
-                    out,
-                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
-                );
-                out.push_str(&escape(alt));
                 let locks = if *lock_ratio {
                     r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>"#
                 } else {
@@ -821,7 +828,7 @@ pub(crate) fn append_element_xml(
                 };
                 let _ = write!(
                     out,
-                    r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
+                    r#"<p:pic><p:nvPicPr>{nv}{locks}<p:nvPr/></p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
                 );
             }
         }
@@ -835,7 +842,7 @@ pub(crate) fn append_element_xml(
                 .xml();
             let _ = write!(
                 out,
-                r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="{shape_id}" name="Connector {shape_id}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:cxnSp><p:nvCxnSpPr>{nv}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some((color, width)) = stroke {
                 let _ = write!(out, r#"<a:ln w="{}"><a:solidFill>"#, line_width(*width));

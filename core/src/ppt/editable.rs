@@ -900,6 +900,8 @@ impl PptxSource {
                 (bounds, rotation_deg) = placed;
             }
             slide.elements.push(SlideElement {
+                info: crate::edit::ObjectInfo::for_element(n, &kind),
+                group_info: crate::edit::ObjectInfo::parents(n, &groups, slide.elements.last()),
                 id: 0,
                 bounds,
                 rotation_deg: if placements.is_empty() {

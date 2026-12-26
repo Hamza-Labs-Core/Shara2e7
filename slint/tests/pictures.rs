@@ -274,7 +274,9 @@ fn the_picture_controls_have_names_in_both_languages() {
                 "Bring forward",
                 "Send backward",
                 "Crop left",
-                "Picture description",
+                "Object name",
+                "Alt text",
+                "Mark as decorative",
             ],
         ),
         (
@@ -288,7 +290,9 @@ fn the_picture_controls_have_names_in_both_languages() {
                 "تقديم خطوة",
                 "تأخير خطوة",
                 "اقتصاص اليسار",
-                "وصف الصورة",
+                "اسم العنصر",
+                "النص البديل",
+                "وضع علامة كزخرفة",
             ],
         ),
     ] {

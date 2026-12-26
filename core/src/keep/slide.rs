@@ -594,7 +594,7 @@ impl<'a> Writer<'a, '_> {
     ) -> Result<Piece> {
         let session = self.session;
         let Some(origin) = session.group_origins.get(&id) else {
-            let xml = self.group_shell(members);
+            let xml = self.group_shell(members, depth);
             return self.fill_group(members, depth, xml);
         };
         // Nothing in it was edited, added or taken away.
@@ -612,6 +612,7 @@ impl<'a> Writer<'a, '_> {
                                 inner.deck.key() == origin.deck.key() && inner.path == origin.path
                             })
                         })
+                        && !el.group_info[depth..].iter().any(|info| info.edited)
                         && unchanged(el, o)
                         && el.new_joints(self.slide) == [None; 2]
                 })
@@ -654,7 +655,13 @@ impl<'a> Writer<'a, '_> {
                             == (o.bounds, o.rotation_deg, o.flip)
                 })
             });
-        let shell = regroup(&doc, origin, frame(members), still)?;
+        let shell = regroup(
+            &doc,
+            origin,
+            frame(members),
+            still,
+            &members[0].group_info[depth],
+        )?;
         let shell = if own {
             self.used.insert(origin.range.start);
             shell
@@ -678,11 +685,11 @@ impl<'a> Writer<'a, '_> {
         })
     }
 
-    fn group_shell(&mut self, members: &[SlideElement]) -> String {
-        let id = self.shape_id();
+    fn group_shell(&mut self, members: &[SlideElement], depth: usize) -> String {
+        let nv = members[0].group_info[depth].xml(self.shape_id(), "Group");
         let [x, y, w, h] = frame(members);
         format!(
-            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm></p:grpSpPr>{MEMBERS}</p:grpSp>"#
+            r#"<p:grpSp><p:nvGrpSpPr>{nv}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm></p:grpSpPr>{MEMBERS}</p:grpSp>"#
         )
     }
 
@@ -1081,6 +1088,7 @@ impl<'a> Writer<'a, '_> {
 
 fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
     (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
+        && !el.info.edited
         && el.text_frame == was.text_frame
         && !el.rerouted()
         && el.kind == was.kind
@@ -1163,10 +1171,12 @@ fn regroup(
     origin: &GroupOrigin,
     [x, y, w, h]: [i64; 4],
     still: bool,
+    info: &crate::edit::ObjectInfo,
 ) -> Result<String> {
     let text = doc.input_text();
     let group = content::at(doc.root(), &origin.range)?;
     let mut patch = Patch::new(text);
+    info.patch(&mut patch, group);
     let objects: Vec<N> = group
         .children()
         .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
