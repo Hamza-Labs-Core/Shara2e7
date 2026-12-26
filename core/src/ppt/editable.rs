@@ -237,7 +237,21 @@ fn unsupported(n: N, theme: &Theme) -> bool {
                         })
                 })
         }
-        "blip" => !n.a("link").is_empty() || n.children().any(|c| c.is_element()),
+        "blip" => {
+            !n.a("link").is_empty()
+                || n.children().filter(Node::is_element).any(|c| {
+                    !matches!(
+                        c.tag(),
+                        "lum"
+                            | "hsl"
+                            | "alphaModFix"
+                            | "grayscl"
+                            | "duotone"
+                            | "clrChange"
+                            | "extLst"
+                    )
+                })
+        }
         "effectLst" => n.children().any(|c| c.is_element()),
         "ln" => {
             !matches!(n.a("cap"), "" | "flat")
@@ -262,18 +276,18 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         "fillRect" => n.attributes().len() != 0,
         "pic" => {
             let pr = n.child("spPr");
-            !matches!(pr.child("prstGeom").a("prst"), "" | "rect")
+            !matches!(pr.child("prstGeom").a("prst"), "" | "rect" | "ellipse")
                 || pr
                     .children()
                     .filter(Node::is_element)
-                    .any(|c| !matches!(c.tag(), "xfrm" | "prstGeom"))
+                    .any(|c| !matches!(c.tag(), "xfrm" | "prstGeom" | "ln"))
                 || n.child("style").is_element()
         }
         "blipFill" => n.parent().is_none_or(|p| p.tag() != "pic"),
         "srcRect" => !crop_of(n).valid(),
         "custGeom" | "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart"
-        | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "duotone" | "prstDash"
-        | "custDash" | "headEnd" | "tailEnd" | "scene3d" | "sp3d" => true,
+        | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "prstDash" | "custDash"
+        | "headEnd" | "tailEnd" | "scene3d" | "sp3d" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -856,7 +870,7 @@ impl PptxSource {
                     if has_inherited_styling(chain[1]) || has_inherited_styling(chain[2]) {
                         return Ok(None);
                     }
-                    let id = n.child("blipFill").child("blip").a("embed");
+                    let id = super::picture_id(n.child("blipFill"), &rel, &self.parts);
                     if rel.external.contains(id) {
                         return Ok(None);
                     }
@@ -870,6 +884,7 @@ impl PptxSource {
                         bytes,
                         alt: n.find("cNvPr").a("descr").into(),
                         crop: crop_of(n.child("blipFill").child("srcRect")),
+                        effects: super::picture_effects(n.child("blipFill"), theme),
                         lock_ratio: n.find("picLocks").yes("noChangeAspect"),
                     }
                 }

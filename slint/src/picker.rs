@@ -38,14 +38,14 @@ pub(crate) fn pick_picture(owner: Owner, arabic: bool) -> Choice {
         let _ = (owner, arabic);
         // `title` is one of the two texts above, so it needs no quoting.
         let script = format!(
-            "POSIX path of (choose file with prompt \"{title}\" of type {{\"public.image\"}})"
+            "POSIX path of (choose file with prompt \"{title}\" of type {{\"public.image\", \"svg\", \"emf\", \"wmf\", \"webp\"}})"
         );
         ask("osascript", &["-e", &script]).unwrap_or(Choice::Unavailable)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = owner;
-        let kinds = "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.PNG *.JPG *.JPEG";
+        let kinds = "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.svg *.emf *.wmf *.tif *.tiff *.PNG *.JPG *.JPEG *.GIF *.BMP *.WEBP *.SVG *.EMF *.WMF *.TIF *.TIFF";
         let name = if arabic { "الصور" } else { "Pictures" };
         ask(
             "zenity",
@@ -174,7 +174,7 @@ mod windows {
     }
 
     pub fn pick(owner: isize, title: &str, arabic: bool) -> Choice {
-        const KINDS: &str = "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp";
+        const KINDS: &str = "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.svg;*.emf;*.wmf;*.tif;*.tiff";
         // Pairs of a name and its pattern, each ended by a NUL.
         let (pictures, all) = if arabic {
             ("الصور", "كل الملفات")

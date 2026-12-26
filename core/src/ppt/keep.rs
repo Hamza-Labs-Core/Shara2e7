@@ -478,7 +478,7 @@ impl<'a> Reader<'a> {
                     )
                 });
                 let fill = n.child("blipFill");
-                let id = fill.child("blip").a("embed");
+                let id = super::picture_id(fill, self.rels, self.parts);
                 let crop = crop_of(fill.child("srcRect"));
                 let alt = name.child("cNvPr").a("descr");
                 if moving
@@ -495,6 +495,7 @@ impl<'a> Reader<'a> {
                     bytes,
                     alt: alt.into(),
                     crop,
+                    effects: super::picture_effects(n.child("blipFill"), self.theme),
                     lock_ratio: name.find("picLocks").yes("noChangeAspect"),
                 })
             }

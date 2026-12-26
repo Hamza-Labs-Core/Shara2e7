@@ -23,7 +23,7 @@ use std::{
 mod table;
 
 /// Stands for a new picture until its slide has a relationship to it.
-pub(super) const NEW_PICTURE: &str = "#picture#";
+pub(super) const NEW_PICTURE: &str = "<!--shara2e7-replace-blip-->";
 const PAINTS: [&str; 6] = [
     "noFill",
     "solidFill",
@@ -884,6 +884,7 @@ pub(super) fn write(
                 bytes,
                 alt,
                 crop,
+                effects,
                 lock_ratio,
                 ..
             },
@@ -891,6 +892,7 @@ pub(super) fn write(
                 bytes: old_bytes,
                 alt: old_alt,
                 crop: old_crop,
+                effects: old_effects,
                 lock_ratio: old_lock,
                 ..
             },
@@ -916,21 +918,57 @@ pub(super) fn write(
             let fill = object.child("blipFill");
             let blip = fill.child("blip");
             if !std::sync::Arc::ptr_eq(bytes, old_bytes) && bytes != old_bytes {
-                // Another version of the old picture would be shown instead.
-                let versions = blip.child("extLst");
-                if versions.is_element() {
-                    patch.remove(versions);
+                // A replacement must not keep the old vector source or its effects.
+                patch.replace(blip.range(), NEW_PICTURE);
+            }
+            if effects != old_effects {
+                use crate::write::{picture_fx, picture_geom, picture_line};
+                let pr = object.child("spPr");
+                if effects.oval != old_effects.oval {
+                    let geom = pr.child("prstGeom");
+                    let xml = picture_geom(*effects);
+                    if geom.is_element() {
+                        patch.replace(geom.range(), xml);
+                    } else {
+                        patch.insert(
+                            pr,
+                            &["noFill", "solidFill", "ln", "effectLst", "extLst"],
+                            &xml,
+                        );
+                    }
                 }
-                match super::package::rel_ids(blip).next() {
-                    Some((range, _)) => patch.replace(range, NEW_PICTURE),
-                    None => patch.replace(
-                        blip.range(),
-                        format!(r#"<a:blip r:embed="{NEW_PICTURE}"/>"#),
-                    ),
+                if (effects.border, effects.border_color)
+                    != (old_effects.border, old_effects.border_color)
+                {
+                    let line = pr.child("ln");
+                    let xml = picture_line(*effects);
+                    if line.is_element() {
+                        patch.replace(line.range(), xml);
+                    } else if !xml.is_empty() {
+                        patch.insert(pr, &AFTER_LINE, &xml);
+                    }
+                }
+                let xml = picture_fx(*effects);
+                if bytes == old_bytes && xml != picture_fx(*old_effects) {
+                    for child in blip.children().filter(|c| {
+                        matches!(
+                            c.tag(),
+                            "lum" | "hsl" | "alphaModFix" | "grayscl" | "duotone" | "clrChange"
+                        )
+                    }) {
+                        patch.remove(child);
+                    }
+                    if !xml.is_empty() {
+                        patch.insert(blip, &["extLst"], &xml);
+                    }
                 }
             }
             if crop != old_crop {
-                let cuts = crate::write::crop_xml(crop);
+                let cuts = if crop.is_none() {
+                    String::new()
+                } else {
+                    crate::write::crop_xml(crop)
+                };
                 let old = fill.child("srcRect");
                 if old.is_element() {
                     patch.replace(old.range(), cuts);
