@@ -5,7 +5,7 @@
 mod comments;
 mod content;
 mod guides;
-mod notes;
+pub(crate) mod notes;
 mod package;
 mod patch;
 pub(crate) mod show;
@@ -92,6 +92,7 @@ impl ThemeCell {
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
     pub(crate) effects: show::Effects,
+    pub(crate) comment_count: OnceLock<usize>,
     pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,

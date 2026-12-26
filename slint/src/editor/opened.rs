@@ -160,6 +160,7 @@ impl State {
         };
         ui.set_count(original.deck.len() as i32);
         ui.set_current(self.index as i32);
+        ui.set_comment_count(0);
         ui.set_dirty(false);
         ui.set_can_undo(false);
         ui.set_can_redo(false);
@@ -178,6 +179,7 @@ impl State {
                 .unwrap_or_default()
                 .into(),
         );
+        super::notes::show(ui, original.deck.note_lines(self.index));
         if let Some(slide) = slide {
             ui.set_page_width(slide.page.width);
             ui.set_page_height(slide.page.height);

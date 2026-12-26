@@ -12,6 +12,8 @@ export global Front { in-out property <bool> active: true; }
 export component Typing inherits TextInput {
     /// The text is on the slide: shortcuts that format it go on to there.
     in property <bool> formats;
+    in property <bool> note-keys;
+    callback note-format(string, int, int);
     callback pressed(KeyEvent) -> EventResult;
     /// Which letters are chosen, for a text that is on the slide: from where,
     /// and where the caret is.
@@ -31,7 +33,7 @@ export component Typing inherits TextInput {
     private property <bool> passing;
     private property <bool> pressed-here;
     public function tell() {
-        if root.formats && self.has-focus { root.placed(self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
+        if (root.formats || root.note-keys) && self.has-focus { root.placed(self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
     }
     changed has-focus => {
         if !self.has-focus { root.passing = false; root.pressed-here = false; }
@@ -100,6 +102,11 @@ export component Typing inherits TextInput {
         if e.text == Key.F3 { return root.formats ? reject : accept; }
         if e.modifiers.control && !e.modifiers.alt {
             letter = Letters.key(e.text);
+            if root.note-keys && !self.read-only && !e.modifiers.shift
+                && (letter == "b" || letter == "i" || letter == "u" || letter == "l" || letter == "r") {
+                root.note-format(letter, self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+                return accept;
+            }
             if letter == "=" || letter == "+" { return root.formats ? reject : accept; }
             if e.modifiers.shift {
                 if letter == "v" && !self.read-only { self.paste(); }
@@ -274,6 +281,9 @@ export component Memo inherits Field {
     in property <bool> reading;
     out property <bool> has-focus: input.has-focus;
     out property <int> caret: input.cursor-position-byte-offset;
+    in property <bool> note-keys;
+    in property <string> details;
+    callback note-format(string, int, int);
     callback edited(string);
     callback focus-changed(bool);
     /// As in `Typing`, and the text after typing with the caret in it.
@@ -300,6 +310,9 @@ export component Memo inherits Field {
         content-height: max(self.visible-height,input.preferred-height);
         input := Typing {
             formats: root.formats;
+            note-keys: root.note-keys;
+            accessible-description: root.details;
+            note-format(key, start, end) => { root.note-format(key, start, end); }
             width: view.visible-width; height: view.content-height;
             color: Tokens.ink; font-size: 12px;
             accessible-label: root.name;

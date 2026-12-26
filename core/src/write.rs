@@ -68,6 +68,7 @@ pub fn with_original_slides(
         }
         if old.id != new.id
             || old.notes != new.notes
+            || old.formatted_notes != new.formatted_notes
             || old.fade != new.fade
             || old.advance_ms != new.advance_ms
             || old.elements != new.elements
@@ -646,7 +647,7 @@ pub(crate) fn is_own_design(part: &[u8]) -> bool {
         || crate::keep::is_own_notes_master(part)
 }
 
-fn check_xml_budget(out: &str, nodes: usize) -> Result<()> {
+pub(crate) fn check_xml_budget(out: &str, nodes: usize) -> Result<()> {
     ensure!(
         out.len() <= MAX_XML_PART_BYTES,
         "XML part exceeds 6 MiB reader limit"
