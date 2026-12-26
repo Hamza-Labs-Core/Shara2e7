@@ -11,7 +11,7 @@ use crate::{
     paragraph,
     write::{append_paragraphs_xml, append_srgb_clr, flip_attrs, px_to_emu},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use roxmltree::Node;
 use std::{
     cell::{Cell, RefCell},
@@ -817,7 +817,9 @@ pub(super) fn write(
                     }
                 }
             }
-            if spell.paint || fill != old_fill {
+            if (spell.paint && el.appearance.angle.is_none() && el.appearance.opacity.is_none())
+                || fill != old_fill
+            {
                 let paint = fill.map_or("<a:noFill/>".into(), color);
                 let later = [&["ln"], &AFTER_LINE[..]].concat();
                 repaint(&mut patch, pr, &paint, &later);
@@ -1046,4 +1048,181 @@ pub(super) fn set_paragraphs(patch: &mut Patch, body: N, xml: &str) {
         }
         None => patch.append(body, xml),
     }
+}
+
+/// Replace only the requested choices, leaving custom dashes, end sizes,
+/// extensions and inherited properties alone on unrelated edits.
+pub(super) fn decorate(
+    text: &str,
+    object: N,
+    look: &crate::edit::Appearance,
+    picture: Option<&str>,
+) -> Result<String> {
+    use crate::edit::{Brush, CAPS, COMPOUNDS, DASHES, ENDS, JOINS, PATTERNS};
+    let mut patch = Patch::new(text);
+    let pr = object.child("spPr");
+    ensure!(pr.is_element(), "missing shape properties");
+    if let Some(angle) = look.angle {
+        let lin = pr.child("gradFill").child("lin");
+        ensure!(lin.is_element(), "missing gradient");
+        patch.attr(lin, "ang", Some(&(u32::from(angle) * 60000).to_string()));
+    }
+    if let Some(alpha) = look.opacity {
+        let blip = pr.child("blipFill").child("blip");
+        ensure!(blip.is_element(), "missing picture fill");
+        let old = blip.child("alphaModFix");
+        let value = (u32::from(alpha) * 100000 + 127) / 255;
+        if old.is_element() {
+            patch.attr(old, "amt", Some(&value.to_string()));
+        } else {
+            patch.insert(
+                blip,
+                &["extLst"],
+                &format!(r#"<a:alphaModFix amt="{value}"/>"#),
+            );
+        }
+    }
+    let mut fill_ref = None;
+    if let Some(fill) = &look.fill {
+        let xml = match fill {
+            Brush::Solid(None) => "<a:noFill/>".into(),
+            Brush::Solid(Some(c)) => format!("<a:solidFill>{}</a:solidFill>", c.xml()),
+            Brush::Linear(angle, stops) => {
+                let list = stops
+                    .iter()
+                    .map(|(pos, c)| format!(r#"<a:gs pos="{pos}">{}</a:gs>"#, c.xml()))
+                    .collect::<String>();
+                format!(
+                    r#"<a:gradFill><a:gsLst>{list}</a:gsLst><a:lin ang="{}" scaled="0"/></a:gradFill>"#,
+                    u32::from(*angle) * 60000
+                )
+            }
+            Brush::Pattern(i, a, b) => format!(
+                r#"<a:pattFill prst="{}"><a:fgClr>{}</a:fgClr><a:bgClr>{}</a:bgClr></a:pattFill>"#,
+                PATTERNS[*i],
+                a.xml(),
+                b.xml()
+            ),
+            Brush::Picture(_, _, _, tile) => {
+                let mode = if *tile {
+                    "<a:tile/>"
+                } else {
+                    "<a:stretch><a:fillRect/></a:stretch>"
+                };
+                let blip = picture.context("missing picture")?;
+                format!("<a:blipFill>{blip}{mode}</a:blipFill>")
+            }
+            Brush::Style(i, c) => {
+                fill_ref = Some((*i, *c));
+                String::new()
+            }
+        };
+        repaint(&mut patch, pr, &xml, &[&["ln"][..], &AFTER_LINE].concat());
+    }
+    let style = object.child("style");
+    if fill_ref.is_some() || look.line_style.is_some() {
+        let mut refs = String::new();
+        for (tag, value) in [("lnRef", look.line_style), ("fillRef", fill_ref)] {
+            let reference = value.map_or_else(
+                || format!(r#"<a:{tag} idx="0"/>"#),
+                |(i, c)| format!(r#"<a:{tag} idx="{i}">{}</a:{tag}>"#, c.xml()),
+            );
+            if style.is_element() {
+                if value.is_some() {
+                    let old = style.child(tag);
+                    if old.is_element() {
+                        patch.replace(old.range(), reference);
+                    } else {
+                        patch.insert(
+                            style,
+                            if tag == "lnRef" {
+                                &["fillRef", "effectRef", "fontRef"]
+                            } else {
+                                &["effectRef", "fontRef"]
+                            },
+                            &reference,
+                        );
+                    }
+                }
+            } else {
+                refs.push_str(&reference);
+            }
+        }
+        if !style.is_element() {
+            patch.insert(object,&["txBody","extLst"],&format!(r#"<p:style>{refs}<a:effectRef idx="0"/><a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></p:style>"#));
+        }
+    }
+    let old = pr.child("ln");
+    let blank = r#"<a:ln xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#;
+    let doc = roxmltree::Document::parse(blank)?;
+    let reset = look.line_style.is_some();
+    let fresh = reset || !old.is_element();
+    let ln = if fresh { doc.root_element() } else { old };
+    let mut pen = Patch::new(if fresh { blank } else { text });
+    if let Some(w) = look.width {
+        pen.attr(ln, "w", Some(&crate::write::line_width(w).to_string()));
+    }
+    if let Some(i) = look.cap {
+        pen.attr(ln, "cap", Some(CAPS[i]));
+    }
+    if let Some(i) = look.compound {
+        pen.attr(ln, "cmpd", Some(COMPOUNDS[i]));
+    }
+    let order = [
+        "prstDash", "custDash", "round", "bevel", "miter", "headEnd", "tailEnd", "extLst",
+    ];
+    if let Some(ink) = look.ink {
+        let xml = ink.map_or_else(
+            || "<a:noFill/>".into(),
+            |c| format!("<a:solidFill>{}</a:solidFill>", c.xml()),
+        );
+        repaint(&mut pen, ln, &xml, &order);
+    }
+    for (range, xml) in [
+        (
+            0..2,
+            look.dash
+                .map(|i| format!(r#"<a:prstDash val="{}"/>"#, DASHES[i])),
+        ),
+        (2..5, look.join.map(|i| format!("<a:{}/>", JOINS[i]))),
+    ] {
+        if let Some(xml) = xml {
+            if let Some(n) = ln
+                .children()
+                .find(|n| order[range.clone()].contains(&n.tag()))
+            {
+                pen.replace(n.range(), xml);
+            } else {
+                pen.insert(ln, &order[range.end..], &xml);
+            }
+        }
+    }
+    for (j, choice) in look.ends.iter().enumerate() {
+        if let Some(i) = choice {
+            let tag = order[5 + j];
+            let end = ln.child(tag);
+            if end.is_element() {
+                pen.attr(end, "type", Some(ENDS[*i]));
+            } else {
+                pen.insert(
+                    ln,
+                    &order[6 + j..],
+                    &format!(r#"<a:{tag} type="{}"/>"#, ENDS[*i]),
+                );
+            }
+        }
+    }
+    if reset || !pen.is_empty() {
+        let xml = if reset && pen.is_empty() {
+            String::new()
+        } else {
+            pen.finish(ln.range())
+        };
+        if old.is_element() {
+            patch.replace(old.range(), xml);
+        } else {
+            patch.insert(pr, &AFTER_LINE, &xml);
+        }
+    }
+    Ok(patch.finish(object.range()))
 }

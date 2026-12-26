@@ -897,15 +897,7 @@ impl ContextP<'_> {
                                 .iter()
                                 .find_map(|p| self.theme.fill(*p, b))
                                 .or_else(|| {
-                                    {
-                                        let reference = n.child("style").child("fillRef");
-                                        if reference.a("idx") == "0" {
-                                            None
-                                        } else {
-                                            self.theme.color(reference)
-                                        }
-                                    }
-                                    .map(Fill::Solid)
+                                    self.theme.styled_fill(n.child("style").child("fillRef"), b)
                                 })
                         };
                         let line = self.line(&props, n);
