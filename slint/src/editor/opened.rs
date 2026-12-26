@@ -172,6 +172,7 @@ impl State {
                 .unwrap_or_default()
                 .into(),
         );
+        super::notes::show(ui, original.deck.note_lines(self.index));
         if let Some(slide) = slide {
             ui.set_page_width(slide.page.width);
             ui.set_page_height(slide.page.height);

@@ -599,6 +599,7 @@ impl PptxSource {
             fade: crate::loss::plain_fade(slide.child("transition")),
             hidden,
             notes: String::new(),
+            formatted_notes: None,
             background,
             elements,
             origin: Origin::of(SlideOrigin {
