@@ -4,7 +4,7 @@ use crate::download_mark::Mark;
 use crate::store::{Refused, retry_while_in_use};
 use crate::{
     Audience, Command, EditorWindow, Geometry, Kept, Paint, PrintRow, PrintRowKind, PrintState,
-    Selection, image, next,
+    Selection, image,
 };
 use anyhow::{Context, Result, bail, ensure};
 use shara2e7_core::{

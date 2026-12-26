@@ -766,3 +766,60 @@ fn connectors_by_keyboard_and_canvas() {
     ui.invoke_action(Command::StraightConnector);
     assert!(ui.get_selection().kept == Kept::Connector);
 }
+
+#[test]
+fn rehearsal_cancel_save_and_undo() {
+    let ui = window();
+    ui.invoke_action(Command::Blank);
+    ui.set_rehearsing(true);
+    ui.invoke_present(false);
+    ui.invoke_rehearsal(0);
+    assert!(ui.get_paused());
+    ui.invoke_rehearsal(1);
+    assert_eq!(ui.get_slide_time(), "00:00");
+    ui.invoke_end_show();
+    ui.invoke_load_show();
+    assert!(ui.get_options().seconds.is_empty());
+    assert!(!ui.get_paused());
+    ui.set_rehearsing(true);
+    ui.invoke_present(false);
+    ui.invoke_show_step(1, false);
+    ui.invoke_rehearsal(2);
+    assert!(!ui.get_presenting());
+    for i in 0..2 {
+        ui.invoke_navigate(i);
+        ui.invoke_load_show();
+        assert!(!ui.get_options().seconds.is_empty());
+    }
+    ui.invoke_action(Command::Undo);
+    ui.invoke_load_show();
+    assert!(ui.get_options().seconds.is_empty());
+    ui.invoke_action(Command::Redo);
+    ui.invoke_load_show();
+    assert!(!ui.get_options().seconds.is_empty());
+}
+
+#[test]
+fn kiosk_uses_timer_steps_and_wraps_within_range() {
+    let ui = window();
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_load_show();
+    let mut o = ui.get_options();
+    o.slides = "2-3".into();
+    o.kiosk = true;
+    o.looping = true;
+    o.seconds = "3.75".into();
+    ui.set_options(o);
+    assert!(ui.invoke_apply_show());
+    ui.invoke_present(false);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_show_step(0, false);
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_following(), 1);
+    ui.invoke_show_step(0, false);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_end_show();
+}

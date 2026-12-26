@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { TitleBar } from "editor-caption.slint";
 import { Palette as WidgetPalette } from "std-widgets.slint";
-import { ListView, ScrollView } from "std-widgets.slint";
+import { CheckBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
 import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches, Typing, Front } from "editor-controls.slint";
@@ -123,6 +123,11 @@ component EditorKeys inherits FocusScope {
     capture-key-pressed(e) => { return root.first(e); }
     // A click on an empty place would take the keyboard from the slide.
     chrome := ChromeKeys { focus-on-click: false; @children }
+}
+
+export struct ShowOptions {
+ looping:bool, kiosk:bool, manual:bool, no-animation:bool, no-narration:bool,
+ slides:string, pen:string, seconds:string,
 }
 
 export component EditorWindow inherits Window {
@@ -719,6 +724,13 @@ export component EditorWindow inherits Window {
     out property <int> preview-edge: round(1600 * clamp((1px / 1phx) * root.zoom / 100, 1, 2));
     changed preview-edge => { root.refresh(); }
     callback refresh();
+    in-out property <ShowOptions> options;
+    in-out property <bool> rehearsing;
+    in property <bool> paused;
+    in property <string> slide-time;
+    callback load-show();
+    callback apply-show() -> bool;
+    callback rehearsal(int);
     callback present(bool);
     callback end-show();
     /// Close the window. Changes that are not saved go with it.
@@ -1453,6 +1465,12 @@ export component EditorWindow inherits Window {
                     return reject;
                 }
                 if root.presenting {
+                    if root.rehearsing && !e.repeat {
+                        if e.text == "p" || e.text == "P" { root.rehearsal(0); return accept; }
+                        if e.text == "r" || e.text == "R" { root.rehearsal(1); return accept; }
+                        if e.text == "s" || e.text == "S" { root.rehearsal(2); return accept; }
+                    }
+                    if e.text == Key.Tab { return reject; }
                     if e.text == Key.Escape || e.text == Key.F5 { root.end-show(); }
                     if e.text == Key.Home { root.show-step(1, true); }
                     if e.text == Key.End { root.show-step(-1, true); }
@@ -1480,6 +1498,7 @@ export component EditorWindow inherits Window {
                     inline-input.tell(); Spelling.run("here", ""); return accept;
                 }
                 if e.text == Key.F12 { root.save(false); return accept; }
+                if e.text == Key.F5 && e.modifiers.control && !root.locked { root.load-show(); setup.show(); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 // As in PowerPoint.
                 if e.text == Key.F9 && !e.modifiers.control && !e.modifiers.meta && (e.modifiers.alt || e.modifiers.shift) {
@@ -1599,6 +1618,35 @@ export component EditorWindow inherits Window {
                     y: 0px; height: 46px; inset: 14px; gap: 10px; distribute: true;
                     Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; primary: true; size: 14px; enabled: !root.update-installing; trigger => { if !root.update-installing { root.present(false); } } }
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
+                    Tool { label: root.ui-rtl ? "إعداد العرض" : "Set up show"; enabled: !root.locked;
+                        trigger => { root.load-show(); setup.show(); }
+                    }
+                    setup := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 426px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { setup.close(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 5px;
+                                CheckBox { text: root.ui-rtl ? "تكرار حتى الإيقاف" : "Loop until stopped"; checked: root.options.looping; toggled => { root.options.looping = self.checked; } }
+                                CheckBox { text: root.ui-rtl ? "كشك (تعطيل التنقل اليدوي)" : "Kiosk (disable manual navigation)"; checked: root.options.kiosk; toggled => { root.options.kiosk = self.checked; } }
+                                CheckBox { text: root.ui-rtl ? "استخدام التوقيتات" : "Use timings"; checked: !root.options.manual; toggled => { root.options.manual = !self.checked; } }
+                                CheckBox { text: root.ui-rtl ? "بدون سرد" : "Without narration"; checked: root.options.no-narration; toggled => { root.options.no-narration = self.checked; } }
+                                CheckBox { text: root.ui-rtl ? "بدون حركات" : "Without animation"; checked: root.options.no-animation; toggled => { root.options.no-animation = self.checked; } }
+                                Caption { text: root.ui-rtl ? "ثواني الشريحة الحالية (فارغ لليدوي)" : "Current slide seconds (blank for manual)"; }
+                                LineEdit { accessible-label: root.ui-rtl ? "الثواني" : "Seconds"; text: root.options.seconds; edited(value) => { root.options.seconds = value; } }
+                                Caption { text: root.ui-rtl ? "الشرائح (فارغ للكل، 2-5 أو ‎#0 لعرض مخصص)" : "Slides (blank for all, 2-5 or custom show #0)"; }
+                                LineEdit { accessible-label: root.ui-rtl ? "الشرائح" : "Slides"; text: root.options.slides; edited(value) => { root.options.slides = value; } }
+                                Caption { text: root.ui-rtl ? "لون قلم PowerPoint (RRGGBB)" : "PowerPoint pen colour (RRGGBB)"; }
+                                LineEdit { accessible-label: root.ui-rtl ? "لون القلم" : "Pen colour"; text: root.options.pen; edited(value) => { root.options.pen = value; } }
+                                Strip { height: 34px; gap: 8px;
+                                    Tool { label: root.ui-rtl ? "تدريب على التوقيت" : "Rehearse timings"; trigger => { if root.apply-show() { setup.close(); root.rehearsing = true; root.present(false); } } }
+                                    Tool { primary: true; label: root.ui-rtl ? "تطبيق" : "Apply"; trigger => { if root.apply-show() { setup.close(); root.resume(); } } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { setup.close(); root.resume(); } }
+                                }
+                            }
+                        }
+                    }
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
@@ -2917,6 +2965,13 @@ export component EditorWindow inherits Window {
                         Text { text: root.elapsed; color: Tokens.ink-body; vertical-alignment: center; accessible-label: (root.ui-rtl ? "الوقت المنقضي " : "Elapsed time ") + root.elapsed; }
                         Text { text: (root.current + 1) + " / " + root.count; color: Tokens.ink; vertical-alignment: center; }
                         IconButton { size: 32px; icon: NavIcons.next; directional: true; enabled: root.following >= 0; text: root.ui-rtl ? "الشريحة التالية" : "Next slide"; clicked => { root.show-step(1, false); } }
+                    }
+                    if root.rehearsing: Strip {
+                        height: 36px; gap: 10px;
+                        Text { color: Tokens.ink; text: (root.ui-rtl ? "الشريحة " : "Slide ") + root.slide-time; accessible-label: self.text; vertical-alignment: center; }
+                        Tool { label: root.paused ? (root.ui-rtl ? "استئناف (P)" : "Resume (P)") : (root.ui-rtl ? "إيقاف مؤقت (P)" : "Pause (P)"); trigger => { root.rehearsal(0); } }
+                        Tool { label: root.ui-rtl ? "إعادة (R)" : "Repeat (R)"; trigger => { root.rehearsal(1); } }
+                        Tool { primary: true; label: root.ui-rtl ? "حفظ التوقيتات (S)" : "Save timings (S)"; trigger => { root.rehearsal(2); } }
                     }
                     HorizontalLayout {
                         spacing: 18px;

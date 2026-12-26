@@ -301,3 +301,87 @@ fn nothing_waits_for_a_film_that_is_gone() {
     assert!(!xml.contains("p:timing"), "{xml}");
     assert_eq!(s.losses().len(), 1);
 }
+
+#[test]
+fn rehearsal_is_one_edit_and_preserves_transition_effects() {
+    let parts = file(&[animated(), morph()]);
+    let mut s = read(&parts);
+    assert_eq!(s.slide(0).unwrap().advance_ms, Some(7000));
+    let mut options = s.show_settings().clone();
+    options.kiosk = true;
+    options.looping = true;
+    options.range = Some((1, 2));
+    options.pen = Some(0x123456);
+    options.no_animation = true;
+    options.no_narration = true;
+    s.set_show(options.clone(), &[(0, Some(1250)), (1, Some(2300))])
+        .unwrap();
+    assert!(s.undo());
+    assert_eq!(save("original-show.pptx", &s), parts);
+    assert!(s.redo());
+    let saved = save("rehearsal.pptx", &s);
+    let pages = slides(&saved);
+    assert!(pages[0].1.contains("bell.wav"));
+    assert!(pages[0].1.contains(r#"advClick="0""#));
+    assert_eq!(pages[1].1.matches(r#"advTm="2300""#).count(), 2);
+    let mut again = read(&saved);
+    assert_eq!(again.show_settings(), &options);
+    assert_eq!(again.slide(0).unwrap().advance_ms, Some(1250));
+    options.manual = true;
+    again.set_show(options.clone(), &[(1, None)]).unwrap();
+    let manual = read(&save("manual-show.pptx", &again));
+    assert_eq!(manual.show_settings(), &options);
+    assert_eq!(manual.slide(1).unwrap().advance_ms, None);
+    assert_eq!(manual.slide(0).unwrap().advance_ms, Some(1250));
+}
+
+#[test]
+fn new_deck_settings_are_related_and_invalid_edits_are_atomic() {
+    let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    s.duplicate_slide(0).unwrap();
+    let mut o = s.show_settings().clone();
+    o.range = Some((2, 2));
+    o.looping = true;
+    assert!(s.set_show(o.clone(), &[(0, Some(100)), (2, None)]).is_err());
+    assert_eq!(s.slide(0).unwrap().advance_ms, None);
+    s.set_show(o.clone(), &[(1, Some(1250))]).unwrap();
+    let bytes = write_pptx_bytes(&s.without_history()).unwrap();
+    let deck = open(&bytes).unwrap();
+    assert_eq!(deck.show_order(), vec![1]);
+    assert_eq!(deck.show_settings(), o);
+    assert_eq!(deck.advance_ms(1), Some(1250));
+    assert_eq!(deck.advance_ms(0), None);
+}
+
+#[test]
+fn selected_custom_show_keeps_order_and_repeated_slides() {
+    let mut parts = file(&[animated(), morph()]);
+    let path = "ppt/presentation.xml";
+    let xml = text(&parts, path);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let ids: Vec<_> = doc
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("sldId") && n.parent().is_some_and(|p| p.has_tag_name("sldIdLst"))
+        })
+        .filter_map(|n| {
+            n.attributes()
+                .find(|a| a.namespace().is_some() && a.name() == "id")
+                .map(|a| a.value())
+        })
+        .collect();
+    let (a, b) = (ids[0], ids[1]);
+    let shows = format!(
+        r#"<p:custShowLst><p:custShow name="Lobby" id="7"><p:sldLst><p:sld r:id="{b}"/><p:sld r:id="{a}"/><p:sld r:id="{b}"/></p:sldLst></p:custShow></p:custShowLst><p:extLst>"#
+    );
+    parts.insert(path.into(), xml.replacen("<p:extLst>", &shows, 1).into());
+    let mut s = read(&parts);
+    let mut o = s.show_settings().clone();
+    o.custom = Some(7);
+    s.set_show(o, &[]).unwrap();
+    let deck = s.to_deck().unwrap();
+    assert_eq!(deck.show_order(), vec![1, 0, 1]);
+    assert!(!deck.click_advances(0));
+    s.set_slide_hidden(0, true).unwrap();
+    assert_eq!(s.to_deck().unwrap().show_order(), vec![1, 1]);
+}

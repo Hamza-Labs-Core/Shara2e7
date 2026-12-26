@@ -364,6 +364,7 @@ impl DeckSession {
         let slide = self.slide(index).context("slide index out of range")?;
         ensure!(!ids.is_empty(), "nothing chosen");
         let copy = EditableSlide {
+            advance_ms: None,
             fade: false,
             id: 0,
             opened: None,

@@ -763,6 +763,7 @@ impl PptxSource {
             return Ok(None);
         }
         let mut slide = EditableSlide {
+            advance_ms: crate::keep::show::advance(root),
             fade: crate::loss::plain_fade(root.child("transition")),
             id: 0,
             opened: Some(index),
