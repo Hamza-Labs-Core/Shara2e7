@@ -77,6 +77,7 @@ impl Package {
                 bytes: png().into(),
                 alt: "Harbour".into(),
                 crop: Default::default(),
+                effects: Default::default(),
                 lock_ratio: true,
             },
         )

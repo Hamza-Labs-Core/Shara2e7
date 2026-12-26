@@ -6,7 +6,7 @@ use crate::{
     TableLine,
     clipboard::{Clipboard, Pasted},
 };
-use shara2e7_core::edit::{Align, Arrived, Copied, Design, EditableSlide, Picture, Stack};
+use shara2e7_core::edit::{Align, Arrived, Copied, Design, EditableSlide, Stack};
 
 impl State {
     /// Choose these objects. Tools for one object work when it is alone.
@@ -562,11 +562,7 @@ pub(super) fn install(
                 height,
                 rgba,
             }) => {
-                if pictures::change(&ui, &shared, |s| {
-                    s.place(Picture::from_rgba(width, height, rgba)?)
-                }) {
-                    ui.set_inspector_open(true);
-                }
+                pictures::paste_pixels(&ui, &shared, width, height, rgba);
             }
             Ok(Pasted::Text(text)) => {
                 if !update(&ui, &shared, true, |s| s.write_down(&text, rtl)) {

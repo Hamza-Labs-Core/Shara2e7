@@ -687,7 +687,7 @@ pub(crate) fn append_element_xml(
     nodes: &mut usize,
     shape_id: usize,
     el: &SlideElement,
-    img_rid: Option<&str>,
+    image_blip: Option<&str>,
 ) -> Result<()> {
     let x = px_to_emu(el.bounds.x);
     let y = px_to_emu(el.bounds.y);
@@ -789,10 +789,11 @@ pub(crate) fn append_element_xml(
         ElementKind::Image {
             alt,
             crop,
+            effects,
             lock_ratio,
             ..
         } => {
-            if let Some(rid) = img_rid {
+            if let Some(blip) = image_blip {
                 *nodes = nodes.saturating_add(18);
                 let _ = write!(
                     out,
@@ -804,6 +805,10 @@ pub(crate) fn append_element_xml(
                 } else {
                     "<p:cNvPicPr/>"
                 };
+
+                let geom = picture_geom(*effects);
+                let line = picture_line(*effects);
+                *nodes += blip.matches('<').count() + line.matches('<').count();
                 let cuts = if crop.is_none() {
                     String::new()
                 } else {
@@ -811,7 +816,7 @@ pub(crate) fn append_element_xml(
                 };
                 let _ = write!(
                     out,
-                    r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/>{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+                    r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
                 );
             }
         }
@@ -839,6 +844,69 @@ pub(crate) fn append_element_xml(
         ElementKind::Kept { .. } => anyhow::bail!("an object without its file"),
     }
     check_xml_budget(out, *nodes)
+}
+
+pub(crate) fn picture_geom(e: crate::edit::PictureEffects) -> String {
+    let shape = if e.oval { "ellipse" } else { "rect" };
+    format!(r#"<a:prstGeom prst="{shape}"><a:avLst/></a:prstGeom>"#)
+}
+
+fn rgb_hex([r, g, b]: [u8; 3]) -> String {
+    format!("{r:02X}{g:02X}{b:02X}")
+}
+
+pub(crate) fn picture_line(e: crate::edit::PictureEffects) -> String {
+    if e.border == 0 {
+        return String::new();
+    }
+    format!(
+        r#"<a:ln w="{}"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:ln>"#,
+        line_width(e.border.into()),
+        rgb_hex(e.border_color)
+    )
+}
+
+pub(crate) fn picture_fx(e: crate::edit::PictureEffects) -> String {
+    use crate::edit::Recolor;
+    let mut xml = String::new();
+    if let Some(rgb) = e.background {
+        let c = rgb_hex(rgb);
+        let _ = write!(
+            xml,
+            r#"<a:clrChange useA="0"><a:clrFrom><a:srgbClr val="{c}"/></a:clrFrom><a:clrTo><a:srgbClr val="{c}"><a:alpha val="0"/></a:srgbClr></a:clrTo></a:clrChange>"#
+        );
+    }
+    if e.brightness != 0 || e.contrast != 0 {
+        let _ = write!(
+            xml,
+            r#"<a:lum bright="{}" contrast="{}"/>"#,
+            i32::from(e.brightness) * 1000,
+            i32::from(e.contrast) * 1000
+        );
+    }
+    if e.saturation != 0 {
+        let _ = write!(xml, r#"<a:hsl sat="{}"/>"#, i32::from(e.saturation) * 1000);
+    }
+    match e.recolor {
+        Recolor::Original => {}
+        Recolor::Grayscale => xml.push_str("<a:grayscl/>"),
+        Recolor::Duotone(a, b) => {
+            let _ = write!(
+                xml,
+                r#"<a:duotone><a:srgbClr val="{}"/><a:srgbClr val="{}"/></a:duotone>"#,
+                rgb_hex(a),
+                rgb_hex(b)
+            );
+        }
+    }
+    if e.transparency != 0 {
+        let _ = write!(
+            xml,
+            r#"<a:alphaModFix amt="{}"/>"#,
+            100000 - u32::from(e.transparency) * 1000
+        );
+    }
+    xml
 }
 
 pub(crate) fn crop_xml(crop: &Crop) -> String {
@@ -1084,6 +1152,7 @@ mod tests {
                 bytes: Arc::from(tiny_png()),
                 alt: "Sample PNG".into(),
                 crop: Default::default(),
+                effects: Default::default(),
                 lock_ratio: true,
             },
         )
@@ -1237,6 +1306,7 @@ mod tests {
                 bytes: Arc::from(bad_png),
                 alt: "corrupt".into(),
                 crop: Default::default(),
+                effects: Default::default(),
                 lock_ratio: true,
             },
         );
@@ -1256,6 +1326,7 @@ mod tests {
                     bytes: Arc::from(png_bytes.clone()),
                     alt: "ok".into(),
                     crop: Default::default(),
+                    effects: Default::default(),
                     lock_ratio: true,
                 },
             )

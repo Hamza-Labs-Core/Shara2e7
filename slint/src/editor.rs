@@ -77,6 +77,7 @@ struct State {
     baseline: Vec<shara2e7_core::edit::EditableSlide>,
     document: crate::store::Document,
     recovered: Option<crate::store::Recovered>,
+    reduction: Option<pictures::Reduction>,
     pending: Option<InspectorEdit>,
     ticket: i32,
     deck: DeckSession,
@@ -165,6 +166,29 @@ impl State {
                         | Geometry::CropBottom
                 ) {
                     return self.crop_side(field, value);
+                }
+                if matches!(
+                    field,
+                    Geometry::Brightness
+                        | Geometry::Contrast
+                        | Geometry::Saturation
+                        | Geometry::Transparency
+                        | Geometry::BorderWidth
+                ) {
+                    let ElementKind::Image { mut effects, .. } = el.kind else {
+                        bail!("select a picture")
+                    };
+                    ensure!((-100. ..=100.).contains(&value), "picture adjustment range");
+                    let n = value.round() as i16;
+                    match field {
+                        Geometry::Brightness => effects.brightness = n,
+                        Geometry::Contrast => effects.contrast = n,
+                        Geometry::Saturation => effects.saturation = n,
+                        Geometry::Transparency => effects.transparency = n.try_into()?,
+                        Geometry::BorderWidth => effects.border = n.try_into()?,
+                        _ => unreachable!(),
+                    }
+                    return self.deck.set_picture_effects(edit.index, id, effects);
                 }
                 if matches!(field, Geometry::RowHeight | Geometry::ColumnWidth) {
                     return self.size_cells(field, value);
@@ -301,14 +325,30 @@ impl State {
                     alt,
                     bytes,
                     crop,
+                    effects,
                     lock_ratio,
                     ..
                 } => {
+                    use shara2e7_core::edit::Recolor;
+                    s.brightness = effects.brightness.into();
+                    s.contrast = effects.contrast.into();
+                    s.saturation = effects.saturation.into();
+                    s.transparency = effects.transparency.into();
+                    s.border_width = effects.border.into();
+                    s.oval = effects.oval;
+                    s.grayscale = effects.recolor == Recolor::Grayscale;
+                    s.sepia = matches!(effects.recolor, Recolor::Duotone(..));
+                    s.clear_background = effects.background.is_some();
                     s.picture = true;
                     s.locked = *lock_ratio;
                     let flip = el.flip;
-                    s.picture_key =
-                        format!("{:p} {} {}", bytes.as_ptr(), flip.across, flip.down).into();
+                    s.picture_key = format!(
+                        "{:p} {} {} {effects:?}",
+                        bytes.as_ptr(),
+                        flip.across,
+                        flip.down
+                    )
+                    .into();
                     let crop = crop.seen(flip);
                     (s.crop_left, s.crop_top) = (crop.left, crop.top);
                     (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
@@ -1052,6 +1092,7 @@ fn editor_internal(
         next: None,
         shown: Default::default(),
         hint: None,
+        reduction: None,
         finder: None,
         spelling: Default::default(),
         source,

@@ -2,7 +2,7 @@
 use super::*;
 use crate::edit::Ready;
 use crate::line_ends::{Line, connect};
-use paint::{Theme, connector, picture, shape};
+use paint::{Theme, connector, shape};
 use text_frame::{TextFrame, Turn};
 mod editable;
 mod headings;
@@ -152,7 +152,9 @@ impl PptxSource {
                     let fill = theme
                         .fill(pr, frame)
                         .or_else(|| theme.color(bg.child("bgRef")).map(Fill::Solid))
-                        .or_else(|| bitmap(pr.child("blipFill"), rels[i], &self.parts, &mut b));
+                        .or_else(|| {
+                            bitmap(pr.child("blipFill"), rels[i], &self.parts, &mut b, &theme)
+                        });
                     if shape(
                         &mut s.page.items,
                         frame,
@@ -489,21 +491,82 @@ fn apply_color_maps(theme: &mut Theme, layers: [N; 3]) {
     }
 }
 
-fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget) -> Option<Fill> {
-    let id = n.child("blip").a("embed");
+fn picture_id<'a>(fill: N<'a>, rels: &Relations, parts: &Parts) -> &'a str {
+    let blip = fill.child("blip");
+    for tag in ["svgBlip", "webpBlip"] {
+        let id = blip.find(tag).a("embed");
+        if !id.is_empty()
+            && !rels.external.contains(id)
+            && rels.ids.get(id).is_some_and(|k| parts.contains_key(k))
+        {
+            return id;
+        }
+    }
+    blip.a("embed")
+}
+
+fn picture_effects(fill: N, theme: &Theme) -> crate::edit::PictureEffects {
+    use crate::edit::{PictureEffects, Recolor};
+    let blip = fill.child("blip");
+    let pr = fill.parent().unwrap_or(fill).child("spPr");
+    let line = pr.child("ln");
+    let lum = blip.child("lum");
+    let percent = |v: f32| (v / 1000.).round().clamp(-100., 100.) as i16;
+    let color = |n: N| theme.color_value(n).map(|[r, g, b, _]| [r, g, b]);
+    let mut colors = blip
+        .child("duotone")
+        .children()
+        .filter(Node::is_element)
+        .filter_map(color);
+    let recolor = if blip.child("grayscl").is_element() {
+        Recolor::Grayscale
+    } else if let (Some(a), Some(b)) = (colors.next(), colors.next()) {
+        Recolor::Duotone(a, b)
+    } else {
+        Recolor::Original
+    };
+    let change = blip.child("clrChange");
+    let background = if change.child("clrTo").find("alpha").num("val", 100000.) == 0. {
+        color(change.child("clrFrom").child("srgbClr"))
+    } else {
+        None
+    };
+    PictureEffects {
+        brightness: percent(lum.num("bright", 0.)),
+        contrast: percent(lum.num("contrast", 0.)),
+        saturation: percent(blip.child("hsl").num("sat", 0.)),
+        transparency: 100 - percent(blip.child("alphaModFix").num("amt", 100000.)).max(0) as u8,
+        recolor,
+        background,
+        oval: pr.child("prstGeom").a("prst") == "ellipse",
+        border: if line.child("noFill").is_element() {
+            0
+        } else {
+            line.px("w").round().clamp(0., 100.) as u8
+        },
+        border_color: theme
+            .color(line.child("solidFill"))
+            .map(|[r, g, b, _]| [r, g, b])
+            .unwrap_or_default(),
+    }
+}
+
+fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget, theme: &Theme) -> Option<Fill> {
+    let id = picture_id(n, rels, parts);
     if id.is_empty() || rels.external.contains(id) {
         return None;
     }
     let key = rels.ids.get(id)?;
     let crop = n.child("srcRect");
-    picture(
+    paint::adjusted_picture(
         key,
         parts.get(key)?,
         ["l", "t", "r", "b"].map(|k| crop.num(k, 0.) / 100000.),
         ["l", "t", "r", "b"].map(|k| n.child("stretch").child("fillRect").num(k, 0.) / 100000.),
-        (n.child("blip").child("alphaModFix").num("amt", 100000.) / 100000.).clamp(0., 1.),
+        1.,
         n.child("tile").is_element(),
         b,
+        picture_effects(n, theme),
     )
     .inspect_err(|_| b.dropped_picture = true)
     .ok()
@@ -772,7 +835,9 @@ impl ContextP<'_> {
                         if !preview.is_element() {
                             preview = n.find("oleObj").find("pic").child("blipFill");
                         }
-                        if let Some(fill) = bitmap(preview, self.rels, self.parts, budget) {
+                        if let Some(fill) =
+                            bitmap(preview, self.rels, self.parts, budget, self.theme)
+                        {
                             if shape(
                                 &mut s.page.items,
                                 b,
@@ -824,7 +889,7 @@ impl ContextP<'_> {
                             first(&props, "prstGeom")
                         };
                         let fill = if bf.is_element() {
-                            bitmap(bf, self.rels, self.parts, budget)
+                            bitmap(bf, self.rels, self.parts, budget, self.theme)
                         } else if props[0].child("noFill").is_element() {
                             None
                         } else {

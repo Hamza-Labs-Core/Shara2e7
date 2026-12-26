@@ -881,15 +881,36 @@ fn editor_resolves_preset_scheme_and_transformed_paints() {
 }
 
 #[test]
-fn editor_warns_and_uses_viewer_for_modified_pictures() {
+fn editor_keeps_transparency_and_oval_crop_editable() {
     use shara2e7_core::edit::{DeckSession, ElementKind};
-    for (effect, crop, inset, mask) in [
-        (r#"<alphaModFix amt="40000"/>"#, "", "", "rect"),
-        ("", "", r#"l="20000""#, "rect"),
-        ("", "", "", "ellipse"),
+    let pic = format!(
+        r#"<pic><blipFill><blip embed="p0"><alphaModFix amt="40000"/></blip><stretch><fillRect/></stretch></blipFill><spPr>{BOX}<prstGeom prst="ellipse"/></spPr></pic>"#
+    );
+    let source = png(4, 4);
+    let d = open(&with_pictures(&[slide(&pic)], |_| {
+        ("test.png".into(), source.clone())
+    }))
+    .unwrap();
+    let (s, flat) = DeckSession::import(&d, |_| panic!("supported picture was flattened")).unwrap();
+    assert!(!flat);
+    let ElementKind::Image { bytes, effects, .. } = &s.slides()[0].elements[0].kind else {
+        panic!("expected an editable picture");
+    };
+    assert_eq!(bytes.as_ref(), source.as_slice());
+    assert_eq!(effects.transparency, 60);
+    assert!(effects.oval);
+}
+
+#[test]
+fn editor_uses_viewer_for_unsupported_picture_effects_insets_and_masks() {
+    use shara2e7_core::edit::{DeckSession, ElementKind};
+    for (effect, inset, mask) in [
+        (r#"<blur rad="12700"/>"#, "", "rect"),
+        ("", r#"l="20000""#, "rect"),
+        ("", "", "triangle"),
     ] {
         let pic = format!(
-            r#"<pic><blipFill><blip embed="p0">{effect}</blip>{crop}<stretch><fillRect {inset}/></stretch></blipFill><spPr>{BOX}<prstGeom prst="{mask}"/></spPr></pic>"#
+            r#"<pic><blipFill><blip embed="p0">{effect}</blip><stretch><fillRect {inset}/></stretch></blipFill><spPr>{BOX}<prstGeom prst="{mask}"/></spPr></pic>"#
         );
         let d = open(&with_pictures(&[slide(&pic)], |_| {
             ("test.png".into(), png(4, 4))
