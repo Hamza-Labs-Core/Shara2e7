@@ -24,6 +24,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+mod odp;
+pub use odp::write_odp_bytes;
+
 /// Say on the slide's own element whether the show skips it.
 fn with_visibility(xml: &str, hidden: bool) -> Option<String> {
     let doc = roxmltree::Document::parse(xml).ok()?;
@@ -1113,7 +1116,7 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    fn tiny_png() -> Vec<u8> {
+    pub(super) fn tiny_png() -> Vec<u8> {
         let mut buf = Vec::new();
         {
             let mut enc = png::Encoder::new(&mut buf, 2, 2);
@@ -1490,5 +1493,108 @@ fn preserve_slide_package_when_changing_background() {
         } else {
             assert_eq!(a, b, "{name}");
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "bundled-fonts", not(target_arch = "wasm32"))))]
+mod odp_tests {
+    use super::*;
+    use crate::edit::{ShapeKind, SlideAspect};
+    use std::io::Read;
+
+    #[test]
+    fn odp_round_trip_and_preservation() {
+        #[cfg(not(feature = "bundled-fonts"))]
+        common::register_test_font();
+        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        deck.add_element(
+            0,
+            crate::Box2::new(20., 30., 400., 100.),
+            ElementKind::Shape {
+                shape: ShapeKind::Rect,
+                fill: Some([20, 40, 80, 255]),
+                stroke: None,
+                paragraphs: vec![TextParagraph::plain("مرحبا & أهلا", 32., true)],
+            },
+        )
+        .unwrap();
+        use crate::edit::{ImageFormat, TableCell, TableRow};
+        deck.add_element(
+            0,
+            crate::Box2::new(40., 180., 400., 50.),
+            ElementKind::Table {
+                rtl: true,
+                col_widths: vec![200., 200.],
+                rows: vec![TableRow {
+                    origin: Default::default(),
+                    height: 50.,
+                    cells: vec![
+                        TableCell::text("القيمة", true),
+                        TableCell::text("10", false),
+                    ],
+                }],
+            },
+        )
+        .unwrap();
+        deck.add_element(
+            0,
+            crate::Box2::new(520., 320., 80., 80.),
+            ElementKind::Image {
+                format: ImageFormat::Png,
+                bytes: tests::tiny_png().into(),
+                alt: "sample".into(),
+                crop: Default::default(),
+                effects: Default::default(),
+                lock_ratio: true,
+            },
+        )
+        .unwrap();
+        deck.set_slide_notes(0, "one & two".into()).unwrap();
+        let bytes = write_odp_bytes(&deck, None).unwrap();
+        let mut z = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut first = z.by_index(0).unwrap();
+        assert_eq!(first.name().unwrap().as_ref(), "mimetype");
+        assert_eq!(first.compression(), CompressionMethod::Stored);
+        let mut mime = String::new();
+        first.read_to_string(&mut mime).unwrap();
+        assert_eq!(mime, "application/vnd.oasis.opendocument.presentation");
+        drop(first);
+        for part in [
+            "content.xml",
+            "styles.xml",
+            "meta.xml",
+            "META-INF/manifest.xml",
+        ] {
+            let mut xml = String::new();
+            z.by_name(part).unwrap().read_to_string(&mut xml).unwrap();
+            roxmltree::Document::parse(&xml).unwrap();
+            if part == "content.xml" {
+                assert!(xml.contains("مرحبا &amp; أهلا") && xml.contains("القيمة"));
+                assert!(xml.contains("<draw:image") && xml.contains("<table:table "));
+                assert!(xml.matches("style:writing-mode=\"rl-tb\"").count() >= 2);
+            }
+        }
+        let slide = crate::open(&bytes).unwrap().slide(0).unwrap();
+        assert_eq!(slide.notes, "one & two");
+        assert!(!slide.truncated && !slide.page.items.is_empty());
+        let mut z = ZipWriter::new_append(Cursor::new(bytes)).unwrap();
+        z.start_file("custom/opaque", SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"opaque").unwrap();
+        let input = z.finish().unwrap().into_inner();
+        let old = deck.slides().to_vec();
+        deck.set_slide_notes(0, "changed".into()).unwrap();
+        let saved = write_odp_bytes(&deck, Some((&input, &old))).unwrap();
+        assert_eq!(
+            crate::open(&saved).unwrap().slide(0).unwrap().notes,
+            "changed"
+        );
+        let mut z = ZipArchive::new(Cursor::new(saved)).unwrap();
+        let mut data = Vec::new();
+        z.by_name("custom/opaque")
+            .unwrap()
+            .read_to_end(&mut data)
+            .unwrap();
+        assert_eq!(data, b"opaque");
     }
 }
