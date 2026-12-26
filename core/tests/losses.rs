@@ -158,6 +158,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
             "<a:r><a:rPr",
             r#"<a:fld id="{B0}" type="slidenum"><a:t>2</a:t></a:fld><a:r><a:rPr"#,
         ),
+        &[],
+    );
+    check(
+        "unknown field",
+        p().swap(
+            S2,
+            "<a:r><a:rPr",
+            r#"<a:fld id="{B0}" type="custom"><a:t>2</a:t></a:fld><a:r><a:rPr"#,
+        ),
         &[(Fields, &[2])],
     );
     check(

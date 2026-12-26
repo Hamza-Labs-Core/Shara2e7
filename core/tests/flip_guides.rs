@@ -159,6 +159,7 @@ fn tables_are_not_mirrored() {
         cells: vec![TableCell::text("1", false); 2],
     }];
     let kind = ElementKind::Table {
+        style: Default::default(),
         rtl: false,
         col_widths: vec![100.; 2],
         rows,

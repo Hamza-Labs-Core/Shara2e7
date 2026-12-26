@@ -9,7 +9,7 @@ use shara2e7_core::edit::{Space, TabAlignment, TabStop};
 pub(super) const CENTIMETER: f32 = 360_000.;
 /// As far as PowerPoint puts a text: 22 inches.
 pub(super) const FURTHEST: f32 = 55.88;
-const MOST_POINTS: f32 = 1584.;
+const MOST_POINTS: f64 = 1584.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
@@ -46,11 +46,12 @@ impl Kind {
     fn shown(self, line: &TextParagraph) -> String {
         let around = |space| match space {
             Space::Points(points) => short(points as f32 / 100.),
-            Space::Percent(part) => format!("{}%", short(part as f32 / 1000.)),
+            Space::Percent(part) => format!("{}%", f64::from(part) / 1000.),
         };
         match self {
             Self::Lines => match line.space.lines {
-                Space::Percent(part) => short(part as f32 / 100_000.),
+                Space::Percent(part @ 10_000..=999_000) => (f64::from(part) / 100_000.).to_string(),
+                percent @ Space::Percent(_) => around(percent),
                 Space::Points(points) => format!("{} pt", short(points as f32 / 100.)),
             },
             Self::Before => around(line.space.before),
@@ -126,6 +127,10 @@ fn grouped(number: &str) -> Option<String> {
 
 /// The number and the unit after it, in the digits of any keyboard.
 pub(super) fn number(text: &str) -> Option<(f32, String)> {
+    decimal(text).map(|(value, unit)| (value as f32, unit))
+}
+
+fn decimal(text: &str) -> Option<(f64, String)> {
     let clean = |c| match c {
         '٫' => '.',
         '٬' => ',',
@@ -144,12 +149,12 @@ pub(super) fn number(text: &str) -> Option<(f32, String)> {
     let end = text
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+')))
         .unwrap_or(text.len());
-    let value: f32 = grouped(&text[..end])?.parse().ok()?;
+    let value: f64 = grouped(&text[..end])?.parse().ok()?;
     Some((value, text[end..].trim().to_owned()))
 }
 
 fn read(kind: Kind, text: &str) -> Option<Amount> {
-    let (value, unit) = number(text)?;
+    let (value, unit) = decimal(text)?;
     let unit = match unit.as_str() {
         "" => None,
         "pt" | "نقطة" | "نقاط" => Some("pt"),
@@ -161,14 +166,18 @@ fn read(kind: Kind, text: &str) -> Option<Amount> {
         let fits = (0. ..=MOST_POINTS).contains(&value);
         fits.then(|| Space::Points((value * 100.).round() as i32))
     };
-    let percent = |value: f32| Space::Percent((value * 1000.).round() as i32);
+    let percent = |value: f64| Space::Percent((value * 1000.).round() as i32);
     let space = match (kind, unit) {
         (Kind::Lines, None) if (0.1..=9.99).contains(&value) => percent(value * 100.),
-        (Kind::Lines, Some("%")) if (10. ..=999.).contains(&value) => percent(value),
-        (Kind::Lines, Some("pt")) if value >= 1. => points()?,
-        (Kind::Before | Kind::After, None | Some("pt")) => points()?,
-        (Kind::Before | Kind::After, Some("%")) if (0. ..=999.).contains(&value) => percent(value),
+        (Kind::Lines | Kind::Before | Kind::After, Some("%"))
+            if (0. ..=13_200.).contains(&value) =>
+        {
+            percent(value)
+        }
+        (Kind::Lines | Kind::Before | Kind::After, Some("pt"))
+        | (Kind::Before | Kind::After, None) => points()?,
         (Kind::Indent | Kind::AfterIndent | Kind::First, None | Some("cm")) => {
+            let value = value as f32;
             let least = if kind == Kind::First { -FURTHEST } else { 0. };
             let fits = (least..=FURTHEST).contains(&value);
             return fits.then(|| Amount::Emu((value * CENTIMETER).round() as i32));
@@ -312,6 +321,10 @@ fn amounts_as_people_type_them() {
         (Kind::Lines, "١٫٥", percent(150_000)),
         (Kind::Lines, "1,15", percent(115_000)),
         (Kind::Lines, "90%", percent(90_000)),
+        (Kind::Lines, "5%", percent(5_000)),
+        (Kind::Lines, "0.25 pt", points(25)),
+        (Kind::Before, "13199.999%", percent(13_199_999)),
+        (Kind::After, "13200.001%", None),
         (Kind::Lines, "18 pt", points(1800)),
         (Kind::Lines, "18 نقطة", points(1800)),
         (Kind::Lines, "18", None),

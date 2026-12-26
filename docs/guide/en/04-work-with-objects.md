@@ -148,6 +148,16 @@ For the rest, click a cell first. To work on several rows or columns at once, ch
 
 A merged cell stays merged when you add or delete rows and columns inside it. <kbd>Ctrl+Z</kbd> takes back each change in one step.
 
+## Merge and format table cells
+
+Choose a cell, then hold `Shift` and click another cell to select a rectangle. You can also choose **Whole row**, **Whole column** or **Whole table** in the inspector.
+
+- Choose **Merge cells** or press `Ctrl+Alt+M` with the slide focused. The first cell stays visible. Choose **Split cell** or press `Ctrl+Alt+S` to see the other cells and their text again.
+- Under **Table styles**, pick an accent or keep the original PowerPoint style. The style stays linked when you save. Turn the header, total, first or last column and alternating row or column colors on or off. In a right-to-left table, **First column** is on the right.
+- Under **Borders and shading**, add or remove borders and choose a fill. Direct cell formatting takes precedence over the style.
+- Choose **Top**, **Middle** or **Bottom** for vertical alignment. Use the text toolbar for horizontal alignment. Under **Cell margins**, choose how much space to leave around the text.
+- Press `Tab` to move between controls and `Space` or `Enter` to activate one. Use Undo or Redo to reverse or repeat a change.
+
 ## Paste cells from a spreadsheet
 
 Copy the cells in Excel, LibreOffice Calc or Google Sheets, then press <kbd>Ctrl+V</kbd> on the slide.
@@ -194,6 +204,7 @@ Select the text, or write in it and select some paragraphs. Then click **Paragra
 
 - **Line spacing** is the space between the lines. Click **1**, **1.15**, **1.5** or **2**, or type another number under **Lines**. For lines of one exact height, type points, such as `18 pt`.
 - **Space before** and **Space after** put space above and below each paragraph, in points. You can also type percent of a line, such as `50%`.
+- For example, `115.125%` and `1.15125` give the same line spacing. Use <kbd>Ctrl+Z</kbd> to undo a change. Saving keeps the spacing and vowel marks in right-to-left Arabic paragraphs.
 - **Before text** is how far the paragraph is from the side of the box, in centimeters. Arabic text counts from the right. In a list, a number smaller than the room for the sign makes that room smaller too.
 - **First line** moves only the first line. With a minus, such as `-1`, it hangs out and the other lines stand further in.
 - **After text** leaves space at the end of each line, on the right for English and the left for Arabic.

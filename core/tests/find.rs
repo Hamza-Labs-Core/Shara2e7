@@ -55,6 +55,7 @@ fn deck() -> (DeckSession, u64, u64) {
         ],
     }];
     let kind = ElementKind::Table {
+        style: Default::default(),
         rtl: false,
         col_widths: vec![200., 200.],
         rows,

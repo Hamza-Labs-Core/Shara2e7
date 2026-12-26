@@ -358,6 +358,7 @@ impl DeckSession {
             ends: [Some((a.id, i)), Some((b.id, j))],
         };
         let mut el = SlideElement {
+            footer: None,
             id: 0,
             bounds: Box2::new(start.0, start.1, THIN, THIN),
             rotation_deg: 0.,

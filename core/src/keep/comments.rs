@@ -13,6 +13,80 @@ use std::collections::{HashMap, HashSet};
 
 const NS_COMMAND: &str = "http://schemas.microsoft.com/office/powerpoint/2013/main/command";
 
+impl crate::edit::DeckSession {
+    /// Messages on this slide, including replies and resolved threads.
+    /// A slide pasted from another file leaves its comments behind.
+    pub fn comment_count(&self, index: usize) -> usize {
+        let Some(origin) = self.slide(index).and_then(|slide| slide.origin.get()) else {
+            return 0;
+        };
+        if self
+            .origin
+            .as_ref()
+            .is_none_or(|deck| deck.key() != origin.deck.key())
+        {
+            return 0;
+        }
+        *origin.comment_count.get_or_init(|| {
+            let Some(parts) = origin.deck.parts() else {
+                return 0;
+            };
+            relations(parts, &origin.path)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|rel| role(&rel.kind) == "comments")
+                .filter_map(|rel| rel.part)
+                .filter_map(|path| parse(parts, &path).ok())
+                .map(|doc| {
+                    let root = doc.root_element();
+                    root.descendants()
+                        .filter(|n| {
+                            matches!(n.tag(), "cm" | "reply")
+                                && n.tag_name().namespace() == root.tag_name().namespace()
+                        })
+                        .count()
+                })
+                .sum()
+        })
+    }
+}
+
+/// Drop a writer list only when its last slide was removed. Legacy and
+/// modern comments have separate lists, even in the same presentation.
+pub(super) fn prune_authors(parts: &Parts, rels: &mut Vec<super::Rel>, gone: &[String]) {
+    if gone.is_empty()
+        || !rels
+            .iter()
+            .any(|r| matches!(role(&r.kind), "commentAuthors" | "authors"))
+    {
+        return;
+    }
+    let mut removed = HashSet::new();
+    let mut kept = HashSet::new();
+    for slide in rels.iter().filter(|r| role(&r.kind) == "slide") {
+        let Some(path) = &slide.part else { continue };
+        let Ok(links) = relations(parts, path) else {
+            return;
+        };
+        let set = if gone.contains(&slide.id) {
+            &mut removed
+        } else {
+            &mut kept
+        };
+        for link in links {
+            if let Some(ns) = link.kind.strip_suffix("/comments") {
+                set.insert(ns.to_owned());
+            }
+        }
+    }
+    rels.retain(|r| {
+        let Some((ns, "commentAuthors" | "authors")) = r.kind.rsplit_once('/') else {
+            return true;
+        };
+        !removed.contains(ns) || kept.contains(ns)
+    });
+}
+
 /// The comments of one slide of the file.
 pub(super) struct Remarks {
     pub(super) part: String,
