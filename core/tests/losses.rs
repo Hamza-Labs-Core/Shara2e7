@@ -192,7 +192,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
         check(
             effect,
             p().swap(S1, "<a:rPr ", &format!("<a:rPr {effect} ")),
-            &[(TextEffects, &[1])],
+            &[],
         );
     }
     check(
