@@ -14,6 +14,7 @@ use crate::{
     Box2, Deck, Element, N, Parts,
     edit::{DeckSession, EditableSlide, ElementKind, SlideElement},
     loss::LossKind,
+    ppt::Placement,
     write::px_to_emu,
 };
 use anyhow::{Context, Result, ensure};
@@ -473,7 +474,7 @@ impl<'a> Writer<'a, '_> {
         s.push_str(
             r#"<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
         );
-        for piece in self.level(&slide.elements, 0, true)? {
+        for piece in self.level(&slide.elements, 0, &[])? {
             s.push_str(&piece.xml);
         }
         s.push_str("</p:spTree></p:cSld>");
@@ -530,7 +531,7 @@ impl<'a> Writer<'a, '_> {
             .children()
             .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
             .collect();
-        let pieces = self.level(&slide.elements, 0, true)?;
+        let pieces = self.level(&slide.elements, 0, &[])?;
         let same = pieces.len() == old.len()
             && pieces
                 .iter()
@@ -559,13 +560,13 @@ impl<'a> Writer<'a, '_> {
         &mut self,
         elements: &'a [SlideElement],
         depth: usize,
-        whole: bool,
+        parents: &[Placement],
     ) -> Result<Vec<Piece>> {
         let mut pieces = vec![];
         let mut i = 0;
         while i < elements.len() {
             let Some(group) = elements[i].groups.get(depth) else {
-                pieces.push(self.element(&elements[i])?);
+                pieces.push(self.element(&elements[i], parents)?);
                 i += 1;
                 continue;
             };
@@ -573,7 +574,7 @@ impl<'a> Writer<'a, '_> {
                 .iter()
                 .take_while(|el| el.groups.get(depth) == Some(group))
                 .count();
-            pieces.push(self.group(&elements[i..i + count], *group, depth, whole)?);
+            pieces.push(self.group(&elements[i..i + count], *group, depth, parents)?);
             i += count;
         }
         Ok(pieces)
@@ -590,15 +591,15 @@ impl<'a> Writer<'a, '_> {
         members: &'a [SlideElement],
         id: u64,
         depth: usize,
-        whole: bool,
+        parents: &[Placement],
     ) -> Result<Piece> {
         let session = self.session;
         let Some(origin) = session.group_origins.get(&id) else {
-            let xml = self.group_shell(members);
-            return self.fill_group(members, depth, xml);
+            let xml = self.group_shell(members, parents);
+            return self.fill_group(members, depth, xml, parents);
         };
         // Nothing in it was edited, added or taken away.
-        let same = whole
+        let same = depth == 0
             && members.len() == origin.members.len()
             && members.iter().zip(&origin.members).all(|(el, (at, deep))| {
                 el.origin.get().is_some_and(|o| {
@@ -644,24 +645,28 @@ impl<'a> Writer<'a, '_> {
             }
             return Ok(Piece { xml, same: None });
         }
-        let still = members.len() == origin.members.len()
-            && members.iter().zip(&origin.members).all(|(el, (at, _))| {
-                el.origin.get().is_some_and(|o| {
-                    o.deck.key() == origin.deck.key()
-                        && o.path == origin.path
-                        && o.range.start == *at
-                        && (el.bounds, el.rotation_deg, el.flip)
-                            == (o.bounds, o.rotation_deg, o.flip)
-                })
-            });
-        let shell = regroup(&doc, origin, frame(members), still)?;
+        let node = content::at(doc.root(), &origin.range)?;
+        let mut around = parents.to_vec();
+        let mut offset = None;
+        if let Some(mut transform) = Placement::of(node).flatten() {
+            // Moving the entire group changes its origin, including the
+            // selection frame PowerPoint draws around the children.
+            if depth == 0
+                && let Some((dx, dy)) = translation(members)
+            {
+                transform.translate(dx, dy);
+                offset = Some((dx, dy));
+            }
+            around.push(transform);
+        }
+        let shell = regroup(&doc, origin, offset)?;
         let shell = if own {
             self.used.insert(origin.range.start);
             shell
         } else {
             self.adopt(&shell, &doc, deck, &origin.path, &origin.range, false)?
         };
-        self.fill_group(members, depth, shell)
+        self.fill_group(members, depth, shell, &around)
     }
 
     fn fill_group(
@@ -669,8 +674,9 @@ impl<'a> Writer<'a, '_> {
         members: &'a [SlideElement],
         depth: usize,
         shell: String,
+        parents: &[Placement],
     ) -> Result<Piece> {
-        let pieces = self.level(members, depth + 1, false)?;
+        let pieces = self.level(members, depth + 1, parents)?;
         let inside: String = pieces.into_iter().map(|piece| piece.xml).collect();
         Ok(Piece {
             xml: shell.replacen(MEMBERS, &inside, 1),
@@ -678,18 +684,31 @@ impl<'a> Writer<'a, '_> {
         })
     }
 
-    fn group_shell(&mut self, members: &[SlideElement]) -> String {
+    fn group_shell(&mut self, members: &[SlideElement], parents: &[Placement]) -> String {
         let id = self.shape_id();
-        let [x, y, w, h] = frame(members);
+        let [x, y, w, h] = if parents.is_empty() {
+            frame(members)
+        } else {
+            let mut local = members.to_vec();
+            for el in &mut local {
+                (el.bounds, el.rotation_deg, el.flip) = local_place(el, parents);
+            }
+            frame(&local)
+        };
         format!(
             r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm></p:grpSpPr>{MEMBERS}</p:grpSp>"#
         )
     }
 
     /// An object on its own, or in a group that was edited.
-    fn element(&mut self, el: &'a SlideElement) -> Result<Piece> {
+    fn element(&mut self, el: &'a SlideElement, parents: &[Placement]) -> Result<Piece> {
         let Some(origin) = el.origin.get() else {
-            return self.new_element(el);
+            if parents.is_empty() {
+                return self.new_element(el);
+            }
+            let mut local = el.clone();
+            (local.bounds, local.rotation_deg, local.flip) = local_place(el, parents);
+            return self.new_element(&local);
         };
         let doc = self.package.doc(&origin.deck, &origin.path)?;
         let text = doc.input_text();
@@ -697,7 +716,20 @@ impl<'a> Writer<'a, '_> {
         let detached = origin.placeholder && !origin.inside && !el.groups.is_empty();
         let own = self.is_own(&origin.deck, &origin.path, &origin.range, el.id);
         let loose = origin.placeholder && (detached || !own);
-        let place = origin.inside || loose;
+        let object = content::at(doc.root(), &origin.range)?;
+        // Avoid an inverse transform and EMU rounding for a text or paint
+        // change when the child still has its original coordinate system.
+        let original_frame = object
+            .ancestors()
+            .skip(1)
+            .filter(|n| n.tag() == "grpSp")
+            .filter_map(|n| Placement::of(n).flatten())
+            .eq(parents.iter().rev().copied());
+        let place = loose
+            || !original_frame
+            || (!parents.is_empty()
+                && (el.bounds, el.rotation_deg, el.flip)
+                    != (origin.bounds, origin.rotation_deg, origin.flip));
         // On its own slide, it has the look of the slide anyway.
         let joints = el.new_joints(self.slide);
         if own && !place && unchanged(el, origin) && joints == [None; 2] {
@@ -706,12 +738,12 @@ impl<'a> Writer<'a, '_> {
             return self.stay(xml, &origin.deck, origin.range.start);
         }
         let spell = Spell {
+            local: (place && !parents.is_empty()).then(|| local_place(el, parents)),
             place,
             text: loose || (!own && el.keep_look),
             paint: loose,
             free: own && detached,
         };
-        let object = content::at(doc.root(), &origin.range)?;
         let worn = if loose && object.child("txBody").is_element() {
             let parts = origin.deck.parts().context("no parts")?;
             Some(crate::ppt::worn(
@@ -823,7 +855,7 @@ impl<'a> Writer<'a, '_> {
         })
     }
 
-    fn new_element(&mut self, el: &'a SlideElement) -> Result<Piece> {
+    fn new_element(&mut self, el: &SlideElement) -> Result<Piece> {
         let picture = match &el.kind {
             ElementKind::Image { bytes, format, .. } => Some(self.blip(el, bytes, *format)?),
             _ => None,
@@ -1137,56 +1169,52 @@ struct Themed {
     lines: Vec<String>,
 }
 
-/// Whether the objects of a group have the coordinates of what is around it.
-fn plain_frame(group: N) -> bool {
-    let xf = group.child("grpSpPr").child("xfrm");
-    let area = |at: &str, size: &str| {
-        let (at, size) = (xf.child(at), xf.child(size));
-        [
-            at.num("x", 0.),
-            at.num("y", 0.),
-            size.num("cx", 0.),
-            size.num("cy", 0.),
-        ]
-    };
-    xf.num("rot", 0.) == 0.
-        && !xf.yes("flipH")
-        && !xf.yes("flipV")
-        && area("off", "ext") == area("chOff", "chExt")
+fn local_place(el: &SlideElement, parents: &[Placement]) -> (Box2, f32, crate::edit::Flip) {
+    parents
+        .iter()
+        .fold((el.bounds, el.rotation_deg, el.flip), |place, parent| {
+            parent.local(place)
+        })
 }
 
-/// The XML of a group without its objects, with the coordinates of the slide.
-/// When its objects are `still` where they were and had those coordinates
-/// already, its frame stays as it is in the file.
-fn regroup(
-    doc: &Document,
-    origin: &GroupOrigin,
-    [x, y, w, h]: [i64; 4],
-    still: bool,
-) -> Result<String> {
+fn translation(members: &[SlideElement]) -> Option<(f32, f32)> {
+    let mut steps = members.iter().filter(|el| !el.kind.is_hidden()).map(|el| {
+        let old = el.origin.get()?;
+        Some((el.bounds.x - old.bounds.x, el.bounds.y - old.bounds.y))
+    });
+    let (dx, dy) = steps.next()??;
+    ((dx != 0. || dy != 0.)
+        && steps.all(|step| {
+            step.is_some_and(|(x, y)| (x - dx).abs() < 0.001 && (y - dy).abs() < 0.001)
+        }))
+    .then_some((dx, dy))
+}
+
+/// Keep the original group coordinate system. Each edited descendant
+/// is mapped back through the enclosing transforms before serialization.
+fn regroup(doc: &Document, origin: &GroupOrigin, offset: Option<(f32, f32)>) -> Result<String> {
     let text = doc.input_text();
     let group = content::at(doc.root(), &origin.range)?;
     let mut patch = Patch::new(text);
+    if let Some((dx, dy)) = offset {
+        let off = group.child("grpSpPr").child("xfrm").child("off");
+        for (name, delta) in [("x", dx), ("y", dy)] {
+            if delta != 0. && off.is_element() {
+                let value = off
+                    .a(name)
+                    .parse::<i64>()
+                    .unwrap_or_default()
+                    .saturating_add(px_to_emu(delta));
+                patch.attr(off, name, Some(&value.to_string()));
+            }
+        }
+    }
     let objects: Vec<N> = group
         .children()
         .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
         .collect();
     if let (Some(first), Some(last)) = (objects.first(), objects.last()) {
         patch.replace(first.range().start..last.range().end, MEMBERS);
-    }
-    let mut around = group.ancestors().filter(|n| n.tag() == "grpSp");
-    if still && around.all(plain_frame) {
-        return Ok(patch.finish(origin.range.clone()));
-    }
-    let xml = format!(
-        r#"<a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm>"#
-    );
-    let pr = group.child("grpSpPr");
-    let old = pr.child("xfrm");
-    if old.is_element() {
-        patch.replace(old.range(), xml);
-    } else {
-        patch.insert(pr, &["extLst"], &xml);
     }
     Ok(patch.finish(origin.range.clone()))
 }

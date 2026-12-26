@@ -3,7 +3,7 @@
 //! tools for stay objects that can be moved and deleted, and each knows the
 //! XML it came from.
 use super::{
-    editable::{Placement, cell_look, crop_of, paragraphs, resolve_placeholder, table},
+    editable::{cell_look, crop_of, paragraphs, resolve_placeholder, table},
     *,
 };
 use crate::{
@@ -271,7 +271,7 @@ impl<'a> Reader<'a> {
             ext.px("cy").max(THIN),
         );
         let mut rotation_deg = xf.num("rot", 0.) / 60000.;
-        let flip = Flip {
+        let mut flip = Flip {
             across: !hidden && xf.yes("flipH"),
             down: !hidden && xf.yes("flipV"),
         };
@@ -280,10 +280,7 @@ impl<'a> Reader<'a> {
             rotation_deg = 0.;
         } else {
             for placement in placements.iter().rev() {
-                let Some(placed) = placement.apply(bounds, rotation_deg) else {
-                    return Ok(false);
-                };
-                (bounds, rotation_deg) = placed;
+                (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             if !placements.is_empty() {
                 rotation_deg = rotation_deg.rem_euclid(360.);

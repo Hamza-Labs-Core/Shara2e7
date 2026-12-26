@@ -454,3 +454,27 @@ fn a_scaled_group_opens_in_place() {
         assert!((el.rotation_deg - 90.).abs() < 0.01);
     }
 }
+
+#[test]
+fn mirroring_a_deck_moves_nested_groups_without_reversing_children() {
+    let mut s = blank();
+    let a = shape(&mut s, 0, 20., 40., 80., 50.);
+    let b = shape(&mut s, 0, 150., 40., 80., 50.);
+    let c = shape(&mut s, 0, 300., 40., 80., 50.);
+    s.group_elements(0, &[a, b]).unwrap();
+    s.group_elements(0, &[a, b, c]).unwrap();
+    s.add_slide(Some(0), SlideLayoutKind::Blank, true).unwrap();
+    let other = shape(&mut s, 1, 10., 10., 100., 100.);
+    let before = s.slides().to_vec();
+    s.mirror_layout().unwrap();
+    assert!((at(&s, a).x - (s.width() - 380.)).abs() < 0.01);
+    assert!((at(&s, b).x - at(&s, a).x - 130.).abs() < 0.01);
+    assert!((s.slides()[1].element(other).unwrap().bounds.x - (s.width() - 110.)).abs() < 0.01);
+    assert!(s.undo());
+    assert_eq!(s.slides(), before);
+    assert!(s.redo());
+    let again = reopen(&s, "mirrored-groups.pptx");
+    let slide = &again.slides()[0];
+    assert_eq!(slide.elements[0].groups.len(), 2);
+    assert!((slide.elements[1].bounds.x - slide.elements[0].bounds.x - 130.).abs() < 0.01);
+}
