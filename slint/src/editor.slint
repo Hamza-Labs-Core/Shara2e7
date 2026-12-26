@@ -2,7 +2,7 @@
 import { AppearancePanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
 import { Palette as WidgetPalette } from "std-widgets.slint";
-import { CheckBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 // The kit registers the Alexandria UI font for the chrome. Slide text is drawn
 // by the renderer with the document's own fonts.
 import { Strip, Tool, Dot, Separator, Caption, Field, NumberField, Memo, Swatches, Typing, Front } from "editor-controls.slint";
@@ -758,6 +758,16 @@ export component EditorWindow inherits Window {
     callback flush() -> bool;
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
+    in property <[string]> file-layouts;
+    callback load-layouts();
+    callback insert-layout(int);
+    function choose-layout(index: int) {
+        layouts.close();
+        if root.locked || index < 0 { return; }
+        root.leave-text();
+        root.insert-layout(index);
+        root.focus-canvas();
+    }
     callback action(Command);
     callback navigate(int);
     callback hit(float,float);
@@ -1713,20 +1723,35 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
-                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { layouts.show(); } } }
+                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
                     layouts := PopupWindow {
-                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 200px; height: 132px;
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 198px : 132px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { layouts.close(); }
                             VerticalLayout {
                                 padding: 6px;
-                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
-                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
-                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { root.choose(Command.title-content); } }
-                                Tool { width: 188px; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { root.choose(Command.columns); } }
+                                if root.file-layouts.length > 0: VerticalLayout {
+                                    height: 66px;
+                                    file-layout := ComboBox {
+                                        model: root.file-layouts;
+                                        accessible-label: root.ui-rtl ? "تخطيطات العرض" : "Presentation layouts";
+                                        min-width: 0px;
+                                    }
+                                    Tool {
+                                        width: 100%; primary: true;
+                                        label: root.ui-rtl ? "إضافة شريحة بهذا التخطيط" : "Add slide with this layout";
+                                        description: self.label + " " + file-layout.current-value;
+                                        enabled: !root.locked && file-layout.current-index >= 0;
+                                        trigger => { root.choose-layout(file-layout.current-index); }
+                                    }
+                                }
+                                Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
+                                Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
+                                Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عنوان ومحتوى" : "Title + content"; trigger => { root.choose(Command.title-content); } }
+                                Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عمودان" : "Two columns"; trigger => { root.choose(Command.columns); } }
                             }
                         }
                     }

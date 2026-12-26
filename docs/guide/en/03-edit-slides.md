@@ -4,6 +4,9 @@
 
 - Click **New slide** for a blank slide. It is added after the current slide.
 - Click **New slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
+- To use a layout from an opened PowerPoint file, open **New slide layout** and select its name under **Presentation layouts**. Press Tab to reach the list, use the arrow keys to choose a layout, then Tab to **Add slide with this layout** and press Enter. Numbers distinguish layouts with the same name.
+- Replace the title and other prompts in place. PowerPoint can still identify the title in Outline View and restore placeholder positions with **Reset Slide**.
+- Saving keeps the slide, notes and handout masters, layouts and theme, including right-to-left formatting and Arabic fonts. Changing the theme later in PowerPoint updates linked colours and fonts. A colour or font you set explicitly stays fixed.
 
 ## Duplicate a slide
 

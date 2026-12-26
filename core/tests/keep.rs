@@ -615,6 +615,8 @@ fn a_new_slide_has_the_layout_and_colours_of_the_others() {
     s.set_slide_notes(i, "جديدة".into()).unwrap();
     let saved = save(&s);
     publish("new-slide.pptx", &zip_up(&saved));
+    let xml = text(&saved, "ppt/slides/slide2.xml");
+    assert!(xml.contains(r#"<p:ph type="title"/>"#) && xml.contains(r#"<p:ph idx="1"/>"#));
     assert!(text(&saved, "ppt/slides/_rels/slide2.xml.rels").contains("slideLayout1.xml"));
     let again = read(&saved);
     assert_eq!(again.slides()[1].notes, "جديدة");
@@ -905,4 +907,134 @@ fn rtl_translation_moves_group_frames_and_keeps_local_coordinates() {
         assert!((el.bounds.x - old.bounds.x - (width - 520.)).abs() < 0.01);
         assert_eq!(el.bounds.y, old.bounds.y);
     }
+}
+
+#[test]
+fn named_layout_creates_editable_placeholders_that_follow_the_master() {
+    let (mut parts, _) = only("layout");
+    let path = "ppt/slideLayouts/slideLayout1.xml";
+    let layout = text(&parts, path)
+        .replace("Title and Content", "Harbour")
+        .replace("idx=\"1\"", "type=\"body\" idx=\"7\"");
+    parts.insert(path.into(), layout.into_bytes());
+    let mut s = read(&parts);
+    assert_eq!(s.layout_names().unwrap(), ["Harbour", "Blank"]);
+    let i = s.add_from_layout(0, 0, true).unwrap();
+    assert_eq!(s.slides()[i].elements.len(), 2);
+    assert!(lines(&s, i, 0)[0].rtl);
+    write_text(&mut s, i, 0, "New heading");
+    let saved = save(&s);
+    let xml = text(&saved, "ppt/slides/slide2.xml");
+    assert!(xml.contains("New heading") && xml.contains(r#"<p:ph type="title"/>"#));
+    assert!(xml.contains(r#"<p:ph type="body" idx="7"/>"#));
+    assert!(!xml.contains("srgbClr") && !xml.contains("typeface=") && !xml.contains("<a:xfrm"));
+    assert!(text(&saved, "ppt/slides/_rels/slide2.xml.rels").contains("slideLayout1.xml"));
+    assert_eq!(lines(&read(&saved), 1, 0)[0].plain_text(), "New heading");
+    assert!(s.undo()); // text
+    assert!(s.undo()); // insertion
+    assert_eq!(s.slide_count(), 1);
+    assert!(s.redo());
+    assert_eq!(s.slide_count(), 2);
+}
+
+#[test]
+fn rtl_design_and_theme_references_survive_a_title_edit() {
+    let (mut parts, _) = only("layout");
+    let mut replace = |path: &str, from: &str, to: &str| {
+        let xml = text(&parts, path);
+        assert!(xml.contains(from));
+        parts.insert(path.into(), xml.replace(from, to).into_bytes());
+    };
+    replace(
+        "ppt/slideMasters/slideMaster1.xml",
+        r#"algn="l""#,
+        r#"rtl="1" algn="r""#,
+    );
+    replace(
+        "ppt/theme/theme1.xml",
+        r#"<a:cs typeface=""/>"#,
+        r#"<a:cs typeface=""/><a:font script="Arab" typeface="Amiri"/>"#,
+    );
+    let slide = "ppt/slides/slide1.xml";
+    let colour = r#"<a:schemeClr val="accent1"><a:tint val="80000"/><a:shade val="90000"/><a:lumMod val="60000"/><a:lumOff val="20000"/></a:schemeClr>"#;
+    for (word, font) in [("Spring results", "mj"), (" today", "mn")] {
+        replace(
+            slide,
+            &format!(r#"<a:rPr lang="en-US"/><a:t>{word}"#),
+            &format!(
+                r#"<a:rPr lang="en-US"><a:solidFill>{colour}</a:solidFill><a:latin typeface="+{font}-lt"/><a:cs typeface="+{font}-cs"/></a:rPr><a:t>{word}"#
+            ),
+        );
+    }
+    replace(
+        "ppt/presentation.xml",
+        "<p:sldIdLst>",
+        r#"<p:handoutMasterIdLst><p:handoutMasterId r:id="hand"/></p:handoutMasterIdLst><p:sldIdLst>"#,
+    );
+    replace(
+        "ppt/_rels/presentation.xml.rels",
+        "</Relationships>",
+        r#"<Relationship Id="hand" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/handoutMaster" Target="handoutMasters/handoutMaster1.xml"/></Relationships>"#,
+    );
+    replace(
+        "[Content_Types].xml",
+        "</Types>",
+        r#"<Override PartName="/ppt/handoutMasters/handoutMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.handoutMaster+xml"/></Types>"#,
+    );
+    let handout = text(&parts, "ppt/notesMasters/notesMaster1.xml")
+        .replace("p:notesMaster", "p:handoutMaster");
+    parts.insert(
+        "ppt/handoutMasters/handoutMaster1.xml".into(),
+        handout.into_bytes(),
+    );
+    parts.insert(
+        "ppt/handoutMasters/_rels/handoutMaster1.xml.rels".into(),
+        parts["ppt/notesMasters/_rels/notesMaster1.xml.rels"].clone(),
+    );
+    let mut s = read(&parts);
+    write_text(&mut s, 0, 0, "Spring results 2");
+    let saved = save(&s);
+    assert_eq!(differ(&parts, &saved), [slide.to_owned()]);
+    let xml = text(&saved, slide);
+    for token in [
+        colour,
+        "+mj-lt",
+        "+mn-lt",
+        "+mj-cs",
+        "+mn-cs",
+        r#"<p:ph type="title"/>"#,
+        r#"<p:ph idx="1"/>"#,
+    ] {
+        assert!(xml.contains(token), "{token}");
+    }
+    // Substitute only the theme, as PowerPoint does when switching designs.
+    let theme = "ppt/theme/theme1.xml";
+    let changed = text(&saved, theme)
+        .replace("AA3366", "0088FF")
+        .replace("DejaVu Sans", "Aptos")
+        .replace("Amiri", "Tahoma");
+    let mut switched = saved;
+    switched.insert(theme.into(), changed.into_bytes());
+    let again = read(&switched);
+    let before = &lines(&s, 0, 0)[0].runs[0];
+    let after = &lines(&again, 0, 0)[0].runs[0];
+    assert_ne!(before.color, after.color);
+    assert_ne!(before.font, after.font);
+}
+
+#[test]
+fn starter_titles_keep_their_role_when_copied_and_edited() {
+    let mut s = blank();
+    let i = s.add_slide(None, SlideLayoutKind::Title, false).unwrap();
+    write_text(&mut s, i, 0, "Quarterly results");
+    let title = s.slides()[i].elements[0].id;
+    s.duplicate_elements(i, &[title]).unwrap();
+    let saved = save(&s);
+    let xml = text(&saved, "ppt/slides/slide2.xml");
+    assert_eq!(xml.matches(r#"<p:ph type="ctrTitle"/>"#).count(), 1);
+    assert!(xml.contains(r#"<p:ph type="subTitle" idx="1"/>"#));
+    assert_eq!(
+        lines(&read(&saved), i, 0)[0].plain_text(),
+        "Quarterly results"
+    );
 }

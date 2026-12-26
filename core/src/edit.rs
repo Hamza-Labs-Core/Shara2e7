@@ -21,6 +21,7 @@ mod flip;
 mod fragment;
 mod grid;
 mod guides;
+mod layouts;
 mod notes;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
 mod part;
@@ -1015,9 +1016,19 @@ impl ElementKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Starter {
+    Title,
+    CenteredTitle,
+    Subtitle,
+    Body(u8),
+}
+
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    /// Placeholder role for starter shapes without an XML source.
+    pub(crate) starter: Option<Starter>,
     pub(crate) appearance: Appearance,
     /// Endpoints use stable session IDs. The original preset allows lossless saves.
     pub(crate) connector: Option<Connector>,
@@ -1626,7 +1637,16 @@ impl DeckSession {
         };
         let beside = self.slides.get(insert_at.saturating_sub(1));
         let beside = beside.and_then(|slide| self.layout_beside(slide, layout));
-        let slide = self.build_layout_slide(beside, layout, rtl);
+        let slide = match beside {
+            Some(design) if layout != SlideLayoutKind::Blank && !self.importing => {
+                self.slide_from_design(design, rtl, Some(layout))?
+            }
+            _ => self.build_layout_slide(beside, layout, rtl),
+        };
+        self.insert_new_slide(insert_at, slide)
+    }
+
+    fn insert_new_slide(&mut self, insert_at: usize, slide: EditableSlide) -> Result<usize> {
         ensure!(
             self.total_text_bytes().saturating_add(slide.text_bytes()) <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
@@ -1801,6 +1821,7 @@ impl DeckSession {
                 kind,
                 origin: Origin::default(),
                 keep_look: false,
+                starter: None,
                 appearance: Default::default(),
                 connector: None,
             },
@@ -1814,6 +1835,8 @@ impl DeckSession {
             "slide element limit exceeded"
         );
         validate_bounds(el.bounds)?;
+        // Pasting a single object must not introduce a second slide title.
+        el.starter = None;
         let known = el.origin.get().is_some();
         match &el.kind {
             ElementKind::Kept { .. } => ensure!(
@@ -2311,6 +2334,7 @@ impl DeckSession {
             groups: vec![],
             origin: Origin::default(),
             keep_look: false,
+            starter: None,
             appearance: Default::default(),
             connector: None,
             kind: ElementKind::Shape {
@@ -2461,6 +2485,14 @@ impl DeckSession {
                     false,
                 ));
             }
+        }
+        for (index, el) in elements.iter_mut().enumerate() {
+            el.starter = Some(match (layout, index) {
+                (SlideLayoutKind::Title, 0) => Starter::CenteredTitle,
+                (SlideLayoutKind::Title, _) => Starter::Subtitle,
+                (_, 0) => Starter::Title,
+                _ => Starter::Body(index as u8),
+            });
         }
         EditableSlide {
             advance_ms: None,

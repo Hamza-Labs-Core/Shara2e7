@@ -120,8 +120,17 @@ fn an_unchanged_file_opens_becomes_editable_and_closes_silently() {
     );
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
-    // The same window edits, and then a close asks.
     ui.show().unwrap();
+    // Load from the session that replaced the temporary blank slide.
+    ui.invoke_load_layouts();
+    assert!(slint::Model::row_count(&ui.get_file_layouts()) > 0);
+    ui.invoke_insert_layout(0);
+    assert_eq!(ui.get_count(), 7);
+    assert_eq!(ui.get_current(), 3);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_count(), 6);
+
+    // The same window edits, and then a close asks.
     ui.invoke_action(Command::TextBox);
     assert!(ui.get_dirty() && ui.get_selection().active);
     ui.window().dispatch_event(WindowEvent::CloseRequested);

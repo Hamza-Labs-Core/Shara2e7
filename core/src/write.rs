@@ -717,9 +717,18 @@ pub(crate) fn append_element_xml(
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
+            use crate::edit::Starter;
+            let nv = match el.starter.filter(|_| el.groups.is_empty()) {
+                Some(Starter::Title) => r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#,
+                Some(Starter::CenteredTitle) => r#"<p:nvPr><p:ph type="ctrTitle"/></p:nvPr>"#,
+                Some(Starter::Subtitle) => r#"<p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr>"#,
+                Some(Starter::Body(1)) => r#"<p:nvPr><p:ph type="body" idx="1"/></p:nvPr>"#,
+                Some(Starter::Body(_)) => r#"<p:nvPr><p:ph type="body" idx="2"/></p:nvPr>"#,
+                None => "<p:nvPr/>",
+            };
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");

@@ -971,6 +971,7 @@ impl PptxSource {
                 kind,
                 origin: Default::default(),
                 keep_look: false,
+                starter: None,
                 appearance: Default::default(),
                 connector: None,
             });
