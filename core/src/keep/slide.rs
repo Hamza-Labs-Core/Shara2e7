@@ -279,7 +279,7 @@ pub(super) fn write<'a>(
 
 /// Which object or group of a slide is the one of the file: of several, the
 /// oldest, wherever it is now.
-fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<usize, u64> {
+pub(super) fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<usize, u64> {
     let mut owners = HashMap::new();
     let Some(own) = slide.origin.get() else {
         return owners;
