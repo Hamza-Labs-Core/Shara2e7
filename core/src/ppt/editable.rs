@@ -505,7 +505,7 @@ pub(super) fn paragraphs(
                         pr.extend_from_slice(&defaults);
                         TextRun {
                             origin: if r.tag() == "fld" {
-                                origin(r).as_field()
+                                origin(r).with_field(r.a("type"))
                             } else {
                                 origin(r)
                             },
@@ -831,6 +831,8 @@ impl PptxSource {
             return Ok(None);
         }
         let mut slide = EditableSlide {
+            title_layout: layout.root_element().a("type") == "title",
+            skip_title: false,
             advance_ms: crate::keep::show::advance(root),
             fade: crate::loss::plain_fade(root.child("transition")),
             id: 0,
@@ -958,6 +960,9 @@ impl PptxSource {
             slide.elements.push(SlideElement {
                 info: crate::edit::ObjectInfo::for_element(n, &kind),
                 group_info: crate::edit::ObjectInfo::parents(n, &groups, slide.elements.last()),
+                footer: chain
+                    .into_iter()
+                    .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),
                 id: 0,
                 bounds,
                 rotation_deg: if placements.is_empty() {

@@ -203,6 +203,7 @@ Select the text, or write in it and select some paragraphs. Then click **Paragra
 
 - **Line spacing** is the space between the lines. Click **1**, **1.15**, **1.5** or **2**, or type another number under **Lines**. For lines of one exact height, type points, such as `18 pt`.
 - **Space before** and **Space after** put space above and below each paragraph, in points. You can also type percent of a line, such as `50%`.
+- For example, `115.125%` and `1.15125` give the same line spacing. Use <kbd>Ctrl+Z</kbd> to undo a change. Saving keeps the spacing and vowel marks in right-to-left Arabic paragraphs.
 - **Before text** is how far the paragraph is from the side of the box, in centimeters. Arabic text counts from the right. In a list, a number smaller than the room for the sign makes that room smaller too.
 - **First line** moves only the first line. With a minus, such as `-1`, it hangs out and the other lines stand further in.
 - **After text** leaves space at the end of each line, on the right for English and the left for Arabic.

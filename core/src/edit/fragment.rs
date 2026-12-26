@@ -364,6 +364,8 @@ impl DeckSession {
         let slide = self.slide(index).context("slide index out of range")?;
         ensure!(!ids.is_empty(), "nothing chosen");
         let copy = EditableSlide {
+            title_layout: false,
+            skip_title: false,
             advance_ms: None,
             fade: false,
             id: 0,
@@ -547,6 +549,8 @@ impl DeckSession {
                         s.set_slide_notes(at, slide.notes)?;
                         s.slides[at].formatted_notes = slide.formatted_notes;
                         s.set_slide_hidden(at, slide.hidden)?;
+                        s.slides[at].title_layout = slide.title_layout;
+                        s.slides[at].skip_title = slide.skip_title;
                         s.slides[at].fade = slide.fade;
                         s.slides[at].advance_ms = slide.advance_ms;
                         s.slides[at].opened = slide.opened;
@@ -751,6 +755,7 @@ impl DeckSession {
             &mut elements[first..],
             &old_ids.into_iter().zip(placed.iter().copied()).collect(),
         );
+        self.refresh_fields();
         Ok(placed)
     }
 }

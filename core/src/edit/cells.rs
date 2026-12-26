@@ -180,7 +180,10 @@ fn put(
     let ElementKind::Table { rows, .. } = &mut el.kind else {
         return;
     };
-    let old = std::mem::replace(&mut rows[cell.0].cells[cell.1].paragraphs, new);
+    let dst = &mut rows[cell.0].cells[cell.1].paragraphs;
+    let mut new = new;
+    footer::detach_replacements(dst, &mut new);
+    let old = std::mem::replace(dst, new);
     let Some(place) = place else { return };
     let needs = |lines: &[TextParagraph]| height(lines, place.w - MARGINS.0, theme) + MARGINS.1;
     let needed = needs(&rows[cell.0].cells[cell.1].paragraphs);
@@ -233,12 +236,7 @@ pub(super) fn measure(
             }
             p.indent = first as f32 / 9525.;
             p.reduction = less as f32 / 100_000.;
-            p.before = line.space.before.px(p.size);
-            p.after = line.space.after.px(p.size);
-            match line.space.lines {
-                Space::Percent(part) => p.leading = (part as f32 / 100_000.).clamp(0.1, 10.),
-                exact => p.spacing = Some(exact.px(p.size).max(1.)),
-            }
+            line.space.apply(&mut p);
             if !label.is_empty() {
                 p.push(
                     &label,

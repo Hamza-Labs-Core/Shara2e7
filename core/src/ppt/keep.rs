@@ -318,9 +318,14 @@ impl<'a> Reader<'a> {
             Some((to.a("id").to_owned(), to.a("idx").parse().ok()?))
         });
         let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
+        let footer = chain
+            .0
+            .into_iter()
+            .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
         self.elements.push(SlideElement {
             info: crate::edit::ObjectInfo::for_element(n, &kind),
             group_info: crate::edit::ObjectInfo::parents(n, groups, self.elements.last()),
+            footer,
             id: 0,
             bounds,
             rotation_deg,
@@ -340,6 +345,7 @@ impl<'a> Reader<'a> {
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),
+                number_slot: footer == Some(crate::edit::footer::Slot::Number),
                 number: n.find("cNvPr").a("id").to_owned(),
                 holds,
                 one_form: locks.yes("noChangeShapeType"),
@@ -595,6 +601,8 @@ impl PptxSource {
         let drawn = deck.slide(index);
         let background = bg.map_or([255; 4], |bg| ground(&theme, bg));
         let opened = EditableSlide {
+            title_layout: layout_doc.root_element().a("type") == "title",
+            skip_title: false,
             id: 0,
             opened: None,
             advance_ms: crate::keep::show::advance(slide),
@@ -605,6 +613,7 @@ impl PptxSource {
             background,
             elements,
             origin: Origin::of(SlideOrigin {
+                comment_count: Default::default(),
                 theme: Default::default(),
                 deck: deck.clone(),
                 path: path.into(),

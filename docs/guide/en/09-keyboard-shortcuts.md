@@ -6,6 +6,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 
 | Keys | Action |
 | --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | Open slide numbers, dates and footers |
 | <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>N</kbd> | Next slide, with nothing selected |
 | <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>P</kbd> | Previous slide, with nothing selected |
 | <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Next slide, previous slide |
