@@ -257,6 +257,14 @@ For any other color, click the palette button beside the heading. The box that o
 
 Click **Apply** to use the color. A transparent fill, outline or text stays as transparent as it was. A theme color is used as it is now: it does not change when the theme changes later.
 
+## Connect two shapes
+
+Hold <kbd>Shift</kbd> and click the two shapes on the slide. In **Connector**, choose **Straight connector**, **Elbow connector** or **Curved connector**. The arrow snaps to connection points on the shapes. A new elbow starts on the right for right-to-left slides.
+
+With the keyboard, press <kbd>Tab</kbd> to select the first shape. Press <kbd>Ctrl+K</kbd> and run **Start connector from selected shape**. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to reach the second shape. Press <kbd>Ctrl+K</kbd>, type “connector”, select a route with the arrow keys and press <kbd>Enter</kbd>.
+
+Move, resize or turn either shape and the line follows. To send the arrow another way, select it and choose a different connector type. Press <kbd>Ctrl+Z</kbd> to undo the last change. Save as PowerPoint to keep the connections.
+
 ## If an edit is not made
 
 A line says **Could not apply edit. Check the values and slide limits.** For example, an object cannot be 0 wide. Click **Dismiss** to close the line, or change the value.

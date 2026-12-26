@@ -723,6 +723,24 @@ pub(super) fn write(
     joints: [Option<usize>; 2],
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    if let Some(link) = &el.connector
+        && el.rerouted()
+    {
+        let pr = object.child("spPr");
+        let old = pr
+            .children()
+            .find(|n| matches!(n.tag(), "prstGeom" | "custGeom"));
+        let xml = link.preset.xml();
+        if let Some(old) = old {
+            patch.replace(old.range(), xml);
+        } else {
+            patch.insert(
+                pr,
+                &["noFill", "solidFill", "ln", "effectLst", "extLst"],
+                &xml,
+            );
+        }
+    }
     for (tag, joint) in ["stCxn", "endCxn"].into_iter().zip(joints) {
         if let Some(joint) = joint {
             for n in object.descendants().filter(|n| n.tag() == tag) {

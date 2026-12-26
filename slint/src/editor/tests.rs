@@ -744,3 +744,25 @@ fn save_corpus_round_trip_or_warning() {
         }
     }
 }
+
+#[test]
+fn connectors_by_keyboard_and_canvas() {
+    let ui = window();
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_bounds(20., 20., 100., 80.);
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_bounds(420., 120., 100., 80.);
+    ui.invoke_action(Command::StartConnector);
+    assert!(ui.invoke_select_next(false));
+    ui.invoke_action(Command::ElbowConnector);
+    assert!(ui.get_selection().kept == Kept::Connector);
+    ui.invoke_action(Command::CurvedConnector);
+    ui.invoke_action(Command::Undo);
+    assert!(ui.get_selection().kept == Kept::Connector);
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_selection().active);
+    ui.invoke_hit(50., 50.);
+    ui.invoke_hit_also(450., 150.);
+    ui.invoke_action(Command::StraightConnector);
+    assert!(ui.get_selection().kept == Kept::Connector);
+}

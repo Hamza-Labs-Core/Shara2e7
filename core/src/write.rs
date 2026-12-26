@@ -815,6 +815,27 @@ pub(crate) fn append_element_xml(
                 );
             }
         }
+        ElementKind::Kept { stroke, .. } if el.connector.is_some() => {
+            *nodes = nodes.saturating_add(20);
+            let outline = el
+                .connector
+                .as_ref()
+                .context("missing connector")?
+                .preset
+                .xml();
+            let _ = write!(
+                out,
+                r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="{shape_id}" name="Connector {shape_id}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+            );
+            if let Some((color, width)) = stroke {
+                let _ = write!(out, r#"<a:ln w="{}"><a:solidFill>"#, line_width(*width));
+                append_srgb_clr(out, *color);
+                out.push_str(r#"</a:solidFill><a:tailEnd type="triangle"/></a:ln>"#);
+            } else {
+                out.push_str("<a:ln><a:noFill/></a:ln>");
+            }
+            out.push_str("</p:spPr></p:cxnSp>");
+        }
         ElementKind::Kept { .. } => anyhow::bail!("an object without its file"),
     }
     check_xml_budget(out, *nodes)

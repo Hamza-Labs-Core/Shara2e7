@@ -28,7 +28,7 @@ import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourD
 
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
-    text-box, rectangle, rounded, ellipse, diamond, arrow, table, front, back, remove-element,
+    text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
     bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
@@ -1086,6 +1086,10 @@ export component EditorWindow inherits Window {
         { id: 17, ar: "إدراج مستطيل مستدير", en: "Insert rounded rectangle", keys: "" },
         { id: 18, ar: "إدراج شكل بيضاوي", en: "Insert ellipse", keys: "" },
         { id: 19, ar: "إدراج معيّن", en: "Insert diamond", keys: "" },
+        { id: 202, ar: "بدء موصل من الشكل المحدد", en: "Start connector from selected shape", keys: "" },
+        { id: 203, ar: "موصل مستقيم", en: "Straight connector", keys: "" },
+        { id: 204, ar: "موصل بزاوية", en: "Elbow connector", keys: "" },
+        { id: 205, ar: "موصل منحني", en: "Curved connector", keys: "" },
         { id: 20, ar: "إدراج سهم", en: "Insert arrow", keys: "" },
         { id: 21, ar: "إدراج جدول", en: "Insert table", keys: "" },
         { id: 22, ar: "إحضار العنصر للأمام", en: "Bring element to front", keys: "" },
@@ -1235,6 +1239,10 @@ export component EditorWindow inherits Window {
         else if id == 14 { run(Command.remove-slide); } else if id == 15 { run(Command.text-box); }
         else if id == 16 { run(Command.rectangle); } else if id == 17 { run(Command.rounded); }
         else if id == 18 { run(Command.ellipse); } else if id == 19 { run(Command.diamond); }
+        else if id == 202 { run(Command.start-connector); }
+        else if id == 203 { run(Command.straight-connector); }
+        else if id == 204 { run(Command.elbow-connector); }
+        else if id == 205 { run(Command.curved-connector); }
         else if id == 20 { run(Command.arrow); } else if id == 21 { run(Command.table); }
         else if id == 22 { run(Command.front); } else if id == 23 { run(Command.back); }
         else if id == 24 { run(Command.remove-element); } else if id == 25 { format(Command.bold); }
@@ -2596,6 +2604,19 @@ export component EditorWindow inherits Window {
                                     Caption { text: root.ui-rtl ? "الوصف" : "Description"; }
                                     Memo { height: 76px; value <=> root.description; name: root.ui-rtl ? "وصف الصورة" : "Picture description"; enabled: !root.locked;
                                         focus-changed(f) => { root.body-focused = f; } edited(t) => { root.describe(t); } }
+                                }
+                                if root.selection.objects == 2 || root.selection.kept == Kept.connector: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.ui-rtl ? "الموصل" : "Connector"; }
+                                    for route in [
+                                        { cmd: Command.straight-connector, en: "Straight connector", ar: "موصل مستقيم" },
+                                        { cmd: Command.elbow-connector, en: "Elbow connector", ar: "موصل بزاوية" },
+                                        { cmd: Command.curved-connector, en: "Curved connector", ar: "موصل منحني" }
+                                    ]: Tool {
+                                        label: root.ui-rtl ? route.ar : route.en;
+                                        enabled: !root.locked;
+                                        trigger => { root.run(route.cmd); }
+                                    }
                                 }
                                 if root.selection.kept != Kept.none: VerticalLayout {
                                     padding: 14px; spacing: 7px;

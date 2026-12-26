@@ -83,6 +83,7 @@ struct State {
     index: usize,
     /// The chosen objects, and the one of them when it is alone.
     chosen: Vec<u64>,
+    connector_start: Option<(u64, u64)>,
     selected: Option<u64>,
     /// The one that was chosen first gives the size to the others.
     lead: Option<u64>,
@@ -541,6 +542,67 @@ impl State {
                         .try_for_each(|slide| deck.set_slide_hidden(*slide, hidden))
                 })?;
             }
+            StartConnector => {
+                let id = self.selected.context("choose a start shape")?;
+                self.connector_start = Some((self.current().id, id));
+                self.hint = Some((
+                    "اختر الشكل الثاني ثم نوع الموصل",
+                    "Choose the second shape, then a connector type",
+                ));
+            }
+            StraightConnector | ElbowConnector | CurvedConnector => {
+                use shara2e7_core::edit::Route;
+                let route = match cmd {
+                    StraightConnector => Route::Straight,
+                    ElbowConnector => Route::Elbow,
+                    _ => Route::Curve,
+                };
+                if let Some(id) = self.selected
+                    && self.current().element(id).is_some_and(|el| {
+                        matches!(
+                            el.kind,
+                            ElementKind::Kept {
+                                what: KeptKind::Connector,
+                                ..
+                            }
+                        )
+                    })
+                {
+                    self.deck.reroute(i, id, route)?;
+                    tracing::info!(?route, "connector rerouted");
+                } else {
+                    let (from, to) = match self.chosen.as_slice() {
+                        [a, b] => (*a, *b),
+                        [b] if self
+                            .connector_start
+                            .is_some_and(|(slide, _)| slide == self.current().id) =>
+                        {
+                            (self.connector_start.context("missing start")?.1, *b)
+                        }
+                        _ => {
+                            self.hint =
+                                Some(("حدّد شكلين للربط بينهما", "Select two shapes to connect"));
+                            return Ok(());
+                        }
+                    };
+                    let rtl = self
+                        .current()
+                        .elements
+                        .iter()
+                        .find_map(|el| match &el.kind {
+                            ElementKind::Shape { paragraphs, .. } => paragraphs
+                                .iter()
+                                .find(|p| !p.runs.is_empty())
+                                .map(|p| p.rtl),
+                            _ => None,
+                        })
+                        .unwrap_or(rtl);
+                    let id = self.deck.connect(i, from, to, route, rtl)?;
+                    self.choose(vec![id]);
+                    tracing::info!(?route, rtl, "connector created");
+                }
+                self.connector_start = None;
+            }
             TextBox | Rectangle | Rounded | Ellipse | Diamond | Arrow | Table => {
                 self.insert(cmd, rtl)?
             }
@@ -976,6 +1038,7 @@ fn editor_internal(
         ticket: 0,
         index: 0,
         chosen: vec![],
+        connector_start: None,
         selected: None,
         lead: None,
         held: false,

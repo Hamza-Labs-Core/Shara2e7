@@ -23,6 +23,8 @@ mod part;
 mod picture;
 mod proof;
 mod ready;
+pub(crate) use ready::Connector;
+pub use ready::Route;
 mod table;
 mod text_box;
 pub use crate::lists::{
@@ -979,6 +981,8 @@ impl ElementKind {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    /// Endpoints use stable session IDs. The original preset allows lossless saves.
+    pub(crate) connector: Option<Connector>,
     pub id: u64,
     pub bounds: Box2,
     pub rotation_deg: f32,
@@ -1188,6 +1192,7 @@ impl DeckSession {
             slide.elements.retain_mut(|el| {
                 el.origin = Origin::default();
                 match &el.kind {
+                    ElementKind::Kept { .. } if el.connector.is_some() => true,
                     ElementKind::Kept { what, .. } => {
                         gone.push(*what);
                         false
@@ -1275,6 +1280,7 @@ impl DeckSession {
                 new.fade = opened.slide.fade;
                 new.background = opened.slide.background;
                 new.elements = opened.slide.elements;
+                new.resolve_connections();
                 new.origin = opened.slide.origin;
                 new.layout = opened.slide.layout;
                 session.origin = Some(deck.clone());
@@ -1578,9 +1584,13 @@ impl DeckSession {
         // Older ones stay older: that tells the one of the file from a copy.
         let mut by_age: Vec<&mut SlideElement> = copy.elements.iter_mut().collect();
         by_age.sort_by_key(|el| el.id);
+        let mut ids = HashMap::new();
         for el in by_age {
-            el.id = self.alloc_id();
+            let new = self.alloc_id();
+            ids.insert(el.id, new);
+            el.id = new;
         }
+        ready::remap(&mut copy.elements, &ids);
         self.renew_groups(&mut copy.elements);
         let insert_at = index + 1;
         self.slides.insert(insert_at, copy);
@@ -1678,6 +1688,7 @@ impl DeckSession {
                 kind,
                 origin: Origin::default(),
                 keep_look: false,
+                connector: None,
             },
         )
     }
@@ -1691,7 +1702,10 @@ impl DeckSession {
         validate_bounds(el.bounds)?;
         let known = el.origin.get().is_some();
         match &el.kind {
-            ElementKind::Kept { .. } => ensure!(known, "not an object of a presentation"),
+            ElementKind::Kept { .. } => ensure!(
+                known || el.connector.is_some(),
+                "not an object of a presentation"
+            ),
             ElementKind::Shape {
                 shape, paragraphs, ..
             } => {
@@ -1763,6 +1777,7 @@ impl DeckSession {
         validate_bounds(next)?;
         self.push_undo();
         self.slides[slide_index].element_mut(id)?.bounds = next;
+        self.follow_shape(slide_index, id);
         Ok(())
     }
 
@@ -1820,6 +1835,7 @@ impl DeckSession {
             if now != was || bounds == was.bounds {
                 self.push_undo();
                 *self.slides[slide_index].element_mut(id)? = now;
+                self.follow_shape(slide_index, id);
             }
             return Ok(());
         };
@@ -1849,6 +1865,7 @@ impl DeckSession {
             .ok_or_else(|| anyhow::anyhow!("element not found"))?;
         self.push_undo();
         self.slides[slide_index].element_mut(id)?.rotation_deg = normalized;
+        self.follow_shape(slide_index, id);
         Ok(())
     }
 
@@ -2156,6 +2173,7 @@ impl DeckSession {
             groups: vec![],
             origin: Origin::default(),
             keep_look: false,
+            connector: None,
             kind: ElementKind::Shape {
                 shape: ShapeKind::TextBox,
                 fill: None,

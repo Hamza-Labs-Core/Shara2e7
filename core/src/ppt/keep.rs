@@ -346,6 +346,17 @@ impl<'a> Reader<'a> {
             }),
             kind,
             keep_look: false,
+            connector: if n.tag() == "cxnSp" && !hidden {
+                Ready::read(n.child("spPr").child("prstGeom"))
+                    .filter(Ready::is_line)
+                    .map(|preset| crate::edit::Connector {
+                        preset,
+                        original: Some(preset),
+                        ends: [None; 2],
+                    })
+            } else {
+                None
+            },
         });
         Ok(true)
     }
