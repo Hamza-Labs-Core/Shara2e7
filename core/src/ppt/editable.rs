@@ -839,6 +839,7 @@ impl PptxSource {
             opened: Some(index),
             hidden: matches!(root.a("show"), "0" | "false"),
             notes: String::new(),
+            formatted_notes: None,
             background: if bg.is_element() {
                 let Some(color) = paint_of(theme, bg.child("bgPr")) else {
                     return Ok(None);

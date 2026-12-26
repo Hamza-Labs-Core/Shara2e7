@@ -318,11 +318,12 @@ impl<'a> Reader<'a> {
             Some((to.a("id").to_owned(), to.a("idx").parse().ok()?))
         });
         let locks = n.child("nvSpPr").child("cNvSpPr").child("spLocks");
+        let footer = chain
+            .0
+            .into_iter()
+            .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
         self.elements.push(SlideElement {
-            footer: chain
-                .0
-                .into_iter()
-                .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),
+            footer,
             id: 0,
             bounds,
             rotation_deg,
@@ -342,6 +343,7 @@ impl<'a> Reader<'a> {
                 kind: kind.clone(),
                 inside: !placements.is_empty(),
                 placeholder: ph(n).is_element(),
+                number_slot: footer == Some(crate::edit::footer::Slot::Number),
                 number: n.find("cNvPr").a("id").to_owned(),
                 holds,
                 one_form: locks.yes("noChangeShapeType"),
@@ -605,6 +607,7 @@ impl PptxSource {
             fade: crate::loss::plain_fade(slide.child("transition")),
             hidden,
             notes: String::new(),
+            formatted_notes: None,
             background,
             elements,
             origin: Origin::of(SlideOrigin {

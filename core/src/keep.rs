@@ -5,7 +5,7 @@
 mod comments;
 mod content;
 mod guides;
-mod notes;
+pub(crate) mod notes;
 mod package;
 mod patch;
 pub(crate) mod show;
@@ -128,6 +128,7 @@ pub(crate) struct ElementOrigin {
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,
     pub(crate) placeholder: bool,
+    pub(crate) number_slot: bool,
     /// Its number on the slide.
     pub(crate) number: String,
     /// What the start and the end of a connector hold on to: the number of the

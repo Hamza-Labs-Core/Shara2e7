@@ -129,6 +129,36 @@ fn hijri(date: NaiveDate) -> String {
     digits(&format!("{:02}/{month:02}/{year}", day + 1))
 }
 
+// Formatting keeps a field. Text supplied by an editor must not become
+// its next cached value. Automatic updates bypass these editing paths.
+pub(super) fn detach_replacements(old: &[TextParagraph], new: &mut [TextParagraph]) {
+    let previous: HashSet<_> = old
+        .iter()
+        .flat_map(|p| &p.runs)
+        .filter(|r| r.origin.live.is_some())
+        .map(|r| (r.origin.at(), r.text.as_str()))
+        .collect();
+    for run in new.iter_mut().flat_map(|p| &mut p.runs) {
+        if run.origin.live.is_some() && !previous.contains(&(run.origin.at(), run.text.as_str())) {
+            run.origin = run.origin.as_text();
+        }
+    }
+}
+
+impl SlideElement {
+    pub(super) fn detach_number_if_replaced(&mut self) {
+        if self.footer == Some(Slot::Number)
+            && let ElementKind::Shape { paragraphs, .. } = &self.kind
+            && !paragraphs
+                .iter()
+                .flat_map(|p| &p.runs)
+                .any(|r| r.origin.live == Some(Field::Number))
+        {
+            self.footer = None;
+        }
+    }
+}
+
 fn refresh(paragraphs: &mut [TextParagraph], number: i64) {
     for p in paragraphs {
         for run in &mut p.runs {
@@ -388,6 +418,31 @@ mod tests {
             }
         }
         assert!(found);
+
+        // Overwriting the number must survive both reordering and reimport.
+        let el = opened.slides()[1]
+            .elements
+            .iter()
+            .find(|el| el.footer == Some(Slot::Number))
+            .unwrap();
+        let ElementKind::Shape { paragraphs, .. } = &el.kind else {
+            panic!("missing number")
+        };
+        let mut changed = paragraphs.clone();
+        changed[0].runs[0].text = "Manual".into();
+        opened.set_shape_paragraphs(1, el.id, changed)?;
+        opened.move_slide(1, 0)?;
+        let saved = opened.to_deck()?;
+        let (again, _) = DeckSession::import(&saved, |_| anyhow::bail!("flattened"))?;
+        assert!(!again.footers(0).number);
+        assert!(
+            saved
+                .slide(0)
+                .unwrap()
+                .paragraphs
+                .iter()
+                .any(|p| p.text == "Manual")
+        );
         Ok(())
     }
 
