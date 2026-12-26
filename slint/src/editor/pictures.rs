@@ -15,6 +15,11 @@ pub(super) enum Reduction {
         replace: bool,
         remaining: Vec<PathBuf>,
     },
+    Fill {
+        bytes: Vec<u8>,
+        opacity: u8,
+        tiled: bool,
+    },
     Clipboard(usize, usize, Vec<u8>),
 }
 
@@ -144,6 +149,17 @@ impl State {
 /// and the message is about the first that cannot.
 pub(super) fn insert_files(ui: &EditorWindow, state: &SharedState, files: &[PathBuf]) -> bool {
     use_files(ui, state, files, false)
+}
+
+fn apply_fill(s: &mut State, bytes: &[u8], opacity: u8, tiled: bool) -> Result<()> {
+    use shara2e7_core::edit::{Brush, Decoration};
+    let picture = Picture::read(bytes)?;
+    s.decorate(Decoration::Fill(Brush::Picture(
+        picture.format,
+        picture.bytes,
+        opacity,
+        tiled,
+    )))
 }
 
 fn apply_file(s: &mut State, bytes: &[u8], replace: bool) -> Result<()> {
@@ -344,16 +360,18 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         change(&ui, &shared, |s| {
             let opacity = super::appearance::opacity(ui.get_fill_opacity().as_str())
                 .context("invalid opacity")?;
-            let picture = read(Path::new(path.as_str()))
-                .map_err(|_| anyhow::anyhow!("picture unavailable"))?;
-            s.decorate(shara2e7_core::edit::Decoration::Fill(
-                shara2e7_core::edit::Brush::Picture(
-                    picture.format,
-                    picture.bytes,
+            let bytes = read(Path::new(path.as_str()))?;
+            let tiled = ui.get_fill_tiled();
+            if Picture::needs_reduction(&bytes) {
+                s.reduction = Some(Reduction::Fill {
+                    bytes,
                     opacity,
-                    ui.get_fill_tiled(),
-                ),
-            ))
+                    tiled,
+                });
+                ui.set_reducing(true);
+                return Ok(());
+            }
+            apply_fill(s, &bytes, opacity, tiled)
         })
     });
     let shared = state.clone();
@@ -386,6 +404,15 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 }
                 if !remaining.is_empty() {
                     insert_files(&ui, &shared, &remaining);
+                }
+            }
+            Reduction::Fill {
+                bytes,
+                opacity,
+                tiled,
+            } => {
+                if yes {
+                    change(&ui, &shared, |s| apply_fill(s, &bytes, opacity, tiled));
                 }
             }
             Reduction::Clipboard(w, h, rgba) => {
