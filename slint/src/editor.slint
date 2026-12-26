@@ -1527,7 +1527,7 @@ export component EditorWindow inherits Window {
                     && !root.locked && root.selection.objects == 1 {
                     root.end-writing();
                     root.inspector-open = true;
-                    inspect.content-y = 0px;
+                    inspect.content-y = min(0px, inspect.visible-height - inspect.content-height);
                     root.focus-name += 1;
                     return accept;
                 }
@@ -2568,28 +2568,6 @@ export component EditorWindow inherits Window {
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
-                                if root.selection.objects == 1: VerticalLayout {
-                                    padding: 14px; spacing: 7px;
-                                    Caption { text: root.ui-rtl ? "اسم العنصر" : "Object name"; }
-                                    Memo { height: 36px; value <=> root.object-name; again: root.focus-name;
-                                        name: root.ui-rtl ? "اسم العنصر" : "Object name"; enabled: !root.locked;
-                                        focus-changed(f) => { if f { root.end-writing(); } root.body-focused = f; }
-                                        edited(t) => { root.rename-object(t); }
-                                    }
-                                    Caption { text: root.ui-rtl ? "النص البديل" : "Alt text"; }
-                                    Memo { height: 66px; value <=> root.description; rtl: root.description-rtl;
-                                        name: root.ui-rtl ? "النص البديل" : "Alt text"; enabled: !root.locked;
-                                        details: root.description == "" ? "" : root.description-rtl
-                                            ? (root.ui-rtl ? "العربية، من اليمين إلى اليسار" : "Arabic, right to left")
-                                            : (root.ui-rtl ? "من اليسار إلى اليمين" : "Left to right");
-                                        focus-changed(f) => { if f { root.end-writing(); } root.body-focused = f; }
-                                        edited(t) => { root.describe(t); }
-                                    }
-                                    CheckBox { text: root.ui-rtl ? "وضع علامة كزخرفة" : "Mark as decorative";
-                                        enabled: !root.locked; checked: root.decorative;
-                                        toggled => { root.mark-decorative(self.checked); }
-                                    }
-                                }
                                 if root.selection.active: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
@@ -2947,6 +2925,28 @@ export component EditorWindow inherits Window {
                                     ColourCaption { title: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; button: root.ui-rtl ? "لون خلفية آخر" : "More background colors"; enabled: !root.locked;
                                         colour: root.paper; listed: papers.listed; more => { root.choose-colour("background"); } }
                                     papers := Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
+                                }
+                                if root.selection.objects == 1: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.ui-rtl ? "اسم العنصر" : "Object name"; }
+                                    Memo { height: 36px; value <=> root.object-name; again: root.focus-name;
+                                        name: root.ui-rtl ? "اسم العنصر" : "Object name"; enabled: !root.locked;
+                                        focus-changed(f) => { if f { root.end-writing(); } root.body-focused = f; }
+                                        edited(t) => { root.rename-object(t); }
+                                    }
+                                    Caption { text: root.ui-rtl ? "النص البديل" : "Alt text"; }
+                                    Memo { height: 66px; value <=> root.description; rtl: root.description-rtl;
+                                        name: root.ui-rtl ? "النص البديل" : "Alt text"; enabled: !root.locked;
+                                        details: root.description == "" ? "" : root.description-rtl
+                                            ? (root.ui-rtl ? "العربية، من اليمين إلى اليسار" : "Arabic, right to left")
+                                            : (root.ui-rtl ? "من اليسار إلى اليمين" : "Left to right");
+                                        focus-changed(f) => { if f { root.end-writing(); } root.body-focused = f; }
+                                        edited(t) => { root.describe(t); }
+                                    }
+                                    CheckBox { text: root.ui-rtl ? "وضع علامة كزخرفة" : "Mark as decorative";
+                                        enabled: !root.locked; checked: root.decorative;
+                                        toggled => { root.mark-decorative(self.checked); }
+                                    }
                                 }
                             }
                         }
