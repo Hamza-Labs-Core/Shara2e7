@@ -1081,7 +1081,9 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
         "{err_slide}"
     );
 
-    // 3. P2-4b: 66 flattened slides × 64,000 bytes (4,224,000 > 4 MiB) fails hard on deck text budget.
+    // 3. P2-4b: 32 descriptions fill the 65,536-byte slide budget.
+    // Names push placement over the limit. Flattening must not refund the
+    // descriptions already scanned, or 66 slides will bypass the 4 MiB cap.
     let deck_slides: Vec<String> = (0..66)
         .map(|si| {
             let mut deck_pics_xml = String::new();

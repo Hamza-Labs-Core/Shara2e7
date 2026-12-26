@@ -1357,7 +1357,7 @@ impl DeckSession {
                 held.push(Held::Whole);
                 continue;
             }
-            let room = (media.clone(), remaining_text);
+            let media_before_slide = media.clone();
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
@@ -1383,7 +1383,10 @@ impl DeckSession {
                 session.slides[i].background = paper;
                 session.slides[i].fade = false;
                 session.slides[i].advance_ms = deck.advance_ms(i);
-                (media, remaining_text) = room;
+                // Discard unused media, but keep the text charged by editable().
+                // The import budget covers all text scanned, even on slides
+                // that could not be represented as editable objects.
+                media = media_before_slide;
                 // The picture stays as it is, so it waits for the right fonts.
                 crate::fonts::wait_for_fonts();
                 let slide = deck.slide(i).context("missing slide")?;
