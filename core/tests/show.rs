@@ -307,6 +307,7 @@ fn rehearsal_is_one_edit_and_preserves_transition_effects() {
     let parts = file(&[animated(), morph()]);
     let mut s = read(&parts);
     assert_eq!(s.slide(0).unwrap().advance_ms, Some(7000));
+    assert_eq!(s.slide(1).unwrap().advance_ms, Some(3000));
     let mut options = s.show_settings().clone();
     options.kiosk = true;
     options.looping = true;
@@ -384,4 +385,27 @@ fn selected_custom_show_keeps_order_and_repeated_slides() {
     assert!(!deck.click_advances(0));
     s.set_slide_hidden(0, true).unwrap();
     assert_eq!(s.to_deck().unwrap().show_order(), vec![1, 1]);
+}
+
+#[test]
+fn save_and_recovery_cannot_skip_a_show_only_edit() {
+    use shara2e7_core::write::with_original_slides;
+    let parts = file(&[animated()]);
+    let bytes = zip_up(&parts);
+    let mut s = read(&parts);
+    let baseline = s.slides().to_vec();
+    let mut settings = s.show_settings().clone();
+    assert_eq!(with_original_slides(&bytes, &baseline, &s).unwrap(), bytes);
+    settings.looping = true;
+    s.set_show(settings, &[]).unwrap();
+    assert!(with_original_slides(&bytes, &baseline, &s).is_none());
+    assert!(s.undo());
+    s.set_show(s.show_settings().clone(), &[(0, None)]).unwrap();
+    assert!(with_original_slides(&bytes, &baseline, &s).is_none());
+    let saved = save("cleared-time.pptx", &s);
+    let pages = slides(&saved);
+    assert!(!pages[0].1.contains("advTm="));
+    assert!(pages[0].1.contains("bell.wav"));
+    assert!(s.undo());
+    assert_eq!(save("restored-time.pptx", &s), parts);
 }

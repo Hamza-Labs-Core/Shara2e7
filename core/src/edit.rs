@@ -1296,6 +1296,7 @@ impl DeckSession {
                 }
                 let new = &mut session.slides[i];
                 new.fade = opened.slide.fade;
+                new.advance_ms = opened.slide.advance_ms;
                 new.background = opened.slide.background;
                 new.elements = opened.slide.elements;
                 new.resolve_connections();
@@ -1313,6 +1314,7 @@ impl DeckSession {
             let paper = session.slides[i].background;
             let mut place = |source: EditableSlide| -> Result<()> {
                 session.slides[i].fade = source.fade;
+                session.slides[i].advance_ms = source.advance_ms;
                 session.set_slide_background(i, source.background)?;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
@@ -1334,6 +1336,7 @@ impl DeckSession {
                 session.slides[i].elements.clear();
                 session.slides[i].background = paper;
                 session.slides[i].fade = false;
+                session.slides[i].advance_ms = deck.advance_ms(i);
                 (media, remaining_text) = room;
                 // The picture stays as it is, so it waits for the right fonts.
                 crate::fonts::wait_for_fonts();

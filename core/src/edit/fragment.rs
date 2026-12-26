@@ -546,6 +546,7 @@ impl DeckSession {
                         s.set_slide_notes(at, slide.notes)?;
                         s.set_slide_hidden(at, slide.hidden)?;
                         s.slides[at].fade = slide.fade;
+                        s.slides[at].advance_ms = slide.advance_ms;
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
                         s.slides[at].moved = true;
