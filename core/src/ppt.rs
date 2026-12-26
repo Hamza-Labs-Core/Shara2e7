@@ -1096,21 +1096,7 @@ impl ContextP<'_> {
             p.margin_right = margin("marR", if p.rtl { default_mar } else { 0. });
             p.tabs = crate::paragraph::tabs(&attrs);
             p.indent = number(attr(&attrs, "indent"), 0.) / 9525.;
-            let space = |k: &str| {
-                let n = first(&attrs, k);
-                if n.child("spcPts").is_element() {
-                    n.child("spcPts").num("val", 0.) / 75.
-                } else {
-                    p.size * n.child("spcPct").num("val", 0.) / 100000.
-                }
-            };
-            p.before = space("spcBef");
-            p.after = space("spcAft");
-            let ln = first(&attrs, "lnSpc");
-            if ln.child("spcPts").is_element() {
-                p.spacing = Some(space("lnSpc").max(1.))
-            }
-            p.leading = (ln.child("spcPct").num("val", 100000.) / 100000.).clamp(0.1, 10.);
+            crate::paragraph::read(&attrs).apply(&mut p);
             counts.line(level);
             budget.spend(attr(&attrs, "algn").len())?;
             p.align = attr(&attrs, "algn").into();
