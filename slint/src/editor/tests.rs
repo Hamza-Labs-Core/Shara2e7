@@ -823,3 +823,21 @@ fn kiosk_uses_timer_steps_and_wraps_within_range() {
     assert_eq!(ui.get_current(), 1);
     ui.invoke_end_show();
 }
+
+#[test]
+fn section_rows_follow_history_and_folding() {
+    use slint::Model;
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_section_action(crate::SectionAction::Add, -1, "البحر".into());
+    assert_eq!(ui.get_film_rows().row_count(), 4);
+    ui.invoke_section_action(crate::SectionAction::Fold, 1, "".into());
+    assert_eq!(ui.get_film_rows().row_count(), 3);
+    ui.invoke_section_action(crate::SectionAction::Earlier, 1, "".into());
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_current(), 0);
+}

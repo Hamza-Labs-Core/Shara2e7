@@ -64,6 +64,7 @@ fn editor_buttons_are_named_in_both_languages() {
         &ui,
         &[
             "Slides",
+            "Sections",
             "Inspector",
             "Grid",
             "Export",
@@ -104,6 +105,7 @@ fn editor_buttons_are_named_in_both_languages() {
         &ui,
         &[
             "الشرائح",
+            "الأقسام",
             "خصائص",
             "شبكة",
             "تصدير",

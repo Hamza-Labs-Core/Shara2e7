@@ -324,6 +324,9 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
     let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
     package.moved = moved.map(|(_, name)| name.clone()).collect();
+    if session.sections.edited {
+        package.edited_sections = Some(session.sections());
+    }
     guides::write(&mut package, &session.guides)?;
     let follow = show::write(&mut package, &session.show)?;
     package.close(&names, follow)

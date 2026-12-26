@@ -93,6 +93,7 @@ struct State {
     held: bool,
     /// Slides chosen together with the one on show.
     marks: Vec<u64>,
+    folded: std::collections::HashSet<String>,
     /// The cell of a table that text is typed into.
     cell: (usize, usize),
     /// The cells that are formatted together, when they are more than it.
@@ -274,6 +275,56 @@ impl State {
         self.choose(vec![]);
         self.marks.clear();
     }
+    fn sync_sections(&self, ui: &EditorWindow) {
+        use slint::{Model, ModelRc, VecModel};
+        let mut rows = vec![];
+        let mut headers = vec![];
+        let mut at = 0;
+        let mut current = -1;
+        let mut before = 0;
+        let mut heading = false;
+        let groups = if self.reading() {
+            vec![]
+        } else {
+            self.deck.sections()
+        };
+        for (index, g) in groups.iter().enumerate() {
+            let folded = self.folded.contains(&g.id);
+            headers.push(crate::SectionHeader {
+                name: g.name.as_str().into(),
+                count: g.len as i32,
+                folded,
+            });
+            if (at..at + g.len).contains(&self.index) {
+                current = index as i32;
+                before = rows.len();
+                heading = folded;
+            }
+            // Negative rows are headings, including sections with no slides.
+            rows.push(-1 - index as i32);
+            if !folded {
+                rows.extend((at..at + g.len).map(|i| i as i32));
+            }
+            at += g.len;
+        }
+        if groups.is_empty() {
+            rows.extend(0..ui.get_count());
+        }
+        let row = rows
+            .iter()
+            .position(|i| *i == self.index as i32)
+            .unwrap_or(before);
+        ui.set_active_section(current);
+        ui.set_header_count_before(current + 1 - i32::from(heading));
+        ui.set_active_row(row as i32);
+        if !ui.get_section_headers().iter().eq(headers.iter().cloned()) {
+            ui.set_section_headers(ModelRc::new(VecModel::from(headers)));
+        }
+        if !ui.get_film_rows().iter().eq(rows.iter().copied()) {
+            ui.set_film_rows(ModelRc::new(VecModel::from(rows)));
+        }
+    }
+
     fn sync(&mut self, ui: &EditorWindow) {
         if self.reading() {
             return self.sync_reading(ui);
@@ -283,6 +334,7 @@ impl State {
         self.prune_cells();
         self.look();
         ui.set_count(self.deck.slide_count() as i32);
+        self.sync_sections(ui);
         ui.set_current(self.index as i32);
         ui.set_dirty(self.deck.is_dirty());
         ui.set_can_undo(self.deck.can_undo());
@@ -1071,6 +1123,7 @@ fn editor_internal(
         lead: None,
         held: false,
         marks: vec![],
+        folded: Default::default(),
         cell: (0, 0),
         cells: None,
         part: None,
@@ -1212,6 +1265,47 @@ fn editor_internal(
             });
         }};
     }
+    bind!(on_section_action, true, |s, ui, action, index, name| {
+        use crate::SectionAction::*;
+        let i = index as usize;
+        let slide = s.current().id;
+        tracing::debug!(?action, index, "section command");
+        match action {
+            Add => s.deck.add_section(
+                s.index,
+                &name,
+                if ui.get_ui_rtl() {
+                    "البداية"
+                } else {
+                    "Start"
+                },
+            )?,
+            Rename => s.deck.rename_section(i, &name)?,
+            Remove => s.deck.remove_section(i)?,
+            Earlier | Later => {
+                ensure!(index >= 0, "invalid section");
+                s.deck.move_section(
+                    i,
+                    if action == Earlier {
+                        i.saturating_sub(1)
+                    } else {
+                        i + 1
+                    },
+                )?;
+                if let Some(at) = s.deck.slides().iter().position(|x| x.id == slide) {
+                    s.index = at;
+                }
+            }
+            Fold => {
+                let groups = s.deck.sections();
+                let id = &groups.get(i).context("invalid section")?.id;
+                if !s.folded.remove(id) {
+                    s.folded.insert(id.clone());
+                }
+            }
+        }
+        Ok(())
+    });
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())
     });

@@ -53,3 +53,10 @@ Text on a slide that opened as a picture is not found. The notes of that slide a
 ## Grid
 
 Click **Grid** in the status bar to show a grid over the slide. It helps you line up objects. The grid is not saved with the presentation.
+
+## Organize slides in sections
+
+- Select the first slide of a section. Choose **Sections** above the thumbnails or press <kbd>F8</kbd>. Enter a name and choose **Add at current slide**. Earlier slides stay together. Adding at an existing boundary leaves the previous heading empty.
+- Use **+** or **−** to expand or collapse a section. This changes only the slide list. The show still includes those slides.
+- Choose **…** beside a heading to rename it or move it up or down with all its slides. **Remove section** keeps the slides and merges them into the preceding section, or the next one for the first heading.
+- Press <kbd>Tab</kbd> to reach an action and <kbd>Enter</kbd> to apply it. Use Undo and Redo for section edits. Save as PowerPoint to keep names and order.
