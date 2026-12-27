@@ -19,6 +19,7 @@ impl State {
         if !self.lead.is_some_and(|lead| ids.contains(&lead)) {
             self.lead = ids.first().copied();
         }
+        self.object_selected = self.selected.is_some();
         self.chosen = ids;
         self.held = false;
         self.cell = (0, 0);
@@ -69,6 +70,7 @@ impl State {
             self.choose(unit);
         }
         if self.selected.is_some() {
+            self.object_selected = true;
             self.cell = cell;
             self.cells = None;
             self.choose_part(None);

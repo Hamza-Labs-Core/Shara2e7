@@ -1197,6 +1197,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
     let styled_old = vec![TextParagraph {
         origin: Default::default(),
         runs: vec![TextRun {
+            hyperlink: None,
             origin: Default::default(),
             font: Default::default(),
             text: "عنوان".into(),

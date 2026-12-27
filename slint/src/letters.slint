@@ -14,7 +14,8 @@ export global Letters {
     public pure function key(text: string) -> string {
         return text == "ش" ? "a" : text == "ؤ" ? "c" : text == "ي" ? "d" : text == "ب" ? "f"
             : text == "لا" ? "b" : text == "ث" ? "e" : text == "ه" ? "i" : text == "ت" ? "j"
-            : text == "ة" || text == "’" ? "m" : text == "م" ? "l" : text == "ق" ? "r"
+            : text == "ن" ? "k" : text == "ة" || text == "’" ? "m"
+            : text == "م" ? "l" : text == "ق" ? "r"
             : text == "ل" || text == "لأ" ? "g" : text == "ا" || text == "أ" ? "h"
             : text == "ى" || text == "آ" ? "n" : text == "ح" ? "p" : text == "خ" || text == "×" ? "o"
             : text == "س" || text == "ٍ" ? "s" : text == "ع" || text == "‘" ? "u"

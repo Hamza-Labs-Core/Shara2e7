@@ -284,7 +284,14 @@ fn font_of<'a>(props: &[N<'a>]) -> &'a str {
 
 pub(crate) fn bullet_font(props: &[N], theme: &crate::paint::Theme) -> Option<std::sync::Arc<str>> {
     let kind = props.iter().find_map(kind_of)?;
-    let name = theme.typeface(font_of(props));
+    let face = font_of(props);
+    // mark_xml writes the major Latin theme face for automatic numbering
+    // when a copied paragraph can no longer inherit its list style.
+    // It is the default, not a separate font requested by the author.
+    if kind.tag() == "buAutoNum" && face == "+mj-lt" {
+        return None;
+    }
+    let name = theme.typeface(face);
     if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
         return None;
     }

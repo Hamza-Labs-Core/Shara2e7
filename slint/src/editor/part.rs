@@ -107,6 +107,9 @@ impl State {
         if part == self.part {
             return false;
         }
+        if part.is_some() {
+            self.object_selected = false;
+        }
         self.part = part;
         self.next = None;
         self.spelling.typing = false;
@@ -197,6 +200,7 @@ impl State {
         let text = clean.as_str();
         let (id, lines) = self.written(rtl)?;
         let was = body(&lines);
+        self.object_selected = false;
         let part = self.part.replace(caret..caret);
         let look = self.next.take();
         if was == text {

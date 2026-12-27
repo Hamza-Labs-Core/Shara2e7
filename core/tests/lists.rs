@@ -810,3 +810,13 @@ fn unmapped_bullets_keep_their_font_for_missing_font_reporting() {
         Some("Rare Signs")
     );
 }
+
+#[test]
+fn automatic_numbers_only_record_a_nondefault_face() {
+    let number = r#"<a:buAutoNum type="arabicPeriod"/>"#;
+    for (face, expected) in [("+mj-lt", None), ("Rare Numbers", Some("Rare Numbers"))] {
+        let props = format!(r#"<a:buFont typeface="{face}"/>{number}"#);
+        let parts = file(&item("", &props, "Text"));
+        assert_eq!(lines(&read(&parts))[0].bullet_font.as_deref(), expected);
+    }
+}

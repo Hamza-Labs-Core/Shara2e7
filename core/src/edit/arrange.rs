@@ -233,6 +233,7 @@ impl DeckSession {
         if self.importing {
             return edits(self);
         }
+        let dimensions = (self.width, self.height);
         let (slides, guides) = (self.slides.clone(), self.guides.lines.clone());
         self.importing = true;
         let done = edits(self);
@@ -271,13 +272,18 @@ impl DeckSession {
         }
         let edited = std::mem::replace(&mut self.slides, slides);
         let lines = std::mem::replace(&mut self.guides.lines, guides);
-        if done.is_ok() && (edited != self.slides || lines != self.guides.lines) {
+        let resized = (self.width, self.height);
+        (self.width, self.height) = dimensions;
+        if done.is_ok()
+            && (resized != dimensions || edited != self.slides || lines != self.guides.lines)
+        {
             if continuing && self.is_dirty() && self.redo.is_empty() && self.can_undo() {
                 // Keep the snapshot before the first key, but invalidate previews.
                 self.revision = self.alloc_revision();
             } else {
                 self.push_undo();
             }
+            (self.width, self.height) = resized;
             self.slides = edited;
             self.guides.lines = lines;
             self.trim_history();
