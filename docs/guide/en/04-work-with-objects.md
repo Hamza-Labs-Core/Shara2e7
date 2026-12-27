@@ -2,6 +2,16 @@
 
 An object is a text box, a shape, a table or a picture on the slide.
 
+## Name an object and add alt text
+
+Select a shape, text box, connector, picture, table or group with <kbd>Tab</kbd> on the slide. Press <kbd>F8</kbd> to open **Inspector** at **Object name**. Give it a short name you can recognize in PowerPoint.
+
+Press <kbd>Tab</kbd> to reach **Alt text**. Describe what the object tells the reader, for example “Sales doubled between March and June.” The first letter sets the direction, so you can write Arabic in the English interface and English in the Arabic interface.
+
+For an ornament, tab to **Mark as decorative** and press <kbd>Space</kbd>. The description stays available if you clear the check box. Press <kbd>Esc</kbd> to return to the slide. Use Undo or Redo to revise an edit.
+
+A group has its own name and description. Click a member again to describe it separately. Save as PPTX to keep the names, descriptions and decorative marks in PowerPoint.
+
 ## Insert an object
 
 - In the **More** row, click **Text box** or **Table**.
@@ -119,7 +129,6 @@ Select the picture. These are under **Picture** in the inspector.
 - **Reset picture** restores the full picture and removes all adjustments in one step. You can undo it. The PPTX keeps the inserted picture separately from the crop and effects so you can reset it in PowerPoint too.
 - Use <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> to reach a labeled field or button. Press <kbd>Enter</kbd> to apply a number or activate a button. Left and right refer to the visible edges in both languages.
 - **Replace picture** puts another picture in the same place.
-- **Description** is what a screen reader says about the picture.
 
 ## Write text
 

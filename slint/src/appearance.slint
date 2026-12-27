@@ -86,6 +86,8 @@ export component EffectsPanel inherits VerticalLayout {
     in property <bool> rtl;
     in property <bool> enabled;
     in property <bool> flat-preview;
+    in property <int> focus-name;
+    changed focus-name => { root.expanded = false; }
     in property <bool> wordart-ready;
     callback apply(string,int);
     private property <bool> expanded;

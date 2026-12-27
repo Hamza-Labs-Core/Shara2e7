@@ -302,7 +302,7 @@ impl State {
             ..Default::default()
         };
         let mut text = String::new();
-        let mut description = "";
+
         if self.chosen.len() > 1 {
             self.describe_several(&mut s);
         } else if let Ok(el) = self.element() {
@@ -332,7 +332,6 @@ impl State {
                         .map(|cell| &cell.paragraphs)
                 }
                 ElementKind::Image {
-                    alt,
                     bytes,
                     crop,
                     effects,
@@ -362,7 +361,6 @@ impl State {
                     let crop = crop.seen(flip);
                     (s.crop_left, s.crop_top) = (crop.left, crop.top);
                     (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
-                    description = alt;
                     None
                 }
                 ElementKind::Kept { what, name, .. } => {
@@ -391,7 +389,15 @@ impl State {
             }
         }
         ui.set_body(text.into());
-        ui.set_description(description.into());
+        let info = self.current().object_info(&self.chosen).unwrap_or_default();
+        ui.set_object_name(info.name.unwrap_or_default().into());
+        let first = info.description.chars().find(|c| c.is_alphabetic());
+        ui.set_description_rtl(first.map_or_else(
+            || ui.get_ui_rtl(),
+            |c| shara2e7_core::proofing::has_arabic(&c.to_string()),
+        ));
+        ui.set_description(info.description.into());
+        ui.set_decorative(info.decorative);
         s.flippable = self.current().can_flip(&self.chosen);
         if let (Some(lead), slide) = (self.lead, self.current()) {
             let fits = |sides| slide.can_match(&self.chosen, lead, sides);
@@ -1367,6 +1373,33 @@ fn editor_internal(
     bind!(on_angle, true, |s, ui, angle| {
         let id = s.element()?.id;
         s.deck.rotate_element(s.index, id, angle)
+    });
+    bind!(on_rename_object, false, |s, ui, name| {
+        let mut info = s
+            .current()
+            .object_info(&s.chosen)
+            .context("choose one object")?;
+        info.name = Some(name.to_string());
+        tracing::debug!("editing object name");
+        s.deck.set_object_info(s.index, &s.chosen, info)
+    });
+    bind!(on_describe, false, |s, ui, text| {
+        let mut info = s
+            .current()
+            .object_info(&s.chosen)
+            .context("choose one object")?;
+        info.description = text.to_string();
+        tracing::debug!("editing object description");
+        s.deck.set_object_info(s.index, &s.chosen, info)
+    });
+    bind!(on_mark_decorative, false, |s, ui, marked| {
+        let mut info = s
+            .current()
+            .object_info(&s.chosen)
+            .context("choose one object")?;
+        info.decorative = marked;
+        tracing::debug!(marked, "editing decorative status");
+        s.deck.set_object_info(s.index, &s.chosen, info)
     });
     bind!(on_format_notes, false, |s, ui, key, anchor, caret| {
         use shara2e7_core::edit::NoteFormat;

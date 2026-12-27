@@ -1032,6 +1032,8 @@ impl PptxSource {
                 (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
+                info: crate::edit::ObjectInfo::for_element(n, &kind),
+                group_info: crate::edit::ObjectInfo::parents(n, &groups, slide.elements.last()),
                 footer: chain
                     .into_iter()
                     .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),
