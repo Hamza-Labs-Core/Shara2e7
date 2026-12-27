@@ -1837,12 +1837,13 @@ impl DeckSession {
         ensure!(self.slides.len() > 1, "cannot delete the only slide");
         self.push_undo();
         let deleted = self.slides.remove(index).id;
-        for show in &mut self.shows.items {
-            if show.slides.contains(&deleted) {
-                show.slides.retain(|id| *id != deleted);
-                self.shows.changed = true;
-            }
-        }
+        // Keep the positions of cut slides. custom_shows resolves only IDs
+        // still in the deck, so an ordinary deletion disappears on save.
+        self.shows.changed |= self
+            .shows
+            .items
+            .iter()
+            .any(|show| show.slides.contains(&deleted));
         self.refresh_fields();
         Ok(())
     }
