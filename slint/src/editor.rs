@@ -1483,6 +1483,37 @@ fn editor_internal(
             }
         }
     });
+    bind!(on_apply_layout, true, |s, ui, from_file, index| {
+        let slides = s.marked();
+        let rtl = ui.get_ui_rtl();
+        if from_file {
+            s.deck.apply_from_layout(&slides, index as usize, rtl)?;
+        } else {
+            use SlideLayoutKind::*;
+            let kinds = [
+                Title,
+                TitleAndContent,
+                SectionHeader,
+                TwoContent,
+                Comparison,
+                TitleOnly,
+                Blank,
+            ];
+            let kind = *kinds.get(index as usize).context("invalid layout")?;
+            s.deck.apply_layout(&slides, kind, rtl)?;
+        }
+        s.choose(vec![]);
+        s.connector_start = None;
+        s.hint = Some(if slides.len() == 1 {
+            ("طُبّق التخطيط على الشريحة.", "Layout applied to the slide.")
+        } else {
+            (
+                "طُبّق التخطيط على الشرائح المحددة.",
+                "Layout applied to the selected slides.",
+            )
+        });
+        Ok(())
+    });
     bind!(on_insert_layout, true, |s, ui, index| {
         let rtl = ui.get_ui_rtl();
         let at = s.deck.add_from_layout(s.index, index as usize, rtl)?;

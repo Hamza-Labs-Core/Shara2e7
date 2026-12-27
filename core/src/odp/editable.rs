@@ -466,8 +466,20 @@ impl OdpSource {
                     image(ImageFormat::Png, png.into())
                 };
                 slide.elements.push(SlideElement {
-                    starter: None,
-                    title: false,
+                    binding: None,
+                    starter: if layer == master {
+                        None
+                    } else {
+                        match n.a("class") {
+                            "title" => Some(crate::edit::Starter::Title),
+                            "subtitle" => Some(crate::edit::Starter::Subtitle),
+                            "outline" | "object" | "graphic" | "table" => {
+                                Some(crate::edit::Starter::Body(1))
+                            }
+                            _ => None,
+                        }
+                    },
+                    title: layer != master && n.a("class") == "title",
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {

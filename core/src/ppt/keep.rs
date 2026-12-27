@@ -377,6 +377,7 @@ impl<'a> Reader<'a> {
             kind,
             odp_node: None,
             keep_look: false,
+            binding: crate::edit::Binding::read(ph(n), ph(chain.0[1])),
             starter: None,
             appearance: Default::default(),
             connector: if n.tag() == "cxnSp" && !hidden {

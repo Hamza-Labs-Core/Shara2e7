@@ -175,6 +175,9 @@ impl Writer {
             )
             .unwrap();
         }
+        if let Some(class) = el.odp_class() {
+            write!(pos, r#" presentation:class="{class}""#).unwrap();
+        }
         if let Some(name) = &el.info.name {
             write!(pos, r#" draw:name="{}""#, escape(name)).unwrap();
         }

@@ -704,6 +704,7 @@ impl DeckSession {
         // Only an entire slide carries its placeholder roles. A copied
         // object must not introduce a second title on the destination.
         for el in &mut elements {
+            el.binding = None;
             el.starter = None;
             el.title = false;
         }

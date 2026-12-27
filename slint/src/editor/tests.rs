@@ -1048,3 +1048,24 @@ fn section_rows_follow_history_and_folding() {
     ui.invoke_action(Command::Redo);
     assert_eq!(ui.get_current(), 0);
 }
+
+#[test]
+fn applying_a_layout_announces_the_change_without_adding_a_slide() {
+    let ui = window();
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_apply_layout(false, 3);
+        assert_eq!(ui.get_count(), 1);
+        assert_eq!(
+            ui.get_error().as_str(),
+            if rtl {
+                "طُبّق التخطيط على الشريحة."
+            } else {
+                "Layout applied to the slide."
+            }
+        );
+        assert!(ui.get_can_undo());
+        ui.invoke_action(Command::Undo);
+        assert!(ui.get_can_redo());
+    }
+}

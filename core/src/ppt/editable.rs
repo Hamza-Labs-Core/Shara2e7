@@ -1057,6 +1057,7 @@ impl PptxSource {
                 origin: Default::default(),
                 odp_node: None,
                 keep_look: false,
+                binding: None,
                 starter: crate::edit::Starter::read(ph(n)),
                 appearance: crate::edit::Appearance {
                     original_fx: super::effects::original(n),

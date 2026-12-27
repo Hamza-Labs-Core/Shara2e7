@@ -821,6 +821,14 @@ export component EditorWindow inherits Window {
     in property <[string]> file-layouts;
     callback load-layouts();
     callback insert-layout(int);
+    callback apply-layout(bool, int);
+    function apply-to-selection(from-file: bool, index: int) {
+        layouts.close();
+        if root.locked || index < 0 { return; }
+        root.leave-text();
+        root.apply-layout(from-file, index);
+        root.focus-canvas();
+    }
     function choose-layout(index: int) {
         layouts.close();
         if root.locked || index < 0 { return; }
@@ -2116,18 +2124,18 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
-                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
+                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة" : "Slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
                     layouts := PopupWindow {
-                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 198px : 132px;
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 304px; height: root.file-layouts.length > 0 ? 306px : 204px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { layouts.close(); }
                             VerticalLayout {
                                 padding: 6px;
                                 if root.file-layouts.length > 0: VerticalLayout {
-                                    height: 66px;
+                                    height: 102px;
                                     file-layout := ComboBox {
                                         model: root.file-layouts;
                                         accessible-label: root.ui-rtl ? "تخطيطات العرض" : "Presentation layouts";
@@ -2140,6 +2148,25 @@ export component EditorWindow inherits Window {
                                         enabled: !root.locked && file-layout.current-index >= 0;
                                         trigger => { root.choose-layout(file-layout.current-index); }
                                     }
+                                    Tool {
+                                        width: 100%;
+                                        label: root.ui-rtl ? "تطبيق تخطيط العرض على التحديد" : "Apply presentation layout to selection";
+                                        description: self.label + " " + file-layout.current-value;
+                                        enabled: !root.locked && file-layout.current-index >= 0;
+                                        trigger => { root.apply-to-selection(true, file-layout.current-index); }
+                                    }
+                                }
+                                preset-layout := ComboBox {
+                                    model: root.ui-rtl ? ["شريحة عنوان", "عنوان ومحتوى", "عنوان القسم", "محتويان", "مقارنة", "عنوان فقط", "فارغة"] : ["Title Slide", "Title and Content", "Section Header", "Two Content", "Comparison", "Title Only", "Blank"];
+                                    accessible-label: root.ui-rtl ? "التخطيطات المضمنة" : "Built-in layouts";
+                                    min-width: 0px;
+                                }
+                                Tool {
+                                    width: 100%; primary: true;
+                                    label: root.ui-rtl ? "تطبيق التخطيط على الشرائح المحددة" : "Apply layout to selected slides";
+                                    description: self.label + " " + preset-layout.current-value;
+                                    enabled: !root.locked && preset-layout.current-index >= 0;
+                                    trigger => { root.apply-to-selection(false, preset-layout.current-index); }
                                 }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
