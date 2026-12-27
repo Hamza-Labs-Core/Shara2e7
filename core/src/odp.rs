@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+mod editable;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Object {
+    Master,
+    Page(usize),
+}
 use nosos_text::Font;
 use paint::{hex, picture, shape};
 
@@ -104,6 +110,7 @@ impl OdpSource {
                             || lookup
                                 .draw(
                                     layer,
+                                    layer.children().filter(Node::is_element),
                                     &mut art,
                                     &self.parts,
                                     &mut ext_discard,
@@ -128,6 +135,7 @@ impl OdpSource {
                     || lookup
                         .draw(
                             layer,
+                            layer.children().filter(Node::is_element),
                             &mut s,
                             &self.parts,
                             &mut ext_discard,
@@ -337,7 +345,7 @@ impl<'a> Styles<'a> {
                 "page" | "master-page" => "drawing-page",
                 "p" => "paragraph",
                 "span" => "text",
-                "table-cell" => "table-cell",
+                "table" | "table-row" | "table-column" | "table-cell" => n.tag(),
                 _ if a.namespace().is_some_and(|ns| ns.contains("presentation")) => "presentation",
                 _ => "graphic",
             };
@@ -474,6 +482,7 @@ impl<'a> Styles<'a> {
     fn draw(
         &self,
         root: N<'a>,
+        nodes: impl Iterator<Item = N<'a>>,
         s: &mut Slide,
         parts: &Parts,
         external: &mut Vec<String>,
@@ -485,7 +494,7 @@ impl<'a> Styles<'a> {
             s.truncated = true;
             return Ok(());
         }
-        for n in root.children().filter(Node::is_element) {
+        for n in nodes {
             budget.spend(2048)?;
             if n.tag() == "notes" || n.yes("placeholder") {
                 continue;
@@ -499,7 +508,16 @@ impl<'a> Styles<'a> {
                 continue;
             }
             if matches!(n.tag(), "g" | "a") {
-                self.draw(n, s, parts, external, budget, depth + 1, composed)?;
+                self.draw(
+                    n,
+                    n.children().filter(Node::is_element),
+                    s,
+                    parts,
+                    external,
+                    budget,
+                    depth + 1,
+                    composed,
+                )?;
                 apply(s, start, links, transform);
                 continue;
             }

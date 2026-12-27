@@ -447,6 +447,118 @@ pub(super) fn install(
     presenter(ui, state)
 }
 
+fn custom_pages(value: &str) -> Result<Vec<usize>> {
+    let digits: String = value
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+            '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
+            _ => c,
+        })
+        .collect();
+    digits
+        .split([',', '،'])
+        .map(|n| {
+            n.trim()
+                .parse::<usize>()?
+                .checked_sub(1)
+                .context("invalid slide")
+        })
+        .collect()
+}
+
+fn custom_options(ui: &EditorWindow, state: &SharedState) {
+    let host = ui.as_weak();
+    let shared = state.clone();
+    ui.on_load_custom(move |index| {
+        let Some(ui) = host.upgrade() else { return };
+        let shows = shared.borrow().deck.custom_shows();
+        let rtl = ui.get_ui_rtl();
+        ui.set_custom_count(shows.len() as i32);
+        if let Some(show) = shows.get(index as usize) {
+            ui.set_custom_index(index);
+            ui.set_custom_name(show.name.as_str().into());
+            ui.set_custom_pages(
+                show.slides
+                    .iter()
+                    .map(|i| (i + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+                    .into(),
+            );
+            ui.set_custom_message(format!("#{} · {}", show.id, show.name).into());
+        } else {
+            ui.set_custom_index(-1);
+            ui.set_custom_name(Default::default());
+            ui.set_custom_pages(Default::default());
+            ui.set_custom_message(if rtl { "عرض جديد" } else { "New show" }.into());
+        }
+    });
+    let host = ui.as_weak();
+    let shared = state.clone();
+    ui.on_edit_custom(move |command| {
+        let Some(ui) = host.upgrade() else {
+            return false;
+        };
+        if ui.get_read_only()
+            || ui.get_presenting()
+            || ui.get_update_installing()
+            || !ui.invoke_flush()
+        {
+            return false;
+        }
+        let rtl = ui.get_ui_rtl();
+        let delete = command.as_str() == "delete";
+        let mut index = ui.get_custom_index();
+        let ok = update(&ui, &shared, false, |s| {
+            let shows = s.deck.custom_shows();
+            let id = shows.get(index as usize).map(|show| show.id);
+            if delete {
+                s.deck.delete_custom_show(id.context("unknown show")?)?;
+                index = index.min(shows.len() as i32 - 2);
+            } else {
+                let pages = custom_pages(&ui.get_custom_pages())?;
+                let id = s.deck.save_custom_show(id, &ui.get_custom_name(), &pages)?;
+                if index < 0 {
+                    index = shows.len() as i32;
+                }
+                if command.as_str() == "play" {
+                    let mut settings = s.deck.show_settings().clone();
+                    settings.custom = Some(id);
+                    settings.range = None;
+                    s.deck.set_show(settings, &[])?;
+                }
+            }
+            Ok(())
+        });
+        if ok {
+            ui.invoke_load_custom(index);
+            let label = if delete {
+                if rtl {
+                    "حُذف العرض"
+                } else {
+                    "Show deleted"
+                }
+            } else if rtl {
+                "حُفظ العرض"
+            } else {
+                "Show saved"
+            };
+            ui.set_custom_message(format!("{label} · {}", ui.get_custom_message()).into());
+        } else {
+            ui.set_custom_message(
+                if rtl {
+                    "أدخل اسمًا فريدًا وأرقام شرائح صحيحة."
+                } else {
+                    "Enter a unique name and valid slide numbers."
+                }
+                .into(),
+            );
+        }
+        ok
+    });
+}
+
 fn options(ui: &EditorWindow, state: &SharedState) {
     let host = ui.as_weak();
     let shared = state.clone();
@@ -563,6 +675,7 @@ impl Stopwatch {
 }
 
 struct Show {
+    selected_action: Option<usize>,
     order: Vec<usize>,
     position: usize,
     settings: ShowSettings,
@@ -626,6 +739,9 @@ impl Show {
         s.select_slide(index as usize);
         s.sync(ui);
         drop(s);
+        self.selected_action = None;
+        ui.set_action_label(Default::default());
+        win.set_action_label(Default::default());
         self.index = index;
         self.delay = if self.rehearsal || self.settings.manual {
             None
@@ -648,8 +764,90 @@ impl Show {
 
 fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     options(ui, &state);
+    custom_options(ui, &state);
     let audience = Audience::new()?;
     let show = Rc::new(RefCell::new(None::<Show>));
+    let weak = audience.as_weak();
+    let active = show.clone();
+    let shared = state.clone();
+    let host = ui.as_weak();
+    ui.on_show_action(move |key, x, y| {
+        let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
+            return false;
+        };
+        let mut guard = active.borrow_mut();
+        let Some(show) = guard.as_mut().filter(|s| !s.rehearsal) else {
+            return false;
+        };
+        let Ok(page) = show.slide(show.index) else {
+            return false;
+        };
+        let links: Vec<_> = page
+            .page
+            .links
+            .iter()
+            .filter_map(|(bounds, url)| Some((bounds, shara2e7_core::custom_show_id(url)?)))
+            .collect();
+        if links.is_empty() {
+            return false;
+        }
+        let id = match key {
+            2 => links
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(x * page.page.width, y * page.page.height))
+                .map(|v| v.1),
+            0 => show.selected_action.and_then(|i| links.get(i)).map(|v| v.1),
+            _ => {
+                let n = links.len();
+                let i = if key < 0 {
+                    (show.selected_action.unwrap_or(0) + n - 1) % n
+                } else {
+                    show.selected_action.map_or(0, |i| (i + 1) % n)
+                };
+                show.selected_action = Some(i);
+                let id = links[i].1;
+                let name = show
+                    .deck
+                    .custom_shows()
+                    .into_iter()
+                    .find(|s| s.id == id)
+                    .map_or_else(|| format!("#{id}"), |s| s.name);
+                let label = if ui.get_ui_rtl() {
+                    format!("عرض مخصص · {name} · Enter")
+                } else {
+                    format!("Custom show · {name} · Enter")
+                };
+                win.set_action_label(label.clone().into());
+                ui.set_action_label(label.into());
+                return true;
+            }
+        };
+        let Some(id) = id else { return false };
+        if let Some(order) = show.deck.custom_order(id).filter(|v| !v.is_empty()) {
+            let first = order[0];
+            show.order = order;
+            show.position = 0;
+            if show.display(&win, &ui, &shared, first as i32).is_err() {
+                drop(guard);
+                ui.invoke_end_show();
+            }
+        } else {
+            let label = if ui.get_ui_rtl() {
+                "العرض غير متاح"
+            } else {
+                "Show unavailable"
+            };
+            win.set_action_label(label.into());
+            ui.set_action_label(label.into());
+        }
+        true
+    });
+    let host = ui.as_weak();
+    audience.on_show_action(move |key, x, y| {
+        host.upgrade()
+            .is_some_and(|ui| ui.invoke_show_action(key, x, y))
+    });
     let weak = audience.as_weak();
     let active = show.clone();
     let shared = state.clone();
@@ -697,6 +895,9 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     ui.on_follow(move |x, y| {
         let Some(ui) = host.upgrade() else { return };
         if ui.get_update_installing() {
+            return;
+        }
+        if ui.get_presenting() && ui.invoke_show_action(2, x, y) {
             return;
         }
         if active
@@ -856,6 +1057,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             drop(s);
             let index = *order.get(position).context("no visible slides")? as i32;
             let mut show = Show {
+                selected_action: None,
                 settings: deck.show_settings(),
                 position,
                 order,

@@ -735,3 +735,11 @@ fn content(n: N) -> String {
         .filter_map(|n| n.text())
         .collect()
 }
+
+/// PowerPoint custom-show actions can carry additional query parameters.
+pub fn custom_show_id(action: &str) -> Option<u32> {
+    action
+        .strip_prefix("ppaction://customshow?")?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("id=")?.parse().ok())
+}

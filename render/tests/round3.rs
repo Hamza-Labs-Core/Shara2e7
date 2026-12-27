@@ -262,15 +262,29 @@ fn partial_rosoom_render_is_rejected_for_direct_and_editor_import() {
     let frames: String = (0..16)
         .map(|_| r#"<frame x="0" y="0" width="1280" height="720"><image href="p0.png"/></frame>"#)
         .collect();
-    let bytes = archive(&[
-        s("styles.xml", "<styles/>"),
-        s(
-            "content.xml",
-            format!("<presentation><page>{frames}</page></presentation>"),
-        ),
-        s("p0.png", png(64, 64)),
-    ]);
-    let deck = open(&bytes).unwrap();
+    let presentation = |objects: &str| {
+        let bytes = archive(&[
+            s("styles.xml", "<styles/>"),
+            s(
+                "content.xml",
+                format!("<presentation><page>{objects}</page></presentation>"),
+            ),
+            s("p0.png", png(64, 64)),
+        ]);
+        open(&bytes).unwrap()
+    };
+
+    // Individual pictures are editable and require no raster at import.
+    let (session, flat) = shara2e7_core::edit::DeckSession::import(&presentation(&frames), |_| {
+        panic!("native images should not be rasterized")
+    })
+    .unwrap();
+    assert!(!flat);
+    assert_eq!(session.slides()[0].elements.len(), 16);
+
+    // An unsupported group must rasterize the same overlapping pictures as
+    // one object. Both direct rendering and editor import must reject it.
+    let deck = presentation(&format!("<g>{frames}</g>"));
     let slide = deck.slide(0).unwrap();
     let err = render(&slide, 1280).unwrap_err();
     assert!(
@@ -279,7 +293,7 @@ fn partial_rosoom_render_is_rejected_for_direct_and_editor_import() {
     );
     let import_err =
         shara2e7_core::edit::DeckSession::import(&deck, |s| Ok(render(s, 1280)?.encode_png()?))
-            .expect_err("editor flattening must reject partial rasters");
+            .expect_err("ODP object import must reject partial rasters");
     assert!(
         import_err.to_string().contains("render work limit"),
         "unexpected import error: {import_err}"

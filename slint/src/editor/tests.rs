@@ -329,16 +329,42 @@ fn pointer_drag_and_corner_resize_each_make_one_undo_step() {
 }
 
 #[test]
-fn unsupported_input_preserves_notes_and_visual_content() {
+fn editable_odp_preserves_notes_shapes_and_text() {
     let deck = shara2e7_core::open(include_bytes!("../../../docs/english.odp")).unwrap();
     let (session, flattened) = import_deck(&deck).unwrap();
-    assert!(flattened && !session.is_dirty() && !session.can_undo());
+    assert!(!flattened && !session.is_dirty() && !session.can_undo());
     assert_eq!(session.slide_count(), deck.len());
+    let titles = ["Cities on water", "Venice", "Alexandria"];
+    assert_eq!(session.slide_count(), titles.len());
     for (i, slide) in session.slides().iter().enumerate() {
         assert_eq!(slide.notes, deck.slide(i).unwrap().notes);
-        assert!(
-            matches!(&slide.elements[0].kind, ElementKind::Image{bytes,..} if bytes.starts_with(b"\x89PNG"))
-        );
+        assert_eq!(slide.background, [249, 244, 233, 255]);
+        assert_eq!(slide.elements.len(), 5);
+        let artwork = [
+            (ShapeKind::Ellipse, [231, 120, 68, 255]),
+            (ShapeKind::Rect, [65, 166, 162, 255]),
+            (ShapeKind::Ellipse, [7, 92, 103, 255]),
+        ];
+        for (element, (expected, color)) in slide.elements.iter().zip(artwork) {
+            assert!(
+                matches!(&element.kind, ElementKind::Shape { shape, fill: Some(fill), .. }
+                if *shape == expected && *fill == color)
+            );
+        }
+        for (element, text) in slide.elements[3..]
+            .iter()
+            .zip([titles[i], "A journey along the Mediterranean"])
+        {
+            let ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                paragraphs,
+                ..
+            } = &element.kind
+            else {
+                panic!("expected editable text on slide {i}");
+            };
+            assert_eq!(paragraphs[0].plain_text(), text);
+        }
     }
 }
 
@@ -957,6 +983,32 @@ fn slide_effect_label_follows_navigation_and_language() {
     assert!(ui.invoke_effect_label(1).is_empty());
     ui.invoke_navigate(0);
     assert!(!ui.invoke_effect_label(ui.get_current()).is_empty());
+}
+
+#[test]
+fn custom_show_arabic_input_and_presenter_order() {
+    let ui = window();
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_load_custom(-1);
+    ui.set_custom_name("مختصر".into());
+    ui.set_custom_pages("٣، ١، ٣".into());
+    assert!(ui.invoke_edit_custom("play".into()));
+    ui.invoke_present(false);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_following(), 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_following(), 2);
+    ui.invoke_end_show();
+    ui.invoke_load_custom(0);
+    assert_eq!(ui.get_custom_name(), "مختصر");
+    assert!(ui.invoke_edit_custom("delete".into()));
+    assert_eq!(ui.get_custom_count(), 0);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_load_custom(0);
+    assert_eq!(ui.get_custom_pages(), "3, 1, 3");
 }
 
 #[test]

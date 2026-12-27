@@ -691,6 +691,12 @@ impl ContextP<'_> {
     fn links(&self, n: N, b: Box2, s: &mut Slide, budget: &mut Budget) -> Result<()> {
         for link in n.descendants().filter(|v| v.tag() == "hlinkClick") {
             budget.spend(256)?;
+            let action = link.a("action");
+            if crate::custom_show_id(action).is_some() {
+                budget.spend(action.len())?;
+                s.page.links.push((b, action.to_owned()));
+                continue;
+            }
             let id = link.a("id");
             if let Some(url) = self.rels.ids.get(id).filter(|v| !v.trim().is_empty()) {
                 budget.spend(url.len())?;

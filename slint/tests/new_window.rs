@@ -400,7 +400,7 @@ fn the_system_is_asked_only_after_the_list_of_losses() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
     forget_temporary(&dir);
-    // OpenDocument slides become pictures in a new file.
+    // Conversion to PowerPoint can lose OpenDocument package content.
     let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let (session, _) = shara2e7_slint::import_deck(&deck).unwrap();
     let ui = editor(session, None).unwrap();
@@ -424,7 +424,7 @@ fn the_system_is_asked_only_after_the_list_of_losses() {
             "Save as"
         };
         choose(&ui, entry);
-        assert!(ui.get_losing().contains("become pictures"), "{entry}");
+        assert!(ui.get_losing().contains("Other content"), "{entry}");
         assert_eq!(asked.get(), done, "{entry}");
         // Leaving the list writes nothing.
         press(&ui, &[], Key::Escape);

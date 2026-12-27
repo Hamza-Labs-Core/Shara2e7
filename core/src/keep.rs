@@ -298,6 +298,7 @@ pub(crate) fn build_for(
     let layout = slide::blank_layout(&package.parts, &default)?;
 
     package.away = away.clone();
+    package.shows = session.changed_shows();
 
     // The oldest of equal slides is the one of the file, wherever it is now.
     // The others are copies.
@@ -393,6 +394,17 @@ pub(crate) fn source(deck: &Deck) -> Result<Import> {
     }
     slide::blank_layout(parts, &rels)?;
     Ok(Import::Package)
+}
+
+/// Keep the order of the file, including layouts no slide uses yet.
+pub(crate) fn layout_paths(deck: &Deck) -> Result<Vec<String>> {
+    let parts = deck.parts().context("missing presentation")?;
+    slide::layouts(parts, &relations(parts, PRESENTATION)?)
+}
+
+pub(crate) fn layout_label(deck: &Deck, path: &str) -> Result<String> {
+    let (kind, name) = slide::layout_name(deck.parts().context("missing presentation")?, path)?;
+    Ok(if name.trim().is_empty() { kind } else { name })
 }
 
 /// The layout of one of these kinds, best first, that belongs with `near`.
