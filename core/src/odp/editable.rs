@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Translate ODF objects in paint order. Keep the original page child index
+//! so saving an edited neighbour need not rewrite unfamiliar XML.
+use super::*;
+use crate::edit::{
+    EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
+    MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, Mark, Merged, Ready, Scheme, ShapeKind,
+    SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+};
+
+impl<'a> Styles<'a> {
+    fn inherited(&self, n: N<'a>, key: &str) -> &'a str {
+        n.ancestors()
+            .take(16)
+            .map(|a| self.get(a, key))
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+    }
+
+    fn list_mark(&self, p: N<'a>, para: &mut TextParagraph) {
+        let Some(item) = p.ancestors().find(|n| n.tag() == "list-item") else {
+            return;
+        };
+        if item.children().find(|n| n.tag() == "p") != Some(p) {
+            return;
+        }
+        let lists = item.ancestors().filter(|a| a.tag() == "list");
+        let depth = lists.clone().count().clamp(1, 9);
+        let level = lists
+            .filter_map(|l| self.lookup(l, "list-style", l.a("style-name")))
+            .find_map(|style| {
+                style
+                    .children()
+                    .find(|n| n.is_element() && n.num("level", 1.) as usize == depth)
+            });
+        let mark = if let Some(fmt) = level.filter(|n| n.tag() == "list-level-style-number") {
+            let scheme = match fmt.a("num-suffix") {
+                ")" if fmt.a("num-prefix") == "(" => "arabicParenBoth",
+                ")" => "arabicParenR",
+                "" => "arabicPlain",
+                _ => "arabicPeriod",
+            };
+            let first = !item.prev_siblings().skip(1).any(|s| s.tag() == "list-item");
+            let start = item
+                .a("start-value")
+                .parse()
+                .ok()
+                .or_else(|| first.then(|| fmt.num("start-value", 1.).clamp(1., 32767.) as u16));
+            Mark::Number(Scheme::find(scheme).unwrap(), start)
+        } else {
+            Mark::Sign(
+                level
+                    .and_then(|l| l.a("bullet-char").chars().next())
+                    .unwrap_or('•'),
+            )
+        };
+        para.list.set_level((depth - 1) as u8);
+        para.list.set(mark, para.runs[0].font_size);
+    }
+
+    fn paragraphs(&self, n: N<'a>, remaining: &mut usize) -> Result<Vec<TextParagraph>> {
+        let mut out = vec![];
+        for p in n.descendants().filter(|p| matches!(p.tag(), "p" | "h")) {
+            ensure!(out.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
+            let rtl = p
+                .ancestors()
+                .take(16)
+                .find_map(
+                    |a| match (self.get(a, "writing-mode"), self.get(a, "direction")) {
+                        (mode, _) if mode.starts_with("rl") => Some(true),
+                        (mode, _) if mode.starts_with("lr") => Some(false),
+                        (_, "rtl") => Some(true),
+                        (_, "ltr") => Some(false),
+                        _ => None,
+                    },
+                )
+                .unwrap_or_else(|| {
+                    content(p)
+                        .chars()
+                        .any(|c| ('\u{590}'..='\u{8ff}').contains(&c))
+                });
+            let mut para = TextParagraph::plain("", 24., rtl);
+            para.align = match self.inherited(p, "text-align") {
+                "right" => TextAlign::Right,
+                "left" => TextAlign::Left,
+                "center" => TextAlign::Center,
+                "justify" => TextAlign::Justify,
+                "end" if rtl => TextAlign::Left,
+                "end" => TextAlign::Right,
+                _ => para.align,
+            };
+            for t in p
+                .descendants()
+                .filter(|t| t.is_text() || matches!(t.tag(), "s" | "tab" | "line-break"))
+            {
+                let text = match t.tag() {
+                    "s" => " ".repeat(t.num("c", 1.).clamp(1., 1024.) as usize),
+                    "tab" => "\t".into(),
+                    "line-break" => "\u{b}".into(),
+                    _ => t.text().unwrap_or("").to_owned(),
+                };
+                *remaining = remaining
+                    .checked_sub(text.len())
+                    .context("deck text budget exceeded")?;
+                let parent = t.parent().unwrap_or(p);
+                let prop = |key| self.inherited(parent, key);
+                let script = |key, complex| {
+                    if rtl && !prop(complex).is_empty() {
+                        prop(complex)
+                    } else {
+                        prop(key)
+                    }
+                };
+                let size = dim(script("font-size", "font-size-complex"));
+                let mut run = TextRun::plain(text, if size > 0. { size.min(512.) } else { 24. });
+                run.bold = script("font-weight", "font-weight-complex") == "bold";
+                run.italic = script("font-style", "font-style-complex") == "italic";
+                run.color = hex(prop("color")).unwrap_or([0, 0, 0, 255]);
+                run.underline = !matches!(prop("text-underline-style"), "" | "none");
+                run.strike = !matches!(prop("text-line-through-style"), "" | "none");
+                let font = |family, name| {
+                    [prop(family), prop(name)]
+                        .into_iter()
+                        .find(|s| !s.is_empty() && s.len() < 256)
+                        .map(|s| Arc::from(s.trim_matches('\'')))
+                };
+                run.font.latin = font("font-family", "font-name");
+                run.font.arabic = font("font-family-complex", "font-name-complex");
+                if para.runs[0].text.is_empty() {
+                    para.runs[0] = run
+                } else {
+                    ensure!(para.runs.len() < MAX_RUNS_PER_PARAGRAPH, "run limit");
+                    para.runs.push(run);
+                }
+            }
+            self.list_mark(p, &mut para);
+            out.push(para);
+        }
+        Ok(out)
+    }
+
+    fn table(&self, t: N<'a>, b: Box2, remaining: &mut usize) -> Result<Option<ElementKind>> {
+        let mut widths = vec![];
+        for col in t.children().filter(|n| n.tag() == "table-column") {
+            let repeat = col.num("number-columns-repeated", 1.).clamp(1., 65.) as usize;
+            if widths.len() + repeat > 64 {
+                return Ok(None);
+            }
+            widths.extend(std::iter::repeat_n(
+                dim(self.get(col, "column-width")),
+                repeat,
+            ));
+        }
+        let mut rows = vec![];
+        let mut above = [0; 64];
+        for r in t
+            .children()
+            .filter(|n| n.tag() == "table-row")
+            .flat_map(|r| {
+                std::iter::repeat_n(
+                    r,
+                    r.num("number-rows-repeated", 1.).clamp(1., 257.) as usize,
+                )
+            })
+        {
+            if rows.len() >= 256 {
+                return Ok(None);
+            }
+            let mut cells = vec![];
+            let mut before = 0;
+            for c in r
+                .children()
+                .filter(|n| matches!(n.tag(), "table-cell" | "covered-table-cell"))
+            {
+                for _ in 0..c.num("number-columns-repeated", 1.).clamp(1., 65.) as usize {
+                    let j = cells.len();
+                    if j >= 64 {
+                        return Ok(None);
+                    }
+                    let mut cell = TableCell::text("", false);
+                    if c.tag() == "covered-table-cell" {
+                        cell.merged = if before > j {
+                            Merged::Before
+                        } else if above[j] > rows.len() {
+                            Merged::Above
+                        } else {
+                            return Ok(None);
+                        };
+                    } else {
+                        before = j + c.num("number-columns-spanned", 1.).clamp(1., 64.) as usize;
+                        above[j..before.min(64)].fill(
+                            rows.len() + c.num("number-rows-spanned", 1.).clamp(1., 256.) as usize,
+                        );
+                        cell.fill = hex(self.get(c, "background-color"));
+                        let paragraphs = self.paragraphs(c, remaining)?;
+                        if !paragraphs.is_empty() {
+                            cell.paragraphs = paragraphs
+                        }
+                    }
+                    cells.push(cell);
+                }
+            }
+            if cells.is_empty() {
+                return Ok(None);
+            }
+            if widths.is_empty() {
+                widths.resize(cells.len(), 0.)
+            }
+            if cells.len() != widths.len() {
+                return Ok(None);
+            }
+            rows.push(TableRow {
+                origin: Default::default(),
+                height: dim(self.get(r, "row-height")),
+                cells,
+            });
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let w = b.w / widths.len() as f32;
+        let h = b.h / rows.len() as f32;
+        for width in &mut widths {
+            if *width <= 0. {
+                *width = w
+            }
+        }
+        for row in &mut rows {
+            if row.height <= 0. {
+                row.height = h
+            }
+        }
+        Ok(Some(ElementKind::Table {
+            style: Default::default(),
+            rtl: self.inherited(t, "writing-mode").starts_with("rl"),
+            col_widths: widths,
+            rows,
+        }))
+    }
+}
+
+impl<'a> Styles<'a> {
+    fn shape_kind(n: N<'a>) -> Option<ShapeKind> {
+        Some(match n.tag() {
+            "frame" if n.child("text-box").is_element() || n.child("p").is_element() => {
+                ShapeKind::TextBox
+            }
+            "rect" if dim(n.a("corner-radius")) > 0. => ShapeKind::RoundRect,
+            "rect" => ShapeKind::Rect,
+            "ellipse" | "circle" => ShapeKind::Ellipse,
+            "line" => ShapeKind::Line,
+            "custom-shape" => {
+                let id = match n
+                    .child("enhanced-geometry")
+                    .a("type")
+                    .trim_start_matches("ooxml-")
+                {
+                    "rectangle" => "rect",
+                    "round-rectangle" => "roundRect",
+                    "right-arrow" => "rightArrow",
+                    "left-arrow" => "leftArrow",
+                    "isosceles-triangle" => "triangle",
+                    "circle" => "ellipse",
+                    v => v,
+                };
+                ShapeKind::of(Ready::find(id)?, false)
+            }
+            _ => return None,
+        })
+    }
+
+    fn native(&self, n: N<'a>, b: Box2, remaining: &mut usize) -> Result<Option<ElementKind>> {
+        let table = n.child("table");
+        if table.is_element() {
+            return self.table(table, b, remaining);
+        }
+        let Some(shape) = Self::shape_kind(n) else {
+            return Ok(None);
+        };
+        let prop = |k| self.get(n, k);
+        let mut fill =
+            hex(prop("fill-color")).filter(|_| prop("fill") != "none" && shape != ShapeKind::Line);
+        if let Some(c) = &mut fill
+            && let Some(opacity) = prop("opacity").strip_suffix('%')
+        {
+            c[3] = (number(opacity, 100.).clamp(0., 100.) * 2.55).round() as u8;
+        }
+        let stroke = hex(prop("stroke-color"))
+            .or_else(|| (shape == ShapeKind::Line).then_some(INK))
+            .filter(|_| prop("stroke") != "none")
+            .map(|c| (c, dim(prop("stroke-width")).clamp(1., 256.)));
+        Ok(Some(ElementKind::Shape {
+            shape,
+            fill,
+            stroke,
+            paragraphs: self.paragraphs(n, remaining)?,
+        }))
+    }
+}
+
+impl OdpSource {
+    pub(crate) fn editable(
+        &self,
+        index: usize,
+        mut slide: EditableSlide,
+        media: &mut ppt::Media,
+        remaining: &mut usize,
+        raster: &impl Fn(&Slide) -> Result<Vec<u8>>,
+    ) -> Result<Option<EditableSlide>> {
+        let mut pictures = paint::Pictures::default();
+        let mut budget = Budget::for_slide(&mut pictures);
+        let doc = xml(&self.parts, "content.xml", &mut budget)?;
+        let styles = xml(&self.parts, "styles.xml", &mut budget)?;
+        let lookup = build_styles(&doc, &styles);
+        let page = doc
+            .root_element()
+            .find("presentation")
+            .children()
+            .filter(|n| n.tag() == "page")
+            .nth(index)
+            .context("missing ODP slide")?;
+        let master = lookup
+            .lookup(styles.root(), "master-page", page.a("master-page-name"))
+            .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
+            .unwrap_or(doc.root());
+        let bg = if lookup.get(page, "fill").is_empty() && lookup.get(page, "fill-color").is_empty()
+        {
+            master
+        } else {
+            page
+        };
+        if lookup.get(bg, "fill") != "none"
+            && let Some(color) = hex(lookup.get(bg, "fill-color"))
+        {
+            slide.background = color
+        }
+        for layer in [master, page].into_iter().filter(Node::is_element) {
+            if layer == master
+                && matches!(
+                    lookup.get(page, "background-objects-visible"),
+                    "false" | "0"
+                )
+            {
+                continue;
+            }
+            for (i, n) in layer.children().filter(Node::is_element).enumerate() {
+                if n.tag() == "notes" || n.yes("placeholder") {
+                    continue;
+                }
+                let mut b = lookup.bounds(n, layer);
+                let mut flip = crate::edit::Flip::default();
+                if n.tag() == "line" {
+                    let [x, y, u, v] = ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)));
+                    b = Box2::new(
+                        x.min(u),
+                        y.min(v),
+                        (u - x).abs().max(1.),
+                        (v - y).abs().max(1.),
+                    );
+                    flip.down = (x > u) != (y > v);
+                }
+                if matches!(n.tag(), "g" | "a") {
+                    let mut union: Option<Box2> = None;
+                    for child in n.descendants().skip(1).filter(Node::is_element) {
+                        let r = lookup.bounds(child, n);
+                        if r.w > 0. && r.h > 0. {
+                            union = Some(if let Some(a) = union {
+                                let (x, y) = (a.x.min(r.x), a.y.min(r.y));
+                                Box2::new(
+                                    x,
+                                    y,
+                                    (a.x + a.w).max(r.x + r.w) - x,
+                                    (a.y + a.h).max(r.y + r.h) - y,
+                                )
+                            } else {
+                                r
+                            });
+                        }
+                    }
+                    if let Some(rect) = union {
+                        b = rect
+                    }
+                }
+                if b.w <= 0. || b.h <= 0. {
+                    continue;
+                }
+                if slide.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
+                    return Ok(None);
+                }
+                let t = transform(n.a("transform"));
+                let (cx, cy) = point(t, (b.x + b.w / 2., b.y + b.h / 2.));
+                let w = b.w * t.sx.hypot(t.ky);
+                let h = b.h * t.sy.hypot(t.kx);
+                let mut bounds = Box2::new(cx - w / 2., cy - h / 2., w, h);
+                let info = crate::edit::ObjectInfo {
+                    name: (!n.a("name").is_empty()).then(|| n.a("name").into()),
+                    description: n.child("desc").text().unwrap_or("").into(),
+                    title: n.child("title").text().unwrap_or("").into(),
+                    ..Default::default()
+                };
+                let alt = if info.description.is_empty() {
+                    info.title.clone()
+                } else {
+                    info.description.clone()
+                };
+                let image = |format, bytes| ElementKind::Image {
+                    format,
+                    bytes,
+                    alt: if alt.len() <= MAX_ALT_TEXT_BYTES {
+                        alt.clone()
+                    } else {
+                        String::new()
+                    },
+                    crop: Default::default(),
+                    effects: Default::default(),
+                    lock_ratio: true,
+                };
+                let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
+                let kind = if let Some((format, bytes)) = n
+                    .children()
+                    .filter(|c| c.tag() == "image")
+                    .filter_map(|c| resolve("content.xml", c.a("href")))
+                    .find_map(|key| media.picture(&self.parts, &key))
+                {
+                    image(format, bytes)
+                } else if let Some(kind) = lookup.native(n, b, remaining)? {
+                    kind
+                } else {
+                    // Render only this object, in its own local coordinates.
+                    rotation_deg = 0.;
+                    if let Some(rect) = usvg::tiny_skia_path::Rect::from_xywh(b.x, b.y, b.w, b.h)
+                        .and_then(|r| r.transform(t))
+                    {
+                        bounds = Box2::new(rect.left(), rect.top(), rect.width(), rect.height());
+                    }
+                    let mut art = Slide::new(bounds.w.max(1.), bounds.h.max(1.), false)?;
+                    lookup.draw(
+                        layer,
+                        std::iter::once(n),
+                        &mut art,
+                        &self.parts,
+                        &mut vec![],
+                        &mut budget,
+                        0,
+                        Transform::identity(),
+                    )?;
+                    // The object has its own display list. Check its budget
+                    // before a placeholder or raster can hide missing artwork.
+                    budget.finalize(&mut art);
+                    ensure!(!art.truncated, "incomplete ODP object");
+                    if art.page.items.is_empty() {
+                        art.page.items.push(Item::Placeholder {
+                            bounds,
+                            reference: n.tag().into(),
+                        })
+                    }
+                    apply(
+                        &mut art,
+                        0,
+                        0,
+                        Transform::from_translate(-bounds.x, -bounds.y),
+                    );
+                    crate::fonts::wait_for_fonts();
+                    let png = raster(&art)?;
+                    budget.spend(png.len())?;
+                    image(ImageFormat::Png, png.into())
+                };
+                slide.elements.push(SlideElement {
+                    odp_node: Some(if layer == master {
+                        Object::Master
+                    } else {
+                        Object::Page(i)
+                    }),
+                    id: 0,
+                    bounds,
+                    flip,
+                    rotation_deg,
+                    kind,
+                    info,
+                    footer: None,
+                    starter: None,
+                    title: false,
+                    connector: None,
+                    appearance: Default::default(),
+                    text_frame: Default::default(),
+                    groups: vec![],
+                    group_info: vec![],
+                    origin: Default::default(),
+                    keep_look: false,
+                });
+            }
+        }
+        Ok(Some(slide))
+    }
+}

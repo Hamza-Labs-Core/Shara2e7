@@ -60,11 +60,28 @@ fn a_file_written_by_the_app_loses_nothing() {
 }
 
 #[test]
+fn fallback_writes_back_the_placeholders_it_reports_as_kept() {
+    use shara2e7_core::write::write_pptx_bytes;
+    let package = Package::plain();
+    let session = package.import_apart();
+    let saved = Package::read(&write_pptx_bytes(&session).unwrap());
+    for (path, role) in [
+        (S1, r#"<p:ph type="ctrTitle"/>"#),
+        (S1, r#"<p:ph type="subTitle" idx="1"/>"#),
+        (S2, r#"<p:ph type="title"/>"#),
+        (S2, r#"<p:ph type="body" idx="1"/>"#),
+    ] {
+        assert!(saved.text(path).contains(role), "{role}");
+    }
+    assert!(saved.import_apart().losses().is_empty());
+}
+
+#[test]
 fn title_roles_survive_rebuilding_a_slide() {
     for kind in ["title", "ctrTitle"] {
         let package = Package::plain().swap(
             S1,
-            r#"<p:ph type="title"/>"#,
+            r#"<p:ph type="ctrTitle"/>"#,
             &format!(r#"<p:ph type="{kind}"/>"#),
         );
         let package = package.swap(
@@ -172,11 +189,20 @@ fn each_kind_of_content_is_named_with_its_slide() {
         &[(Comments, &[1])],
     );
     check(
-        "body placeholder",
+        "placeholder with unsupported orientation",
         p().swap(
             S1,
-            "<p:nvPr/></p:nvSpPr>",
-            r#"<p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>"#,
+            r#"<p:ph type="ctrTitle"/>"#,
+            r#"<p:ph type="ctrTitle" orient="vert"/>"#,
+        ),
+        &[(Placeholders, &[1])],
+    );
+    check(
+        "body placeholder without an index",
+        p().swap(
+            S1,
+            r#"<p:ph type="subTitle" idx="1"/>"#,
+            r#"<p:ph type="body"/>"#,
         ),
         &[(Placeholders, &[1])],
     );
@@ -557,13 +583,12 @@ fn slides_keep_their_losses_when_they_move() {
 }
 
 #[test]
-fn an_opendocument_file_says_that_its_slides_become_pictures() {
+fn editable_opendocument_slides_do_not_report_picture_loss() {
     package::fonts();
     let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let (session, _) = DeckSession::import(&deck, |_| Ok(package::png())).unwrap();
     let losses = session.losses();
-    assert_eq!(losses[0].kind, LossKind::Picture);
-    assert_eq!(losses[0].slides.len(), deck.len());
+    assert!(!losses.iter().any(|l| l.kind == LossKind::Picture));
     assert!(losses.iter().any(|l| l.kind == LossKind::Other));
 }
 

@@ -262,6 +262,7 @@ pub(super) struct Package<'a> {
     pub(super) lost: Vec<Lost>,
     /// The slides somebody has moved, by their part.
     pub(super) moved: HashSet<String>,
+    pub(super) shows: Option<Vec<crate::edit::CustomShow>>,
     pub(super) edited_sections: Option<Vec<crate::edit::Section>>,
     pub(super) remarks: Vec<super::comments::Remarks>,
 }
@@ -309,6 +310,7 @@ impl<'a> Package<'a> {
             slide: None,
             lost: vec![],
             moved: HashSet::new(),
+            shows: None,
             edited_sections: None,
             remarks: vec![],
         })
@@ -752,6 +754,7 @@ impl<'a> Package<'a> {
             .filter(|n| n.tag() == "sldId")
             .map(|n| plain(n, "id").to_owned())
             .collect();
+        let mut slide_ids = vec![];
         let mut fresh = String::from("<p:sldIdLst>");
         let mut order = vec![];
         for part in slides {
@@ -766,6 +769,7 @@ impl<'a> Package<'a> {
             });
             let id = link(rels, "slide", part);
             let _ = write!(fresh, r#"<p:sldId id="{number}" r:id="{}"/>"#, escape(&id));
+            slide_ids.push(id);
             order.push(number);
         }
         fresh.push_str("</p:sldIdLst>");
@@ -793,7 +797,12 @@ impl<'a> Package<'a> {
             if self.edited_sections.is_none() {
                 sections(&mut patch, root, &old, &order, &moved);
             }
-            for show in root.child("custShowLst").children() {
+        }
+        let list = root.child("custShowLst");
+        if let Some(shows) = &self.shows {
+            custom_shows(&mut patch, root, shows, &slide_ids);
+        } else if !gone.is_empty() {
+            for show in list.children() {
                 for slide in show.child("sldLst").children().filter(Node::is_element) {
                     if gone.contains(&rid(slide)) {
                         patch.remove(slide);
@@ -920,6 +929,78 @@ const AFTER_SLIDES: &[&str] = &[
     "modifyVerifier",
     "extLst",
 ];
+
+// Preserve extension lists and untouched markup from the source presentation.
+fn custom_shows(patch: &mut Patch, root: N, shows: &[crate::edit::CustomShow], ids: &[String]) {
+    let list = root.child("custShowLst");
+    if shows.is_empty() {
+        if list.is_element() {
+            patch.remove(list);
+        }
+        return;
+    }
+    let mut existing: HashMap<u32, _> = list
+        .children()
+        .filter(|n| n.tag() == "custShow")
+        .filter_map(|n| Some((plain(n, "id").parse().ok()?, n)))
+        .collect();
+    let mut added = String::new();
+    for show in shows {
+        let original = existing.remove(&show.id);
+        if let Some(n) = original {
+            if plain(n, "name") != show.name {
+                patch.attr(n, "name", Some(&show.name));
+            }
+            let members = n.child("sldLst");
+            if members.is_element()
+                && members
+                    .children()
+                    .filter(|v| v.tag() == "sld")
+                    .filter_map(|v| rel_ids(v).next().map(|pair| pair.1))
+                    .eq(show.slides.iter().map(|i| ids[*i].as_str()))
+            {
+                continue;
+            }
+        }
+        let mut members = String::from("<p:sldLst>");
+        for i in &show.slides {
+            let _ = write!(members, r#"<p:sld r:id="{}"/>"#, escape(&ids[*i]));
+        }
+        members.push_str("</p:sldLst>");
+        if let Some(n) = original {
+            let old = n.child("sldLst");
+            if old.is_element() {
+                patch.replace(old.range(), members);
+            } else {
+                patch.insert(n, &["extLst"], &members);
+            }
+        } else {
+            let _ = write!(
+                added,
+                r#"<p:custShow name="{}" id="{}">{members}</p:custShow>"#,
+                escape(&show.name),
+                show.id
+            );
+        }
+    }
+    for old in existing.into_values() {
+        patch.remove(old);
+    }
+    if !added.is_empty() {
+        if list.is_element() {
+            patch.append(list, &added);
+        } else {
+            patch.insert(
+                root,
+                &AFTER_SLIDES[5..],
+                &format!("<p:custShowLst>{added}</p:custShowLst>"),
+            );
+        }
+    }
+    if root.lookup_namespace_uri(Some("p")).is_none() {
+        patch.declare(root, Some("p"), NS_P);
+    }
+}
 
 /// The attributes that name a relationship.
 pub(super) fn rel_ids<'a>(n: N<'a>) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str)> {

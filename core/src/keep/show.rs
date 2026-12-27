@@ -242,16 +242,6 @@ impl Deck {
         effects.transition || !effects.targets.is_empty() || advance(root).is_some()
     }
 
-    pub(crate) fn has_custom_show(&self, id: u32) -> bool {
-        self.parts()
-            .and_then(|parts| parse(parts, PRESENTATION).ok())
-            .is_some_and(|doc| {
-                doc.root_element()
-                    .child("custShowLst")
-                    .children()
-                    .any(|n| n.tag() == "custShow" && plain(n, "id").parse() == Ok(id))
-            })
-    }
     pub fn click_advances(&self, i: usize) -> bool {
         let DeckSource::Pptx(src) = &self.inner.source else {
             return true;
@@ -278,34 +268,61 @@ impl Deck {
         let doc = parse(src.parts(), src.slides.get(i)?.as_ref()?).ok()?;
         advance(doc.root_element())
     }
+    pub fn custom_shows(&self) -> Vec<crate::edit::CustomShow> {
+        let DeckSource::Pptx(src) = &self.inner.source else {
+            return vec![];
+        };
+        let Ok(doc) = parse(src.parts(), PRESENTATION) else {
+            return vec![];
+        };
+        let list = doc.root_element().child("custShowLst");
+        if !list.is_element() {
+            return vec![];
+        }
+        let Ok(rels) = relations(src.parts(), PRESENTATION) else {
+            return vec![];
+        };
+        let positions: std::collections::HashMap<_, _> = src
+            .slides
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| Some((p.as_ref()?, i)))
+            .collect();
+        let indices: std::collections::HashMap<_, _> = rels
+            .iter()
+            .filter_map(|r| Some((r.id.as_str(), *positions.get(r.part.as_ref()?)?)))
+            .collect();
+        list.children()
+            .filter(|n| n.tag() == "custShow")
+            .filter_map(|n| {
+                Some(crate::edit::CustomShow {
+                    id: plain(n, "id").parse().ok()?,
+                    name: plain(n, "name").to_owned(),
+                    slides: n
+                        .child("sldLst")
+                        .children()
+                        .filter(|v| v.tag() == "sld")
+                        .filter_map(|v| indices.get(rel_ids(v).next()?.1).copied())
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn custom_order(&self, id: u32) -> Option<Vec<usize>> {
+        let show = self.custom_shows().into_iter().find(|s| s.id == id)?;
+        Some(
+            show.slides
+                .into_iter()
+                .filter(|i| !self.is_hidden(*i))
+                .collect(),
+        )
+    }
+
     pub fn show_order(&self) -> Vec<usize> {
         let settings = self.show_settings();
-        if let Some(id) = settings.custom
-            && let DeckSource::Pptx(src) = &self.inner.source
-            && let Ok(doc) = parse(src.parts(), PRESENTATION)
-            && let Ok(rels) = relations(src.parts(), PRESENTATION)
-            && let Some(list) = doc
-                .root_element()
-                .child("custShowLst")
-                .children()
-                .find(|n| n.tag() == "custShow" && plain(*n, "id").parse() == Ok(id))
-        {
-            let positions: std::collections::HashMap<_, _> = src
-                .slides
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| Some((p.as_ref()?, i)))
-                .collect();
-            let indices: std::collections::HashMap<_, _> = rels
-                .iter()
-                .filter_map(|r| Some((r.id.as_str(), *positions.get(r.part.as_ref()?)?)))
-                .collect();
-            return list
-                .child("sldLst")
-                .children()
-                .filter_map(|n| indices.get(rel_ids(n).next()?.1).copied())
-                .filter(|i| !self.is_hidden(*i))
-                .collect();
+        if let Some(order) = settings.custom.and_then(|id| self.custom_order(id)) {
+            return order;
         }
         let (start, end) = settings.range.unwrap_or((1, self.len()));
         (start.saturating_sub(1)..end.min(self.len()))

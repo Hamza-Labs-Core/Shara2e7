@@ -375,7 +375,9 @@ impl<'a> Reader<'a> {
                 no_handles: locks.yes("noAdjustHandles"),
             }),
             kind,
+            odp_node: None,
             keep_look: false,
+            starter: None,
             appearance: Default::default(),
             connector: if n.tag() == "cxnSp" && !hidden {
                 Ready::read(n.child("spPr").child("prstGeom"))

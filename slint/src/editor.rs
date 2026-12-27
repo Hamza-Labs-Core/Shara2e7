@@ -1408,6 +1408,38 @@ fn editor_internal(
             });
         }};
     }
+    let layouts = state.clone();
+    let weak = ui.as_weak();
+    ui.on_load_layouts(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        match layouts.borrow().deck.layout_names() {
+            Ok(names) => {
+                let fallback = if ui.get_ui_rtl() {
+                    "تخطيط"
+                } else {
+                    "Layout"
+                };
+                let labels = names.iter().enumerate().map(|(i, name)| {
+                    let label = if name.is_empty() { fallback } else { name };
+                    slint::SharedString::from(format!("{}. {label}", i + 1))
+                });
+                ui.set_file_layouts(slint::ModelRc::new(slint::VecModel::from_iter(labels)));
+            }
+            Err(_) => {
+                ui.set_file_layouts(Default::default());
+                tracing::warn!("could not read presentation layouts");
+            }
+        }
+    });
+    bind!(on_insert_layout, true, |s, ui, index| {
+        let rtl = ui.get_ui_rtl();
+        let at = s.deck.add_from_layout(s.index, index as usize, rtl)?;
+        tracing::info!(index, rtl, "inserted slide from presentation layout");
+        s.select_slide(at);
+        Ok(())
+    });
     bind!(on_section_action, true, |s, ui, action, index, name| {
         use crate::SectionAction::*;
         let i = index as usize;
