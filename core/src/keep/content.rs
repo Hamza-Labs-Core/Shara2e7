@@ -1277,5 +1277,178 @@ pub(super) fn decorate(
             patch.insert(pr, &AFTER_LINE, &xml);
         }
     }
+    effects(&mut patch, object, look.effects);
     Ok(patch.finish(object.range()))
+}
+
+const AFTER_WARP: &[&str] = &[
+    "noAutofit",
+    "normAutofit",
+    "spAutoFit",
+    "scene3d",
+    "sp3d",
+    "flatTx",
+    "extLst",
+];
+
+pub(super) fn restore_effects(text: &str, object: N, fx: &crate::edit::OriginalEffects) -> String {
+    let mut patch = Patch::new(text);
+    let body = object.child("txBody");
+    if !fx.shape.is_empty() {
+        patch.insert(object.child("spPr"), &["extLst"], &fx.shape);
+    }
+    let bp = body.child("bodyPr");
+    if bp.is_element() && !fx.body.is_empty() {
+        patch.insert(bp, AFTER_WARP, &fx.body);
+    }
+    if bp.is_element() && !fx.depth.is_empty() {
+        patch.insert(bp, &["extLst"], &fx.depth);
+    }
+    if body.is_element() {
+        for (pr, xml) in body
+            .descendants()
+            .filter(|n| n.tag() == "rPr")
+            .zip(&fx.runs)
+        {
+            if !xml.is_empty() {
+                for child in pr.children().filter(|c| PAINTS.contains(&c.tag())) {
+                    patch.remove(child);
+                }
+                patch.insert(pr, AFTER_TEXT_PAINT, xml);
+            }
+        }
+    }
+    patch.finish(object.range())
+}
+
+fn change_list(patch: &mut Patch, pr: N, choices: [Option<usize>; 6]) {
+    let list = pr.child("effectLst");
+    let mut added = String::new();
+    // DrawingML orders the glow before shadows, reflection and soft edges.
+    for (i, tag, later) in [
+        (
+            1,
+            "glow",
+            &[
+                "innerShdw",
+                "outerShdw",
+                "prstShdw",
+                "reflection",
+                "softEdge",
+            ][..],
+        ),
+        (0, "outerShdw", &["reflection", "softEdge"][..]),
+        (2, "reflection", &["softEdge"][..]),
+        (3, "softEdge", &[][..]),
+    ] {
+        let Some(value) = choices[i] else { continue };
+        if list.is_element() {
+            for old in list.children().filter(|c| {
+                c.tag() == tag || (i == 0 && matches!(c.tag(), "innerShdw" | "prstShdw"))
+            }) {
+                patch.remove(old);
+            }
+        }
+        if value == 0 {
+            continue;
+        }
+        let radius = value * 50800;
+        let xml = match i {
+            0 => format!(
+                r#"<a:outerShdw blurRad="{radius}" dist="{radius}" dir="2700000" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="42000"/></a:srgbClr></a:outerShdw>"#
+            ),
+            1 => format!(
+                r#"<a:glow rad="{radius}"><a:srgbClr val="38BDF8"><a:alpha val="80000"/></a:srgbClr></a:glow>"#
+            ),
+            2 => format!(
+                r#"<a:reflection stA="{}" endA="0" endPos="65000" dist="25400" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>"#,
+                value * 30000
+            ),
+            _ => format!(r#"<a:softEdge rad="{radius}"/>"#),
+        };
+        if list.is_element() {
+            patch.insert(list, later, &xml);
+        } else {
+            added.push_str(&xml);
+        }
+    }
+    if !list.is_element() && choices[..4].iter().any(Option::is_some) {
+        let xml = format!("<a:effectLst>{added}</a:effectLst>");
+        let dag = pr.child("effectDag");
+        if dag.is_element() {
+            patch.replace(dag.range(), xml);
+        } else {
+            patch.insert(pr, &["scene3d", "sp3d", "extLst"], &xml);
+        }
+    }
+}
+
+fn effects(patch: &mut Patch, object: N, choices: [Option<usize>; 6]) {
+    let body = object.child("txBody");
+    let pr = object.child("spPr");
+    if choices[..4].iter().any(Option::is_some) {
+        let mut targeted = false;
+        if body.is_element() {
+            for props in body.descendants().filter(|n| {
+                matches!(n.tag(), "rPr" | "defRPr")
+                    && n.child("effectLst").is_element()
+                    && n.child("effectLst").children().any(|c| c.is_element())
+            }) {
+                change_list(patch, props, choices);
+                targeted = true;
+            }
+        }
+        if !targeted
+            || (pr.child("effectLst").is_element()
+                && pr.child("effectLst").children().any(|c| c.is_element()))
+        {
+            change_list(patch, pr, choices);
+        }
+    }
+    if !body.is_element() {
+        return;
+    }
+    if let Some(i) = choices[5] {
+        let kind = ["textNoShape", "textArchUp", "textArchDown", "textWave1"][i];
+        let bp = body.child("bodyPr");
+        let xml = format!(r#"<a:prstTxWarp prst="{kind}"><a:avLst/></a:prstTxWarp>"#);
+        let old = bp.child("prstTxWarp");
+        if old.is_element() {
+            patch.replace(old.range(), xml);
+        } else if bp.is_element() {
+            patch.insert(bp, AFTER_WARP, &xml);
+        } else {
+            patch.insert(
+                body,
+                &["lstStyle", "p"],
+                &format!("<a:bodyPr>{xml}</a:bodyPr>"),
+            );
+        }
+    }
+    if let Some(i) = choices[4] {
+        let (ink, edge) = [("202020", ""), ("38BDF8", "123A72"), ("FFCA45", "92400E")][i];
+        let line = if edge.is_empty() {
+            "<a:ln><a:noFill/></a:ln>".to_owned()
+        } else {
+            format!(r#"<a:ln w="9525"><a:solidFill><a:srgbClr val="{edge}"/></a:solidFill></a:ln>"#)
+        };
+        let paint = format!(r#"<a:solidFill><a:srgbClr val="{ink}"/></a:solidFill>"#);
+        for run in body
+            .descendants()
+            .filter(|n| matches!(n.tag(), "r" | "fld"))
+        {
+            let props = run.child("rPr");
+            if !props.is_element() {
+                patch.insert(run, &["pPr", "t"], &format!("<a:rPr>{line}{paint}</a:rPr>"));
+                continue;
+            }
+            for c in props
+                .children()
+                .filter(|c| c.tag() == "ln" || PAINTS.contains(&c.tag()))
+            {
+                patch.remove(c);
+            }
+            patch.insert(props, AFTER_TEXT_PAINT, &format!("{line}{paint}"));
+        }
+    }
 }

@@ -337,8 +337,22 @@ impl<'a> Reader<'a> {
             text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
+                has_3d: n
+                    .descendants()
+                    .any(|c| matches!(c.tag(), "scene3d" | "sp3d")),
                 preserved_effect: n.descendants().any(|child| match child.tag() {
-                    "effectLst" => child.children().any(|c| c.is_element()),
+                    "effectLst" => child.children().any(|c| {
+                        c.is_element()
+                            && !matches!(
+                                c.tag(),
+                                "glow"
+                                    | "innerShdw"
+                                    | "outerShdw"
+                                    | "prstShdw"
+                                    | "reflection"
+                                    | "softEdge"
+                            )
+                    }),
                     "effectDag" | "scene3d" | "sp3d" => true,
                     _ => false,
                 }),

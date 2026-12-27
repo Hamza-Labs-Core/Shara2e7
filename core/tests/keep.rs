@@ -1054,7 +1054,7 @@ fn alternate_slide_prefix_preserves_effects_when_editing_a_neighbor() {
     let effect = shape(
         2,
         [10, 10, 120, 60],
-        r#"<a:effectLst><a:glow rad="12700"><a:srgbClr val="ABCDEF"/></a:glow></a:effectLst>"#,
+        r#"<a:effectLst><a:blur rad="9525"/><a:glow rad="12700"><a:srgbClr val="ABCDEF"/></a:glow></a:effectLst>"#,
         "",
     );
     let mut parts = file(&[Page {

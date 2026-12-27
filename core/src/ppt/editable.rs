@@ -298,6 +298,14 @@ pub(super) fn crop_of(cut: N) -> Crop {
 }
 
 fn unsupported(n: N, theme: &Theme) -> bool {
+    if n.ancestors()
+        .any(|p| matches!(p.tag(), "effectLst" | "scene3d" | "sp3d" | "prstTxWarp"))
+        || n.parent().is_some_and(|p| {
+            matches!(p.tag(), "rPr" | "defRPr") && matches!(n.tag(), "ln" | "gradFill" | "noFill")
+        })
+    {
+        return false;
+    }
     match n.tag() {
         "solidFill" | "highlight" => {
             theme.color(n).is_none()
@@ -336,7 +344,6 @@ fn unsupported(n: N, theme: &Theme) -> bool {
                     )
                 })
         }
-        "effectLst" => n.children().any(|c| c.is_element()),
         "ln" => {
             !matches!(n.a("cap"), "" | "flat")
                 || !matches!(n.a("cmpd"), "" | "sng")
@@ -361,17 +368,19 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         "pic" => {
             let pr = n.child("spPr");
             !matches!(pr.child("prstGeom").a("prst"), "" | "rect" | "ellipse")
-                || pr
-                    .children()
-                    .filter(Node::is_element)
-                    .any(|c| !matches!(c.tag(), "xfrm" | "prstGeom" | "ln"))
+                || pr.children().filter(Node::is_element).any(|c| {
+                    !matches!(
+                        c.tag(),
+                        "xfrm" | "prstGeom" | "ln" | "effectLst" | "scene3d" | "sp3d"
+                    )
+                })
                 || n.child("style").is_element()
         }
         "blipFill" => n.parent().is_none_or(|p| p.tag() != "pic"),
         "srcRect" => !crop_of(n).valid(),
         "custGeom" | "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart"
         | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "prstDash" | "custDash"
-        | "headEnd" | "tailEnd" | "scene3d" | "sp3d" => true,
+        | "headEnd" | "tailEnd" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -1049,7 +1058,10 @@ impl PptxSource {
                 odp_node: None,
                 keep_look: false,
                 starter: crate::edit::Starter::read(ph(n)),
-                appearance: Default::default(),
+                appearance: crate::edit::Appearance {
+                    original_fx: super::effects::original(n),
+                    ..Default::default()
+                },
                 connector: None,
             });
         }

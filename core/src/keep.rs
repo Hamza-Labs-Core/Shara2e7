@@ -117,6 +117,7 @@ pub(crate) struct Layout {
 
 /// An object as it was opened: its XML, and what the session read from it.
 pub(crate) struct ElementOrigin {
+    pub(crate) has_3d: bool,
     pub(crate) preserved_effect: bool,
     pub(crate) linear_fill: bool,
     pub(crate) picture_fill: bool,

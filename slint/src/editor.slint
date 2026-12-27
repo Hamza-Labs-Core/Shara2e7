@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { AppearancePanel } from "appearance.slint";
+import { AppearancePanel, EffectsPanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
 import { Palette as WidgetPalette } from "std-widgets.slint";
 import { CheckBox, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
@@ -103,7 +103,7 @@ export enum Paint { background, ink, stroke, fill, highlight }
 export enum Kept { none, chart, diagram, ole, model, media, connector, picture, group, ink, object }
 export struct Selection {
     group-depth: int,
-    active: bool, shape: bool, writable: bool,
+    active: bool, shape: bool, writable: bool, flat-preview: bool, wordart-ready: bool,
     // A table, and its chosen cells: which, how many, whether they are one
     // cell, a row, a column or all of it (0 to 3), and their box in it.
     table: bool, cell: string, cells: int, cells-are: int,
@@ -3543,6 +3543,11 @@ export component EditorWindow inherits Window {
                                         enabled: !root.locked; checked: root.decorative;
                                         toggled => { root.mark-decorative(self.checked); }
                                     }
+                                }
+                                if root.selection.shape || root.selection.picture: EffectsPanel {
+                                    focus-name: root.focus-name; rtl: root.ui-rtl; enabled: !root.locked;
+                                    flat-preview: root.selection.flat-preview; wordart-ready: root.selection.wordart-ready;
+                                    apply(key, index) => { root.decorate(key, index, "", "", ""); }
                                 }
                             }
                         }

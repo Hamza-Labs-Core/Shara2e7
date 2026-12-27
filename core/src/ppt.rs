@@ -5,6 +5,7 @@ use crate::line_ends::{Line, connect};
 use paint::{Theme, connector, shape};
 use text_frame::{TextFrame, Turn};
 mod editable;
+pub(crate) mod effects;
 mod headings;
 mod keep;
 pub(crate) use editable::{Media, Placement};
@@ -959,7 +960,13 @@ impl ContextP<'_> {
                             "body" => "bodyStyle",
                             _ => "otherStyle",
                         });
-                        text_start = Some(s.page.items.len());
+                        let fx = first(&props, "effectLst");
+                        let bare = s.page.items.len() == start;
+                        if !bare {
+                            effects::draw(&mut s.page.items, start, fx, self.theme, budget)?;
+                        }
+                        let letters = s.page.items.len();
+                        text_start = Some(letters);
                         let mut area = Ready::read(geom).map_or(b, |shape| shape.text_area(b));
                         // Text is not mirrored with its shape: it only turns,
                         // and has the room where the mirrored shape has it.
@@ -978,6 +985,9 @@ impl ContextP<'_> {
                             false,
                             none,
                         )?;
+                        if bare {
+                            effects::draw(&mut s.page.items, letters, fx, self.theme, budget)?;
+                        }
                     }
                 }
             }
@@ -1059,6 +1069,7 @@ impl ContextP<'_> {
         if !bodies[0].is_element() {
             return Ok(());
         }
+        let first_run = s.runs.len();
         let bp = bodies.map(|x| x.child("bodyPr"));
         let auto = bp
             .iter()
@@ -1199,6 +1210,15 @@ impl ContextP<'_> {
                 let (letters, raised) = typography::raised(size(r), editable::baseline(&props));
                 let effects = editable::effects(self.theme, &props);
                 let marks = typography::Marks {
+                    source_style: props
+                        .iter()
+                        .find(|pr| {
+                            pr.is_element()
+                                && pr.children().any(|c| {
+                                    matches!(c.tag(), "ln" | "gradFill" | "effectLst" | "noFill")
+                                })
+                        })
+                        .map_or(0, |pr| pr.range().start),
                     effects,
                     line_width: effects.width.map(|w| w as f32 / 9525. * scale),
                     raised,
@@ -1264,6 +1284,14 @@ impl ContextP<'_> {
             } else {
                 cell.a("anchor")
             },
+            budget,
+        )?;
+        effects::letters(
+            &mut s.page.items,
+            first_item,
+            &s.runs[first_run..],
+            bodies[0],
+            self.theme,
             budget,
         )?;
         if frame.lies() {

@@ -122,6 +122,8 @@ pub enum Brush {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decoration {
+    /// Property (shadow, glow, reflection, soft edge, text style, warp) and preset.
+    Effect(usize, usize),
     Fill(Brush),
     /// Keep all stops, including their transforms.
     Angle(u16),
@@ -139,6 +141,8 @@ pub enum Decoration {
 }
 #[derive(Default, Clone, Debug, PartialEq)]
 pub(crate) struct Appearance {
+    pub effects: [Option<usize>; 6],
+    pub original_fx: Option<Arc<OriginalEffects>>,
     pub fill: Option<Brush>,
     pub angle: Option<u16>,
     pub opacity: Option<u8>,
@@ -151,13 +155,32 @@ pub(crate) struct Appearance {
     pub line_style: Option<(u8, Ink)>,
     pub width: Option<f32>,
 }
+#[derive(Default, Clone, Debug, PartialEq)]
+pub(crate) struct OriginalEffects {
+    pub has_3d: bool,
+    pub depth: String,
+    pub shape: String,
+    pub body: String,
+    pub runs: Vec<String>,
+}
+
 impl Appearance {
     pub(super) fn snapshot_bytes(&self) -> usize {
-        if let Some(Brush::Linear(_, stops)) = &self.fill {
-            stops.len() * std::mem::size_of::<(u32, Ink)>()
-        } else {
-            0
-        }
+        let extra = self.original_fx.as_ref().map_or(0, |fx| {
+            fx.shape.len()
+                + fx.body.len()
+                + fx.depth.len()
+                + fx.runs
+                    .iter()
+                    .map(|r| r.len() + size_of::<String>())
+                    .sum::<usize>()
+        });
+        extra
+            + if let Some(Brush::Linear(_, stops)) = &self.fill {
+                stops.len() * std::mem::size_of::<(u32, Ink)>()
+            } else {
+                0
+            }
     }
     pub(crate) fn picture(&self) -> Option<(&Arc<[u8]>, ImageFormat)> {
         if let Some(Brush::Picture(format, bytes, ..)) = &self.fill {
@@ -165,6 +188,16 @@ impl Appearance {
         } else {
             None
         }
+    }
+}
+impl SlideElement {
+    pub fn has_3d(&self) -> bool {
+        self.origin.get().is_some_and(|o| o.has_3d)
+            || self
+                .appearance
+                .original_fx
+                .as_ref()
+                .is_some_and(|fx| fx.has_3d)
     }
 }
 impl DeckSession {
@@ -175,12 +208,33 @@ impl DeckSession {
             .slide(index)
             .and_then(|s| s.element(id))
             .context("missing shape")?;
-        let line = el.kind.outline().context("expected outline")?;
+        let line =
+            if matches!(change, Effect(0..=3, _)) && matches!(el.kind, ElementKind::Image { .. }) {
+                None
+            } else {
+                el.kind.outline().context("expected outline")?
+            };
         let mut next = el.appearance.clone();
         let palette = self.theme_colors(index);
         let mut stroke = line;
         let mut fill = None;
         match change {
+            Effect(property, preset) => {
+                ensure!(
+                    property < 6 && preset <= if property == 5 { 3 } else { 2 },
+                    "invalid effect"
+                );
+                ensure!(
+                    (property < 4
+                        && matches!(
+                            el.kind,
+                            ElementKind::Shape { .. } | ElementKind::Image { .. }
+                        ))
+                        || matches!(&el.kind, ElementKind::Shape { paragraphs, .. } if paragraphs.iter().any(|p| !p.runs.is_empty())),
+                    "select a shape with text"
+                );
+                next.effects[property] = Some(preset);
+            }
             Angle(angle) => {
                 ensure!(angle < 360, "invalid angle");
                 match &mut next.fill {
@@ -307,6 +361,7 @@ impl DeckSession {
                 *s = stroke;
             }
             ElementKind::Kept { stroke: s, .. } => *s = stroke,
+            ElementKind::Image { .. } => {}
             _ => unreachable!(),
         }
         Ok(())
