@@ -1637,6 +1637,7 @@ mod odp_tests {
             ElementKind::Table {
                 rtl: true,
                 col_widths: vec![200., 200.],
+                style: Default::default(),
                 rows: vec![TableRow {
                     origin: Default::default(),
                     height: 50.,

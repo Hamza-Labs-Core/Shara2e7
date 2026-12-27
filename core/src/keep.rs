@@ -117,6 +117,7 @@ pub(crate) struct Layout {
 
 /// An object as it was opened: its XML, and what the session read from it.
 pub(crate) struct ElementOrigin {
+    pub(crate) preserved_effect: bool,
     pub(crate) linear_fill: bool,
     pub(crate) picture_fill: bool,
     pub(crate) deck: Deck,
@@ -360,16 +361,27 @@ pub(crate) fn similar_layout(deck: &Deck, other: &Deck, path: &str) -> Result<Op
         .transpose()
 }
 
-/// Whether the parts of a presentation can be put together again.
-pub(crate) fn usable(deck: &Deck) -> bool {
-    let check = || -> Result<()> {
-        let parts = deck.parts().context("not a PowerPoint presentation")?;
-        let layouts = relations(parts, package::PRESENTATION)?;
-        slide::blank_layout(parts, &layouts)?;
-        Package::new(Some(deck.key()), parts.clone())?;
-        Ok(())
-    };
-    check().is_ok()
+/// A presentation with no master can still supply complete slide XML
+/// and relationships to the writer's blank presentation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Import {
+    Package,
+    Slides,
+    Objects,
+}
+
+pub(crate) fn source(deck: &Deck) -> Result<Import> {
+    let parts = deck.parts().context("not a PowerPoint presentation")?;
+    let rels = relations(parts, package::PRESENTATION)?;
+    Package::new(Some(deck.key()), parts.clone())?;
+    if rels
+        .iter()
+        .all(|rel| package::role(&rel.kind) != "slideMaster")
+    {
+        return Ok(Import::Slides);
+    }
+    slide::blank_layout(parts, &rels)?;
+    Ok(Import::Package)
 }
 
 /// Keep the order of the file, including layouts no slide uses yet.

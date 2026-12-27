@@ -1038,3 +1038,85 @@ fn starter_titles_keep_their_role_when_copied_and_edited() {
         "Quarterly results"
     );
 }
+
+#[test]
+fn alternate_slide_prefix_preserves_effects_when_editing_a_neighbor() {
+    let effect = shape(
+        2,
+        [10, 10, 120, 60],
+        r#"<a:effectLst><a:glow rad="12700"><a:srgbClr val="ABCDEF"/></a:glow></a:effectLst>"#,
+        "",
+    );
+    let mut parts = file(&[Page {
+        objects: effect.clone() + &shape(3, [10, 100, 120, 60], "", &samples::line("Before")),
+        ..Default::default()
+    }]);
+    let path = "ppt/slides/slide1.xml";
+    let xml = text(&parts, path)
+        .replace("xmlns:p=", "xmlns:q=")
+        .replace("<p:", "<q:")
+        .replace("</p:", "</q:");
+    parts.insert(path.into(), xml.into_bytes());
+    let mut s = read(&parts);
+    assert!(
+        s.slides()[0].elements[0]
+            .read_only_content()
+            .eq([KeptKind::Effect])
+    );
+    write_text(&mut s, 0, 1, "After");
+    let saved = save(&s);
+    let xml = text(&saved, path);
+    assert!(xml.contains(&effect.replace("p:", "q:")) && xml.contains("After"));
+    assert_eq!(read(&saved).slides()[0].elements.len(), 2);
+}
+
+#[test]
+fn mixed_slide_without_layout_keeps_frames_and_editable_arabic_text() {
+    for master in [true, false] {
+        check_mixed_slide(master);
+    }
+}
+
+fn check_mixed_slide(master: bool) {
+    let frames = [
+        samples::frame(3, "Chart", [20, 120, 200, 80], "chart", "<a:chart/>"),
+        samples::frame(4, "Diagram", [240, 120, 200, 80], "diagram", "<a:relIds/>"),
+        samples::frame(5, "Sheet", [460, 120, 200, 80], "ole", "<p:oleObj/>"),
+        samples::frame(6, "Model", [680, 120, 200, 80], "model", "<a:model3d/>"),
+    ];
+    let title = shape(
+        2,
+        [20, 20, 400, 80],
+        "",
+        r#"<a:p><a:pPr rtl="1"/><a:r><a:t>عنوان</a:t></a:r></a:p>"#,
+    );
+    let mut parts = file(&[Page {
+        objects: title + &frames.concat(),
+        ..Default::default()
+    }]);
+    assert!(parts.remove("ppt/slides/_rels/slide1.xml.rels").is_some());
+    if !master {
+        let rels = "ppt/_rels/presentation.xml.rels";
+        let xml = text(&parts, rels).replace("relationships/slideMaster", "relationships/unused");
+        parts.insert(rels.into(), xml.into_bytes());
+    }
+    let mut session = read(&parts);
+    let items = &session.slides()[0].elements;
+    assert_eq!(items.len(), 5);
+    for (el, expected) in items[1..].iter().zip([
+        KeptKind::Chart,
+        KeptKind::Diagram,
+        KeptKind::Ole,
+        KeptKind::Model,
+    ]) {
+        assert!(matches!(el.kind, ElementKind::Kept { what, .. } if what == expected));
+    }
+    write_text(&mut session, 0, 0, "عنوان جديد");
+    let saved = save(&session);
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(xml.contains("عنوان جديد") && xml.contains(r#"rtl="1""#));
+    for frame in frames {
+        assert!(xml.contains(&frame));
+    }
+    assert_eq!(read(&saved).slides()[0].elements.len(), 5);
+}
