@@ -308,6 +308,10 @@ pub(super) fn install(
                     }
                     _ => String::new(),
                 };
+                let notes_marks = checking
+                    .as_ref()
+                    .map(|checking| checking.notes(&mut |language| lists.ready(language, &weak)))
+                    .unwrap_or_default();
                 // The opened slide brings its size and notes with it.
                 let facts = match (&page, &source) {
                     (Page::Original(..), Ok(s)) => {
@@ -339,6 +343,9 @@ pub(super) fn install(
                         }
                         finder::show(&ui, areas);
                         spelling::show(&ui, &wave);
+                        if !late {
+                            spelling::show_notes(&ui, notes_marks);
+                        }
                         match frame {
                             Ok(buf) => {
                                 ui.set_frame(Image::from_rgba8_premultiplied(buf));
@@ -404,6 +411,7 @@ pub(super) fn install(
             ui.set_frame(Image::default());
             finder::show(&ui, vec![]);
             spelling::show(&ui, "");
+            spelling::show_notes(&ui, Default::default());
             ui.set_night_frame(Image::default());
         }
         let shared = shared.clone();

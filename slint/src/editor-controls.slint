@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { Spelling } from "spelling.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Tokens, Tooltip, Icon, FormatIcons, CaretKeys } from "@maktab-kit/kit.slint";
 import { Letters, ListFormat } from "letters.slint";
@@ -283,6 +284,10 @@ export component Memo inherits Field {
     out property <int> caret: input.cursor-position-byte-offset;
     in property <bool> note-keys;
     in property <string> details;
+    in property <bool> mark-notes;
+    out property <string> waves: root.mark-notes && Spelling.marking
+        && root.value != "" && root.value == Spelling.checked-notes
+        ? Spelling.note-lines(input.width, input.height, -view.content-y, view.visible-height, input.font-size, root.rtl) : "";
     callback note-format(string, int, int);
     callback edited(string);
     callback focus-changed(bool);
@@ -308,7 +313,17 @@ export component Memo inherits Field {
         x: 6px; y: 5px; width: parent.width - 12px; height: parent.height - 10px;
         content-width: self.visible-width;
         content-height: max(self.visible-height,input.preferred-height);
+        // TextInput handles selection first and passes right clicks through.
+        if root.note-keys && root.enabled: TouchArea {
+            x: 0px; y: 0px; width: input.width; height: input.height;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                    Spelling.note-at(self.mouse-x, self.mouse-y, -1);
+                }
+            }
+        }
         input := Typing {
+            accessible-id: root.note-keys ? "speaker-notes" : "";
             formats: root.formats;
             note-keys: root.note-keys;
             accessible-description: root.details;
@@ -335,6 +350,11 @@ export component Memo inherits Field {
                     view.content-y = min(0px, view.visible-height - p.y - 18px);
                 }
             }
+        }
+        if root.waves != "": Path {
+            x: 0px; y: 0px; width: input.width; height: input.height;
+            viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+            commands: root.waves; stroke: #d92d20; stroke-width: 1.25px;
         }
     }
 }

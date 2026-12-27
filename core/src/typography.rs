@@ -50,6 +50,8 @@ pub struct Paragraph {
     pub reduction: f32,
     pub level: usize,
     pub bullet_end: usize,
+    /// Displayed field ranges in body bytes, excluding any bullet.
+    pub(crate) fields: Vec<std::ops::Range<usize>>,
     pub margin: f32,
     pub margin_right: f32,
     pub indent: f32,
@@ -96,6 +98,7 @@ impl Paragraph {
             reduction: 0.,
             level: 0,
             bullet_end: 0,
+            fields: vec![],
             margin: 0.,
             margin_right: 0.,
             indent: 0.,

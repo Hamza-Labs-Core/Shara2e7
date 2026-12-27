@@ -10,12 +10,23 @@ use crate::{
     SpellingState,
     words::{Dictionary, Trouble},
 };
+use i_slint_core::{
+    accessibility::AccessibleStringProperty,
+    item_tree::{ItemRc, ItemWeak},
+    items::{
+        TextCursorAffinity::{NextCharacter, PreviousCharacter},
+        TextInput,
+    },
+    lengths::{LogicalPoint, LogicalRect},
+    window::WindowInner,
+};
 use nosos_spell::{Language, Tags, words};
 use shara2e7_core::{
     Slide,
     edit::{Found, Passage, Spot},
     proofing::{has_arabic, has_latin},
 };
+use slint::Model;
 use slint::{ModelRc, VecModel};
 use std::{
     collections::HashMap,
@@ -26,6 +37,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 /// How long the window may wait for the next word.
 const AT_ONCE: Duration = Duration::from_millis(20);
@@ -174,20 +186,29 @@ fn is_right(word: &str, language: Language) -> bool {
 
 /// The words of a text that can be checked, with their languages.
 fn checked(passage: &Passage) -> impl Iterator<Item = Mistake> {
-    words(&passage.text).filter_map(|word| {
-        let proofing = passage.language(&word.range);
-        if proofing.off {
-            return None;
-        }
-        let (latin, complex) = passage.tags(&proofing);
-        let language = Language::of(word.text, Tags { latin, complex })?;
-        Some(Mistake {
-            found: passage.found(word.range.clone()),
-            raw: word.text.to_owned(),
-            word: word.text.replace('\u{ad}', ""),
-            language,
+    passage
+        .sections()
+        .flat_map(|section| {
+            words(&passage.text[section.clone()]).map(move |mut word| {
+                word.range.start += section.start;
+                word.range.end += section.start;
+                word
+            })
         })
-    })
+        .filter_map(|word| {
+            let proofing = passage.language(&word.range);
+            if proofing.off {
+                return None;
+            }
+            let (latin, complex) = passage.tags(&proofing);
+            let language = Language::of(word.text, Tags { latin, complex })?;
+            Some(Mistake {
+                found: passage.found(word.range.clone()),
+                raw: word.text.to_owned(),
+                word: word.text.replace('\u{ad}', ""),
+                language,
+            })
+        })
 }
 
 /// What the preview needs to mark the words of a slide.
@@ -199,13 +220,30 @@ pub(super) struct Checking {
 }
 
 impl Checking {
+    pub(super) fn notes(
+        &self,
+        ready: &mut impl FnMut(Language) -> bool,
+    ) -> (String, Vec<Range<usize>>) {
+        let Some(notes) = self.passages.last().filter(|p| p.spot == Spot::Notes) else {
+            return Default::default();
+        };
+        let ranges = checked(notes)
+            .filter(|word| {
+                ready(word.language)
+                    && !self.leave.has(&word.word)
+                    && !is_right(&word.word, word.language)
+            })
+            .map(|word| word.found.range)
+            .collect();
+        (notes.text.clone(), ranges)
+    }
+
     /// Wavy lines under the words that may be wrong, as one path in the units
     /// of the slide. `ready` says whether a word list can be asked.
     pub(super) fn wave(&self, slide: &Slide, ready: &mut impl FnMut(Language) -> bool) -> String {
-        let texts: Vec<_> = self.passages.iter().map(|p| p.text.as_str()).collect();
         let mut path = String::new();
         let mut count = 0;
-        for (passage, place) in self.passages.iter().zip(slide.drawn(&texts)) {
+        for (passage, place) in self.passages.iter().zip(slide.proof_places(&self.passages)) {
             let Some(place) = place else { continue };
             for word in checked(passage) {
                 let Found {
@@ -221,7 +259,10 @@ impl Checking {
                 {
                     continue;
                 }
-                slide.wave(place, range, &mut path);
+                let Some(displayed) = place.displayed(range) else {
+                    continue;
+                };
+                slide.wave(place.paragraph, &displayed, &mut path);
                 count += 1;
                 if count >= WAVES {
                     return path;
@@ -268,6 +309,114 @@ pub(super) fn show(ui: &EditorWindow, wave: &str) {
     if spelling.get_wave() != wave {
         spelling.set_wave(wave.into());
     }
+}
+
+pub(super) fn show_notes(ui: &EditorWindow, (text, ranges): (String, Vec<Range<usize>>)) {
+    let tools = ui.global::<crate::Spelling>();
+    tools.set_note_marks(ModelRc::new(VecModel::from_iter(ranges.into_iter().map(
+        |range| crate::NoteMark {
+            start: range.start as i32,
+            end: range.end as i32,
+        },
+    ))));
+    tools.set_checked_notes(text.into());
+}
+
+// Use the actual TextInput, including its fallback fonts, alignment, wrapping
+// and device scale. A weak handle keeps the window free to close.
+fn notes_input(ui: &EditorWindow, cache: &RefCell<ItemWeak>) -> Option<ItemRc> {
+    fn find(item: ItemRc) -> Option<ItemRc> {
+        if item.downcast::<TextInput>().is_some()
+            && item
+                .accessible_string_property(AccessibleStringProperty::Id)
+                .as_deref()
+                == Some("speaker-notes")
+        {
+            return Some(item);
+        }
+        let mut child = item.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if let Some(input) = find(next) {
+                return Some(input);
+            }
+        }
+        None
+    }
+    if let Some(item) = cache.borrow().upgrade() {
+        return Some(item);
+    }
+    let item = find(ItemRc::new_root(
+        WindowInner::from_pub(ui.window()).try_component()?,
+    ))?;
+    cache.replace(item.downgrade());
+    Some(item)
+}
+
+fn note_lines(ui: &EditorWindow, item: &ItemRc, top: f32, height: f32) -> String {
+    let Some(input) = item.downcast::<TextInput>() else {
+        return String::new();
+    };
+    let input = input.as_pin_ref();
+    if !input.preedit_text().is_empty() {
+        return String::new();
+    }
+    let adapter = WindowInner::from_pub(ui.window()).window_adapter();
+    let rect = |at, side| {
+        adapter
+            .renderer()
+            .text_input_cursor_rect_for_byte_offset(input, item, at, side)
+    };
+    let mut path = String::new();
+    let mut draw = |a: LogicalRect, b: LogicalRect| {
+        let y = a.max_y() - 1.5;
+        if y >= top - 1. && y <= top + height + 1. {
+            shara2e7_core::proofing::wave((a.min_x(), y), (b.min_x(), y), a.height(), &mut path);
+        }
+    };
+    let tools = ui.global::<crate::Spelling>();
+    let text = tools.get_checked_notes();
+    let marks = tools.get_note_marks();
+    // Skip off-screen words without laying out every preceding word.
+    let mut low = 0;
+    let mut high = marks.row_count();
+    while low < high {
+        let mid = (low + high) / 2;
+        let Some(mark) = marks.row_data(mid) else {
+            break;
+        };
+        if rect(mark.end as usize, PreviousCharacter).max_y() < top {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    for index in low..marks.row_count() {
+        let Some(mark) = marks.row_data(index) else {
+            break;
+        };
+        let range = mark.start as usize..mark.end as usize;
+        let Some(word) = text.get(range.clone()) else {
+            continue;
+        };
+        let mut a = rect(range.start, NextCharacter);
+        if a.min_y() > top + height {
+            break;
+        }
+        let b = rect(range.end, PreviousCharacter);
+        if a.min_y() != b.min_y() {
+            for (offset, _) in word.grapheme_indices(true).skip(1) {
+                let at = range.start + offset;
+                let next = rect(at, NextCharacter);
+                if next.min_y() != a.min_y() {
+                    draw(a, rect(at, PreviousCharacter));
+                    a = next;
+                }
+            }
+        }
+        draw(a, b);
+    }
+    path
 }
 
 /// The search for the next word that may be wrong, from a place on and then
@@ -369,7 +518,7 @@ impl State {
         if self.reading() || self.spelling.off {
             return None;
         }
-        let passages = self.deck.shown_passages(self.index);
+        let passages = self.deck.passages(self.index);
         let caret = self.part.as_ref().filter(|part| part.is_empty());
         let caret = caret.filter(|_| self.spelling.typing).and_then(|part| {
             let (paragraph, at) = place_in(self.first_text()?, part.start);
@@ -593,12 +742,15 @@ impl State {
             return None;
         };
         let (slide, passages) = self.alone(id)?;
-        let texts: Vec<_> = passages.iter().map(|p| p.text.as_str()).collect();
         let at = passages
             .iter()
             .position(|p| (p.spot, p.paragraph) == (found.spot, found.paragraph))?;
-        let place = slide.drawn(&texts)[at]?;
-        slide.areas(place, &found.range).first().copied()
+        let places = slide.proof_places(&passages);
+        let place = places[at].as_ref()?;
+        slide
+            .areas(place.paragraph, &place.displayed(&found.range)?)
+            .first()
+            .copied()
     }
 
     /// Open the card on a word at a place, if there is something to say about
@@ -636,10 +788,12 @@ impl State {
         let place = over.map(|el| el.id).find_map(|id| {
             let (slide, passages) = self.alone(id)?;
             let (paragraph, at) = slide.letter_at(x, y)?;
-            let texts: Vec<_> = passages.iter().map(|p| p.text.as_str()).collect();
-            let places = slide.drawn(&texts);
-            let own = places.iter().position(|place| *place == Some(paragraph))?;
-            Some((passages[own].clone(), at))
+            let places = slide.proof_places(&passages);
+            let (own, place) = places.iter().enumerate().find_map(|(own, place)| {
+                let place = place.as_ref()?;
+                (place.paragraph == paragraph).then_some((own, place))
+            })?;
+            Some((passages[own].clone(), place.stored(at)?))
         });
         place.is_some_and(|(passage, at)| self.open_at(ui, &passage, at))
     }
@@ -876,6 +1030,64 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     let tools = ui.global::<crate::Spelling>();
     let weak = ui.as_weak();
     let shared = state.clone();
+    let cache = std::rc::Rc::new(RefCell::new(ItemWeak::default()));
+    let lookup = cache.clone();
+    let window = ui.as_weak();
+    tools.on_note_lines(move |_, _, top, height, _, _| {
+        let Some(ui) = window.upgrade() else {
+            return Default::default();
+        };
+        let Some(item) = notes_input(&ui, &lookup) else {
+            return Default::default();
+        };
+        note_lines(&ui, &item, top, height).into()
+    });
+    let window = ui.as_weak();
+    let editor = state.clone();
+    tools.on_note_at(move |x, y, caret| {
+        let Some(ui) = window.upgrade() else { return };
+        if ui.get_update_installing()
+            || ui.get_read_only()
+            || ui.get_presenting()
+            || !ui.invoke_flush()
+        {
+            return;
+        }
+        let at = if caret >= 0 {
+            caret as usize
+        } else {
+            let Some(item) = notes_input(&ui, &cache) else {
+                return;
+            };
+            let Some(input) = item.downcast::<TextInput>() else {
+                return;
+            };
+            let adapter = WindowInner::from_pub(ui.window()).window_adapter();
+            let (at, side) = input.as_pin_ref().byte_offset_for_position(
+                LogicalPoint::new(x, y),
+                &adapter,
+                &item,
+            );
+            let rect = adapter.renderer().text_input_cursor_rect_for_byte_offset(
+                input.as_pin_ref(),
+                &item,
+                at,
+                side,
+            );
+            if y < rect.min_y() || y > rect.max_y() || (x - rect.min_x()).abs() > rect.height() {
+                return;
+            }
+            at
+        };
+        let mut s = editor.borrow_mut();
+        if let Some(passage) = s.deck.passages(s.index).pop()
+            && passage.spot == Spot::Notes
+            && passage.text == ui.get_notes().as_str()
+            && s.open_at(&ui, &passage, at)
+        {
+            s.sync(&ui);
+        }
+    });
     // Runs while words wait for the dictionary.
     let later = slint::Timer::default();
     tools.on_run(move |deed, value| {
@@ -1024,6 +1236,40 @@ mod tests {
         assert_eq!(count(&checking), 1);
         // Without its list, a word is not wrong.
         assert_eq!(checking.wave(&slide, &mut |_| false), "");
+    }
+
+    #[test]
+    fn notes_are_checked_separately_from_the_page_and_rendered_images() {
+        crate::document_fonts().unwrap();
+        Language::English.load();
+        Language::Arabic.load();
+        let mut deck = deck("harbuor");
+        let notes = "السفيننة and agian";
+        deck.set_slide_notes(0, notes.into()).unwrap();
+        let slide = deck.to_deck().unwrap().slide(0).unwrap();
+        let checking = Checking {
+            passages: deck.passages(0),
+            leave: Arc::default(),
+            caret: None,
+        };
+        let images = || {
+            // Thumbnails and the clean images shared by presentation, print and export.
+            [
+                shara2e7_render::thumbnail(&slide).unwrap().data().to_vec(),
+                shara2e7_render::render(&slide, 640)
+                    .unwrap()
+                    .data()
+                    .to_vec(),
+            ]
+        };
+        let clean = images();
+        let (text, marks) = checking.notes(&mut |_| true);
+        assert_eq!(
+            marks.into_iter().map(|r| &text[r]).collect::<Vec<_>>(),
+            ["السفيننة", "agian"]
+        );
+        assert_eq!(checking.wave(&slide, &mut |_| true).matches('M').count(), 1);
+        assert_eq!(clean, images());
     }
 
     /// Take what other threads found, once they are done.

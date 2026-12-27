@@ -1731,7 +1731,7 @@ fn editor_internal(
     bind!(on_comment_action, true, |s, ui, command, row| {
         s.comment_command(&ui, command.as_str(), row)
     });
-    bind!(on_notes_changed, false, |s, ui, notes| {
+    bind!(on_notes_changed, true, |s, ui, notes| {
         s.apply(s.edit(EditValue::Notes(notes)))
     });
     bind!(on_text_changed, true, |s, ui, text| {
