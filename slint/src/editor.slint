@@ -1698,6 +1698,24 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if ReadyShapes.mode != "" {
+                if e.text == Key.Escape { ReadyShapes.path-action("cancel", 0, 0); return accept; }
+                if e.text == Key.Return { ReadyShapes.path-action("done", 0, 0); return accept; }
+                if e.text == Key.Tab || e.text == Key.Backtab { ReadyShapes.path-action(e.modifiers.shift || e.text == Key.Backtab ? "prev" : "next", 0, 0); return accept; }
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    let step = e.modifiers.shift ? 10 : 1;
+                    ReadyShapes.path-action("step", e.text == Key.LeftArrow ? -step : e.text == Key.RightArrow ? step : 0, e.text == Key.UpArrow ? -step : e.text == Key.DownArrow ? step : 0);
+                    return accept;
+                }
+                if e.text == Key.Delete || e.text == Key.Backspace { ReadyShapes.path-action("delete", 0, 0); return accept; }
+                if e.text == Key.Insert || e.text == "+" { ReadyShapes.path-action("insert", 0, 0); return accept; }
+                if e.text == "h" { ReadyShapes.path-action("handle", 0, 0); return accept; }
+                if e.text == "o" { ReadyShapes.path-action("close", 0, 0); return accept; }
+                if e.text == "s" { ReadyShapes.path-action("smooth", 0, 0); return accept; }
+                if e.text == "c" { ReadyShapes.path-action("corner", 0, 0); return accept; }
+                if e.text == "l" { ReadyShapes.path-action("straight", 0, 0); return accept; }
+                return accept;
+            }
             if root.reviewing && !root.update-installing {
                 if e.text == Key.Escape { root.close-review(); return accept; }
                 if e.text == Key.UpArrow || e.text == Key.DownArrow {
@@ -2283,7 +2301,24 @@ export component EditorWindow inherits Window {
                         PopupKeys {
                             takes-focus: false;
                             close => { shapes.close(); }
-                            ShapeGallery { picked(id) => { root.insert-shape(id); } }
+                            VerticalLayout {
+                                ShapeGallery { picked(id) => { root.insert-shape(id); } }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "منحنى" : "Curve"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("curve", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "شكل حر" : "Freeform"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("polygon", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "خربشة" : "Scribble"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("scribble", 0, 0); } }
+                                }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "تحرير النقاط" : "Edit Points"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("edit", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "اتحاد" : "Union"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("union", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "دمج" : "Combine"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("xor", 0, 0); } }
+                                }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "تجزئة" : "Fragment"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("fragment", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "تقاطع" : "Intersect"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("intersect", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "طرح" : "Subtract"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("subtract", 0, 0); } }
+                                }
+                            }
                         }
                     }
                 }
@@ -3068,6 +3103,65 @@ export component EditorWindow inherits Window {
                         if root.ruler: Rectangle {
                             x: 0px; y: 0px; width: 28px; height: 22px; background: Tokens.panel;
                             TouchArea {}
+                        }
+                        if ReadyShapes.mode != "": Rectangle {
+                            width: parent.width; height: parent.height;
+                            Path {
+                                x: slide.x; y: slide.y; width: slide.width; height: slide.height;
+                                viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                commands: ReadyShapes.draft; stroke: Tokens.accent; stroke-width: 2px;
+                            }
+                            Path {
+                                x: slide.x; y: slide.y; width: slide.width; height: slide.height;
+                                viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                commands: ReadyShapes.tangents; stroke: Tokens.ink; stroke-width: 1px;
+                            }
+                            for handle in ReadyShapes.controls: Rectangle {
+                                x: slide.x + handle.x * stage.unit - self.width / 2;
+                                y: slide.y + handle.y * stage.unit - self.height / 2;
+                                width: 9px; height: self.width; border-radius: 5px;
+                                border-width: 1px; border-color: Tokens.panel; background: Tokens.ink;
+                            }
+                            for pt[i] in ReadyShapes.points: Rectangle {
+                                x: slide.x + pt.x * stage.unit - self.width / 2;
+                                y: slide.y + pt.y * stage.unit - self.height / 2;
+                                width: i == ReadyShapes.point ? 12px : 8px; height: self.width;
+                                border-width: 2px; border-color: Tokens.accent;
+                                background: i == ReadyShapes.point ? Tokens.ink : Tokens.panel;
+                            }
+                            TouchArea {
+                                property <float> px-slide: (self.mouse-x - slide.x) / stage.unit;
+                                property <float> py-slide: (self.mouse-y - slide.y) / stage.unit;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { ReadyShapes.path-action("down", self.px-slide, self.py-slide); }
+                                    if e.kind == PointerEventKind.up { ReadyShapes.path-action("up", self.px-slide, self.py-slide); }
+                                }
+                                moved => { if self.pressed { ReadyShapes.path-action("drag", self.px-slide, self.py-slide); } }
+                            }
+                            Rectangle {
+                                x: (parent.width - self.width) / 2; y: 2px;
+                                width: min(parent.width, 420px); height: 66px; background: Tokens.panel;
+                                border-radius: 6px;
+                                VerticalLayout {
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "إضافة" : "Add"; quiet: true; trigger => { ReadyShapes.path-action("insert", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; quiet: true; trigger => { ReadyShapes.path-action("delete", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "فتح أو إغلاق" : "Open/close"; quiet: true; trigger => { ReadyShapes.path-action("close", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "ناعمة" : "Smooth"; quiet: true; trigger => { ReadyShapes.path-action("smooth", 0, 0); } }
+                                }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "زاوية" : "Corner"; quiet: true; trigger => { ReadyShapes.path-action("corner", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "مستقيمة" : "Straight"; quiet: true; trigger => { ReadyShapes.path-action("straight", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "تم" : "Done"; quiet: true; trigger => { ReadyShapes.path-action("done", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; quiet: true; trigger => { ReadyShapes.path-action("cancel", 0, 0); } }
+                                }
+                                }
+                            }
+                            Text {
+                                y: parent.height - self.height - 3px; height: 24px; width: parent.width;
+                                text: ReadyShapes.message; color: Tokens.ink; horizontal-alignment: center;
+                                accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                            }
                         }
                         // Beside the word, or above the notes.
                         spell-card := SpellCard {

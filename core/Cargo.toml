@@ -28,6 +28,7 @@ unicode-segmentation="1"
 maktab-kit={workspace=true,features=["caret"]}
 png="0.18"
 jpeg-decoder={version="0.3",default-features=false}
+i_overlay = { version = "4", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Two hard links to one file.

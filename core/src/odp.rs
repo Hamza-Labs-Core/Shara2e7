@@ -617,7 +617,7 @@ impl<'a> Styles<'a> {
                     .trim_start_matches("ooxml-"),
                 _ => "rect",
             };
-            if matches!(n.tag(), "polygon" | "polyline" | "path") {
+            if let Some(n) = path_node(n) {
                 if let Some(path) = geometry(n, b, budget, &mut s.truncated) {
                     s.page.items.push(Item::Shape(Shape {
                         path,
@@ -782,6 +782,24 @@ fn apply(s: &mut Slide, start: usize, links: usize, t: Transform) {
 fn point(t: Transform, (x, y): (f32, f32)) -> (f32, f32) {
     (t.sx * x + t.kx * y + t.tx, t.ky * x + t.sy * y + t.ty)
 }
+// The numeric subset of enhanced paths shares SVG command syntax.
+// Leave formula-based presets with the preset renderer.
+fn path_node(n: N) -> Option<N> {
+    match n.tag() {
+        "polygon" | "polyline" | "path" => Some(n),
+        "custom-shape" => {
+            let g = n.child("enhanced-geometry");
+            let data = g.a("enhanced-path").trim().trim_end_matches('N');
+            (data.starts_with('M')
+                && data.chars().all(|c| {
+                    c.is_ascii_digit() || c.is_ascii_whitespace() || "MLCQZ.,-+".contains(c)
+                }))
+            .then_some(g)
+        }
+        _ => None,
+    }
+}
+
 fn geometry(n: N, b: Box2, budget: &mut Budget, truncated: &mut bool) -> Option<Path> {
     let mut v = numbers(n.a("viewBox"));
     let x = v.next().unwrap_or(0.);
@@ -790,9 +808,14 @@ fn geometry(n: N, b: Box2, budget: &mut Budget, truncated: &mut bool) -> Option<
     let sy = b.h / v.next().unwrap_or(b.h).max(0.001);
     let mut p = PathBuilder::new();
     let mut path_pts = 0usize;
-    if n.tag() == "path" {
+    if matches!(n.tag(), "path" | "enhanced-geometry") {
+        let data = if n.tag() == "path" {
+            n.a("d")
+        } else {
+            n.a("enhanced-path").trim().trim_end_matches('N')
+        };
         use svgtypes::SimplePathSegment::*;
-        for seg in svgtypes::SimplifyingPathParser::from(n.a("d")) {
+        for seg in svgtypes::SimplifyingPathParser::from(data) {
             let seg = seg.ok()?;
             let add = match seg {
                 MoveTo { .. } | LineTo { .. } => 1,

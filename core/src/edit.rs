@@ -35,6 +35,7 @@ mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
 mod part;
+pub mod paths;
 mod picture;
 mod proof;
 mod ready;
@@ -731,9 +732,10 @@ impl TextParagraph {
     }
 }
 
-/// Primitive vector shape presets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Preset shapes and editable freeform outlines.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ShapeKind {
+    Custom(Arc<paths::Outline>),
     TextBox,
     Rect,
     RoundRect,
@@ -750,7 +752,7 @@ pub enum ShapeKind {
 
 impl ShapeKind {
     /// The ready shape it is. None for an outline of the opened file.
-    pub fn ready(self) -> Option<Ready> {
+    pub fn ready(&self) -> Option<Ready> {
         Ready::find(match self {
             Self::TextBox | Self::Rect => "rect",
             Self::RoundRect => "roundRect",
@@ -758,8 +760,8 @@ impl ShapeKind {
             Self::Diamond => "diamond",
             Self::Line => "line",
             Self::Arrow => "rightArrow",
-            Self::Ready(shape) => return Some(shape),
-            Self::Other => return None,
+            Self::Ready(shape) => return Some(*shape),
+            Self::Custom(_) | Self::Other => return None,
         })
     }
 
@@ -1078,11 +1080,14 @@ impl ElementKind {
     /// Approximate snapshot metadata cost (immutable `Arc<[u8]>` image payloads are shared).
     fn approx_snapshot_bytes(&self) -> usize {
         match self {
-            Self::Shape { paragraphs, .. } => {
-                96 + paragraphs
-                    .iter()
-                    .map(TextParagraph::approx_bytes)
-                    .fold(0usize, usize::saturating_add)
+            Self::Shape {
+                shape, paragraphs, ..
+            } => {
+                96 + shape.path_cost()
+                    + paragraphs
+                        .iter()
+                        .map(TextParagraph::approx_bytes)
+                        .fold(0usize, usize::saturating_add)
             }
             Self::Table {
                 col_widths,
@@ -2164,6 +2169,9 @@ impl DeckSession {
                 shape, paragraphs, ..
             } => {
                 ensure!(known || *shape != ShapeKind::Other, "unknown shape");
+                if let ShapeKind::Custom(path) = shape {
+                    ensure!(path.valid(), "invalid custom path");
+                }
                 if let Some((bytes, format)) = el.appearance.picture() {
                     let pixels = validate_image_payload(format, bytes)?;
                     ensure!(
