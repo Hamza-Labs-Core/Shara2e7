@@ -1124,6 +1124,8 @@ pub struct SlideElement {
     pub(crate) origin: Origin<ElementOrigin>,
     /// Colours and fonts by name are those of the presentation it comes from.
     pub(crate) keep_look: bool,
+    /// Index among the original ODP page children, or a master object.
+    pub(crate) odp_node: Option<crate::odp::Object>,
 }
 
 impl SlideElement {
@@ -1508,6 +1510,13 @@ impl DeckSession {
             let media_before_slide = media.clone();
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
+                crate::DeckSource::Odp(src) => src.editable(
+                    i,
+                    session.slides[i].clone(),
+                    &mut media,
+                    &mut remaining_text,
+                    raster,
+                )?,
                 _ => None,
             };
             let paper = session.slides[i].background;
@@ -1571,7 +1580,7 @@ impl DeckSession {
         session.import_flattened = held.contains(&Held::Picture);
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&held),
-            crate::DeckSource::Odp(_) => crate::loss::opendocument(deck.len()),
+            crate::DeckSource::Odp(_) => crate::loss::opendocument(&held),
             crate::DeckSource::Static(_) => vec![],
         };
         session.mark_clean();
@@ -2107,6 +2116,7 @@ impl DeckSession {
                 group_info: vec![],
                 kind,
                 origin: Origin::default(),
+                odp_node: None,
                 keep_look: false,
                 appearance: Default::default(),
                 connector: None,
@@ -2627,6 +2637,7 @@ impl DeckSession {
             info: Default::default(),
             group_info: vec![],
             origin: Origin::default(),
+            odp_node: None,
             keep_look: false,
             appearance: Default::default(),
             connector: None,

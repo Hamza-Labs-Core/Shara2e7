@@ -1641,6 +1641,65 @@ mod odp_tests {
     use std::io::Read;
 
     #[test]
+    fn editing_a_list_keeps_the_neighbouring_odp_object() {
+        #[cfg(not(feature = "bundled-fonts"))]
+        common::register_test_font();
+        let mut z = ZipWriter::new(Cursor::new(Vec::new()));
+        for (key, xml) in [
+            (
+                "styles.xml",
+                r#"<styles><style name="base" family="paragraph"><paragraph-properties writing-mode="rl-tb"/></style></styles>"#,
+            ),
+            (
+                "content.xml",
+                r#"<doc><automatic-styles><style name="p" family="paragraph" parent-style-name="base"/>
+            <list-style name="num"><list-level-style-number level="1" num-suffix="."/></list-style></automatic-styles>
+            <body><presentation><page><frame name="Title" x="10" y="20" width="300" height="100"><text-box>
+            <list style-name="num"><list-item><p style-name="p">ABC</p></list-item></list>
+            </text-box></frame><frame x="450" y="90" width="120" height="80"><object href="Object1"/></frame>
+            </page></presentation></body></doc>"#,
+            ),
+        ] {
+            z.start_file(key, SimpleFileOptions::default()).unwrap();
+            z.write_all(xml.as_bytes()).unwrap();
+        }
+        let input = z.finish().unwrap().into_inner();
+        let (mut deck, flat) = DeckSession::import(&crate::open(&input).unwrap(), |s| {
+            assert_eq!(s.page.width, 120.);
+            Ok(tests::tiny_png())
+        })
+        .unwrap();
+        assert!(!flat);
+        let old = deck.slides().to_vec();
+        let elements = &old[0].elements;
+        assert_eq!(elements[1].bounds.x, 450.);
+        assert!(matches!(elements[1].kind, ElementKind::Image { .. }));
+        let ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            paragraphs,
+            ..
+        } = &elements[0].kind
+        else {
+            panic!()
+        };
+        assert!(
+            paragraphs[0].rtl && matches!(paragraphs[0].list.mark(), crate::edit::Mark::Number(..))
+        );
+        let mut edited = paragraphs.clone();
+        edited[0].runs[0].text = "جديد".into();
+        deck.set_shape_paragraphs(0, elements[0].id, edited)
+            .unwrap();
+        let data = write_odp_bytes(&deck, Some((&input, &old))).unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(data)).unwrap();
+        let mut xml = String::new();
+        zip.by_name("content.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains("جديد") && xml.contains(r#"<object href="Object1"/>"#));
+    }
+
+    #[test]
     fn odp_round_trip_and_preservation() {
         #[cfg(not(feature = "bundled-fonts"))]
         common::register_test_font();
@@ -1716,6 +1775,54 @@ mod odp_tests {
         let slide = crate::open(&bytes).unwrap().slide(0).unwrap();
         assert_eq!(slide.notes, "one & two");
         assert!(!slide.truncated && !slide.page.items.is_empty());
+        let (mut imported, flat) = DeckSession::import(&crate::open(&bytes).unwrap(), |_| {
+            panic!("unexpected raster")
+        })
+        .unwrap();
+        assert!(!flat);
+        let elements = &imported.slides()[0].elements;
+        assert_eq!(elements.len(), 3);
+        let ElementKind::Shape { paragraphs, .. } = &elements[0].kind else {
+            panic!()
+        };
+        let id = elements[0].id;
+        let mut edited = paragraphs.clone();
+        assert!(edited[0].rtl);
+        edited[0].runs[0].text = "تعديل".into();
+        edited[0].list.set(crate::edit::Mark::Sign('•'), 32.);
+        imported.set_shape_paragraphs(0, id, edited).unwrap();
+        imported.set_slide_background(0, [10, 20, 30, 255]).unwrap();
+        for data in [
+            write_pptx_bytes(&imported).unwrap(),
+            write_odp_bytes(&imported, None).unwrap(),
+        ] {
+            let (again, flat) = DeckSession::import(&crate::open(&data).unwrap(), |_| {
+                panic!("unexpected raster")
+            })
+            .unwrap();
+            assert!(!flat);
+            let page = &again.slides()[0];
+            assert_eq!(page.notes, "one & two");
+            assert_eq!(page.background, [10, 20, 30, 255]);
+            let ElementKind::Shape {
+                paragraphs,
+                shape: ShapeKind::Rect,
+                ..
+            } = &page.elements[0].kind
+            else {
+                panic!()
+            };
+            assert_eq!(paragraphs[0].plain_text(), "تعديل");
+            assert!(paragraphs[0].rtl && paragraphs[0].list.shows());
+            let ElementKind::Table {
+                rows, rtl: true, ..
+            } = &page.elements[1].kind
+            else {
+                panic!()
+            };
+            assert_eq!(rows[0].cells[0].paragraphs[0].plain_text(), "القيمة");
+            assert!(matches!(&page.elements[2].kind,ElementKind::Image{alt,..} if alt=="sample"));
+        }
         let mut z = ZipWriter::new_append(Cursor::new(bytes)).unwrap();
         z.start_file("custom/opaque", SimpleFileOptions::default())
             .unwrap();

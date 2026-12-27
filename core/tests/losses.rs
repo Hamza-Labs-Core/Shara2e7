@@ -557,13 +557,12 @@ fn slides_keep_their_losses_when_they_move() {
 }
 
 #[test]
-fn an_opendocument_file_says_that_its_slides_become_pictures() {
+fn editable_opendocument_slides_do_not_report_picture_loss() {
     package::fonts();
     let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let (session, _) = DeckSession::import(&deck, |_| Ok(package::png())).unwrap();
     let losses = session.losses();
-    assert_eq!(losses[0].kind, LossKind::Picture);
-    assert_eq!(losses[0].slides.len(), deck.len());
+    assert!(!losses.iter().any(|l| l.kind == LossKind::Picture));
     assert!(losses.iter().any(|l| l.kind == LossKind::Other));
 }
 

@@ -130,15 +130,14 @@ fn an_unchanged_file_opens_becomes_editable_and_closes_silently() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-fn slides_held_as_pictures_are_drawn_from_the_file() {
+fn opendocument_objects_are_keyboard_selectable() {
     let deck = shara2e7_core::open(include_bytes!("../../docs/arabic.odp")).unwrap();
     let ui = show(deck.clone());
     settled(&ui);
-    assert!(ui.get_flattened() && !ui.get_read_only() && !ui.get_dirty());
+    assert!(!ui.get_flattened() && !ui.get_read_only() && !ui.get_dirty());
     until("a thumbnail", || {
         ui.invoke_thumbnail(1).size().width > 0 && ui.invoke_thumbnail(0).size().width > 0
     });
-    // Sharper than the 1280 pixel picture that a saved copy holds.
     ui.invoke_present(true);
     assert!(ui.get_presenting(), "{}", ui.get_error());
     assert_eq!(ui.get_frame().size().width, 2048);
@@ -154,6 +153,9 @@ fn slides_held_as_pictures_are_drawn_from_the_file() {
     press(&ui, Key::End);
     assert_eq!(ui.get_current(), ui.get_count() - 1);
     assert!(!ui.get_dirty());
+    press(&ui, Key::Tab);
+    assert!(ui.get_selection().active);
+    press(&ui, Key::Escape);
     // An object on top is drawn from the edited slide.
     ui.invoke_action(Command::Rectangle);
     until("the edited slide", || ui.get_frame().size().width == 1600);
@@ -536,13 +538,8 @@ fn save_while_loading_says_so_and_leaves_nothing_behind() {
     assert!(labelled(&ui, ar));
     ui.set_ui_rtl(false);
     settled(&ui);
-    // The line goes when the slides are ready, and one click closes the next.
+    // Editable ODP slides need no picture warning after loading.
     assert!(!ui.get_read_only() && !labelled(&ui, en));
-    assert!(ui.get_flattened() && labelled(&ui, "Dismiss"));
-    ElementHandle::find_by_accessible_label(&ui, "Dismiss")
-        .next()
-        .unwrap()
-        .invoke_accessible_default_action();
     assert!(!ui.get_flattened() && !labelled(&ui, "Dismiss"));
 }
 
@@ -552,7 +549,7 @@ fn a_file_opens_in_the_editor() {
     i_slint_backend_testing::init_integration_test_with_system_time();
     shara2e7_slint::document_fonts().unwrap();
     an_unchanged_file_opens_becomes_editable_and_closes_silently();
-    slides_held_as_pictures_are_drawn_from_the_file();
+    opendocument_objects_are_keyboard_selectable();
     the_dark_page_is_only_in_the_editor();
     what_the_editor_cannot_hold_opens_for_reading_and_says_why();
     a_link_opens_only_after_a_confirmation();
