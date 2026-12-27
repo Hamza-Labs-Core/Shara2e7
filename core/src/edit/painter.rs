@@ -114,6 +114,7 @@ impl Formatting {
             line.runs.truncate(1);
             if let Some(run) = line.runs.first_mut() {
                 run.text = String::new();
+                run.hyperlink = None;
                 run.origin = Source::default();
                 run.proofing = Proofing::default();
             }
@@ -154,6 +155,7 @@ impl Formatting {
                     for run in &mut line.runs {
                         *run = TextRun {
                             text: std::mem::take(&mut run.text),
+                            hyperlink: run.hyperlink.take(),
                             origin: run.origin,
                             proofing: run.proofing.clone(),
                             color: if self.text.is_some() {
@@ -344,6 +346,24 @@ mod tests {
         };
         &paragraphs[0]
     }
+    #[test]
+    fn painting_and_clearing_keep_the_target_link() {
+        let mut d = deck();
+        let a = shape(&mut d, 20., true);
+        let b = shape(&mut d, 300., false);
+        for (id, link) in [(a, Hyperlink::First), (b, Hyperlink::Last)] {
+            let mut p = line(get(&d, id)).clone();
+            p.runs[0].hyperlink = Some(link);
+            d.set_shape_paragraphs(0, id, vec![p]).unwrap();
+        }
+        let painted = Formatting::copy(get(&d, a), (0, 0), Some(&(0..10))).unwrap();
+        for style in [painted, Formatting::clear()] {
+            d.apply_formatting(0, b, &[], Some(&(0..6)), &style)
+                .unwrap();
+            assert_eq!(line(get(&d, b)).runs[0].hyperlink, Some(Hyperlink::Last));
+        }
+    }
+
     #[test]
     fn arabic_source_and_destination_boundaries() {
         let mut d = deck();

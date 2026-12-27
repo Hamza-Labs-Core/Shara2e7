@@ -34,6 +34,11 @@ fn keyboard_chart_grid_is_bilingual_and_cancel_keeps_history() {
     ui.show().unwrap();
     ui.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Chart title")
+            .next()
+            .is_none()
+    );
     ui.invoke_palette_run(240);
     press(&ui, &[Key::Tab.into()]);
     assert!(ui.get_chart_open() && ui.get_chart_valid());
@@ -55,6 +60,11 @@ fn keyboard_chart_grid_is_bilingual_and_cancel_keeps_history() {
     assert!(ui.get_chart_status().contains("الإيرادات"));
     press(&ui, &[Key::Escape.into()]);
     assert!(!ui.get_chart_open());
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "عنوان المخطط")
+            .next()
+            .is_none()
+    );
     ui.invoke_action(Command::Undo);
     assert!(!ui.get_can_undo());
     ui.invoke_action(Command::Redo);

@@ -103,7 +103,9 @@ pub fn patch_powerpoint(
     let crate::DeckSource::Pptx(source) = &deck.inner.source else {
         return None;
     };
-    if crate::keep::macro_enabled(source.parts()) != pptm
+    // Even an empty slide can change size without changing its elements.
+    if source.dimensions() != (edited.width(), edited.height())
+        || crate::keep::macro_enabled(source.parts()) != pptm
         || crate::keep::guides(source.parts()) != edited.guides
         || (!pptm && source.parts().contains_key("ppt/vbaProject.bin"))
     {
@@ -126,6 +128,7 @@ pub fn patch_powerpoint(
             continue;
         }
         if old.id != new.id
+            || old.skip_title != new.skip_title
             || old.comments != new.comments
             || old.notes != new.notes
             || old.formatted_notes != new.formatted_notes
@@ -1746,6 +1749,7 @@ mod tests {
             origin: Default::default(),
             runs: (0..count)
                 .map(|_| crate::edit::TextRun {
+                    hyperlink: None,
                     origin: Default::default(),
                     font: Default::default(),
                     text: "a".into(),

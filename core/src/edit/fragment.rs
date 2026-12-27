@@ -553,6 +553,7 @@ impl DeckSession {
                     self.renumber(&mut slide.elements, groups);
                 }
                 self.together(|s| {
+                    let mut targets = HashMap::new();
                     for (i, slide) in slides.into_iter().enumerate() {
                         let at = s.add_slide(Some(index + i), SlideLayoutKind::Blank, false)?;
                         // Only the original in-memory clip can reclaim a cut
@@ -566,6 +567,7 @@ impl DeckSession {
                                 "media limit"
                             );
                         }
+                        targets.insert(slide.id, s.slides[at].id);
                         s.slides[at].background = slide.background;
                         s.slides[at].background_fill = slide.background_fill;
                         s.slides[at].inherits_background = slide.inherits_background;
@@ -586,6 +588,26 @@ impl DeckSession {
                         s.slides[at].origin = slide.origin;
                         s.slides[at].layout = slide.layout;
                         s.place_elements(at, slide.elements, dx, dy)?;
+                    }
+                    let remap = |link: &mut Option<Hyperlink>| {
+                        if let Some(Hyperlink::Slide(id)) = link {
+                            if let Some(new) = targets.get(id) {
+                                *id = *new;
+                            } else if !same_deck {
+                                *link = Some(Hyperlink::Removed);
+                            }
+                        }
+                    };
+                    for el in s.slides[index + 1..index + 1 + count]
+                        .iter_mut()
+                        .flat_map(|s| &mut s.elements)
+                    {
+                        remap(&mut el.hyperlink);
+                        if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
+                            for run in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+                                remap(&mut run.hyperlink);
+                            }
+                        }
                     }
                     Ok(Arrived::Slides(index + 1, count))
                 })

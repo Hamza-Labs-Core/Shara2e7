@@ -4,7 +4,7 @@ An object is a text box, a shape, a table, a chart or a picture on the slide.
 
 ## Insert and edit a chart
 
-Press <kbd>Ctrl+K</kbd> and choose **Insert Chart**. Start with the sample data and choose **Column**, **Bar**, **Line**, **Pie**, **Doughnut**, **Area** or **Scatter**. To change a chart already on the slide, select it and choose **Edit Chart Data** in the inspector. The shortcut <kbd>Ctrl+Alt+C</kbd> edits a selected chart or starts a new one.
+With no object or text selected, press <kbd>Ctrl+K</kbd> and choose **Insert Chart**. Start with the sample data and choose **Column**, **Bar**, **Line**, **Pie**, **Doughnut**, **Area** or **Scatter**. To change a chart already on the slide, select it and choose **Edit Chart Data** in the inspector. The shortcut <kbd>Ctrl+Alt+C</kbd> edits a selected chart or starts a new one.
 
 In **Chart Data**, enter a title and use <kbd>Tab</kbd> to move through the grid. Rename series in the top row and categories in the first column. Enter numeric values in the other cells. Scatter charts also need numbers in the first column. Pie charts display the first series. The preview changes as you type.
 
