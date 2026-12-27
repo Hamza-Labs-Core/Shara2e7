@@ -43,6 +43,9 @@ component TableAccent inherits Tool {
     Rectangle { x: 5px; y: 39px; width: parent.width - 10px; height: 3px; background: root.accent; opacity: 0.15; }
 }
 
+export struct CommentPin { x: float, y: float, resolved: bool, author: string }
+export struct CommentRow { author: string, words: string, right: bool }
+
 export struct NoteRow {
     words: styled-text,
     right: bool,
@@ -293,6 +296,36 @@ export component EditorWindow inherits Window {
         root.section-action(operation, root.section-index, root.section-name);
     }
     in property <int> comment-count;
+    in property <[CommentPin]> comment-pins;
+    in property <[CommentRow]> comment-rows;
+    in-out property <int> thread-index;
+    in-out property <bool> comments-open;
+    in-out property <string> comment-author: root.ui-rtl ? "مراجع" : "Reviewer";
+    in-out property <string> comment-draft;
+    in-out property <string> comment-notice;
+    in-out property <string> comment-mode: "add";
+    private property <int> edit-row;
+    callback comment-action(string, int);
+    function compose-comment(mode: string, row: int) {
+        root.leave-text();
+        root.comments-open = true;
+        root.comment-mode = mode;
+        root.edit-row = row;
+        root.comment-draft = mode == "edit" ? root.comment-rows[row].words : "";
+        root.comment-notice = "";
+        comment-input.focus-input();
+    }
+    function close-comments() {
+        root.comments-open = false;
+        root.comment-mode = "add";
+        root.comment-draft = "";
+        root.resume();
+    }
+    function post-comment() {
+        if root.comment-draft != "" && root.comment-author != "" {
+            root.comment-action(root.comment-mode, root.edit-row);
+        }
+    }
     in property <int> current;
     in property <bool> slide-hidden;
     in property <color> paper;
@@ -770,6 +803,7 @@ export component EditorWindow inherits Window {
     /// The window is about to close, and something is not saved. This question takes the
     /// place of another one.
     public function ask-close() {
+        root.pictures-open = false;
         if root.asking { root.answer(false); }
         root.writing = false; root.picking = 0; root.losing = ""; root.colouring = ""; root.save-warning = "";
         // Asked for once more: the pointer waits again.
@@ -787,6 +821,7 @@ export component EditorWindow inherits Window {
         if root.dirty { root.focus-canvas(); } else { root.discard(); }
     }
     public function close-dialogs() {
+        root.pictures-open = false;
         // Work on offer was not answered. It is on offer again when nothing else is asked.
         recovered.open = false;
         root.link = ""; root.help-waits = ""; root.about-open = false; root.writing = false;
@@ -1074,7 +1109,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1186,7 +1221,7 @@ export component EditorWindow inherits Window {
         root.link = ""; root.help-page = ""; root.about-open = false;
     }
     private property <length> slides-width: rail-open ? 224px : 0px;
-    private property <length> inspector-width: inspector-open ? 244px : 0px;
+    private property <length> inspector-width: root.comments-open ? 288px : inspector-open ? 244px : 0px;
 
     public function toggle-rail() { rail-open = !rail-open; }
     public function toggle-inspector() { inspector-open = !inspector-open; }
@@ -1300,6 +1335,30 @@ export component EditorWindow inherits Window {
     in-out property <string> told;
     changed dirty => { root.told = ""; }
     changed document-name => { root.told = ""; }
+    out property <bool> pictures-open;
+    in-out property <string> picture-folder;
+    in-out property <string> picture-pages;
+    in-out property <string> picture-error;
+    callback prepare-pictures();
+    callback copy-picture();
+    callback save-pictures(int, int, string, bool) -> bool;
+    function request-pictures(copy-only: bool) {
+        if root.update-installing || root.presenting || root.modal || root.unsaved-open || root.closing || root.placing || !flush() { return; }
+        root.inline-open = false;
+        keys.focus();
+        root.told = "";
+        root.picture-error = "";
+        if copy-only { root.copy-picture(); return; }
+        root.prepare-pictures();
+        root.pictures-open = true;
+        picture-cancel.take-focus();
+    }
+    function submit-pictures() {
+        if root.pictures-open && !root.update-installing && root.save-pictures(picture-scope.current-index, picture-kind.current-index, picture-edge.text, picture-titles.checked) {
+            root.pictures-open = false;
+            root.resume();
+        }
+    }
     function request-print(pdf: bool) {
         if root.update-installing || root.presenting || root.modal || root.unsaved-open || root.closing || root.placing || !flush() { return; }
         inline-open = false;
@@ -1401,6 +1460,7 @@ export component EditorWindow inherits Window {
     // Leaving the file name, or the list of what is lost, goes back to the
     // question about the update.
     function cancel-dialog() {
+        root.pictures-open = false;
         if root.picking >= 5 {
             root.source-count = root.load-source("");
             root.import-message = "";
@@ -1421,9 +1481,12 @@ export component EditorWindow inherits Window {
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
         { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P", enabled: true },
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
+        { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
+        { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: "Ctrl+Shift+C", enabled: true },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
+    out property <int> file-command-count: root.file-commands.length;
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
@@ -1438,6 +1501,8 @@ export component EditorWindow inherits Window {
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
         { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
+        { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E" },
+        { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: "Ctrl+Shift+C" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -1668,6 +1733,7 @@ export component EditorWindow inherits Window {
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
+        else if id == 880 || id == 881 { root.request-pictures(id == 881); return; }
         else if id == 200 || id == 201 { root.request-print(id == 201); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
@@ -1877,7 +1943,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: PrintState.open ? [] : root.palette;
             file-commands: root.file-commands;
-            file-menu-closed => { root.resume(); }
+            file-menu-closed => { if !root.pictures-open { root.resume(); } }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             launch(i) => { root.launch(i); }
@@ -1972,6 +2038,11 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
+                if root.pictures-open && (e.text == Key.Tab || e.text == Key.Backtab) {
+                    if e.text == Key.Backtab || e.modifiers.shift {
+                        if picture-cancel.focused { picture-save.take-focus(); return accept; }
+                    } else if picture-save.focused { picture-cancel.take-focus(); return accept; }
+                }
                 if root.modal {
                     // The colour dialog stays open when it stops looking for
                     // a colour on the screen.
@@ -1985,8 +2056,23 @@ export component EditorWindow inherits Window {
                     let mode = root.view-digit(e.text);
                     if mode >= 0 { root.change-view(mode); return accept; }
                 }
+                // Handle shifted commands before the sorter's Ctrl+C and Ctrl+M.
+                if (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && !e.modifiers.alt {
+                    let letter = Letters.key(e.text);
+                    if !root.locked && letter == "m" {
+                        if !e.repeat {
+                            if root.deck-view != 0 { root.change-view(0); }
+                            root.compose-comment("add", 0);
+                        }
+                        return accept;
+                    }
+                    if letter == "e" || letter == "c" || e.text == "ُ" || (root.ui-rtl && e.text == "}") {
+                        if !e.repeat { root.request-pictures(letter == "c" || e.text == "}"); }
+                        return accept;
+                    }
+                }
                 if root.deck-view != 0 {
-                    if e.modifiers.control && !e.modifiers.alt && Letters.key(e.text) == "m" && root.deck-view <= 2 {
+                    if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && Letters.key(e.text) == "m" && root.deck-view <= 2 {
                         root.line-number = 0;
                         root.run(Command.blank);
                         if root.deck-view == 2 { line-editor.focus-input(); }
@@ -2022,6 +2108,13 @@ export component EditorWindow inherits Window {
                     || ((e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && Letters.key(e.text) == "u")) {
                     root.focus-update-banner();
                     return accept;
+                }
+                if root.comments-open && !root.locked {
+                    if e.text == Key.Escape { root.close-comments(); return accept; }
+                    if (e.modifiers.control || e.modifiers.meta) && e.text == Key.Return { if !e.repeat { root.post-comment(); } return accept; }
+                    if e.modifiers.alt && (e.text == Key.PageDown || e.text == Key.PageUp) {
+                        root.comment-action(e.text == Key.PageDown ? "next" : "previous", 0); return accept;
+                    }
                 }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
                 if e.text == Key.F8 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift
@@ -2099,7 +2192,7 @@ export component EditorWindow inherits Window {
             key-pressed(e) => {
                 if root.update-installing || root.modal { return reject; }
                 if root.deck-view != 0 { return reject; }
-                if e.text == Key.Delete && root.selection.active { root.run(Command.remove-element); return accept; }
+                if e.text == Key.Delete && !root.comments-open && root.selection.active { root.run(Command.remove-element); return accept; }
                 if e.text == Key.F3 && e.modifiers.shift && root.formattable {
                     if root.selection.cased { root.format(Command.next-case); }
                     return accept;
@@ -2322,6 +2415,11 @@ export component EditorWindow inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: abs(root.page-width / max(1, root.page-height) - 1.77778) < 0.01 ? "16:9" : abs(root.page-width / max(1,root.page-height) - 1.33333) < 0.01 ? "4:3" : ""; color: Tokens.ink-body; font-size: 14px; }
+                    Tool {
+                        label: root.ui-rtl ? "التعليقات" : "Comments"; details: "Ctrl+Shift+M";
+                        active: root.comments-open; enabled: !root.locked;
+                        trigger => { if root.comments-open { root.close-comments(); } else { root.compose-comment("add", 0); } }
+                    }
                     IconButton { size: 32px; icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.locked; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
                     IconButton { size: 32px; icon: MailIcons.print; text: root.ui-rtl ? "طباعة" : "Print"; enabled: !root.update-installing; clicked => { root.request-print(false); } }
                     spelling-button := IconButton { size: 32px; icon: SlideIcons.spelling; text: root.ui-rtl ? "الإملاء واللغة" : "Spelling and language"; enabled: !root.locked; clicked => { inline-input.tell(); spellings.show(); } }
@@ -3235,6 +3333,16 @@ export component EditorWindow inherits Window {
                             x: 0px; y: 0px; width: 28px; height: 22px; background: Tokens.panel;
                             TouchArea {}
                         }
+                        for pin[i] in root.comment-pins: Tool {
+                            visible: !root.presenting && !root.locked;
+                            width: 28px; height: 28px;
+                            x: slide.x + clamp(pin.x * stage.unit - self.width / 2, 0px, max(0px, slide.width - self.width));
+                            y: slide.y + clamp(pin.y * stage.unit - self.height / 2, 0px, max(0px, slide.height - self.height));
+                            label: pin.resolved ? "✓" : "" + (i + 1);
+                            description: (root.ui-rtl ? "التعليق " : "Comment ") + (i + 1) + " · " + pin.author;
+                            tip: self.description; primary: !pin.resolved; ghost: pin.resolved;
+                            trigger => { root.leave-text(); root.comments-open = true; root.comment-action("pin", i); comment-input.focus-input(); }
+                        }
                         // Beside the word, or above the notes.
                         spell-card := SpellCard {
                             private property <length> left: slide.x + Spelling.card.x * stage.unit;
@@ -3252,7 +3360,7 @@ export component EditorWindow inherits Window {
                     }
 
                     Rectangle {
-                        visible: root.inspector-open; width: 244px;
+                        visible: root.inspector-open && !root.comments-open; width: 244px;
                         x: root.ui-rtl ? 0px : parent.width - self.width;
                         background: Tokens.panel;
                         Rectangle { x: root.ui-rtl ? 243px : 0px; width: 1px; background: Tokens.border-stage; }
@@ -3773,6 +3881,68 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
+                    comments-panel := Rectangle {
+                        visible: root.comments-open && !root.locked;
+                        width: 288px; x: root.ui-rtl ? 0px : parent.width - self.width;
+                        background: Tokens.panel; clip: true;
+                        private property <bool> resolved: root.comment-pins.length > 0 && root.comment-pins[root.thread-index].resolved;
+                        VerticalLayout {
+                            padding: 12px; spacing: 8px;
+                            Strip { height: 32px; distribute: true;
+                                Tool { label: root.ui-rtl ? "السابق" : "Previous"; details: "Alt+PageUp"; trigger => { root.comment-action("previous", 0); } }
+                                Tool { label: root.ui-rtl ? "التالي" : "Next"; details: "Alt+PageDown"; trigger => { root.comment-action("next", 0); } }
+                                Rectangle { horizontal-stretch: 1; }
+                                Tool { label: "×"; description: root.ui-rtl ? "إغلاق التعليقات" : "Close comments"; trigger => { root.close-comments(); } }
+                            }
+                            Text {
+                                color: Tokens.ink; font-weight: 600; horizontal-alignment: root.ui-rtl ? right : left;
+                                text: root.comment-pins.length == 0 ? (root.ui-rtl ? "لا تعليقات على الشريحة" : "No comments on this slide")
+                                    : (root.ui-rtl ? "التعليق " : "Comment ") + (root.thread-index + 1) + " / " + root.comment-pins.length
+                                    + (comments-panel.resolved ? (root.ui-rtl ? " · محلول" : " · Resolved") : "");
+                                accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                            }
+                            discussion := ListView {
+                                vertical-stretch: 1;
+                                for row[i] in root.comment-rows: VerticalLayout {
+                                    width: discussion.visible-width; padding: 6px; spacing: 4px;
+                                    Text { text: row.author; font-weight: 600; color: Tokens.ink-secondary; overflow: elide; horizontal-alignment: root.ui-rtl ? right : left; }
+                                    Text {
+                                        text: row.words; wrap: word-wrap; color: Tokens.ink;
+                                        horizontal-alignment: row.right ? right : left;
+                                        accessible-role: text; accessible-label: row.author + " · " + self.text;
+                                    }
+                                    Strip { height: 32px; distribute: true;
+                                        Tool { quiet: true; label: root.ui-rtl ? "تعديل" : "Edit"; details: row.author; trigger => { root.compose-comment("edit", i); } }
+                                        Tool { quiet: true; label: i == 0 ? (root.ui-rtl ? "حذف النقاش" : "Delete thread") : (root.ui-rtl ? "حذف الرد" : "Delete reply"); trigger => { root.comment-action("delete", i); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                            Strip { height: 32px; distribute: true;
+                                Tool { label: root.ui-rtl ? "جديد" : "New"; trigger => { root.compose-comment("add", 0); } }
+                                Tool { label: root.ui-rtl ? "رد" : "Reply"; enabled: root.comment-rows.length > 0; trigger => { root.compose-comment("reply", 0); } }
+                                Tool { enabled: root.comment-rows.length > 0; label: comments-panel.resolved ? (root.ui-rtl ? "إعادة فتح" : "Reopen") : (root.ui-rtl ? "حلّ" : "Resolve"); trigger => { root.comment-action("resolve", 0); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Text { text: root.ui-rtl ? "اسم المعلّق" : "Comment author"; color: Tokens.ink-secondary; horizontal-alignment: root.ui-rtl ? right : left; }
+                            LineEdit { text <=> root.comment-author; accessible-label: root.ui-rtl ? "اسم المعلّق" : "Comment author"; }
+                            comment-input := Memo {
+                                height: 76px; value <=> root.comment-draft; rtl: root.ui-rtl;
+                                name: root.comment-mode == "edit" ? (root.ui-rtl ? "تعديل التعليق" : "Edit comment") : root.comment-mode == "reply" ? (root.ui-rtl ? "نص الرد" : "Reply text") : (root.ui-rtl ? "تعليق جديد" : "New comment");
+                                details: "Ctrl+Enter";
+                            }
+                            Tool {
+                                primary: true; width: 100%; enabled: root.comment-draft != "" && root.comment-author != "";
+                                label: root.comment-mode == "edit" ? (root.ui-rtl ? "حفظ التعديل" : "Save edit") : root.comment-mode == "reply" ? (root.ui-rtl ? "إرسال الرد" : "Post reply") : (root.ui-rtl ? "إضافة تعليق" : "Post comment");
+                                trigger => { root.post-comment(); }
+                            }
+                            Text {
+                                text: root.comment-notice; color: Tokens.ink-secondary; horizontal-alignment: root.ui-rtl ? right : left;
+                                accessible-role: text; accessible-live-region: polite;
+                                accessible-label: self.text + (root.comment-rows.length > 0 ? " · " + root.comment-rows[0].author + " · " + root.comment-rows[0].words : "");
+                            }
+                        }
+                    }
                 }
                 Strip {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
@@ -3808,7 +3978,7 @@ export component EditorWindow inherits Window {
                     IconButton { size: 27px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; shortcut: "Shift+F9"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
                     IconButton { size: 27px; icon: SlideIcons.guides; text: root.ui-rtl ? "خطوط الإرشاد" : "Guides"; shortcut: "Alt+F9"; checked: root.guides-shown; enabled: !root.locked; clicked => { root.switch-guides(); } }
                     IconButton { size: 27px; icon: SlideIcons.ruler; text: root.ui-rtl ? "المسطرة" : "Ruler"; shortcut: "Alt+Shift+F9"; checked: root.ruler; enabled: !root.update-installing; clicked => { if !root.update-installing { root.ruler = !root.ruler; } } }
-                    Text { text: root.told != "" ? root.told : root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
+                    Text { accessible-role: text; accessible-label: self.text; accessible-live-region: polite; text: root.told != "" ? root.told : root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
                     IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); root.pan-x = 0; root.pan-y = 0; } } }
                     Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description; enabled: !root.update-installing;
                         trigger => { if !root.update-installing { root.zoom = 100; root.pan-x = 0; root.pan-y = 0; } } }
@@ -3996,6 +4166,67 @@ export component EditorWindow inherits Window {
                                 trigger => { if !root.update-installing { root.submit(); } }
                             }
                             Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.pictures-open;
+                y: 0px; height: parent.height; background: Tokens.scrim;
+                TouchArea {}
+                Field {
+                    width: min(490px, parent.width); height: 428px;
+                    background: Tokens.popover; border-radius: 10px; border-color: Tokens.border-strong;
+                    VerticalLayout {
+                        padding: 18px; spacing: 8px;
+                        Strip {
+                            height: 32px; distribute: true;
+                            Text { text: root.ui-rtl ? "حفظ الشرائح كصور" : "Save slides as pictures"; color: Tokens.ink; font-weight: 600; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            picture-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
+                        }
+                        picture-scope := ComboBox {
+                            accessible-label: root.ui-rtl ? "الشرائح" : "Slides";
+                            model: [root.ui-rtl ? "الشريحة الحالية" : "Current slide", root.ui-rtl ? "شرائح مختارة" : "Chosen slides", root.ui-rtl ? "كل الشرائح" : "All slides"];
+                            current-index: 0;
+                        }
+                        LineEdit {
+                            enabled: picture-scope.current-index == 1;
+                            accessible-label: root.ui-rtl ? "أرقام الشرائح مثل ١، ٣-٥" : "Slide numbers such as 1, 3-5";
+                            text <=> root.picture-pages;
+                            accepted => { root.submit-pictures(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text { text: root.ui-rtl ? "الصيغة" : "Format"; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                                picture-kind := ComboBox { accessible-label: root.ui-rtl ? "الصيغة" : "Format"; model: ["PNG", "JPEG", "SVG"]; current-index: 0; }
+                            }
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text { text: root.ui-rtl ? "الضلع الأطول (١–٤٠٩٦ بكسل)" : "Long edge (1–4096 px)"; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                                picture-edge := LineEdit {
+                                    accessible-label: root.ui-rtl ? "الضلع الأطول بالبكسل" : "Long edge in pixels";
+                                    text: "1920"; accepted => { root.submit-pictures(); }
+                                }
+                            }
+                        }
+                        picture-titles := CheckBox { text: root.ui-rtl ? "إضافة عناوين الشرائح إلى أسماء الملفات" : "Include slide titles in filenames"; }
+                        Text { text: root.ui-rtl ? "مسار المجلد (لن تُستبدل الملفات الموجودة)" : "Folder path (existing files are kept)"; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                        LineEdit {
+                            accessible-label: root.ui-rtl ? "مسار المجلد" : "Folder path";
+                            text <=> root.picture-folder;
+                            accepted => { root.submit-pictures(); }
+                        }
+                        Text {
+                            text: root.picture-error; color: Tokens.err-ink; wrap: word-wrap; font-size: 13px;
+                            accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                            horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        picture-save := Tool {
+                            width: 100%; primary: true; label: root.ui-rtl ? "حفظ الصور" : "Save pictures";
+                            trigger => { root.submit-pictures(); }
                         }
                     }
                 }

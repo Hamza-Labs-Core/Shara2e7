@@ -881,3 +881,25 @@ fn sorter_tiles_mirror_and_drag_moves_the_selected_slides() {
         assert_eq!(ui.get_notes(), note);
     }
 }
+
+#[test]
+fn shifted_commands_take_precedence_in_sorter() {
+    let ui = window(&Memory::default());
+    deck_view(&ui, "2");
+    let shifted = |key: &str| press(&ui, &[Key::Control.into(), Key::Shift.into(), key.into()]);
+    let copied = Rc::new(std::cell::Cell::new(false));
+    let signal = copied.clone();
+    ui.on_copy_picture(move || signal.set(true));
+    shifted("c");
+    assert!(copied.get());
+    assert_eq!(ui.get_deck_view(), 1);
+    shifted("e");
+    assert!(ui.get_pictures_open());
+    press(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_pictures_open());
+    assert_eq!(ui.get_deck_view(), 1);
+    shifted("m");
+    assert_eq!(ui.get_count(), 1);
+    assert_eq!(ui.get_deck_view(), 0);
+    assert!(ui.get_comments_open());
+}

@@ -66,6 +66,10 @@ pub trait Surface {
     fn stroke(&mut self, path: &Path, ink: &Ink, pen: &Pen);
     /// Part of a line of text, in place of its outline.
     fn text(&mut self, run: &TextRun, color: Color);
+    /// Keep shaped glyph paths on surfaces without font embedding.
+    fn outline_text(&self) -> bool {
+        false
+    }
     /// Rows of premultiplied red, green, blue and opacity over a rectangle.
     fn pixels(&mut self, rgba: &Arc<[u8]>, size: (u32, u32), bounds: Box2);
 }
@@ -114,6 +118,7 @@ impl Walker<'_> {
             Item::Shape(s) => {
                 let even_odd = s.rule == FillRule::EvenOdd;
                 if let (Some(Fill::Solid(color)), None) = (&s.fill, &s.stroke)
+                    && !self.on.outline_text()
                     && let Some(run) = self.runs.get(&outline_key(&s.path))
                 {
                     self.on.text(run, *color);
