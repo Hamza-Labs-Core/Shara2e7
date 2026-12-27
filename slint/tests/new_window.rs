@@ -364,20 +364,20 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 18);
+        assert_eq!(ui.get_file_command_count(), 25);
         let menu: Vec<_> = (0..ui.get_file_command_count())
             .map(|i| ui.invoke_file_command_id(i))
             .collect();
         assert_eq!(
             menu,
             [
-                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 916, 950, 951, 9200,
-                9201
+                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 882, 883, 884, 885,
+                916, 917, 918, 950, 951, 970, 9200, 9201
             ]
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 240);
+        assert_eq!(palette.row_count(), 257);
         let unique: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
         assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
         for id in menu {

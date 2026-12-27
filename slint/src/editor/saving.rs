@@ -95,6 +95,7 @@ impl State {
                         && before.elements == slide.elements
                         && before.fade == slide.fade
                         && before.advance_ms == slide.advance_ms
+                        && before.recording == slide.recording
                 })
             })
         {
@@ -116,6 +117,12 @@ impl State {
             add(
                 "• PowerPoint design, master slides, animations, links and comments",
                 "• التصميم وشرائح القالب والحركات والروابط والتعليقات في PowerPoint",
+            );
+        }
+        if slides.iter().any(|s| s.recording.is_some()) {
+            add(
+                "• Recorded voice and audience screen",
+                "• الصوت المسجّل وشاشة الجمهور",
             );
         }
         if slides.iter().any(|s| s.fade || s.advance_ms.is_some())

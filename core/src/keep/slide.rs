@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! One slide on its way into the file, with its objects and notes.
+mod media;
 use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     comments::{self, Remarks},
@@ -122,7 +123,7 @@ pub(super) fn write<'a>(
     default_layout: &str,
     package: &mut Package<'a>,
     names: &[(String, bool)],
-) -> Result<()> {
+) -> Result<HashMap<u64, String>> {
     ensure!(
         slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
         "slide text exceeds reader typography work budget"
@@ -230,6 +231,10 @@ pub(super) fn write<'a>(
     }
     writer.notes(slide, path, in_place)?;
     let xml = if raw.as_ref() != Some(&xml) || !dead.is_empty() {
+        // Newly authored text ranges already use the edited paragraphs.
+        if slide.motion.changed_effects {
+            writer.moved.clear();
+        }
         let (xml, lost) = clean(&xml, &dead, &writer.moved, &apart)?;
         for (kind, what) in lost {
             writer.package.lose(kind, what);
@@ -247,6 +252,11 @@ pub(super) fn write<'a>(
         patch.finish(0..xml.len())
     };
     let xml = writer.hyperlinks(xml, names)?;
+    let xml = match &slide.recording {
+        Some(take) => writer.recording(xml, take)?,
+        None => xml,
+    };
+    let xml = narrate(writer.playback(xml)?, slide)?;
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
@@ -276,7 +286,14 @@ pub(super) fn write<'a>(
     if !in_place || changed {
         writer.package.write(path, xml, SLIDE_TYPE);
     }
-    writer.package.set_relations(path, &rels)
+    writer.package.set_relations(path, &rels)?;
+    let zooms = slide
+        .motion
+        .zooms
+        .iter()
+        .filter_map(|z| Some((z.object, writer.numbers.get(&z.object)?.clone())))
+        .collect();
+    Ok(zooms)
 }
 
 /// Which object or group of a slide is the one of the file: of several, the
@@ -303,6 +320,72 @@ pub(super) fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<us
         }
     }
     owners
+}
+
+/// Run recorded sound from the root timeline, independently of click effects.
+/// A motion edit rebuilds the timing tree. Restore the autoplay of a reopened
+/// narration that is no clip of its own, such as one over the clip size.
+fn narrate(xml: String, slide: &EditableSlide) -> Result<String> {
+    if !slide.motion.changed_effects || !xml.contains("Shara2e7 narration") {
+        return Ok(xml);
+    }
+    let doc = parse_text(&xml)?;
+    let root = doc.root_element();
+    let mut patch = Patch::new(&xml);
+    let id = root
+        .descendants()
+        .find(|n| n.tag() == "cNvPr" && n.a("name") == "Shara2e7 narration")
+        .map_or("", |n| n.a("id"));
+    let timed = root
+        .descendants()
+        .any(|n| n.tag() == "cMediaNode" && n.find("spTgt").a("spid") == id);
+    if !timed && let Ok(id) = id.parse() {
+        autoplay(&mut patch, root, id)?;
+    }
+    Ok(patch.finish(0..xml.len()))
+}
+
+fn autoplay(patch: &mut Patch, root: N, id: u32) -> Result<()> {
+    let timing = root.child("timing");
+    let tn = root
+        .descendants()
+        .filter(|n| n.tag() == "cTn")
+        .filter_map(|n| n.a("id").parse::<u32>().ok())
+        .max()
+        .unwrap_or(1)
+        .checked_add(1)
+        .context("timing id overflow")?;
+    let node = format!(
+        r#"<p:audio isNarration="1"><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="{tn}" fill="hold" display="0"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cMediaNode></p:audio>"#
+    );
+    let list = timing.child("tnLst");
+    let time_root = list
+        .descendants()
+        .find(|n| n.tag() == "cTn" && n.a("nodeType") == "tmRoot");
+    if let Some(parent) = time_root {
+        let children = parent.child("childTnLst");
+        if children.is_element() {
+            patch.append(children, &node);
+        } else {
+            patch.insert(
+                parent,
+                &["subTnLst"],
+                &format!("<p:childTnLst>{node}</p:childTnLst>"),
+            );
+        }
+    } else if list.is_element() {
+        patch.append(list, &node);
+    } else {
+        let body = format!(
+            r#"<p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>{node}</p:childTnLst></p:cTn></p:par></p:tnLst>"#
+        );
+        if timing.is_element() {
+            patch.insert(timing, &["bldLst", "extLst"], &body);
+        } else {
+            patch.insert(root, &["extLst"], &format!("<p:timing>{body}</p:timing>"));
+        }
+    }
+    Ok(())
 }
 
 /// The relationships some XML names.
@@ -416,6 +499,9 @@ pub(crate) fn read_links(parts: &Parts, slides: &mut [EditableSlide]) -> Result<
             let Some(n) = nodes.get(&origin.range.start) else {
                 continue;
             };
+            if n.find("oleObj").is_element() {
+                continue;
+            }
             el.hyperlink = read(n.find("cNvPr"));
             if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
                 for r in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
@@ -486,10 +572,41 @@ impl<'a> Writer<'a, '_> {
                 );
             }
         }
-        if objects.is_empty() {
+        let edits: Vec<_> = self
+            .slide
+            .motion
+            .zooms
+            .iter()
+            .filter(|z| z.changed)
+            .filter_map(|z| Some((z, z.member?)))
+            .collect();
+        if objects.is_empty() && edits.is_empty() {
             return Ok(xml);
         }
         let doc = parse_text(&xml)?;
+        for (tile, member) in edits {
+            let Some(el) = self.slide.element(tile.object) else {
+                continue;
+            };
+            let Some(id) = self
+                .numbers
+                .get(&tile.object)
+                .or_else(|| el.origin.get().map(|o| &o.number))
+            else {
+                continue;
+            };
+            let Some(group) = doc.descendants().find(|n| {
+                n.tag() == "grpSp" && plain(n.child("nvGrpSpPr").child("cNvPr"), "id") == id
+            }) else {
+                continue;
+            };
+            if let Some(pic) = group.descendants().filter(|n| n.tag() == "pic").nth(member) {
+                objects.insert(
+                    plain(pic.find("cNvPr"), "id").to_owned(),
+                    (Some(Hyperlink::Slide(tile.destination)), vec![]),
+                );
+            }
+        }
         let mut patch = Patch::new(&xml);
         let mut apply = |node: N, target: &Hyperlink, run: bool| {
             let pr = if run { node.child("rPr") } else { node };
@@ -691,6 +808,58 @@ impl<'a> Writer<'a, '_> {
             .place(&layout.deck, &rel, &mut Copies::new())?
             .filter(|path| self.package.parts.contains_key(path));
         Ok(placed.unwrap_or_else(|| default.to_owned()))
+    }
+
+    fn recording(&mut self, xml: String, take: &crate::edit::Recording) -> Result<String> {
+        let doc = parse_text(&xml)?;
+        let root = doc.root_element();
+        let tree = root.child("cSld").child("spTree");
+        let mut patch = Patch::new(&xml);
+        let mut replaced = HashSet::new();
+        for pic in tree.children().filter(|n| n.tag() == "pic") {
+            let nv = pic.child("nvPicPr").child("cNvPr");
+            if matches!(nv.a("name"), "Shara2e7 narration" | "Shara2e7 audience") {
+                replaced.insert(nv.a("id"));
+                patch.remove(pic);
+            }
+        }
+        for audio in root.descendants().filter(|n| n.tag() == "audio") {
+            if replaced.contains(audio.find("spTgt").a("spid")) {
+                patch.remove(audio);
+            }
+        }
+        let path = self.package.recording(&take.wav);
+        let audio = self.relate("audio", path.clone());
+        let media = format!("rId{}", self.next_rel);
+        self.next_rel += 1;
+        let mut rel = link(media.clone(), "media", path);
+        rel.kind = "http://schemas.microsoft.com/office/2007/relationships/media".into();
+        self.rels.push(rel);
+        let id = self.shape_id();
+        let mut poster = Vec::new();
+        use image::ImageEncoder;
+        image::codecs::png::PngEncoder::new(&mut poster).write_image(
+            &[0; 4],
+            1,
+            1,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        let poster = self.package.picture(&poster.into(), "png", "image/png");
+        let poster = self.relate("image", poster);
+        // Extension identifier for p14:media, [MS-PPTX] section 2.3.1.18.
+        let mut pictures = format!(
+            r#"<p:pic xmlns:a="{NS_A}" xmlns:r="{NS_R}"><p:nvPicPr><p:cNvPr id="{id}" name="Shara2e7 narration"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr/><p:nvPr><a:audioFile r:link="{audio}"/><p:extLst><p:ext uri="{{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="{media}"/></p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="{poster}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="-19050" y="0"/><a:ext cx="9525" cy="9525"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+        );
+        if let Some(screen) = &take.screen {
+            let clip = self.package.picture(screen, "gif", "image/gif");
+            let clip = self.relate("image", clip);
+            let shape = self.shape_id();
+            // The original objects remain editable beneath the recorded show.
+            pictures.push_str(&format!(r#"<p:pic xmlns:a="{NS_A}" xmlns:r="{NS_R}"><p:nvPicPr><p:cNvPr id="{shape}" name="Shara2e7 audience" hidden="1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{clip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,px_to_emu(self.session.width()),px_to_emu(self.session.height())));
+        }
+        patch.insert(tree, &["extLst"], &pictures);
+        autoplay(&mut patch, root, id)?;
+        Ok(patch.finish(0..xml.len()))
     }
 
     fn shape_id(&mut self) -> u32 {
@@ -1293,6 +1462,16 @@ impl<'a> Writer<'a, '_> {
         };
         let id = self.shape_id();
         self.numbers.insert(el.id, id.to_string());
+        if let Some([stroke]) = el.ink.as_deref() {
+            let path = self.package.free("ppt/ink/ink1.xml");
+            self.package
+                .write(&path, stroke.inkml(), "application/inkml+xml");
+            let rel = self.relate("customXml", path);
+            return Ok(Piece {
+                xml: el.ink_object(id, &rel),
+                same: None,
+            });
+        }
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
         self.decorate_xml(&mut xml, el, None)?;

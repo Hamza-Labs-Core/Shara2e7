@@ -17,12 +17,37 @@ pub struct ShapedLine {
 pub struct TextRun {
     /// [`outline_key`] of the path of the shape.
     pub outline: u64,
+    pub(crate) paragraph: usize,
+    pub(crate) offset: usize,
     pub(crate) source_style: usize,
     pub line: Arc<ShapedLine>,
     pub glyphs: std::ops::Range<usize>,
     /// Where the line starts, on its baseline.
     pub x: f32,
     pub y: f32,
+}
+
+impl TextRun {
+    // Reuse shaping, joining and bidi positions. A split across style runs
+    // must still reveal every glyph of the same logical word together.
+    pub(crate) fn partial(&self, visible: impl Fn(usize) -> bool) -> Option<Path> {
+        let mut pb = PathBuilder::new();
+        for g in &self.line.glyphs[self.glyphs.clone()] {
+            if visible(self.offset + g.byte) {
+                let face = g.font.try_face()?;
+                face.outline_glyph(
+                    GlyphId(g.id),
+                    &mut Pen(
+                        &mut pb,
+                        self.x + g.x,
+                        self.y + g.y,
+                        g.size / face.units_per_em() as f32,
+                    ),
+                );
+            }
+        }
+        pb.finish()
+    }
 }
 
 /// Tells the outlines on a slide apart by where they lie and how they run.
@@ -66,6 +91,7 @@ pub struct Paragraph {
     /// The lines and the colour behind each of the spans.
     #[doc(hidden)]
     pub marks: Vec<Marks>,
+    pub(crate) equations: HashMap<usize, Arc<crate::equation::Equation>>,
 }
 /// What is drawn with the letters of a text besides them.
 #[doc(hidden)]
@@ -111,8 +137,15 @@ impl Paragraph {
             spans: vec![],
             colors: vec![],
             marks: vec![],
+            equations: Default::default(),
         }
     }
+    /// Screen-reader descriptions of inline math in logical reading order.
+    pub fn equation_descriptions(&self, arabic: bool) -> impl Iterator<Item = &str> {
+        (0..self.spans.len())
+            .filter_map(move |i| self.equations.get(&i).map(|eq| eq.speech(arabic)))
+    }
+
     /// Add text. The parts of one run of the file have its number in `run`, so
     /// that marks for the direction work across them; 0 is a run by itself.
     pub fn push(&mut self, s: &str, font: Font, size: f32, color: Color, run: u32) {
@@ -148,7 +181,12 @@ impl Paragraph {
         }
     }
 }
-struct Pen<'a>(&'a mut PathBuilder, f32, f32, f32);
+pub(crate) struct Pen<'a>(
+    pub(crate) &'a mut PathBuilder,
+    pub(crate) f32,
+    pub(crate) f32,
+    pub(crate) f32,
+);
 impl OutlineBuilder for Pen<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.0.move_to(self.1 + x * self.3, self.2 - y * self.3)
@@ -967,6 +1005,20 @@ pub(crate) fn lay_out(
                 line.metrics.descent,
                 line.metrics.line_gap,
             );
+            // Nosos caps inline objects at 4096 px. Account for any wider formula here.
+            let mut shift = 0.;
+            for g in &mut line.glyphs {
+                g.x += shift;
+                let span = body_span_offset + g.span.unwrap_or(0);
+                if let Some(eq) = p.equations.get(&span) {
+                    let up = eq.axis + g.size * 0.25;
+                    ascent = ascent.max(up);
+                    descent = descent.max(eq.height - up);
+                    shift += eq.width - g.advance;
+                    g.advance = eq.width;
+                }
+            }
+            line.width += shift;
             if first && let Some((bl, _, _)) = &bullet_shaped {
                 ascent = ascent.max(bl.metrics.ascent);
                 descent = descent.max(bl.metrics.descent);
@@ -1125,6 +1177,16 @@ pub(crate) fn lay_out(
             end += run.len();
             let span = run[0].span;
             let color_idx = placed.span_offset + span.unwrap_or(0);
+            if let Some(eq) = paragraph.equations.get(&color_idx) {
+                eq.draw(
+                    &mut s.page.items,
+                    placed.x + run[0].x,
+                    b.y + dy + placed.y,
+                    run[0].size,
+                    paragraph.colors[color_idx],
+                );
+                continue;
+            }
             let marks = paras[placed.para].marks.get(color_idx);
             let raised = marks.map_or(0., |marks| marks.raised);
             let mut pb = PathBuilder::new();
@@ -1143,6 +1205,8 @@ pub(crate) fn lay_out(
             if let Some(path) = pb.finish() {
                 s.runs.push(TextRun {
                     outline: outline_key(&path),
+                    paragraph: s.paragraphs.len() + placed.para,
+                    offset: from + range.start,
                     source_style: marks.map_or(0, |m| m.source_style),
                     line: line.clone(),
                     glyphs: start..end,
@@ -1206,6 +1270,8 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
         if lines.is_empty() {
             let run = TextRun {
                 outline: 0,
+                paragraph: 0,
+                offset: 0,
                 source_style: 0,
                 line: empty.clone(),
                 glyphs: 0..0,
@@ -1224,6 +1290,8 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
             }
             let run = TextRun {
                 outline: 0,
+                paragraph: 0,
+                offset: 0,
                 source_style: 0,
                 glyphs: 0..glyphs.len(),
                 line: Arc::new(ShapedLine {
@@ -1238,6 +1306,60 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
         }
     }
     (out, whole)
+}
+
+impl Slide {
+    /// Explicit caption cues only. Other speaker notes stay private.
+    pub fn subtitle(&self) -> Option<&str> {
+        self.notes.lines().find_map(|line| {
+            let text = line
+                .strip_prefix("CC:")
+                .or_else(|| line.strip_prefix("ترجمة:"))?
+                .trim();
+            (!text.is_empty() && text.len() <= 1024).then_some(text)
+        })
+    }
+
+    /// Shape captions through the same bidi and font pipeline as the slides.
+    pub fn draw_subtitle(&mut self) -> Result<()> {
+        let Some(text) = self.subtitle() else {
+            return Ok(());
+        };
+        let (w, h) = (self.page.width, self.page.height);
+        let (lines, _) = plain_lines(text, h / 22., w * 0.9);
+        let mut y = h * 0.975 - lines.iter().take(2).map(|l| l.height).sum::<f32>();
+        self.page.items.extend(block(
+            PresetPathFill::None,
+            [0, 0, 0, 215],
+            [0., y - h * 0.015, w, h],
+        ));
+        let mut pb = PathBuilder::new();
+        for line in lines.iter().take(2) {
+            for g in &line.run.line.glyphs {
+                let face = g.font.try_face().context("missing subtitle font")?;
+                face.outline_glyph(
+                    GlyphId(g.id),
+                    &mut Pen(
+                        &mut pb,
+                        w * 0.05 + line.run.x + g.x,
+                        y + line.run.y + g.y,
+                        g.size / face.units_per_em() as f32,
+                    ),
+                );
+            }
+            y += line.height;
+        }
+        if let Some(path) = pb.finish() {
+            self.page.items.push(Item::Shape(Shape {
+                role: PresetPathFill::None,
+                rule: FillRule::Winding,
+                path,
+                fill: Some(Fill::Solid([255; 4])),
+                stroke: None,
+            }));
+        }
+        Ok(())
+    }
 }
 
 #[test]

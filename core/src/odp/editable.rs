@@ -497,6 +497,7 @@ impl OdpSource {
                     lock_ratio: true,
                 };
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
+                let clip = plugin(n.child("plugin"), &self.parts, media);
                 let kind = if let Some(data) = crate::chart::Chart::odp(n, &self.parts) {
                     ElementKind::Chart(data)
                 } else if let Some((format, bytes)) = n
@@ -506,6 +507,9 @@ impl OdpSource {
                     .find_map(|key| media.picture(&self.parts, &key))
                 {
                     image(format, bytes)
+                } else if let Some(c) = &clip {
+                    let poster = c.icon()?;
+                    image(poster.format, poster.bytes)
                 } else if let Some(kind) = lookup.native(n, b, remaining)? {
                     kind
                 } else {
@@ -569,6 +573,8 @@ impl OdpSource {
                     } else {
                         Default::default()
                     },
+                    ink: None,
+                    clip,
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {
@@ -741,4 +747,43 @@ fn odp_link(n: N) -> Option<crate::edit::Hyperlink> {
         return Some(Hyperlink::Slide(index as u64));
     }
     Hyperlink::external(href).ok()
+}
+
+fn plugin(node: N, parts: &Parts, media: &mut ppt::Media) -> Option<Arc<crate::edit::media::Clip>> {
+    use crate::edit::media::{Clip, Play};
+    if !node.is_element() {
+        return None;
+    }
+    let path = resolve("content.xml", node.a("href"))?;
+    let mut clip = Clip::new(path.rsplit_once('.')?.1, media.payload(parts, &path).ok()?).ok()?;
+    let params = || node.children().filter(|n| n.tag() == "param");
+    let value = |key: &str| {
+        params()
+            .find(|n| n.a("name") == key)
+            .map_or("", |n| n.a("value"))
+    };
+    let number = |key: &str| value(key).parse().unwrap_or(0);
+    clip.play = Play {
+        looping: value("Loop") == "true",
+        muted: value("Mute") == "true",
+        automatic: value("AutoPlay") == "true",
+        hide: value("HideWhenStopped") == "true",
+        volume: value("Volume").parse::<u32>().unwrap_or(80000).min(100000),
+        start: number("TrimStart"),
+        tail: number("TrimEnd"),
+        fade_in: number("FadeIn"),
+        fade_out: number("FadeOut"),
+        slides: number("Slides").max(1),
+        narration: false,
+        bookmarks: params()
+            .filter(|n| n.a("name") == "Bookmark")
+            .take(256)
+            .filter_map(|n| {
+                let (time, name) = n.a("value").split_once(':')?;
+                (name.len() <= 256).then_some((time.parse().ok()?, name.into()))
+            })
+            .collect(),
+    };
+    clip.captions = resolve("content.xml", value("Captions")).and_then(|p| media.track(parts, &p));
+    Some(Arc::new(clip))
 }

@@ -1259,6 +1259,14 @@ fn presenter_pointer_pan_erase_and_exit_choice() {
     ui.invoke_show_point(1, 0.5, 0.5);
     ui.invoke_show_point(3, 0.5, 0.5);
     assert_eq!(ui.get_show_view().ink.size().width, 0);
+    key("z");
+    assert!(ui.get_show_view().ink.size().width > 0);
+    key("x");
+    ui.invoke_show_point(1, 0.5, 0.3);
+    ui.invoke_show_point(3, 0.5, 0.7);
+    assert!(ui.get_show_view().ink.size().width > 0);
+    key("z");
+    key("y");
     key("h");
     drag();
     ui.invoke_end_show();
@@ -1266,7 +1274,14 @@ fn presenter_pointer_pan_erase_and_exit_choice() {
     ui.invoke_present(false);
     assert_eq!(ui.get_show_view().ink.size().width, 0);
     key("i");
-    drag();
+    key(" ");
+    for _ in 0..8 {
+        assert!(ui.invoke_show_key(slint::platform::Key::LeftArrow.into()));
+    }
+    key(" ");
+    assert!(ui.get_show_view().cursor && ui.get_show_view().lx < 0.5);
+    key("t");
+    assert_eq!(ui.get_show_view().status, "تحويل الحبر إلى شكل");
     key("k");
     ui.invoke_end_show();
     assert!(ui.get_dirty(), "{}", ui.get_error());
@@ -1401,5 +1416,255 @@ fn motion_editor_and_reduced_motion_step_order() {
         ui.invoke_show_step(step, false);
         assert_eq!(ui.get_current(), index);
     }
+    ui.invoke_end_show();
+}
+
+#[test]
+fn insert_symbol_and_edit_an_arabic_equation_from_the_palette() {
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.invoke_palette_run(971);
+    assert_eq!(ui.get_special_mode(), 971);
+    ui.invoke_search_symbols("جذر".into(), 3);
+    assert!(ui.invoke_apply_special());
+    ui.set_special_mode(0);
+    assert_eq!(ui.get_body(), "√");
+    ui.invoke_palette_run(971);
+    ui.invoke_search_symbols("".into(), 7);
+    assert!(ui.invoke_apply_special());
+    ui.set_special_mode(0);
+    assert_eq!(ui.get_body(), "√√");
+    ui.invoke_palette_run(972);
+    assert!(ui.get_math_rtl());
+    ui.set_special_text(r"\frac{س}{٢}".into());
+    ui.invoke_math_preview(ui.get_special_text(), true);
+    assert!(ui.get_math_description().contains("كسر"));
+    assert!(ui.invoke_apply_special());
+    ui.set_special_mode(0);
+    ui.invoke_palette_run(972);
+    assert_eq!(ui.get_special_text(), r"\frac{س}{٢}");
+    ui.set_special_text("س^٢".into());
+    assert!(ui.invoke_apply_special());
+    ui.set_special_mode(0);
+    assert_eq!(ui.get_body(), "√√س^٢");
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_body(), r"√√\frac{س}{٢}");
+}
+
+#[test]
+fn editor_draw_convert_and_erase_in_both_directions() {
+    let ui = window();
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_palette_run(973);
+        assert_eq!(ui.get_ink_tool(), 973);
+        let (a, b) = if rtl { (210., 10.) } else { (10., 210.) };
+        ui.invoke_ink_event(1, a, 50.);
+        ui.invoke_ink_event(2, 115., 50.);
+        ui.invoke_ink_event(3, b, 50.);
+        assert!(ui.get_selection().kept == Kept::Ink);
+        ui.invoke_palette_run(977);
+        assert!(ui.get_selection().shape);
+        ui.invoke_action(Command::Undo);
+        ui.invoke_palette_run(975);
+        ui.invoke_ink_event(1, 100., 10.);
+        ui.invoke_ink_event(3, 100., 100.);
+        ui.invoke_palette_run(975);
+        assert_eq!(ui.get_ink_tool(), 0);
+        assert!(ui.get_error().is_empty());
+    }
+}
+
+#[test]
+fn extracting_an_embedded_file_requires_consent_and_a_new_destination() -> Result<()> {
+    use std::io::{Cursor, Read as _, Write as _};
+    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+    let bytes = shara2e7_core::write::write_pptx_bytes(&deck)?;
+    let mut parts = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let frame = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Embedded file"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><p:oleObj r:id="rId77" progId="Package"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#;
+    let rel = r#"<Relationship Id="rId77" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="../embeddings/oleObject1.bin"/></Relationships>"#;
+    for i in 0..parts.len() {
+        let mut part = parts.by_index(i)?;
+        let name = part.name().unwrap().into_owned();
+        package.start_file(name.as_str(), stored)?;
+        if let Some((end, insert)) = match name.as_str() {
+            "ppt/slides/slide1.xml" => Some(("</p:spTree>", frame)),
+            "ppt/slides/_rels/slide1.xml.rels" => Some(("</Relationships>", rel)),
+            "[Content_Types].xml" => Some((
+                "</Types>",
+                r#"<Override PartName="/ppt/embeddings/oleObject1.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/></Types>"#,
+            )),
+            _ => None,
+        } {
+            let mut xml = String::new();
+            part.read_to_string(&mut xml)?;
+            package.write_all(xml.replace(end, insert).as_bytes())?;
+        } else {
+            std::io::copy(&mut part, &mut package)?;
+        }
+    }
+    package.start_file("ppt/embeddings/oleObject1.bin", stored)?;
+    package.write_all(b"embedded bytes")?;
+    let bytes = package.finish()?.into_inner();
+    let (session, flat) = import_deck(&shara2e7_core::open(&bytes)?)?;
+    assert!(!flat);
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(session, None)?;
+    ui.show().unwrap();
+    ui.invoke_hit(150., 150.);
+    assert!(ui.get_selection().kept == Kept::Ole);
+    ui.invoke_palette_run(970);
+    assert_eq!(ui.get_special_mode(), 970);
+    assert!(!ui.get_trust_file());
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("saved.bin");
+    ui.set_special_text(path.to_string_lossy().as_ref().into());
+    assert!(!ui.invoke_apply_special() && !path.exists());
+    ui.set_trust_file(true);
+    assert!(ui.invoke_apply_special());
+    assert_eq!(std::fs::read(&path)?, b"embedded bytes");
+    assert!(!ui.invoke_apply_special());
+    assert!(!ui.get_dirty());
+    Ok(())
+}
+
+#[test]
+fn offline_animation_editor_and_show_share_controls_and_arabic_captions() -> Result<()> {
+    use ::image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    use std::io::Write;
+    let ui = window();
+    ui.set_ui_rtl(true);
+    let mut file = tempfile::Builder::new().suffix(".gif").tempfile()?;
+    {
+        let mut encoder = GifEncoder::new(&mut file);
+        for tone in [10, 220] {
+            let frame = RgbaImage::from_pixel(4, 4, Rgba([tone, 10, 60, 255]));
+            encoder.encode_frame(Frame::from_parts(
+                frame,
+                0,
+                0,
+                Delay::from_numer_denom_ms(1000, 1),
+            ))?;
+        }
+    }
+    file.flush()?;
+    let mut track = tempfile::Builder::new().suffix(".srt").tempfile()?;
+    writeln!(track, "1\n00:00:00,500 --> 00:00:01,700\nأهلاً")?;
+    ui.invoke_palette_run(242);
+    assert!(ui.get_media_open() && ui.get_modal());
+    ui.set_media_path(file.path().to_string_lossy().as_ref().into());
+    ui.set_track_path(track.path().to_string_lossy().as_ref().into());
+    let mut form = ui.get_media_form();
+    form.start = "٢٥٠".into();
+    form.end = "١٧٥٠".into();
+    form.bookmarks = "1000=هنا".into();
+    form.automatic = true;
+    assert!(ui.invoke_apply_media(form));
+    ui.set_media_open(false);
+    assert!(ui.get_clip_selected());
+    ui.invoke_palette_run(244);
+    assert!(ui.get_clip_view().playing);
+    assert!(ui.invoke_media_event("v".into(), 0., 0.));
+    assert!(!ui.get_clip_view().playing);
+    assert!(ui.invoke_media_event("seek".into(), 0.5, 0.));
+    assert!(ui.get_clip_view().caption.starts_with('\u{200f}'));
+    assert!(ui.get_clip_view().frame.size().width > 0);
+    ui.invoke_palette_run(243);
+    assert_eq!(ui.get_media_form().end, "1750");
+    ui.set_media_open(false);
+    ui.invoke_present(false);
+    assert!(ui.get_presenting() && ui.get_clip_view().playing);
+    // T converts ink while a pen is in hand, and picks a clip otherwise.
+    ui.invoke_show_key("i".into());
+    let before = ui.get_clip_view().status;
+    assert!(ui.invoke_show_key("t".into()));
+    assert_eq!(ui.get_show_view().status, "ارسم شكلاً أولاً");
+    assert_eq!(ui.get_clip_view().status, before);
+    ui.invoke_show_key("i".into());
+    assert!(ui.invoke_show_key("ة".into()));
+    assert!(ui.get_clip_view().muted);
+    assert!(ui.invoke_show_key("v".into()));
+    assert!(!ui.get_clip_view().playing);
+    assert!(ui.invoke_show_key("f".into()));
+    assert!(ui.get_clip_view().caption.contains("أهلاً"));
+    assert!(ui.invoke_show_key("c".into()));
+    assert!(ui.get_clip_view().caption.is_empty());
+    ui.invoke_end_show();
+    assert!(!ui.get_clip_view().active);
+    Ok(())
+}
+
+#[test]
+fn timing_pane_drag_keyboard_painter_and_trigger_navigation() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_action(Command::Rectangle);
+    let action = |cmd: &str| ui.invoke_motion_action(cmd.into());
+    action("load");
+    ui.set_effect_kind(9);
+    ui.invoke_path_point(0.75, 0.7);
+    assert!(ui.get_effect_path().contains("L "));
+    ui.set_effect_trigger(1);
+    ui.set_effect_delay("١٢٥".into());
+    ui.set_effect_length("٧٥٠".into());
+    action("add");
+    assert_eq!(ui.get_effect_delay(), "125");
+    assert_eq!(ui.get_effect_length(), "750");
+    ui.set_effect_kind(1);
+    ui.set_effect_phase(2);
+    ui.set_effect_start(2);
+    action("add");
+    ui.set_effect_drop(0);
+    action("drop");
+    assert_eq!(ui.get_effect_index(), 0);
+    ui.set_motion_open(true);
+    for key in [Key::Alt, Key::DownArrow] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    }
+    for key in [Key::DownArrow, Key::Alt] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    }
+    assert_eq!(ui.get_effect_index(), 1);
+    ui.set_motion_open(false);
+    ui.set_paint_target(0);
+    action("paint");
+    assert_eq!(ui.get_effect_count(), 4);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_present(false);
+    assert!(ui.invoke_show_action(1, 0., 0.));
+    assert!(ui.get_action_label().contains("تشغيل"));
+    assert!(ui.invoke_show_action(0, 0., 0.));
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_end_show();
+}
+
+#[test]
+fn slide_zoom_returns_after_the_destination_in_reduced_motion() {
+    let ui = window();
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.invoke_motion_action("load".into());
+    ui.set_zoom_slide(1);
+    ui.set_zoom_return(true);
+    ui.invoke_motion_action("zoom-add".into());
+    assert!(ui.get_has_zoom(), "{}", ui.get_error());
+    ui.invoke_present(false);
+    assert!(ui.invoke_show_action(1, 0., 0.));
+    assert!(ui.invoke_show_action(0, 0., 0.));
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 0);
     ui.invoke_end_show();
 }

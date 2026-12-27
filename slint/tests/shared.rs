@@ -82,6 +82,12 @@ fn choose_in_file_menu(ui: &EditorWindow, label: &str) {
     let rtl = ui.get_ui_rtl();
     let name = if rtl { "ملف" } else { "File" };
     click(ui, name);
+    // Settings and Help are the last commands, below the scroll fold.
+    // Bring both into view before locating and clicking their actual rows.
+    press(ui, &[Key::Home.into()]);
+    for _ in 1..ui.get_file_command_count() {
+        press(ui, &[Key::DownArrow.into()]);
+    }
     let file = button(ui, name);
     let left = if rtl {
         file.absolute_position().x + file.size().width - 340.
@@ -149,13 +155,20 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
         wait(1);
         assert!(!shows::<SettingsWindow>() && !shows::<HelpWindow>());
         // The suite supplies Settings and Help separately from editor commands.
-        assert_eq!(slint::Model::row_count(&ui.get_palette()), 240);
-        assert_eq!(ui.get_file_command_count(), 18);
-        assert_eq!(ui.invoke_file_command_id(13), 916);
-        assert_eq!(ui.invoke_file_command_id(14), 950);
-        assert_eq!(ui.invoke_file_command_id(15), 951);
-        assert_eq!(ui.invoke_file_command_id(16), 9200);
-        assert_eq!(ui.invoke_file_command_id(17), 9201);
+        assert_eq!(slint::Model::row_count(&ui.get_palette()), 257);
+        assert_eq!(ui.get_file_command_count(), 25);
+        assert_eq!(ui.invoke_file_command_id(13), 882);
+        assert_eq!(ui.invoke_file_command_id(14), 883);
+        assert_eq!(ui.invoke_file_command_id(15), 884);
+        assert_eq!(ui.invoke_file_command_id(16), 885);
+        assert_eq!(ui.invoke_file_command_id(17), 916);
+        assert_eq!(ui.invoke_file_command_id(18), 917);
+        assert_eq!(ui.invoke_file_command_id(19), 918);
+        assert_eq!(ui.invoke_file_command_id(20), 950);
+        assert_eq!(ui.invoke_file_command_id(21), 951);
+        assert_eq!(ui.invoke_file_command_id(22), 970);
+        assert_eq!(ui.invoke_file_command_id(23), 9200);
+        assert_eq!(ui.invoke_file_command_id(24), 9201);
 
         click(&ui, words[0]);
         assert!(shows::<SettingsWindow>(), "the gear, {language:?}");

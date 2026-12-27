@@ -293,6 +293,7 @@ impl TextRun {
             color,
         } = self;
         (origin.at(), origin.is_field()) == (other.origin.at(), other.origin.is_field())
+            && origin.math == other.origin.math
             && *hyperlink == other.hyperlink
             && *font == other.font
             && (*bold, *italic, *underline, *strike)

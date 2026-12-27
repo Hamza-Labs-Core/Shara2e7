@@ -33,22 +33,29 @@ pub use layout_size::{Hyperlink, ResizeMode};
 mod fragment;
 mod grid;
 mod guides;
+pub(crate) mod ink;
+pub use ink::InkStroke;
 mod layouts;
 pub use crate::keep::design::{DesignEdit, DesignObject, MasterDesign};
 pub use comments::{Comment, Message};
 pub(crate) use layouts::Binding;
+pub mod media;
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
 pub use outline::OutlineEdit;
+mod zoom;
+pub use zoom::{Zoom, ZoomKind};
 mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
 mod painter;
 pub use painter::Formatting;
+mod gif_frames;
 mod part;
 pub mod paths;
 mod picture;
+pub use gif_frames::{GifFrames, GifInfo};
 mod proof;
 mod ready;
 pub(crate) use ready::Connector;
@@ -184,18 +191,19 @@ pub struct TextFont {
 
 /// Where text was in the file it was opened from, so that what the editor has
 /// no tools for stays with it. New text has none. It is no part of what a
-/// person sees. Only the live field kind matters when comparing text.
+/// person sees. Field kinds and math direction matter when comparing text.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Source {
     at: Option<u32>,
     /// It was a field, as the number of the slide, that fills itself in.
     field: bool,
+    pub(crate) math: Option<bool>,
     pub(crate) live: Option<footer::Field>,
 }
 
 impl PartialEq for Source {
     fn eq(&self, other: &Self) -> bool {
-        self.live == other.live
+        self.live == other.live && self.math == other.math
     }
 }
 
@@ -204,6 +212,7 @@ impl Source {
         Self {
             at: u32::try_from(at).ok(),
             field: false,
+            math: None,
             live: None,
         }
     }
@@ -219,6 +228,7 @@ impl Source {
     pub(crate) fn as_text(self) -> Self {
         Self {
             field: false,
+            math: None,
             live: None,
             ..self
         }
@@ -1108,6 +1118,7 @@ pub(crate) enum Starter {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub(crate) clip: Option<Arc<media::Clip>>,
     pub hyperlink: Option<Hyperlink>,
     /// Original or reassigned layout slot, including custom placeholder indices.
     pub(crate) binding: Option<Binding>,
@@ -1131,6 +1142,7 @@ pub struct SlideElement {
     // Same order as groups. Members share each group's immutable information.
     pub(crate) group_info: Vec<Arc<ObjectInfo>>,
     pub kind: ElementKind,
+    pub(crate) ink: Option<Arc<[InkStroke]>>,
     pub(crate) origin: Origin<ElementOrigin>,
     /// Colours and fonts by name are those of the presentation it comes from.
     pub(crate) keep_look: bool,
@@ -1141,10 +1153,41 @@ pub struct SlideElement {
 }
 
 impl SlideElement {
+    fn fresh(bounds: Box2, kind: ElementKind) -> Self {
+        SlideElement {
+            hyperlink: None,
+            title: false,
+            footer: None,
+            id: 0,
+            bounds,
+            rotation_deg: 0.,
+            flip: Flip::default(),
+            text_frame: TextFrame::default(),
+            groups: vec![],
+            info: Default::default(),
+            group_info: vec![],
+            kind,
+            origin: Origin::default(),
+            regions: Default::default(),
+            ink: None,
+            clip: None,
+            odp_node: None,
+            keep_look: false,
+            binding: None,
+            starter: None,
+            appearance: Default::default(),
+            connector: None,
+        }
+    }
+
     /// Preserved details without editing tools. Position and supported text
     /// remain independent of the original outline or effects.
     pub fn read_only_content(&self) -> impl Iterator<Item = KeptKind> {
         let object = match self.kind {
+            ElementKind::Kept {
+                what: KeptKind::Ink,
+                ..
+            } if self.ink.is_some() => None,
             ElementKind::Kept {
                 what: KeptKind::Connector,
                 ..
@@ -1235,6 +1278,14 @@ pub use crate::keep::show::{Effect, Motion, Transition};
 mod background;
 pub use background::{Background, PictureMode};
 
+/// A take waiting to be written to the package. Reopened takes live in
+/// their original parts, like any other embedded PowerPoint media.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub wav: Arc<[u8]>,
+    pub screen: Option<Arc<[u8]>>,
+}
+
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
@@ -1244,6 +1295,7 @@ pub struct EditableSlide {
     pub fade: bool,
     pub motion: Motion,
     pub advance_ms: Option<u32>,
+    pub recording: Option<Recording>,
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
     pub opened: Option<usize>,
@@ -1294,6 +1346,13 @@ impl EditableSlide {
     fn approx_snapshot_bytes(&self) -> usize {
         64 + self.notes.len()
             + std::mem::size_of_val(self.motion.effects.as_slice())
+            + self
+                .motion
+                .effects
+                .iter()
+                .map(|e| e.path.len())
+                .sum::<usize>()
+            + std::mem::size_of_val(self.motion.zooms.as_slice())
             + match &self.background_fill {
                 Some(Background::Linear { stops, .. }) => std::mem::size_of_val(stops.as_slice()),
                 _ => 0,
@@ -1310,6 +1369,11 @@ impl EditableSlide {
                 .map(|(i, el)| {
                     64 + el.groups.len() * 16
                         + el.kind.approx_snapshot_bytes()
+                        + el.ink
+                            .iter()
+                            .flat_map(|strokes| strokes.iter())
+                            .map(|s| 32 + s.points.len() * 8)
+                            .sum::<usize>()
                         + el.appearance.snapshot_bytes()
                         + el.metadata_bytes(self.elements[..i].last())
                 })
@@ -1695,6 +1759,16 @@ impl DeckSession {
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
             crate::keep::read_links(parts, &mut session.slides)?;
+            let ids: Vec<_> = session.slides.iter().map(|s| s.id).collect();
+            for slide in &mut session.slides {
+                slide.motion.zooms.retain_mut(|zoom| {
+                    let Some(id) = ids.get(zoom.destination as usize) else {
+                        return false;
+                    };
+                    zoom.destination = *id;
+                    true
+                });
+            }
             session.sections = Arc::new(Sections::read(parts, &session.slides));
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
@@ -2041,11 +2115,7 @@ impl DeckSession {
             el.id = new;
         }
         ready::remap(&mut copy.elements, &ids);
-        for effect in &mut copy.motion.effects {
-            if let Some(id) = ids.get(&effect.target) {
-                effect.target = *id;
-            }
-        }
+        copy.motion.remap(&ids);
         self.renew_groups(&mut copy.elements);
         let insert_at = index + 1;
         self.slides.insert(insert_at, copy);
@@ -2193,6 +2263,45 @@ impl DeckSession {
         &self.show
     }
 
+    /// Commit timings and takes together, including the case where only
+    /// the voice changed. Check the resulting package before touching undo.
+    pub fn record_show(&mut self, takes: Vec<(usize, u32, Recording)>) -> Result<()> {
+        ensure!(!takes.is_empty(), "empty recording");
+        let mut candidate = self.without_history();
+        candidate.show.manual = false;
+        candidate.show.no_narration = false;
+        for (i, ms, take) in takes {
+            ensure!(
+                ms > 0
+                    && take.wav.starts_with(b"RIFF")
+                    && take.wav.get(8..12) == Some(b"WAVE")
+                    && take
+                        .screen
+                        .as_ref()
+                        .is_none_or(|v| v.len() <= MAX_IMAGE_BYTES && v.starts_with(b"GIF")),
+                "invalid recording"
+            );
+            let slide = candidate.slides.get_mut(i).context("invalid slide")?;
+            slide.advance_ms = Some(ms);
+            // The new take replaces the voice the slide was opened with.
+            slide
+                .elements
+                .retain(|el| el.clip().is_none_or(|c| !c.play.narrates()));
+            slide.tidy_groups();
+            slide.recording = Some(take);
+        }
+        ensure!(
+            candidate.total_media_bytes() <= MAX_DECK_MEDIA_BYTES,
+            "recording too large"
+        );
+        crate::write::check_size(&candidate)?;
+        self.push_undo();
+        self.show = candidate.show;
+        self.slides = candidate.slides;
+        self.trim_history();
+        Ok(())
+    }
+
     /// Apply a rehearsal (or a single slide edit) in one undo step.
     pub fn set_show(&mut self, show: ShowSettings, times: &[(usize, Option<u32>)]) -> Result<()> {
         ensure!(
@@ -2260,13 +2369,41 @@ impl DeckSession {
         }
         Ok(())
     }
+    /// Copy the source sequence as a single undoable edit. A self-trigger
+    /// follows its copy, while a separate button remains the same button.
+    pub fn paint_animations(&mut self, index: usize, from: u64, to: u64) -> Result<()> {
+        let slide = self.slide(index).context("missing slide")?;
+        ensure!(
+            from != to && slide.element(to).is_some(),
+            "select another object"
+        );
+        let mut effects: Vec<_> = slide
+            .motion
+            .effects
+            .iter()
+            .filter(|e| e.on_slide(slide) && e.target != to)
+            .cloned()
+            .collect();
+        let copies: Vec<_> = effects
+            .iter()
+            .filter(|e| e.target == from)
+            .cloned()
+            .map(|mut e| {
+                e.target = to;
+                if e.trigger == Some(from) {
+                    e.trigger = Some(to);
+                }
+                e
+            })
+            .collect();
+        ensure!(!copies.is_empty(), "missing animations");
+        effects.extend(copies);
+        self.set_effects(index, effects)
+    }
     pub fn set_effects(&mut self, index: usize, effects: Vec<Effect>) -> Result<()> {
         let slide = self.slides.get(index).context("missing slide")?;
         ensure!(
-            effects.len() <= 1024
-                && effects
-                    .iter()
-                    .all(|e| e.valid() && slide.elements.iter().any(|el| el.id == e.target)),
+            effects.len() <= 1024 && effects.iter().all(|e| e.valid() && e.on_slide(slide)),
             "invalid animation"
         );
         if slide.motion.effects != effects {
@@ -2323,31 +2460,7 @@ impl DeckSession {
         bounds: Box2,
         kind: ElementKind,
     ) -> Result<u64> {
-        self.add(
-            slide_index,
-            SlideElement {
-                hyperlink: None,
-                title: false,
-                footer: None,
-                id: 0,
-                bounds,
-                rotation_deg: 0.,
-                flip: Flip::default(),
-                text_frame: TextFrame::default(),
-                groups: vec![],
-                info: Default::default(),
-                group_info: vec![],
-                kind,
-                origin: Origin::default(),
-                regions: Default::default(),
-                odp_node: None,
-                keep_look: false,
-                binding: None,
-                starter: None,
-                appearance: Default::default(),
-                connector: None,
-            },
-        )
+        self.add(slide_index, SlideElement::fresh(bounds, kind))
     }
 
     fn add(&mut self, slide_index: usize, mut el: SlideElement) -> Result<u64> {
@@ -2366,7 +2479,7 @@ impl DeckSession {
                 }
             }
             ElementKind::Kept { .. } => ensure!(
-                known || el.connector.is_some(),
+                known || el.connector.is_some() || el.ink.is_some(),
                 "not an object of a presentation"
             ),
             ElementKind::Shape {
@@ -2400,6 +2513,18 @@ impl DeckSession {
                 ensure!(crop.valid(), "nothing left of the picture");
                 ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
                 let new_pixels = validate_image_payload(*format, bytes)?;
+                if let Some(clip) = &el.clip {
+                    ensure!(
+                        unique_media_bytes(
+                            self.slides
+                                .iter()
+                                .flat_map(slide_media)
+                                .chain(clip.payloads())
+                                .chain([bytes])
+                        ) <= MAX_DECK_MEDIA_BYTES,
+                        "media limit"
+                    );
+                }
                 ensure!(
                     self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES,
                     "deck media budget exceeded"
@@ -2829,6 +2954,8 @@ impl DeckSession {
             group_info: vec![],
             origin: Origin::default(),
             regions: Default::default(),
+            ink: None,
+            clip: None,
             odp_node: None,
             keep_look: false,
             binding: None,
@@ -3022,6 +3149,7 @@ impl DeckSession {
             title_layout: layout == SlideLayoutKind::Title,
             skip_title: false,
             motion: Default::default(),
+            recording: None,
             advance_ms: None,
             fade: false,
             id: slide_id,
@@ -3057,7 +3185,7 @@ impl DeckSession {
         )
     }
 
-    /// Total unique `Arc<[u8]>` image bytes retained across current slides plus undo & redo history.
+    /// Unique picture, clip and caption bytes across current slides and undo/redo history.
     pub fn retained_media_bytes(&self) -> usize {
         let history = self.undo.iter().chain(&self.redo);
         unique_media_bytes(
@@ -3178,17 +3306,34 @@ impl DeckSession {
     }
 }
 
-fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
-    let picture = match &slide.background_fill {
+/// The renderer draws the poster of a clip as an ordinary picture.
+fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    let background = match &slide.background_fill {
         Some(Background::Picture { bytes, .. }) => Some(bytes),
         _ => None,
     };
-    picture
+    background
         .into_iter()
+        .chain(
+            slide
+                .recording
+                .iter()
+                .flat_map(|r| std::iter::once(&r.wav).chain(r.screen.iter())),
+        )
         .chain(slide.elements.iter().filter_map(|el| match &el.kind {
             ElementKind::Image { bytes, .. } => Some(bytes),
             _ => el.appearance.picture().map(|(bytes, _)| bytes),
         }))
+}
+
+fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide_pictures(slide).chain(
+        slide
+            .elements
+            .iter()
+            .filter_map(SlideElement::clip)
+            .flat_map(|clip| clip.payloads()),
+    )
 }
 
 fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
@@ -3267,7 +3412,7 @@ fn validate_bounds(b: Box2) -> Result<()> {
 
 fn slide_image_pixels(slide: &EditableSlide) -> Result<u64> {
     let mut total = 0u64;
-    for bytes in slide_media(slide) {
+    for bytes in slide_pictures(slide) {
         total = total.saturating_add(picture::image_pixels(bytes)?);
     }
     Ok(total)

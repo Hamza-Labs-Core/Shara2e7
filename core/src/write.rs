@@ -139,6 +139,7 @@ pub fn patch_powerpoint(
             || old.fade != new.fade
             || old.motion != new.motion
             || old.advance_ms != new.advance_ms
+            || old.recording != new.recording
             || old.elements != new.elements
             || (old.background_fill != new.background_fill
                 && !matches!(new.background_fill, Some(crate::edit::Background::Solid(_))))
@@ -1159,6 +1160,10 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
 
 /// A run with `style`, its `rPr`. With `breaks`, lines end with real breaks.
 pub(crate) fn append_run_xml(out: &mut String, run: &TextRun, style: &str, breaks: bool) {
+    if let Some(rtl) = run.equation_rtl() {
+        out.push_str(&crate::equation::write(run, rtl));
+        return;
+    }
     if let Some(field) = run.origin.live {
         let id = out.len();
         let _ = write!(

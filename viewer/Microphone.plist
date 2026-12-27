@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+<key>NSMicrophoneUsageDescription</key>
+<string>Record your voice for the slides you present. تسجيل صوتك للشرائح التي تعرضها.</string>
+</dict>
+</plist>

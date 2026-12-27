@@ -1519,3 +1519,175 @@ fn a_flattened_slide_retains_the_original_text_position() {
     assert_eq!(s.replace_all(&find, "new").unwrap(), 0);
     assert_eq!(s.find(&find), hits);
 }
+
+#[test]
+fn embedded_preview_and_workbook_survive_an_edit_without_activation() {
+    let object = samples::frame(
+        2,
+        "Workbook",
+        [60, 50, 240, 160],
+        "ole",
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="p"><p:oleObj r:id="rId2" progId="Excel.Sheet.12"><p:embed/><p:pic><p:blipFill><a:blip r:embed="missing"/></p:blipFill></p:pic></p:oleObj></mc:Choice><mc:Fallback><p:pic><p:blipFill><a:blip r:embed="rId3"/><a:stretch/></p:blipFill></p:pic></mc:Fallback></mc:AlternateContent>"#,
+    );
+    let mut parts = file(&[Page {
+        objects: object,
+        links: vec![
+            ("package", "../embeddings/Sheet.xlsx".into(), false),
+            ("image", "../media/image1.png".into(), false),
+        ],
+        ..Default::default()
+    }]);
+    let key = "ppt/embeddings/Sheet.xlsx";
+    let bytes = zip_up(&Parts::from([(
+        "xl/workbook.xml".into(),
+        b"<workbook/>".to_vec(),
+    )]));
+    parts.insert(key.into(), bytes.clone());
+    let types=text(&parts,"[Content_Types].xml").replace("</Types>",r#"<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/></Types>"#);
+    parts.insert("[Content_Types].xml".into(), types.into_bytes());
+    let deck = open(&zip_up(&parts)).unwrap();
+    let page = deck.slide(0).unwrap();
+    assert!(!page.skipped_object && page.page.links.is_empty());
+    assert!(page.page.items.iter().any(|item|matches!(item,shara2e7_core::Item::Shape(s) if matches!(s.fill,Some(shara2e7_core::Fill::Image{..})))));
+    let mut s = read(&parts);
+    let el = &s.slides()[0].elements[0];
+    let (name, contents) = el.embedded_file().unwrap();
+    assert_eq!(contents.as_ref(), bytes.as_slice());
+    assert_eq!(name, "attachment.xlsx");
+    let id = el.id;
+    s.move_element(0, id, 8., 8.).unwrap();
+    let saved = save(&s);
+    assert_eq!(saved[key], bytes);
+    assert_eq!(
+        read(&saved).slides()[0].elements[0]
+            .embedded_file()
+            .unwrap()
+            .1,
+        contents
+    );
+}
+
+#[test]
+fn native_math_can_be_edited_next_to_ordinary_text() {
+    use shara2e7_core::edit::TextRun;
+    let mut s = blank();
+    let mut p = TextParagraph::plain("قيمة ", 24., true);
+    p.runs
+        .push(TextRun::equation(r"\frac{س^2}{\sqrt{٤}}", 24., true).unwrap());
+    s.add_element(
+        0,
+        Box2::new(10., 10., 600., 200.),
+        ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: None,
+            paragraphs: vec![p],
+        },
+    )
+    .unwrap();
+    let parts = save(&s);
+    let path = "ppt/slides/slide1.xml";
+    let xml = text(&parts, path);
+    for tag in [
+        "<a14:m ",
+        "<m:oMathPara>",
+        "<m:sSup>",
+        "<m:f>",
+        "<m:rad>",
+        "<a:rtl ",
+        "قيمة",
+    ] {
+        assert!(xml.contains(tag), "{tag}");
+    }
+    let mut reopened = read(&parts);
+    assert_eq!(save(&reopened)[path], parts[path]);
+    let el = &reopened.slides()[0].elements[0];
+    let ElementKind::Shape { paragraphs, .. } = &el.kind else {
+        panic!("missing math")
+    };
+    assert_eq!(paragraphs[0].runs[1].equation_rtl(), Some(true));
+    let mut changed = paragraphs.clone();
+    changed[0].runs[1] = TextRun::equation("س/٢", 24., true).unwrap();
+    let id = el.id;
+    reopened.set_shape_paragraphs(0, id, changed).unwrap();
+    let xml = text(&save(&reopened), path);
+    assert_eq!(xml.matches("<a14:m ").count(), 1);
+    assert!(xml.contains("قيمة") && xml.contains("<m:t>٢</m:t>"));
+    assert!(!xml.contains("<m:rad>"));
+    assert!(TextRun::equation(r"\frac{", 22., false).is_none());
+}
+
+#[test]
+fn ink_roundtrip_split_erase_convert_and_history() {
+    use shara2e7_core::edit::InkStroke;
+    let mut s = blank();
+    let stroke = InkStroke::pen(vec![(300., 120.), (50., 120.)], true, 0, 960.);
+    s.draw_ink(0, stroke).unwrap();
+    let parts = save(&s);
+    let path = "ppt/slides/slide1.xml";
+    let ink = "ppt/ink/ink1.xml";
+    assert!(text(&parts, path).contains("<p:contentPart "));
+    assert!(text(&parts, ink).contains("<trace "));
+    assert!(!text(&parts, path).contains("<p:pic>"));
+    let mut reopened = read(&parts);
+    assert_eq!(save(&reopened)[ink], parts[ink]);
+    assert_eq!(
+        reopened.slides()[0].elements[0].ink_strokes()[0].color[3],
+        110
+    );
+    reopened
+        .erase_ink(0, &[(170., 80.), (170., 160.)], false)
+        .unwrap();
+    assert_eq!(reopened.slides()[0].elements.len(), 2);
+    assert!(reopened.undo());
+    assert_eq!(reopened.slides()[0].elements.len(), 1);
+    assert!(reopened.redo());
+    reopened.erase_ink(0, &[(75., 120.)], true).unwrap();
+    assert_eq!(reopened.slides()[0].elements.len(), 1);
+    let id = reopened.slides()[0].elements[0].id;
+    reopened.ink_to_shape(0, id).unwrap();
+    assert!(text(&save(&reopened), path).contains(r#"prst="line""#));
+    assert!(reopened.undo());
+    assert_eq!(reopened.slides()[0].elements[0].ink_strokes().len(), 1);
+}
+
+#[test]
+fn ink_and_equations_animate_like_other_objects() {
+    use shara2e7_core::edit::{Effect, InkStroke, TextRun};
+    let mut s = blank();
+    let stroke = InkStroke::pen(vec![(300., 120.), (50., 120.)], false, 0, 960.);
+    s.draw_ink(0, stroke).unwrap();
+    let mut p = TextParagraph::plain("I ", 24., false);
+    p.runs.push(TextRun::equation("a/2", 24., false).unwrap());
+    s.add_element(
+        0,
+        Box2::new(10., 200., 600., 200.),
+        ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: Some(([0, 0, 0, 255], 2.)),
+            paragraphs: vec![p],
+        },
+    )
+    .unwrap();
+    let effects = s.slides()[0]
+        .elements
+        .iter()
+        .map(|el| Effect {
+            target: el.id,
+            kind: 1,
+            ms: 400,
+            ..Default::default()
+        })
+        .collect();
+    s.set_effects(0, effects).unwrap();
+    let deck = s.to_deck().unwrap();
+    let page = deck.slide(0).unwrap();
+    let motion = deck.motion(0);
+    assert_eq!(motion.effects.len(), 2);
+    for step in 0..=2 {
+        let frame = motion.frame(&page, step);
+        let shown = frame.shape_items.iter().filter(|v| !v.items.is_empty());
+        assert_eq!((frame.shape_items.len(), shown.count()), (2, step));
+    }
+}

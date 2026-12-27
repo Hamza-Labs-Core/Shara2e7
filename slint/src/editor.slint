@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { ClipView, MediaForm, MediaLayer, MediaBar } from "media.slint";
 import { ShowView, ShowSurface } from "show.slint";
 import { AppearancePanel, EffectsPanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
@@ -492,6 +493,7 @@ export component EditorWindow inherits Window {
             : digit == "5" || digit == "٥" ? 4 : digit == "6" || digit == "٦" ? 5 : digit == "7" || digit == "٧" ? 6 : -1;
     }
     function change-view(mode: int) {
+        if root.ink-tool != 0 { root.stop-ink(); }
         if root.locked || root.modal || root.presenting || ReadyShapes.mode != "" || !root.flush() { return; }
         root.leave-text();
         if root.finding { root.end-finding(); }
@@ -985,7 +987,10 @@ export component EditorWindow inherits Window {
     changed update-installing => {
         root.help-refused = false;
         if root.update-installing {
+            root.special-mode = 0;
+            root.stop-ink();
             root.chart-open = false;
+            root.media-open = false;
             root.inline-open = false;
             root.writing = false;
             root.confirm-close = false;
@@ -1099,6 +1104,8 @@ export component EditorWindow inherits Window {
     callback refresh();
     in-out property <ShowOptions> options;
     in-out property <bool> rehearsing;
+    in-out property <int> recording-mode;
+    callback export-movie(bool);
     in property <bool> paused;
     in property <string> slide-time;
     callback load-show();
@@ -1116,14 +1123,39 @@ export component EditorWindow inherits Window {
     callback present(bool);
     in-out property <bool> reduce-motion: Tokens.reduced-motion;
     callback motion-action(string);
-    function open-motion() { if root.flush() { root.motion-action("load"); motion-popup.show(); } }
+    in-out property <bool> motion-open;
+    in-out property <int> motion-tab;
+    function open-motion() { if !root.locked && root.flush() { root.motion-tab = 0; root.motion-action("load"); root.motion-open = true; } }
+    callback path-point(float, float);
+    in property <float> path-x;
+    in property <float> path-y;
+    in property <string> path-preview;
+    in-out property <string> effect-path;
+    in-out property <string> effect-length: "500";
+    in-out property <string> effect-delay: "0";
+    in-out property <int> effect-trigger;
+    in-out property <int> effect-delivery;
+    in-out property <int> effect-drop;
+    private property <int> drag-index: -1;
+    in property <[string]> effect-rows;
+    in property <[string]> motion-objects;
+    in property <[string]> trigger-objects;
+    in-out property <int> paint-target;
+    in-out property <int> zoom-kind;
+    in-out property <int> zoom-slide;
+    in-out property <int> zoom-section;
+    in-out property <bool> zoom-return;
+    in property <[string]> zoom-slides;
+    in property <[string]> zoom-sections;
+    in property <bool> has-zoom;
+    in property <[string]> zoom-members;
+    in-out property <int> zoom-member;
     in-out property <int> transition-kind;
     in-out property <int> transition-direction;
     in-out property <int> transition-speed;
     in-out property <int> effect-kind;
     in-out property <int> effect-phase;
     in-out property <int> effect-start;
-    in-out property <int> effect-speed;
     in-out property <int> effect-index;
     in property <int> effect-count;
     in property <string> motion-status;
@@ -1180,6 +1212,78 @@ export component EditorWindow inherits Window {
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
     /// A question or a dialog is open. Files dropped then change nothing behind it.
+    in-out property <int> special-mode;
+    in-out property <string> special-text;
+    in-out property <string> special-error;
+    in-out property <bool> trust-file;
+    in-out property <bool> math-rtl;
+    in property <[string]> symbol-results;
+    in-out property <int> symbol-index;
+    in-out property <int> symbol-category;
+    callback search-symbols(string, int);
+    callback prepare-special(int) -> bool;
+    callback apply-special() -> bool;
+    callback math-preview(string, bool);
+    in property <string> math-description;
+    in property <image> math-image;
+    in-out property <int> ink-tool;
+    in property <string> ink-path;
+    private property <float> pen-x;
+    private property <float> pen-y;
+    private property <bool> pen-down;
+    callback ink-event(int, float, float);
+    function stop-ink() {
+        root.ink-tool = 0;
+        root.pen-down = false;
+        root.ink-event(0, 0, 0);
+    }
+    function special(id: int) {
+        if root.locked || root.presenting || root.modal || !root.flush() { return; }
+        let active = root.ink-tool;
+        root.stop-ink();
+        if id <= 972 {
+            if root.prepare-special(id) { root.special-mode = id; }
+        } else if id == 977 {
+            root.ink-event(4,0,0);
+            keys.focus();
+        } else if active != id {
+            root.leave-text();
+            keys.focus();
+            root.ink-tool = id;
+            root.pen-x = root.page-width / 2;
+            root.pen-y = root.page-height / 2;
+            root.told = root.ui-rtl ? "حرّك القلم بالأسهم واضغط مسافة للبدء والانتهاء. للخروج اضغط Esc." : "Use arrows to move, Space to start and stop, Esc to exit.";
+        }
+    }
+    function finish-special(commit: bool) {
+        if !commit || root.apply-special() {
+            root.special-mode = 0;
+            root.trust-file = false;
+            root.resume();
+        }
+    }
+    in property <ClipView> clip-view;
+    in property <bool> clip-selected;
+    in property <MediaForm> media-form;
+    in property <bool> new-media;
+    in-out property <bool> media-open;
+    in-out property <string> media-path;
+    in-out property <string> track-path;
+    in-out property <string> poster-path;
+    in property <string> media-message;
+    callback browse-media(int);
+    callback load-media(bool) -> bool;
+    callback apply-media(MediaForm) -> bool;
+    callback media-event(string, float, float) -> bool;
+    function open-media(insert: bool) {
+        if root.locked || root.modal || root.presenting { return; }
+        root.leave-text();
+        if root.flush() {
+            root.media-event("stop", 0, 0);
+            if root.load-media(insert) { root.media-open = true; }
+        }
+    }
+    function close-media() { root.media-open = false; keys.focus(); }
     in-out property <bool> chart-open;
     in-out property <int> chart-type;
     in-out property <string> chart-title;
@@ -1232,7 +1336,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.deck-dialog > 0 || root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.deck-dialog > 0 || root.special-mode != 0 || root.motion-open || root.media-open || root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1628,9 +1732,16 @@ export component EditorWindow inherits Window {
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "", enabled: true },
+        { id: 882, ar: "تسجيل العرض بالصوت", en: "Record presentation with voice", keys: "", enabled: !root.locked },
+        { id: 883, ar: "تسجيل الصوت وشاشة الجمهور", en: "Record voice and audience screen", keys: "", enabled: !root.locked },
+        { id: 884, ar: "حفظ كفيديو MP4…", en: "Save as MP4 video…", keys: "", enabled: true },
+        { id: 885, ar: "حفظ كصورة GIF متحركة…", en: "Save as animated GIF…", keys: "", enabled: true },
         { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5", enabled: !root.locked },
+        { id: 917, ar: "جزء الحركة والتوقيت", en: "Animation timing pane", keys: "", enabled: !root.locked },
+        { id: 918, ar: "تكبير الشرائح والأقسام والملخص", en: "Slide, Section and Summary Zoom", keys: "", enabled: !root.locked },
         { id: 950, ar: "حماية العرض التقديمي", en: "Protect presentation", keys: "", enabled: !root.locked || root.read-only-reason == 3 },
         { id: 951, ar: "مقارنة العروض التقديمية", en: "Compare presentations", keys: "", enabled: !root.locked },
+        { id: 970, ar: "حفظ الملف المضمّن…", en: "Save embedded file…", keys: "", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
@@ -1665,11 +1776,17 @@ export component EditorWindow inherits Window {
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
         { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5" },
+        { id: 917, ar: "جزء الحركة والتوقيت", en: "Animation timing pane", keys: "" },
+        { id: 918, ar: "تكبير الشرائح والأقسام والملخص", en: "Slide, Section and Summary Zoom", keys: "" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
         { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E" },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "" },
+        { id: 882, ar: "تسجيل العرض بالصوت", en: "Record presentation with voice", keys: "" },
+        { id: 883, ar: "تسجيل الصوت وشاشة الجمهور", en: "Record voice and audience screen", keys: "" },
+        { id: 884, ar: "حفظ كفيديو MP4…", en: "Save as MP4 video…", keys: "" },
+        { id: 885, ar: "حفظ كصورة GIF متحركة…", en: "Save as animated GIF…", keys: "" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -1827,6 +1944,9 @@ export component EditorWindow inherits Window {
         { id: 897, ar: "ألبوم صور: 1 لكل شريحة مع تسميات", en: "Photo album: 1 per slide with captions", keys: "" },
         { id: 898, ar: "ألبوم صور: 2 لكل شريحة مع تسميات", en: "Photo album: 2 per slide with captions", keys: "" },
         { id: 899, ar: "ألبوم صور: 4 لكل شريحة مع تسميات", en: "Photo album: 4 per slide with captions", keys: "" },
+        { id: 242, ar: "إدراج فيديو أو صوت", en: "Insert video or sound", keys: "" },
+        { id: 243, ar: "اقتطاع وترجمة وإعدادات التشغيل", en: "Trim, captions and playback", keys: "" },
+        { id: 244, ar: "تشغيل المقطع أو إيقافه مؤقتًا", en: "Play or pause media", keys: "" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
         { id: 52, ar: "اقتصاص الصورة", en: "Crop picture", keys: "" },
@@ -1869,6 +1989,14 @@ export component EditorWindow inherits Window {
         { id: 145, ar: "تدقيق النص المحدد إملائيًا أو تركه", en: "Check or skip the spelling of the selected text", keys: "" },
         { id: 950, ar: "حماية العرض التقديمي", en: "Protect presentation", keys: "" },
         { id: 951, ar: "مقارنة العروض التقديمية", en: "Compare presentations", keys: "" },
+        { id: 970, ar: "حفظ الملف المضمّن…", en: "Save embedded file…", keys: "" },
+        { id: 971, ar: "إدراج رمز…", en: "Insert symbol…", keys: "" },
+        { id: 972, ar: "إدراج معادلة أو تعديلها…", en: "Insert or edit equation…", keys: "Alt+=" },
+        { id: 973, ar: "قلم", en: "Pen", keys: "" },
+        { id: 974, ar: "قلم تمييز", en: "Highlighter", keys: "" },
+        { id: 975, ar: "ممحاة الخطوط", en: "Stroke eraser", keys: "" },
+        { id: 976, ar: "ممحاة النقاط", en: "Point eraser", keys: "" },
+        { id: 977, ar: "تحويل الحبر إلى شكل", en: "Ink to shape", keys: "" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 921, ar: "عادي", en: "Normal", keys: "Ctrl+Alt+1" },
         { id: 922, ar: "فارز الشرائح", en: "Slide Sorter", keys: "Ctrl+Alt+2" },
@@ -1899,6 +2027,12 @@ export component EditorWindow inherits Window {
                 root.leave-text();
                 root.deck-dialog = id == 950 ? 2 : 4;
             }
+        }
+        else if id >= 970 && id <= 977 { root.special(id); }
+        else if id == 242 || id == 243 { root.open-media(id == 242); }
+        else if id == 244 {
+            if !root.media-event("v", 0, 0) { root.error = root.ui-rtl ? "حدّد مقطع فيديو أو صوت." : "Select a video or sound first."; }
+            keys.focus();
         }
         else if id == 240 || id == 241 { root.open-chart(id == 240); }
         else if id == 911 { root.format(Command.copy-formatting); }
@@ -1934,9 +2068,24 @@ export component EditorWindow inherits Window {
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
+        else if id == 882 || id == 883 {
+            if root.locked || root.presenting || !root.flush() { return; }
+            keys.focus();
+            root.recording-mode = id - 881;
+            root.rehearsing = true;
+            root.present(false);
+            return;
+        }
+        else if id == 884 || id == 885 {
+            if !root.presenting && root.flush() { root.export-movie(id == 885); }
+            return;
+        }
         else if id == 880 || id == 881 { root.request-pictures(id == 881); return; }
         else if id == 200 || id == 201 { root.request-print(id == 201); }
-        else if id == 916 && !root.locked { root.open-motion(); }
+        else if (id == 916 || id == 917 || id == 918) && !root.locked {
+            root.open-motion();
+            if root.motion-open { root.motion-tab = id == 918 ? 2 : id == 916 ? 1 : 0; }
+        }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
         else if id == 6 { run(Command.blank); } else if id == 7 { run(Command.title); }
@@ -2065,6 +2214,7 @@ export component EditorWindow inherits Window {
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
         root.grid-cursor = root.current;
+        if root.ink-tool != 0 { root.stop-ink(); }
         root.preserved-dismissed = false;
         root.note-anchor = 0; root.note-caret = 0;
         inline-open = false;
@@ -2096,6 +2246,43 @@ export component EditorWindow inherits Window {
             }
             if e.text != Key.Shift && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.UpArrow && e.text != Key.DownArrow {
                 root.end-nudge();
+            }
+            if root.special-mode != 0 && !root.update-installing {
+                if e.text == Key.Escape { root.finish-special(false); return accept; }
+                return reject;
+            }
+            if !root.modal && !root.locked && !root.presenting && e.modifiers.alt && e.text == "=" {
+                if !e.repeat { root.special(972); }
+                return accept;
+            }
+            if root.ink-tool != 0 && !root.modal && !root.presenting && !root.locked && !e.modifiers.control && !e.modifiers.meta {
+                if e.text == Key.Escape { root.stop-ink(); keys.focus(); return accept; }
+                if e.text == " " {
+                    if !e.repeat {
+                        root.pen-down = !root.pen-down;
+                        root.ink-event(root.pen-down ? 1 : 3, root.pen-x, root.pen-y);
+                    }
+                    return accept;
+                }
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    let step = e.modifiers.shift ? 1 : 8;
+                    root.pen-x = clamp(root.pen-x + (e.text == Key.LeftArrow ? -step : e.text == Key.RightArrow ? step : 0),0,root.page-width);
+                    root.pen-y = clamp(root.pen-y + (e.text == Key.UpArrow ? -step : e.text == Key.DownArrow ? step : 0),0,root.page-height);
+                    if root.pen-down { root.ink-event(2, root.pen-x, root.pen-y); }
+                    root.told = "X " + round(root.pen-x) + "  Y " + round(root.pen-y);
+                    return accept;
+                }
+            }
+            if root.media-open && !root.update-installing {
+                if e.text == Key.Escape { root.close-media(); return accept; }
+                return reject;
+            }
+            if root.motion-open && !root.update-installing {
+                if e.text == Key.Escape { root.motion-open = false; root.resume(); return accept; }
+                if root.motion-tab == 0 && root.effect-count > 0 && e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                    root.motion-action(e.text == Key.UpArrow ? "up" : "down"); return accept;
+                }
+                return reject;
             }
             if root.chart-open && !root.update-installing {
                 if e.text == Key.Escape { root.finish-chart(false); return accept; }
@@ -2185,6 +2372,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: PrintState.open ? [] : root.palette;
             file-commands: root.file-commands;
+            // Show every command when there is room. Shorter windows scroll.
             file-menu-max-height: root.height - self.height;
             file-menu-closed => { if !root.pictures-open && root.deck-dialog == 0 { root.resume(); } }
             chrome(action) => { root.chrome(action); }
@@ -2281,7 +2469,11 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
-                if root.deck-dialog > 0 || root.chart-open { return reject; }
+                if root.deck-dialog > 0 || root.special-mode != 0 || root.chart-open || root.motion-open || root.media-open { return reject; }
+                if !root.modal && root.clip-selected && keys.has-focus && !e.modifiers.control && !e.modifiers.meta && !e.modifiers.alt {
+                    if e.text == Key.Escape && root.clip-view.active { root.media-event("stop",0,0); return accept; }
+                    if root.media-event(Letters.key(e.text),0,0) { return accept; }
+                }
                 if root.pictures-open && (e.text == Key.Tab || e.text == Key.Backtab) {
                     if e.text == Key.Backtab || e.modifiers.shift {
                         if picture-cancel.focused { picture-save.take-focus(); return accept; }
@@ -2557,64 +2749,6 @@ export component EditorWindow inherits Window {
                         clicked => { root.open-footers(); }
                     }
                     Tool { label: root.ui-rtl ? "الحركة" : "Motion"; enabled: !root.locked; trigger => { root.open-motion(); } }
-                    motion-popup := PopupWindow {
-                        x: root.ui-rtl ? root.width - self.width - 8px : 8px;
-                        y: 42px; width: min(510px, root.width - 16px); height: 406px;
-                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
-                        PopupKeys {
-                            close => { motion-popup.close(); root.resume(); }
-                            VerticalLayout {
-                                padding: 14px; spacing: 8px;
-                                Caption { text: root.ui-rtl ? "انتقال الشريحة" : "Slide transition"; }
-                                HorizontalLayout { spacing: 6px;
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الانتقال" : "Transition";
-                                        model: root.ui-rtl ? ["بلا", "تلاشي", "دفع", "مسح", "انقسام", "قطع"] : ["None", "Fade", "Push", "Wipe", "Split", "Cut"];
-                                        current-index: root.transition-kind; selected(v) => { root.transition-kind = self.current-index; } }
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الاتجاه" : "Direction";
-                                        model: root.ui-rtl ? ["يسار", "يمين", "أعلى", "أسفل"] : ["Left", "Right", "Up", "Down"];
-                                        current-index: root.transition-direction; selected(v) => { root.transition-direction = self.current-index; } }
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration";
-                                        model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
-                                        current-index: root.transition-speed; selected(v) => { root.transition-speed = self.current-index; } }
-                                }
-                                HorizontalLayout { spacing: 6px;
-                                    Tool { label: root.ui-rtl ? "تطبيق" : "Apply"; enabled: true; trigger => { root.motion-action("apply"); } }
-                                    Tool { label: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; enabled: true; trigger => { root.motion-action("all"); } }
-                                }
-                                Caption { text: root.ui-rtl ? "حركات العناصر · حدد عنصراً قبل الإضافة" : "Object animations · Select an object before adding"; }
-                                Text { text: root.motion-status; color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; overflow: elide; }
-                                HorizontalLayout { spacing: 6px;
-                                    Tool { label: root.ui-rtl ? "السابق" : "Previous"; enabled: root.effect-index > 0; trigger => { root.motion-action("prev"); } }
-                                    Tool { label: root.ui-rtl ? "التالي" : "Next"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("next"); } }
-                                    Tool { label: root.ui-rtl ? "تقديم" : "Earlier"; enabled: root.effect-index > 0; trigger => { root.motion-action("up"); } }
-                                    Tool { label: root.ui-rtl ? "تأخير" : "Later"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("down"); } }
-                                }
-                                HorizontalLayout { spacing: 6px;
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الفئة" : "Phase";
-                                        model: root.ui-rtl ? ["دخول", "توكيد", "خروج"] : ["Entrance", "Emphasis", "Exit"];
-                                        current-index: root.effect-phase; selected(v) => { root.effect-phase = self.current-index; } }
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الحركة" : "Animation";
-                                        model: root.ui-rtl ? ["ظهور", "تلاشي", "طيران", "مسح", "تكبير"] : ["Appear", "Fade", "Fly", "Wipe", "Zoom"];
-                                        current-index: root.effect-kind; selected(v) => { root.effect-kind = self.current-index; } }
-                                }
-                                HorizontalLayout { spacing: 6px;
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "البدء" : "Start";
-                                        model: root.ui-rtl ? ["عند النقر", "مع السابق", "بعد السابق"] : ["On click", "With previous", "After previous"];
-                                        current-index: root.effect-start; selected(v) => { root.effect-start = self.current-index; } }
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration";
-                                        model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
-                                        current-index: root.effect-speed; selected(v) => { root.effect-speed = self.current-index; } }
-                                }
-                                HorizontalLayout { spacing: 6px;
-                                    Tool { label: root.ui-rtl ? "إضافة" : "Add"; enabled: true; trigger => { root.motion-action("add"); } }
-                                    Tool { label: root.ui-rtl ? "تعديل" : "Update"; enabled: root.effect-count > 0; trigger => { root.motion-action("edit"); } }
-                                    Tool { label: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.effect-count > 0; trigger => { root.motion-action("remove"); } }
-                                    Tool { label: root.ui-rtl ? "معاينة" : "Preview"; trigger => { motion-popup.close(); root.present(true); } }
-                                    Tool { label: root.ui-rtl ? "تم" : "Done"; trigger => { motion-popup.close(); root.resume(); } }
-                                }
-                            }
-                        }
-                    }
                     Tool { label: root.ui-rtl ? "ارتباط" : "Link"; details: "Ctrl+K"; enabled: !root.locked && root.selection.objects == 1; trigger => { root.edit-destination(); } }
                     Tool { label: root.ui-rtl ? "حجم الشريحة" : "Slide size"; details: "Ctrl+Shift+K"; enabled: !root.locked; trigger => { root.edit-size(); } }
                     destinations := PopupWindow {
@@ -3015,6 +3149,7 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
                     IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
+                    Tool { label: root.ui-rtl ? "فيديو أو صوت" : "Video or sound"; enabled: !root.locked; trigger => { root.open-media(true); } }
                     lists := PopupWindow {
                         x: root.ui-rtl ? list-button.x + list-button.width - self.width : list-button.x; y: 40px; width: 262px; height: 300px;
                         close-policy: close-on-click-outside;
@@ -3376,6 +3511,7 @@ export component EditorWindow inherits Window {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                                 clip: true; border-radius: 9px;
                                 Image { source: root.shown-frame; image-fit: fill; width: 100%; height: 100%; }
+                                if root.clip-view.active && !root.presenting: MediaLayer { media: root.clip-view; width: 100%; height: 100%; }
                             }
                             for mark in root.marks: Rectangle {
                                 visible: !TextFormat.looking;
@@ -4003,6 +4139,47 @@ export component EditorWindow inherits Window {
                             tip: self.description; primary: !pin.resolved; ghost: pin.resolved;
                             trigger => { root.leave-text(); root.comments-open = true; root.comment-action("pin", i); comment-input.focus-input(); }
                         }
+                        if root.ink-tool != 0 && !root.locked: Rectangle {
+                            x: slide.x; y: slide.y; width: slide.width; height: slide.height; clip: true;
+                            Path {
+                                width: parent.width; height: parent.height;
+                                viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                commands: root.ink-path;
+                                stroke: root.ink-tool == 973 ? #e62432 : root.ink-tool == 974 ? #ffda006e : #77777770;
+                                stroke-width: parent.width * (root.ink-tool == 973 ? 0.0035 : root.ink-tool == 974 ? 0.022 : 0.024);
+                            }
+                            Rectangle {
+                                x: root.pen-x * stage.unit - self.width / 2; y: root.pen-y * stage.unit - self.height / 2;
+                                width: 12px; height: self.width; border-radius: self.width / 2;
+                                border-width: 2px; border-color: Tokens.accent;
+                                background: root.pen-down ? Tokens.accent : transparent;
+                            }
+                            TouchArea {
+                                mouse-cursor: crosshair;
+                                property <float> px: self.mouse-x / stage.unit;
+                                property <float> py: self.mouse-y / stage.unit;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        keys.focus(); root.pen-down = true;
+                                        root.pen-x = self.px; root.pen-y = self.py;
+                                        root.ink-event(1, self.px, self.py);
+                                    }
+                                    if e.kind == PointerEventKind.up && root.pen-down {
+                                        root.pen-down = false;
+                                        root.ink-event(3, self.px, self.py);
+                                    }
+                                    if e.kind == PointerEventKind.cancel { root.pen-down = false; root.ink-event(0,0,0); }
+                                }
+                                moved => {
+                                    root.pen-x = self.px; root.pen-y = self.py;
+                                    if self.pressed && root.pen-down { root.ink-event(2, self.px, self.py); }
+                                }
+                            }
+                        }
+                        if root.clip-view.active && !root.presenting: MediaBar {
+                            media: root.clip-view; width: min(580px, parent.width); y: parent.height - self.height;
+                            action(k,v) => { root.media-event(k,v,0); keys.focus(); }
+                        }
                         // Beside the word, or above the notes.
                         spell-card := SpellCard {
                             private property <length> left: slide.x + Spelling.card.x * stage.unit;
@@ -4157,6 +4334,14 @@ export component EditorWindow inherits Window {
                                 Rectangle { height: 1px; background: Tokens.border-card; }
                                 if root.selection.picture: VerticalLayout {
                                     padding: 14px; spacing: 7px;
+                                    if root.clip-selected: Tool {
+                                        label: root.ui-rtl ? "تشغيل أو إيقاف مؤقت" : "Play or pause media";
+                                        trigger => { root.media-event("v",0,0); keys.focus(); }
+                                    }
+                                    if root.clip-selected: Tool {
+                                        label: root.ui-rtl ? "الاقتطاع والترجمة والتشغيل" : "Trim, captions and playback";
+                                        trigger => { root.open-media(false); }
+                                    }
                                     Caption { text: root.ui-rtl ? "الصورة" : "Picture"; }
                                     Strip {
                                         height: 30px;
@@ -4253,6 +4438,8 @@ export component EditorWindow inherits Window {
                                 if root.selection.kept != Kept.none: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.kept-kind; }
+                                    if root.selection.kept == Kept.ole: Tool { enabled: !root.locked; label: root.ui-rtl ? "حفظ الملف المضمّن…" : "Save embedded file…"; trigger => { root.special(970); } }
+                                    if root.selection.kept == Kept.ink: Tool { enabled: !root.locked; label: root.ui-rtl ? "تحويل الحبر إلى شكل" : "Ink to shape"; trigger => { root.special(977); } }
                                     if root.selection.kept == Kept.diagram: Text {
                                         text: root.ui-rtl ? "نص SmartArt للقراءة فقط. يتطلب تعديله مزامنة الرسم مع بيانات التخطيط في PowerPoint."
                                             : "SmartArt text is read-only. Editing it requires updating both the drawing and its layout data in PowerPoint.";
@@ -4442,6 +4629,21 @@ export component EditorWindow inherits Window {
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-margins; enabled: !root.locked;
                                                 text: root.ui-rtl ? "إعدادات مربع النص" : "Text box settings"; clicked => { root.show-box(); } }
                                         }
+                                    }
+                                }
+                                VerticalLayout {
+                                    padding: 10px; spacing: 4px;
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "رمز" : "Symbol"; enabled: !root.locked; trigger => { root.special(971); } }
+                                        Tool { label: root.ui-rtl ? "معادلة" : "Equation"; enabled: !root.locked; trigger => { root.special(972); } }
+                                    }
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.ink-tool == 973; enabled: !root.locked; trigger => { root.special(973); } }
+                                        Tool { label: root.ui-rtl ? "تمييز" : "Highlighter"; active: root.ink-tool == 974; enabled: !root.locked; trigger => { root.special(974); } }
+                                    }
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "محو خط" : "Erase stroke"; active: root.ink-tool == 975; enabled: !root.locked; trigger => { root.special(975); } }
+                                        Tool { label: root.ui-rtl ? "محو نقطة" : "Erase point"; active: root.ink-tool == 976; enabled: !root.locked; trigger => { root.special(976); } }
                                     }
                                 }
                                 if root.selection.library-icon || root.selection.shape || root.selection.table || root.selection.line: VerticalLayout {
@@ -5042,6 +5244,8 @@ export component EditorWindow inherits Window {
                         Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.show-view.tool == "i"; trigger => { root.show-key("i"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "تمييز" : "Marker"; active: root.show-view.tool == "h"; trigger => { root.show-key("h"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "ممحاة" : "Eraser"; active: root.show-view.tool == "e"; trigger => { root.show-key("e"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "محو نقطة" : "Point eraser"; active: root.show-view.tool == "x"; trigger => { root.show-key("x"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "تحويل لشكل" : "Ink to shape"; trigger => { root.show-key("ink-shape"); keys.focus(); } }
                         Tool { label: "−"; description: root.ui-rtl ? "تصغير" : "Zoom out"; trigger => { root.show-key("-"); keys.focus(); } }
                         Tool { label: "+"; description: root.ui-rtl ? "تكبير" : "Zoom in"; trigger => { root.show-key("+"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "أسهم يمينية" : "RTL arrows"; active: root.show-view.rtl; trigger => { root.show-key("d"); keys.focus(); } }
@@ -5049,17 +5253,21 @@ export component EditorWindow inherits Window {
                     }
                     if root.rehearsing: Strip {
                         height: 36px; gap: 10px;
-                        Text { color: Tokens.ink; text: (root.ui-rtl ? "الشريحة " : "Slide ") + root.slide-time; accessible-label: self.text; vertical-alignment: center; }
+                        Text { color: Tokens.ink; text: (root.recording-mode == 0 ? (root.ui-rtl ? "الشريحة " : "Slide ") : root.recording-mode == 1 ? (root.ui-rtl ? "تسجيل الصوت " : "Recording voice ") : (root.ui-rtl ? "تسجيل الصوت والشاشة " : "Recording voice and screen ")) + root.slide-time; accessible-label: self.text; vertical-alignment: center; }
                         Tool { label: root.paused ? (root.ui-rtl ? "استئناف (P)" : "Resume (P)") : (root.ui-rtl ? "إيقاف مؤقت (P)" : "Pause (P)"); trigger => { root.rehearsal(0); } }
                         Tool { label: root.ui-rtl ? "إعادة (R)" : "Repeat (R)"; trigger => { root.rehearsal(1); } }
-                        Tool { primary: true; label: root.ui-rtl ? "حفظ التوقيتات (S)" : "Save timings (S)"; trigger => { root.rehearsal(2); } }
+                        Tool { primary: true; label: root.recording-mode > 0 ? (root.ui-rtl ? "حفظ التسجيل (S)" : "Save recording (S)") : (root.ui-rtl ? "حفظ التوقيتات (S)" : "Save timings (S)"); trigger => { root.rehearsal(2); } }
+                    }
+                    if root.clip-view.active && root.show-view.blank == 0 && root.show-view.tiles.length == 0: MediaBar {
+                        media: root.clip-view;
+                        action(k,v) => { root.media-event(k,v,0); keys.focus(); }
                     }
                     HorizontalLayout {
                         spacing: 18px;
                         Rectangle {
                             background: Tokens.canvas; horizontal-stretch: 1;
                             ShowSurface {
-                                frame: root.frame; view: root.show-view;
+                                frame: root.frame; view: root.show-view; media: root.clip-view;
                                 point(k, x, y) => { root.show-point(k, x, y); }
                                 pick(i) => { root.show-pick(i); }
                                 activate(x, y) => { root.follow(x, y); }
@@ -5074,6 +5282,390 @@ export component EditorWindow inherits Window {
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
                             NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
+                        }
+                    }
+                }
+            }
+            if root.special-mode != 0: FocusScope {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                capture-key-pressed(e) => {
+                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && special-input.has-focus { special-cancel.take-focus(); return accept; }
+                    if e.text == Key.Tab && !e.modifiers.shift && special-cancel.focused { special-input.focus(); return accept; }
+                    if special-input.has-focus && root.special-mode != 970 && e.text == Key.Return && !e.repeat {
+                        root.finish-special(true); return accept;
+                    }
+                    if root.special-mode == 971 && special-input.has-focus && (e.text == Key.DownArrow || e.text == Key.UpArrow) {
+                        root.symbol-index = clamp(root.symbol-index + (e.text == Key.DownArrow ? 1 : -1),0,max(0,root.symbol-results.length - 1));
+                        return accept;
+                    }
+                    return reject;
+                }
+                Rectangle { background: Tokens.scrim; TouchArea {} }
+                Field {
+                    width: min(620px, parent.width); height: min(410px, parent.height);
+                    background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text {
+                            text: root.special-mode == 970 ? (root.ui-rtl ? "حفظ نسخة من الملف المضمّن" : "Save a copy of the embedded file")
+                                : root.special-mode == 971 ? (root.ui-rtl ? "إدراج رمز" : "Insert symbol") : (root.ui-rtl ? "معادلة" : "Equation");
+                            font-size: 16px; font-weight: 600; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        if root.special-mode == 970: Text {
+                            text: "Embedded files may contain harmful programs or macros. Only save files from trusted sources. This file will not be opened.\nقد تحتوي الملفات المضمّنة على برامج ضارة أو وحدات ماكرو. لا تحفظ إلا ملفات من مصادر موثوقة. لن يُفتح الملف.";
+                            color: Tokens.warn-ink; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: assertive;
+                        }
+                        special-input := LineEdit {
+                            init => { self.focus(); }
+                            text <=> root.special-text;
+                            accessible-label: root.special-mode == 970 ? (root.ui-rtl ? "مسار الملف الجديد" : "New file path")
+                                : root.special-mode == 971 ? (root.ui-rtl ? "ابحث باسم الرمز أو اكتب U+221E" : "Search by name, character or U+221E")
+                                : (root.ui-rtl ? "اكتب معادلة خطية أو بصيغة LaTeX" : "Linear math or LaTeX");
+                            placeholder-text: self.accessible-label;
+                            edited(value) => {
+                                root.special-error = "";
+                                if root.special-mode == 971 { root.search-symbols(value, root.symbol-category); }
+                                if root.special-mode == 972 { root.math-preview(value,root.math-rtl); }
+                            }
+                        }
+                        if root.special-mode == 970: CheckBox {
+                            text: root.ui-rtl ? "أثق بالمصدر وأريد حفظ نسخة" : "I trust the source and want to save a copy";
+                            checked <=> root.trust-file;
+                        }
+                        if root.special-mode == 971: ComboBox {
+                            model: root.ui-rtl ? ["كل الرموز", "العربية", "الرياضيات العربية", "الرياضيات", "اليونانية", "الأسهم", "الترقيم والعملات", "المستخدمة مؤخرًا"]
+                                : ["All symbols", "Arabic", "Arabic mathematics", "Mathematics", "Greek", "Arrows", "Punctuation and currency", "Recent"];
+                            accessible-label: root.ui-rtl ? "فئة يونيكود" : "Unicode category";
+                            current-index <=> root.symbol-category;
+                            selected(value) => { root.search-symbols(root.special-text, self.current-index); }
+                        }
+                        if root.special-mode == 971: ListView {
+                            height: 138px;
+                            for entry[i] in root.symbol-results: Tool {
+                                width: parent.width; height: 32px; label: entry; active: i == root.symbol-index;
+                                trigger => { root.symbol-index = i; }
+                            }
+                        }
+                        if root.special-mode == 971: Text {
+                            text: root.symbol-results.length > 0 ? root.symbol-results[root.symbol-index] : (root.ui-rtl ? "لا توجد نتائج" : "No matches");
+                            color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                        }
+                        if root.special-mode == 972: CheckBox { text: root.ui-rtl ? "رياضيات من اليمين إلى اليسار" : "Right-to-left math"; checked <=> root.math-rtl; toggled => { root.math-preview(root.special-text, self.checked); } }
+                        if root.special-mode == 972: Text { text: "\\frac{1}{2}   \\sqrt{x^2+y_1}   س/٢   \\pi"; color: Tokens.ink-body; }
+                        if root.special-mode == 972: Image {
+                            height: 140px; source: root.math-image;
+                            image-fit: contain; accessible-role: text; accessible-live-region: polite;
+                            accessible-label: root.math-description != "" ? root.math-description : root.special-text;
+                        }
+                        Text { text: root.special-error; color: Tokens.err-ink; wrap: word-wrap; accessible-role: text; accessible-live-region: polite; accessible-label: self.text; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Tool {
+                                primary: true;
+                                enabled: root.special-mode == 970 ? root.trust-file : root.special-mode == 971 ? root.symbol-results.length > 0 : root.special-text != "";
+                                label: root.special-mode == 970 ? (root.ui-rtl ? "حفظ نسخة" : "Save copy") : (root.ui-rtl ? "تطبيق" : "Apply");
+                                trigger => { root.finish-special(true); }
+                            }
+                            special-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.finish-special(false); } }
+                        }
+                    }
+                }
+            }
+            if root.media-open: media-dialog := FocusScope {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                function save-media() {
+                    if root.apply-media({
+                        start: clip-start.text, end: clip-end.text, fade-in: fade-in-field.text, fade-out: fade-out-field.text,
+                        volume: clip-volume.text, automatic: clip-auto.checked, looping: clip-loop.checked,
+                        across: clip-across.checked, hide: clip-hide.checked, muted: clip-mute.checked,
+                        bookmarks: clip-marks.text, remove-captions: clip-remove.checked, first-frame: clip-first.checked,
+                    }) { root.close-media(); }
+                }
+                capture-key-pressed(e) => {
+                    if e.text == Key.Return && (e.modifiers.control || e.modifiers.meta) { self.save-media(); return accept; }
+                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && (media-file.has-focus || (!root.new-media && clip-start.has-focus)) { media-cancel.take-focus(); return accept; }
+                    if e.text == Key.Tab && !e.modifiers.shift && media-cancel.focused {
+                        if root.new-media { media-file.focus(); } else { clip-start.focus(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+                Rectangle { background: Tokens.scrim; TouchArea {} }
+                Field {
+                    width: min(680px, parent.width); height: min(474px, parent.height);
+                    background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 16px; spacing: 6px;
+                        Text {
+                            text: root.new-media ? (root.ui-rtl ? "إدراج فيديو أو صوت" : "Insert video or sound")
+                                : (root.ui-rtl ? "اقتطاع وترجمة وإعدادات التشغيل" : "Trim, captions and playback");
+                            color: Tokens.ink; font-weight: 600; horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            media-file := LineEdit {
+                                init => { if root.new-media { self.focus(); } }
+                                enabled: root.new-media; text <=> root.media-path;
+                                accessible-label: root.ui-rtl ? "ملف الفيديو أو الصوت" : "Video or sound file";
+                                placeholder-text: "MP4 · WebM · GIF · WAV · MP3 · OGG · FLAC · M4A";
+                            }
+                            Tool { enabled: root.new-media; label: root.ui-rtl ? "اختيار المقطع" : "Choose clip"; trigger => { root.browse-media(0); } }
+                        }
+                        Text { text: root.ui-rtl ? "الأوقات بالملّي ثانية من بداية الملف. اترك النهاية فارغة لتشغيل الباقي." : "Times in milliseconds from the start of the file. Leave End empty to play to the end."; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "البداية" : "Start"; }
+                                clip-start := LineEdit {
+                                    init => { if !root.new-media { self.focus(); } }
+                                    text: root.media-form.start; accessible-label: root.ui-rtl ? "البداية" : "Start";
+                                }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "النهاية" : "End"; }
+                                clip-end := LineEdit { text: root.media-form.end; accessible-label: root.ui-rtl ? "النهاية" : "End"; }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "تدرّج الدخول" : "Fade in"; }
+                                fade-in-field := LineEdit { text: root.media-form.fade-in; accessible-label: root.ui-rtl ? "تدرّج الدخول" : "Fade in"; }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "تدرّج الخروج" : "Fade out"; }
+                                fade-out-field := LineEdit { text: root.media-form.fade-out; accessible-label: root.ui-rtl ? "تدرّج الخروج" : "Fade out"; }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "الصوت ٪" : "Volume %"; }
+                                clip-volume := LineEdit { text: root.media-form.volume; accessible-label: root.ui-rtl ? "مستوى الصوت" : "Volume percent"; }
+                            }
+                        }
+                        HorizontalLayout {
+                            clip-auto := CheckBox { text: root.ui-rtl ? "بدء تلقائي" : "Start automatically"; checked: root.media-form.automatic; }
+                            clip-loop := CheckBox { text: root.ui-rtl ? "تكرار حتى الإيقاف" : "Loop until stopped"; checked: root.media-form.looping; }
+                            clip-mute := CheckBox { text: root.ui-rtl ? "كتم" : "Mute"; checked: root.media-form.muted; }
+                        }
+                        HorizontalLayout {
+                            clip-across := CheckBox { text: root.ui-rtl ? "متابعة عبر الشرائح" : "Play across slides"; checked: root.media-form.across; }
+                            clip-hide := CheckBox { text: root.ui-rtl ? "إخفاء الأيقونة أثناء العرض" : "Hide icon during show"; checked: root.media-form.hide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { text <=> root.track-path; placeholder-text: "WebVTT · SRT"; accessible-label: root.ui-rtl ? "ملف الترجمة" : "Caption file"; }
+                            Tool { label: root.ui-rtl ? "اختيار الترجمة" : "Choose captions"; trigger => { root.browse-media(1); } }
+                            clip-remove := CheckBox { text: root.ui-rtl ? "حذف الترجمة" : "Remove captions"; enabled: !root.new-media && root.track-path == ""; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { text <=> root.poster-path; placeholder-text: "PNG · JPEG"; accessible-label: root.ui-rtl ? "صورة الغلاف" : "Poster file"; }
+                            Tool { label: root.ui-rtl ? "اختيار الغلاف" : "Choose poster"; trigger => { root.browse-media(2); } }
+                            clip-first := CheckBox { text: root.ui-rtl ? "الإطار الأول" : "First frame"; checked: root.new-media; enabled: !root.new-media && root.poster-path == ""; }
+                        }
+                        clip-marks := LineEdit {
+                            text: root.media-form.bookmarks; accessible-label: root.ui-rtl ? "الإشارات المرجعية" : "Media bookmarks";
+                            placeholder-text: root.ui-rtl ? "الإشارات المرجعية   2000=مقدمة | 8000=النتائج" : "Bookmarks   2000=Introduction | 8000=Results";
+                        }
+                        Text { text: root.media-message; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Tool { label: root.ui-rtl ? "تطبيق" : "Apply"; primary: true; trigger => { media-dialog.save-media(); } }
+                            media-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.close-media(); } }
+                        }
+                    }
+                }
+            }
+            if root.motion-open: FocusScope {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                capture-key-pressed(e) => {
+                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && timing-tab.focused { motion-done.take-focus(); return accept; }
+                    if e.text == Key.Tab && !e.modifiers.shift && motion-done.focused { timing-tab.take-focus(); return accept; }
+                    return reject;
+                }
+                Rectangle { background: Tokens.scrim; TouchArea {} }
+                Field {
+                    width: min(820px, parent.width); height: min(544px, parent.height);
+                    background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 16px; spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            timing-tab := Tool { label: root.ui-rtl ? "جزء الحركة والتوقيت" : "Animation timing"; active: root.motion-tab == 0;
+                                init => { self.take-focus(); }
+                                trigger => { root.motion-tab = 0; } }
+                            Tool { label: root.ui-rtl ? "انتقال الشريحة" : "Slide transition"; active: root.motion-tab == 1; trigger => { root.motion-tab = 1; } }
+                            Tool { label: root.ui-rtl ? "تكبير الشرائح" : "Slide Zoom"; active: root.motion-tab == 2; trigger => { root.motion-tab = 2; } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        if root.motion-tab == 0: HorizontalLayout {
+                            spacing: 14px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 6px;
+                                Caption { text: root.ui-rtl ? "الترتيب · اسحب أو استخدم Alt+↑ / Alt+↓" : "Order · Drag or use Alt+↑ / Alt+↓"; }
+                                Field {
+                                    vertical-stretch: 1;
+                                    ScrollView {
+                                        x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
+                                        content-height: root.effect-count * 48px;
+                                        content-width: self.visible-width;
+                                        property <int> current-step: root.effect-index;
+                                        function reveal() {
+                                            let at = self.current-step * 48px;
+                                            if at + self.content-y < 0px { self.content-y = -at; }
+                                            else if at + 48px + self.content-y > self.visible-height { self.content-y = min(0px, self.visible-height - at - 48px); }
+                                        }
+                                        changed current-step => { self.reveal(); }
+                                        changed content-height => { self.reveal(); }
+                                        for line[i] in root.effect-rows: Rectangle {
+                                            y: i * 48px; height: 48px; width: parent.width;
+                                            background: root.effect-index == i ? Tokens.accent-soft : hit.has-hover ? Tokens.control : transparent;
+                                            border-width: root.drag-index == i ? 2px : 0px; border-color: Tokens.focus;
+                                            accessible-role: button; accessible-label: line;
+                                            accessible-action-default => { root.effect-index = i; root.motion-action("select"); }
+                                            Text { x: 8px; width: parent.width - 16px; text: line; color: Tokens.ink; font-size: 12px; wrap: word-wrap;
+                                                horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: center; overflow: elide; }
+                                            hit := TouchArea {
+                                                mouse-cursor: pointer;
+                                                moved => { if self.pressed { root.drag-index = clamp(i + round((self.mouse-y - self.pressed-y) / 48px), 0, root.effect-count - 1); } }
+                                                pointer-event(e) => {
+                                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                                        root.effect-index = i;
+                                                        root.effect-drop = clamp(i + round((self.mouse-y - self.pressed-y) / 48px), 0, root.effect-count - 1);
+                                                        root.drag-index = -1;
+                                                        root.motion-action(root.effect-drop == i ? "select" : "drop");
+                                                    }
+                                                    if e.kind == PointerEventKind.cancel { root.drag-index = -1; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.effect-count == 0: Text { text: root.ui-rtl ? "حدّد عنصراً ثم أضف حركة" : "Select an object, then add an effect"; color: Tokens.ink-muted; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                HorizontalLayout {
+                                    Tool { label: root.ui-rtl ? "السابق" : "Previous"; enabled: root.effect-index > 0; trigger => { root.motion-action("prev"); } }
+                                    Tool { label: root.ui-rtl ? "التالي" : "Next"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("next"); } }
+                                    Tool { label: root.ui-rtl ? "تقديم" : "Earlier"; details: "Alt+↑"; enabled: root.effect-index > 0; trigger => { root.motion-action("up"); } }
+                                    Tool { label: root.ui-rtl ? "تأخير" : "Later"; details: "Alt+↓"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("down"); } }
+                                }
+                                Caption { text: root.ui-rtl ? "نسخ حركات العنصر في القائمة إلى" : "Copy the listed object's animations to"; }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; model: root.motion-objects; current-index <=> root.paint-target;
+                                        accessible-label: root.ui-rtl ? "العنصر المستهدف" : "Painter destination"; }
+                                    Tool { label: root.ui-rtl ? "نسخ الحركة" : "Animation Painter"; ghost: true; enabled: root.effect-count > 0 && root.motion-objects.length > 1;
+                                        trigger => { root.motion-action("paint"); } }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 6px;
+                                Caption { text: root.ui-rtl ? "نوع الحركة والفئة" : "Effect and phase"; }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الحركة" : "Effect";
+                                        model: root.ui-rtl ? ["ظهور", "تلاشي", "طيران", "مسح", "تكبير", "خط", "قوس", "منعطف", "حلقة", "مسار مخصص"] : ["Appear", "Fade", "Fly", "Wipe", "Zoom", "Line", "Arc", "Turn", "Loop", "Custom path"];
+                                        current-index <=> root.effect-kind; }
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الفئة" : "Phase"; enabled: root.effect-kind < 5;
+                                        model: root.ui-rtl ? ["دخول", "توكيد", "خروج"] : ["Entrance", "Emphasis", "Exit"];
+                                        current-index <=> root.effect-phase; }
+                                }
+                                if root.effect-kind == 9: Tool { label: root.ui-rtl ? "تحرير المسار على الشريحة" : "Edit path on canvas"; ghost: true; trigger => { root.motion-action("path"); root.motion-tab = 3; } }
+                                Caption { text: root.ui-rtl ? "البدء وطريقة عرض النص" : "Start and text delivery"; }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "البدء" : "Start";
+                                        model: root.ui-rtl ? ["عند النقر", "مع السابق", "بعد السابق"] : ["On click", "With previous", "After previous"];
+                                        current-index <=> root.effect-start; }
+                                    ComboBox { min-width: 0px; enabled: root.effect-kind < 5; accessible-label: root.ui-rtl ? "عرض النص" : "Text delivery";
+                                        model: root.ui-rtl ? ["دفعة واحدة", "حسب الفقرة", "كلمة بكلمة"] : ["All at once", "By paragraph", "By word"];
+                                        current-index <=> root.effect-delivery; }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    VerticalLayout {
+                                        Caption { text: root.ui-rtl ? "المدة بالمللي ثانية" : "Length (ms)"; }
+                                        LineEdit { min-width: 0px; text <=> root.effect-length; accessible-label: root.ui-rtl ? "المدة بالمللي ثانية" : "Length in milliseconds"; }
+                                    }
+                                    VerticalLayout {
+                                        Caption { text: root.ui-rtl ? "التأخير بالمللي ثانية" : "Delay (ms)"; }
+                                        LineEdit { min-width: 0px; text <=> root.effect-delay; accessible-label: root.ui-rtl ? "التأخير بالمللي ثانية" : "Delay in milliseconds"; }
+                                    }
+                                }
+                                Caption { text: root.ui-rtl ? "تشغيل عند النقر على" : "Trigger on click of"; }
+                                ComboBox { min-width: 0px; model: root.trigger-objects; current-index <=> root.effect-trigger;
+                                    accessible-label: root.ui-rtl ? "عنصر التشغيل" : "Trigger shape"; }
+                                Rectangle { vertical-stretch: 1; }
+                                HorizontalLayout { spacing: 6px;
+                                    Tool { label: root.ui-rtl ? "إضافة" : "Add"; primary: true; enabled: root.selection.objects == 1; trigger => { root.motion-action("add"); } }
+                                    Tool { label: root.ui-rtl ? "تحديث" : "Update"; enabled: root.effect-count > 0; trigger => { root.motion-action("edit"); } }
+                                    Tool { label: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.effect-count > 0; trigger => { root.motion-action("remove"); } }
+                                }
+                            }
+                        }
+                        if root.motion-tab == 1: VerticalLayout {
+                            spacing: 8px;
+                            Caption { text: root.ui-rtl ? "الانتقال والاتجاه والمدة" : "Transition, direction and duration"; }
+                            HorizontalLayout { spacing: 6px;
+                                ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الانتقال" : "Transition";
+                                    model: root.ui-rtl ? ["بلا", "تلاشي", "دفع", "مسح", "انقسام", "قطع", "تحوّل", "دوامة", "منشور"] : ["None", "Fade", "Push", "Wipe", "Split", "Cut", "Morph", "Vortex", "Prism"];
+                                    current-index <=> root.transition-kind; }
+                                ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الاتجاه" : "Direction";
+                                    model: root.ui-rtl ? ["يسار", "يمين", "أعلى", "أسفل"] : ["Left", "Right", "Up", "Down"];
+                                    current-index <=> root.transition-direction; }
+                                ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration";
+                                    model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
+                                    current-index <=> root.transition-speed; }
+                            }
+                            Text { color: Tokens.ink; wrap: word-wrap; text: root.ui-rtl ? "للتحوّل، كرّر الشريحة وحرّك العناصر أو غيّر أحجامها ثم طبّق الانتقال على النسخة." : "For Morph, duplicate a slide, move or resize its objects, then apply the transition to the copy."; }
+                            HorizontalLayout {
+                                Tool { label: root.ui-rtl ? "تطبيق" : "Apply"; primary: true; trigger => { root.motion-action("apply"); } }
+                                Tool { label: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; trigger => { root.motion-action("all"); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                        if root.motion-tab == 2: VerticalLayout {
+                            spacing: 8px;
+                            if root.zoom-members.length > 0: ComboBox {
+                                model: root.zoom-members; current-index <=> root.zoom-member;
+                                accessible-label: root.ui-rtl ? "صورة الملخص" : "Summary tile";
+                                selected(v) => { root.motion-action("member"); }
+                            }
+                            Caption { text: root.ui-rtl ? "النوع والوجهة" : "Zoom type and destination"; }
+                            HorizontalLayout { spacing: 8px;
+                                ComboBox { accessible-label: root.ui-rtl ? "نوع التكبير" : "Zoom type"; current-index <=> root.zoom-kind;
+                                    model: root.ui-rtl ? ["تكبير الشريحة", "تكبير القسم", "تكبير الملخص"] : ["Slide Zoom", "Section Zoom", "Summary Zoom"]; }
+                                if root.zoom-kind == 0: ComboBox { accessible-label: root.ui-rtl ? "الشريحة" : "Slide"; model: root.zoom-slides; current-index <=> root.zoom-slide; }
+                                if root.zoom-kind != 0: ComboBox { accessible-label: root.ui-rtl ? "القسم" : "Section"; model: root.zoom-sections; current-index <=> root.zoom-section; }
+                            }
+                            CheckBox { text: root.ui-rtl ? "العودة إلى شريحة التكبير" : "Return to Zoom"; checked <=> root.zoom-return; }
+                            if root.zoom-kind != 0 && root.zoom-sections.length == 0: Text { color: Tokens.ink; text: root.ui-rtl ? "أضف أقساماً أولاً باستخدام Shift+F8" : "Create sections first with Shift+F8"; }
+                            HorizontalLayout {
+                                Tool { label: root.ui-rtl ? "إدراج" : "Insert Zoom"; primary: true; trigger => { root.motion-action("zoom-add"); } }
+                                Tool { label: root.ui-rtl ? "تحديث المحدد" : "Update selected"; enabled: root.has-zoom; trigger => { root.motion-action("zoom-edit"); } }
+                                if root.zoom-kind == 2: Tool { label: root.ui-rtl ? "إدراج كل الأقسام" : "Insert all sections"; enabled: root.zoom-sections.length > 0; trigger => { root.motion-action("summary"); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                        if root.motion-tab == 3: VerticalLayout {
+                            spacing: 6px;
+                            Caption { text: root.ui-rtl ? "انقر لإضافة نقاط، أو اكتب مساراً باستخدام M و L و C" : "Click to add points or type a path with M, L and C"; }
+                            Rectangle {
+                                vertical-stretch: 1; background: Tokens.panel;
+                                Rectangle {
+                                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                                    width: min(parent.width, parent.height * root.page-width / root.page-height); height: self.width * root.page-height / root.page-width;
+                                    clip: true;
+                                    Image { width: 100%; height: 100%; source: root.shown-frame; image-fit: fill; }
+                                    if root.path-preview != "": Path { width: 100%; height: 100%; viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                        commands: root.path-preview; stroke: Tokens.accent; stroke-width: 2px; }
+                                    Rectangle { x: root.path-x * parent.width - 4px; y: root.path-y * parent.height - 4px; width: 8px; height: 8px; border-radius: 4px; background: Tokens.accent; }
+                                    TouchArea { clicked => { root.path-point(self.mouse-x / self.width, self.mouse-y / self.height); } }
+                                }
+                            }
+                            HorizontalLayout { spacing: 8px;
+                                LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "مسار الحركة" : "Motion path"; text <=> root.effect-path; edited(v) => { root.motion-action("path"); } }
+                                Tool { label: root.ui-rtl ? "مسح" : "Clear"; trigger => { root.effect-path = "M 0 0"; root.motion-action("path"); } }
+                                Tool { label: root.ui-rtl ? "استخدام المسار" : "Use path"; primary: true; trigger => { root.motion-tab = 0; } }
+                            }
+                        }
+                        HorizontalLayout { spacing: 8px;
+                            Text { text: root.motion-status; horizontal-stretch: 1; color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; overflow: elide; vertical-alignment: center; }
+                            Tool { label: root.ui-rtl ? "معاينة" : "Preview"; trigger => { root.motion-open = false; root.present(true); } }
+                            motion-done := Tool { label: root.ui-rtl ? "تم" : "Done"; ghost: true; trigger => { root.motion-open = false; root.resume(); } }
                         }
                     }
                 }

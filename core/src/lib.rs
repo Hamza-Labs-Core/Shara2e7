@@ -14,12 +14,15 @@ use std::{
 };
 pub mod chart;
 pub mod edit;
+mod equation;
 pub mod find;
 mod fonts;
 mod keep;
+pub use keep::media::{PlaybackMedia, Sound};
 mod line_ends;
 mod lists;
 pub mod loss;
+mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod new_name;
 mod odp;
@@ -372,7 +375,7 @@ impl Deck {
 pub struct Slide {
     pub page: Page,
     #[doc(hidden)]
-    pub shape_items: Vec<(u64, std::ops::Range<usize>)>,
+    pub shape_items: Vec<motion::ShapeItems>,
     pub notes: String,
     pub annotations: Vec<edit::Comment>,
     /// The languages of the notes, each with where it ends.
