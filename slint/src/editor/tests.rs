@@ -960,6 +960,32 @@ fn slide_effect_label_follows_navigation_and_language() {
 }
 
 #[test]
+fn custom_show_arabic_input_and_presenter_order() {
+    let ui = window();
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_load_custom(-1);
+    ui.set_custom_name("مختصر".into());
+    ui.set_custom_pages("٣، ١، ٣".into());
+    assert!(ui.invoke_edit_custom("play".into()));
+    ui.invoke_present(false);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_following(), 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_following(), 2);
+    ui.invoke_end_show();
+    ui.invoke_load_custom(0);
+    assert_eq!(ui.get_custom_name(), "مختصر");
+    assert!(ui.invoke_edit_custom("delete".into()));
+    assert_eq!(ui.get_custom_count(), 0);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_load_custom(0);
+    assert_eq!(ui.get_custom_pages(), "3, 1, 3");
+}
+
+#[test]
 fn section_rows_follow_history_and_folding() {
     use slint::Model;
     let ui = window();

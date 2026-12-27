@@ -466,3 +466,73 @@ fn independent_child_steps_follow_delete_undo_and_redo() {
     );
     assert!(s.undo() && s.has_effects(0));
 }
+
+#[test]
+fn custom_show_history_and_slide_identity_round_trip() {
+    let parts = file(&[animated(), morph(), vortex()]);
+    let mut s = read(&parts);
+    let baseline = s.slides().to_vec();
+    let id = s.save_custom_show(None, "قصير", &[2, 0]).unwrap();
+    assert!(shara2e7_core::write::with_original_slides(&zip_up(&parts), &baseline, &s).is_none());
+    assert!(s.undo());
+    assert!(s.custom_shows().is_empty());
+    assert!(s.redo());
+    s.save_custom_show(Some(id), "أهلاً & مرحباً", &[0, 2, 0])
+        .unwrap();
+    assert!(s.undo());
+    assert_eq!(s.custom_shows()[0].name, "قصير");
+    assert!(s.redo());
+    s.save_custom_show(None, "Long", &[0, 1, 2]).unwrap();
+    assert!(s.save_custom_show(None, "Long", &[0]).is_err());
+    assert!(s.save_custom_show(Some(id), "Bad", &[3]).is_err());
+    let mut settings = s.show_settings().clone();
+    settings.custom = Some(id);
+    s.set_show(settings, &[]).unwrap();
+    s.move_slide(2, 0).unwrap();
+    s.duplicate_slide(0).unwrap();
+    assert_eq!(s.to_deck().unwrap().show_order(), vec![2, 0, 2]);
+    s.delete_slide(2).unwrap();
+    assert_eq!(s.to_deck().unwrap().show_order(), vec![0]);
+    assert!(s.undo());
+    let saved = save("custom-shows.pptx", &s);
+    assert!(text(&saved, "ppt/presentation.xml").contains("أهلاً &amp; مرحباً"));
+    let mut again = read(&saved);
+    assert_eq!(again.custom_shows(), s.custom_shows());
+    assert_eq!(
+        text(
+            &save("custom-shows-unchanged.pptx", &again),
+            "ppt/presentation.xml"
+        ),
+        text(&saved, "ppt/presentation.xml")
+    );
+    assert_eq!(again.to_deck().unwrap().show_order(), vec![2, 0, 2]);
+    again.delete_custom_show(id).unwrap();
+    assert_eq!(again.show_settings().custom, None);
+    assert!(again.undo());
+    assert_eq!(again.show_settings().custom, Some(id));
+    assert!(again.redo());
+    assert_eq!(again.to_deck().unwrap().custom_shows().len(), 1);
+}
+
+#[test]
+fn a_custom_action_without_a_relationship_selects_the_linked_subset() {
+    let mut page = animated();
+    page.objects = page.objects.replace(
+        r#"name="Shape 2"/>"#,
+        r#"name="Shape 2"><a:hlinkClick r:id="" action="ppaction://customshow?id=0"/></p:cNvPr>"#,
+    );
+    let mut s = read(&file(&[page, morph(), vortex()]));
+    s.save_custom_show(None, "مختصر", &[2, 1]).unwrap();
+    let deck = open(&zip_up(&save("custom-action.pptx", &s))).unwrap();
+    let slide = deck.slide(0).unwrap();
+    let (bounds, url) = &slide.page.links[0];
+    assert_eq!(
+        slide
+            .page
+            .hit(bounds.x + bounds.w / 2., bounds.y + bounds.h / 2.),
+        Some(url.as_str())
+    );
+    let id = shara2e7_core::custom_show_id(url).unwrap();
+    assert_eq!(deck.custom_order(id), Some(vec![2, 1]));
+    assert_eq!(deck.custom_order(99), None);
+}

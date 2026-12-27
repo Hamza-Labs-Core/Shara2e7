@@ -364,6 +364,24 @@ fn a_slide_that_is_cut_and_pasted_keeps_its_links_and_comments() {
 }
 
 #[test]
+fn a_cut_slide_returns_to_each_position_in_an_edited_show() {
+    let mut s = read(&discussed());
+    s.save_custom_show(Some(0), "Short", &[0, 2, 0]).unwrap();
+    let html = s.copy_slides(&[0]).unwrap().html;
+    s.delete_slide(0).unwrap();
+    assert_eq!(s.custom_shows()[0].slides, [1]);
+    assert_eq!(read(&save(&s)).custom_shows()[0].slides, [1]);
+    s.paste(0, &html, Design::Keep).unwrap();
+    assert_eq!(s.custom_shows()[0].slides, [1, 2, 1]);
+    assert!(s.undo());
+    assert_eq!(s.custom_shows()[0].slides, [1]);
+    assert!(s.redo());
+    s.paste(1, &html, Design::Keep).unwrap();
+    assert_eq!(s.custom_shows()[0].slides, [1, 3, 1]);
+    assert_eq!(read(&save(&s)).custom_shows()[0].slides, [1, 3, 1]);
+}
+
+#[test]
 fn a_slide_that_is_cut_and_pasted_in_another_design_says_what_is_gone() {
     let parts = discussed();
     let mut s = read(&parts);

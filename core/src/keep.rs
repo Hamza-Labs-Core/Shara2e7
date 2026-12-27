@@ -298,6 +298,7 @@ pub(crate) fn build_for(
     let layout = slide::blank_layout(&package.parts, &default)?;
 
     package.away = away.clone();
+    package.shows = session.changed_shows();
 
     // The oldest of equal slides is the one of the file, wherever it is now.
     // The others are copies.

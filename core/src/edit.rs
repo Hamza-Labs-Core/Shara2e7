@@ -1255,6 +1255,7 @@ fn missed(number: u64) -> (Option<u64>, String) {
 
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
+    shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
     pub(crate) sections: Arc<Sections>,
@@ -1264,6 +1265,20 @@ struct DeckSnapshot {
 }
 
 pub(crate) type Groups = HashMap<u64, Arc<GroupOrigin>>;
+
+/// Zero-based positions in presentation order, including repeated visits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomShow<T = usize> {
+    pub id: u32,
+    pub name: String,
+    pub slides: Vec<T>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Shows {
+    items: Vec<CustomShow<u64>>,
+    changed: bool,
+}
 
 /// One-based inclusive slide range, or a presentation custom show ID.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1281,6 +1296,8 @@ pub struct ShowSettings {
 /// Stateful slide-deck editing session with bounded undo/redo history.
 #[derive(Clone)]
 pub struct DeckSession {
+    shows: Shows,
+    next_show: u64,
     pub(crate) first_number: i64,
     pub(crate) show: ShowSettings,
     width: f32,
@@ -1354,6 +1371,8 @@ impl DeckSession {
             sections: self.sections.clone(),
             guides: self.guides.clone(),
             show: self.show.clone(),
+            shows: self.shows.clone(),
+            next_show: self.next_show,
             next_id: self.next_id,
             revision: self.revision,
             next_revision: self.next_revision,
@@ -1538,6 +1557,14 @@ impl DeckSession {
             session.sections = Arc::new(Sections::read(parts, &session.slides));
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
+            for show in deck.custom_shows() {
+                session.next_show = session.next_show.max(u64::from(show.id) + 1);
+                session.shows.items.push(CustomShow {
+                    id: show.id,
+                    name: show.name,
+                    slides: show.slides.iter().map(|i| session.slides[*i].id).collect(),
+                });
+            }
         }
         session.refresh_fields();
         session.importing = false;
@@ -1654,6 +1681,8 @@ impl DeckSession {
             guides: Guides::default(),
             sections: Arc::default(),
             show: ShowSettings::default(),
+            shows: Shows::default(),
+            next_show: 0,
             next_id: 1,
             revision: 0,
             next_revision: 1,
@@ -1734,6 +1763,7 @@ impl DeckSession {
         self.sections = prev.sections;
         self.slides = prev.slides;
         self.show = prev.show;
+        self.shows = prev.shows;
         self.guides.lines = prev.guides;
         self.revision = prev.revision;
         self.trim_history();
@@ -1758,6 +1788,7 @@ impl DeckSession {
         self.sections = next.sections;
         self.slides = next.slides;
         self.show = next.show;
+        self.shows = next.shows;
         self.guides.lines = next.guides;
         self.revision = next.revision;
         self.trim_history();
@@ -1836,7 +1867,14 @@ impl DeckSession {
         ensure!(index < self.slides.len(), "slide index out of range");
         ensure!(self.slides.len() > 1, "cannot delete the only slide");
         self.push_undo();
-        self.slides.remove(index);
+        let deleted = self.slides.remove(index).id;
+        // Keep the positions of cut slides. custom_shows resolves only IDs
+        // still in the deck, so an ordinary deletion disappears on save.
+        self.shows.changed |= self
+            .shows
+            .items
+            .iter()
+            .any(|show| show.slides.contains(&deleted));
         self.refresh_fields();
         Ok(())
     }
@@ -1855,6 +1893,107 @@ impl DeckSession {
         slide.moved = true;
         self.slides.insert(to, slide);
         self.refresh_fields();
+        Ok(())
+    }
+
+    pub(crate) fn changed_shows(&self) -> Option<Vec<CustomShow>> {
+        self.shows.changed.then(|| self.custom_shows())
+    }
+
+    pub fn custom_shows(&self) -> Vec<CustomShow> {
+        if self.shows.items.is_empty() {
+            return vec![];
+        }
+        let positions: HashMap<_, _> = self
+            .slides
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id, i))
+            .collect();
+        self.shows
+            .items
+            .iter()
+            .map(|s| CustomShow {
+                id: s.id,
+                name: s.name.clone(),
+                slides: s
+                    .slides
+                    .iter()
+                    .filter_map(|id| positions.get(id).copied())
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// Create (None) or replace one show in one undo step.
+    pub fn save_custom_show(
+        &mut self,
+        id: Option<u32>,
+        name: &str,
+        slides: &[usize],
+    ) -> Result<u32> {
+        let name = name.trim();
+        ensure!(
+            !name.is_empty() && !name.chars().any(char::is_control) && !slides.is_empty(),
+            "missing name or slides"
+        );
+        ensure!(
+            !self
+                .shows
+                .items
+                .iter()
+                .any(|s| Some(s.id) != id && s.name == name),
+            "duplicate name"
+        );
+        let at = id
+            .map(|v| {
+                self.shows
+                    .items
+                    .iter()
+                    .position(|s| s.id == v)
+                    .context("unknown show")
+            })
+            .transpose()?;
+        let id = match id {
+            Some(v) => v,
+            None => u32::try_from(self.next_show)?,
+        };
+        let slides = slides
+            .iter()
+            .map(|i| self.slide(*i).map(|s| s.id).context("unknown slide"))
+            .collect::<Result<Vec<_>>>()?;
+        let show = CustomShow {
+            id,
+            name: name.into(),
+            slides,
+        };
+        if at.is_some_and(|i| self.shows.items[i] == show) {
+            return Ok(id);
+        }
+        self.push_undo();
+        if let Some(i) = at {
+            self.shows.items[i] = show;
+        } else {
+            self.shows.items.push(show);
+            self.next_show += 1;
+        }
+        self.shows.changed = true;
+        Ok(id)
+    }
+
+    pub fn delete_custom_show(&mut self, id: u32) -> Result<()> {
+        let at = self
+            .shows
+            .items
+            .iter()
+            .position(|s| s.id == id)
+            .context("unknown show")?;
+        self.push_undo();
+        self.shows.items.remove(at);
+        self.shows.changed = true;
+        if self.show.custom == Some(id) {
+            self.show.custom = None;
+        }
         Ok(())
     }
 
@@ -1877,7 +2016,7 @@ impl DeckSession {
             && let Some(id) = show.custom
         {
             ensure!(
-                self.origin.as_ref().is_some_and(|d| d.has_custom_show(id)),
+                self.shows.items.iter().any(|s| s.id == id),
                 "unknown custom show"
             );
         }
@@ -2696,10 +2835,19 @@ impl DeckSession {
     }
 
     fn estimate_snapshot_bytes(&self) -> usize {
+        let shows = self
+            .shows
+            .items
+            .iter()
+            .map(|s| std::mem::size_of_val(s) + s.name.len() + s.slides.len() * 8)
+            .sum::<usize>();
         self.slides
             .iter()
             .map(EditableSlide::approx_snapshot_bytes)
-            .fold(self.sections.bytes(), usize::saturating_add)
+            .fold(
+                shows.saturating_add(self.sections.bytes()),
+                usize::saturating_add,
+            )
     }
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
@@ -2708,6 +2856,7 @@ impl DeckSession {
             sections: self.sections.clone(),
             guides: self.guides.lines.clone(),
             show: self.show.clone(),
+            shows: self.shows.clone(),
             revision: self.revision,
             bytes,
         }

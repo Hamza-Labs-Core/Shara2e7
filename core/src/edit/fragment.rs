@@ -421,7 +421,7 @@ impl DeckSession {
                     el.keep_look |= !same;
                 }
             }
-            return self.arrive(index, kind, slides, &groups, (0., 0.));
+            return self.arrive(index, kind, slides, &groups, (0., 0.), true);
         }
         let bytes = STANDARD.decode(package).context("damaged clipboard")?;
         let deck = crate::open_beside(&bytes, self.origin.as_ref())?;
@@ -462,7 +462,7 @@ impl DeckSession {
             slide.opened = own.as_ref().and_then(|own| own.get(i)?.opened);
         }
         self.share_pictures(&mut source.slides);
-        self.arrive(index, kind, source.slides, &source.group_origins, by)
+        self.arrive(index, kind, source.slides, &source.group_origins, by, false)
     }
 
     /// The slides and objects behind some copied HTML, when it is from here.
@@ -521,6 +521,7 @@ impl DeckSession {
         mut slides: Vec<EditableSlide>,
         groups: &Groups,
         (dx, dy): (f32, f32),
+        same_deck: bool,
     ) -> Result<Arrived> {
         match kind {
             "objects" => {
@@ -545,6 +546,11 @@ impl DeckSession {
                 self.together(|s| {
                     for (i, slide) in slides.into_iter().enumerate() {
                         let at = s.add_slide(Some(index + i), SlideLayoutKind::Blank, false)?;
+                        // Only the original in-memory clip can reclaim a cut
+                        // slide's identity. A second paste remains a new copy.
+                        if same_deck && !s.slides.iter().any(|live| live.id == slide.id) {
+                            s.slides[at].id = slide.id;
+                        }
                         s.set_slide_background(at, slide.background)?;
                         s.set_slide_notes(at, slide.notes)?;
                         s.slides[at].formatted_notes = slide.formatted_notes;
