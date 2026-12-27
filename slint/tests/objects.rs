@@ -764,8 +764,25 @@ fn arabic_sorter_moves_left_and_announces_selection() {
     ui.invoke_action(Command::Blank);
     ui.invoke_navigate(0);
     ui.set_ui_rtl(true);
-    deck_view(&ui, "٢");
+    // Synthetic Windows events lack text_without_modifiers. Slint interprets
+    // Ctrl+Alt with non-ASCII text as AltGr and strips the modifiers there.
+    // Exercise the digit mapping independently of that backend heuristic.
+    for (mode, digit) in "١٢٣٤٥٦".chars().enumerate() {
+        assert_eq!(ui.invoke_view_digit(digit.to_string().into()), mode as i32);
+    }
+    press(&ui, &["٢".into()]);
+    assert_eq!(
+        ui.get_deck_view(),
+        0,
+        "typing a digit alone must not switch views"
+    );
+    deck_view(&ui, if cfg!(windows) { "2" } else { "٢" });
     assert_eq!(ui.get_deck_view(), 1);
+    assert!(ui.get_canvas_has_focus());
+    press(&ui, &[Key::LeftArrow.into()]);
+    assert_eq!(ui.get_current(), 1);
+    press(&ui, &[Key::RightArrow.into()]);
+    assert_eq!(ui.get_current(), 0);
     press(&ui, &[Key::LeftArrow.into()]);
     assert_eq!(ui.get_current(), 1);
     press(&ui, &[Key::Control.into(), Key::LeftArrow.into()]);

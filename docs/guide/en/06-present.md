@@ -26,7 +26,24 @@ Your first window turns into the presenter view. It shows:
 - In the audience window, <kbd>N</kbd> and <kbd>P</kbd> also go to the next slide and the one before.
 - Press <kbd>Home</kbd> and <kbd>End</kbd> for the first and the last slide.
 
-Hidden slides are skipped. To follow a link, click it on the slide in the presenter view. A click in the audience window always goes to the next slide.
+Hidden slides are skipped. To follow a link, click it on the slide in the presenter view. With drawing tools off at normal size, a click on the audience slide advances the show when click advance is enabled.
+
+## Jump to a slide
+
+In either window, type a slide number and press <kbd>Enter</kbd>. Arabic digits work too. Press <kbd>Esc</kbd> to cancel the number. Only slides in the current show are available.
+
+- Press <kbd>G</kbd> or choose **Grid** to see six slides at a time. Click a thumbnail or use the arrows and <kbd>Enter</kbd>. Use <kbd>Page Down</kbd> and <kbd>Page Up</kbd> to move between pages. Press <kbd>G</kbd> or <kbd>Esc</kbd> to close the grid.
+- Choose **RTL arrows** or press <kbd>D</kbd> to make the left arrow go forward and the right arrow go back. Press <kbd>D</kbd> again to switch back. The choice lasts for this editor window. <kbd>Page Down</kbd> still goes forward.
+
+## Point, draw and zoom
+
+These shortcuts work in both windows. The audience sees the same marks, grid and zoom as the presenter.
+
+- Press <kbd>B</kbd> or <kbd>.</kbd> for a black screen, or <kbd>W</kbd> or <kbd>,</kbd> for white. Repeat to reveal the slide.
+- Press <kbd>L</kbd> and move the pointer to show a laser dot. Press <kbd>I</kbd> to draw with the pen, <kbd>H</kbd> to highlight or <kbd>E</kbd> to erase a whole stroke. Drag on the slide. Press the same key again to stop using that tool.
+- Press <kbd>+</kbd> to zoom in and drag to pan. Press <kbd>−</kbd> to zoom out. Changing slides restores the full view.
+- Ink stays on its slide until the show ends. To keep it, turn on **Keep ink** with <kbd>K</kbd> before ending the show. Press <kbd>K</kbd> again to discard it on exit. Read-only shows always discard ink.
+- Save the presentation to include the marks in the PPTX. PowerPoint shows one transparent picture per marked slide. You can undo all the pictures together in the editor. The laser dot is never saved.
 
 ## End the show
 

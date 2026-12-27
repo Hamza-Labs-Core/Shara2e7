@@ -488,15 +488,16 @@ pub(super) fn install(
     presenter(ui, state)
 }
 
+fn western_digit(c: char) -> char {
+    match c {
+        '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+        '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
+        _ => c,
+    }
+}
+
 fn custom_pages(value: &str) -> Result<Vec<usize>> {
-    let digits: String = value
-        .chars()
-        .map(|c| match c {
-            '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
-            '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
-            _ => c,
-        })
-        .collect();
+    let digits: String = value.chars().map(western_digit).collect();
     digits
         .split([',', '،'])
         .map(|n| {
@@ -715,7 +716,10 @@ impl Stopwatch {
     }
 }
 
+mod tools;
+
 struct Show {
+    tools: tools::Tools,
     selected_action: Option<usize>,
     order: Vec<usize>,
     position: usize,
@@ -799,6 +803,7 @@ impl Show {
         ui.set_preview(preview);
         ui.set_following(following.unwrap_or(-1));
         win.set_frame(frame);
+        self.tools.display(index, self.settings.pen, ui, win);
         Ok(())
     }
 }
@@ -808,6 +813,58 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     custom_options(ui, &state);
     let audience = Audience::new()?;
     let show = Rc::new(RefCell::new(None::<Show>));
+    let host = ui.as_weak();
+    audience.on_show_key(move |key| host.upgrade().is_some_and(|ui| ui.invoke_show_key(key)));
+    let host = ui.as_weak();
+    audience.on_show_point(move |k, x, y| {
+        if let Some(ui) = host.upgrade() {
+            ui.invoke_show_point(k, x, y)
+        }
+    });
+    let host = ui.as_weak();
+    audience.on_show_pick(move |i| {
+        if let Some(ui) = host.upgrade() {
+            ui.invoke_show_pick(i)
+        }
+    });
+    let weak = audience.as_weak();
+    let host = ui.as_weak();
+    let active = show.clone();
+    let shared = state.clone();
+    ui.on_show_key(move |key| {
+        let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
+            return false;
+        };
+        active
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|show| show.key(&key, &ui, &win, &shared))
+    });
+    let weak = audience.as_weak();
+    let host = ui.as_weak();
+    let active = show.clone();
+    let shared = state.clone();
+    ui.on_show_pick(move |slot| {
+        let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
+            return;
+        };
+        if let Some(show) = active.borrow_mut().as_mut() {
+            show.pick(slot, &ui, &win, &shared);
+        }
+    });
+    let weak = audience.as_weak();
+    let host = ui.as_weak();
+    let active = show.clone();
+    ui.on_show_point(move |kind, x, y| {
+        let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
+            return;
+        };
+        if let Some(show) = active.borrow_mut().as_mut() {
+            show.tools
+                .point(kind, x, y, show.index, show.settings.pen, &ui);
+            show.tools.sync(&ui, &win);
+        }
+    });
     let weak = audience.as_weak();
     let active = show.clone();
     let shared = state.clone();
@@ -1015,19 +1072,30 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     let host = ui.as_weak();
     let clock = Rc::new(slint::Timer::default());
     let timer = clock.clone();
+    let shared = state.clone();
     ui.on_end_show(move || {
-        if active.borrow_mut().take().is_none() {
+        let Some(show) = active.borrow_mut().take() else {
             return;
-        }
+        };
         timer.stop();
         if let Some(win) = weak.upgrade() {
             crate::hide_audience(&win);
             win.set_frame(Image::default());
+            win.set_show_view(Default::default());
         }
         if let Some(ui) = host.upgrade() {
             ui.set_rehearsing(false);
             ui.set_paused(false);
             ui.set_presenting(false);
+            if ui.get_show_view().keep && !ui.get_read_only() && !ui.get_update_installing() {
+                update(&ui, &shared, false, |s| {
+                    show.tools.save(&mut s.deck, show.settings.pen)
+                });
+            }
+            ui.set_show_view(crate::ShowView {
+                rtl: ui.get_show_view().rtl,
+                ..Default::default()
+            });
             ui.set_preview(Image::default());
             ui.set_following(-1);
             ui.invoke_refresh();
@@ -1098,6 +1166,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             drop(s);
             let index = *order.get(position).context("no visible slides")? as i32;
             let mut show = Show {
+                tools: tools::Tools::new(ui.get_show_view().rtl),
                 selected_action: None,
                 settings: deck.show_settings(),
                 position,
@@ -1134,7 +1203,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                             show.watch.tick(Instant::now());
                             ui.set_elapsed(Stopwatch::display(show.watch.total));
                             ui.set_slide_time(Stopwatch::display(show.watch.page));
-                            let due = show.watch.due(show.delay);
+                            let due = !show.tools.browsing() && show.watch.due(show.delay);
                             drop(guard);
                             if due {
                                 ui.invoke_show_step(0, false);
