@@ -216,7 +216,9 @@ fn usual(root: N, tag: &str) -> bool {
         && (known("r", NS_R) || free("r"))
 }
 
-struct Reader<'a> {
+struct Reader<'a, 'b> {
+    search: &'a mut Budget<'b>,
+    room: &'a mut usize,
     deck: &'a Deck,
     parts: &'a Parts,
     path: &'a str,
@@ -232,7 +234,7 @@ struct Reader<'a> {
     next: u64,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> Reader<'a, '_> {
     /// False when the object is drawn in a way its group can't give up.
     fn object(
         &mut self,
@@ -374,6 +376,11 @@ impl<'a> Reader<'a> {
                 one_form: locks.yes("noChangeShapeType"),
                 no_handles: locks.yes("noAdjustHandles"),
             }),
+            regions: if matches!(kind, ElementKind::Kept { .. } | ElementKind::Image { .. }) {
+                search::object(self.parts, self.rels, n, bounds, self.search, self.room)
+            } else {
+                Default::default()
+            },
             kind,
             odp_node: None,
             keep_look: false,
@@ -576,6 +583,7 @@ impl PptxSource {
         index: usize,
         media: &mut Media,
         remaining_text: &mut usize,
+        room: &mut usize,
     ) -> Result<Option<Opened>> {
         let parts = &self.parts;
         let presentation = root(parts, "ppt/presentation.xml")?;
@@ -598,7 +606,7 @@ impl PptxSource {
         if !parts.contains_key(layout_path) || !parts.contains_key(&master_path) {
             // Preserve the simple importer's limits on previously flattened
             // slides, including text and media nested inside opaque objects.
-            self.editable(index, media, &mut validated_room)?;
+            self.editable(index, media, &mut validated_room, &mut 0)?;
         }
         let master_doc = root(parts, &master_path)?;
         let theme = layout_theme(parts, layout_path, slide)?;
@@ -608,7 +616,10 @@ impl PptxSource {
 
         let styles = root(parts, &self.table_styles_path)?;
         let tables = table_styles(styles.root());
+        let mut cache = paint::Pictures::default();
         let mut reader = Reader {
+            room,
+            search: &mut Budget::for_slide(&mut cache),
             deck,
             parts,
             path,

@@ -5,6 +5,55 @@ use crate::{Slide, typography::TextLine};
 use rosoom_core::Box2;
 use std::{ops::Range, sync::Arc};
 
+/// Text kept in the original file, outside editable paragraphs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Source {
+    Chart,
+    SmartArt,
+    Picture,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Region {
+    pub text: String,
+    pub source: Source,
+    pub relative: Box2,
+}
+
+#[derive(Default)]
+pub(crate) struct Regions(pub Vec<Region>);
+impl Regions {
+    pub fn add(&mut self, source: Source, text: &str, frame: Box2, b: Box2, room: &mut usize) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(left) = room.checked_sub(text.len() + std::mem::size_of::<Region>()) else {
+            return;
+        };
+        *room = left;
+        let mut relative = Box2::new(
+            (b.x - frame.x) / frame.w,
+            (b.y - frame.y) / frame.h,
+            b.w / frame.w,
+            b.h / frame.h,
+        );
+        if !(relative.x >= 0.
+            && relative.y >= 0.
+            && relative.w > 0.
+            && relative.h > 0.
+            && relative.x + relative.w <= 1.001
+            && relative.y + relative.h <= 1.001)
+        {
+            relative = Box2::new(0., 0., 1., 1.);
+        }
+        self.0.push(Region {
+            text: text.into(),
+            source,
+            relative,
+        });
+    }
+}
+
 /// What to look for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Find {

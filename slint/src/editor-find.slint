@@ -47,13 +47,20 @@ export component FindBar inherits Rectangle {
     in property <bool> in-notes;
     /// How many places were just replaced; -1: none yet.
     in property <int> replaced: -1;
+    in property <int> source;
+    in property <int> skipped;
+    private property <string> location: root.source == 1 ? (Tokens.rtl ? "، مخطط للقراءة فقط" : ", chart (read-only)")
+        : root.source == 2 ? (Tokens.rtl ? "، رسم SmartArt للقراءة فقط" : ", SmartArt (read-only)")
+        : root.source == 3 ? (Tokens.rtl ? "، صورة للقراءة فقط" : ", picture (read-only)") : "";
     out property <bool> has-focus: looking.has-focus || putting.has-focus;
     out property <string> status: root.replaced >= 0 ? (Tokens.rtl ? "عدد ما استُبدل: " + root.replaced : root.replaced + " replaced")
+            + (Tokens.rtl ? "، تم تخطي " + root.skipped + " للقراءة فقط" : ", " + root.skipped + " read-only skipped")
+            + root.location
         : root.query == "" ? ""
         : root.count == 0 ? (Tokens.rtl ? "لا نتائج" : "No results")
         : (root.at == 0 ? (Tokens.rtl ? "النتائج: " + root.count : root.count + " found")
             : root.at + (Tokens.rtl ? " من " : " of ") + root.count)
-            + (root.in-notes ? (Tokens.rtl ? "، في الملاحظات" : ", in the notes") : "");
+            + (root.in-notes ? (Tokens.rtl ? "، في الملاحظات" : ", in the notes") : root.location);
     callback search();
     callback step(int);
     callback replace();

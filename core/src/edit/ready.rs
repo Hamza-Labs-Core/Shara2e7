@@ -369,6 +369,7 @@ impl DeckSession {
             group_info: vec![],
             text_frame: TextFrame::default(),
             origin: Origin::default(),
+            regions: Default::default(),
             odp_node: None,
             keep_look: false,
             starter: None,
