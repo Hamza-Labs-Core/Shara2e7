@@ -440,6 +440,7 @@ impl State {
                 bw,
                 bh,
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl,
                     col_widths: vec![bw / 3.; 3],
                     rows,
@@ -660,7 +661,12 @@ impl State {
             }
             LockRatio | ResetCrop => self.picture_action(cmd)?,
             RowAbove | RowBelow | ColumnLeft | ColumnRight | DeleteRows | DeleteColumns
-            | EqualRows | EqualColumns => self.table_action(cmd)?,
+            | EqualRows | EqualColumns | MergeCells | SplitCell | AccentOne | AccentTwo
+            | AccentThree | HeaderRow | TotalRow | FirstColumn | LastColumn | BandRows
+            | BandColumns | CellBorders | ClearBorders | ShadeBlue | ShadeGold | ClearShade
+            | CellTop | CellMiddle | CellBottom | TightMargins | NormalMargins | WideMargins => {
+                self.table_action(cmd)?
+            }
             Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
             | ObjectBottom | SpreadAcross | SpreadDown | FlipAcross | FlipDown | SameWidth
@@ -1327,6 +1333,14 @@ fn editor_internal(
     });
     bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
 
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_has_effects(move |i| {
+        let _ = weak.upgrade().map(|ui| ui.get_epoch());
+        let present = shared.borrow().has_effects(i as usize);
+        tracing::trace!(slide_index = i, present, "slide effect indicator");
+        present
+    });
     let shared = state.clone();
     let weak = ui.as_weak();
     ui.on_hidden(move |i| {

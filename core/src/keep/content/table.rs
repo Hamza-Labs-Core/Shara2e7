@@ -3,6 +3,10 @@
 //! it was or looks like.
 use super::*;
 use crate::edit::{TableCell, relook};
+use crate::{
+    edit::{EDGES, FLAGS, SIDES},
+    write::{border_xml, cell_properties, table_properties},
+};
 use std::borrow::Cow;
 
 type At = (usize, usize);
@@ -54,11 +58,15 @@ pub(super) fn write<'a>(
 ) -> Result<(usize, usize)> {
     let (
         ElementKind::Table {
-            rows, col_widths, ..
+            rows,
+            col_widths,
+            style,
+            rtl,
         },
         ElementKind::Table {
             rows: old_rows,
             col_widths: old_widths,
+            style: old_style,
             ..
         },
     ) = (new, &was.kind)
@@ -67,6 +75,31 @@ pub(super) fn write<'a>(
     };
     let base = object.range().start;
     let table = object.find("tbl");
+    if style != old_style {
+        let pr = table.child("tblPr");
+        if !pr.is_element() {
+            patch.insert(table, &["tblGrid", "tr"], &table_properties(style, *rtl));
+        } else {
+            for (i, name) in FLAGS.iter().enumerate() {
+                if style.flags[i] != old_style.flags[i] {
+                    patch.attr(pr, name, Some(if style.flags[i] { "1" } else { "0" }));
+                }
+            }
+            if style.id != old_style.id {
+                let xml = format!(
+                    "<a:tableStyleId>{}</a:tableStyleId>",
+                    crate::keep::escape(&style.id)
+                );
+                for tag in ["tableStyleId", "tableStyle"] {
+                    let old = pr.child(tag);
+                    if old.is_element() {
+                        patch.remove(old);
+                    }
+                }
+                patch.insert(pr, &["extLst"], &xml);
+            }
+        }
+    }
     let mut known: HashMap<u32, Known> = HashMap::new();
     for (r, row) in tagged(table, "tr").enumerate() {
         for (c, n) in tagged(row, "tc").enumerate() {
@@ -303,12 +336,7 @@ impl<'a> Writer<'a, '_> {
                         "><a:txBody><a:bodyPr/><a:lstStyle/>{}</a:txBody>",
                         self.moved.write(&cell.paragraphs)?
                     );
-                    match cell.fill {
-                        Some(fill) => {
-                            let _ = write!(out, "<a:tcPr>{}</a:tcPr>", color(fill));
-                        }
-                        None => out.push_str("<a:tcPr/>"),
-                    }
+                    out.push_str(&cell_properties(cell));
                     out.push_str("</a:tc>");
                 }
             }
@@ -342,14 +370,45 @@ impl<'a> Writer<'a, '_> {
                 );
             }
         }
-        if cell.fill != was.fill {
-            let paint = cell.fill.map_or("<a:noFill/>".into(), color);
-            let pr = n.child("tcPr");
-            if pr.is_element() {
-                repaint(patch, pr, &paint, &["headers", "extLst"]);
-            } else {
-                patch.insert(n, &["extLst"], &format!("<a:tcPr>{paint}</a:tcPr>"));
+        let pr = n.child("tcPr");
+        if !pr.is_element() {
+            if cell.fill != was.fill || cell.format != was.format {
+                patch.insert(n, &["extLst"], &cell_properties(cell));
             }
+            return Ok(());
+        }
+        for (i, name) in SIDES.iter().enumerate() {
+            if cell.format.margins[i] != was.format.margins[i] {
+                let value = cell.format.margins[i].map(|px| px_to_emu(px).to_string());
+                patch.attr(pr, name, value.as_deref());
+            }
+        }
+        if cell.format.anchor != was.format.anchor {
+            patch.attr(pr, "anchor", cell.format.anchor);
+        }
+        for (i, name) in EDGES.iter().enumerate() {
+            if cell.format.borders[i] == was.format.borders[i] {
+                continue;
+            }
+            let old = pr.child(name);
+            if old.is_element() {
+                patch.remove(old);
+            }
+            if let Some(line) = cell.format.borders[i] {
+                let xml = border_xml(name, line);
+                let later = pr
+                    .children()
+                    .find(|n| n.is_element() && !EDGES[..=i].contains(&n.tag()));
+                if let Some(next) = later {
+                    patch.before(next, &xml);
+                } else {
+                    patch.append(pr, &xml);
+                }
+            }
+        }
+        if cell.fill != was.fill || cell.format.no_fill != was.format.no_fill {
+            let paint = cell.fill.map_or("<a:noFill/>".into(), color);
+            repaint(patch, pr, &paint, &["headers", "extLst"]);
         }
         Ok(())
     }

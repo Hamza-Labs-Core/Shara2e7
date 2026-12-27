@@ -153,6 +153,7 @@ fn the_frame_is_around_all_that_is_formatted() {
         });
     }
     let kind = ElementKind::Table {
+        style: Default::default(),
         rtl: false,
         col_widths: vec![100.; 3],
         rows,

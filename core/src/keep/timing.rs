@@ -93,6 +93,10 @@ fn is_target(n: &N) -> bool {
 /// Whether one of these objects has an animation on its slide. A click on it
 /// that only starts the steps of others is none.
 pub(super) fn animated(slide: N, ids: &HashMap<&str, String>) -> bool {
+    animation_targets(slide).any(|n| ids.contains_key(plain(n, "spid")))
+}
+
+pub(super) fn animation_targets<'a>(slide: N<'a>) -> impl Iterator<Item = N<'a>> {
     slide
         .children()
         .filter(|n| n.tag() != "cSld")
@@ -100,8 +104,7 @@ pub(super) fn animated(slide: N, ids: &HashMap<&str, String>) -> bool {
         .filter(|n| n.tag() == "timing")
         .flat_map(|n| n.descendants())
         .filter(is_target)
-        .filter(|n| ids.contains_key(plain(*n, "spid")))
-        .any(|n| !n.ancestors().any(|n| n.tag() == "cond"))
+        .filter(|n| !n.ancestors().any(|n| n.tag() == "cond"))
 }
 
 enum Fate {
@@ -244,7 +247,7 @@ fn prune(timing: N, gone: &HashSet<N>, shapes: &HashSet<&str>, patch: &mut Patch
     }
     let lists = timing
         .descendants()
-        .filter(|n| matches!(n.tag(), "childTnLst" | "subTnLst"));
+        .filter(|n| matches!(n.tag(), "tnLst" | "childTnLst" | "subTnLst"));
     let mut ended: HashSet<&str> = HashSet::new();
     for list in lists {
         let steps: Vec<N> = list.children().filter(Node::is_element).collect();

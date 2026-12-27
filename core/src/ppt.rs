@@ -653,7 +653,11 @@ impl<'a> CellStyle<'a> {
             ),
             (
                 tp.yes("bandCol"),
-                if j % 2 == 0 { "band1V" } else { "band2V" },
+                if j % 2 == usize::from(tp.yes("firstCol")) {
+                    "band1V"
+                } else {
+                    "band2V"
+                },
             ),
             (true, "wholeTbl"),
         ]
@@ -1107,21 +1111,7 @@ impl ContextP<'_> {
             p.margin_right = margin("marR", if p.rtl { default_mar } else { 0. });
             p.tabs = crate::paragraph::tabs(&attrs);
             p.indent = number(attr(&attrs, "indent"), 0.) / 9525.;
-            let space = |k: &str| {
-                let n = first(&attrs, k);
-                if n.child("spcPts").is_element() {
-                    n.child("spcPts").num("val", 0.) / 75.
-                } else {
-                    p.size * n.child("spcPct").num("val", 0.) / 100000.
-                }
-            };
-            p.before = space("spcBef");
-            p.after = space("spcAft");
-            let ln = first(&attrs, "lnSpc");
-            if ln.child("spcPts").is_element() {
-                p.spacing = Some(space("lnSpc").max(1.))
-            }
-            p.leading = (ln.child("spcPct").num("val", 100000.) / 100000.).clamp(0.1, 10.);
+            crate::paragraph::read(&attrs).apply(&mut p);
             counts.line(level);
             budget.spend(attr(&attrs, "algn").len())?;
             p.align = attr(&attrs, "algn").into();
@@ -1352,14 +1342,32 @@ impl ContextP<'_> {
                                     if !builtin {
                                         return None;
                                     }
+                                    let id =
+                                        tp.child("tableStyleId").text().unwrap_or_default().trim();
+                                    let accent = match crate::edit::STYLES
+                                        .iter()
+                                        .position(|style| style.eq_ignore_ascii_case(id))
+                                    {
+                                        Some(1) => "accent2",
+                                        Some(2) => "accent3",
+                                        _ => "accent1",
+                                    };
                                     let mut c = self
                                         .theme
                                         .colors
-                                        .get("accent1")
+                                        .get(accent)
                                         .copied()
                                         .unwrap_or([68, 114, 196, 255]);
                                     if !builtin_header {
-                                        let factor = if tp.yes("bandRow") && i % 2 == 1 {
+                                        let factor = if (tp.yes("lastRow") && i + 1 == rows.len())
+                                            || (tp.yes("lastCol") && j + 1 == widths.len())
+                                        {
+                                            0.45
+                                        } else if (tp.yes("bandRow")
+                                            && i % 2 == usize::from(tp.yes("firstRow")))
+                                            || (tp.yes("bandCol")
+                                                && j % 2 == usize::from(tp.yes("firstCol")))
+                                        {
                                             0.26
                                         } else {
                                             0.12

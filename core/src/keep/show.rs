@@ -174,7 +174,74 @@ pub(super) fn write(package: &mut Package, now: &ShowSettings) -> Result<bool> {
     Ok(old.range == now.range)
 }
 
+/// Source offsets match the writer's object and group ownership map. Keeping
+/// these with the slide avoids parsing XML on every thumbnail refresh.
+pub(crate) struct Effects {
+    transition: bool,
+    targets: Vec<usize>,
+}
+
+pub(crate) fn effects(root: N) -> Effects {
+    let transition = transitions(root).any(|n| {
+        n.children().any(|child| child.is_element())
+            || n.attributes()
+                .any(|a| matches!(a.name(), "advClick" | "spd" | "dur"))
+    });
+    let ids: std::collections::HashSet<_> = super::timing::animation_targets(root)
+        .map(|n| plain(n, "spid"))
+        .collect();
+    let targets = root
+        .child("cSld")
+        .descendants()
+        .filter(|n| n.tag() == "cNvPr" && ids.contains(plain(*n, "id")))
+        .filter_map(|n| Some(n.parent()?.parent()?.range().start))
+        .collect();
+    Effects {
+        transition,
+        targets,
+    }
+}
+
+impl crate::edit::DeckSession {
+    /// Does this slide still have a transition, automatic advance or animation?
+    pub fn has_effects(&self, index: usize) -> bool {
+        let Some(slide) = self.slide(index) else {
+            return false;
+        };
+        if slide.fade || slide.advance_ms.is_some() {
+            return true;
+        }
+        let Some(origin) = slide.origin.get() else {
+            return false;
+        };
+        let effects = &origin.effects;
+        if effects.transition || effects.targets.is_empty() {
+            return effects.transition;
+        }
+        let owners = super::slide::owners(self, slide);
+        effects.targets.iter().any(|at| owners.contains_key(at))
+    }
+}
+
 impl Deck {
+    /// Effect indicator while the editable session is still loading.
+    pub fn has_effects(&self, index: usize) -> bool {
+        let DeckSource::Pptx(src) = &self.inner.source else {
+            return false;
+        };
+        let Some(doc) = src
+            .slides
+            .get(index)
+            .and_then(Option::as_ref)
+            .and_then(|path| parse(src.parts(), path).ok())
+        else {
+            return false;
+        };
+        let root = doc.root_element();
+        let effects = effects(root);
+        effects.transition || !effects.targets.is_empty() || advance(root).is_some()
+    }
+
     pub(crate) fn has_custom_show(&self, id: u32) -> bool {
         self.parts()
             .and_then(|parts| parse(parts, PRESENTATION).ok())

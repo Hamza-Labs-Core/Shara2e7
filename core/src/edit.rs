@@ -55,8 +55,8 @@ pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureEffects, PictureError, Recolor};
 pub use proof::Passage;
-pub(crate) use table::{Looks, relook};
-pub use table::{NARROWEST_COLUMN, TableEdit};
+pub use table::{CellEdit, CellFormat, NARROWEST_COLUMN, TableEdit, TableStyle};
+pub(crate) use table::{EDGES, FLAGS, Looks, SIDES, STYLES, relook};
 
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
@@ -725,6 +725,7 @@ pub enum Merged {
 /// A single cell in a slide table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
+    pub format: CellFormat,
     pub origin: Source,
     /// For a new cell, the one of the file it looks like.
     pub like: Source,
@@ -739,6 +740,7 @@ impl TableCell {
             origin: Source::default(),
             like: Source::default(),
             merged: Merged::No,
+            format: CellFormat::default(),
             fill: None,
             paragraphs: vec![TextParagraph::plain(text, 14.0, rtl)],
         }
@@ -759,11 +761,12 @@ impl TableCell {
     }
 
     fn approx_bytes(&self) -> usize {
-        32 + self
-            .paragraphs
-            .iter()
-            .map(TextParagraph::approx_bytes)
-            .fold(0usize, usize::saturating_add)
+        std::mem::size_of::<Self>()
+            + self
+                .paragraphs
+                .iter()
+                .map(TextParagraph::approx_bytes)
+                .fold(0usize, usize::saturating_add)
     }
 }
 
@@ -898,6 +901,7 @@ pub enum ElementKind {
         paragraphs: Vec<TextParagraph>,
     },
     Table {
+        style: TableStyle,
         rtl: bool,
         col_widths: Vec<f32>,
         rows: Vec<TableRow>,
@@ -1007,9 +1011,13 @@ impl ElementKind {
                     .fold(0usize, usize::saturating_add)
             }
             Self::Table {
-                col_widths, rows, ..
+                col_widths,
+                rows,
+                style,
+                ..
             } => {
-                64 + col_widths.len() * 4
+                64 + style.id.len()
+                    + col_widths.len() * 4
                     + rows
                         .iter()
                         .map(TableRow::approx_bytes)
@@ -2229,6 +2237,7 @@ impl DeckSession {
                     origin: Source::default(),
                     like: above.looks_like(),
                     merged: Merged::No,
+                    format: above.format,
                     fill: above.fill,
                     paragraphs: TextParagraph::reconcile(&above.paragraphs[..1], &text, 14., rtl)
                         .unwrap_or_else(|_| TableCell::text(text, rtl).paragraphs),
@@ -2862,6 +2871,7 @@ mod tests {
                 0,
                 Box2::new(10., 10., 300., 100.),
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl: true,
                     col_widths: vec![300.],
                     rows: vec![TableRow {
@@ -2910,6 +2920,7 @@ mod tests {
                 0,
                 Box2::new(40.0, 180.0, 400.0, 80.0),
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl: true,
                     col_widths: vec![200.0, 200.0],
                     rows: vec![TableRow {
