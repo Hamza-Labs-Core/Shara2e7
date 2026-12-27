@@ -100,7 +100,21 @@ pub(super) fn slide_title(slide: &Slide) -> (String, i32) {
 }
 
 impl Paper {
+    // A one-slide projection cannot resolve relationships to other slides.
+    // Use the full, current slide order only when those relationships matter.
+    fn linked(deck: &DeckSession) -> bool {
+        use shara2e7_core::edit::ElementKind;
+        deck.slides().iter().flat_map(|s| &s.elements).any(|el| {
+            el.hyperlink.is_some()
+                || matches!(&el.kind, ElementKind::Shape { paragraphs, .. }
+                if paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.hyperlink.is_some()))
+        })
+    }
+
     pub(super) fn new(state: &State, title: impl Into<String>) -> anyhow::Result<Self> {
+        if !state.reading() && Self::linked(&state.deck) {
+            return Ok(Self::of(&state.deck.to_deck()?, title).at(state.index));
+        }
         let count = state.count();
         let pages: anyhow::Result<_> = (0..count).map(|i| state.page(i)).collect();
         let hidden = (0..count).map(|i| state.is_hidden(i)).collect();
@@ -127,6 +141,9 @@ impl Paper {
     /// Every slide of a presentation as if all of them were edited.
     #[doc(hidden)]
     pub fn of_edited(deck: &DeckSession, title: impl Into<String>) -> anyhow::Result<Self> {
+        if Self::linked(deck) {
+            return Ok(Self::of(&deck.to_deck()?, title));
+        }
         let page = |i| Ok(Page::Edited(Box::new(deck.single_slide(i)?)));
         let pages: anyhow::Result<_> = (0..deck.slide_count()).map(page).collect();
         let hidden = deck.slides().iter().map(|slide| slide.hidden).collect();
@@ -546,9 +563,52 @@ fn room(margins: Option<[f32; 4]>, usual: f32, size: (f32, f32)) -> [f32; 4] {
     }
 }
 
+struct PageLink {
+    from: usize,
+    to: usize,
+    rect: [f32; 4],
+}
+
+// Kit 0.9.45 accepts URLs only. Append real destinations to its existing
+// annotation arrays, preserving URI actions, outlines and text streams.
+fn page_links(bytes: &[u8], links: &[PageLink]) -> anyhow::Result<Vec<u8>> {
+    use lopdf::{Document, Object, dictionary};
+    let mut doc = Document::load_mem(bytes)?;
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    for link in links {
+        let page = *pages
+            .get(link.from)
+            .ok_or_else(|| anyhow::anyhow!("missing PDF page"))?;
+        let target = *pages
+            .get(link.to)
+            .ok_or_else(|| anyhow::anyhow!("missing PDF target"))?;
+        let id = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Link",
+            "Rect" => link.rect.map(Object::Real).to_vec(),
+            "Border" => vec![0.into(),0.into(),0.into()],
+            "Dest" => vec![Object::Reference(target), "XYZ".into(), Object::Null, Object::Null, Object::Null],
+        });
+        let dict = doc.get_dictionary_mut(page)?;
+        if !dict.has(b"Annots") {
+            dict.set("Annots", Object::Array(Vec::new()));
+        }
+        let indirect = dict.get(b"Annots")?.as_reference().ok();
+        let annotations = match indirect {
+            Some(array) => doc.get_object_mut(array)?,
+            None => doc.get_dictionary_mut(page)?.get_mut(b"Annots")?,
+        };
+        annotations.as_array_mut()?.push(Object::Reference(id));
+    }
+    let mut out = Vec::new();
+    doc.save_to(&mut out)?;
+    Ok(out)
+}
+
 struct Laid<'a> {
     sheets: &'a Sheets<'a>,
     leaves: Vec<Leaf>,
+    destinations: HashMap<usize, usize>,
+    links: RefCell<Vec<PageLink>>,
 }
 
 impl Pages for Laid<'_> {
@@ -569,7 +629,8 @@ impl Pages for Laid<'_> {
                     scale,
                     framed,
                 } => {
-                    let drawn = self.slide(*index, (*x, *y), *scale, *framed, canvas, cancel);
+                    let drawn =
+                        self.slide((page, *index), (*x, *y), *scale, *framed, canvas, cancel);
                     if let Err(error) = drawn {
                         cancel.check()?;
                         // The sheets are laid out again without it.
@@ -628,7 +689,7 @@ impl Pages for Laid<'_> {
 impl Laid<'_> {
     fn slide(
         &self,
-        index: usize,
+        (sheet, index): (usize, usize),
         (x, y): (f32, f32),
         scale: f32,
         framed: bool,
@@ -652,6 +713,25 @@ impl Laid<'_> {
                 && let Some(target) = address(target)
             {
                 canvas.link(left, top, width, height, &target);
+            }
+        }
+        // compose uses document-sized sheets. Convert the same clipped slide
+        // coordinates as the external links to bottom-left PDF coordinates.
+        for (b, target) in &slide.jumps {
+            let Some(&to) = self.destinations.get(target) else {
+                continue;
+            };
+            let (sw, sh) = self.leaves[sheet].size;
+            let left = (x + b.x.max(0.) * scale).max(0.);
+            let right = (x + (b.x + b.w).min(w) * scale).min(sw);
+            let top = (y + b.y.max(0.) * scale).max(0.);
+            let bottom = (y + (b.y + b.h).min(h) * scale).min(sh);
+            if left < right && top < bottom {
+                self.links.borrow_mut().push(PageLink {
+                    from: sheet,
+                    to,
+                    rect: [left, sh - bottom, right, sh - top],
+                });
             }
         }
         canvas.pop();
@@ -770,11 +850,29 @@ impl Sheets<'_> {
         };
         // The sheets have their slides, size and margins already.
         let whole = Setup::default();
+        // Keep the first occurrence when notes spill onto more sheets or
+        // a range prints a slide twice. A retry builds a fresh map.
+        let mut destinations = HashMap::new();
+        for (page, leaf) in leaves.iter().enumerate() {
+            for part in &leaf.parts {
+                if let Part::Slide { index, .. } = part {
+                    destinations.entry(*index).or_insert(page);
+                }
+            }
+        }
         let laid = Laid {
             sheets: self,
             leaves,
+            destinations,
+            links: RefCell::default(),
         };
-        compose(&info, &laid, &whole, cancel)
+        let mut job = compose(&info, &laid, &whole, cancel)?;
+        let links = laid.links.into_inner();
+        if !links.is_empty() {
+            cancel.check()?;
+            job.pdf = page_links(&job.pdf, &links).map_err(|e| Error::Document(e.to_string()))?;
+        }
+        Ok(job)
     }
 }
 

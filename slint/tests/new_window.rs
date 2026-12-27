@@ -364,19 +364,20 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 16);
+        assert_eq!(ui.get_file_command_count(), 20);
         let menu: Vec<_> = (0..ui.get_file_command_count())
             .map(|i| ui.invoke_file_command_id(i))
             .collect();
         assert_eq!(
             menu,
             [
-                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 916, 9200, 9201
+                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 882, 883, 884, 885,
+                916, 9200, 9201
             ]
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 238);
+        assert_eq!(palette.row_count(), 242);
         for id in menu {
             let count = palette.iter().filter(|item| item.id == id).count();
             assert_eq!(

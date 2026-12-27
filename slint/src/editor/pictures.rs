@@ -159,6 +159,36 @@ pub(super) fn insert_files(ui: &EditorWindow, state: &SharedState, files: &[Path
     use_files(ui, state, files, false)
 }
 
+pub(super) const STILL: (&str, &str) = (
+    "أُدرجت صورة GIF كصورة ثابتة ولن تتحرك لتعذّر حفظ كل إطاراتها بأمان.",
+    "The GIF was inserted as a still picture and will not move. Its frames could not all be kept safely.",
+);
+
+fn reduced_to_still(bytes: &[u8], picture: &Picture) -> bool {
+    bytes.starts_with(b"GIF") && picture.format != shara2e7_core::edit::ImageFormat::Gif
+}
+
+#[test]
+fn excessive_gif_work_is_reported_as_a_still() -> Result<()> {
+    let mut bytes = Vec::new();
+    {
+        let mut writer = gif::Encoder::new(&mut bytes, 3000, 4, &[0, 0, 0, 255, 255, 255])?;
+        for i in 0..4097 {
+            writer.write_frame(&gif::Frame {
+                width: 1,
+                height: 1,
+                delay: 1,
+                buffer: vec![(i % 2) as u8].into(),
+                ..Default::default()
+            })?;
+        }
+    }
+    let picture = Picture::read(&bytes)?;
+    assert!(reduced_to_still(&bytes, &picture));
+    assert!(STILL.0.contains("ثابتة") && STILL.1.contains("still picture"));
+    Ok(())
+}
+
 fn apply_fill(
     s: &mut State,
     bytes: &[u8],
@@ -168,6 +198,7 @@ fn apply_fill(
 ) -> Result<()> {
     use shara2e7_core::edit::{Brush, Decoration};
     let picture = Picture::read(bytes)?;
+    let still = reduced_to_still(bytes, &picture);
     if background >= 0 {
         use shara2e7_core::edit::{Background, PictureMode};
         let mode = match background {
@@ -189,7 +220,11 @@ fn apply_fill(
             },
             false,
         )?;
-        s.hint = Some(("تغيّرت صورة الخلفية", "Picture background changed"));
+        s.hint = Some(if still {
+            STILL
+        } else {
+            ("تغيّرت صورة الخلفية", "Picture background changed")
+        });
         return Ok(());
     }
     s.decorate(Decoration::Fill(Brush::Picture(
@@ -197,17 +232,30 @@ fn apply_fill(
         picture.bytes,
         opacity,
         tiled,
-    )))
+    )))?;
+    if still {
+        s.hint = Some(STILL);
+    }
+    Ok(())
 }
 
 fn apply_file(s: &mut State, bytes: &[u8], replace: bool) -> Result<()> {
-    let picture = Picture::read(bytes)?;
+    let picture = if replace {
+        Picture::read(bytes)?
+    } else {
+        Picture::read_with_budget(bytes, s.deck.remaining_media_bytes())?
+    };
+    let still = reduced_to_still(bytes, &picture);
     if replace {
         let id = s.element()?.id;
         s.deck.replace_picture(s.index, id, picture)
     } else {
         s.place(picture)
+    }?;
+    if still {
+        s.hint = Some(STILL);
     }
+    Ok(())
 }
 
 pub(super) fn paste_pixels(
@@ -278,7 +326,7 @@ fn album_sorts_folders_and_respects_explicit_order() -> Result<()> {
         (folder.path().to_string_lossy().into_owned(), "a"),
         (list, "b"),
     ] {
-        assert_eq!(album(&mut deck, &input, 9, false)?, 1);
+        assert_eq!(album(&mut deck, &input, 9, false)?, (1, false));
         let slide = &deck.slides()[1];
         assert_eq!(slide.elements.len(), 2);
         assert_eq!(
@@ -293,7 +341,12 @@ fn album_sorts_folders_and_respects_explicit_order() -> Result<()> {
     Ok(())
 }
 
-pub(super) fn album(deck: &mut DeckSession, input: &str, mode: i32, rtl: bool) -> Result<usize> {
+pub(super) fn album(
+    deck: &mut DeckSession,
+    input: &str,
+    mode: i32,
+    rtl: bool,
+) -> Result<(usize, bool)> {
     let per = [1, 2, 4][(mode as usize - 8) % 3];
     let limit = (shara2e7_core::edit::MAX_EDIT_SLIDES - deck.slide_count()) * per;
     let mut files = Vec::new();
@@ -323,7 +376,8 @@ pub(super) fn album(deck: &mut DeckSession, input: &str, mode: i32, rtl: bool) -
             files.push(PathBuf::from(path.trim().trim_matches('"')));
         }
     }
-    deck.append_album(
+    let mut still = false;
+    let count = deck.append_album(
         files.into_iter().map(|path| {
             ensure!(path.is_file(), "expected a photo");
             let name = path
@@ -331,12 +385,16 @@ pub(super) fn album(deck: &mut DeckSession, input: &str, mode: i32, rtl: bool) -
                 .context("missing photo name")?
                 .to_string_lossy()
                 .into_owned();
-            Ok((Picture::read(&read(&path)?)?, name))
+            let bytes = read(&path)?;
+            let picture = Picture::read(&bytes)?;
+            still |= reduced_to_still(&bytes, &picture);
+            Ok((picture, name))
         }),
         per,
         mode >= 11,
         rtl,
-    )
+    )?;
+    Ok((count, still))
 }
 
 #[cfg(any(

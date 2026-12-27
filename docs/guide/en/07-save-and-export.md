@@ -80,7 +80,7 @@ Under **Handout direction**, choose **Left to right** or **Right to left**. **Au
 
 Printing and PDF export update slide number fields and use today’s date and the current time for automatic date and time fields. Fixed text stays as typed.
 
-**Save as PDF…** makes pages as large as the slides. **Print…** starts with A4 paper. The PDF keeps the text, so you can search and copy it, in Arabic too. Web links work in it. Links from one slide to another do not.
+**Save as PDF…** makes pages as large as the slides. **Print…** starts with A4 paper. The PDF keeps the text, so you can search and copy it, in Arabic too. Web and mail links work. A link to another slide opens the sheet containing it, including in handouts and notes pages. Links to slides left out of the PDF are omitted.
 
 Limits of printing:
 
@@ -162,3 +162,11 @@ When the computer shuts down or restarts, or when you sign out, Shara2e7 asks ab
 - A Mac stops the shutdown. Answer the question, then shut down again.
 
 On Linux there is no question at a shutdown, only the copy of your work that comes back the next time.
+
+## Send a video or animated GIF
+
+Choose **File** and **Save as MP4 video…** or **Save as animated GIF…**. You can also press <kbd>Ctrl+K</kbd> and search for the format. Choose a new file name. Wait for the export message before closing the presentation.
+
+The selected show plays once in the video and loops in the GIF. Timed slides use their saved durations. Other slides last five seconds, or longer for audio in a video. Click animations are spaced across the slide. A recorded audience clip takes the place of the slide during playback. Subtitles appear in both formats.
+
+MP4 uses Motion JPEG and uncompressed mono audio. Use a player that supports both. GIF is silent. You can export offline without installing a video converter.

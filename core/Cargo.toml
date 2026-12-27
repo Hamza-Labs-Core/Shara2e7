@@ -27,6 +27,7 @@ unicode-segmentation="1"
 # Only the rules for the arrow keys, which know nothing of a window.
 maktab-kit={workspace=true,features=["caret"]}
 png="0.18"
+gif="0.14"
 jpeg-decoder={version="0.3",default-features=false}
 
 [target.'cfg(windows)'.dependencies]

@@ -31,6 +31,15 @@ export component Audience inherits Window {
     background: black;
     in property <image> frame;
     in property <bool> rehearsing;
+    in property <string> subtitle;
+    if root.subtitle != "" && root.show-view.blank == 0 && root.show-view.tiles.length == 0: Rectangle {
+        x: 0px; y: parent.height - self.height; width: parent.width; height: parent.height * 0.15;
+        background: #000000d8;
+        Text { text: root.subtitle; accessible-label: self.text; accessible-live-region: polite;
+            color: white; font-size: root.height / 22; wrap: word-wrap; overflow: elide;
+            vertical-alignment: center; horizontal-alignment: root.show-view.rtl ? right : left; }
+        z: 5;
+    }
     callback rehearsal(int);
     callback step(int);
     callback finish();

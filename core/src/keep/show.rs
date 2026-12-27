@@ -529,7 +529,10 @@ fn read_motion(root: N) -> Motion {
         .filter(|n| n.tag() == "spTgt")
         .take(4096)
     {
-        if target.ancestors().any(|n| n.tag() == "cond") {
+        if target
+            .ancestors()
+            .any(|n| matches!(n.tag(), "cond" | "audio" | "video"))
+        {
             continue;
         }
         let Ok(id) = plain(target, "spid").parse() else {

@@ -263,6 +263,30 @@ impl Playback {
         win.set_show_view(view);
         true
     }
+    pub(super) fn redraw(
+        &mut self,
+        page: &Slide,
+        moving: &super::moving::Moving,
+        ui: &EditorWindow,
+        win: &Audience,
+    ) {
+        if self.tween.is_some() {
+            return;
+        }
+        let Some(previous) = &self.frame else { return };
+        let frame = if let Some(screen) = moving.screen(previous.width(), previous.height()) {
+            screen
+        } else {
+            let mut page = page.clone();
+            moving.apply(&mut page);
+            let Ok(buffer) = crate::buffer(&self.timeline.frame(&page, self.cursor), 2048) else {
+                return;
+            };
+            buffer
+        };
+        self.frame = Some(frame.clone());
+        publish(frame, ui, win);
+    }
     pub(super) fn pending(&self) -> bool {
         self.tween.is_some()
             || self
@@ -294,7 +318,7 @@ impl Playback {
     }
 }
 
-fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
+pub(super) fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
     let mut result = next.clone();
     let w = next.width() as usize;
     let h = next.height() as usize;

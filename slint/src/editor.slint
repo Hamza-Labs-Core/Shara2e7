@@ -1078,6 +1078,8 @@ export component EditorWindow inherits Window {
     callback refresh();
     in-out property <ShowOptions> options;
     in-out property <bool> rehearsing;
+    in-out property <int> recording-mode;
+    callback export-movie(bool);
     in property <bool> paused;
     in property <string> slide-time;
     callback load-show();
@@ -1606,6 +1608,10 @@ export component EditorWindow inherits Window {
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "", enabled: true },
+        { id: 882, ar: "تسجيل العرض بالصوت", en: "Record presentation with voice", keys: "", enabled: !root.locked },
+        { id: 883, ar: "تسجيل الصوت وشاشة الجمهور", en: "Record voice and audience screen", keys: "", enabled: !root.locked },
+        { id: 884, ar: "حفظ كفيديو MP4…", en: "Save as MP4 video…", keys: "", enabled: true },
+        { id: 885, ar: "حفظ كصورة GIF متحركة…", en: "Save as animated GIF…", keys: "", enabled: true },
         { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
@@ -1646,6 +1652,10 @@ export component EditorWindow inherits Window {
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E" },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "" },
+        { id: 882, ar: "تسجيل العرض بالصوت", en: "Record presentation with voice", keys: "" },
+        { id: 883, ar: "تسجيل الصوت وشاشة الجمهور", en: "Record voice and audience screen", keys: "" },
+        { id: 884, ar: "حفظ كفيديو MP4…", en: "Save as MP4 video…", keys: "" },
+        { id: 885, ar: "حفظ كصورة GIF متحركة…", en: "Save as animated GIF…", keys: "" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -1901,6 +1911,18 @@ export component EditorWindow inherits Window {
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
+        else if id == 882 || id == 883 {
+            if root.locked || root.presenting || !root.flush() { return; }
+            keys.focus();
+            root.recording-mode = id - 881;
+            root.rehearsing = true;
+            root.present(false);
+            return;
+        }
+        else if id == 884 || id == 885 {
+            if !root.presenting && root.flush() { root.export-movie(id == 885); }
+            return;
+        }
         else if id == 880 || id == 881 { root.request-pictures(id == 881); return; }
         else if id == 200 || id == 201 { root.request-print(id == 201); }
         else if id == 916 && !root.locked { root.open-motion(); }
@@ -4985,10 +5007,10 @@ export component EditorWindow inherits Window {
                     }
                     if root.rehearsing: Strip {
                         height: 36px; gap: 10px;
-                        Text { color: Tokens.ink; text: (root.ui-rtl ? "الشريحة " : "Slide ") + root.slide-time; accessible-label: self.text; vertical-alignment: center; }
+                        Text { color: Tokens.ink; text: (root.recording-mode == 0 ? (root.ui-rtl ? "الشريحة " : "Slide ") : root.recording-mode == 1 ? (root.ui-rtl ? "تسجيل الصوت " : "Recording voice ") : (root.ui-rtl ? "تسجيل الصوت والشاشة " : "Recording voice and screen ")) + root.slide-time; accessible-label: self.text; vertical-alignment: center; }
                         Tool { label: root.paused ? (root.ui-rtl ? "استئناف (P)" : "Resume (P)") : (root.ui-rtl ? "إيقاف مؤقت (P)" : "Pause (P)"); trigger => { root.rehearsal(0); } }
                         Tool { label: root.ui-rtl ? "إعادة (R)" : "Repeat (R)"; trigger => { root.rehearsal(1); } }
-                        Tool { primary: true; label: root.ui-rtl ? "حفظ التوقيتات (S)" : "Save timings (S)"; trigger => { root.rehearsal(2); } }
+                        Tool { primary: true; label: root.recording-mode > 0 ? (root.ui-rtl ? "حفظ التسجيل (S)" : "Save recording (S)") : (root.ui-rtl ? "حفظ التوقيتات (S)" : "Save timings (S)"); trigger => { root.rehearsal(2); } }
                     }
                     HorizontalLayout {
                         spacing: 18px;

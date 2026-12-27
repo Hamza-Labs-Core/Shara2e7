@@ -84,3 +84,13 @@ Select an object before opening **Motion**. Choose Entrance, Emphasis or Exit, t
 Choose **Preview** to start here. Advance to play an **On click** step. **With previous** runs in the same step and **After previous** follows automatically. Reduced motion skips interpolation while keeping the sequence. Press <kbd>Esc</kbd> to return.
 
 Save as PowerPoint to keep object animations. OpenDocument supports a subset of transitions and approximate speeds. Complex PowerPoint effects may look different here. Editing the animation list replaces the slide’s original timing tree with the supported steps.
+
+## Record a presentation
+
+Open **File** or press <kbd>Ctrl+K</kbd>. Choose **Record presentation with voice** or **Record voice and audience screen**. Allow microphone access. Recording starts with the first slide of the selected show. The screen option also records the audience window, including ink and the pointer. Other windows and the presenter’s notes stay private.
+
+Advance with <kbd>Space</kbd> or the arrow keys. Press <kbd>P</kbd> to pause or resume and <kbd>R</kbd> to restart the current take. Returning to a slide replaces its earlier take. Press <kbd>S</kbd> to keep the visited slides or <kbd>Esc</kbd> to discard this session. Undo reverses a saved recording in one step.
+
+Save as PowerPoint to keep slide timings, embedded WAV narration and any audience clips. The deck has 24 MB for new media. If you reach the limit, shorten the recording or use voice alone. Choose **Without narration** in **Set up show** to skip playback of the recording.
+
+To show a subtitle, start a separate line in the speaker notes with CC: followed by the caption. You can also use ترجمة: for Arabic. Only the first marked line appears. Keep it short enough for two lines on screen.

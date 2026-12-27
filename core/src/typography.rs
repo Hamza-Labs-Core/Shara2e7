@@ -1237,6 +1237,60 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
     (out, whole)
 }
 
+impl Slide {
+    /// Explicit caption cues only. Other speaker notes stay private.
+    pub fn subtitle(&self) -> Option<&str> {
+        self.notes.lines().find_map(|line| {
+            let text = line
+                .strip_prefix("CC:")
+                .or_else(|| line.strip_prefix("ترجمة:"))?
+                .trim();
+            (!text.is_empty() && text.len() <= 1024).then_some(text)
+        })
+    }
+
+    /// Shape captions through the same bidi and font pipeline as the slides.
+    pub fn draw_subtitle(&mut self) -> Result<()> {
+        let Some(text) = self.subtitle() else {
+            return Ok(());
+        };
+        let (w, h) = (self.page.width, self.page.height);
+        let (lines, _) = plain_lines(text, h / 22., w * 0.9);
+        let mut y = h * 0.975 - lines.iter().take(2).map(|l| l.height).sum::<f32>();
+        self.page.items.extend(block(
+            PresetPathFill::None,
+            [0, 0, 0, 215],
+            [0., y - h * 0.015, w, h],
+        ));
+        let mut pb = PathBuilder::new();
+        for line in lines.iter().take(2) {
+            for g in &line.run.line.glyphs {
+                let face = g.font.try_face().context("missing subtitle font")?;
+                face.outline_glyph(
+                    GlyphId(g.id),
+                    &mut Pen(
+                        &mut pb,
+                        w * 0.05 + line.run.x + g.x,
+                        y + line.run.y + g.y,
+                        g.size / face.units_per_em() as f32,
+                    ),
+                );
+            }
+            y += line.height;
+        }
+        if let Some(path) = pb.finish() {
+            self.page.items.push(Item::Shape(Shape {
+                role: PresetPathFill::None,
+                rule: FillRule::Winding,
+                path,
+                fill: Some(Fill::Solid([255; 4])),
+                stroke: None,
+            }));
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn rtl_columns_start_on_the_right_and_keep_the_gap() {
     let frame = crate::text_frame::TextFrame {

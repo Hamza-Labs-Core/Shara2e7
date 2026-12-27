@@ -247,6 +247,24 @@ pub(super) fn write<'a>(
         patch.finish(0..xml.len())
     };
     let xml = writer.hyperlinks(xml, names)?;
+    let xml = if let Some(take) = &slide.recording {
+        writer.recording(xml, take)?
+    } else if slide.motion.changed_effects && xml.contains("Shara2e7 narration") {
+        // A motion edit rebuilt the timing tree. Restore the autoplay of
+        // a reopened narration without re-encoding or copying its WAV.
+        let doc = parse_text(&xml)?;
+        let mut patch = Patch::new(&xml);
+        if let Some(id) = doc
+            .descendants()
+            .find(|n| n.tag() == "cNvPr" && n.a("name") == "Shara2e7 narration")
+            .and_then(|n| n.a("id").parse::<u32>().ok())
+        {
+            autoplay(&mut patch, doc.root_element(), id)?;
+        }
+        patch.finish(0..xml.len())
+    } else {
+        xml
+    };
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
@@ -303,6 +321,50 @@ pub(super) fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<us
         }
     }
     owners
+}
+
+/// Run recorded sound from the root timeline, independently of click effects.
+fn autoplay(patch: &mut Patch, root: N, id: u32) -> Result<()> {
+    let timing = root.child("timing");
+    let tn = root
+        .descendants()
+        .filter(|n| n.tag() == "cTn")
+        .filter_map(|n| n.a("id").parse::<u32>().ok())
+        .max()
+        .unwrap_or(1)
+        .checked_add(1)
+        .context("timing id overflow")?;
+    let node = format!(
+        r#"<p:audio isNarration="1"><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="{tn}" fill="hold" display="0"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cMediaNode></p:audio>"#
+    );
+    let list = timing.child("tnLst");
+    let time_root = list
+        .descendants()
+        .find(|n| n.tag() == "cTn" && n.a("nodeType") == "tmRoot");
+    if let Some(parent) = time_root {
+        let children = parent.child("childTnLst");
+        if children.is_element() {
+            patch.append(children, &node);
+        } else {
+            patch.insert(
+                parent,
+                &["subTnLst"],
+                &format!("<p:childTnLst>{node}</p:childTnLst>"),
+            );
+        }
+    } else if list.is_element() {
+        patch.append(list, &node);
+    } else {
+        let body = format!(
+            r#"<p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>{node}</p:childTnLst></p:cTn></p:par></p:tnLst>"#
+        );
+        if timing.is_element() {
+            patch.insert(timing, &["bldLst", "extLst"], &body);
+        } else {
+            patch.insert(root, &["extLst"], &format!("<p:timing>{body}</p:timing>"));
+        }
+    }
+    Ok(())
 }
 
 /// The relationships some XML names.
@@ -691,6 +753,58 @@ impl<'a> Writer<'a, '_> {
             .place(&layout.deck, &rel, &mut Copies::new())?
             .filter(|path| self.package.parts.contains_key(path));
         Ok(placed.unwrap_or_else(|| default.to_owned()))
+    }
+
+    fn recording(&mut self, xml: String, take: &crate::edit::Recording) -> Result<String> {
+        let doc = parse_text(&xml)?;
+        let root = doc.root_element();
+        let tree = root.child("cSld").child("spTree");
+        let mut patch = Patch::new(&xml);
+        let mut replaced = HashSet::new();
+        for pic in tree.children().filter(|n| n.tag() == "pic") {
+            let nv = pic.child("nvPicPr").child("cNvPr");
+            if matches!(nv.a("name"), "Shara2e7 narration" | "Shara2e7 audience") {
+                replaced.insert(nv.a("id"));
+                patch.remove(pic);
+            }
+        }
+        for audio in root.descendants().filter(|n| n.tag() == "audio") {
+            if replaced.contains(audio.find("spTgt").a("spid")) {
+                patch.remove(audio);
+            }
+        }
+        let path = self.package.recording(&take.wav);
+        let audio = self.relate("audio", path.clone());
+        let media = format!("rId{}", self.next_rel);
+        self.next_rel += 1;
+        let mut rel = link(media.clone(), "media", path);
+        rel.kind = "http://schemas.microsoft.com/office/2007/relationships/media".into();
+        self.rels.push(rel);
+        let id = self.shape_id();
+        let mut poster = Vec::new();
+        use image::ImageEncoder;
+        image::codecs::png::PngEncoder::new(&mut poster).write_image(
+            &[0; 4],
+            1,
+            1,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        let poster = self.package.picture(&poster.into(), "png", "image/png");
+        let poster = self.relate("image", poster);
+        // Extension identifier for p14:media, [MS-PPTX] section 2.3.1.18.
+        let mut pictures = format!(
+            r#"<p:pic xmlns:a="{NS_A}" xmlns:r="{NS_R}"><p:nvPicPr><p:cNvPr id="{id}" name="Shara2e7 narration"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr/><p:nvPr><a:audioFile r:link="{audio}"/><p:extLst><p:ext uri="{{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="{media}"/></p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="{poster}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="-19050" y="0"/><a:ext cx="9525" cy="9525"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+        );
+        if let Some(screen) = &take.screen {
+            let clip = self.package.picture(screen, "gif", "image/gif");
+            let clip = self.relate("image", clip);
+            let shape = self.shape_id();
+            // The original objects remain editable beneath the recorded show.
+            pictures.push_str(&format!(r#"<p:pic xmlns:a="{NS_A}" xmlns:r="{NS_R}"><p:nvPicPr><p:cNvPr id="{shape}" name="Shara2e7 audience" hidden="1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{clip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,px_to_emu(self.session.width()),px_to_emu(self.session.height())));
+        }
+        patch.insert(tree, &["extLst"], &pictures);
+        autoplay(&mut patch, root, id)?;
+        Ok(patch.finish(0..xml.len()))
     }
 
     fn shape_id(&mut self) -> u32 {

@@ -35,6 +35,7 @@ jobs:
       app-name: Shara2e7
       app-name-ar: شرائح
       package: shara2e7
+      linux-packages: libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libasound2-dev
       # All its data is in %LOCALAPPDATA%\Shara2e7: see `data_folder` in launch.rs.
       delete-data: true
       icon: assets/shara2e7.ico

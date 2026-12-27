@@ -11,7 +11,7 @@
 
 ## Run
 
-Use stable Rust with the desktop prerequisites for Slint 1.19.1. On Ubuntu install libfontconfig1-dev, libxkbcommon-dev and libwayland-dev.
+Use stable Rust with the desktop prerequisites for Slint 1.19.1. On Ubuntu install libfontconfig1-dev, libxkbcommon-dev, libwayland-dev and libasound2-dev.
 
 ```sh
 cargo build --release --locked -j 4
@@ -62,7 +62,7 @@ Before requesting slides, use `shara2e7_core::FontRegistry::default().register(n
 
 | Area | Working subset | Limitations |
 | --- | --- | --- |
-| PPTX | Presentation order and size, slide visibility, notes, master and layout artwork, placeholder frames and text defaults, backgrounds, theme colour maps, font aliases, luminance, tint, shade and alpha | Partial style cascade and theme matrices. No animations or transitions. |
+| PPTX | Presentation order and size, slide visibility, notes, master and layout artwork, placeholder frames and text defaults, backgrounds, theme colour maps, font aliases, luminance, tint, shade and alpha | Partial style cascade and theme matrices. The desktop presenter and movie export play supported animations, transitions and embedded audio. |
 | Drawing | Rosoom presets with numeric adjustments, custom line and Bézier paths, fills, strokes, rotation, flips, nested groups, embedded PNG, JPEG, GIF and BMP, crop, stretch and tile | Guide formulae, arc commands, complex gradients, effects and vector picture formats are incomplete. |
 | Text | Arabic shaping, bidi, run font and colour, paragraph alignment, explicit autofit scale and line spacing reduction, insets, anchoring, columns, indentation, character bullets, hanging indents and numbered lists | Font substitution, wrapping, overflow, spacing and numbering formats can differ from Office. Links use object bounds. |
 | Tables | PPTX grid spans, merged cells, RTL grids, cell margins, fills, borders and table styles | Built-in styles approximate the default Office accent treatment. ODP uses equal cell sizes and simplified borders. |

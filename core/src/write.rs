@@ -135,6 +135,7 @@ pub fn patch_powerpoint(
             || old.fade != new.fade
             || old.motion != new.motion
             || old.advance_ms != new.advance_ms
+            || old.recording != new.recording
             || old.elements != new.elements
             || (old.background_fill != new.background_fill
                 && !matches!(new.background_fill, Some(crate::edit::Background::Solid(_))))

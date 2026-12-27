@@ -280,6 +280,10 @@ fn ribbon_preserves_quick_commands() {
         (201, "Save as PDF…"),
         (880, "Save slides as pictures…"),
         (881, "Copy slide as picture"),
+        (882, "Record presentation with voice"),
+        (883, "Record voice and audience screen"),
+        (884, "Save as MP4 video…"),
+        (885, "Save as animated GIF…"),
         (4, "Undo"),
         (5, "Redo"),
         (6, "New slide: Blank"),
@@ -498,7 +502,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 238);
+        assert_eq!(after.len(), 242);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

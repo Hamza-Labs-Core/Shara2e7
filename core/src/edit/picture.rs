@@ -228,7 +228,12 @@ impl Picture {
         if ImageFormat::of(bytes).is_none_or(ImageFormat::vector) {
             return false;
         }
-        bytes.len() > KEEP_BYTES
+        bytes.len()
+            > if bytes.starts_with(b"GIF") {
+                MAX_IMAGE_BYTES
+            } else {
+                KEEP_BYTES
+            }
             || image::ImageReader::new(Cursor::new(bytes))
                 .with_guessed_format()
                 .ok()
@@ -243,6 +248,14 @@ impl Picture {
     /// Read a picture file, orienting and reducing large raster images.
     /// Interactive callers should ask before reduction using `needs_reduction`.
     pub fn read(bytes: &[u8]) -> std::result::Result<Self, PictureError> {
+        Self::read_with_budget(bytes, MAX_IMAGE_BYTES)
+    }
+
+    /// The second limit accounts for the space left in an already large deck.
+    pub fn read_with_budget(
+        bytes: &[u8],
+        remaining: usize,
+    ) -> std::result::Result<Self, PictureError> {
         use PictureError::*;
         if bytes.len() > MAX_PICTURE_FILE_BYTES {
             return Err(TooLarge);
@@ -281,12 +294,27 @@ impl Picture {
         if u64::from(width) * u64::from(height) > 120_000_000 {
             return Err(TooLarge);
         }
+        if source == image::ImageFormat::Gif {
+            let limit = remaining.min(MAX_IMAGE_BYTES);
+            if width.max(height) <= LONG_EDGE && bytes.len() <= limit {
+                // No transcoding, even above the usual photo reduction threshold.
+                DynamicImage::from_decoder(decoder).map_err(sort)?;
+                return Ok(Self {
+                    format: ImageFormat::Gif,
+                    bytes: bytes.into(),
+                    width,
+                    height,
+                });
+            }
+            if let Some(animated) = smaller_gif(bytes, width, height, limit) {
+                return Ok(animated);
+            }
+        }
         let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
         let mut img = DynamicImage::from_decoder(decoder).map_err(sort)?;
         let kept = match source {
             image::ImageFormat::Png => Some(ImageFormat::Png),
             image::ImageFormat::Jpeg => Some(ImageFormat::Jpeg),
-            image::ImageFormat::Gif => Some(ImageFormat::Gif),
             image::ImageFormat::Bmp => Some(ImageFormat::Bmp),
             image::ImageFormat::WebP => Some(ImageFormat::WebP),
             image::ImageFormat::Tiff => Some(ImageFormat::Tiff),
@@ -392,6 +420,91 @@ impl Picture {
         let scale = (w / pw).min(h / ph);
         let scale = if grow { scale } else { scale.min(1.) };
         ((pw * scale).max(1.), (ph * scale).max(1.))
+    }
+}
+
+/// Work on composited frames, so local palettes, transparency, subrectangles
+/// and disposal of the previous frame are resolved before resampling.
+fn smaller_gif(bytes: &[u8], width: u32, height: u32, limit: usize) -> Option<Picture> {
+    use image::{AnimationDecoder, codecs::gif::GifDecoder};
+    let area = u64::from(width) * u64::from(height);
+    if limit < 64 || area > 24_000_000 {
+        return None;
+    }
+    // Inspect compressed blocks first. No allocation of all the canvases.
+    let mut options = gif::DecodeOptions::new();
+    options.check_frame_consistency(true);
+    options.skip_frame_decoding(true);
+    let mut header = options.read_info(bytes).ok()?;
+    let mut count = 0;
+    while let Some(frame) = header.read_next_frame().ok()? {
+        count += 1;
+        if count > 4096
+            || count * area > 320_000_000
+            || u64::from(frame.width) * u64::from(frame.height) > area
+        {
+            return None;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let repeat = header.repeat();
+    let mut edge = LONG_EDGE.min(width.max(height));
+    // Limit the first attempt on noisy, poorly compressible inputs.
+    if bytes.len() > limit {
+        let ratio = (limit as f64 / bytes.len() as f64).sqrt();
+        edge = edge.min(((width.max(height) as f64 * ratio) as u32).max(1));
+    }
+    loop {
+        let mut out = Vec::new();
+        let mut size = (0, 0);
+        let mut full = false;
+        {
+            let mut output = Some(&mut out);
+            let mut writer = None;
+            for frame in GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames() {
+                let frame = frame.ok()?;
+                let delay = frame.delay();
+                let pixels = DynamicImage::ImageRgba8(frame.into_buffer())
+                    .thumbnail(edge, edge)
+                    .into_rgba8();
+                size = pixels.dimensions();
+                if let Some(dest) = output.take() {
+                    let mut encoder =
+                        gif::Encoder::new(dest, size.0 as u16, size.1 as u16, &[]).ok()?;
+                    encoder.set_repeat(repeat).ok()?;
+                    writer = Some(encoder);
+                }
+                let encoder = writer.as_mut()?;
+                let mut resized = gif::Frame::from_rgba_speed(
+                    size.0 as u16,
+                    size.1 as u16,
+                    &mut pixels.into_raw(),
+                    15,
+                );
+                let (num, den) = delay.numer_denom_ms();
+                resized.delay = (num / den / 10) as u16;
+                resized.dispose = gif::DisposalMethod::Background;
+                encoder.write_frame(&resized).ok()?;
+                if encoder.get_ref().len() >= limit {
+                    full = true;
+                    break;
+                }
+            }
+        }
+        if !full && out.len() <= limit {
+            return Some(Picture {
+                format: ImageFormat::Gif,
+                bytes: out.into(),
+                width: size.0,
+                height: size.1,
+            });
+        }
+        if edge == 1 {
+            return None;
+        }
+        edge = (edge / 2).max(1);
     }
 }
 
@@ -808,6 +921,10 @@ impl DeckSession {
         }
     }
 
+    pub fn remaining_media_bytes(&self) -> usize {
+        MAX_DECK_MEDIA_BYTES.saturating_sub(self.total_media_bytes())
+    }
+
     /// Whether the slide and the deck can hold one more picture, or this one
     /// in place of the picture `instead`.
     fn room_for(&self, slide_index: usize, picture: &Picture, instead: Option<u64>) -> Result<()> {
@@ -956,6 +1073,44 @@ mod tests {
         short.truncate(short.len() / 2);
         assert_eq!(Picture::read(&short), Err(PictureError::Damaged));
         assert_eq!(Picture::read(b""), Err(PictureError::Unsupported));
+    }
+
+    #[test]
+    fn reduced_gif_keeps_delays_loop_count_and_colours() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder =
+                gif::Encoder::new(&mut bytes, 3000, 4, &[255, 0, 0, 0, 0, 255]).unwrap();
+            encoder.set_repeat(gif::Repeat::Finite(3)).unwrap();
+            for (i, delay) in [7, 23].into_iter().enumerate() {
+                let frame = gif::Frame {
+                    width: 3000,
+                    height: 4,
+                    delay,
+                    buffer: vec![i as u8; 12000].into(),
+                    ..Default::default()
+                };
+                encoder.write_frame(&frame).unwrap();
+            }
+        }
+        let pic = Picture::read(&bytes).unwrap();
+        assert_eq!((pic.width, pic.format), (LONG_EDGE, ImageFormat::Gif));
+        let mut opts = gif::DecodeOptions::new();
+        opts.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = opts.read_info(&pic.bytes[..]).unwrap();
+        assert_eq!(decoder.repeat(), gif::Repeat::Finite(3));
+        for (delay, rgb) in [(7, [255, 0, 0]), (23, [0, 0, 255])] {
+            let frame = decoder.read_next_frame().unwrap().unwrap();
+            assert_eq!(frame.delay, delay);
+            assert_eq!(frame.buffer[..3], rgb);
+        }
+        assert!(decoder.read_next_frame().unwrap().is_none());
+        let mut padded = pic.bytes.to_vec();
+        padded.resize(KEEP_BYTES + 1, 0);
+        assert_eq!(&*Picture::read(&padded).unwrap().bytes, padded);
+        // A broken second frame is reported by the desktop as a still.
+        bytes.truncate(bytes.len() - 10);
+        assert_ne!(Picture::read(&bytes).unwrap().format, ImageFormat::Gif);
     }
 
     #[test]

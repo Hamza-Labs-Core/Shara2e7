@@ -718,7 +718,11 @@ impl Stopwatch {
 
 mod tools;
 
+mod capture;
 mod motion;
+mod movie;
+mod moving;
+mod mp4;
 struct Show {
     playback: motion::Playback,
     tools: tools::Tools,
@@ -728,6 +732,9 @@ struct Show {
     settings: ShowSettings,
     watch: Stopwatch,
     rehearsal: bool,
+    capture: Option<capture::Session>,
+    sound: Option<cpal::Stream>,
+    moving: moving::Moving,
     times: HashMap<usize, Option<u32>>,
     delay: Option<Duration>,
     deck: Deck,
@@ -740,10 +747,11 @@ impl Show {
     fn record(&mut self) {
         if self.rehearsal {
             self.watch.tick(Instant::now());
-            self.times.insert(
-                self.index as usize,
-                Some(self.watch.page.as_millis().clamp(1, u32::MAX as u128) as u32),
-            );
+            let ms = self.watch.page.as_millis().clamp(1, u32::MAX as u128) as u32;
+            self.times.insert(self.index as usize, Some(ms));
+            if let Some(capture) = &mut self.capture {
+                capture.finish_slide(self.index as usize, ms);
+            }
         }
     }
     fn following(&self) -> Option<usize> {
@@ -772,7 +780,13 @@ impl Show {
         index: i32,
     ) -> Result<()> {
         let page = self.slide(index)?;
-        let mut timeline = self.deck.motion(index as usize);
+        let media = self.deck.playback_media(index as usize);
+        self.moving = moving::Moving::new(&media, !self.rehearsal && !self.settings.no_narration);
+        let mut timeline = if self.moving.has_screen() {
+            Default::default()
+        } else {
+            self.deck.motion(index as usize)
+        };
         if self.settings.no_animation {
             timeline.effects.clear();
         }
@@ -793,6 +807,18 @@ impl Show {
         self.selected_action = None;
         ui.set_action_label(Default::default());
         win.set_action_label(Default::default());
+        let current = if self.moving.has_screen() {
+            None
+        } else {
+            self.deck.slide(index as usize)
+        };
+        win.set_subtitle(
+            current
+                .as_ref()
+                .and_then(|s| s.subtitle())
+                .unwrap_or_default()
+                .into(),
+        );
         self.index = index;
         self.delay = if self.rehearsal || self.settings.manual {
             None
@@ -801,7 +827,14 @@ impl Show {
                 .advance_ms(index as usize)
                 .map(|v| Duration::from_millis(v as u64))
         };
+        self.sound = None;
+        if !self.rehearsal && !self.settings.no_narration && !media.audio.is_empty() {
+            self.sound = capture::play(&media.audio).ok();
+        }
         self.watch.reset();
+        if let Some(capture) = &mut self.capture {
+            capture.reset(self.watch.paused);
+        }
         ui.set_slide_time("00:00".into());
         ui.set_epoch(ui.get_epoch().wrapping_add(1));
         ui.set_frame(frame.clone());
@@ -814,7 +847,17 @@ impl Show {
     }
 }
 
+fn recording_error(ui: &EditorWindow) {
+    let reason = if ui.get_ui_rtl() {
+        "تعذّر حفظ التسجيل. تحقّق من الميكروفون أو سجّل مقطعًا أقصر."
+    } else {
+        "Recording could not be saved. Check the microphone or record a shorter clip."
+    };
+    ui.set_error(reason.into());
+}
+
 fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
+    movie::install(ui, state.clone());
     motion::install(ui, state.clone());
     options(ui, &state);
     custom_options(ui, &state);
@@ -1165,6 +1208,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             win.set_show_view(Default::default());
         }
         if let Some(ui) = host.upgrade() {
+            ui.set_recording_mode(0);
             ui.set_rehearsing(false);
             ui.set_paused(false);
             ui.set_presenting(false);
@@ -1196,13 +1240,34 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             0 => {
                 show.watch.paused = !show.watch.paused;
                 ui.set_paused(show.watch.paused);
+                if let Some(capture) = &show.capture {
+                    capture.pause(show.watch.paused);
+                }
             }
             1 => {
                 show.watch.reset();
+                if let Some(capture) = &mut show.capture {
+                    capture.reset(show.watch.paused);
+                }
                 ui.set_slide_time("00:00".into());
             }
             2 if !ui.get_read_only() && !ui.get_update_installing() => {
                 show.record();
+                if let Some(capture) = show.capture.take() {
+                    drop(guard);
+                    ui.invoke_end_show();
+                    if !update(&ui, &shared, false, |s| {
+                        s.deck.record_show(capture.finish()?)?;
+                        s.hint = Some((
+                            "حُفظ التسجيل. احفظ العرض بصيغة PowerPoint.",
+                            "Recording added. Save the presentation as PowerPoint.",
+                        ));
+                        Ok(())
+                    }) {
+                        recording_error(&ui);
+                    }
+                    return;
+                }
                 let times: Vec<_> = show.times.iter().map(|(&i, &t)| (i, t)).collect();
                 drop(guard);
                 ui.invoke_end_show();
@@ -1257,6 +1322,14 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 times: HashMap::new(),
                 delay: None,
                 rehearsal: ui.get_rehearsing() && !ui.get_read_only(),
+                capture: if ui.get_recording_mode() > 0 && ui.get_rehearsing() && !ui.get_read_only() {
+                    let screen = ui.get_recording_mode() == 2;
+                    Some(capture::Session::start(&audience, screen)?)
+                } else {
+                    None
+                },
+                sound: None,
+                moving: Default::default(),
                 deck,
                 original,
                 index,
@@ -1284,12 +1357,31 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                             let mut guard = active.borrow_mut();
                             let Some(show) = guard.as_mut() else { return };
                             show.watch.tick(Instant::now());
-                            if show.playback.pending()
+                            if !show.watch.paused && show.playback.pending()
                                 && !show.tools.browsing()
                                 && let Some(win) = display.upgrade()
                                 && let Ok(page) = show.slide(show.index)
                             {
                                 show.playback.tick(&page, &ui, &win);
+                            }
+                            if !show.watch.paused {
+                                let ms = show.watch.page.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+                                if show.moving.advance(ms)
+                                    && !show.tools.browsing()
+                                    && let Some(win) = display.upgrade()
+                                    && let Ok(page) = show.slide(show.index)
+                                {
+                                    show.playback.redraw(&page, &show.moving, &ui, &win);
+                                }
+                                if let Some(capture) = &mut show.capture {
+                                    capture.tick(ms);
+                                    if capture.failed() {
+                                        drop(guard);
+                                        ui.invoke_end_show();
+                                        recording_error(&ui);
+                                        return;
+                                    }
+                                }
                             }
                             ui.set_elapsed(Stopwatch::display(show.watch.total));
                             ui.set_slide_time(Stopwatch::display(show.watch.page));
@@ -1302,8 +1394,19 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                     },
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::warn!(%error,"presentation unavailable");
                 ui.set_rehearsing(false);
+                if ui.get_recording_mode() != 0 {
+                    ui.set_recording_mode(0);
+                    let reason = if ui.get_ui_rtl() {
+                        "تعذّر بدء التسجيل. تحقّق من إذن الميكروفون ووجود شريحة ظاهرة."
+                    } else {
+                        "Recording could not start. Check microphone access and make sure a slide is visible."
+                    };
+                    ui.set_error(reason.into());
+                    return;
+                }
                 ui.set_preview(Image::default());
                 ui.set_following(-1);
                 ui.set_error(
