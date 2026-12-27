@@ -11,7 +11,7 @@ use nosos_text::Font;
 use paint::{hex, picture, shape};
 
 pub(super) struct OdpSource {
-    parts: Parts,
+    pub(crate) parts: Parts,
     pub(super) slide_count: usize,
     page_names: HashMap<String, usize>,
 }
@@ -326,7 +326,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     ))
 }
 
-fn dim(s: &str) -> f32 {
+pub(crate) fn dim(s: &str) -> f32 {
     for (unit, m) in [
         ("cm", 96. / 2.54),
         ("mm", 96. / 25.4),
