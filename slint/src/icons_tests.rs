@@ -72,7 +72,7 @@ fn editor_buttons_are_named_in_both_languages() {
             "Save",
             "Help",
             "Settings",
-            "New slide layout",
+            "Slide layout",
             "More",
             "Undo",
             "Redo",
@@ -114,7 +114,7 @@ fn editor_buttons_are_named_in_both_languages() {
             "المساعدة",
             "الإعدادات",
             "شريحة جديدة",
-            "تخطيط الشريحة الجديدة",
+            "تخطيط الشريحة",
             "المزيد",
             "تراجع",
             "إعادة",
@@ -402,6 +402,7 @@ fn ribbon_preserves_quick_commands() {
         (96, "Letter spacing: normal"),
         (97, "Letter spacing: loose"),
         (98, "Letter spacing: very loose"),
+        (212, "Exact letter spacing"),
         (104, "Insert row above in the table"),
         (105, "Insert row below in the table"),
         (106, "Insert column left in the table"),
@@ -483,7 +484,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 227);
+        assert_eq!(after.len(), 228);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

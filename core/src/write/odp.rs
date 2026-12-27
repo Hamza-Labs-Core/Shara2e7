@@ -247,6 +247,14 @@ impl Writer {
                 let italic = if r.italic { "italic" } else { "normal" };
                 let size = r.font_size * 0.75;
                 let mut extra = String::new();
+                if r.spacing != 0 {
+                    write!(
+                        extra,
+                        r#" fo:letter-spacing="{}pt""#,
+                        f64::from(r.spacing) / 100.
+                    )
+                    .unwrap();
+                }
                 if let Some(color) = r.highlight {
                     write!(extra, r#" fo:background-color="{}""#, rgb(color)).unwrap();
                 }
@@ -380,12 +388,7 @@ impl Writer {
             )
             .unwrap();
         }
-        if let Some(slot) = el.footer {
-            let class = match slot {
-                crate::edit::footer::Slot::Number => "page-number",
-                crate::edit::footer::Slot::Date => "date-time",
-                crate::edit::footer::Slot::Footer => "footer",
-            };
+        if let Some(class) = el.odp_class() {
             write!(pos, r#" presentation:class="{class}""#).unwrap();
         }
         if let Some(name) = &el.info.name {

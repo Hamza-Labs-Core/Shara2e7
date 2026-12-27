@@ -58,6 +58,11 @@ fn describe_runs(runs: &[&TextRun], s: &mut Selection) {
     (s.mixed_raised, s.mixed_lowered) = (some_raised, some_lowered);
     s.spacing = first.spacing;
     s.mixed_spacing = differ(runs, |run| run.spacing);
+    s.spacing_text = if s.mixed_spacing {
+        "—".into()
+    } else {
+        (f64::from(first.spacing) / 100.).to_string().into()
+    };
     s.latin_font = first.font.latin.as_deref().unwrap_or_default().into();
     s.mixed_latin = differ(runs, |run| run.font.latin.clone());
     s.arabic_font = first.font.arabic.as_deref().unwrap_or_default().into();

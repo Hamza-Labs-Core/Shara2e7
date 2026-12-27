@@ -87,3 +87,30 @@ fn designs_survive_both_packages() {
         assert_eq!(comparison.objects.len(), 4);
     }
 }
+
+#[test]
+fn applied_layout_keeps_rtl_title_when_the_design_moves() {
+    use shara2e7_core::edit::{ElementKind, SlideLayoutKind, TextParagraph};
+    let mut s = session();
+    s.apply_layout(&[0], SlideLayoutKind::TitleOnly, true)
+        .unwrap();
+    let title = s.slides()[0].elements[0].id;
+    s.set_shape_paragraphs(0, title, vec![TextParagraph::plain("تقرير", 28., true)])
+        .unwrap();
+    let layout = s.designs().unwrap()[1].path.clone();
+    s.edit_design(&layout, DesignEdit::Put(object("title")))
+        .unwrap();
+    s.apply_from_layout(&[0], 0, false).unwrap();
+    let mut slot = s.designs().unwrap()[1].objects[0].clone();
+    slot.bounds[0] = 135.;
+    s.edit_design(&layout, DesignEdit::Put(slot)).unwrap();
+    let element = s.slides()[0].element(title).unwrap();
+    assert!((element.bounds.x - 135.).abs() < 0.1);
+    let ElementKind::Shape { paragraphs, .. } = &element.kind else {
+        panic!("missing title")
+    };
+    assert_eq!(paragraphs[0].plain_text(), "تقرير");
+    assert!(paragraphs[0].rtl);
+    assert!(s.undo());
+    assert!((s.slides()[0].element(title).unwrap().bounds.x - 50.).abs() < 0.1);
+}

@@ -183,7 +183,7 @@ Choose a cell, then hold `Shift` and click another cell to select a rectangle. Y
 - Under **Table styles**, pick an accent or keep the original PowerPoint style. The style stays linked when you save. Turn the header, total, first or last column and alternating row or column colors on or off. In a right-to-left table, **First column** is on the right.
 - Under **Borders and shading**, add or remove borders and choose a fill. Direct cell formatting takes precedence over the style.
 - Choose **Top**, **Middle** or **Bottom** for vertical alignment. Use the text toolbar for horizontal alignment. Under **Cell margins**, choose how much space to leave around the text.
-- Press `Tab` to move between controls and `Space` or `Enter` to activate one. Use Undo or Redo to reverse or repeat a change.
+- Press <kbd>Tab</kbd> to move between controls and <kbd>Space</kbd> or <kbd>Enter</kbd> to activate one. Use Undo or Redo to reverse or repeat a change.
 
 ## Paste cells from a spreadsheet
 
@@ -219,6 +219,9 @@ A row becomes higher when its text needs more room. When a table is selected tog
 - **Superscript** puts the text above the line and makes it smaller, and **Subscript** puts it below the line. Click the same button again to go back. For a small 2 beside a word, select only the 2.
 - **Change case** makes Latin letters small or capital: **Sentence case**, **lowercase**, **UPPERCASE**, **Capitalize Each Word** and **tOGGLE cASE**. Arabic letters do not change. With only the cursor in a word, that word changes.
 - **Letter spacing** moves the letters closer together or further apart: **Very tight**, **Tight**, **Normal**, **Loose** and **Very loose**. Arabic letters are joined, so the slide shows them as they are.
+- For an exact value, open **Letter spacing** or press <kbd>Ctrl+K</kbd> and choose **Exact letter spacing**. Enter points with up to two decimal places. Use 1.35 to expand, -0.8 to condense, or 0 for normal spacing. You can also type ٢٫٢٥ or ۲٫۲۵ pt. Press <kbd>Enter</kbd> or choose **Apply**. Press <kbd>Escape</kbd> to cancel.
+- The field shows the value from the file. A dash (—) means the selection has different values. They stay separate until you apply a value. Press <kbd>Ctrl+Z</kbd> once to restore them or <kbd>Ctrl+Y</kbd> to redo.
+- Non-zero spacing can break joined Arabic letters in other apps. Shara2e7 keeps Arabic words joined and spaces Latin letters and digits. Choose **Normal** before sharing if you need to preserve joining everywhere.
 - To set an exact size, click the number in the **More** row, type a size from 4 to 400, such as `10.5`, and press <kbd>Enter</kbd>. **Larger text** and **Smaller text** change the size by 2 pt.
 - Latin and Arabic letters each have their own font. Click the name under **Latin font** or **Arabic font** in the inspector. All the fonts of this computer are in the list. Type a part of the name to find one, then click it, or choose it with the arrow keys and press <kbd>Enter</kbd>. To use a name that is not in the list, type all of it and press <kbd>Enter</kbd>. A font for Chinese, Japanese or Korean text stays as it is.
 - Click **Text right to left** or **Text left to right** for the direction.
@@ -339,13 +342,13 @@ Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, arrow keys 
 
 ## Check a deck for screen readers
 
-Open **Spelling and language → Check accessibility**, or press <kbd>Ctrl+K</kbd> and search for **Check accessibility**. Up and Down select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to reach a control, <kbd>Enter</kbd> to apply a change and <kbd>Esc</kbd> to return to the slide.
+Open **Spelling and language → Check accessibility**, or press <kbd>Ctrl+K</kbd> and search for **Check accessibility**. <kbd>Up</kbd> and <kbd>Down</kbd> select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to reach a control, <kbd>Enter</kbd> to apply a change and <kbd>Esc</kbd> to return to the slide.
 
 - Enter a short slide title or describe what a picture or shape communicates. For example, “Sales doubled in May” tells listeners more than “Chart”. Check the placement of a new title after closing the dialog.
 - For a table, confirm that the first row labels the columns before marking it as a header. For Arabic text, the fix sets the affected paragraphs to right-to-left and marks Arabic runs with the Arabic language.
 - The contrast fix switches hard-to-read text to black or white based on the fill, slide color or highlight. Check text over photos, gradients and overlapping objects yourself.
 
-Choose **Reading order** to review the current slide, or open it directly with <kbd>Ctrl+K</kbd>. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then <kbd>Ctrl+Up</kbd> or <kbd>Ctrl+Down</kbd> to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.
+Choose **Reading order** to review the current slide, or open it directly with <kbd>Ctrl+K</kbd>. Check for a title read late or a jump back up the slide. These are suggestions. Use <kbd>Up</kbd> and <kbd>Down</kbd> to select an object, then <kbd>Ctrl+Up</kbd> or <kbd>Ctrl+Down</kbd> to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.
 
 ## Copy or clear formatting
 

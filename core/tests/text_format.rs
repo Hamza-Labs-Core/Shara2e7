@@ -104,6 +104,35 @@ fn change_in(s: &mut DeckSession, element: usize, edit: impl Fn(&mut TextRun)) {
 }
 
 #[test]
+fn exact_spacing_survives_both_formats_and_history() {
+    let mut input = file();
+    let xml =
+        text(&input, SLIDE).replace(MARKED, &MARKED.replace("<a:rPr ", r#"<a:rPr spc="135" "#));
+    input.insert(SLIDE.into(), xml.into_bytes());
+    let mut session = read(&input);
+    let values = |s: &DeckSession| runs(s, 0).iter().map(|run| run.spacing).collect::<Vec<_>>();
+    assert_eq!(values(&session), [135, 0]);
+    change(&mut session, |run| run.spacing = -80);
+    assert_eq!(values(&session), [-80, -80]);
+    assert!(session.undo());
+    assert_eq!(values(&session), [135, 0]);
+    let odp = |s: &DeckSession| unzip(&shara2e7_core::write::write_odp_bytes(s, None).unwrap());
+    let original = odp(&session);
+    assert!(text(&original, "content.xml").contains(r#"fo:letter-spacing="1.35pt""#));
+    assert_eq!(values(&read(&original)), [135, 0]);
+    assert!(session.redo());
+    let condensed = odp(&session);
+    assert!(text(&condensed, "content.xml").contains(r#"fo:letter-spacing="-0.8pt""#));
+    let again = read(&condensed);
+    assert!(values(&again).iter().all(|v| *v == -80));
+    let pptx = save("exact-spacing.pptx", &again);
+    assert!(text(&pptx, SLIDE).contains(r#"spc="-80""#));
+    assert_eq!(values(&read(&pptx)), values(&again));
+    change(&mut session, |run| run.spacing = 0);
+    assert!(!text(&odp(&session), "content.xml").contains("fo:letter-spacing"));
+}
+
+#[test]
 fn marks_are_read() {
     let s = read(&file());
     let now = runs(&s, 0);

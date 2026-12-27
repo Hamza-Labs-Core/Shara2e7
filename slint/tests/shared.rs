@@ -462,7 +462,7 @@ fn the_keys_work_in_menus() {
     for (menu, entry) in [
         ("File", "Export a .pptx copy".to_string()),
         (apps.as_str(), format!("Bareed · {missing}")),
-        ("New slide layout", "Title + content".into()),
+        ("Slide layout", "Title + content".into()),
         ("Change case", "UPPERCASE".into()),
         ("Letter spacing", "Very loose".into()),
         ("List styles", "No list".into()),

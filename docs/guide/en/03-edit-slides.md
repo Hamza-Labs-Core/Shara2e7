@@ -3,10 +3,16 @@
 ## Add a slide
 
 - Click **New slide** for a blank slide. It is added after the current slide.
-- Click **New slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
-- To use a layout from an opened PowerPoint file, open **New slide layout** and select its name under **Presentation layouts**. Press Tab to reach the list, use the arrow keys to choose a layout, then Tab to **Add slide with this layout** and press Enter. Numbers distinguish layouts with the same name.
+- Click **Slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
+- To use a layout from an opened PowerPoint file, open **Slide layout** and select its name under **Presentation layouts**. Press <kbd>Tab</kbd> to reach the list, use the arrow keys to choose a layout, then <kbd>Tab</kbd> to **Add slide with this layout** and press <kbd>Enter</kbd>. Numbers distinguish layouts with the same name.
 - Replace the title and other prompts in place. PowerPoint can still identify the title in Outline View and restore placeholder positions with **Reset Slide**.
 - Saving keeps the slide, notes and handout masters, layouts and theme, including right-to-left formatting and Arabic fonts. Changing the theme later in PowerPoint updates linked colours and fonts. A colour or font you set explicitly stays fixed.
+
+## Change the layout of existing slides
+
+Select a slide or several slide thumbnails and open **Slide layout**. Use <kbd>Tab</kbd> to reach **Built-in layouts**, choose a layout with the arrow keys and press <kbd>Enter</kbd> on **Apply layout to selected slides**. To use a layout from the file, choose it under **Presentation layouts** and activate **Apply presentation layout to selection**.
+
+Titles and content move to matching positions. Extra text, pictures, tables and other objects stay on the slide, even with **Blank**. If objects overlap, use <kbd>Tab</kbd> on the canvas to select and move them. Notes and text direction stay with each slide. **Undo** restores all selected slides in one step. **Redo** reapplies the layout.
 
 ## Reuse slides from another presentation
 
@@ -100,7 +106,7 @@ The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for a
 
 ## Change the slide background
 
-Click an empty area of the slide to clear the selection. In the inspector, go to **Slide background**. Use Tab to move between controls and Enter or Space to activate a button.
+Click an empty area of the slide to clear the selection. In the inspector, go to **Slide background**. Use <kbd>Tab</kbd> to move between controls and <kbd>Enter</kbd> or <kbd>Space</kbd> to activate a button.
 
 - Choose a solid colour or open **Background styles**. Enter two colours such as `#173B66` and `#FFFFFF`. For a gradient, enter the clockwise angle in degrees and choose **Gradient**. For a pattern, select a preset with the arrow keys and activate the check mark.
 - Set **Picture opacity** from 0% (transparent) to 100% (opaque). Choose **Stretch** to fit the slide, **Fill and crop** to preserve proportions and crop the edges, or **Tile** to repeat. Activate the check mark and choose a picture. Changing the writing direction never flips it.
@@ -134,12 +140,12 @@ Press <kbd>Ctrl+Shift+H</kbd> and select **Date**, **Update date automatically**
 
 ## Edit a slide master and its layouts
 
-Open **New slide layout** and choose **Slide Master**. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
+Open **Slide layout** and choose **Slide Master**. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
 
 - Select a master to change shared artwork or a layout to change only slides using that layout. Enter a name and choose **New master**, **New layout**, **Rename** or **Duplicate**. A master copy includes its layouts.
 - Choose **New object**, select a placeholder or shape, and enter its left edge, top edge, width and height in pixels. Set the six-digit colour and font size, then choose **Add object**. **Two content** divides the box into columns. **Comparison** adds headings too. Select an existing object and choose **Update** or **Remove** to change it.
 - Enter a full picture path and choose **Add logo** to repeat an image. **Set background** uses the colour field. Individual slide formatting can override a design.
-- Choose **Mirror for RTL** on a layout to create a copy with reflected placeholders and right-to-left paragraphs. **Apply to slide** links the current slide to the layout. To start with its placeholders, close Master View and choose **Add slide with this layout** in **New slide layout**.
+- Choose **Mirror for RTL** on a layout to create a copy with reflected placeholders and right-to-left paragraphs. **Apply to slide** links the current slide to the layout. To start with its placeholders, close Master View and choose **Add slide with this layout** in **Slide layout**.
 - Reassign slides before deleting their layout or master. Each master needs at least one layout. Use **Undo** or **Redo** to reverse or repeat a change, then **Close Master View** to return to the slide.
 
 PowerPoint saves masters and layouts separately. OpenDocument uses a master page for each layout. Other editors may discard the extra information that groups those pages under one master.
