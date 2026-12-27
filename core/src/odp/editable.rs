@@ -444,6 +444,10 @@ impl OdpSource {
                         0,
                         Transform::identity(),
                     )?;
+                    // The object has its own display list. Check its budget
+                    // before a placeholder or raster can hide missing artwork.
+                    budget.finalize(&mut art);
+                    ensure!(!art.truncated, "incomplete ODP object");
                     if art.page.items.is_empty() {
                         art.page.items.push(Item::Placeholder {
                             bounds,
