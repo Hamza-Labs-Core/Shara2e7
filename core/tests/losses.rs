@@ -42,6 +42,24 @@ fn a_file_written_by_the_app_loses_nothing() {
 }
 
 #[test]
+fn title_roles_survive_rebuilding_a_slide() {
+    for kind in ["title", "ctrTitle"] {
+        let package = Package::plain().swap(
+            S1,
+            r#"<p:ph type="title"/>"#,
+            &format!(r#"<p:ph type="{kind}"/>"#),
+        );
+        let deck = package.import_apart();
+        assert!(deck.losses().is_empty());
+        assert!(deck.slides()[0].elements[0].is_title());
+        let bytes = shara2e7_core::write::write_pptx_bytes(&deck).unwrap();
+        let rebuilt = Package::read(&bytes).import_apart();
+        assert!(rebuilt.slides()[0].elements[0].is_title());
+        assert!(rebuilt.losses().is_empty());
+    }
+}
+
+#[test]
 fn each_kind_of_content_is_named_with_its_slide() {
     use LossKind::*;
     let p = Package::plain;
@@ -126,11 +144,11 @@ fn each_kind_of_content_is_named_with_its_slide() {
         &[(Comments, &[1])],
     );
     check(
-        "title",
+        "body placeholder",
         p().swap(
             S1,
             "<p:nvPr/></p:nvSpPr>",
-            r#"<p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+            r#"<p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>"#,
         ),
         &[(Placeholders, &[1])],
     );
