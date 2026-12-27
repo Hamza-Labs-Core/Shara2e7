@@ -986,6 +986,7 @@ impl PptxSource {
             opened: Some(index),
             hidden: matches!(root.a("show"), "0" | "false"),
             notes: String::new(),
+            comments: None,
             formatted_notes: None,
             background: background_fill
                 .as_ref()
