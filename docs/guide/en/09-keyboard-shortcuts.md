@@ -95,3 +95,16 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl+,</kbd> | Open Settings |
 | <kbd>Ctrl+Shift+9</kbd> | White page or dark page, in the dark theme |
 | <kbd>Shift+F6</kbd>, <kbd>Ctrl+Shift+U</kbd> | Go to the update notice, when there is one |
+
+## Video and sound
+
+| Keys | Action |
+|---|---|
+| <kbd>V</kbd> | Play or pause the selected clip |
+| <kbd>J</kbd>, <kbd>U</kbd> | Seek back or forward five seconds |
+| <kbd>M</kbd> | Mute or unmute |
+| <kbd>[</kbd>, <kbd>]</kbd> | Lower or raise volume |
+| <kbd>C</kbd> | Show or hide captions |
+| <kbd>F</kbd> | Go to the next bookmark |
+| <kbd>T</kbd> | Select the next clip during a show |
+| <kbd>Ctrl+Enter</kbd> | Apply media settings |

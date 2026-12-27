@@ -19,6 +19,7 @@ pub(crate) struct Media {
     remaining: usize,
     kept: HashMap<String, Arc<[u8]>>,
     readable: HashMap<String, bool>,
+    tracks: HashMap<String, Option<Arc<crate::edit::media::Captions>>>,
 }
 
 impl Media {
@@ -27,7 +28,23 @@ impl Media {
             remaining: budget,
             kept: HashMap::new(),
             readable: HashMap::new(),
+            tracks: HashMap::new(),
         }
+    }
+
+    /// Clips on several slides can share the same parsed cues.
+    pub(crate) fn track(
+        &mut self,
+        parts: &Parts,
+        path: &str,
+    ) -> Option<Arc<crate::edit::media::Captions>> {
+        if let Some(known) = self.tracks.get(path) {
+            return known.clone();
+        }
+        let bytes = self.payload(parts, path).ok()?;
+        let track = crate::edit::media::Captions::parse(&bytes).ok();
+        self.tracks.insert(path.to_owned(), track.clone());
+        track
     }
 
     /// A picture that can be edited, if this is one.
@@ -49,11 +66,17 @@ impl Media {
     }
 
     fn get(&mut self, parts: &Parts, key: &str) -> Result<Arc<[u8]>> {
+        ensure!(
+            parts.get(key).is_some_and(|b| b.len() <= MAX_IMAGE_BYTES),
+            "image limit"
+        );
+        self.payload(parts, key)
+    }
+    pub(crate) fn payload(&mut self, parts: &Parts, key: &str) -> Result<Arc<[u8]>> {
         if let Some(kept) = self.kept.get(key) {
             return Ok(kept.clone());
         }
         let bytes = parts.get(key).context("missing media")?.clone();
-        ensure!(bytes.len() <= MAX_IMAGE_BYTES, "image limit");
         self.remaining = self
             .remaining
             .checked_sub(bytes.len())
@@ -377,10 +400,14 @@ fn unsupported(n: N, theme: &Theme) -> bool {
                 || n.child("style").is_element()
         }
         "blipFill" => n.parent().is_none_or(|p| p.tag() != "pic"),
+        // Only the full importer preserves legacy links without a modern embed.
+        "videoFile" | "audioFile" => n
+            .parent()
+            .is_none_or(|nv| nv.find("media").a("embed").is_empty()),
+        "hlinkClick" => n.a("action") != "ppaction://media",
         "srcRect" => !crop_of(n).valid(),
-        "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart" | "videoFile"
-        | "audioFile" | "effectDag" | "hlinkClick" | "prstDash" | "custDash" | "headEnd"
-        | "tailEnd" => true,
+        "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart" | "effectDag"
+        | "prstDash" | "custDash" | "headEnd" | "tailEnd" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -1142,6 +1169,7 @@ impl PptxSource {
                 } else {
                     Default::default()
                 },
+                clip: super::clips::read(n, &rel, &self.parts, media),
                 odp_node: None,
                 keep_look: false,
                 binding: None,

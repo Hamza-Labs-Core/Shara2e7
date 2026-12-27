@@ -123,6 +123,7 @@ pub(crate) struct Layout {
 
 /// An object as it was opened: its XML, and what the session read from it.
 pub(crate) struct ElementOrigin {
+    pub(crate) clip: Option<std::sync::Arc<crate::edit::media::Clip>>,
     pub(crate) has_3d: bool,
     pub(crate) preserved_effect: bool,
     pub(crate) linear_fill: bool,

@@ -261,6 +261,9 @@ impl Motion {
                 .push((e, progress.get(i).copied().flatten()));
         }
         page.transform_objects(|shape, items| {
+            if self.hidden_posters.contains(&shape.id) {
+                return (Transform::identity(), 0., None);
+            }
             let mut transform = Transform::identity();
             let mut opacity = 1.;
             let mut clip = None;

@@ -439,6 +439,9 @@ fn ribbon_preserves_quick_commands() {
         (897, "Photo album: 1 per slide with captions"),
         (898, "Photo album: 2 per slide with captions"),
         (899, "Photo album: 4 per slide with captions"),
+        (242, "Insert video or sound"),
+        (243, "Trim, captions and playback"),
+        (244, "Play or pause media"),
         (50, "Insert picture"),
         (51, "Replace picture"),
         (52, "Crop picture"),
@@ -500,7 +503,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 240);
+        assert_eq!(after.len(), 243);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

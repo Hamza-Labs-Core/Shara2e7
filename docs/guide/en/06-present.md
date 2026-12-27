@@ -106,3 +106,9 @@ Choose **Return to Zoom** to come back after the destination slide or the last s
 Choose **Preview** to start here. Click a thumbnail or use <kbd>Tab</kbd> and <kbd>Enter</kbd>. Advance through the destination to return. Press <kbd>Esc</kbd> to end the show. System reduced motion skips the movement while keeping click order, destinations and returns.
 
 Save as PowerPoint to keep these effects. OpenDocument supports a subset of transitions and approximate speeds. Complex PowerPoint effects may look different here. Editing the animation list replaces the slide’s original timing tree with the supported steps.
+
+## Play a clip during a show
+
+Click a video or sound icon or press <kbd>V</kbd> to play or pause. With several clips, press <kbd>T</kbd> to select the next one. A hidden icon can still be played by keyboard. Use the presenter controls or move the pointer to the bottom of the audience window to scrub, change volume or stop. The screen reader announces playback changes and captions.
+
+Press <kbd>C</kbd> to toggle captions. A looping clip repeats the trimmed part. With playback across slides, the sound and captions continue after the picture leaves the screen. Stopping playback or ending the show stops the sound.

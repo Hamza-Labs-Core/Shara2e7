@@ -1405,6 +1405,65 @@ fn motion_editor_and_reduced_motion_step_order() {
 }
 
 #[test]
+fn offline_animation_editor_and_show_share_controls_and_arabic_captions() -> Result<()> {
+    use ::image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    use std::io::Write;
+    let ui = window();
+    ui.set_ui_rtl(true);
+    let mut file = tempfile::Builder::new().suffix(".gif").tempfile()?;
+    {
+        let mut encoder = GifEncoder::new(&mut file);
+        for tone in [10, 220] {
+            let frame = RgbaImage::from_pixel(4, 4, Rgba([tone, 10, 60, 255]));
+            encoder.encode_frame(Frame::from_parts(
+                frame,
+                0,
+                0,
+                Delay::from_numer_denom_ms(1000, 1),
+            ))?;
+        }
+    }
+    file.flush()?;
+    let mut track = tempfile::Builder::new().suffix(".srt").tempfile()?;
+    writeln!(track, "1\n00:00:00,500 --> 00:00:01,700\nأهلاً")?;
+    ui.invoke_palette_run(242);
+    assert!(ui.get_media_open() && ui.get_modal());
+    ui.set_media_path(file.path().to_string_lossy().as_ref().into());
+    ui.set_track_path(track.path().to_string_lossy().as_ref().into());
+    let mut form = ui.get_media_form();
+    form.start = "٢٥٠".into();
+    form.end = "١٧٥٠".into();
+    form.bookmarks = "1000=هنا".into();
+    form.automatic = true;
+    assert!(ui.invoke_apply_media(form));
+    ui.set_media_open(false);
+    assert!(ui.get_clip_selected());
+    ui.invoke_palette_run(244);
+    assert!(ui.get_clip_view().playing);
+    assert!(ui.invoke_media_event("v".into(), 0., 0.));
+    assert!(!ui.get_clip_view().playing);
+    assert!(ui.invoke_media_event("seek".into(), 0.5, 0.));
+    assert!(ui.get_clip_view().caption.starts_with('\u{200f}'));
+    assert!(ui.get_clip_view().frame.size().width > 0);
+    ui.invoke_palette_run(243);
+    assert_eq!(ui.get_media_form().end, "1750");
+    ui.set_media_open(false);
+    ui.invoke_present(false);
+    assert!(ui.get_presenting() && ui.get_clip_view().playing);
+    assert!(ui.invoke_show_key("ة".into()));
+    assert!(ui.get_clip_view().muted);
+    assert!(ui.invoke_show_key("v".into()));
+    assert!(!ui.get_clip_view().playing);
+    assert!(ui.invoke_show_key("f".into()));
+    assert!(ui.get_clip_view().caption.contains("أهلاً"));
+    assert!(ui.invoke_show_key("c".into()));
+    assert!(ui.get_clip_view().caption.is_empty());
+    ui.invoke_end_show();
+    assert!(!ui.get_clip_view().active);
+    Ok(())
+}
+
+#[test]
 fn timing_pane_drag_keyboard_painter_and_trigger_navigation() {
     use slint::platform::{Key, WindowEvent};
     let ui = window();

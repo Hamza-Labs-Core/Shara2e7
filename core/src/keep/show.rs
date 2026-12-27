@@ -448,6 +448,7 @@ impl Effect {
 }
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Motion {
+    pub(crate) hidden_posters: Vec<u64>,
     pub transition: Transition,
     pub effects: Vec<Effect>,
     pub zooms: Vec<crate::edit::Zoom>,
@@ -483,6 +484,9 @@ impl Motion {
             z.object = *id;
             true
         });
+    }
+    pub fn hides_posters(&self) -> bool {
+        !self.hidden_posters.is_empty()
     }
     pub fn frame(&self, page: &crate::Slide, step: usize) -> crate::Slide {
         self.sample(page, &vec![Some(1.); step.min(self.effects.len())])
@@ -557,7 +561,18 @@ fn read_motion(root: N) -> Motion {
         .filter(|n| n.tag() == "spTgt")
         .take(4096)
     {
-        if target.ancestors().any(|n| n.tag() == "cond") {
+        if let Some(node) = target.ancestors().find(|n| n.tag() == "cMediaNode") {
+            if matches!(node.a("showWhenStopped"), "0" | "false")
+                && let Ok(id) = target.a("spid").parse()
+            {
+                out.hidden_posters.push(id);
+            }
+            continue;
+        }
+        if target
+            .ancestors()
+            .any(|n| matches!(n.tag(), "cond" | "cmd"))
+        {
             continue;
         }
         let Ok(id) = plain(target, "spid").parse() else {

@@ -831,6 +831,9 @@ impl Show {
         ui.set_following(following.unwrap_or(-1));
         win.set_frame(frame);
         self.tools.display(index, self.settings.pen, ui, win);
+        if ui.get_presenting() {
+            ui.invoke_media_event("page".into(), 0., 0.);
+        }
         Ok(())
     }
 }
@@ -840,6 +843,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     options(ui, &state);
     custom_options(ui, &state);
     let audience = Audience::new()?;
+    media::install(ui, &audience, state.clone());
     let show = Rc::new(RefCell::new(None::<Show>));
     let host = ui.as_weak();
     audience.on_show_key(move |key| host.upgrade().is_some_and(|ui| ui.invoke_show_key(key)));
@@ -863,6 +867,11 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
+        if !active.borrow().as_ref().is_some_and(|s| s.tools.browsing())
+            && ui.invoke_media_event(key.clone(), 0., 0.)
+        {
+            return true;
+        }
         active
             .borrow_mut()
             .as_mut()
@@ -901,12 +910,14 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
+        // A clip can also be the button that starts an animation.
+        let played = key == 2 && ui.invoke_media_event("hit".into(), x, y);
         let mut guard = active.borrow_mut();
         let Some(show) = guard.as_mut().filter(|s| !s.rehearsal) else {
-            return false;
+            return played;
         };
         let Ok(page) = show.slide(show.index) else {
-            return false;
+            return played;
         };
         #[derive(Clone, Copy)]
         enum Action<'a> {
@@ -970,8 +981,11 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 links.push((bounds, Action::Trigger(shape.id)));
             }
         }
+        if played {
+            links.retain(|(_, action)| matches!(action, Action::Trigger(_)));
+        }
         if links.is_empty() {
-            return false;
+            return played;
         }
         let action = match key {
             2 => links
@@ -1036,7 +1050,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             }
         };
         let id = match action {
-            None => return false,
+            None => return played,
             Some(Action::Trigger(id)) => {
                 show.playback.play(&page, true, Some(id), &ui, &win);
                 show.selected_action = None;
@@ -1310,6 +1324,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             ui.set_rehearsing(false);
             ui.set_paused(false);
             ui.set_presenting(false);
+            ui.invoke_media_event("stop".into(), 0., 0.);
             if ui.get_show_view().keep && !ui.get_read_only() && !ui.get_update_installing() {
                 update(&ui, &shared, false, |s| {
                     show.tools.save(&mut s.deck, show.settings.pen)
@@ -1415,6 +1430,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 *show.borrow_mut() = Some(active);
                 ui.set_error(SharedString::default());
                 ui.set_presenting(true);
+                ui.invoke_media_event("page".into(), 0., 0.);
                 ui.set_elapsed("00:00".into());
                 let weak = ui.as_weak();
                 let active = show.clone();
