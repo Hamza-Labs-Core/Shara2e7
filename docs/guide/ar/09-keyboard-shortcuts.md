@@ -6,6 +6,10 @@
 
 | المفاتيح | الإجراء |
 | --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | بدء تعليق جديد على الشريحة |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | إرسال تعليق أو رد أو حفظ التعديل |
+| <kbd>Alt</kbd>+<kbd>Page Down</kbd>, <kbd>Alt</kbd>+<kbd>Page Up</kbd> | النقاش التالي أو السابق في لوحة التعليقات |
+| <kbd>Esc</kbd> | إغلاق لوحة التعليقات |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | فتح إعدادات رقم الشريحة والتاريخ والتذييل |
 | <kbd>→</kbd>، <kbd>↓</kbd>، <kbd>Enter</kbd>، <kbd>Space</kbd>، <kbd>N</kbd> | الشريحة التالية، إذا لم يكن أي عنصر محددًا |
 | <kbd>←</kbd>، <kbd>↑</kbd>، <kbd>P</kbd> | الشريحة السابقة، إذا لم يكن أي عنصر محددًا |

@@ -376,6 +376,7 @@ impl DeckSession {
             inherits_background: false,
             hide_master_graphics: false,
             notes: String::new(),
+            comments: None,
             formatted_notes: None,
             elements: slide.lift(ids),
             // Titles and lists take their place and look from the slide.
@@ -566,6 +567,9 @@ impl DeckSession {
                         s.slides[at].hide_master_graphics = slide.hide_master_graphics;
                         s.set_slide_notes(at, slide.notes)?;
                         s.slides[at].formatted_notes = slide.formatted_notes;
+                        if same_deck {
+                            s.slides[at].comments = slide.comments;
+                        }
                         s.set_slide_hidden(at, slide.hidden)?;
                         s.slides[at].title_layout = slide.title_layout;
                         s.slides[at].skip_title = slide.skip_title;
