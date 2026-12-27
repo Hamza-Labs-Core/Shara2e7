@@ -33,6 +33,7 @@ mod fonts;
 mod format;
 mod guides;
 mod lists;
+mod masters;
 mod notes;
 mod objects;
 mod on_slide;
@@ -1496,6 +1497,7 @@ fn editor_internal(
         }};
     }
     charts::install(&ui, &state);
+    masters::install(&ui, &state);
     let layouts = state.clone();
     let weak = ui.as_weak();
     ui.on_load_layouts(move || {

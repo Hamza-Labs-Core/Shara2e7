@@ -90,7 +90,7 @@ To select several objects:
 - Press <kbd>Ctrl+C</kbd> to copy the selected objects, <kbd>Ctrl+X</kbd> to cut them, and <kbd>Ctrl+V</kbd> to paste them. This also works between two Shara2e7 windows.
 - Press <kbd>Ctrl+Shift+V</kbd> to paste with the colors and font of the current slide.
 - Cells copied from a spreadsheet, such as Excel, become a table. See **Paste cells from a spreadsheet** below.
-- A title or list of a PowerPoint file becomes an ordinary text box when you duplicate it with Ctrl+D, paste a copy of it on any slide, or put it in a group. It keeps its line spacing, margins and position in the box.
+- A title or list of a PowerPoint file becomes an ordinary text box when you duplicate it with <kbd>Ctrl+D</kbd>, paste a copy of it on any slide, or put it in a group. It keeps its line spacing, margins and position in the box.
 - Press <kbd>Ctrl+D</kbd> to duplicate the selected objects.
 
 With no object selected, these keys work on the slide. Text you copied in another app becomes a text box.
@@ -111,7 +111,7 @@ Type an angle in degrees under **Rotation**. Press <kbd>Enter</kbd> or leave the
 
 Select two or more objects and press <kbd>Ctrl+G</kbd>, or click **Group** in the inspector. The group moves, resizes and turns as one. To work on one object inside it, click that object a second time. To take the group apart, press <kbd>Ctrl+Shift+G</kbd> or click **Ungroup**. A table cannot be in a group.
 
-Select the group and choose **Enter group** (Alt+↓) to select its first visible object. Repeat for a nested group. Tab and Shift+Tab move between siblings. Use **Select parent group** (Alt+↑) to go up one level. The inspector shows the current level. Edit text, use the arrow keys to move a child, drag a handle to resize it, or change its fill. The other objects stay together. Undo and redo work as usual.
+Select the group and choose **Enter group** (<kbd>Alt+↓</kbd>) to select its first visible object. Repeat for a nested group. Tab and <kbd>Shift+Tab</kbd> move between siblings. Use **Select parent group** (<kbd>Alt+↑</kbd>) to go up one level. The inspector shows the current level. Edit text, use the arrow keys to move a child, drag a handle to resize it, or change its fill. The other objects stay together. Undo and redo work as usual.
 
 To adapt the layout for right-to-left reading, select an object and choose **Mirror positions on all slides** under **Align & group**. This swaps left and right positions throughout the presentation in one undo step. A logo moves as one group and its lettering stays readable. Save as PPTX to keep nested groups, rotations and flips.
 
@@ -189,11 +189,11 @@ A merged cell stays merged when you add or delete rows and columns inside it. <k
 
 Choose a cell, then hold `Shift` and click another cell to select a rectangle. You can also choose **Whole row**, **Whole column** or **Whole table** in the inspector.
 
-- Choose **Merge cells** or press `Ctrl+Alt+M` with the slide focused. The first cell stays visible. Choose **Split cell** or press `Ctrl+Alt+S` to see the other cells and their text again.
+- Choose **Merge cells** or press <kbd>Ctrl+Alt+M</kbd> with the slide focused. The first cell stays visible. Choose **Split cell** or press <kbd>Ctrl+Alt+S</kbd> to see the other cells and their text again.
 - Under **Table styles**, pick an accent or keep the original PowerPoint style. The style stays linked when you save. Turn the header, total, first or last column and alternating row or column colors on or off. In a right-to-left table, **First column** is on the right.
 - Under **Borders and shading**, add or remove borders and choose a fill. Direct cell formatting takes precedence over the style.
 - Choose **Top**, **Middle** or **Bottom** for vertical alignment. Use the text toolbar for horizontal alignment. Under **Cell margins**, choose how much space to leave around the text.
-- Press `Tab` to move between controls and `Space` or `Enter` to activate one. Use Undo or Redo to reverse or repeat a change.
+- Press <kbd>Tab</kbd> to move between controls and `Space` or <kbd>Enter</kbd> to activate one. Use Undo or Redo to reverse or repeat a change.
 
 ## Paste cells from a spreadsheet
 
@@ -329,7 +329,7 @@ A line says **Could not apply edit. Check the values and slide limits.** For exa
 
 ## Fill and line styles
 
-Select a shape or connector, open the side pane and expand **Fill and line styles** below the color swatches. Each check mark applies the choice beside it to the selection. Press **Tab** to move between controls, use the arrow keys in a list, then press **Enter** on the apply button. Undo with **Ctrl+Z**.
+Select a shape or connector, open the side pane and expand **Fill and line styles** below the color swatches. Each check mark applies the choice beside it to the selection. Press <kbd>Tab</kbd> to move between controls, use the arrow keys in a list, then press <kbd>Enter</kbd> on the apply button. Undo with <kbd>Ctrl+Z</kbd>.
 
 - Enter a color such as `#3366AA`. Add two hex digits for opacity, from `00` (invisible) to `FF` (opaque). For a color that follows the theme use `accent1` through `accent6`, `bg1`, `bg2`, `tx1` or `tx2`. For example, `accent2@50` is the second accent at 50% opacity.
 - **Theme style** applies a matching fill and outline from the presentation. Choose it first, then customize individual properties.
@@ -343,16 +343,33 @@ Select a shape or text box and open **Effects and WordArt** at the bottom of the
 
 For a title, choose **WordArt style** for plain, blue or gold lettering. Choose **WordArt shape** for straight text, an upward or downward arch, or a wave. The whole Arabic word bends together. You can still edit the text.
 
-Use Tab or Shift+Tab to move between controls, arrow keys to choose an option, then Tab to the check mark and press Enter or Space. Its accessible name includes the effect and option. Undo and Redo also work for effects.
+Use Tab or <kbd>Shift+Tab</kbd> to move between controls, arrow keys to choose an option, then Tab to the check mark and press Enter or Space. Its accessible name includes the effect and option. Undo and Redo also work for effects.
 
 3-D effects appear flat in the preview. The Inspector flags them when you select the shape. Save as PPTX and open in PowerPoint to see the original 3-D settings. Custom warps and effects may look different in the preview.
 
 ## Check a deck for screen readers
 
-Open **Spelling and language → Check accessibility**, or press **Ctrl+K** and search for **Check accessibility**. Up and Down select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use Tab or Shift+Tab to reach a control, Enter to apply a change and Esc to return to the slide.
+Open **Spelling and language → Check accessibility**, or press <kbd>Ctrl+K</kbd> and search for **Check accessibility**. Up and Down select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use Tab or <kbd>Shift+Tab</kbd> to reach a control, Enter to apply a change and Esc to return to the slide.
 
 - Enter a short slide title or describe what a picture or shape communicates. For example, “Sales doubled in May” tells listeners more than “Chart”. Check the placement of a new title after closing the dialog.
 - For a table, confirm that the first row labels the columns before marking it as a header. For Arabic text, the fix sets the affected paragraphs to right-to-left and marks Arabic runs with the Arabic language.
 - The contrast fix switches hard-to-read text to black or white based on the fill, slide color or highlight. Check text over photos, gradients and overlapping objects yourself.
 
-Choose **Reading order** to review the current slide, or open it directly with **Ctrl+K**. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then **Ctrl+Up** or **Ctrl+Down** to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.
+Choose **Reading order** to review the current slide, or open it directly with <kbd>Ctrl+K</kbd>. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then <kbd>Ctrl+Up</kbd> or <kbd>Ctrl+Down</kbd> to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.
+
+## Draw and edit paths
+
+Open **Shape** and choose **Curve** for a Bézier curve or **Freeform** for straight segments. Click each point in order. For a polygon, choose **Open/close** after placing the last point. For **Scribble**, drag across the slide. Choose **Done** to save the path.
+
+To change a path or convert a preset, select the shape and choose **Shape → Edit Points**. Drag a point, or select it and choose **Add** to split the following segment. Use **Smooth**, **Corner** or **Straight** to change how the segments meet. The point number and coordinates are announced as you move.
+
+- Use <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> to cycle through points. The arrow keys move a point by one slide pixel. Hold <kbd>Shift</kbd> for ten pixels.
+- Press <kbd>Insert</kbd> to add a point or <kbd>Delete</kbd> to remove one. Press <kbd>O</kbd> to open or close the path.
+- Drag a round Bézier handle or press <kbd>H</kbd> to cycle through handles and use the arrow keys to adjust them.
+- Press <kbd>S</kbd> for smooth, <kbd>C</kbd> for corner or <kbd>L</kbd> for straight. Press <kbd>Enter</kbd> to apply the whole edit or <kbd>Esc</kbd> to discard it.
+
+## Join or cut shapes
+
+Select two or more ungrouped shapes, then open **Shape**. **Union** keeps the whole area. **Combine** removes areas covered an even number of times. **Fragment** creates separate pieces along intersections. **Intersect** keeps only the shared area. **Subtract** cuts the other shapes out of the first selection.
+
+These operations use the first shape’s colors and replace the selected objects, including their text. Curves become short straight segments. Use <kbd>Ctrl+Z</kbd> to restore the originals or <kbd>Ctrl+Y</kbd> to redo the operation. Save as PowerPoint to continue with **Edit Points** in PowerPoint.

@@ -378,9 +378,9 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         }
         "blipFill" => n.parent().is_none_or(|p| p.tag() != "pic"),
         "srcRect" => !crop_of(n).valid(),
-        "custGeom" | "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart"
-        | "videoFile" | "audioFile" | "effectDag" | "hlinkClick" | "prstDash" | "custDash"
-        | "headEnd" | "tailEnd" => true,
+        "gradFill" | "pattFill" | "grpFill" | "tile" | "oleObj" | "chart" | "videoFile"
+        | "audioFile" | "effectDag" | "hlinkClick" | "prstDash" | "custDash" | "headEnd"
+        | "tailEnd" => true,
         _ => {
             n.yes("hMerge")
                 || n.yes("vMerge")
@@ -1046,7 +1046,12 @@ impl PptxSource {
                     let stroke = theme.outline(&[line], none);
                     let bare = fill.is_none() && stroke.is_none();
                     let ready = pr.child("prstGeom");
-                    let shape = if ready.a("prst").is_empty() && n.child("txBody").is_element() {
+                    let shape = if pr.child("custGeom").is_element() {
+                        let Some(shape) = ShapeKind::custom(pr.child("custGeom"), w, h) else {
+                            return Ok(None);
+                        };
+                        shape
+                    } else if ready.a("prst").is_empty() && n.child("txBody").is_element() {
                         ShapeKind::TextBox
                     } else if let Some(shape) = Ready::read(ready) {
                         ShapeKind::of(shape, bare)

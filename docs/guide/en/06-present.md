@@ -55,7 +55,7 @@ A line says **Presentation failed. Check that a slide is visible.** This happens
 
 ## Run an unattended show
 
-Select a slide and choose **Set up show** (Ctrl+F5). Enter seconds such as `4.5` for this slide and choose **Apply**. A blank time waits for manual navigation. Repeat for each slide, or rehearse once. **Use timings** lets you switch back to manual playback without deleting the times.
+Select a slide and choose **Set up show** (<kbd>Ctrl+F5</kbd>). Enter seconds such as `4.5` for this slide and choose **Apply**. A blank time waits for manual navigation. Repeat for each slide, or rehearse once. **Use timings** lets you switch back to manual playback without deleting the times.
 
 Leave **Slides** blank for all slides, enter a range such as `2-5`, or enter an existing PowerPoint custom show ID such as `#0`. Hidden slides are skipped. **Loop until stopped** returns to the first selected slide. **Kiosk** blocks manual navigation. Give every selected slide a time and enable **Use timings** before turning on kiosk mode. Press <kbd>Esc</kbd> to exit.
 
@@ -73,4 +73,4 @@ Choose **Set up show** and **Rehearse timings**. Advance at your own pace. The p
 
 Use **Previous** and **Next** to find a show. Change its name or numbers and save, or choose **Delete**. Close the panel to undo or redo. Moving slides preserves the selection. New slides stay out until added, and deleting a slide removes every occurrence.
 
-Use Tab and Shift+Tab to move between controls. During playback, click a PowerPoint custom-show link or press Tab to hear its name and Enter to start that show. To return to the full deck, clear **Slides** in **Set up show** and choose **Apply**.
+Use Tab and <kbd>Shift+Tab</kbd> to move between controls. During playback, click a PowerPoint custom-show link or press Tab to hear its name and Enter to start that show. To return to the full deck, clear **Slides** in **Set up show** and choose **Apply**.

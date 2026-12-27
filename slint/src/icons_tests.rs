@@ -453,6 +453,10 @@ fn ribbon_preserves_quick_commands() {
     for expanded in [false, true] {
         ui.set_more_open(expanded);
         let model = ui.get_palette();
+        for (id, label) in [(240, "إدراج مخطط بياني"), (241, "تعديل بيانات المخطط")]
+        {
+            assert!(model.iter().any(|item| item.id == id && item.ar == label));
+        }
         let after: Vec<_> = model
             .iter()
             .map(|item| (item.id, item.en.to_string()))

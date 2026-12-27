@@ -323,7 +323,9 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        // Both picture commands precede recent files. Chart commands live in the palette.
+        // The palette includes charts. Master and path tools have their own menus.
+        assert_eq!(ui.get_palette().row_count(), 207);
+        // Both picture commands precede recent files in the File menu.
         let file_commands = ui.get_file_command_count();
         assert_eq!(file_commands, 14);
         down(file_commands + 1); // The second recent file, old.pptx.

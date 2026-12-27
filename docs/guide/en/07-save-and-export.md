@@ -8,7 +8,7 @@ Press <kbd>Ctrl+S</kbd>, or click **Save** in the title bar. Shara2e7 writes to 
 
 Correct a word and press <kbd>Ctrl+S</kbd>. The file keeps the other objects and slides, document properties, custom XML, custom shows, embedded fonts and unfamiliar parts. Arabic text keeps its right-to-left direction. In a warning, use <kbd>Tab</kbd> to move between choices, <kbd>Enter</kbd> to choose or <kbd>Esc</kbd> to cancel.
 
-For a new presentation, choose a location with **Save as**. Ctrl+S saves an opened OpenDocument presentation in its original format.
+For a new presentation, choose a location with **Save as**. <kbd>Ctrl+S</kbd> saves an opened OpenDocument presentation in its original format.
 
 A question opens first in these cases:
 
