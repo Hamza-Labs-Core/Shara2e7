@@ -42,6 +42,18 @@ If the computer stops in the middle of a save, the file on the disk stays whole.
 
 Export writes a copy of the presentation as it is now. The presentation keeps its unsaved changes, and its name does not change.
 
+## Save slides as pictures
+
+1. Choose **File** then **Save slides as pictures…** or press <kbd>Ctrl+Shift+E</kbd>.
+2. Choose **Current slide**, **Chosen slides** or **All slides**. Chosen slides starts with your selection. Edit the numbers to use a range such as `1, 3-5`. All slides includes hidden slides.
+3. Choose PNG, JPEG or SVG. Enter the long edge in pixels from 1 to 4096. The other edge follows the slide proportions. A widescreen slide at 1920 gives 1920 × 1080 pixels. Use 3840 for 4K.
+4. To add the Arabic or English title after each slide number, check **Include slide titles in filenames**. Unsupported characters are removed. Slides without titles keep their numbers.
+5. Enter the full path of an existing folder and choose **Save pictures**. Use another folder if a name is already taken. No files are replaced.
+
+SVG keeps shapes and lettering as outlines. If a slide cannot be drawn fully as vectors, the SVG contains a PNG of the slide.
+
+To paste the current slide into an email or document, choose **File** then **Copy slide as picture** or press <kbd>Ctrl+Shift+C</kbd>. Paste in the other app. The longer edge of the copy is 1920 pixels.
+
 ## Print or save as PDF
 
 1. Press <kbd>Ctrl+P</kbd>, click **Print** in the toolbar, or click **File** and then **Print…** or **Save as PDF…**.
