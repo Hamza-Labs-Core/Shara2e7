@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod accessibility;
+pub use accessibility::ObjectInfo;
 mod appearance;
 mod arrange;
 pub use appearance::*;
@@ -86,7 +88,7 @@ pub const MAX_SLIDE_GLYPHS: usize = 30_000;
 pub const MAX_SLIDE_IMAGE_PIXELS: u64 = 33_554_432;
 /// Maximum aggregate text bytes across all slides, notes, shapes, and tables (4 MiB).
 pub const MAX_DECK_TEXT_BYTES: usize = 4 * 1024 * 1024;
-/// Maximum alt-text bytes per image (safely under the 4096-byte XML attribute limit).
+/// Maximum alt-text bytes per object edit (safely under the 4096-byte XML attribute limit).
 pub const MAX_ALT_TEXT_BYTES: usize = 2048;
 /// Maximum paragraphs permitted inside a single shape or table cell.
 pub const MAX_PARAGRAPHS_PER_BOX: usize = 512;
@@ -208,6 +210,41 @@ impl Source {
     }
 }
 
+/// DrawingML run details. Empty names use the ordinary single underline
+/// and original case. Only names from the schema are serialized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextEffects {
+    pub double_strike: bool,
+    pub explicit_strike: bool,
+    pub underline: &'static str,
+    pub cap: &'static str,
+    pub fill: Option<[u8; 4]>,
+    pub line: Option<[u8; 4]>,
+    /// Width of uLn in English metric units.
+    pub width: Option<u32>,
+}
+
+pub const UNDERLINES: &[&str] = &[
+    "none",
+    "sng",
+    "words",
+    "dbl",
+    "heavy",
+    "dotted",
+    "dottedHeavy",
+    "dash",
+    "dashHeavy",
+    "dashLong",
+    "dashLongHeavy",
+    "dotDash",
+    "dotDashHeavy",
+    "dotDotDash",
+    "dotDotDashHeavy",
+    "wavy",
+    "wavyHeavy",
+    "wavyDbl",
+];
+
 /// A styled run of text inside a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
@@ -216,10 +253,9 @@ pub struct TextRun {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
-    /// Emitted in OOXML `<a:rPr u="sng"/>` for PowerPoint/Impress fidelity.
+    /// Whether the underline style is active.
     pub underline: bool,
-    /// One line through the letters. A double one is read as this, and stays
-    /// double while nobody changes it.
+    pub effects: TextEffects,
     pub strike: bool,
     /// How far the letters are above the line, or below it, in thousandths of
     /// a percent of their size. They are smaller then. 0 for other text.
@@ -238,6 +274,32 @@ pub struct TextRun {
 }
 
 impl TextRun {
+    pub(crate) fn underline_name(&self) -> &'static str {
+        if !self.underline {
+            "none"
+        } else if UNDERLINES[1..].contains(&self.effects.underline) {
+            self.effects.underline
+        } else {
+            "sng"
+        }
+    }
+    pub(crate) fn strike_name(&self) -> &'static str {
+        if !self.strike {
+            "noStrike"
+        } else if self.effects.double_strike {
+            "dblStrike"
+        } else {
+            "sngStrike"
+        }
+    }
+    pub(crate) fn capitals(&self) -> &'static str {
+        match self.effects.cap {
+            "small" => "small",
+            "all" => "all",
+            _ => "none",
+        }
+    }
+
     pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
         Self {
             origin: Source::default(),
@@ -247,6 +309,7 @@ impl TextRun {
             italic: false,
             underline: false,
             strike: false,
+            effects: Default::default(),
             baseline: 0,
             spacing: 0,
             highlight: None,
@@ -1055,6 +1118,9 @@ pub struct SlideElement {
     /// The groups the element is in, from the outermost to its own. Elements
     /// of a group are next to each other in the order of the slide.
     pub groups: Vec<u64>,
+    pub(crate) info: ObjectInfo,
+    // Same order as groups. Members share each group's immutable information.
+    pub(crate) group_info: Vec<Arc<ObjectInfo>>,
     pub kind: ElementKind,
     pub(crate) origin: Origin<ElementOrigin>,
     /// Colours and fonts by name are those of the presentation it comes from.
@@ -1066,14 +1132,19 @@ impl SlideElement {
         self.kind.glyph_count()
     }
 
-    fn text_bytes(&self) -> usize {
-        self.kind.text_bytes()
-    }
-
-    fn approx_snapshot_bytes(&self) -> usize {
-        64 + self.groups.len() * 8
-            + self.kind.approx_snapshot_bytes()
-            + self.appearance.snapshot_bytes()
+    // Members of a group are contiguous. Charge the shared properties only
+    // on its first member, including during incremental import and paste.
+    fn metadata_bytes(&self, previous: Option<&Self>) -> usize {
+        self.info.bytes()
+            + self
+                .group_info
+                .iter()
+                .enumerate()
+                .filter(|(depth, _)| {
+                    previous.is_none_or(|el| el.groups.get(*depth) != self.groups.get(*depth))
+                })
+                .map(|(_, info)| info.bytes())
+                .sum::<usize>()
     }
 }
 
@@ -1113,7 +1184,8 @@ impl EditableSlide {
     pub(crate) fn body_text_bytes(&self) -> usize {
         self.elements
             .iter()
-            .map(SlideElement::text_bytes)
+            .enumerate()
+            .map(|(i, el)| el.kind.text_bytes() + el.metadata_bytes(self.elements[..i].last()))
             .fold(0usize, usize::saturating_add)
     }
 
@@ -1130,7 +1202,13 @@ impl EditableSlide {
             + self
                 .elements
                 .iter()
-                .map(SlideElement::approx_snapshot_bytes)
+                .enumerate()
+                .map(|(i, el)| {
+                    64 + el.groups.len() * 16
+                        + el.kind.approx_snapshot_bytes()
+                        + el.appearance.snapshot_bytes()
+                        + el.metadata_bytes(self.elements[..i].last())
+                })
                 .fold(0usize, usize::saturating_add)
     }
 
@@ -1385,7 +1463,7 @@ impl DeckSession {
                 held.push(Held::Whole);
                 continue;
             }
-            let room = (media.clone(), remaining_text);
+            let media_before_slide = media.clone();
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
                 _ => None,
@@ -1399,14 +1477,7 @@ impl DeckSession {
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
                 for el in elements {
-                    let id = session.add_element(i, el.bounds, el.kind)?;
-                    let new = session.slides[i].element_mut(id)?;
-                    new.footer = el.footer;
-                    new.rotation_deg = el.rotation_deg;
-                    new.flip = el.flip;
-                    new.text_frame = el.text_frame;
-                    new.groups = el.groups;
-                    new.starter = el.starter;
+                    session.add(i, el)?;
                 }
                 Ok(())
             };
@@ -1419,7 +1490,10 @@ impl DeckSession {
                 session.slides[i].background = paper;
                 session.slides[i].fade = false;
                 session.slides[i].advance_ms = deck.advance_ms(i);
-                (media, remaining_text) = room;
+                // Discard unused media, but keep the text charged by editable().
+                // The import budget covers all text scanned, even on slides
+                // that could not be represented as editable objects.
+                media = media_before_slide;
                 // The picture stays as it is, so it waits for the right fonts.
                 crate::fonts::wait_for_fonts();
                 let slide = deck.slide(i).context("missing slide")?;
@@ -1853,6 +1927,8 @@ impl DeckSession {
                 flip: Flip::default(),
                 text_frame: TextFrame::default(),
                 groups: vec![],
+                info: Default::default(),
+                group_info: vec![],
                 kind,
                 origin: Origin::default(),
                 keep_look: false,
@@ -1920,7 +1996,8 @@ impl DeckSession {
                 validate_table(col_widths, rows)?;
             }
         }
-        let added_text = el.text_bytes();
+        let added_text =
+            el.kind.text_bytes() + el.metadata_bytes(self.slides[slide_index].elements.last());
         let added_glyphs = el.glyph_count();
         ensure!(
             self.slides[slide_index]
@@ -2371,6 +2448,8 @@ impl DeckSession {
             flip: Flip::default(),
             text_frame: TextFrame::default(),
             groups: vec![],
+            info: Default::default(),
+            group_info: vec![],
             origin: Origin::default(),
             keep_look: false,
             starter: None,

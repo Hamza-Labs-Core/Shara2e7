@@ -37,7 +37,7 @@ pub(crate) use notes::{
     spoken,
 };
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
-pub(crate) use patch::{Patch, escape};
+pub(crate) use patch::{Patch, escape, escape_attr};
 pub(crate) use slide::same_texts;
 pub(crate) use worn::{Worn, line_of_theme, worn};
 
@@ -91,6 +91,7 @@ impl ThemeCell {
 
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
+    pub(crate) effects: show::Effects,
     pub(crate) comment_count: OnceLock<usize>,
     pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,

@@ -364,6 +364,8 @@ impl DeckSession {
             rotation_deg: 0.,
             flip: Flip::default(),
             groups: vec![],
+            info: Default::default(),
+            group_info: vec![],
             text_frame: TextFrame::default(),
             origin: Origin::default(),
             keep_look: false,

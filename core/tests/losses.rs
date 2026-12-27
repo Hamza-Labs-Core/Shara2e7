@@ -218,7 +218,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
         check(
             effect,
             p().swap(S1, "<a:rPr ", &format!("<a:rPr {effect} ")),
-            &[(TextEffects, &[1])],
+            &[],
         );
     }
     check(
@@ -293,7 +293,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "name and description",
         p().swap(S3, r#"name="Shape 2""#, r#"name="المخطط" descr="ميناء""#),
-        &[(Names, &[3])],
+        &[],
     );
     check(
         "language",

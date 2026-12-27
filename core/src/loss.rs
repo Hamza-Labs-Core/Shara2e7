@@ -732,9 +732,9 @@ impl Scan<'_> {
             let (name, value) = (a.name(), a.value());
             match name {
                 "sz" | "b" | "i" | "dirty" | "err" | "smtClean" | "smtId" | "bmk" | "kumimoji" => {}
-                "u" if matches!(value, "none" | "sng") => {}
-                "strike" if matches!(value, "noStrike" | "sngStrike") => {}
-                "cap" if value == "none" => {}
+                "u" if crate::edit::UNDERLINES.contains(&value) => {}
+                "strike" if matches!(value, "noStrike" | "sngStrike" | "dblStrike") => {}
+                "cap" if matches!(value, "none" | "all" | "small") => {}
                 "baseline" if number(value.trim_end_matches('%'), f32::INFINITY).is_finite() => {}
                 "spc" if spacing::read(value).is_some() || value == "0%" => {}
                 "normalizeH" if matches!(value, "0" | "false") => {}
@@ -764,8 +764,11 @@ impl Scan<'_> {
                     }
                 }
                 "effectLst" if elements(c).next().is_none() => {}
-                "ln" | "effectLst" | "effectDag" | "uLnTx" | "uLn" | "uFillTx" | "uFill"
-                | "rtl" => self.lost(TextEffects),
+                "uLnTx" | "uFillTx" => {}
+                "uLn" | "uFill" if elements(c).all(|n| n.tag() == "solidFill") => {}
+                "ln" | "effectLst" | "effectDag" | "uLn" | "uFill" | "rtl" => {
+                    self.lost(TextEffects)
+                }
                 "hlinkClick" | "hlinkMouseOver" => self.lost(Links),
                 "extLst" => self.extensions(c),
                 _ => self.lost(Other),
@@ -780,7 +783,9 @@ impl Scan<'_> {
                     // Numbers PowerPoint gives by itself, and hints for drawing.
                     "creationId" | "modId" | "rowId" | "colId" | "useLocalDpi" | "hiddenFill"
                     | "hiddenLine" | "hiddenEffects" => {}
-                    "decorative" => self.lost(LossKind::Names),
+                    "decorative"
+                        if n.tag_name().namespace()
+                            == Some(crate::edit::ObjectInfo::DECORATIVE) => {}
                     "sectionLst" => self.lost(LossKind::Sections),
                     "sldGuideLst" | "notesGuideLst" => self.lost(LossKind::Guides),
                     "commentRel" => self.lost(LossKind::Comments),
@@ -1008,24 +1013,7 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("sld", "show" | "showMasterSp" | "showMasterPhAnim") => true,
         ("cSld", "name") => return (!value.is_empty()).then_some(Names),
         ("bgPr", "shadeToTitle") => true,
-        ("cNvPr", "id" | "hidden") => true,
-        ("cNvPr", "name") => {
-            let given = n.a("id").parse::<usize>().ok().filter(|id| *id > 1);
-            let own = ["Shape", "Image", "Table", "Group"]
-                .iter()
-                .any(|kind| given.is_some_and(|id| value == format!("{kind} {id}")));
-            let frame = n
-                .parent()
-                .filter(|p| p.tag() == "nvGrpSpPr")
-                .and_then(|p| p.parent())
-                .is_some_and(|p| p.tag() == "spTree");
-            return (!own && !frame && !value.is_empty()).then_some(Names);
-        }
-        ("cNvPr", "descr") => {
-            let picture = n.parent().is_some_and(|p| p.tag() == "nvPicPr");
-            return (!picture && !value.is_empty()).then_some(Names);
-        }
-        ("cNvPr", "title") => return (!value.is_empty()).then_some(Names),
+        ("cNvPr", "id" | "hidden" | "name" | "descr" | "title") => true,
         ("cNvSpPr", "txBox") | ("cNvPicPr", "preferRelativeResize") => true,
         ("nvPr", "isPhoto" | "userDrawn") => true,
         ("xfrm", "rot" | "flipH" | "flipV") => true,

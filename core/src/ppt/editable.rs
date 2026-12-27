@@ -228,7 +228,35 @@ fn collect<'a>(
     true
 }
 
-/// Whether a line goes through text with these properties.
+/// Resolve the nearest underline paint, including resets to the text colour.
+pub(super) fn effects(theme: &Theme, props: &[N]) -> crate::edit::TextEffects {
+    let child = |tag: &str, reset: &str| {
+        props
+            .iter()
+            .find_map(|n| n.children().find(|c| c.tag() == tag || c.tag() == reset))
+    };
+    let line = child("uLn", "uLnTx");
+    let underline = attr(props, "u");
+    crate::edit::TextEffects {
+        double_strike: attr(props, "strike") == "dblStrike",
+        explicit_strike: attr(props, "strike") == "noStrike",
+        underline: crate::edit::UNDERLINES
+            .iter()
+            .copied()
+            .find(|&v| v == underline)
+            .unwrap_or_default(),
+        cap: match attr(props, "cap") {
+            "none" => "none",
+            "small" => "small",
+            "all" => "all",
+            _ => "",
+        },
+        fill: child("uFill", "uFillTx").and_then(|n| theme.color(n.child("solidFill"))),
+        line: line.and_then(|n| theme.color(n.child("solidFill"))),
+        width: line.and_then(|n| n.a("w").parse().ok()),
+    }
+}
+
 pub(super) fn struck(props: &[N]) -> bool {
     matches!(attr(props, "strike"), "sngStrike" | "dblStrike")
 }
@@ -463,7 +491,8 @@ pub(super) fn paragraphs(
                 text: String::new(),
                 bold: heavy(&end),
                 italic: matches!(attr(&end, "i"), "1" | "true"),
-                underline: attr(&end, "u") == "sng",
+                underline: !matches!(attr(&end, "u"), "" | "none"),
+                effects: effects(theme, &end),
                 strike: struck(&end),
                 baseline: baseline(&end),
                 spacing: spacing(&end),
@@ -518,7 +547,8 @@ pub(super) fn paragraphs(
                             .to_owned(),
                             bold: heavy(&pr),
                             italic: matches!(attr(&pr, "i"), "1" | "true"),
-                            underline: attr(&pr, "u") == "sng",
+                            underline: !matches!(attr(&pr, "u"), "" | "none"),
+                            effects: effects(theme, &pr),
                             strike: struck(&pr),
                             baseline: baseline(&pr),
                             spacing: spacing(&pr),
@@ -993,6 +1023,8 @@ impl PptxSource {
                 (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
+                info: crate::edit::ObjectInfo::for_element(n, &kind),
+                group_info: crate::edit::ObjectInfo::parents(n, &groups, slide.elements.last()),
                 footer: chain
                     .into_iter()
                     .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),

@@ -1,12 +1,12 @@
 # Save and export
 
-Shara2e7 saves PowerPoint files only, as `.pptx`. When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint (`.pptx`) and OpenDocument presentations (`.odp`). When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Save
 
 Press <kbd>Ctrl+S</kbd>, or click **Save** in the title bar. Shara2e7 writes to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
 
-A new presentation has no file yet, and an OpenDocument file cannot be saved in its own format. For these, Shara2e7 asks where to save, as in [Save as](07-save-and-export.md#save-as).
+For a new presentation, choose a location with **Save as**. Ctrl+S saves an opened OpenDocument presentation in its original format.
 
 A question opens first in these cases:
 
@@ -23,11 +23,11 @@ If the file cannot be replaced, a message says why. It can be read-only, open in
 2. The window of your system for saving files appears. It suggests the name and folder of the open file. For a new presentation, it suggests `Presentation.pptx` in the folder you used last.
 3. Choose the name and folder, then save.
 
-If a file of that name is there, your system asks before it is replaced. If you leave out `.pptx`, it is added.
+For LibreOffice Impress, choose **OpenDocument Presentation** and use a name ending in `.odp`. Review the list of features that may be lost, such as animations or picture effects. Press Escape to cancel or confirm to save. Arabic paragraphs keep their right-to-left direction.
 
 After a save, the name in the title bar is the name of the new file, and <kbd>Ctrl+S</kbd> saves there.
 
-Some Linux desktops have no such window. There, a box asks for the path. Type a name that ends in `.pptx` and is not taken yet: the box never replaces a file.
+Some Linux desktops have no such window. There, a box asks for the path. Type a name that ends in `.pptx` or `.odp` and is not taken yet: the box never replaces a file.
 
 ## If a save was cut short
 
@@ -76,7 +76,9 @@ You can print a presentation that is open for reading only.
 
 A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. When you delete an object, its own steps leave the animation, and so do the steps that start with a click on it. Slides you move or copy keep their transition, animations and timings. In speaker notes, bold words, lists, links and line breaks stay in the file when you edit the notes. A whole line that you move takes them along. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
 
-Use `Page Up` and `Page Down` to move between slides in the editor. When a slide has comments, the status bar shows their count, including replies and resolved comments. A screen reader can read the count. Open the saved file in PowerPoint to read the discussion.
+A star below the slide number marks a transition, animation or automatic advance. Use `Page Up` and `Page Down` to move between slides. The slide status includes “Transition or animation” for screen readers. Switching to Arabic keeps the original direction of each effect. A push from the right still comes from the right. Use Undo to restore a deleted object and its steps, or Redo to remove them again. Open the saved file in PowerPoint to play the effects.
+
+When a slide has comments, the status bar shows their count, including replies and resolved comments. A screen reader can read the count. Open the saved file in PowerPoint to read the discussion.
 
 Saving keeps both older and threaded PowerPoint comments, including Arabic text and names, dates, times, positions and resolution status. Moving a slide moves its comments. Deleting the slide removes them. Undo restores both the slide and its comments. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide. When you change the words a comment is about, the comment stays on their object.
 
@@ -93,7 +95,7 @@ These are lost:
 - **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
 - **Slides that opened as pictures.** They are saved as pictures. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
-A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", and every OpenDocument file, loses more: its design, animations and comments, for example.
+A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design, animations and comments, for example.
 
 When something is lost, Shara2e7 says so before it saves or exports, with the slides it is on. Keep the original file if you need any of it.
 

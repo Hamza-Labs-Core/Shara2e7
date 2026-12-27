@@ -74,6 +74,13 @@ export enum Command {
     duplicate-element, group, ungroup, object-left, object-center, object-right,
     object-top, object-middle, object-bottom, spread-across, spread-down,
     justify, distribute, strikethrough, superscript, subscript,
+    double-strike, single-strike, all-caps, small-caps, original-caps, underline-red,
+    underline-blue, underline-auto, underline-thick, underline-normal, underline-single,
+    underline-words-only, underline-double, underline-heavy, underline-dotted,
+    underline-heavy-dotted, underline-dashed, underline-heavy-dashed, underline-long-dashed,
+    underline-heavy-long-dashed, underline-dot-dash, underline-heavy-dot-dash,
+    underline-dot-dot-dash, underline-heavy-dot-dot-dash, underline-wavy, underline-heavy-wavy,
+    underline-double-wavy,
     sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
     very-tight, tight, normal-spacing, loose, very-loose,
     merge-cells, split-cell, accent-one, accent-two, accent-three, header-row, total-row, first-column, last-column, band-rows, band-columns, cell-borders, clear-borders, shade-blue, shade-gold, clear-shade, cell-top, cell-middle, cell-bottom, tight-margins, normal-margins, wide-margins,
@@ -266,7 +273,13 @@ export component EditorWindow inherits Window {
     }
     in-out property <string> body;
     /// What a screen reader says about the selected picture.
+    in-out property <string> object-name;
     in-out property <string> description;
+    in property <bool> description-rtl;
+    in property <bool> decorative;
+    private property <int> focus-name;
+    callback rename-object(string);
+    callback mark-decorative(bool);
     property <string> kept-kind: selection.kept == Kept.chart ? (ui-rtl ? "مخطط بياني" : "Chart")
         : selection.kept == Kept.diagram ? (ui-rtl ? "رسم تخطيطي" : "Diagram")
         : selection.kept == Kept.media ? (ui-rtl ? "صوت أو فيديو" : "Sound or video")
@@ -733,7 +746,7 @@ export component EditorWindow inherits Window {
             root.geo-h-focused = false;
             root.geo-angle-focused = false;
         }
-        if !root.selection.writable && !root.selection.picture {
+        if !root.selection.writable && root.selection.objects != 1 {
             root.body-focused = false;
         }
         if !root.selection.table || root.selection.several { root.table-focused = false; }
@@ -830,6 +843,10 @@ export component EditorWindow inherits Window {
     pure callback default-save-target(bool) -> string;
     pure callback thumbnail(int) -> image;
     pure callback hidden(int) -> bool;
+    pure callback has-effects(int) -> bool;
+    public pure function effect-label(index: int) -> string {
+        return root.has-effects(index) ? (root.ui-rtl ? "انتقال أو حركة" : "Transition or animation") : "";
+    }
 
     private property <bool> grid;
     in-out property <int> zoom: 100;
@@ -857,6 +874,16 @@ export component EditorWindow inherits Window {
     private property <bool> asking: reducing || about-open || link != "";
     /// What a save leaves out of the opened file, one kind a line.
     pure callback save-losses(bool) -> string;
+    pure callback odp-losses(string, bool) -> string;
+    private property <string> pending-odp;
+    function check-odp(path: string) -> bool {
+        if exporting { return false; }
+        let warning = root.odp-losses(path, root.ui-rtl);
+        if warning == "" || warning == root.agreed { return false; }
+        root.pending-odp = path;
+        root.losing = warning;
+        return true;
+    }
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
@@ -1076,6 +1103,7 @@ export component EditorWindow inherits Window {
         if root.read-only { root.closing = false; root.read-only-notice = true; return; }
         if !flush() { root.closing = false; return; }
         exporting = export-copy;
+        root.pending-odp = "";
         picking = 0;
         root.losing = root.save-losses(root.ui-rtl);
         if root.losing == "" { root.ask-name(); }
@@ -1117,8 +1145,9 @@ export component EditorWindow inherits Window {
             root.ask-again("");
             return;
         }
+        if root.check-odp(path) { return; }
         // The presentation can change while that window is open.
-        root.losing = root.save-losses(root.ui-rtl);
+        root.losing = root.odp-losses(path, root.ui-rtl) != "" ? "" : root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
         root.losing = "";
         if root.save-over(path, export-copy) && !export-copy {
@@ -1144,6 +1173,7 @@ export component EditorWindow inherits Window {
             if use-picture(target.text, picking == 2) { cancel-dialog(); }
             return;
         }
+        if root.check-odp(target.text) { return; }
         if save-to(target.text, exporting) {
             if !exporting { root.saved-as(target.text); }
             writing = false; keys.focus();
@@ -1235,6 +1265,33 @@ export component EditorWindow inherits Window {
         { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
         { id: 146, ar: "توزيع", en: "Distribute", keys: "" },
         { id: 75, ar: "ضبط", en: "Justify", keys: "Ctrl+J" },
+        { id: 163, ar: "يتوسطه خط مزدوج", en: "Double strikethrough", keys: "" },
+        { id: 164, ar: "يتوسطه خط واحد", en: "Single strikethrough", keys: "" },
+        { id: 165, ar: "عرض بأحرف كبيرة", en: "Display all caps", keys: "" },
+        { id: 166, ar: "عرض بأحرف كبيرة مصغرة", en: "Display small caps", keys: "" },
+        { id: 167, ar: "عرض حالة الأحرف الأصلية", en: "Display original case", keys: "" },
+        { id: 168, ar: "تسطير أحمر", en: "Red underline", keys: "" },
+        { id: 169, ar: "تسطير أزرق", en: "Blue underline", keys: "" },
+        { id: 170, ar: "تسطير بلون النص", en: "Underline in text colour", keys: "" },
+        { id: 171, ar: "سمك التسطير نقطتان", en: "Underline width 2 pt", keys: "" },
+        { id: 172, ar: "سمك التسطير التلقائي", en: "Automatic underline width", keys: "" },
+        { id: 173, ar: "تسطير مفرد", en: "Single underline", keys: "" },
+        { id: 174, ar: "تسطير الكلمات فقط", en: "Words only underline", keys: "" },
+        { id: 175, ar: "تسطير مزدوج", en: "Double underline", keys: "" },
+        { id: 176, ar: "تسطير سميك", en: "Heavy underline", keys: "" },
+        { id: 177, ar: "تسطير منقط", en: "Dotted underline", keys: "" },
+        { id: 178, ar: "تسطير منقط سميك", en: "Heavy dotted underline", keys: "" },
+        { id: 179, ar: "تسطير متقطع", en: "Dashed underline", keys: "" },
+        { id: 180, ar: "تسطير متقطع سميك", en: "Heavy dashed underline", keys: "" },
+        { id: 181, ar: "تسطير شرطات طويلة", en: "Long dashed underline", keys: "" },
+        { id: 182, ar: "تسطير شرطات طويلة سميكة", en: "Heavy long dashed underline", keys: "" },
+        { id: 183, ar: "تسطير نقطة وشرطة", en: "Dot dash underline", keys: "" },
+        { id: 184, ar: "تسطير نقطة وشرطة سميكة", en: "Heavy dot dash underline", keys: "" },
+        { id: 185, ar: "تسطير نقطتان وشرطة", en: "Dot dot dash underline", keys: "" },
+        { id: 186, ar: "تسطير نقطتان وشرطة سميكة", en: "Heavy dot dot dash underline", keys: "" },
+        { id: 187, ar: "تسطير متموج", en: "Wavy underline", keys: "" },
+        { id: 188, ar: "تسطير متموج سميك", en: "Heavy wavy underline", keys: "" },
+        { id: 189, ar: "تسطير متموج مزدوج", en: "Double wavy underline", keys: "" },
         { id: 76, ar: "يتوسطه خط", en: "Strikethrough", keys: "" },
         { id: 77, ar: "لون نص آخر", en: "More text colors", keys: "" },
         { id: 78, ar: "لون تمييز آخر", en: "More highlight colors", keys: "" },
@@ -1388,6 +1445,33 @@ export component EditorWindow inherits Window {
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 74 { toggle-page(); resume(); }
         else if id == 146 { format(Command.distribute); }
+        else if id == 163 { format(Command.double-strike); }
+        else if id == 164 { format(Command.single-strike); }
+        else if id == 165 { format(Command.all-caps); }
+        else if id == 166 { format(Command.small-caps); }
+        else if id == 167 { format(Command.original-caps); }
+        else if id == 168 { format(Command.underline-red); }
+        else if id == 169 { format(Command.underline-blue); }
+        else if id == 170 { format(Command.underline-auto); }
+        else if id == 171 { format(Command.underline-thick); }
+        else if id == 172 { format(Command.underline-normal); }
+        else if id == 173 { format(Command.underline-single); }
+        else if id == 174 { format(Command.underline-words-only); }
+        else if id == 175 { format(Command.underline-double); }
+        else if id == 176 { format(Command.underline-heavy); }
+        else if id == 177 { format(Command.underline-dotted); }
+        else if id == 178 { format(Command.underline-heavy-dotted); }
+        else if id == 179 { format(Command.underline-dashed); }
+        else if id == 180 { format(Command.underline-heavy-dashed); }
+        else if id == 181 { format(Command.underline-long-dashed); }
+        else if id == 182 { format(Command.underline-heavy-long-dashed); }
+        else if id == 183 { format(Command.underline-dot-dash); }
+        else if id == 184 { format(Command.underline-heavy-dot-dash); }
+        else if id == 185 { format(Command.underline-dot-dot-dash); }
+        else if id == 186 { format(Command.underline-heavy-dot-dot-dash); }
+        else if id == 187 { format(Command.underline-wavy); }
+        else if id == 188 { format(Command.underline-heavy-wavy); }
+        else if id == 189 { format(Command.underline-double-wavy); }
         else if id == 75 { format(Command.justify); } else if id == 76 { format(Command.strikethrough); }
         else if id == 77 { choose-colour("ink"); } else if id == 78 { choose-colour("highlight"); }
         else if id == 79 { choose-colour("fill"); } else if id == 80 { choose-colour("stroke"); }
@@ -1597,6 +1681,14 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
+                if e.text == Key.F8 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift
+                    && !root.locked && root.selection.objects == 1 {
+                    root.end-writing();
+                    root.inspector-open = true;
+                    inspect.content-y = min(0px, inspect.visible-height - inspect.content-height);
+                    root.focus-name += 1;
+                    return accept;
+                }
                 if keys.has-focus && root.selection.table && !root.selection.several && !root.locked && e.modifiers.control && e.modifiers.alt && !e.modifiers.shift {
                     if Letters.key(e.text) == "m" { if !e.repeat { root.run(Command.merge-cells); } return accept; }
                     if Letters.key(e.text) == "s" { if !e.repeat { root.run(Command.split-cell); } return accept; }
@@ -2015,6 +2107,13 @@ export component EditorWindow inherits Window {
                                                 horizontal-alignment: center; vertical-alignment: center; }
                                             if skipped: VerticalLayout { alignment: center; StateIcon { state: StateKind.custom; icon: SlideIcons.hide; color: Tokens.ink-body; text: root.ui-rtl ? "مخفية في العرض" : "Hidden in the show"; } }
                                         }
+                                    }
+                                    if root.effect-label(i) != "": Text {
+                                        x: root.ui-rtl ? parent.width + 1px : -27px; y: 28px;
+                                        width: 26px; height: 18px; horizontal-alignment: center;
+                                        text: "★"; font-size: 13px; color: Tokens.accent;
+                                        accessible-role: text;
+                                        accessible-label: (root.ui-rtl ? "الشريحة " : "Slide ") + (i + 1) + ", " + root.effect-label(i);
                                     }
                                     thumb-tap := TouchArea {
                                     property <bool> range;
@@ -2880,9 +2979,6 @@ export component EditorWindow inherits Window {
                                                 draft(t) => { return root.draft(Geometry.crop-bottom, t); }
                                                 finish(id) => { root.finish(id); } }
                                         }
-                                    Caption { text: root.ui-rtl ? "الوصف" : "Description"; }
-                                    Memo { height: 76px; value <=> root.description; name: root.ui-rtl ? "وصف الصورة" : "Picture description"; enabled: !root.locked;
-                                        focus-changed(f) => { root.body-focused = f; } edited(t) => { root.describe(t); } }
                                     Caption { text: root.ui-rtl ? "ضبط الصورة" : "Adjust picture"; }
                                     for setting in [
                                         { field: Geometry.brightness, en: "Brightness", ar: "السطوع", value: root.selection.brightness },
@@ -3154,6 +3250,28 @@ export component EditorWindow inherits Window {
                                         colour: root.paper; listed: papers.listed; more => { root.choose-colour("background"); } }
                                     papers := Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
                                 }
+                                if root.selection.objects == 1: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.ui-rtl ? "اسم العنصر" : "Object name"; }
+                                    Memo { height: 36px; value <=> root.object-name; again: root.focus-name;
+                                        name: root.ui-rtl ? "اسم العنصر" : "Object name"; enabled: !root.locked;
+                                        focus-changed(f) => { if f { root.end-writing(); } root.body-focused = f; }
+                                        edited(t) => { root.rename-object(t); }
+                                    }
+                                    Caption { text: root.ui-rtl ? "النص البديل" : "Alt text"; }
+                                    Memo { height: 66px; value <=> root.description; rtl: root.description-rtl;
+                                        name: root.ui-rtl ? "النص البديل" : "Alt text"; enabled: !root.locked;
+                                        details: root.description == "" ? "" : root.description-rtl
+                                            ? (root.ui-rtl ? "العربية، من اليمين إلى اليسار" : "Arabic, right to left")
+                                            : (root.ui-rtl ? "من اليسار إلى اليمين" : "Left to right");
+                                        focus-changed(f) => { if f { root.end-writing(); } root.body-focused = f; }
+                                        edited(t) => { root.describe(t); }
+                                    }
+                                    CheckBox { text: root.ui-rtl ? "وضع علامة كزخرفة" : "Mark as decorative";
+                                        enabled: !root.locked; checked: root.decorative;
+                                        toggled => { root.mark-decorative(self.checked); }
+                                    }
+                                }
                             }
                         }
                     }
@@ -3161,6 +3279,8 @@ export component EditorWindow inherits Window {
                 Strip {
                     y: parent.height - 32px; height: 32px; inset: 14px; distribute: true;
                     Text { text: root.ui-rtl ? "الشريحة " + (root.current + 1) + " من " + root.count : "Slide " + (root.current + 1) + " of " + root.count;
+                        accessible-role: text;
+                        accessible-label: self.text + (root.effect-label(root.current) == "" ? "" : ", " + root.effect-label(root.current));
                         font-size: 13px; color: Tokens.ink-body; }
                     if root.comment-count > 0: Dot {}
                     if root.comment-count > 0: Text {
@@ -3207,7 +3327,7 @@ export component EditorWindow inherits Window {
                             text: root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
-                                : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
+                                : (root.ui-rtl ? "حفظ باسم ‎.pptx أو OpenDocument ‎.odp" : "Save as .pptx or OpenDocument .odp");
                             color: Tokens.ink; font-size: 13.5px; font-weight: 600;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }
@@ -3216,7 +3336,7 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := Typing { x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := Typing { accessible-label: root.ui-rtl ? "مسار الملف" : "File path"; accessible-description: root.picking == 0 && !root.exporting ? (root.ui-rtl ? "عرض PowerPoint أو OpenDocument" : "PowerPoint or OpenDocument Presentation") : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
                         }
                         Strip {
@@ -3235,8 +3355,19 @@ export component EditorWindow inherits Window {
             if root.losing != "": LossDialog {
                 y: 0px; height: parent.height;
                 text: root.losing;
-                copy => { root.ask-name(); }
-                dismissed => { root.losing = ""; root.closing = false; keys.focus(); }
+                copy => {
+                    if root.pending-odp == "" { root.ask-name(); return; }
+                    let path = root.pending-odp;
+                    root.pending-odp = "";
+                    root.agreed = root.losing;
+                    root.losing = "";
+                    if root.writing { root.submit(); }
+                    else { root.place-chosen(path, false); }
+                }
+                dismissed => {
+                    root.pending-odp = ""; root.losing = ""; root.closing = false;
+                    if root.writing { target.focus(); } else { keys.focus(); }
+                }
             }
             if root.colouring != "": ColourDialog {
                 y: 0px; height: parent.height;
