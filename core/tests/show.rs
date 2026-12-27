@@ -595,6 +595,7 @@ fn motion_history_round_trip_and_clear() {
             phase,
             start: phase,
             ms: 1000,
+            ..Default::default()
         })
         .collect();
     session.set_effects(0, effects.clone()).unwrap();
@@ -616,7 +617,7 @@ fn motion_history_round_trip_and_clear() {
                 0,
                 vec![Effect {
                     target: u64::MAX,
-                    ..effects[0]
+                    ..effects[0].clone()
                 }]
             )
             .is_err()
@@ -651,4 +652,273 @@ fn odp_preserves_push_direction_and_speed() {
     let deck = open(&bytes).unwrap();
     let (again, _) = DeckSession::import(&deck, |_| panic!("blank page became a picture")).unwrap();
     assert_eq!(again.slides()[0].motion.transition, transition);
+}
+
+#[test]
+fn arabic_builds_paths_and_click_triggers_round_trip_independently() {
+    use shara2e7_core::edit::{Effect, Transition};
+    let mut page = animated();
+    page.objects = page
+        .objects
+        .replace("Box 2", "السَّلَامُ عليكم")
+        .replace("en-US", "ar-SA");
+    let mut session = read(&file(&[page, morph()]));
+    let ids: Vec<_> = session.slides()[0]
+        .elements
+        .iter()
+        .map(|el| el.id)
+        .collect();
+    let effects = vec![
+        Effect {
+            target: ids[0],
+            kind: 1,
+            delivery: 2,
+            ms: 1400,
+            delay: 125,
+            ..Default::default()
+        },
+        Effect {
+            target: ids[1],
+            kind: 5,
+            phase: 1,
+            path: Effect::PATHS[1].into(),
+            trigger: Some(ids[2]),
+            ms: 800,
+            delay: 50,
+            ..Default::default()
+        },
+        Effect {
+            target: ids[2],
+            kind: 1,
+            start: 1,
+            delivery: 1,
+            ms: 500,
+            ..Default::default()
+        },
+        Effect {
+            target: ids[0],
+            kind: 1,
+            phase: 2,
+            start: 2,
+            ms: 450,
+            delay: 250,
+            ..Default::default()
+        },
+    ];
+    session.set_effects(0, effects.clone()).unwrap();
+    session.paint_animations(0, ids[0], ids[1]).unwrap();
+    assert_eq!(
+        session.slides()[0]
+            .motion
+            .effects
+            .iter()
+            .filter(|e| e.target == ids[1])
+            .count(),
+        2
+    );
+    assert!(session.undo());
+    assert_eq!(session.slides()[0].motion.effects, effects);
+    session
+        .set_transition(
+            0,
+            Transition {
+                kind: 6,
+                ms: 1300,
+                direction: 0,
+            },
+            false,
+        )
+        .unwrap();
+    let saved = save("arabic-trigger-motion.pptx", &session);
+    let xml = &slides(&saved)[0].1;
+    sound(xml);
+    for mark in [
+        "<p:animMotion",
+        "interactiveSeq",
+        r#"evt="onClick""#,
+        r#"spid="4""#,
+        r#"delay="125""#,
+        r#"<p:iterate type="wd""#,
+        r#"build="p""#,
+        "<p159:morph",
+        "<mc:Fallback>",
+        r#"advClick="0""#,
+        "<p:sndAc>",
+    ] {
+        assert!(xml.contains(mark), "{mark}");
+    }
+    assert!(!xml.contains(r#"type="lt""#));
+    let deck = open(&zip_up(&saved)).unwrap();
+    let motion = deck.motion(0);
+    assert_eq!(motion.transition.kind, 6);
+    assert_eq!(
+        motion
+            .effects
+            .iter()
+            .map(|e| (e.target, e.trigger, e.start, e.delivery, e.ms, e.delay))
+            .collect::<Vec<_>>(),
+        [
+            (2, None, 0, 2, 1400, 125),
+            (3, Some(4), 0, 0, 800, 50),
+            (4, None, 1, 1, 500, 0),
+            (2, None, 2, 0, 450, 250)
+        ]
+    );
+    let page = deck.slide(0).unwrap();
+    let sample = |p| motion.sample(&page, &[Some(p)]).page.items;
+    assert_eq!(sample(0.1), sample(0.45));
+    assert_ne!(sample(0.45), sample(0.85));
+    let mut again = read(&saved);
+    assert_eq!(again.slides()[0].motion.effects[1].path, Effect::PATHS[1]);
+    let i = again.duplicate_slide(0).unwrap();
+    let copy = &again.slides()[i];
+    assert_eq!(copy.motion.effects[1].trigger, Some(copy.elements[2].id));
+    let trigger = copy.elements[2].id;
+    again.delete_element(i, trigger).unwrap();
+    assert!(
+        !again
+            .to_deck()
+            .unwrap()
+            .motion(i)
+            .effects
+            .iter()
+            .any(|e| e.trigger.is_some())
+    );
+}
+
+#[test]
+fn zoom_objects_use_real_presentation_ids_and_retarget_after_reopen() {
+    use shara2e7_core::edit::{Picture, ZoomKind};
+    let mut s = read(&file(&[morph(), vortex(), animated(), morph()]));
+    let picture = || Picture::read(&samples::png(17)).unwrap();
+    for (kind, to) in [
+        (ZoomKind::Slide, 3),
+        (ZoomKind::Section, 2),
+        (ZoomKind::Summary, 2),
+    ] {
+        s.set_zoom(0, None, kind, to, true, picture()).unwrap();
+    }
+    let saved = save("slide-section-summary-zoom.pptx", &s);
+    let xml = &slides(&saved)[0].1;
+    for mark in [
+        r#"<pslz:sldZmObj sldId="304""#,
+        "<psez:sectionZmObj",
+        "<psuz:summaryZmObj",
+        "<psuz:fixedLayout/>",
+        r#"returnToParent="1""#,
+        "<p:grpSp>",
+        "ppaction://hlinksldjump",
+    ] {
+        assert!(xml.contains(mark), "{mark}");
+    }
+    let deck = open(&zip_up(&saved)).unwrap();
+    let page = deck.slide(0).unwrap();
+    let motion = deck.motion(0);
+    assert_eq!(motion.zooms.len(), 3);
+    for z in &motion.zooms {
+        assert!(page.shape_items.iter().any(|shape| shape.id == z.object));
+    }
+    assert_eq!(motion.zooms[1].span, 2);
+    let mut again = read(&saved);
+    let tile = again.slides()[0].motion.zooms[0].object;
+    assert_eq!(
+        again.slides()[0].motion.zooms[0].destination,
+        again.slides()[3].id
+    );
+    again
+        .set_zoom(0, Some(tile), ZoomKind::Slide, 1, false, picture())
+        .unwrap();
+    assert!(again.undo());
+    assert_eq!(
+        again.slides()[0].motion.zooms[0].destination,
+        again.slides()[3].id
+    );
+    assert!(again.redo());
+    again.move_slide(1, 3).unwrap();
+    let updated = again.to_deck().unwrap().motion(0);
+    let z = updated
+        .zooms
+        .iter()
+        .find(|z| z.kind == ZoomKind::Slide)
+        .unwrap();
+    assert_eq!(z.destination, 3);
+    assert!(!z.return_to_parent);
+}
+
+#[test]
+fn a_native_summary_can_edit_one_destination_without_replacing_its_siblings() {
+    use shara2e7_core::edit::{Picture, ZoomKind};
+    let mut s = read(&file(&[morph(), vortex(), animated(), morph()]));
+    s.set_zoom(
+        1,
+        None,
+        ZoomKind::Summary,
+        2,
+        true,
+        Picture::read(&samples::png(42)).unwrap(),
+    )
+    .unwrap();
+    let mut parts = unzip(&write_pptx_bytes(&s).unwrap());
+    let (path, xml) = &slides(&parts)[1];
+    let start = xml.find("<psuz:summaryZmObj ").unwrap();
+    let end = xml.find("<psuz:fixedLayout").unwrap();
+    let second = xml[start..end].replace("4000-8000", "4000-8001");
+    let mut xml = xml.clone();
+    xml.insert_str(end, &second);
+    let start = xml.find("<p:pic>").unwrap();
+    let end = xml.find("</p:pic>").unwrap() + "</p:pic>".len();
+    let pic = &xml[start..end];
+    let id = pic
+        .split_once("<p:cNvPr id=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let copy = pic.replace(&format!("id=\"{id}\""), "id=\"700\"");
+    xml.insert_str(end, &copy);
+    parts.insert(path.clone(), xml.into_bytes());
+    let mut s = read(&parts);
+    let tile = s.slides()[1].motion.zooms[0].object;
+    s.edit_summary_tile(1, tile, 1, 0, false).unwrap();
+    let deck = s.to_deck().unwrap();
+    let zooms = deck.motion(1).zooms;
+    assert_eq!(zooms.len(), 2);
+    assert_eq!((zooms[0].destination, zooms[0].return_to_parent), (2, true));
+    assert_eq!(
+        (zooms[1].destination, zooms[1].return_to_parent),
+        (0, false)
+    );
+    assert_eq!(zooms[0].object, zooms[1].object);
+}
+
+#[test]
+fn morph_prefers_explicit_names_and_aligns_rotated_objects() {
+    use shara2e7_core::Item;
+    let named = |id, x, w, angle| Page {
+        objects: shape(
+            id,
+            [x, 20, w, 80],
+            r#"<a:solidFill><a:srgbClr val="336699"/></a:solidFill>"#,
+            "",
+        )
+        .replace(&format!("Shape {id}"), "!!title")
+        .replace("<a:xfrm>", &format!(r#"<a:xfrm rot="{angle}">"#)),
+        ..Default::default()
+    };
+    let deck = open(&zip_up(&file(&[
+        named(2, 20, 80, 0),
+        named(8, 300, 160, 5400000),
+    ])))
+    .unwrap();
+    let a = deck.slide(0).unwrap();
+    let b = deck.slide(1).unwrap();
+    let mid = a.morph_towards(&b, 0.5);
+    let Item::Group { transform, .. } = &mid.page.items[mid.shape_items[0].items.start] else {
+        panic!("expected transformed matching object")
+    };
+    let mut center = shara2e7_core::usvg::tiny_skia_path::Point::from_xy(60., 60.);
+    transform.map_point(&mut center);
+    assert!((center.x - 220.).abs() < 0.01 && (center.y - 60.).abs() < 0.01);
+    assert!((transform.sx - 1.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
 }

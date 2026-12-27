@@ -74,6 +74,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | Keys | Action |
 |---|---|
 | <kbd>Ctrl+Shift+F5</kbd> | Open transitions and animations |
+| <kbd>Alt+Up</kbd> / <kbd>Alt+Down</kbd> | Move the selected animation earlier or later in the timing pane |
 | <kbd>F5</kbd> | Present from the beginning |
 | <kbd>Shift+F5</kbd> | Present from the current slide |
 | <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Page Down</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd> | Next slide |

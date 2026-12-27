@@ -211,11 +211,7 @@ impl crate::edit::DeckSession {
         if slide.fade
             || slide.motion.transition.kind != 0
             || (slide.motion.changed_effects
-                && slide
-                    .motion
-                    .effects
-                    .iter()
-                    .any(|e| slide.elements.iter().any(|el| el.id == e.target)))
+                && slide.motion.effects.iter().any(|e| e.on_slide(slide)))
             || slide.advance_ms.is_some()
         {
             return true;
@@ -350,7 +346,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transition {
-    /// None, fade, push, wipe, split, cut.
+    /// None, fade, push, wipe, split, cut, morph, vortex, prism.
     pub kind: u8,
     /// Left, right, up, down.
     pub direction: u8,
@@ -411,29 +407,50 @@ impl Transition {
     }
 
     pub(crate) fn valid(self) -> bool {
-        self.kind <= 5 && self.direction < 4 && (1..=60000).contains(&self.ms)
+        self.kind <= 8 && self.direction < 4 && (1..=60000).contains(&self.ms)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Effect {
     pub target: u64,
-    /// Appear, fade, fly, wipe, zoom.
+    /// Appear, fade, fly, wipe, zoom, motion path.
     pub kind: u8,
-    /// Entrance, emphasis, exit.
+    /// Entrance, emphasis, exit. Paths always move a visible object.
     pub phase: u8,
     /// Click, with previous, after previous.
     pub start: u8,
     pub ms: u32,
+    pub delay: u32,
+    /// All at once, paragraph, word. There is deliberately no letter mode.
+    pub delivery: u8,
+    pub trigger: Option<u64>,
+    /// PowerPoint coordinates are fractions of the slide, relative to the object.
+    pub path: String,
 }
 impl Effect {
-    pub(crate) fn valid(self) -> bool {
-        self.kind < 5 && self.phase < 3 && self.start < 3 && (1..=60000).contains(&self.ms)
+    pub(crate) fn valid(&self) -> bool {
+        self.kind <= 5
+            && self.phase < 3
+            && self.start < 3
+            && self.delivery < 3
+            && (1..=60000).contains(&self.ms)
+            && self.delay <= 60000
+            && if self.kind == 5 {
+                self.phase == 1 && self.delivery == 0 && self.points().is_some()
+            } else {
+                self.path.is_empty()
+            }
+    }
+    pub fn on_slide(&self, slide: &EditableSlide) -> bool {
+        let present = |id| slide.elements.iter().any(|el| el.id == id);
+        present(self.target) && self.trigger.is_none_or(present)
     }
 }
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Motion {
     pub transition: Transition,
     pub effects: Vec<Effect>,
+    pub zooms: Vec<crate::edit::Zoom>,
     pub(crate) changed_transition: bool,
     pub(crate) changed_effects: bool,
 }
@@ -443,33 +460,32 @@ impl Motion {
             .iter()
             .filter_map(|el| Some((el.origin.get()?.number.parse().ok()?, el.id)))
             .collect();
+        self.remap(&ids);
+    }
+    pub(crate) fn remap(&mut self, ids: &HashMap<u64, u64>) {
         self.effects.retain_mut(|e| {
-            if let Some(id) = ids.get(&e.target) {
-                e.target = *id;
-                true
-            } else {
-                false
+            let Some(id) = ids.get(&e.target) else {
+                return false;
+            };
+            e.target = *id;
+            if let Some(trigger) = &mut e.trigger {
+                let Some(mapped) = ids.get(trigger) else {
+                    return false;
+                };
+                *trigger = *mapped;
             }
+            true
+        });
+        self.zooms.retain_mut(|z| {
+            let Some(id) = ids.get(&z.object) else {
+                return false;
+            };
+            z.object = *id;
+            true
         });
     }
     pub fn frame(&self, page: &crate::Slide, step: usize) -> crate::Slide {
-        let mut frame = page.clone();
-        let mut visible = HashMap::new();
-        for (i, e) in self.effects.iter().enumerate() {
-            if e.phase != 1 {
-                let shown = visible.entry(e.target).or_insert(e.phase == 2);
-                if i < step {
-                    *shown = e.phase == 0;
-                }
-            }
-        }
-        for (id, range) in page.shape_items.iter().rev() {
-            if visible.get(id) == Some(&false) {
-                frame.page.items.drain(range.clone());
-            }
-        }
-        frame.shape_items.clear();
-        frame
+        self.sample(page, &vec![Some(1.); step.min(self.effects.len())])
     }
 }
 impl Deck {
@@ -479,7 +495,9 @@ impl Deck {
                 return None;
             };
             let doc = parse(src.parts(), src.slides.get(i)?.as_ref()?).ok()?;
-            Some(read_motion(doc.root_element()))
+            let mut motion = read_motion(doc.root_element());
+            motion.zooms = super::zoom::read(doc.root_element(), src.parts());
+            Some(motion)
         };
         read().unwrap_or_default()
     }
@@ -496,6 +514,9 @@ fn read_motion(root: N) -> Motion {
             "wipe" => 3,
             "split" => 4,
             "cut" => 5,
+            "morph" => 6,
+            "vortex" => 7,
+            "prism" => 8,
             _ => 1,
         };
         let direction = match (plain(n, "dir"), plain(n, "orient")) {
@@ -524,6 +545,13 @@ fn read_motion(root: N) -> Motion {
         return out;
     };
     let mut last = None;
+    let builds: HashMap<_, _> = timing
+        .child("bldLst")
+        .children()
+        .filter(|n| n.tag() == "bldP")
+        .map(|n| ((plain(n, "spid"), plain(n, "grpId")), plain(n, "build")))
+        .collect();
+    let mut order = Vec::new();
     for target in timing
         .descendants()
         .filter(|n| n.tag() == "spTgt")
@@ -563,9 +591,16 @@ fn read_motion(root: N) -> Motion {
             })
             .unwrap_or(target);
         let node = owner.unwrap_or(behavior);
+        let path = node
+            .descendants()
+            .take(128)
+            .find(|n| n.tag() == "animMotion")
+            .map(|n| plain(n, "path"))
+            .filter(|p| p.len() <= 4096)
+            .unwrap_or_default();
         let phase = match plain(node, "presetClass") {
+            "path" | "emph" => 1,
             "exit" => 2,
-            "emph" => 1,
             _ if plain(behavior, "transition") == "out" => 2,
             _ => 0,
         };
@@ -575,7 +610,9 @@ fn read_motion(root: N) -> Motion {
             _ => 0,
         };
         let kind = match plain(node, "presetID") {
+            _ if !path.is_empty() => 5,
             "1" => 0,
+            "10" => 1,
             "2" => 2,
             "22" => 3,
             "23" => 4,
@@ -595,15 +632,60 @@ fn read_motion(root: N) -> Motion {
             .max()
             .unwrap_or(500)
             .clamp(1, 60000);
-        out.effects.push(Effect {
+        let trigger = target
+            .ancestors()
+            .filter(|p| p.tag() == "cTn")
+            .find_map(|parent| {
+                let start = parent.child("stCondLst");
+                start
+                    .children()
+                    .filter(|n| n.tag() == "cond" && plain(*n, "evt") == "onClick")
+                    .find_map(|n| plain(n.child("tgtEl").child("spTgt"), "spid").parse().ok())
+            });
+        let delay = plain(node.child("stCondLst").child("cond"), "delay")
+            .parse::<u32>()
+            .unwrap_or(0)
+            .min(60000);
+        let group = plain(node, "grpId");
+        let build = builds.get(&(plain(target, "spid"), group));
+        let delivery = match plain(node.child("iterate"), "type") {
+            "wd" | "lt" => 2,
+            "el" if node.child("iterate").is_element() => 1,
+            _ if build == Some(&"p") || target.child("txEl").child("pRg").is_element() => 1,
+            _ => 0,
+        };
+        let mut effect = Effect {
             target: id,
             kind,
             phase,
             start,
             ms,
-        });
+            delay,
+            trigger,
+            delivery,
+            path: path.to_owned(),
+        };
+        if effect.kind == 5 {
+            effect.phase = 1;
+            effect.delivery = 0;
+            if effect.points().is_none() {
+                effect.path.clear();
+                effect.kind = 2;
+            }
+        }
+        order.push(group.parse::<usize>().ok());
+        out.effects.push(effect);
         if out.effects.len() == 1024 {
             break;
+        }
+    }
+    // Interactive sequences live outside mainSeq. Our group numbers retain
+    // the pane order across that split without reordering foreign builds.
+    if order.iter().all(Option::is_some) && order.contains(&Some(0)) {
+        let mut indexed: Vec<_> = order.into_iter().zip(out.effects.iter().cloned()).collect();
+        indexed.sort_by_key(|(g, _)| *g);
+        if indexed.iter().enumerate().all(|(i, (g, _))| *g == Some(i)) {
+            out.effects = indexed.into_iter().map(|(_, e)| e).collect();
         }
     }
     out
@@ -639,6 +721,9 @@ pub(super) fn transition_xml(slide: &EditableSlide) -> String {
             }
         ),
         5 => "<p:cut/>".into(),
+        6 => r#"<p159:morph option="byObject"/>"#.into(),
+        7 => format!(r#"<p14:vortex dir="{d}"/>"#),
+        8 => format!(r#"<p14:prism dir="{d}"/>"#),
         _ => "<p:fade/>".into(),
     };
     let speed = if t.ms < 750 {
@@ -648,70 +733,191 @@ pub(super) fn transition_xml(slide: &EditableSlide) -> String {
     } else {
         "slow"
     };
+    if t.kind >= 6 {
+        let requires = if t.kind == 6 { "p159" } else { "p14" };
+        return format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main"><mc:Choice Requires="{requires}"><p:transition spd="{speed}" p14:dur="{}"{time}>{effect}</p:transition></mc:Choice><mc:Fallback><p:transition spd="{speed}"{time}><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>"#,
+            t.ms
+        );
+    }
     format!(
         r#"<p:transition xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="p14" spd="{speed}" p14:dur="{}"{time}>{effect}</p:transition>"#,
         t.ms
     )
 }
-pub(super) fn effects_xml(slide: &EditableSlide, numbers: &HashMap<u64, String>) -> String {
-    let mut body = String::new();
-    let mut previous = None;
-    for e in &slide.motion.effects {
-        let Some(el) = slide.elements.iter().find(|el| el.id == e.target) else {
-            continue;
+fn action(
+    e: &Effect,
+    id: u32,
+    n: usize,
+    group: usize,
+    el: &SlideElement,
+    condition: &str,
+    builds: &mut String,
+) -> String {
+    let path = e.kind == 5;
+    let class = if path {
+        "path"
+    } else {
+        ["entr", "emph", "exit"][e.phase as usize]
+    };
+    let start = ["clickEffect", "withEffect", "afterEffect"][e.start as usize];
+    let preset = [1, 10, 2, 22, 23, 0][e.kind as usize];
+    let dir = if e.phase == 2 { "out" } else { "in" };
+    let mut iterate = String::new();
+    let mut target = String::new();
+    let mut ms = e.ms;
+    if let crate::edit::ElementKind::Shape { paragraphs, .. } = &el.kind
+        && e.delivery != 0
+        && !paragraphs.is_empty()
+    {
+        let last = paragraphs.len() - 1;
+        let (build, unit, count) = if e.delivery == 2 {
+            (
+                "allAtOnce",
+                "wd",
+                paragraphs
+                    .iter()
+                    .map(|p| p.plain_text().split_whitespace().count())
+                    .sum::<usize>(),
+            )
+        } else {
+            ("p", "el", paragraphs.len())
         };
-        let Some(id) = numbers
-            .get(&el.id)
-            .or_else(|| el.origin.get().map(|o| &o.number))
-            .and_then(|v| v.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let class = ["entr", "emph", "exit"][e.phase as usize];
-        let start = ["clickEffect", "withEffect", "afterEffect"][e.start as usize];
-        let preset = [1, 10, 2, 22, 23][e.kind as usize];
+        ms = (ms / count.max(1) as u32).max(1);
+        builds.push_str(&format!(
+            r#"<p:bldP spid="{id}" grpId="{group}" build="{build}" animBg="1"/>"#
+        ));
+        target = format!(r#"<p:txEl><p:pRg st="0" end="{last}"/></p:txEl>"#);
+        iterate = format!(r#"<p:iterate type="{unit}"><p:tmAbs val="{ms}"/></p:iterate>"#);
+    }
+    let attrs = if path {
+        "<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst>"
+    } else if e.kind == 0 && e.phase != 1 {
+        "<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>"
+    } else {
+        ""
+    };
+    let reverse = if !path && e.phase == 1 {
+        ms = ms.div_ceil(2);
+        r#" autoRev="1""#
+    } else {
+        ""
+    };
+    let bhvr = format!(
+        r#"<p:cBhvr><p:cTn id="{}" dur="{ms}" fill="hold"{reverse}/><p:tgtEl><p:spTgt spid="{id}">{target}</p:spTgt></p:tgtEl>{attrs}</p:cBhvr>"#,
+        n + 1
+    );
+    let behavior = if path {
+        format!(
+            r#"<p:animMotion origin="layout" path="{}" pathEditMode="relative">{bhvr}</p:animMotion>"#,
+            super::patch::escape_attr(&e.path)
+        )
+    } else if e.phase == 1 {
+        format!(r#"<p:animScale>{bhvr}<p:by x="115000" y="115000"/></p:animScale>"#)
+    } else if e.kind == 0 {
+        let value = if e.phase == 2 { "hidden" } else { "visible" };
+        format!(r#"<p:set>{bhvr}<p:to><p:strVal val="{value}"/></p:to></p:set>"#)
+    } else {
         let filter =
             ["fade", "fade", "slide(fromLeft)", "wipe(right)", "zoom(in)"][e.kind as usize];
-        let dir = if e.phase == 2 { "out" } else { "in" };
-        let n = previous.map_or(5, |id: usize| id + 4);
-        let group = previous.is_none() || e.start == 0;
-        if group {
-            if previous.is_some() {
-                body.push_str("</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
-            }
-            let delay = if e.start == 0 { "indefinite" } else { "0" };
-            body.push_str(&format!(r#"<p:par><p:cTn id="{}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>"#,n-2,n-1));
-        }
-        let condition = match e.start {
-            2 if previous.is_some() => format!(
-                r#"<p:cond evt="onEnd" delay="0"><p:tn val="{}"/></p:cond>"#,
-                n - 4
-            ),
-            _ => r#"<p:cond delay="0"/>"#.to_owned(),
-        };
-        previous = Some(n);
-        let ms = e.ms;
-        let bhvr = format!(
-            r#"<p:cBhvr><p:cTn id="{}" dur="{ms}" fill="hold"/><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cBhvr>"#,
-            n + 1
-        );
-        let action = if e.phase == 1 {
-            format!(r#"<p:animScale>{bhvr}<p:by x="115000" y="115000"/></p:animScale>"#)
-        } else if e.kind == 0 {
-            let value = if e.phase == 2 { "hidden" } else { "visible" };
-            let bhvr=bhvr.replace("</p:cBhvr>","<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>");
-            format!(r#"<p:set>{bhvr}<p:to><p:strVal val="{value}"/></p:to></p:set>"#)
-        } else {
-            format!(r#"<p:animEffect transition="{dir}" filter="{filter}">{bhvr}</p:animEffect>"#)
-        };
-        body.push_str(&format!(r#"<p:par><p:cTn id="{n}" presetID="{preset}" presetClass="{class}" nodeType="{start}" fill="hold"><p:stCondLst>{condition}</p:stCondLst><p:childTnLst>{action}</p:childTnLst></p:cTn></p:par>"#));
-    }
-    if body.is_empty() {
-        return body;
-    }
-    body.push_str("</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
+        format!(r#"<p:animEffect transition="{dir}" filter="{filter}">{bhvr}</p:animEffect>"#)
+    };
     format!(
-        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{body}</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#
+        r#"<p:par><p:cTn id="{n}" dur="{}" presetID="{preset}" presetClass="{class}" grpId="{group}" nodeType="{start}" fill="hold"><p:stCondLst>{condition}</p:stCondLst>{iterate}<p:childTnLst>{behavior}</p:childTnLst></p:cTn></p:par>"#,
+        e.ms
+    )
+}
+
+pub(super) fn effects_xml(slide: &EditableSlide, numbers: &HashMap<u64, String>) -> String {
+    let objects: HashMap<_, _> = slide
+        .elements
+        .iter()
+        .filter_map(|el| {
+            let id = numbers
+                .get(&el.id)
+                .or_else(|| el.origin.get().map(|o| &o.number))?
+                .parse::<u32>()
+                .ok()?;
+            Some((el.id, (id, el)))
+        })
+        .collect();
+    let mut sequences: std::collections::BTreeMap<_, Vec<_>> = std::collections::BTreeMap::new();
+    let valid = slide.motion.effects.iter().filter_map(|e| {
+        let &(id, el) = objects.get(&e.target)?;
+        let trigger = match e.trigger {
+            Some(target) => Some(objects.get(&target)?.0),
+            None => None,
+        };
+        Some((trigger, e, id, el))
+    });
+    for (group, (trigger, e, id, el)) in valid.enumerate() {
+        sequences
+            .entry(trigger)
+            .or_default()
+            .push((e, id, el, group));
+    }
+    if sequences.is_empty() {
+        return String::new();
+    }
+    let mut body = String::new();
+    let mut builds = String::new();
+    let mut next = 2;
+    for (trigger, effects) in sequences {
+        let seq = next;
+        next += 1;
+        let (props, first, last) = if let Some(spid) = trigger {
+            let click = format!(
+                r#"<p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cond>"#
+            );
+            (
+                r#"restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq""#,
+                format!(
+                    r#"<p:stCondLst>{click}</p:stCondLst><p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync>"#
+                ),
+                format!("<p:nextCondLst>{click}</p:nextCondLst>"),
+            )
+        } else {
+            (r#"dur="indefinite" nodeType="mainSeq""#,String::new(),
+             r#"<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>"#.into())
+        };
+        body.push_str(&format!(
+            r#"<p:seq concurrent="1" nextAc="seek"><p:cTn id="{seq}" {props}>{first}<p:childTnLst>"#
+        ));
+        let mut previous = None;
+        for (e, id, el, group) in effects {
+            let new_group = previous.is_none() || e.start == 0;
+            if new_group {
+                if previous.is_some() {
+                    body.push_str("</p:childTnLst></p:cTn></p:par>");
+                }
+                let wait = if e.start == 0 && (trigger.is_none() || previous.is_some()) {
+                    "indefinite"
+                } else {
+                    "0"
+                };
+                body.push_str(&format!(r#"<p:par><p:cTn id="{next}" fill="hold"><p:stCondLst><p:cond delay="{wait}"/></p:stCondLst><p:childTnLst>"#));
+                next += 1;
+            }
+            let delay = e.delay;
+            let condition = if let Some(prev) = previous.filter(|_| !new_group) {
+                let evt = if e.start == 1 { "onBegin" } else { "onEnd" };
+                format!(r#"<p:cond evt="{evt}" delay="{delay}"><p:tn val="{prev}"/></p:cond>"#)
+            } else {
+                format!(r#"<p:cond delay="{delay}"/>"#)
+            };
+            body.push_str(&action(e, id, next, group, el, &condition, &mut builds));
+            previous = Some(next);
+            next += 2;
+        }
+        body.push_str(&format!(
+            "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>{last}</p:seq>"
+        ));
+    }
+    if !builds.is_empty() {
+        builds = format!("<p:bldLst>{builds}</p:bldLst>");
+    }
+    format!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>{body}</p:childTnLst></p:cTn></p:par></p:tnLst>{builds}</p:timing>"#
     )
 }
 pub(super) fn patch_motion(
@@ -726,7 +932,17 @@ pub(super) fn patch_motion(
         if nodes.peek().is_none() {
             patch.insert(root, &["timing", "extLst"], &xml);
         }
+        let mut replaced = None;
         for n in nodes {
+            let container = n
+                .ancestors()
+                .nth(2)
+                .filter(|c| c.tag() == "AlternateContent")
+                .unwrap_or(n);
+            if replaced == Some(container) {
+                continue;
+            }
+            replaced = Some(container);
             // Sound and mouse advance are independent of the visual choice.
             let mut replacement = xml.clone();
             let sound = n.child("sndAc");
@@ -735,15 +951,14 @@ pub(super) fn patch_motion(
                 replacement = "<p:transition></p:transition>".into();
             }
             if keep_click {
-                replacement =
-                    replacement.replacen("<p:transition", r#"<p:transition advClick="0""#, 1);
+                replacement = replacement.replace("<p:transition", r#"<p:transition advClick="0""#);
             }
             if sound.is_element() {
                 let raw = &n.document().input_text()[sound.range()];
                 replacement =
                     replacement.replace("</p:transition>", &format!("{raw}</p:transition>"));
             }
-            patch.replace(n.range(), replacement);
+            patch.replace(container.range(), replacement);
         }
     } else {
         timing(patch, root, slide.advance_ms);
