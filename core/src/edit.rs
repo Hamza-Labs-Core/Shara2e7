@@ -18,6 +18,7 @@ mod arrange;
 pub use appearance::*;
 mod case;
 mod cells;
+pub mod checker;
 mod find;
 mod flip;
 pub mod footer;
@@ -1113,6 +1114,7 @@ pub(crate) enum Starter {
 pub struct SlideElement {
     /// Placeholder role for starter shapes without an XML source.
     pub(crate) starter: Option<Starter>,
+    pub(crate) title: bool,
     pub(crate) footer: Option<footer::Slot>,
     pub(crate) appearance: Appearance,
     /// Endpoints use stable session IDs. The original preset allows lossless saves.
@@ -1974,6 +1976,7 @@ impl DeckSession {
         self.add(
             slide_index,
             SlideElement {
+                title: false,
                 footer: None,
                 id: 0,
                 bounds,
@@ -2495,6 +2498,7 @@ impl DeckSession {
         let content_w = (w - 2.0 * pad_x).max(64.0);
         let mut elements = Vec::new();
         let make_text = |id: u64, bounds: Box2, text: &str, size: f32, bold: bool| SlideElement {
+            title: false,
             footer: None,
             id,
             bounds,
@@ -2659,6 +2663,7 @@ impl DeckSession {
             }
         }
         for (index, el) in elements.iter_mut().enumerate() {
+            el.title = index == 0;
             el.starter = Some(match (layout, index) {
                 (SlideLayoutKind::Title, 0) => Starter::CenteredTitle,
                 (SlideLayoutKind::Title, _) => Starter::Subtitle,

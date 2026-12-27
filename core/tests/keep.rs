@@ -922,6 +922,7 @@ fn named_layout_creates_editable_placeholders_that_follow_the_master() {
     let i = s.add_from_layout(0, 0, true).unwrap();
     assert_eq!(s.slides()[i].elements.len(), 2);
     assert!(lines(&s, i, 0)[0].rtl);
+    assert!(s.slides()[i].elements[0].is_title());
     write_text(&mut s, i, 0, "New heading");
     let saved = save(&s);
     let xml = text(&saved, "ppt/slides/slide2.xml");
@@ -1029,6 +1030,15 @@ fn starter_titles_keep_their_role_when_copied_and_edited() {
     write_text(&mut s, i, 0, "Quarterly results");
     let title = s.slides()[i].elements[0].id;
     s.duplicate_elements(i, &[title]).unwrap();
+    assert!(s.slides()[i].elements[0].is_title());
+    assert_eq!(
+        s.slides()[i]
+            .elements
+            .iter()
+            .filter(|el| el.is_title())
+            .count(),
+        1
+    );
     let saved = save(&s);
     let xml = text(&saved, "ppt/slides/slide2.xml");
     assert_eq!(xml.matches(r#"<p:ph type="ctrTitle"/>"#).count(), 1);

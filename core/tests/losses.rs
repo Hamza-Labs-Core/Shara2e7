@@ -77,6 +77,34 @@ fn fallback_writes_back_the_placeholders_it_reports_as_kept() {
 }
 
 #[test]
+fn title_roles_survive_rebuilding_a_slide() {
+    for kind in ["title", "ctrTitle"] {
+        let package = Package::plain().swap(
+            S1,
+            r#"<p:ph type="ctrTitle"/>"#,
+            &format!(r#"<p:ph type="{kind}"/>"#),
+        );
+        let package = package.swap(
+            S3,
+            r#"name="Shape "#,
+            r#"descr="Diagram &amp; key" name="Overview "#,
+        );
+        let deck = package.import_apart();
+        let check_metadata = |session: &DeckSession| {
+            assert!(session.losses().is_empty());
+            assert!(session.slides()[0].elements[0].is_title());
+            let shape = &session.slides()[2].elements[0];
+            assert!(shape.object_name().starts_with("Overview "));
+            assert_eq!(shape.description(), "Diagram & key");
+        };
+        check_metadata(&deck);
+        let bytes = shara2e7_core::write::write_pptx_bytes(&deck).unwrap();
+        let rebuilt = Package::read(&bytes).import_apart();
+        check_metadata(&rebuilt);
+    }
+}
+
+#[test]
 fn each_kind_of_content_is_named_with_its_slide() {
     use LossKind::*;
     let p = Package::plain;
@@ -166,6 +194,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
             S1,
             r#"<p:ph type="ctrTitle"/>"#,
             r#"<p:ph type="ctrTitle" orient="vert"/>"#,
+        ),
+        &[(Placeholders, &[1])],
+    );
+    check(
+        "body placeholder without an index",
+        p().swap(
+            S1,
+            r#"<p:ph type="subTitle" idx="1"/>"#,
+            r#"<p:ph type="body"/>"#,
         ),
         &[(Placeholders, &[1])],
     );
@@ -311,6 +348,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "name and description",
         p().swap(S3, r#"name="Shape 2""#, r#"name="المخطط" descr="ميناء""#),
+        &[],
+    );
+    check(
+        "separate object title",
+        p().swap(
+            S3,
+            r#"name="Shape 2""#,
+            r#"name="Shape 2" title="Overview""#,
+        ),
         &[],
     );
     check(

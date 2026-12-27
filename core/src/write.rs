@@ -761,7 +761,9 @@ pub(crate) fn append_element_xml(
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
             use crate::edit::Starter;
-            let starter = match el.starter.filter(|_| el.groups.is_empty()) {
+            // A title added by the accessibility checker has no starter template.
+            let role = el.starter.or(el.title.then_some(Starter::Title));
+            let starter = match role.filter(|_| el.groups.is_empty()) {
                 Some(Starter::Title) => r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#,
                 Some(Starter::CenteredTitle) => r#"<p:nvPr><p:ph type="ctrTitle"/></p:nvPr>"#,
                 Some(Starter::Subtitle) => r#"<p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr>"#,

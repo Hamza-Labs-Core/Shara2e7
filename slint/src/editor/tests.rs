@@ -379,6 +379,53 @@ fn shortcuts_and_close_guard() {
 }
 
 #[test]
+fn arabic_checker_navigates_and_adds_a_title() {
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_palette_run(206);
+    assert_eq!(ui.get_current(), 0);
+    assert!(ui.get_review_status().contains("العنوان"));
+    ui.invoke_review("select".into(), 1, "".into());
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_review("fix".into(), 1, "ملخص".into());
+    assert_eq!(ui.get_review_count(), 1);
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_review("undo".into(), 0, "".into());
+    assert_eq!(ui.get_review_count(), 2);
+}
+
+#[test]
+fn reading_order_keyboard_history() {
+    use slint::{
+        Model,
+        platform::{Key, WindowEvent},
+    };
+    let ui = window();
+    ui.set_ui_rtl(false);
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_text_changed("First".into());
+    ui.invoke_action(Command::Ellipse);
+    ui.invoke_text_changed("Second".into());
+    ui.invoke_palette_run(207);
+    let first = || ui.get_review_rows().row_data(0).unwrap();
+    assert!(first().contains("First"));
+    for key in [Key::Control, Key::UpArrow] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    }
+    for key in [Key::UpArrow, Key::Control] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    }
+    assert!(first().contains("Second"));
+    ui.invoke_review("undo".into(), 0, "".into());
+    assert!(first().contains("First"));
+    ui.invoke_review("redo".into(), 0, "".into());
+    assert!(first().contains("Second"));
+}
+
+#[test]
 fn shape_presets_stacking_and_invalid_edits() {
     let ui = window();
     let blue = Color::from_rgb_u8(38, 134, 235);

@@ -699,6 +699,7 @@ impl DeckSession {
         // object must not introduce a second title on the destination.
         for el in &mut elements {
             el.starter = None;
+            el.title = false;
         }
         const STEP: f32 = 16.;
         let slide = self.slide(index).context("slide index out of range")?;
