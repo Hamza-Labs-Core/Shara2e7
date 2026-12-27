@@ -119,6 +119,37 @@ struct State {
     copies: unsaved_copy::Copies,
 }
 
+fn preserved_notice(kinds: &[KeptKind], rtl: bool) -> String {
+    if kinds.is_empty() {
+        return String::new();
+    }
+    let names = kinds
+        .iter()
+        .map(|kind| {
+            let (en, ar) = match kind {
+                KeptKind::Chart => ("Chart", "مخطط بياني"),
+                KeptKind::Diagram => ("SmartArt", "SmartArt"),
+                KeptKind::Ole => ("OLE object", "كائن OLE"),
+                KeptKind::Model => ("3D model", "نموذج ثلاثي الأبعاد"),
+                KeptKind::Media => ("Audio or video", "صوت أو فيديو"),
+                KeptKind::Picture => ("Picture", "صورة"),
+                KeptKind::Group => ("Group", "مجموعة"),
+                KeptKind::Ink => ("Ink", "رسم بالقلم"),
+                KeptKind::Object => ("Embedded object", "عنصر مضمن"),
+                KeptKind::Connector => ("Connector", "رابط بين العناصر"),
+                KeptKind::Outline => ("Shape outline", "محيط الشكل"),
+                KeptKind::Effect => ("Visual effect", "تأثير مرئي"),
+            };
+            if rtl { ar } else { en }
+        })
+        .collect::<Vec<_>>();
+    if rtl {
+        format!("محتوى للقراءة فقط: {}", names.join("، "))
+    } else {
+        format!("Read-only content: {}", names.join(", "))
+    }
+}
+
 fn color([r, g, b, a]: [u8; 4]) -> Color {
     Color::from_argb_u8(a, r, g, b)
 }
@@ -289,6 +320,24 @@ impl State {
         ui.set_can_undo(self.deck.can_undo());
         ui.set_can_redo(self.deck.can_redo());
         ui.set_slide_hidden(self.current().hidden);
+        let mut preserved = Vec::new();
+        for el in &self.current().elements {
+            for what in el.read_only_content() {
+                if !preserved.contains(&what) {
+                    preserved.push(what);
+                }
+            }
+        }
+        let notice = preserved_notice(&preserved, false);
+        if ui.get_preserved_en().as_str() != notice {
+            tracing::debug!(
+                slide = self.index,
+                kinds = preserved.len(),
+                "read-only content changed"
+            );
+            ui.set_preserved_en(notice.into());
+            ui.set_preserved_ar(preserved_notice(&preserved, true).into());
+        }
         let comments = self.deck.comment_count(self.index) as i32;
         if ui.get_comment_count() != comments {
             tracing::debug!(slide = self.index, comments, "slide comment count changed");
@@ -369,6 +418,9 @@ impl State {
                     s.kept = match what {
                         KeptKind::Chart => Kept::Chart,
                         KeptKind::Diagram => Kept::Diagram,
+                        KeptKind::Model => Kept::Model,
+                        KeptKind::Ole => Kept::Ole,
+                        KeptKind::Outline | KeptKind::Effect => Kept::Object,
                         KeptKind::Media => Kept::Media,
                         KeptKind::Connector => Kept::Connector,
                         KeptKind::Picture => Kept::Picture,
