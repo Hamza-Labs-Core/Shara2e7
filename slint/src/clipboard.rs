@@ -28,6 +28,9 @@ pub enum Pasted {
 pub trait Clipboard {
     fn read(&mut self) -> Result<Pasted>;
     fn write(&mut self, copied: &Copied) -> Result<()>;
+    fn write_picture(&mut self, _image: arboard::ImageData<'_>) -> Result<()> {
+        anyhow::bail!("image clipboard unavailable")
+    }
     /// The HTML of another app, for a text that people write in.
     fn html(&mut self) -> Result<Option<String>> {
         Ok(None)
@@ -53,6 +56,11 @@ impl System {
 }
 
 impl Clipboard for System {
+    fn write_picture(&mut self, image: arboard::ImageData<'_>) -> Result<()> {
+        self.open()?.set_image(image)?;
+        Ok(())
+    }
+
     fn read(&mut self) -> Result<Pasted> {
         let clipboard = self.open()?;
         // Not every system says "nothing there" in the same way, so a format

@@ -370,6 +370,7 @@ impl Deck {
 pub struct Slide {
     pub page: Page,
     pub notes: String,
+    pub annotations: Vec<edit::Comment>,
     /// The languages of the notes, each with where it ends.
     #[doc(hidden)]
     pub languages: Vec<(usize, edit::Proofing)>,
@@ -395,6 +396,7 @@ impl Slide {
             page: Page::new("", w, h),
             hidden,
             notes: String::new(),
+            annotations: vec![],
             languages: vec![],
             paragraphs: vec![],
             runs: vec![],

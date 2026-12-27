@@ -78,6 +78,27 @@ pub struct Paper {
     kept: Mutex<Kept>,
 }
 
+pub(super) fn slide_title(slide: &Slide) -> (String, i32) {
+    // The title is the largest text, and the first of its size.
+    let mut title = ("", 0.);
+    let mut votes = 0;
+    for p in &slide.paragraphs {
+        let text = p.text.get(p.bullet_end..).unwrap_or_default().trim();
+        if text.is_empty() {
+            continue;
+        }
+        votes += if p.rtl { 1 } else { -1 };
+        let size = p.spans.iter().map(|s| s.style.size).fold(0., f32::max);
+        if size > title.1 && text.chars().any(char::is_alphabetic) {
+            title = (text, size);
+        }
+    }
+    (
+        title.0.split_whitespace().collect::<Vec<_>>().join(" "),
+        votes,
+    )
+}
+
 impl Paper {
     pub(super) fn new(state: &State, title: impl Into<String>) -> anyhow::Result<Self> {
         let count = state.count();
@@ -227,22 +248,9 @@ impl Paper {
             return Ok(known);
         }
         let slide = self.slide(index)?;
-        // The title is the largest text, and the first of its size.
-        let mut title = ("", 0.);
-        let mut votes = 0;
-        for p in &slide.paragraphs {
-            let text = p.text.get(p.bullet_end..).unwrap_or_default().trim();
-            if text.is_empty() {
-                continue;
-            }
-            votes += if p.rtl { 1 } else { -1 };
-            let size = p.spans.iter().map(|s| s.style.size).fold(0., f32::max);
-            if size > title.1 && text.chars().any(char::is_alphabetic) {
-                title = (text, size);
-            }
-        }
+        let (title, votes) = slide_title(&slide);
         let made = Outline {
-            title: title.0.split_whitespace().collect::<Vec<_>>().join(" "),
+            title,
             size: (slide.page.width * POINTS, slide.page.height * POINTS),
             notes: slide.notes.trim().into(),
             arabic: votes > 0,

@@ -13,23 +13,27 @@ fn read(path: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn selection(input: &str, count: usize) -> Result<Vec<usize>> {
+pub(super) fn parse_number(s: &str) -> Option<usize> {
+    s.trim()
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+            '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
+            _ => c,
+        })
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+pub(super) fn selection(input: &str, count: usize) -> Result<Vec<usize>> {
     ensure!(input.len() <= 8192, "selection too long");
     if input.trim() == "*" {
         return Ok((0..count).collect());
     }
     let mut chosen = std::collections::BTreeSet::new();
     let number = |s: &str| -> Result<usize> {
-        let n = s
-            .trim()
-            .chars()
-            .map(|c| match c {
-                '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
-                '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
-                _ => c,
-            })
-            .collect::<String>()
-            .parse::<usize>()?;
+        let n = parse_number(s).context("invalid slide number")?;
         ensure!((1..=count).contains(&n), "slide out of range");
         Ok(n - 1)
     };

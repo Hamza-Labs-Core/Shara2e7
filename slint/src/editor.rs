@@ -27,6 +27,7 @@ mod appearance;
 mod case;
 mod cells;
 mod charts;
+mod comments;
 mod finder;
 mod fonts;
 mod format;
@@ -44,6 +45,7 @@ pub mod print;
 mod reuse;
 mod saving;
 mod shapes;
+mod slide_pictures;
 mod spelling;
 mod text_box;
 mod unsaved_copy;
@@ -371,6 +373,10 @@ impl State {
         self.look();
         ui.set_count(self.deck.slide_count() as i32);
         self.sync_sections(ui);
+        if ui.get_current() != self.index as i32 && ui.get_comments_open() {
+            ui.set_comment_mode("add".into());
+            ui.set_comment_draft("".into());
+        }
         ui.set_current(self.index as i32);
         ui.set_dirty(self.deck.is_dirty());
         ui.set_can_undo(self.deck.can_undo());
@@ -394,6 +400,7 @@ impl State {
             ui.set_preserved_en(notice.into());
             ui.set_preserved_ar(preserved_notice(&preserved, true).into());
         }
+        self.show_comments(ui);
         let comments = self.deck.comment_count(self.index) as i32;
         if ui.get_comment_count() != comments {
             tracing::debug!(slide = self.index, comments, "slide comment count changed");
@@ -1683,6 +1690,9 @@ fn editor_internal(
         tracing::debug!(?style, "formatting speaker notes");
         s.deck.format_notes(s.index, range, style)
     });
+    bind!(on_comment_action, true, |s, ui, command, row| {
+        s.comment_command(&ui, command.as_str(), row)
+    });
     bind!(on_notes_changed, false, |s, ui, notes| {
         s.apply(s.edit(EditValue::Notes(notes)))
     });
@@ -1731,7 +1741,7 @@ fn editor_internal(
     wire_print(&ui, &state, install_dir.clone());
     let weak = ui.as_weak();
     let shared = state.clone();
-    let save_install_dir = install_dir;
+    let save_install_dir = install_dir.clone();
     let save_to = Rc::new(move |path: SharedString, export: bool, replace: bool| {
         let Some(ui) = weak.upgrade() else {
             return false;
@@ -1788,6 +1798,7 @@ fn editor_internal(
     pictures::install(&ui, &state);
     let clipboard = clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default());
     let clipboard = Rc::new(RefCell::new(clipboard));
+    slide_pictures::install(&ui, &state, clipboard.clone(), install_dir);
     lists::install(&ui, &state, &clipboard);
     paragraph::install(&ui, &state);
     spelling::install(&ui, &state);

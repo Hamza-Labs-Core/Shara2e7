@@ -118,6 +118,7 @@ pub fn patch_powerpoint(
             continue;
         }
         if old.id != new.id
+            || old.comments != new.comments
             || old.notes != new.notes
             || old.formatted_notes != new.formatted_notes
             || old.fade != new.fade

@@ -388,6 +388,8 @@ fn ribbon_preserves_quick_commands() {
         (74, "White page"),
         (200, "Print…"),
         (201, "Save as PDF…"),
+        (880, "Save slides as pictures…"),
+        (881, "Copy slide as picture"),
         (49, "About Shara2e7"),
         (900, "Insert icon: Forward arrow"),
         (901, "Insert icon: Direction sign"),
@@ -447,6 +449,7 @@ fn ribbon_preserves_quick_commands() {
         (206, "Check accessibility"),
         (207, "Reading order"),
     ];
+    let mut collapsed = None;
     for expanded in [false, true] {
         ui.set_more_open(expanded);
         let model = ui.get_palette();
@@ -461,6 +464,12 @@ fn ribbon_preserves_quick_commands() {
             );
         }
         assert_eq!(after.len(), before.len() + 1);
+        if let Some(previous) = collapsed.replace(after.clone()) {
+            assert_eq!(
+                previous, after,
+                "expanding the ribbon changed the command order"
+            );
+        }
         assert_eq!(after.last().unwrap().1, "Check for updates");
         // Each command has an id of its own, below those of the recent files.
         let recent = ui.global::<crate::RecentFiles>().get_first_command();
