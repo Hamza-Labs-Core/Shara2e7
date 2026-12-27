@@ -81,6 +81,129 @@ fn write_text(s: &mut DeckSession, slide: usize, el: usize, text: &str) {
 }
 
 #[test]
+fn smartart_uses_its_own_drawing_and_survives_an_adjacent_edit() {
+    let frame = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Team"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="952500" y="476250"/><a:ext cx="3810000" cy="1905000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+        <dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId2"/>
+        </a:graphicData></a:graphic></p:graphicFrame>"#;
+    let mut parts = file(&[Page {
+        objects: shape(2, [0, 0, 200, 40], "", &samples::line("Title")) + frame,
+        links: vec![("diagramData", "../diagrams/data3.xml".into(), false)],
+        ..Default::default()
+    }]);
+    let data = "ppt/diagrams/data3.xml";
+    let relationships = "ppt/diagrams/_rels/data3.xml.rels";
+    let drawing = "ppt/diagrams/drawing7.xml";
+    parts.insert(
+        data.into(),
+        br#"<dataModel><extLst><ext><dataModelExt relId="rId9"/></ext></extLst></dataModel>"#
+            .to_vec(),
+    );
+    parts.insert(relationships.into(), br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="drawing7.xml"/></Relationships>"#.to_vec());
+    let node = shape(
+        4,
+        [0, 0, 200, 80],
+        r#"<a:solidFill><a:srgbClr val="eeeeff"/></a:solidFill>"#,
+        &samples::line("Director"),
+    )
+    .replace("p:", "dsp:");
+    parts.insert(drawing.into(), format!(r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree>{node}</dsp:spTree></dsp:drawing>"#).into_bytes());
+    let deck = open(&zip_up(&parts)).unwrap();
+    let slide = deck.slide(0).unwrap();
+    assert!(slide.paragraphs.iter().any(|p| p.text.contains("Director")));
+    assert!(slide.page.items.iter().any(
+        |item| matches!(item, shara2e7_core::Item::Group {transform,items,..}
+        if !items.is_empty() && (transform.tx-100.).abs()<0.01 && (transform.ty-50.).abs()<0.01)
+    ));
+    let mut session = read(&parts);
+    assert!(matches!(
+        session.slides()[0].elements[1].kind,
+        ElementKind::Kept {
+            what: KeptKind::Diagram,
+            ..
+        }
+    ));
+    assert!(differ(&parts, &save(&session)).is_empty());
+    write_text(&mut session, 0, 0, "Changed title");
+    let saved = save(&session);
+    for key in [
+        data,
+        relationships,
+        drawing,
+        "ppt/slides/_rels/slide1.xml.rels",
+    ] {
+        assert_eq!(parts[key], saved[key], "{key}");
+    }
+}
+
+#[test]
+fn diagrams_mirror_arabic_bullets_and_undo_in_one_step() {
+    use shara2e7_core::edit::{Diagram, ListItem};
+    for kind in [
+        Diagram::Process,
+        Diagram::Cycle,
+        Diagram::Tree,
+        Diagram::List,
+    ] {
+        let mut left: Vec<f32> = vec![];
+        for rtl in [false, true] {
+            let mut session = blank();
+            let words = if rtl {
+                ["أول", "ثان", "ثالث"]
+            } else {
+                ["One", "Two", "Three"]
+            };
+            let paragraphs = words
+                .iter()
+                .map(|word| {
+                    let mut p = TextParagraph::plain(*word, 20., false);
+                    p.list = ListItem::bullet(20.);
+                    p
+                })
+                .collect();
+            let source = session
+                .add_element(
+                    0,
+                    Box2::new(0., 0., 400., 300.),
+                    ElementKind::Shape {
+                        shape: ShapeKind::Rect,
+                        fill: None,
+                        stroke: None,
+                        paragraphs,
+                    },
+                )
+                .unwrap();
+            let before = session.slides()[0].elements.clone();
+            let first = session.diagram(0, Some(source), kind, false).unwrap();
+            let result = session.slides()[0].elements.clone();
+            assert_eq!(result[0].id, first);
+            assert_eq!(result.len(), if kind == Diagram::Cycle { 6 } else { 5 });
+            for (i, word) in words.iter().enumerate() {
+                let p = &lines(&session, 0, i)[0];
+                assert_eq!(p.plain_text(), *word);
+                assert_eq!(p.rtl, rtl);
+                assert!(!p.list.shows());
+                let b = result[i].bounds;
+                if rtl {
+                    let mirror: f32 = session.width() - b.x - b.w;
+                    assert!((mirror - left[i]).abs() < 0.01);
+                } else {
+                    left.push(b.x);
+                }
+            }
+            let xml = text(&save(&session), "ppt/slides/slide1.xml");
+            assert_eq!(xml.matches("<p:cxnSp>").count(), result.len() - 3);
+            assert!(xml.contains("stCxn") && xml.contains("endCxn"));
+            assert!(session.undo());
+            assert_eq!(session.slides()[0].elements, before);
+            assert!(session.redo());
+            assert_eq!(session.slides()[0].elements, result);
+        }
+    }
+}
+
+#[test]
 fn every_slide_opens_for_editing_and_an_unedited_file_is_saved_as_it_was() {
     let parts = file(&pages());
     publish("sample.pptx", &zip_up(&parts));

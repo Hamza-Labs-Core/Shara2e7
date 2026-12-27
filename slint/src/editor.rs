@@ -713,6 +713,43 @@ impl State {
                         .try_for_each(|slide| deck.set_slide_hidden(*slide, hidden))
                 })?;
             }
+            DiagramProcess | DiagramCycle | DiagramTree | DiagramList => {
+                use shara2e7_core::edit::Diagram;
+                let kind = match cmd {
+                    DiagramProcess => Diagram::Process,
+                    DiagramCycle => Diagram::Cycle,
+                    DiagramTree => Diagram::Tree,
+                    _ => Diagram::List,
+                };
+                ensure!(self.chosen.len() <= 1, "choose one list");
+                if let Ok(el) = self.element()
+                    && let ElementKind::Shape { paragraphs, .. } = &el.kind
+                {
+                    let count: usize = paragraphs
+                        .iter()
+                        .map(|p| {
+                            p.plain_text()
+                                .lines()
+                                .filter(|l| !l.trim().is_empty())
+                                .count()
+                        })
+                        .sum();
+                    if !(2..=12).contains(&count) {
+                        self.hint = Some((
+                            "اختر قائمة من سطرين إلى ١٢ سطرًا.",
+                            "Choose a list with 2 to 12 nonempty lines.",
+                        ));
+                        return Ok(());
+                    }
+                }
+                let first = self.deck.diagram(i, self.selected, kind, rtl)?;
+                self.choose(vec![first]);
+                self.connector_start = None;
+                self.hint = Some((
+                    "أُنشئ الرسم. حُدّد الشكل الأول لتعديله.",
+                    "Diagram created. First editable shape selected.",
+                ));
+            }
             StartConnector => {
                 let id = self.selected.context("choose a start shape")?;
                 self.connector_start = Some((self.current().id, id));

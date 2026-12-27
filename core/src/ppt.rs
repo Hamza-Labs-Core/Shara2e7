@@ -246,6 +246,15 @@ pub(super) fn valid(t: Transform) -> bool {
     t.is_valid() && norm <= 1000. && det >= norm * 0.00001 && t.tx.abs() < 1e7 && t.ty.abs() < 1e7
 }
 
+fn group_transform(tr: Transform, b: Box2, xf: N) -> Transform {
+    let co = xf.child("chOff");
+    let ce = xf.child("chExt");
+    let scale = |v: f32, c: f32| if c > 0. && v > 0. { v / c } else { 1. };
+    tr.pre_translate(b.x, b.y)
+        .pre_scale(scale(b.w, ce.px("cx")), scale(b.h, ce.px("cy")))
+        .pre_translate(-co.px("x"), -co.px("y"))
+}
+
 fn group(s: &mut Slide, start: usize, tr: Transform) {
     let items = s.page.items.split_off(start);
     if !items.is_empty() {
@@ -689,6 +698,29 @@ fn table_styles<'a>(root: N<'a>) -> HashMap<&'a str, N<'a>> {
 }
 
 impl ContextP<'_> {
+    // The cached drawing is named by the data model, not by the slide or
+    // diagram number. Each part has its own relationship ID namespace.
+    fn diagram(&self, ids: N, budget: &mut Budget) -> Result<Option<String>> {
+        let dm = ids.a("dm");
+        let Some(path) = self
+            .rels
+            .ids
+            .get(dm)
+            .filter(|_| !self.rels.external.contains(dm))
+        else {
+            return Ok(None);
+        };
+        let data = xml(self.parts, path, budget)?;
+        let rels = Relations::load(self.parts, path, budget, &mut vec![], &data)?;
+        let id = data.root_element().find("dataModelExt").a("relId");
+        let drawing = rels
+            .ids
+            .get(id)
+            .filter(|_| !rels.external.contains(id))
+            .map_or_else(|| rels.path("diagramDrawing"), String::as_str);
+        Ok(self.parts.contains_key(drawing).then(|| drawing.to_owned()))
+    }
+
     fn links(&self, n: N, b: Box2, s: &mut Slide, budget: &mut Budget) -> Result<()> {
         for link in n.descendants().filter(|v| v.tag() == "hlinkClick") {
             budget.spend(256)?;
@@ -824,14 +856,30 @@ impl ContextP<'_> {
                     )
                     .pre_translate(-cx, -cy)
             }
-            if n.tag() == "grpSp" {
-                let co = xf.child("chOff");
-                let ce = xf.child("chExt");
-                let scale = |v: f32, c: f32| if c > 0. && v > 0. { v / c } else { 1. };
-                tr = tr
-                    .pre_translate(b.x, b.y)
-                    .pre_scale(scale(b.w, ce.px("cx")), scale(b.h, ce.px("cy")))
-                    .pre_translate(-co.px("x"), -co.px("y"));
+            if n.tag() == "graphicFrame"
+                && n.find("relIds").is_element()
+                && let Some(path) = self.diagram(n.find("relIds"), budget).ok().flatten()
+                && let Ok(doc) = xml(self.parts, &path, budget)
+                && let Some(tree) = doc
+                    .root_element()
+                    .children()
+                    .find(|child| child.tag() == "spTree")
+            {
+                let rels = Relations::load(self.parts, &path, budget, &mut vec![], &doc)?;
+                let xf = tree.child("grpSpPr").child("xfrm");
+                tr = group_transform(tr, b, xf);
+                let composed = parent.pre_concat(tr);
+                if !valid(tr) || !valid(composed) || depth >= 10 {
+                    s.truncated = true;
+                    continue;
+                }
+                let drawing = ContextP {
+                    rels: &rels,
+                    ..*self
+                };
+                drawing.walk(tree, s, false, depth + 1, budget, composed)?;
+            } else if n.tag() == "grpSp" {
+                tr = group_transform(tr, b, xf);
                 let composed = parent.pre_concat(tr);
                 if !valid(tr) || !valid(composed) || depth >= 10 {
                     s.truncated = true;
@@ -981,7 +1029,19 @@ impl ContextP<'_> {
                         }
                         let letters = s.page.items.len();
                         text_start = Some(letters);
-                        let mut area = Ready::read(geom).map_or(b, |shape| shape.text_area(b));
+                        let text_transform = n.child("txXfrm");
+                        let offset = text_transform.child("off");
+                        let extent = text_transform.child("ext");
+                        let mut area = if extent.px("cx") > 0. && extent.px("cy") > 0. {
+                            Box2::new(
+                                offset.px("x"),
+                                offset.px("y"),
+                                extent.px("cx"),
+                                extent.px("cy"),
+                            )
+                        } else {
+                            Ready::read(geom).map_or(b, |shape| shape.text_area(b))
+                        };
                         // Text is not mirrored with its shape: it only turns,
                         // and has the room where the mirrored shape has it.
                         let whole = parent.pre_concat(tr);

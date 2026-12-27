@@ -856,6 +856,26 @@ fn save_corpus_round_trip_or_warning() {
 }
 
 #[test]
+fn diagram_commands_select_the_first_node_and_announce_in_both_languages() {
+    let ui = window();
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_action(Command::DiagramProcess);
+        let first = ui.get_selection();
+        assert!(first.shape && first.writable);
+        assert!(
+            ui.get_error()
+                .contains(if rtl { "الرسم" } else { "Diagram created" })
+        );
+        assert!(ui.invoke_select_next(true));
+        assert_eq!(first.left > ui.get_selection().left, rtl);
+        ui.invoke_action(Command::Undo);
+        assert!(!ui.get_selection().active);
+        assert!(!ui.get_dirty());
+    }
+}
+
+#[test]
 fn connectors_by_keyboard_and_canvas() {
     let ui = window();
     ui.invoke_action(Command::Rectangle);

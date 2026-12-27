@@ -19,6 +19,8 @@ pub use appearance::*;
 mod case;
 mod cells;
 pub mod checker;
+mod diagram;
+pub use diagram::Diagram;
 mod find;
 mod flip;
 pub mod footer;
