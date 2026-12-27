@@ -21,6 +21,7 @@ mod cells;
 pub mod checker;
 mod diagram;
 pub use diagram::Diagram;
+mod comments;
 mod find;
 mod flip;
 pub mod footer;
@@ -28,6 +29,7 @@ mod fragment;
 mod grid;
 mod guides;
 mod layouts;
+pub use comments::{Comment, Message};
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
@@ -1201,6 +1203,7 @@ pub struct EditableSlide {
     pub background_fill: Option<Background>,
     pub hide_master_graphics: bool,
     pub notes: String,
+    pub(crate) comments: Option<Arc<Vec<Comment>>>,
     pub(crate) formatted_notes: Option<Arc<notes::Page>>,
     pub elements: Vec<SlideElement>,
     pub(crate) origin: Origin<SlideOrigin>,
@@ -1229,7 +1232,10 @@ impl EditableSlide {
     }
 
     fn text_bytes(&self) -> usize {
-        self.notes.len().saturating_add(self.body_text_bytes())
+        self.notes
+            .len()
+            .saturating_add(self.body_text_bytes())
+            .saturating_add(self.comment_bytes())
     }
 
     fn approx_snapshot_bytes(&self) -> usize {
@@ -1238,6 +1244,7 @@ impl EditableSlide {
                 Some(Background::Linear { stops, .. }) => std::mem::size_of_val(stops.as_slice()),
                 _ => 0,
             }
+            + self.comment_bytes()
             + self
                 .formatted_notes
                 .as_ref()
@@ -1500,6 +1507,9 @@ impl DeckSession {
                 session.add_slide(None, SlideLayoutKind::Blank, false)?;
             }
             session.set_slide_notes(i, slide.notes.clone())?;
+            if !slide.annotations.is_empty() {
+                session.slides[i].comments = Some(Arc::new(slide.annotations.clone()));
+            }
             remaining_text = remaining_text
                 .checked_sub(slide.notes.len())
                 .context("deck text budget exceeded")?;
@@ -2845,6 +2855,7 @@ impl DeckSession {
             background_fill: None,
             hide_master_graphics: false,
             notes: String::new(),
+            comments: None,
             formatted_notes: None,
             elements,
             origin: Origin::default(),

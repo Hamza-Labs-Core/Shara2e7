@@ -85,7 +85,13 @@ A PowerPoint file keeps what it has. Parts you did not edit are written back as 
 
 A star below the slide number marks a transition, animation or automatic advance. Use `Page Up` and `Page Down` to move between slides. The slide status includes “Transition or animation” for screen readers. Switching to Arabic keeps the original direction of each effect. A push from the right still comes from the right. Use Undo to restore a deleted object and its steps, or Redo to remove them again. Open the saved file in PowerPoint to play the effects.
 
-When a slide has comments, the status bar shows their count, including replies and resolved comments. A screen reader can read the count. Open the saved file in PowerPoint to read the discussion.
+When a slide has comments, the status bar shows their count, including replies and resolved comments. A screen reader can read the count. Choose **Comments** or a numbered pin to read the discussion. A check mark means the thread is resolved.
+
+To comment on an object, select it first. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> or choose **New** in the drawer. Change the reviewer name above the message if needed. Type your comment and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. The pin appears at the upper right of the selection. With nothing selected, it appears near the top of the slide.
+
+Use **Next** and **Previous** to move between discussions across slides. Choose **Reply** to answer, **Edit** to change a message, or **Resolve** to mark the discussion as finished. **Reopen** keeps the replies. **Delete reply** removes one message. **Delete thread** removes the original comment and all its replies. Undo and redo work for each of these changes.
+
+New discussions use modern PowerPoint comments. Replying to or resolving a classic discussion converts that thread to the modern format. OpenDocument stores each message as an annotation. Other applications may show replies separately and omit the resolved state.
 
 Saving keeps both older and threaded PowerPoint comments, including Arabic text and names, dates, times, positions and resolution status. Moving a slide moves its comments. Deleting the slide removes them. Undo restores both the slide and its comments. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide. When you change the words a comment is about, the comment stays on their object.
 
@@ -102,7 +108,7 @@ These are lost:
 - **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
 - **Slides that opened as pictures.** If a save would replace the original slide with a picture, choose **Save a copy** or **Cancel**. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
-A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design, animations and comments, for example.
+A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design and animations, for example.
 
 When something is lost, Shara2e7 says so before it saves or exports, with the slides it is on. Keep the original file if you need any of it.
 
