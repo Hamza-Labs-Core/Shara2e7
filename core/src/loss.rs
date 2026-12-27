@@ -743,9 +743,9 @@ impl Scan<'_> {
             let (name, value) = (a.name(), a.value());
             match name {
                 "sz" | "b" | "i" | "dirty" | "err" | "smtClean" | "smtId" | "bmk" | "kumimoji" => {}
-                "u" if matches!(value, "none" | "sng") => {}
-                "strike" if matches!(value, "noStrike" | "sngStrike") => {}
-                "cap" if value == "none" => {}
+                "u" if crate::edit::UNDERLINES.contains(&value) => {}
+                "strike" if matches!(value, "noStrike" | "sngStrike" | "dblStrike") => {}
+                "cap" if matches!(value, "none" | "all" | "small") => {}
                 "baseline" if number(value.trim_end_matches('%'), f32::INFINITY).is_finite() => {}
                 "spc" if spacing::read(value).is_some() || value == "0%" => {}
                 "normalizeH" if matches!(value, "0" | "false") => {}
@@ -778,8 +778,11 @@ impl Scan<'_> {
                     if pr.ancestors().any(|p| p.tag() == "sp")
                         && crate::ppt::effects::portable(c) => {}
                 "effectLst" if elements(c).next().is_none() => {}
-                "ln" | "effectLst" | "effectDag" | "uLnTx" | "uLn" | "uFillTx" | "uFill"
-                | "rtl" => self.lost(TextEffects),
+                "uLnTx" | "uFillTx" => {}
+                "uLn" | "uFill" if elements(c).all(|n| n.tag() == "solidFill") => {}
+                "ln" | "effectLst" | "effectDag" | "uLn" | "uFill" | "rtl" => {
+                    self.lost(TextEffects)
+                }
                 "hlinkClick" | "hlinkMouseOver" => self.lost(Links),
                 "extLst" => self.extensions(c),
                 _ => self.lost(Other),

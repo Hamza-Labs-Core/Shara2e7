@@ -958,19 +958,46 @@ pub(crate) fn highlight(color: [u8; 4]) -> String {
     out
 }
 
+pub(crate) fn underline_xml(e: crate::edit::TextEffects) -> String {
+    let mut out = String::new();
+    if e.line.is_some() || e.width.is_some() {
+        out.push_str("<a:uLn");
+        if let Some(w) = e.width {
+            let _ = write!(out, r#" w="{w}""#);
+        }
+        out.push('>');
+        if let Some(c) = e.line {
+            out.push_str("<a:solidFill>");
+            append_srgb_clr(&mut out, c);
+            out.push_str("</a:solidFill>");
+        }
+        out.push_str("</a:uLn>");
+    }
+    if let Some(c) = e.fill {
+        out.push_str("<a:uFill><a:solidFill>");
+        append_srgb_clr(&mut out, c);
+        out.push_str("</a:solidFill></a:uFill>");
+    }
+    out
+}
+
 /// The look of a run, as an element with this name.
 pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     let sz = (run.font_size.clamp(4.0, 400.0) * 100.0).round() as u32;
     let mut out = format!(r#"<a:{tag} sz="{sz}""#);
-    for (on, mark) in [
-        (run.bold, r#" b="1""#),
-        (run.italic, r#" i="1""#),
-        (run.underline, r#" u="sng""#),
-        (run.strike, r#" strike="sngStrike""#),
-    ] {
+    for (on, mark) in [(run.bold, r#" b="1""#), (run.italic, r#" i="1""#)] {
         if on {
             out.push_str(mark);
         }
+    }
+    if run.underline || !run.effects.underline.is_empty() {
+        let _ = write!(out, r#" u="{}""#, run.underline_name());
+    }
+    if run.strike || run.effects.explicit_strike {
+        let _ = write!(out, r#" strike="{}""#, run.strike_name());
+    }
+    if !run.effects.cap.is_empty() {
+        let _ = write!(out, r#" cap="{}""#, run.capitals());
     }
     if run.baseline != 0 {
         let _ = write!(out, r#" baseline="{}""#, run.baseline);
@@ -985,6 +1012,7 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     if let Some(color) = run.highlight {
         out.push_str(&highlight(color));
     }
+    out.push_str(&underline_xml(run.effects));
     for (tag, name) in run.font.elements() {
         if let Some(name) = name {
             out.push_str(&crate::fonts::element(tag, name));
@@ -1441,6 +1469,7 @@ mod tests {
                     italic: false,
                     underline: false,
                     strike: false,
+                    effects: Default::default(),
                     baseline: 0,
                     spacing: 0,
                     highlight: None,

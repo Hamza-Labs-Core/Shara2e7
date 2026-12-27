@@ -410,6 +410,20 @@ fn text_above_and_below_the_line() {
 }
 
 #[test]
+fn palette_decorations_follow_history() {
+    let ui = window();
+    ui.invoke_palette_run(163);
+    assert!(ui.get_selection().strike);
+    ui.invoke_palette_run(189);
+    assert!(ui.get_selection().underline);
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_selection().underline);
+    assert!(ui.get_selection().strike);
+    ui.invoke_action(Command::Redo);
+    assert!(ui.get_selection().underline);
+}
+
+#[test]
 fn room_between_the_letters() {
     let ui = window();
     let spacing = || ui.get_selection().spacing;

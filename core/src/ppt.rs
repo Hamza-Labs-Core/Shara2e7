@@ -1202,6 +1202,7 @@ impl ContextP<'_> {
                 };
                 let italic = matches!(attr(&props, "i"), "1" | "true");
                 let (letters, raised) = typography::raised(size(r), editable::baseline(&props));
+                let effects = editable::effects(self.theme, &props);
                 let marks = typography::Marks {
                     source_style: props
                         .iter()
@@ -1212,6 +1213,8 @@ impl ContextP<'_> {
                                 })
                         })
                         .map_or(0, |pr| pr.range().start),
+                    effects,
+                    line_width: effects.width.map(|w| w as f32 / 9525. * scale),
                     raised,
                     underline: !matches!(attr(&props, "u"), "" | "none"),
                     strike: editable::struck(&props),
@@ -1233,7 +1236,7 @@ impl ContextP<'_> {
                 } else {
                     run.child("t").text().unwrap_or("")
                 };
-                let mut parts = spacing::parts(text, p.rtl, spacing);
+                let mut parts = spacing::styled_parts(text, p.rtl, spacing, effects.cap);
                 // The runs still to come need their room too.
                 if p.spans.len() + parts.len() + runs.len() - i > 256 {
                     parts = match parts.first() {
@@ -1250,9 +1253,9 @@ impl ContextP<'_> {
                     };
                     let gap = spacing::drawn(&text[range.clone()], spacing, scale);
                     p.push(
-                        &text[range],
+                        &spacing::display(&text[range.clone()], effects.cap),
                         fonts::resolve(name, bold, italic),
-                        letters,
+                        letters * spacing::cap_scale(&text[range], effects.cap),
                         self.theme.color(r.child("solidFill")).unwrap_or(color),
                         i as u32 + 1,
                     );
