@@ -159,6 +159,7 @@ impl State {
             return;
         };
         ui.set_count(original.deck.len() as i32);
+        self.sync_sections(ui);
         ui.set_current(self.index as i32);
         ui.set_comment_count(0);
         ui.set_dirty(false);

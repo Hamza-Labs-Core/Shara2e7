@@ -60,7 +60,7 @@ pub fn patch_original(
     pptm: bool,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
-    if baseline.len() != edited.slides().len() {
+    if edited.sections.edited || baseline.len() != edited.slides().len() {
         return None;
     }
     let deck = crate::open(input).ok()?;
