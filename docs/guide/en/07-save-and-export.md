@@ -1,6 +1,6 @@
 # Save and export
 
-Shara2e7 saves PowerPoint (`.pptx`, `.pptm`) and OpenDocument presentations (`.odp`). When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint (`.pptx`, `.pptm`, `.ppsx`, `.potx`) and OpenDocument presentations (`.odp`). When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Save
 
@@ -25,11 +25,13 @@ If the file cannot be replaced, a message says why. It can be read-only, open in
 2. The window of your system for saving files appears. It suggests the name and folder of the open file. For a new presentation, it suggests `Presentation.pptx` in the folder you used last.
 3. Choose the name and folder, then save.
 
+Choose **PowerPoint Show** and end the name in `.ppsx` to start playback on open. Choose **PowerPoint Template** and end the name in `.potx` to reuse the slides as a starting point. Both copies omit macros. If you see a macro warning, press <kbd>Esc</kbd> and save the original `.pptm` with <kbd>Ctrl+S</kbd> to keep them.
+
 For LibreOffice Impress, choose **OpenDocument Presentation** and use a name ending in `.odp`. Review the list of features that may be lost, such as animations or picture effects. Press Escape to cancel or confirm to save. Arabic paragraphs keep their right-to-left direction.
 
 After a save, the name in the title bar is the name of the new file, and <kbd>Ctrl+S</kbd> saves there.
 
-Some Linux desktops have no such window. There, a box asks for the path. Type a name that ends in `.pptx` or `.odp` and is not taken yet: the box never replaces a file.
+Some Linux desktops have no such window. There, a box asks for the path. Type a name that ends in `.pptx`, `.ppsx`, `.potx` or `.odp` and is not taken yet: the box never replaces a file.
 
 ## If a save was cut short
 
@@ -101,7 +103,7 @@ Saving keeps both older and threaded PowerPoint comments, including Arabic text 
 
 These are lost:
 
-- **Macros in a .pptx or .odp copy.** Press <kbd>Ctrl+S</kbd> in the original `.pptm` to keep them. Shara2e7 does not run them.
+- **Macros in a .pptx, .ppsx, .potx or .odp copy.** Press <kbd>Ctrl+S</kbd> in the original `.pptm` to keep them. Shara2e7 does not run them.
 - **A digital signature.** It is only good for the file as it was.
 - **Animations of some edited paragraphs.** An animation stays with its paragraph when you add, delete or move other lines. When you join or replace paragraphs and Shara2e7 cannot tell which text the animation was for, it takes the animation away.
 - **The animation of a group you take apart, and of steps that start with a click on an object you delete.** The objects stay, without that animation.

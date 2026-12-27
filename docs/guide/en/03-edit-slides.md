@@ -95,3 +95,15 @@ Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<
 - Choose **Apply to this slide** or **Apply to all**. Undo or redo changes for all affected slides in one step.
 
 The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for automatic dates. Local moon sightings can differ by a day. Use a fixed date if the exact wording matters.
+
+## Change the slide background
+
+Click an empty area of the slide to clear the selection. In the inspector, go to **Slide background**. Use Tab to move between controls and Enter or Space to activate a button.
+
+- Choose a solid colour or open **Background styles**. Enter two colours such as `#173B66` and `#FFFFFF`. For a gradient, enter the clockwise angle in degrees and choose **Gradient**. For a pattern, select a preset with the arrow keys and activate the check mark.
+- Set **Picture opacity** from 0% (transparent) to 100% (opaque). Choose **Stretch** to fit the slide, **Fill and crop** to preserve proportions and crop the edges, or **Tile** to repeat. Activate the check mark and choose a picture. Changing the writing direction never flips it.
+- **Fit current picture** changes the layout without reopening the image. **Change opacity only** updates its opacity. **Change angle only** keeps the gradient colours.
+- Changes affect this slide. **Apply background to all slides** copies the fill in one step. Undo restores each previous fill.
+- Toggle **Hide background graphics** to hide or show inherited artwork on this slide while keeping the fill.
+
+For the closest match, save as PowerPoint. OpenDocument uses the first and last gradient colours and supports basic hatches. Other patterns become a crosshatch. Fill and crop embeds a cropped picture in OpenDocument.

@@ -810,7 +810,7 @@ pub fn connector(items: &mut Vec<Item>, b: Box2, geom: N, line: Line, budget: &m
 }
 
 /// A single repeating, unscaled DrawingML hatch tile. Keep alpha in both inks.
-fn tile(name: &str, fg: Color, bg: Color) -> Fill {
+pub(crate) fn tile(name: &str, fg: Color, bg: Color) -> Fill {
     let mut pixels = Vec::with_capacity(256);
     let premultiply = |[r, g, b, a]: Color| {
         let channel = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;

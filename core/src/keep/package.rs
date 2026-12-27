@@ -27,6 +27,28 @@ const MAIN_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
 const PPTM_TYPE: &str = "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml";
 
+/// Return a replacement manifest only when the requested main type changes.
+pub(crate) fn manifest_for(
+    parts: &Parts,
+    format: crate::write::PowerPointFormat,
+) -> Result<Option<String>> {
+    use crate::write::PowerPointFormat::*;
+    let kind = match format {
+        Presentation => MAIN_TYPE,
+        Show => "application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml",
+        Template => {
+            "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml"
+        }
+        MacroEnabled => PPTM_TYPE,
+    };
+    let mut types = Types::read(parts)?;
+    if types.of(PRESENTATION).is_some_and(|value| value == kind) {
+        return Ok(None);
+    }
+    types.set(PRESENTATION, kind);
+    Ok(Some(types.xml()))
+}
+
 pub(crate) fn macro_enabled(parts: &Parts) -> bool {
     Types::read(parts).is_ok_and(|types| types.of(PRESENTATION).is_some_and(|t| t == PPTM_TYPE))
 }

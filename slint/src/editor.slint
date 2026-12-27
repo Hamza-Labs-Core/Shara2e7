@@ -225,7 +225,13 @@ export component EditorWindow inherits Window {
     in-out property <bool> lost-windows;
     in-out property <string> preserved-en;
     in-out property <string> preserved-ar;
-    out property <string> preserved-notice: root.ui-rtl ? root.preserved-ar : root.preserved-en;
+    in property <bool> from-template;
+    in property <bool> from-show;
+    private property <string> format-notice: root.from-template && root.document-name == ""
+        ? (root.ui-rtl ? "عرض جديد من قالب. اضغط Ctrl+S لحفظه باسم جديد." : "New presentation from a template. Press Ctrl+S to save it under a new name.")
+        : root.from-show ? (root.ui-rtl ? "عرض شرائح PowerPoint. اضغط F5 لبدء العرض وEsc للعودة إلى التحرير." : "PowerPoint Show. Press F5 to present and Esc to return to editing.") : "";
+    private property <string> kept-notice: root.ui-rtl ? root.preserved-ar : root.preserved-en;
+    out property <string> preserved-notice: root.format-notice + (root.format-notice != "" && root.kept-notice != "" ? " " : "") + root.kept-notice;
     private property <bool> preserved-dismissed;
     out property <bool> preserved-focused: notice-scope.has-focus && root.notice == root.preserved-notice;
     changed preserved-notice => { root.preserved-dismissed = false; }
@@ -856,6 +862,9 @@ export component EditorWindow inherits Window {
     callback decorate(string,int,string,string,string);
     in-out property <string> fill-opacity: "100";
     in-out property <bool> fill-tiled;
+    in-out property <int> background-picture: -1;
+    in property <bool> master-hidden;
+    callback edit-background(string,int,string,string,string);
     callback fill-picture(string) -> bool;
     callback text-changed(string);
     callback notes-changed(string);
@@ -3565,8 +3574,8 @@ export component EditorWindow inherits Window {
                                         AppearancePanel {
                                             rtl: root.ui-rtl; shape: root.selection.shape; enabled: !root.locked;
                                             apply(k,i,a,b,v) => { root.decorate(k,i,a,b,v); }
-                                            picture(opacity,tiled) => {
-                                                root.fill-opacity = opacity; root.fill-tiled = tiled;
+                                            picture(opacity,mode) => {
+                                                root.background-picture = -1; root.fill-opacity = opacity; root.fill-tiled = mode == 1;
                                                 root.picking = 4; root.pick-picture(false);
                                             }
                                         }
@@ -3578,6 +3587,22 @@ export component EditorWindow inherits Window {
                                     ColourCaption { title: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; button: root.ui-rtl ? "لون خلفية آخر" : "More background colors"; enabled: !root.locked;
                                         colour: root.paper; listed: papers.listed; more => { root.choose-colour("background"); } }
                                     papers := Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
+                                    if root.selection.objects == 0: VerticalLayout {
+                                        spacing: 6px;
+                                        AppearancePanel {
+                                            rtl: root.ui-rtl; page: true; shape: true; enabled: !root.locked;
+                                            apply(k,i,a,b,v) => { root.edit-background(k,i,a,b,v); }
+                                            picture(opacity,mode) => {
+                                                root.background-picture = mode; root.fill-opacity = opacity;
+                                                root.picking = 4; root.pick-picture(false);
+                                            }
+                                        }
+                                        Tool { label: root.ui-rtl ? "تطبيق الخلفية على الكل" : "Apply background to all slides";
+                                            enabled: !root.locked; trigger => { root.edit-background("all",0,"","",""); } }
+                                        Tool { label: root.ui-rtl ? "إخفاء رسومات الخلفية" : "Hide background graphics";
+                                            active: root.master-hidden; enabled: !root.locked;
+                                            trigger => { root.edit-background("master",0,"","",""); } }
+                                    }
                                 }
                                 if root.selection.objects == 0 || (root.selection.shape && root.selection.writable && !root.selection.grouped): VerticalLayout {
                                     padding: 14px; spacing: 7px;
@@ -3678,7 +3703,7 @@ export component EditorWindow inherits Window {
                             text: root.picking >= 5 ? root.import-label : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
-                                : (root.ui-rtl ? "حفظ باسم ‎.pptx أو OpenDocument ‎.odp" : "Save as .pptx or OpenDocument .odp");
+                                : (root.ui-rtl ? "حفظ باسم ‎.pptx أو ‎.ppsx أو ‎.potx أو ‎.odp" : "Save as .pptx, .ppsx, .potx or .odp");
                             color: Tokens.ink; font-size: 13.5px; font-weight: 600;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }

@@ -6,6 +6,7 @@ pub(crate) enum Object {
     Master,
     Page(usize),
 }
+use crate::edit::{Background, PictureMode};
 use nosos_text::Font;
 use paint::{hex, picture, shape};
 
@@ -66,24 +67,23 @@ impl OdpSource {
             } else {
                 master
             };
-            if lookup.get(background, "fill") != "none"
-                && let Some(color) = hex(lookup.get(background, "fill-color"))
-            {
-                let b = s.canvas();
-                if shape(
+            let b = s.canvas();
+            if let Some(fill) = lookup
+                .background(background, &self.parts, None)
+                .and_then(|bg| page_fill(bg, b, &mut budget))
+                && shape(
                     &mut s.page.items,
                     b,
                     "rect",
-                    Some(Fill::Solid(color)),
+                    Some(fill),
                     None,
                     None,
                     &mut budget,
                     &mut s.truncated,
                 )
                 .is_err()
-                {
-                    s.truncated = true;
-                }
+            {
+                s.truncated = true;
             }
             let mut ext_discard = vec![];
             for layer in [master, page].into_iter().filter(Node::is_element) {
@@ -176,7 +176,14 @@ fn build_styles<'a>(doc: &'a Xml<'a>, styles: &'a Xml<'a>) -> Styles<'a> {
         for n in d.descendants().filter(|n| {
             matches!(
                 n.tag(),
-                "style" | "master-page" | "page-layout" | "presentation-page-layout" | "list-style"
+                "gradient"
+                    | "hatch"
+                    | "fill-image"
+                    | "style"
+                    | "master-page"
+                    | "page-layout"
+                    | "presentation-page-layout"
+                    | "list-style"
             )
         }) {
             let family = if n.tag() == "style" {
@@ -305,7 +312,122 @@ fn dim(s: &str) -> f32 {
 }
 // ODF style names are only unique within a part and family.
 struct Styles<'a>(HashMap<(bool, &'a str, &'a str), N<'a>>, N<'a>);
+fn page_fill(bg: Background, b: Box2, budget: &mut Budget) -> Option<Fill> {
+    Some(match bg {
+        Background::Solid(c) => Fill::Solid(c),
+        Background::Pattern {
+            preset,
+            foreground,
+            background,
+        } => paint::tile(crate::edit::PATTERNS[preset], foreground, background),
+        Background::Linear { angle, stops } => {
+            let (dy, dx) = (angle as f32 / 60000.).to_radians().sin_cos();
+            let radius = (dx.abs() * b.w + dy.abs() * b.h) / 2.;
+            let (x, y) = b.center();
+            Fill::Linear {
+                start: (x - dx * radius, y - dy * radius),
+                end: (x + dx * radius, y + dy * radius),
+                stops: stops
+                    .into_iter()
+                    .map(|(pos, c)| (pos as f32 / 100000., c))
+                    .collect(),
+            }
+        }
+        Background::Picture {
+            bytes,
+            mode,
+            opacity,
+            ..
+        } => {
+            let key = format!("odp-background:{:p}", bytes.as_ptr());
+            return picture(
+                &key,
+                &bytes,
+                [0.; 4],
+                [0.; 4],
+                f32::from(opacity) / 255.,
+                mode == PictureMode::Tile,
+                budget,
+            )
+            .inspect_err(|_| budget.dropped_picture = true)
+            .ok();
+        }
+    })
+}
+
 impl<'a> Styles<'a> {
+    fn background(
+        &self,
+        n: N<'a>,
+        parts: &Parts,
+        media: Option<&mut ppt::Media>,
+    ) -> Option<Background> {
+        let get = |k| self.get(n, k);
+        let opacity = get("opacity")
+            .trim_end_matches('%')
+            .parse::<f32>()
+            .map_or(255, |v| (v * 255. / 100.).round() as u8);
+        match get("fill") {
+            "none" => None,
+            "gradient" => {
+                let g = self.lookup(n, "gradient", get("fill-gradient-name"))?;
+                let angle = ((90. - g.num("angle", 0.) / 10.).rem_euclid(360.) * 60000.).round()
+                    as u32
+                    % 21600000;
+                Some(Background::Linear {
+                    angle,
+                    stops: vec![
+                        (0, hex(g.a("start-color"))?),
+                        (100000, hex(g.a("end-color"))?),
+                    ],
+                })
+            }
+            "hatch" => {
+                let h = self.lookup(n, "hatch", get("fill-hatch-name"))?;
+                let rotation = h.num("rotation", 0.) as i32;
+                let preset = match (h.a("style"), rotation.rem_euclid(1800)) {
+                    ("double", 450 | 1350) => 5,
+                    ("double", _) => 2,
+                    (_, 900) => 1,
+                    (_, 450) => 4,
+                    (_, 1350) => 3,
+                    _ => 0,
+                };
+                Some(Background::Pattern {
+                    preset,
+                    foreground: hex(h.a("color"))?,
+                    background: hex(get("fill-color")).unwrap_or([255; 4]),
+                })
+            }
+            "bitmap" => {
+                let image = self.lookup(n, "fill-image", get("fill-image-name"))?;
+                let path = image.a("href").trim_start_matches("./");
+                let (format, bytes) = if let Some(media) = media {
+                    media.picture(parts, path)?
+                } else {
+                    let bytes = parts.get(path)?;
+                    (crate::edit::ImageFormat::of(bytes)?, bytes.clone())
+                };
+                let mode = if get("repeat") == "stretch" {
+                    PictureMode::Stretch
+                } else {
+                    PictureMode::Tile
+                };
+                Some(Background::Picture {
+                    format,
+                    bytes,
+                    mode,
+                    opacity,
+                })
+            }
+            _ => {
+                let mut c = hex(get("fill-color"))?;
+                c[3] = opacity;
+                Some(Background::Solid(c))
+            }
+        }
+    }
+
     fn lookup(&self, n: N, family: &str, name: &str) -> Option<N<'a>> {
         if name.is_empty() {
             return None;

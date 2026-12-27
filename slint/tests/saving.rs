@@ -147,6 +147,79 @@ fn a_preview_never_replaces_the_original_even_on_confirmation() {
     ui.hide().unwrap();
 }
 
+fn show_and_template_open_modes() {
+    use shara2e7_core::write::{PowerPointFormat, write_powerpoint_bytes};
+    let dir = tempfile::tempdir().unwrap();
+    let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let path = dir.path().join("slides.PPSX");
+    std::fs::write(
+        &path,
+        write_powerpoint_bytes(&deck, PowerPointFormat::Show).unwrap(),
+    )
+    .unwrap();
+    let ui = open(&path);
+    pump();
+    assert!(ui.get_presenting());
+    press(&ui, Key::Escape);
+    assert!(!ui.get_presenting());
+    settled(&ui);
+    ui.invoke_notes_changed("edited".into());
+    ctrl_s(&ui);
+    assert!(!ui.get_dirty());
+    let saved = std::fs::read(&path).unwrap();
+    assert_eq!(
+        shara2e7_core::open(&saved).unwrap().slide(0).unwrap().notes,
+        "edited"
+    );
+    let mut zip = zip::ZipArchive::new(Cursor::new(saved)).unwrap();
+    let mut types = String::new();
+    zip.by_name("[Content_Types].xml")
+        .unwrap()
+        .read_to_string(&mut types)
+        .unwrap();
+    assert!(types.contains("presentationml.slideshow.main+xml"));
+    ui.hide().unwrap();
+    let path = dir.path().join("slides.POTX");
+    let bytes = write_powerpoint_bytes(&deck, PowerPointFormat::Template).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.get_document_name().is_empty() && ui.get_document_path().is_empty());
+    assert!(!ui.get_presenting());
+    ui.invoke_notes_changed("from template".into());
+    ctrl_s(&ui);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    press(&ui, Key::Escape);
+    for (ext, kind) in [
+        ("ppsx", "slideshow"),
+        ("potx", "template"),
+        ("pptx", "presentation"),
+    ] {
+        let copy = dir.path().join(format!("copy.{ext}"));
+        assert!(ui.invoke_save_to(copy.to_str().unwrap().into(), false));
+        let saved = std::fs::read(copy).unwrap();
+        assert_eq!(
+            shara2e7_core::open(&saved).unwrap().slide(0).unwrap().notes,
+            "from template"
+        );
+        let mut zip = zip::ZipArchive::new(Cursor::new(saved)).unwrap();
+        let mut types = String::new();
+        zip.by_name("[Content_Types].xml")
+            .unwrap()
+            .read_to_string(&mut types)
+            .unwrap();
+        assert!(types.contains(&format!("presentationml.{kind}.main+xml")));
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    ui.hide().unwrap();
+    let path = dir.path().join("slides.OTP");
+    std::fs::write(&path, include_bytes!("../../docs/english.odp")).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.get_document_name().is_empty() && ui.get_document_path().is_empty());
+    ui.hide().unwrap();
+}
+
 fn ctrl_s_keeps_macros_and_save_as_names_them() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Company.PPTM");
@@ -633,6 +706,7 @@ fn ctrl_s_writes_the_open_file() {
     i_slint_backend_testing::init_integration_test_with_system_time();
     a_preview_never_replaces_the_original_even_on_confirmation();
     ctrl_s_keeps_macros_and_save_as_names_them();
+    show_and_template_open_modes();
     an_edit_the_file_can_keep_is_saved_without_a_question();
     a_file_changed_elsewhere_is_never_overwritten_silently();
     save_before_closing_closes_only_after_the_save();
