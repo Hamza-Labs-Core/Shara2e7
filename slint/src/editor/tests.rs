@@ -329,16 +329,42 @@ fn pointer_drag_and_corner_resize_each_make_one_undo_step() {
 }
 
 #[test]
-fn unsupported_input_preserves_notes_and_visual_content() {
+fn editable_odp_preserves_notes_shapes_and_text() {
     let deck = shara2e7_core::open(include_bytes!("../../../docs/english.odp")).unwrap();
     let (session, flattened) = import_deck(&deck).unwrap();
-    assert!(flattened && !session.is_dirty() && !session.can_undo());
+    assert!(!flattened && !session.is_dirty() && !session.can_undo());
     assert_eq!(session.slide_count(), deck.len());
+    let titles = ["Cities on water", "Venice", "Alexandria"];
+    assert_eq!(session.slide_count(), titles.len());
     for (i, slide) in session.slides().iter().enumerate() {
         assert_eq!(slide.notes, deck.slide(i).unwrap().notes);
-        assert!(
-            matches!(&slide.elements[0].kind, ElementKind::Image{bytes,..} if bytes.starts_with(b"\x89PNG"))
-        );
+        assert_eq!(slide.background, [249, 244, 233, 255]);
+        assert_eq!(slide.elements.len(), 5);
+        let artwork = [
+            (ShapeKind::Ellipse, [231, 120, 68, 255]),
+            (ShapeKind::Rect, [65, 166, 162, 255]),
+            (ShapeKind::Ellipse, [7, 92, 103, 255]),
+        ];
+        for (element, (expected, color)) in slide.elements.iter().zip(artwork) {
+            assert!(
+                matches!(&element.kind, ElementKind::Shape { shape, fill: Some(fill), .. }
+                if *shape == expected && *fill == color)
+            );
+        }
+        for (element, text) in slide.elements[3..]
+            .iter()
+            .zip([titles[i], "A journey along the Mediterranean"])
+        {
+            let ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                paragraphs,
+                ..
+            } = &element.kind
+            else {
+                panic!("expected editable text on slide {i}");
+            };
+            assert_eq!(paragraphs[0].plain_text(), text);
+        }
     }
 }
 

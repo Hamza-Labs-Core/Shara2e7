@@ -1685,7 +1685,6 @@ mod odp_tests {
             0,
             crate::Box2::new(40., 180., 400., 50.),
             ElementKind::Table {
-                style: Default::default(),
                 rtl: true,
                 col_widths: vec![200., 200.],
                 style: Default::default(),
