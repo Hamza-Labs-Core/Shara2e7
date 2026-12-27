@@ -1146,6 +1146,11 @@ impl<'a> Writer<'a, '_> {
             )?;
             self.remember_copy(el);
         }
+        if let ElementKind::Chart(chart) = &el.kind
+            && el.kind != origin.kind
+        {
+            xml = xml.replacen("<newChartData/>", &self.chart(chart)?, 1);
+        }
         if xml.contains(NEW_PICTURE)
             && let ElementKind::Image { bytes, format, .. } = &el.kind
         {
@@ -1269,8 +1274,25 @@ impl<'a> Writer<'a, '_> {
         })
     }
 
+    fn chart(&mut self, chart: &crate::chart::Chart) -> Result<String> {
+        chart.validate()?;
+        let path = self.package.free("ppt/charts/chart1.xml");
+        self.package.write(
+            &path,
+            chart.office_xml(),
+            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+        );
+        let sheet = self.package.workbook(chart.workbook()?);
+        self.package
+            .set_relations(&path, &[link("rId1".into(), "package", sheet)])?;
+        let id = self.relate("chart", path);
+        Ok(format!(
+            r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="{NS_R}" r:id="{id}"/>"#
+        ))
+    }
     fn new_element(&mut self, el: &SlideElement) -> Result<Piece> {
         let picture = match &el.kind {
+            ElementKind::Chart(c) => Some(self.chart(c)?),
             ElementKind::Image { bytes, format, .. } => Some(self.blip(el, bytes, *format)?),
             _ => None,
         };

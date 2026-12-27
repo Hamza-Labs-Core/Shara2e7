@@ -970,6 +970,14 @@ impl ContextP<'_> {
                         let composed = parent.pre_concat(tr);
                         let flipped = composed.sx * composed.sy - composed.kx * composed.ky < 0.;
                         self.table(tbl, b, s, budget, flipped)?
+                    } else if media == Some("chart")
+                        && let Some(path) = self.rels.ids.get(n.find("chart").a("id"))
+                        && budget
+                            .spend(self.parts.get(path).map_or(0, |bytes| bytes.len()))
+                            .is_ok()
+                        && let Some(data) = crate::chart::Chart::ppt(self.parts, path, self.theme)
+                    {
+                        data.draw(s, b, budget)?;
                     } else if let Some(reference) = media {
                         s.page.items.push(Item::Placeholder {
                             bounds: b,
