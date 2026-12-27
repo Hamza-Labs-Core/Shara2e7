@@ -340,7 +340,7 @@ mod tests {
             let mut policy = Protection::read(&crate::open(&bytes)?)?;
             assert!(policy.requires_verifier());
             assert!(policy.can_edit(&password));
-            assert!(!policy.can_edit(""));
+            assert!(!policy.can_edit(&password[..0]));
             policy.mark(on);
             bytes = policy.wrap(bytes)?;
             let reopened = crate::open(&bytes)?;
