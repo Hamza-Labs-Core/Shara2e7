@@ -37,7 +37,7 @@ export global TextFormat {
     in property <int> revision;
     /// The fonts with this in their name, the closest first.
     pure callback fonts(string, int) -> [string];
-    /// Set "latin", "arabic", "size", "ink", "highlight", "fill", "stroke" or
+    /// Set "latin", "arabic", "size", "spacing", "ink", "highlight", "fill", "stroke" or
     /// "background". Gives what is wrong with the value, or nothing.
     callback apply(string, string) -> string;
     /// What is typed as the size or picked in the dialog, and waits for Enter or the button.

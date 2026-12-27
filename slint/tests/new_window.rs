@@ -20,6 +20,11 @@ use std::{
     time::Duration,
 };
 
+fn init_backend() {
+    thread_local!(static READY: std::sync::Once = const { std::sync::Once::new() });
+    READY.with(|once| once.call_once(i_slint_backend_testing::init_no_event_loop));
+}
+
 fn press(ui: &EditorWindow, held: &[Key], text: impl Into<SharedString>) {
     let text = text.into();
     let window = ui.window();
@@ -108,7 +113,7 @@ fn blank() -> DeckSession {
 
 #[test]
 fn every_way_to_a_new_presentation_works_in_both_languages() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let (ui, count) = shown(editor(blank(), None).unwrap(), true);
     for (rtl, file, new) in [
         (false, "File", "New presentation"),
@@ -137,7 +142,17 @@ fn every_way_to_a_new_presentation_works_in_both_languages() {
         assert_eq!(entry.accessible_description().unwrap(), "Ctrl+N");
         entry.invoke_accessible_default_action();
         assert_eq!(count.get(), 5, "File menu by screen reader, rtl={rtl}");
-        let first = ui.get_palette().row_data(0).unwrap();
+        let palette = ui.get_palette();
+        let exact = palette.iter().find(|item| item.id == 212).unwrap();
+        assert_eq!(
+            if rtl { exact.ar } else { exact.en },
+            if rtl {
+                "تباعد الأحرف بالنقاط"
+            } else {
+                "Exact letter spacing"
+            }
+        );
+        let first = palette.row_data(0).unwrap();
         assert_eq!(if rtl { first.ar } else { first.en }, new);
     }
     assert!(ui.get_error().is_empty() && !ui.get_dirty());
@@ -146,7 +161,7 @@ fn every_way_to_a_new_presentation_works_in_both_languages() {
 
 #[test]
 fn template_commands_follow_the_window_language() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let (ui, _) = shown(editor(blank(), None).unwrap(), true);
     let picked = Rc::new(Cell::new(None));
     let next = picked.clone();
@@ -172,7 +187,7 @@ fn template_commands_follow_the_window_language() {
 
 #[test]
 fn a_presentation_open_for_reading_does_not_stop_a_new_one() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let deck: Deck = blank().to_deck().unwrap();
     let (ui, count) = shown(open_deck(deck, None).unwrap(), true);
     ui.set_ui_rtl(false);
@@ -196,7 +211,7 @@ fn a_presentation_open_for_reading_does_not_stop_a_new_one() {
 
 #[test]
 fn a_window_that_does_not_start_is_reported_and_a_question_comes_first() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let (ui, count) = shown(editor(blank(), None).unwrap(), false);
     ui.set_ui_rtl(false);
     ui.set_confirm_close(true);
@@ -220,7 +235,7 @@ fn kept(folder: &Path) -> Vec<String> {
 
 #[test]
 fn open_asks_the_system_or_takes_a_typed_path() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let dir = tempfile::tempdir().unwrap();
     forget_temporary(&dir);
     let opened = dir.path().join("عرض.pptx");
@@ -268,7 +283,7 @@ fn open_asks_the_system_or_takes_a_typed_path() {
 
 #[test]
 fn save_as_asks_the_system_and_remembers_the_new_name() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let dir = tempfile::tempdir().unwrap();
     forget_temporary(&dir);
     let data = dir.path().join("data");
@@ -326,7 +341,7 @@ fn save_as_asks_the_system_and_remembers_the_new_name() {
 
 #[test]
 fn recent_files_are_in_the_menu_and_the_quick_commands() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     for rtl in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         forget_temporary(&dir);
@@ -400,7 +415,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
 
 #[test]
 fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let dir = tempfile::tempdir().unwrap();
     forget_temporary(&dir);
     let ui = editor(blank(), None).unwrap();
@@ -434,7 +449,7 @@ fn a_place_that_cannot_be_written_is_explained_in_both_languages() {
 
 #[test]
 fn the_system_is_asked_only_after_the_list_of_losses() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let dir = tempfile::tempdir().unwrap();
     forget_temporary(&dir);
     // Conversion to PowerPoint can lose OpenDocument package content.
@@ -478,7 +493,7 @@ fn the_system_is_asked_only_after_the_list_of_losses() {
 
 #[test]
 fn a_loss_that_came_while_the_system_asked_is_named() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("new.pptx");
     let ui = editor(blank(), None).unwrap();
@@ -500,7 +515,7 @@ fn a_loss_that_came_while_the_system_asked_is_named() {
 
 #[test]
 fn save_before_closing_waits_for_the_place_and_the_file() {
-    i_slint_backend_testing::init_no_event_loop();
+    init_backend();
     let dir = tempfile::tempdir().unwrap();
     let place = |name: &str| SharedString::from(dir.path().join(name).to_string_lossy().as_ref());
     let window = || {

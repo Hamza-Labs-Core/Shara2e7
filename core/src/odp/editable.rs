@@ -9,7 +9,7 @@ use crate::edit::{
 };
 
 impl<'a> Styles<'a> {
-    fn inherited(&self, n: N<'a>, key: &str) -> &'a str {
+    pub(super) fn inherited(&self, n: N<'a>, key: &str) -> &'a str {
         n.ancestors()
             .take(16)
             .map(|a| self.get(a, key))
@@ -113,6 +113,7 @@ impl<'a> Styles<'a> {
                 };
                 let size = dim(script("font-size", "font-size-complex"));
                 let mut run = TextRun::plain(text, if size > 0. { size.min(512.) } else { 24. });
+                run.spacing = crate::spacing::read(prop("letter-spacing")).unwrap_or_default();
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
                 run.italic = script("font-style", "font-style-complex") == "italic";
                 run.color = hex(prop("color")).unwrap_or([0, 0, 0, 255]);

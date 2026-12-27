@@ -402,6 +402,7 @@ fn ribbon_preserves_quick_commands() {
         (96, "Letter spacing: normal"),
         (97, "Letter spacing: loose"),
         (98, "Letter spacing: very loose"),
+        (212, "Exact letter spacing"),
         (104, "Insert row above in the table"),
         (105, "Insert row below in the table"),
         (106, "Insert column left in the table"),
@@ -483,7 +484,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 227);
+        assert_eq!(after.len(), 228);
         let expected = before.map(|(id, label)| (id, label.to_owned()));
         assert_eq!(after.as_slice(), expected.as_slice());
         // Each command has an id of its own, below those of the recent files.
