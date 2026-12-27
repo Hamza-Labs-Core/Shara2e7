@@ -465,3 +465,101 @@ fn a_slide_tells_the_colours_of_its_theme() {
     let saved = read(&unzip(&write_pptx_bytes(&new).unwrap()));
     assert_eq!(new.theme_colors(0), saved.theme_colors(0));
 }
+
+#[test]
+fn detailed_marks_survive_rebuild_and_history() {
+    let mut s = Package::plain().import_apart();
+    change(&mut s, |run| {
+        run.strike = true;
+        run.underline = true;
+        run.effects.double_strike = true;
+        run.effects.underline = "wavyDbl";
+        run.effects.cap = "small";
+        run.effects.fill = Some(PINK);
+        run.effects.line = Some(YELLOW);
+        run.effects.width = Some(12700);
+    });
+    let expected = runs(&s, 0)[0].effects;
+    assert!(s.undo());
+    assert_ne!(runs(&s, 0)[0].effects, expected);
+    assert!(s.redo());
+    let saved = save("detailed.pptx", &s);
+    let xml = text(&saved, SLIDE);
+    for token in [
+        r#"strike="dblStrike""#,
+        r#"u="wavyDbl""#,
+        r#"cap="small""#,
+        "<a:uLn",
+        "<a:uFill>",
+    ] {
+        assert!(xml.contains(token), "{xml}");
+    }
+    let mut again = read(&saved);
+    assert_eq!(runs(&again, 0)[0].effects, expected);
+    change(&mut again, |run| {
+        run.effects.cap = "all";
+        run.effects.fill = Some(YELLOW);
+    });
+    assert_eq!(
+        runs(&read(&save("recolored.pptx", &again)), 0)[0].effects,
+        runs(&again, 0)[0].effects
+    );
+}
+
+fn one_run() -> DeckSession {
+    let page = Page {
+        name: "effects",
+        objects: shape(
+            2,
+            [60, 60, 600, 300],
+            "",
+            r#"<a:p><a:r><a:rPr sz="2400"/><a:t>i</a:t></a:r></a:p>"#,
+        ),
+        ..Default::default()
+    };
+    read(&deck(&write_pptx_bytes(&blank()).unwrap(), &[page]))
+}
+
+#[test]
+fn capitals_change_the_drawing_only() {
+    let mut s = one_run();
+    change(&mut s, |run| run.effects.cap = "all");
+    let full = letters(&s);
+    change(&mut s, |run| run.effects.cap = "small");
+    let small = letters(&s);
+    assert!(small[0][3] - small[0][1] < full[0][3] - full[0][1]);
+    let saved = save("small-caps.pptx", &s);
+    assert_eq!(runs(&read(&saved), 0)[0].text, "i");
+    change(&mut s, |run| {
+        run.underline = true;
+        run.effects.underline = "dbl";
+        run.effects.fill = Some(PINK);
+    });
+    assert_eq!(letters(&s).len(), small.len() + 2);
+}
+
+#[test]
+fn double_strike_adds_two_strokes() {
+    let mut s = one_run();
+    change(&mut s, |run| run.text = "IIII".into());
+    let plain = letters(&s).len();
+    change(&mut s, |run| {
+        run.strike = true;
+        run.effects.double_strike = true;
+    });
+    assert_eq!(letters(&s).len(), plain + 2);
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn spacing_and_caps_leave_joined_arabic_alone() {
+    let mut s = one_run();
+    change(&mut s, |run| run.text = "ميناء".into());
+    let plain = letters(&s);
+    assert!(!plain.is_empty());
+    change(&mut s, |run| {
+        run.spacing = 600;
+        run.effects.cap = "small";
+    });
+    assert_eq!(letters(&s), plain);
+}

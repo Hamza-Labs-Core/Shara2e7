@@ -289,6 +289,7 @@ impl TextRun {
             italic,
             underline,
             strike,
+            effects,
             baseline,
             spacing,
             highlight,
@@ -300,6 +301,7 @@ impl TextRun {
             && *font == other.font
             && (*bold, *italic, *underline, *strike)
                 == (other.bold, other.italic, other.underline, other.strike)
+            && *effects == other.effects
             && *baseline == other.baseline
             && *spacing == other.spacing
             && *highlight == other.highlight
