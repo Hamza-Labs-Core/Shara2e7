@@ -83,8 +83,10 @@ fn swap(paragraph: &mut TextParagraph, range: &Range<usize>, with: &str) {
         }
         from = end;
     }
-    if paragraph.runs.iter().any(|run| !run.text.is_empty()) {
-        paragraph.runs.retain(|run| !run.text.is_empty());
+    // A field may have no cached text and still expand on the slide.
+    let keep = |run: &super::TextRun| !run.text.is_empty() || run.origin.is_field();
+    if paragraph.runs.iter().any(keep) {
+        paragraph.runs.retain(keep);
     } else {
         paragraph.runs.truncate(1);
     }
@@ -291,5 +293,21 @@ impl DeckSession {
             );
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn correcting_a_word_keeps_an_empty_neighboring_field() {
+        let mut line = TextParagraph::plain("harbuor", 18., false);
+        let mut field = super::super::TextRun::plain("", 18.);
+        field.origin = field.origin.with_field("slidenum");
+        line.runs.insert(0, field);
+        swap(&mut line, &(0..7), "harbor");
+        assert!(line.runs[0].origin.is_field());
+        assert_eq!(line.runs[1].text, "harbor");
     }
 }
