@@ -56,7 +56,23 @@ pub fn start_window(
                 ui
             }
         },
-        None => bring_back(closed, failed, updates)?,
+        None => {
+            if let Some(spec) = args
+                .first()
+                .and_then(|a| a.to_str())
+                .and_then(|s| s.strip_prefix("--window=template-"))
+                && let Some((index, lang)) = spec.split_once('-')
+            {
+                let deck = DeckSession::from_template(
+                    SlideAspect::Widescreen16x9,
+                    index.parse()?,
+                    lang == "ar",
+                )?;
+                fresh(deck, updates)?
+            } else {
+                bring_back(closed, failed, updates)?
+            }
+        }
     };
     launch::install(&ui);
     Ok(ui)
@@ -99,6 +115,9 @@ fn bring_back(
 
 fn blank(updates: Option<UpdateInjection>) -> Result<EditorWindow> {
     let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+    fresh(deck, updates)
+}
+fn fresh(deck: DeckSession, updates: Option<UpdateInjection>) -> Result<EditorWindow> {
     match updates {
         Some(updates) => editor_with_updater(deck, None, updates),
         None => editor(deck, None),

@@ -11,7 +11,7 @@ use nosos_text::Font;
 use paint::{hex, picture, shape};
 
 pub(super) struct OdpSource {
-    parts: Parts,
+    pub(super) parts: Parts,
     pub(super) slide_count: usize,
     page_names: HashMap<String, usize>,
 }

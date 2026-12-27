@@ -20,6 +20,7 @@ mod case;
 mod cells;
 pub mod checker;
 mod diagram;
+pub mod themes;
 pub use diagram::Diagram;
 mod comments;
 mod find;
@@ -1285,8 +1286,11 @@ fn missed(number: u64) -> (Option<u64>, String) {
     (None, format!("missed {number}"))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct DeckSnapshot {
+    origin: Option<crate::Deck>,
+    groups: Groups,
+    theme: Option<themes::Scheme>,
     shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
@@ -1328,6 +1332,7 @@ pub struct ShowSettings {
 /// Stateful slide-deck editing session with bounded undo/redo history.
 #[derive(Clone)]
 pub struct DeckSession {
+    pub(crate) theme: Option<themes::Scheme>,
     shows: Shows,
     next_show: u64,
     pub(crate) first_number: i64,
@@ -1398,6 +1403,7 @@ impl DeckSession {
         Self {
             width: self.width,
             height: self.height,
+            theme: self.theme.clone(),
             first_number: self.first_number,
             slides: self.slides.clone(),
             sections: self.sections.clone(),
@@ -1614,6 +1620,11 @@ impl DeckSession {
                 });
             }
         }
+        if let crate::DeckSource::Odp(src) = &deck.inner.source {
+            session.theme = themes::Scheme::from_odp(&src.parts);
+        } else if session.origin.is_some() {
+            session.theme = themes::Scheme::from_pptx(&session);
+        }
         session.refresh_fields();
         session.importing = false;
         session.import_flattened = held.contains(&Held::Picture);
@@ -1722,6 +1733,7 @@ impl DeckSession {
     ) -> Result<Self> {
         let (width, height) = aspect.dimensions()?;
         let mut session = Self {
+            theme: None,
             first_number: 1,
             width,
             height,
@@ -1808,6 +1820,9 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
             }
         }
+        self.theme = prev.theme;
+        self.origin = prev.origin;
+        self.group_origins = prev.groups;
         self.sections = prev.sections;
         self.slides = prev.slides;
         self.show = prev.show;
@@ -1833,6 +1848,9 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
             }
         }
+        self.theme = next.theme;
+        self.origin = next.origin;
+        self.group_origins = next.groups;
         self.sections = next.sections;
         self.slides = next.slides;
         self.show = next.show;
@@ -2916,6 +2934,9 @@ impl DeckSession {
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
+            origin: self.origin.clone(),
+            groups: self.group_origins.clone(),
+            theme: self.theme.clone(),
             slides: self.slides.clone(),
             sections: self.sections.clone(),
             guides: self.guides.lines.clone(),

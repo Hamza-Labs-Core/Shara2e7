@@ -347,7 +347,13 @@ pub(crate) fn build_for(
     }
     guides::write(&mut package, &session.guides)?;
     let follow = show::write(&mut package, &session.show)?;
-    package.close(session, &names, follow, session.first_number, pptm)
+    let (mut parts, lost) = package.close(session, &names, follow, session.first_number, pptm)?;
+    if session.origin.is_none()
+        && let Some(theme) = &session.theme
+    {
+        theme.apply(&mut parts, false, true)?;
+    }
+    Ok((parts, lost))
 }
 
 /// The layout of `deck` that is most like the one at `path` of another
