@@ -278,7 +278,7 @@ fn handouts_start_on_the_chosen_side() {
             let pdf = Preview::open(Arc::new(job.pdf)).unwrap();
             let page = pdf.page(0, 1., &Cancel::default()).unwrap();
             let mut ink = [0, 0];
-            for (i, pixel) in page.rgba.chunks_exact(4).enumerate() {
+            for (i, pixel) in page.rgba.as_chunks::<4>().0.iter().enumerate() {
                 if pixel[0] < 180 && pixel[3] > 0 {
                     let x = i % page.width as usize;
                     ink[usize::from(x >= page.width as usize / 2)] += 1;
