@@ -5,13 +5,13 @@ These things do not work in this version of Shara2e7.
 ## Files
 
 - **Macros in the saved file.** A saved file does not hold them. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
-- **Saving in other formats.** You can open `.pptx` and `.odp` files. You can save only `.pptx`. A PDF is made from the print window. See [Print or save as PDF](07-save-and-export.md#print-or-save-as-pdf).
+- **Saving in other formats.** You can open `.pptx` and `.odp` files. You can save in either format. A PDF is made from the print window. See [Print or save as PDF](07-save-and-export.md#print-or-save-as-pdf).
 - **Files over 32 MB.** They do not open.
 - **More than 512 slides.** Such a presentation opens for reading only.
 
 ## Slides
 
-- **The parts of a slide that opens as a picture.** Every OpenDocument slide is one picture. You cannot change its parts one by one, here or in the saved file.
+- **Objects shown as pictures.** You can move or resize the picture, but cannot edit its contents.
 - **The inside of charts, SmartArt, video and sound.** You can move, resize, copy and delete them. You cannot change what is in them, and video and sound do not play.
 - **Dashes and arrowheads of lines in OpenDocument files.** Such a line is drawn whole and without ends. In PowerPoint files they are drawn.
 - **Animations and transitions between slides.** The show goes from one slide to the next without them. They stay in the saved file, except [a few](07-save-and-export.md#what-a-saved-file-loses).

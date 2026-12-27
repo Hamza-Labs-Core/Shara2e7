@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! ODF presentation package and automatic styles.
 use super::*;
-use crate::edit::{Merged, ShapeKind};
+use crate::edit::{Mark, Merged, ShapeKind};
+use crate::odp::Object;
 use roxmltree::{Document, Node};
 
 const MIME: &str = "application/vnd.oasis.opendocument.presentation";
@@ -23,6 +24,7 @@ struct Writer {
     names: std::collections::HashMap<String, String>,
     media: Parts,
     entries: String,
+    lists: usize,
 }
 
 impl Writer {
@@ -41,7 +43,75 @@ impl Writer {
         name
     }
     fn text(&mut self, out: &mut String, paras: &[TextParagraph]) {
+        let mut stack = Vec::new();
         for p in paras {
+            let mark = p.list.mark();
+            let depth = if p.list.shows() {
+                usize::from(p.list.level()) + 1
+            } else {
+                0
+            };
+            while stack.len() > depth {
+                out.push_str("</text:list-item></text:list>");
+                stack.pop();
+            }
+            if depth > 0 {
+                let (label, start) = match mark {
+                    Mark::Number(scheme, start) => {
+                        let (prefix, suffix) = match scheme.name() {
+                            "arabicParenBoth" => ("(", ")"),
+                            "arabicParenR" => ("", ")"),
+                            "arabicPlain" => ("", ""),
+                            _ => ("", "."),
+                        };
+                        (
+                            format!(
+                                r#"<text:list-level-style-number text:level="{depth}" style:num-format="1" style:num-prefix="{prefix}" style:num-suffix="{suffix}"/>"#
+                            ),
+                            start,
+                        )
+                    }
+                    Mark::Sign(c) => (
+                        format!(
+                            r#"<text:list-level-style-bullet text:level="{depth}" text:bullet-char="{}"/>"#,
+                            escape(&c.to_string())
+                        ),
+                        None,
+                    ),
+                    _ => (
+                        format!(
+                            r#"<text:list-level-style-bullet text:level="{depth}" text:bullet-char="•"/>"#
+                        ),
+                        None,
+                    ),
+                };
+                if stack.len() == depth {
+                    out.push_str("</text:list-item>");
+                    if stack.last() != Some(&label) {
+                        out.push_str("</text:list>");
+                        stack.pop();
+                    }
+                }
+                while stack.len() < depth {
+                    self.lists += 1;
+                    let name = format!("{}L{}", self.prefix, self.lists);
+                    write!(
+                        self.styles,
+                        r#"<text:list-style style:name="{name}">{label}</text:list-style>"#
+                    )
+                    .unwrap();
+                    write!(out, r#"<text:list text:style-name="{name}">"#).unwrap();
+                    stack.push(label.clone());
+                    if stack.len() < depth {
+                        out.push_str("<text:list-item>")
+                    }
+                }
+                if let Some(start) = start {
+                    write!(out, r#"<text:list-item text:start-value="{start}">"#).unwrap();
+                } else {
+                    out.push_str("<text:list-item>")
+                }
+            }
             let align = match p.align {
                 TextAlign::Left => "left",
                 TextAlign::Right => "right",
@@ -80,6 +150,9 @@ impl Writer {
             }
             out.push_str("</text:p>");
         }
+        for _ in stack {
+            out.push_str("</text:list-item></text:list>");
+        }
     }
     fn element(&mut self, out: &mut String, el: &SlideElement) {
         let b = el.bounds;
@@ -99,6 +172,26 @@ impl Writer {
                 -el.rotation_deg.to_radians(),
                 length(b.x + b.w / 2.),
                 length(b.y + b.h / 2.)
+            )
+            .unwrap();
+        }
+        if let Some(name) = &el.info.name {
+            write!(pos, r#" draw:name="{}""#, escape(name)).unwrap();
+        }
+        let mut description = String::new();
+        if !el.info.title.is_empty() {
+            write!(
+                description,
+                "<svg:title>{}</svg:title>",
+                escape(&el.info.title)
+            )
+            .unwrap();
+        }
+        if !el.info.description.is_empty() && !matches!(el.kind, ElementKind::Image { .. }) {
+            write!(
+                description,
+                "<svg:desc>{}</svg:desc>",
+                escape(&el.info.description)
             )
             .unwrap();
         }
@@ -157,7 +250,7 @@ impl Writer {
                     };
                     write!(out, r#"<draw:enhanced-geometry draw:type="{kind}"/>"#).unwrap();
                 }
-                write!(out, "</draw:{tag}>").unwrap();
+                write!(out, "{description}</draw:{tag}>").unwrap();
             }
             ElementKind::Image {
                 format, bytes, alt, ..
@@ -165,12 +258,13 @@ impl Writer {
                 let name = format!("Pictures/{}{}.{}", self.prefix, el.id, format.extension());
                 self.media.insert(name.clone(), bytes.clone());
                 write!(self.entries,r#"<manifest:file-entry manifest:full-path="{name}" manifest:media-type="{}"/>"#,format.media_type()).unwrap();
-                write!(out,r#"<draw:frame {pos}><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
+                write!(out,r#"<draw:frame {pos}><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
             }
             ElementKind::Table {
                 rtl,
                 col_widths,
                 rows,
+                ..
             } => {
                 let style = self.style(
                     "table",
@@ -220,7 +314,7 @@ impl Writer {
                     }
                     out.push_str("</table:table-row>");
                 }
-                out.push_str("</table:table></draw:frame>");
+                write!(out, "</table:table>{description}</draw:frame>").unwrap();
             }
             ElementKind::Kept { .. } => {}
         }
@@ -332,12 +426,26 @@ pub fn write_odp_bytes(
             ElementKind::Table { rtl, .. } => *rtl,
             _ => false,
         });
-        let style = if let Some((before, page)) = keep
+        let master_changed = old.is_some_and(|(before, _)| {
+            let is_master = |e: &&SlideElement| e.odp_node == Some(Object::Master);
+            before
+                .elements
+                .iter()
+                .filter(is_master)
+                .ne(slide.elements.iter().filter(is_master))
+        });
+        let style = if let Some((before, page)) = old
+            && !master_changed
             && before.background == slide.background
         {
             escape(attr(page, "style-name").unwrap_or(""))
         } else {
-            writer.style("drawing-page",format!(r#"<style:drawing-page-properties draw:fill="solid" draw:fill-color="{}" style:writing-mode="{}"/>"#,rgb(slide.background),direction(rtl)))
+            let hide = if master_changed {
+                r#" presentation:background-objects-visible="false""#
+            } else {
+                ""
+            };
+            writer.style("drawing-page",format!(r#"<style:drawing-page-properties{hide} draw:fill="solid" draw:fill-color="{}" style:writing-mode="{}"/>"#,rgb(slide.background),direction(rtl)))
         };
         let master = old
             .and_then(|(_, p)| attr(p, "master-page-name"))
@@ -362,8 +470,55 @@ pub fn write_odp_bytes(
                 }
             }
         }
+        // Unchanged objects retain their native XML and package references,
+        // even when another object was edited, removed or reordered.
+        let mut originals = std::collections::HashMap::new();
+        if keep.is_none()
+            && let Some((before, page)) = old
+        {
+            // On subsequent saves the current baseline paint order includes
+            // insertions and deletions. Fall back to import indices for pages
+            // containing non-drawing children such as animation sequences.
+            let objects = before
+                .elements
+                .iter()
+                .filter(|e| e.odp_node != Some(Object::Master));
+            let children = page
+                .children()
+                .filter(Node::is_element)
+                .enumerate()
+                .filter(|(_, c)| c.tag_name().name() != "notes");
+            let by_index: std::collections::HashMap<_, _> =
+                if objects.clone().count() == children.clone().count() {
+                    children.map(|(i, _)| i).zip(objects).collect()
+                } else {
+                    objects
+                        .filter_map(|el| match el.odp_node {
+                            Some(Object::Page(i)) => Some((i, el)),
+                            _ => None,
+                        })
+                        .collect()
+                };
+            for (i, child) in page.children().filter(Node::is_element).enumerate() {
+                if child.tag_name().name() == "notes" {
+                    if before.notes == slide.notes {
+                        kept_notes = Some(&source[child.range()]);
+                    }
+                } else if let Some(el) = by_index.get(&i) {
+                    originals.insert(el.id, (*el, &source[child.range()]));
+                } else {
+                    body.push_str(&source[child.range()]);
+                }
+            }
+        }
         for el in &slide.elements[skip..] {
-            writer.element(&mut body, el);
+            if let Some((before, xml)) = originals.get(&el.id)
+                && *before == el
+            {
+                body.push_str(xml);
+            } else if master_changed || old.is_none() || el.odp_node != Some(Object::Master) {
+                writer.element(&mut body, el);
+            }
         }
         if let Some(xml) = kept_notes {
             body.push_str(xml);

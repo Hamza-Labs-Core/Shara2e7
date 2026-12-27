@@ -30,7 +30,7 @@ impl Media {
     }
 
     /// A picture that can be edited, if this is one.
-    pub(super) fn picture(&mut self, parts: &Parts, key: &str) -> Option<(ImageFormat, Arc<[u8]>)> {
+    pub(crate) fn picture(&mut self, parts: &Parts, key: &str) -> Option<(ImageFormat, Arc<[u8]>)> {
         let bytes = parts.get(key)?;
         let format = ImageFormat::of(bytes)?;
         let readable = match self.readable.get(key) {
@@ -1042,6 +1042,7 @@ impl PptxSource {
                 groups,
                 kind,
                 origin: Default::default(),
+                odp_node: None,
                 keep_look: false,
                 appearance: Default::default(),
                 connector: None,

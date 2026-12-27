@@ -41,9 +41,15 @@ Some presentations stay open for reading only. A line says why:
 
 In such a presentation, you can read, show the slides and follow links. You cannot edit or save.
 
+## OpenDocument presentations
+
+In an OpenDocument presentation, select a text box, shape, picture or table with <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd>. Press <kbd>F8</kbd> to inspect its name and alternative text with a screen reader. You can edit speaker notes and solid backgrounds too. Arabic paragraphs and lists keep their right-to-left direction.
+
+Save as `.odp` to retain the original data for unchanged objects, or save a `.pptx` copy for PowerPoint. An unsupported object may appear as a picture or placeholder. You can still edit the objects around it.
+
 ## Slides that open as pictures
 
-Every OpenDocument slide opens as one picture. So does a slide of a PowerPoint file that is built in an unusual way. A line says **Some slides opened as images, so individual elements can't be edited.** Click **Dismiss** to close the line.
+A slide that exceeds editing limits may open as one picture. A line says **Some slides opened as images, so individual elements can't be edited.** Click **Dismiss** to close the line.
 
 You can still write the speaker notes of such a slide, and place new objects on top of its picture.
 

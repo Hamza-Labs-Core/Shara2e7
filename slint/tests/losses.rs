@@ -73,7 +73,7 @@ fn a_save_that_loses_content_asks_first() {
     let ui = window(session);
     save(&ui);
     let text = ui.get_losing();
-    assert!(text.contains("become pictures"), "{text}");
+    assert!(text.contains("Other content"), "{text}");
     assert!(labelled(&ui, "Save a copy") && labelled(&ui, "Cancel"));
     // The slide below takes no keys while the question is open.
     press(&ui, Key::PageDown);
