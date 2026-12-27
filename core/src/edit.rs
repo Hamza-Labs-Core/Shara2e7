@@ -174,6 +174,7 @@ pub struct TextFont {
     pub latin: Option<Arc<str>>,
     pub arabic: Option<Arc<str>>,
     pub asian: Option<Arc<str>>,
+    pub symbol: Option<Arc<str>>,
 }
 
 /// Where text was in the file it was opened from, so that what the editor has
@@ -362,6 +363,8 @@ pub struct TextParagraph {
     pub runs: Vec<TextRun>,
     pub rtl: bool,
     pub list: ListItem,
+    /// Bullet face still needed when no Unicode equivalent is known.
+    pub bullet_font: Option<Arc<str>>,
     pub align: TextAlign,
     /// Between its lines, and before and after it.
     pub space: Spacing,
@@ -375,6 +378,7 @@ impl TextParagraph {
             runs: vec![TextRun::plain(text, font_size)],
             rtl,
             list: ListItem::default(),
+            bullet_font: None,
             align: if rtl {
                 TextAlign::Right
             } else {
@@ -2779,6 +2783,7 @@ impl DeckSession {
                     }],
                     rtl,
                     list: ListItem::default(),
+                    bullet_font: None,
                     align: if rtl {
                         TextAlign::Right
                     } else {

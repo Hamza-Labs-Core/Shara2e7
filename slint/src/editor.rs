@@ -93,6 +93,7 @@ struct State {
     index: usize,
     /// The chosen objects, and the one of them when it is alone.
     chosen: Vec<u64>,
+    nudge: Option<pictures::Nudge>,
     connector_start: Option<(u64, u64)>,
     selected: Option<u64>,
     /// The one that was chosen first gives the size to the others.
@@ -1350,6 +1351,7 @@ fn editor_internal(
         ticket: 0,
         index: 0,
         chosen: vec![],
+        nudge: None,
         connector_start: None,
         selected: None,
         lead: None,

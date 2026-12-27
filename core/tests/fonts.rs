@@ -94,6 +94,7 @@ fn three(latin: &str, arabic: &str, asian: &str) -> TextFont {
         latin: Some(latin.into()),
         arabic: Some(arabic.into()),
         asian: Some(asian.into()),
+        symbol: None,
     }
 }
 

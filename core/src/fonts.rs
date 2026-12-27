@@ -14,6 +14,7 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod installed;
+pub(crate) mod symbols;
 
 /// No font has a longer name, and a broken file must not fill the memory.
 const MAX_NAME: usize = 128;
@@ -73,6 +74,7 @@ impl TextFont {
             latin: Some(name.into()),
             arabic: Some(name.into()),
             asian: None,
+            symbol: None,
         }
     }
 
@@ -95,6 +97,7 @@ impl TextFont {
             latin: own(self.latin, &theme.major, &theme.minor),
             arabic: own(self.arabic, &theme.major_cs, &theme.minor_cs),
             asian: own(self.asian, &theme.major_ea, &theme.minor_ea),
+            symbol: self.symbol,
         }
     }
 
@@ -108,6 +111,26 @@ impl TextFont {
         }
     }
 
+    /// Office can encode symbols either as bytes or in its private-use block.
+    pub(crate) fn for_text(&self, script: Script, text: &str) -> Option<&str> {
+        if text
+            .chars()
+            .any(|c| matches!(c, '!'..='ÿ' | '\u{f020}'..='\u{f0ff}'))
+        {
+            if let Some(name) = &self.symbol {
+                return Some(name);
+            }
+            // A private-use character on its own has no script. In an RTL
+            // paragraph PowerPoint still uses the run's Latin symbol face.
+            if let Some(name) = &self.latin
+                && symbols::known(name)
+            {
+                return Some(name);
+            }
+        }
+        self.of(script)
+    }
+
     /// The font of the first letters of a text.
     pub fn shown(&self, text: &str, rtl: bool) -> Option<&str> {
         let first = parts(text, rtl).first().map(|(_, script)| *script);
@@ -115,11 +138,12 @@ impl TextFont {
     }
 
     /// The names as the file has them: the element and its font, in order.
-    pub(crate) fn elements(&self) -> [(&'static str, Option<&Arc<str>>); 3] {
+    pub(crate) fn elements(&self) -> [(&'static str, Option<&Arc<str>>); 4] {
         [
             ("latin", self.latin.as_ref()),
             ("ea", self.asian.as_ref()),
             ("cs", self.arabic.as_ref()),
+            ("sym", self.symbol.as_ref()),
         ]
     }
 }
@@ -138,6 +162,7 @@ pub(crate) fn names(theme: &Theme, props: &[N]) -> TextFont {
         latin: name("latin", &theme.minor),
         arabic: name("cs", &theme.minor_cs),
         asian: name("ea", &theme.minor_ea),
+        symbol: name("sym", ""),
     }
 }
 
@@ -219,6 +244,19 @@ pub(crate) fn resolve(name: &str, bold: bool, italic: bool) -> Font {
     {
         return font;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if symbols::known(name) {
+        for family in [
+            "Segoe UI Symbol",
+            "Noto Sans Symbols 2",
+            "Apple Symbols",
+            "DejaVu Sans",
+        ] {
+            if let Some(font) = installed::font(family, bold, italic) {
+                return font;
+            }
+        }
+    }
     Font::resolve(similar(name), bold, italic)
 }
 
@@ -299,10 +337,19 @@ impl DeckSession {
         let mut found = BTreeMap::new();
         let mut look = |lines: &[TextParagraph]| {
             for line in lines {
+                if let Some(name) = &line.bullet_font
+                    && line.list.mark() != crate::lists::Mark::None
+                {
+                    found
+                        .entry(name.to_lowercase())
+                        .or_insert_with(|| name.to_string());
+                }
                 for run in &line.runs {
                     for (range, script) in parts(&run.text, line.rtl) {
-                        if let Some(name) = run.font.of(script)
-                            && !run.text[range].trim().is_empty()
+                        let text = &run.text[range];
+                        if let Some(name) = run.font.for_text(script, text)
+                            && !text.trim().is_empty()
+                            && !symbols::covered(name, text)
                         {
                             found
                                 .entry(name.to_lowercase())

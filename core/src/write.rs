@@ -1756,6 +1756,7 @@ mod tests {
                 .collect(),
             rtl: false,
             list: crate::edit::ListItem::bullet(18.),
+            bullet_font: None,
             align: TextAlign::Left,
             space: Default::default(),
             tabs: Default::default(),

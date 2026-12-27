@@ -282,6 +282,19 @@ fn font_of<'a>(props: &[N<'a>]) -> &'a str {
         .unwrap_or("")
 }
 
+pub(crate) fn bullet_font(props: &[N], theme: &crate::paint::Theme) -> Option<std::sync::Arc<str>> {
+    let kind = props.iter().find_map(kind_of)?;
+    let name = theme.typeface(font_of(props));
+    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return None;
+    }
+    match kind.tag() {
+        "buChar" if !crate::fonts::symbols::covered(name, kind.a("char")) => Some(name.into()),
+        "buAutoNum" => Some(name.into()),
+        _ => None,
+    }
+}
+
 fn mark_of(props: &[N]) -> Mark {
     let Some(kind) = props.iter().find_map(kind_of) else {
         return Mark::None;
@@ -368,20 +381,27 @@ pub(crate) fn read(props: &[N], styles: &[Style; 9], rtl: bool) -> ListItem {
 
 /// A sign of a file as it is drawn.
 pub(crate) fn sign_label<'a>(text: &'a str, font: &str) -> Cow<'a, str> {
-    let code = text.chars().next().map_or(0, |c| (c as u32) & 255);
-    if matches!(font, "Wingdings" | "Symbol" | "Wingdings 2") {
-        return Cow::Borrowed(match code {
-            252 | 254 => "✓",
-            216 | 232 => "➢",
-            167 => "▪",
-            111 | 161 => "○",
-            224 => "→",
-            _ => "•",
-        });
+    if let Mark::Sign(sign) = sign_of(text, font)
+        && symbols(font)
+    {
+        return Cow::Owned(sign.to_string());
     }
-    match (text, font) {
-        ("o", "Courier New") => Cow::Borrowed("○"),
-        _ => Cow::Borrowed(text),
+    if (text, font) == ("o", "Courier New") {
+        return Cow::Borrowed("○");
+    }
+    crate::fonts::symbols::display(font, text)
+}
+
+/// The clipboard supports only the signs offered by the list menu.
+fn clipboard_sign(text: &str) -> char {
+    let code = text.chars().next().map_or(0, |c| (c as u32) & 255);
+    match code {
+        252 | 254 => '✓',
+        216 | 232 => '➢',
+        167 => '▪',
+        111 | 161 => '○',
+        224 => '→',
+        _ => '•',
     }
 }
 

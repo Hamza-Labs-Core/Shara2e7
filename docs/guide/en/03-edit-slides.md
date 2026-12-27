@@ -50,6 +50,8 @@ Click **Delete slide**. Shara2e7 does not ask first. If you delete the wrong sli
 
 Click **Undo** or **Redo** in the **More** row, or press <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd>. Shara2e7 keeps up to 100 steps, and fewer when the changes are large.
 
+While typing in a field, use <kbd>Ctrl+Z</kbd> to undo typing and <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> to redo it. When you move a selection with the arrow keys, one undo reverses the whole sequence until you pause, click or press another key.
+
 ## Go to a slide
 
 - Click a thumbnail in the slides pane.
@@ -57,7 +59,7 @@ Click **Undo** or **Redo** in the **More** row, or press <kbd>Ctrl+Z</kbd> and <
 
 ## Find and replace
 
-Press <kbd>Ctrl+F</kbd>, or click **Find** in the toolbar, and type. Shara2e7 looks in the text of all the slides, in tables and in the notes, also on hidden slides. The places on the slide are marked, and a line says which one you are at, such as **2 of 7**.
+Press <kbd>Ctrl+F</kbd>, or click **Find** in the toolbar, and type. Shara2e7 looks in the text of all the slides, in tables and in the notes, also on hidden slides. The places on the slide are marked, and a line says which one you are at, such as **2 of 7**. Find also works when a presentation opens for reading only. Replace is available only while editing.
 
 - Press <kbd>Enter</kbd> or <kbd>F3</kbd> for the next place, and <kbd>Shift+Enter</kbd> or <kbd>Shift+F3</kbd> for the previous one.
 - Click **Match case** or **Whole words only** to find less.

@@ -1234,7 +1234,7 @@ impl ContextP<'_> {
                 p.indent = p.indent.max(0.);
             }
             if let Some(bu) = bullet.filter(|_| has_text) {
-                let family = first(&attrs, "buFont").a("typeface");
+                let family = self.theme.typeface(first(&attrs, "buFont").a("typeface"));
                 let label = match bu.tag() {
                     "buChar" => format!("{} ", lists::sign_label(bu.a("char"), family)),
                     "buAutoNum" => {
@@ -1328,15 +1328,16 @@ impl ContextP<'_> {
                     };
                 }
                 for (range, script) in parts {
-                    let name = match names.of(script) {
+                    let name = match names.for_text(script, &text[range.clone()]) {
                         None if script == fonts::Script::Complex => {
                             fonts::arabic_of(self.theme, &props)
                         }
                         name => name.unwrap_or_default(),
                     };
                     let gap = spacing::drawn(&text[range.clone()], spacing, scale);
+                    let display = fonts::symbols::display(name, &text[range.clone()]);
                     p.push(
-                        &spacing::display(&text[range.clone()], effects.cap),
+                        &spacing::display(&display, effects.cap),
                         fonts::resolve(name, bold, italic),
                         letters * spacing::cap_scale(&text[range], effects.cap),
                         self.theme.color(r.child("solidFill")).unwrap_or(color),

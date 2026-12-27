@@ -334,7 +334,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
             "</a:solidFill></a:rPr>",
             r#"</a:solidFill><a:sym typeface="Wingdings"/></a:rPr>"#,
         ),
-        &[(Fonts, &[1])],
+        &[],
     );
     check(
         "theme colour",

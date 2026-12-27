@@ -277,6 +277,8 @@ pub struct Mark {
     pub text: Arc<str>,
     /// Where it starts in this text.
     pub start: usize,
+    /// End of the match in the original text, before folding.
+    pub end: usize,
     /// One box for each line and direction the found text runs in.
     pub areas: Vec<Box2>,
 }
@@ -309,6 +311,7 @@ impl Slide {
                     out.push(Mark {
                         text: shared.clone(),
                         start: place.start,
+                        end: place.end,
                         areas,
                     });
                 }
