@@ -15,8 +15,8 @@ export component ShowSurface inherits Rectangle {
     callback activate(float, float);
     callback pick(int);
     clip: true;
-    property <length> fw: min(width, height * frame.width / max(1, frame.height));
-    property <length> fh: min(height, width * frame.height / max(1, frame.width));
+    property <length> fw: min(self.width, self.height * self.frame.width / max(1, self.frame.height));
+    property <length> fh: min(self.height, self.width * self.frame.height / max(1, self.frame.width));
     Rectangle {
         width: root.fw * root.view.zoom; height: root.fh * root.view.zoom;
         x: (parent.width - self.width) / 2 + root.fw * root.view.dx;
