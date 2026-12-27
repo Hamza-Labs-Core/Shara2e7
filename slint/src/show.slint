@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MPL-2.0
+export struct ShowTile { frame: image, number: int }
+export struct ShowView {
+    blank: int, tool: string, zoom: float, dx: float, dy: float,
+    laser: bool, lx: float, ly: float, ink: image,
+    tiles: [ShowTile], selected: int, status: string, rtl: bool, keep: bool,
+}
+
+// Both windows use the same fitted page and normalized pointer coordinates.
+// Pan offsets are fractions of the unzoomed viewport.
+export component ShowSurface inherits Rectangle {
+    in property <image> frame;
+    in property <ShowView> view;
+    callback point(int, float, float);
+    callback activate(float, float);
+    callback pick(int);
+    clip: true;
+    property <length> fw: min(self.width, self.height * self.frame.width / max(1, self.frame.height));
+    property <length> fh: min(self.height, self.width * self.frame.height / max(1, self.frame.width));
+    Rectangle {
+        width: root.fw * root.view.zoom; height: root.fh * root.view.zoom;
+        x: (parent.width - self.width) / 2 + root.fw * root.view.dx;
+        y: (parent.height - self.height) / 2 + root.fh * root.view.dy;
+        Image { source: root.frame; width: 100%; height: 100%; }
+        Image { source: root.view.ink; width: 100%; height: 100%; }
+        if root.view.laser: Rectangle {
+            width: 15px; height: 15px; border-radius: 8px; background: #ff2020;
+            border-width: 2px; border-color: white;
+            x: parent.width * root.view.lx - 7.5px; y: parent.height * root.view.ly - 7.5px;
+        }
+    }
+    if root.view.blank != 0: Rectangle { background: root.view.blank == 1 ? black : white; }
+    TouchArea {
+        property <float> u: (self.mouse-x - (root.width - root.fw) / 2) / max(1px, root.fw);
+        property <float> v: (self.mouse-y - (root.height - root.fh) / 2) / max(1px, root.fh);
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.point(1, self.u, self.v); }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.point(3, self.u, self.v); }
+        }
+        moved => { if self.pressed || root.view.tool == "l" { root.point(self.pressed ? 2 : 0, self.u, self.v); } }
+        changed has-hover => { if !self.has-hover && root.view.laser { root.point(0, -1, -1); } }
+        clicked => {
+            if root.view.tool == "" && root.view.zoom == 1 && root.view.blank == 0 { root.activate(self.u, self.v); }
+        }
+    }
+    if root.view.tiles.length > 0: Rectangle {
+        background: #16191e;
+        TouchArea {}
+        for tile[i] in root.view.tiles: Rectangle {
+            width: parent.width / 3; height: parent.height / 2;
+            x: (root.view.rtl ? 2 - mod(i, 3) : mod(i, 3)) * self.width; y: floor(i / 3) * self.height;
+            border-width: 3px; border-color: root.view.selected == i ? #ffcd54 : transparent;
+            Image { x: 8px; y: 8px; width: parent.width - 16px; height: max(0px, parent.height - 36px); source: tile.frame; image-fit: contain; }
+            Text { y: parent.height - 26px; height: 24px; width: parent.width; text: tile.number; color: white; horizontal-alignment: center; }
+            TouchArea { clicked => { root.pick(i); } }
+        }
+    }
+}

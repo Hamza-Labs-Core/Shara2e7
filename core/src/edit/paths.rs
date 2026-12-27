@@ -4,10 +4,7 @@
 use super::*;
 use crate::usvg::tiny_skia_path::PathSegment;
 use crate::{Element, N, paint::MAX_PATH_POINTS};
-use i_overlay::{
-    core::{fill_rule::FillRule, overlay_rule::OverlayRule},
-    float::single::SingleFloatOverlay,
-};
+mod boolean;
 use std::fmt::Write;
 
 type P = [f32; 2];
@@ -373,7 +370,7 @@ impl SlideElement {
 
 type Polygons = Vec<Vec<Vec<P>>>;
 impl Outline {
-    fn polygons(&self) -> Result<Polygons> {
+    fn polygons(&self) -> Result<Vec<Vec<P>>> {
         let mut paths = vec![];
         for c in &self.0 {
             let mut ring = vec![c.nodes[0].at];
@@ -400,7 +397,7 @@ impl Outline {
             ensure!(ring.len() >= 3, "need an area");
             paths.push(ring)
         }
-        Ok(vec![paths])
+        Ok(paths)
     }
 
     fn fitted(mut self) -> Result<(Box2, ShapeKind)> {
@@ -467,49 +464,17 @@ impl DeckSession {
     }
 
     pub fn merge_paths(&mut self, index: usize, ids: &[u64], op: Merge) -> Result<Vec<u64>> {
-        use OverlayRule::*;
         ensure!(
             ids.len() >= 2 && ids.len() <= 128,
             "select two or more shapes"
         );
         let slide = self.slide(index).context("missing slide")?;
-        let mut inputs = ids.iter().map(|id| {
+        let inputs = ids.iter().map(|id| {
             let el = slide.element(*id).context("missing shape")?;
             ensure!(el.groups.is_empty(), "ungroup first");
             el.points()?.polygons()
         });
-        let mut result = inputs.next().context("missing operand")??;
-        for input in inputs {
-            let clip = input?;
-            result = match op {
-                Merge::Fragment => {
-                    let mut pieces = clip.clone();
-                    let mut parts = vec![];
-                    for region in &result {
-                        parts.extend(region.overlay(&clip, Difference, FillRule::NonZero));
-                        parts.extend(region.overlay(&clip, Intersect, FillRule::NonZero));
-                        pieces = pieces.overlay(region, Difference, FillRule::NonZero);
-                    }
-                    parts.extend(pieces);
-                    parts
-                }
-                _ => result.overlay(
-                    &clip,
-                    match op {
-                        Merge::Union => Union,
-                        Merge::Xor => Xor,
-                        Merge::Intersect => Intersect,
-                        _ => Difference,
-                    },
-                    FillRule::NonZero,
-                ),
-            };
-            ensure!(
-                result.len() <= 1024
-                    && result.iter().flatten().map(Vec::len).sum::<usize>() <= MAX_PATH_POINTS,
-                "too many points"
-            );
-        }
+        let result = boolean::combine(inputs, op)?;
         ensure!(!result.is_empty(), "empty result");
         let mut drafts = vec![];
         for region in result {

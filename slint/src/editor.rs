@@ -399,6 +399,7 @@ impl State {
             ui.set_comment_count(comments);
         }
         ui.set_paper(color(self.current().background));
+        ui.set_master_hidden(self.current().hide_master_graphics);
         ui.set_notes(self.current().notes.as_str().into());
         notes::show(ui, self.current().note_lines());
         let mut s = Selection {
@@ -966,7 +967,10 @@ impl State {
     fn paint(&mut self, kind: Paint, c: Color) -> Result<()> {
         let value = rgba(c);
         if kind == Paint::Background {
-            return self.deck.set_slide_background(self.index, value);
+            self.deck.set_slide_background(self.index, value)?;
+            tracing::info!(slide = self.index, "solid slide background");
+            self.hint = Some(("تغيّرت خلفية الشريحة", "Slide background changed"));
+            return Ok(());
         }
         if kind == Paint::Fill
             && self
@@ -1681,6 +1685,20 @@ fn editor_internal(
     bind!(on_typed, true, |s, ui, text, caret| {
         s.type_in(&text, usize::try_from(caret)?, ui.get_ui_rtl())
     });
+    bind!(
+        on_edit_background,
+        true,
+        |s, ui, key, choice, a, b, value| {
+            appearance::background(
+                s,
+                key.as_str(),
+                choice,
+                a.as_str(),
+                b.as_str(),
+                value.as_str(),
+            )
+        }
+    );
     bind!(on_decorate, true, |s, ui, key, choice, a, b, value| {
         let edit = appearance::read(key.as_str(), choice, a.as_str(), b.as_str(), value.as_str())
             .context("invalid appearance")?;
