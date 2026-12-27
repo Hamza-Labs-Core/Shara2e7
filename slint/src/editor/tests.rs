@@ -1248,3 +1248,56 @@ fn audience_forwards_tools_before_advancing_and_respects_remote_keys() {
     assert!(!ui.get_presenting());
     audience.hide().unwrap();
 }
+
+#[test]
+fn edit_points_keyboard_and_bilingual_live_message() {
+    use slint::{
+        Model,
+        platform::{Key, WindowEvent},
+    };
+    let ui = window();
+    let g = ui.global::<crate::ReadyShapes>();
+    let key = |text: SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        g.invoke_path_action("curve".into(), 0., 0.);
+        for (x, y) in [(60., 50.), (80., 120.), (140., 90.)] {
+            g.invoke_path_action("down".into(), x, y);
+        }
+        assert!(g.get_draft().contains('C'));
+        assert!(
+            g.get_message()
+                .contains(if rtl { "النقطة" } else { "Point" })
+        );
+        key(Key::Tab.into());
+        assert_eq!(g.get_point(), 0);
+        key(Key::RightArrow.into());
+        assert_eq!(g.get_points().row_data(0).unwrap().x, 61.);
+        key("h".into());
+        assert!(
+            g.get_message()
+                .contains(if rtl { "مقبض" } else { "Handle" })
+        );
+        let before = g.get_draft();
+        key(Key::DownArrow.into());
+        assert_ne!(g.get_draft(), before);
+        key("+".into());
+        assert_eq!(g.get_points().row_count(), 4);
+        key(Key::Delete.into());
+        assert_eq!(g.get_points().row_count(), 3);
+        key("o".into());
+        assert!(g.get_draft().ends_with('Z'));
+        key(Key::Return.into());
+        assert!(g.get_mode().is_empty());
+        g.invoke_path_action("edit".into(), 0., 0.);
+        assert_eq!(g.get_mode(), "edit");
+        key(Key::Escape.into());
+        assert!(g.get_mode().is_empty());
+        ui.invoke_action(Command::Undo);
+    }
+}

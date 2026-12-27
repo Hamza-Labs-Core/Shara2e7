@@ -881,7 +881,18 @@ pub(super) fn write(
             let (ready, old_ready) = (shape.ready(), old_shape.ready());
             // What its layout gave it does not come along either.
             let given = spell.paint && own.is_none() && ready != ShapeKind::Rect.ready();
-            if let Some(ready) = ready.filter(|_| given || ready != old_ready) {
+            if let ShapeKind::Custom(path) = shape
+                && (shape != old_shape || own.is_none())
+            {
+                match own {
+                    Some(n) => patch.replace(n.range(), path.xml()),
+                    None => patch.insert(
+                        pr,
+                        &[&PAINTS[..], &["ln"], &AFTER_LINE[..]].concat(),
+                        &path.xml(),
+                    ),
+                }
+            } else if let Some(ready) = ready.filter(|_| given || ready != old_ready) {
                 match own {
                     Some(n) => patch.replace(n.range(), ready.xml()),
                     None => {
