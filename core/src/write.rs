@@ -59,7 +59,36 @@ pub fn patch_original(
     edited: &DeckSession,
     pptm: bool,
 ) -> Option<Vec<u8>> {
+    patch_powerpoint(
+        input,
+        baseline,
+        edited,
+        if pptm {
+            PowerPointFormat::MacroEnabled
+        } else {
+            PowerPointFormat::Presentation
+        },
+    )
+}
+
+/// The package type of the PowerPoint main part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerPointFormat {
+    Presentation,
+    Show,
+    Template,
+    MacroEnabled,
+}
+
+/// Preserve unchanged parts when saving simple edits or changing file type.
+pub fn patch_powerpoint(
+    input: &[u8],
+    baseline: &[EditableSlide],
+    edited: &DeckSession,
+    format: PowerPointFormat,
+) -> Option<Vec<u8>> {
     use std::io::Read;
+    let pptm = format == PowerPointFormat::MacroEnabled;
     if edited.sections.edited || baseline.len() != edited.slides().len() {
         return None;
     }
@@ -94,6 +123,9 @@ pub fn patch_original(
             || old.fade != new.fade
             || old.advance_ms != new.advance_ms
             || old.elements != new.elements
+            || (old.background_fill != new.background_fill
+                && !matches!(new.background_fill, Some(crate::edit::Background::Solid(_))))
+            || old.hide_master_graphics != new.hide_master_graphics
             || new.background[3] != 255
         {
             return None;
@@ -111,12 +143,14 @@ pub fn patch_original(
         changed.insert(
             part,
             (
-                (old.background != new.background).then_some(new.background),
+                (old.background != new.background || old.background_fill != new.background_fill)
+                    .then_some(new.background),
                 (old.hidden != new.hidden).then_some(new.hidden),
             ),
         );
     }
-    if changed.is_empty() {
+    let manifest = crate::keep::manifest_for(source.parts(), format).ok()?;
+    if changed.is_empty() && manifest.is_none() {
         return Some(input.to_vec());
     }
     let mut src = ZipArchive::new(Cursor::new(input)).ok()?;
@@ -127,7 +161,12 @@ pub fn patch_original(
         if name.starts_with("_xmlsignatures/") || (!pptm && name.ends_with("vbaProject.bin")) {
             return None;
         }
-        if let Some((background, hidden)) = changed.remove(name.as_str()) {
+        if name == "[Content_Types].xml"
+            && let Some(xml) = &manifest
+        {
+            dst.start_file(name, SimpleFileOptions::default()).ok()?;
+            dst.write_all(xml.as_bytes()).ok()?;
+        } else if let Some((background, hidden)) = changed.remove(name.as_str()) {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).ok()?;
             if let Some([r, g, b, _]) = background {
@@ -200,6 +239,22 @@ const REL_TABLE_STYLES: &str =
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
     pack(session, &assemble(session)?)
+}
+
+/// Write a show, template or presentation. Only an existing macro-enabled
+/// package can supply a VBA project.
+pub fn write_powerpoint_bytes(session: &DeckSession, format: PowerPointFormat) -> Result<Vec<u8>> {
+    match format {
+        PowerPointFormat::Presentation => return write_pptx_bytes(session),
+        PowerPointFormat::MacroEnabled => return write_pptm_bytes(session),
+        PowerPointFormat::Show | PowerPointFormat::Template => {}
+    }
+    ensure!(!session.slides().is_empty(), "cannot export empty deck");
+    let mut parts = assemble(session)?;
+    if let Some(xml) = crate::keep::manifest_for(&parts, format)? {
+        parts.insert("[Content_Types].xml".into(), xml.into_bytes().into());
+    }
+    pack(session, &parts)
 }
 
 /// Save an opened macro-enabled presentation without changing its format.
@@ -1255,6 +1310,164 @@ mod tests {
         });
         assert_eq!(fs::read(&file).unwrap(), b"two");
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn backgrounds_are_one_edit_and_reject_invalid_fills() {
+        use crate::edit::{Background, PictureMode};
+        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        deck.duplicate_slide(0).unwrap();
+        let initial = deck.slides().to_vec();
+        let bytes: Arc<[u8]> = tiny_png().into();
+        let picture = Background::Picture {
+            format: ImageFormat::Png,
+            bytes: bytes.clone(),
+            opacity: 128,
+            mode: PictureMode::Tile,
+        };
+        deck.set_background(0, picture.clone(), true).unwrap();
+        assert!(
+            deck.slides()
+                .iter()
+                .all(|s| s.background_fill.as_ref() == Some(&picture))
+        );
+        assert_eq!(deck.retained_media_bytes(), bytes.len());
+        assert!(deck.undo());
+        assert_eq!(deck.slides(), initial);
+        assert!(deck.redo());
+        deck.hide_background_graphics(1, true, false).unwrap();
+        assert!(!deck.slides()[0].hide_master_graphics && deck.slides()[1].hide_master_graphics);
+        assert!(
+            deck.set_background(
+                0,
+                Background::Linear {
+                    angle: 0,
+                    stops: vec![]
+                },
+                true
+            )
+            .is_err()
+        );
+        assert!(deck.undo());
+        assert!(!deck.slides()[1].hide_master_graphics);
+        assert!(deck.redo());
+        assert!(deck.slides()[1].hide_master_graphics);
+        deck.set_slide_background(1, [0; 4]).unwrap();
+        assert_eq!(
+            deck.slides()[1].background_fill,
+            Some(Background::Solid([0; 4]))
+        );
+        assert_eq!(deck.slides()[0].background_fill, Some(picture));
+    }
+
+    #[test]
+    fn native_backgrounds_render_and_reopen_in_both_formats() {
+        use crate::edit::{Background, PictureMode, SlideLayoutKind};
+        use crate::{Fill, Item};
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        let mut deck =
+            DeckSession::new_with_layout(SlideAspect::Widescreen16x9, SlideLayoutKind::Blank, true)
+                .unwrap();
+        let bytes: Arc<[u8]> = tiny_png().into();
+        let picture = |mode| Background::Picture {
+            format: ImageFormat::Png,
+            bytes: bytes.clone(),
+            opacity: 128,
+            mode,
+        };
+        let fills = [
+            Background::Solid(red),
+            Background::Linear {
+                angle: 5400000,
+                stops: vec![(0, red), (100000, blue)],
+            },
+            Background::Pattern {
+                preset: 5,
+                foreground: red,
+                background: blue,
+            },
+            picture(PictureMode::Tile),
+            picture(PictureMode::Stretch),
+        ];
+        for (i, fill) in fills.iter().enumerate() {
+            if i > 0 {
+                deck.duplicate_slide(i - 1).unwrap();
+            }
+            deck.set_background(i, fill.clone(), false).unwrap();
+        }
+        deck.hide_background_graphics(2, true, false).unwrap();
+        for data in [
+            write_pptx_bytes(&deck).unwrap(),
+            write_odp_bytes(&deck, None).unwrap(),
+        ] {
+            let opened = crate::open(&data).unwrap();
+            let (mut again, flat) =
+                DeckSession::import(&opened, |_| panic!("unexpected raster")).unwrap();
+            assert!(!flat);
+            for (i, fill) in fills.iter().enumerate() {
+                let slide = opened.slide(i).unwrap();
+                assert!(!slide.truncated);
+                let Item::Shape(shape) = &slide.page.items[0] else {
+                    panic!("missing background")
+                };
+                match (i, shape.fill.as_ref().unwrap()) {
+                    (0, Fill::Solid(c)) => assert_eq!(*c, red),
+                    (1, Fill::Linear { start, end, stops }) => {
+                        assert!(start.1 < end.1);
+                        assert_eq!(stops[1].1, blue);
+                    }
+                    (2, Fill::Image { repeat, rgba, .. }) => {
+                        assert!(*repeat);
+                        assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[2] == 255));
+                    }
+                    (3 | 4, Fill::Image { repeat, rgba, .. }) => {
+                        assert_eq!(*repeat, i == 3);
+                        assert_eq!(&rgba[..4], &[128, 0, 0, 128]);
+                        assert_eq!(&rgba[4..8], &[0, 128, 0, 128]);
+                    }
+                    _ => panic!("wrong fill on slide {i}"),
+                }
+                let page = &again.slides()[i];
+                assert_eq!(page.background_fill.as_ref(), Some(fill));
+                assert_eq!(page.hide_master_graphics, i == 2);
+                assert!(page.elements.is_empty());
+            }
+            again.hide_background_graphics(2, false, false).unwrap();
+            again
+                .set_background(0, picture(PictureMode::Tile), false)
+                .unwrap();
+            let changed = crate::open(&write_pptx_bytes(&again).unwrap()).unwrap();
+            let (changed, _) =
+                DeckSession::import(&changed, |_| panic!("unexpected raster")).unwrap();
+            assert_eq!(
+                changed.slides()[0].background_fill,
+                Some(picture(PictureMode::Tile))
+            );
+            assert!(!changed.slides()[2].hide_master_graphics);
+        }
+    }
+
+    #[test]
+    fn cover_crops_the_physical_edges_and_preserves_the_picture() {
+        use crate::edit::{Background, PictureMode};
+        let mode = PictureMode::cover((2, 2), (1280., 720.));
+        assert_eq!(mode, PictureMode::Fill([0, 21875, 0, 21875]));
+        assert_eq!(
+            PictureMode::cover((4, 1), (2., 1.)),
+            PictureMode::Fill([25000, 0, 25000, 0])
+        );
+        let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let fill = Background::Picture {
+            format: ImageFormat::Png,
+            bytes: tiny_png().into(),
+            opacity: 255,
+            mode,
+        };
+        session.set_background(0, fill.clone(), false).unwrap();
+        let opened = crate::open(&write_pptx_bytes(&session).unwrap()).unwrap();
+        let (again, _) = DeckSession::import(&opened, |_| panic!("unexpected raster")).unwrap();
+        assert_eq!(again.slides()[0].background_fill, Some(fill));
     }
 
     pub(super) fn tiny_png() -> Vec<u8> {

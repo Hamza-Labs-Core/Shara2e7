@@ -37,6 +37,6 @@ The presenter view shows the notes of the current slide. See [Present](06-presen
 
 ## Edit and preview a notes page
 
-Press `Ctrl+Alt+4` to open **Notes Page**. Type below the slide preview. The notes also appear in Normal view. Use Page Up and Page Down to turn pages.
+Press <kbd>Ctrl+Alt+4</kbd> to open **Notes Page**. Type below the slide preview. The notes also appear in Normal view. Use <kbd>Page Up</kbd> and <kbd>Page Down</kbd> to turn pages.
 
-Press `Ctrl+Alt+5` for **Greyscale** or `Ctrl+Alt+6` for **Black and White**. These previews leave the saved colours unchanged. Press Esc to return to Normal.
+Press <kbd>Ctrl+Alt+5</kbd> for **Greyscale** or <kbd>Ctrl+Alt+6</kbd> for **Black and White**. These previews leave the saved colours unchanged. Press <kbd>Esc</kbd> to return to Normal.

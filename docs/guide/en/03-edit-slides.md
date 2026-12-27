@@ -96,20 +96,32 @@ Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<
 
 The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for automatic dates. Local moon sightings can differ by a day. Use a fixed date if the exact wording matters.
 
+## Change the slide background
+
+Click an empty area of the slide to clear the selection. In the inspector, go to **Slide background**. Use <kbd>Tab</kbd> to move between controls and <kbd>Enter</kbd> or <kbd>Space</kbd> to activate a button.
+
+- Choose a solid colour or open **Background styles**. Enter two colours such as `#173B66` and `#FFFFFF`. For a gradient, enter the clockwise angle in degrees and choose **Gradient**. For a pattern, select a preset with the arrow keys and activate the check mark.
+- Set **Picture opacity** from 0% (transparent) to 100% (opaque). Choose **Stretch** to fit the slide, **Fill and crop** to preserve proportions and crop the edges, or **Tile** to repeat. Activate the check mark and choose a picture. Changing the writing direction never flips it.
+- **Fit current picture** changes the layout without reopening the image. **Change opacity only** updates its opacity. **Change angle only** keeps the gradient colours.
+- Changes affect this slide. **Apply background to all slides** copies the fill in one step. Undo restores each previous fill.
+- Toggle **Hide background graphics** to hide or show inherited artwork on this slide while keeping the fill.
+
+For the closest match, save as PowerPoint. OpenDocument uses the first and last gradient colours and supports basic hatches. Other patterns become a crosshatch. Fill and crop embeds a cropped picture in OpenDocument.
+
 ## Arrange slides in Slide Sorter
 
-Click **Slide Sorter** in the status bar or press `Ctrl+Alt+2`. Use the arrows to move across the grid or down a row. The first slide is on the right in Arabic. Home and End go to the first and last slides.
+Click **Slide Sorter** in the status bar or press <kbd>Ctrl+Alt+2</kbd>. Use the arrows to move across the grid or down a row. The first slide is on the right in Arabic. <kbd>Home</kbd> and <kbd>End</kbd> go to the first and last slides.
 
-- Shift-click or hold Shift with the arrows to extend or shrink a range.
-- Ctrl-click to toggle a slide. With the keyboard, use Ctrl+Arrow to move the focus and Ctrl+Space to toggle the focused slide. Ctrl+A selects all.
-- Drag a selected slide onto another slide to move the selection as a block. Moving forward puts it after the target, moving back puts it before. Alt+Arrow moves the selection one step.
-- Use Ctrl+X, Ctrl+C and Ctrl+V to cut, copy and paste after the last selected slide, including in another open presentation. Ctrl+D duplicates the selection. Delete removes it. One slide must remain.
-- Enter opens the focused slide. Esc or `Ctrl+Alt+1` returns to Normal.
+- <kbd>Shift</kbd>-click or hold <kbd>Shift</kbd> with the arrows to extend or shrink a range.
+- <kbd>Ctrl</kbd>-click to toggle a slide. With the keyboard, use <kbd>Ctrl+Arrow</kbd> to move the focus and <kbd>Ctrl+Space</kbd> to toggle the focused slide. <kbd>Ctrl+A</kbd> selects all.
+- Drag a selected slide onto another slide to move the selection as a block. Moving forward puts it after the target, moving back puts it before. <kbd>Alt+Arrow</kbd> moves the selection one step.
+- Use <kbd>Ctrl+X</kbd>, <kbd>Ctrl+C</kbd> and <kbd>Ctrl+V</kbd> to cut, copy and paste after the last selected slide, including in another open presentation. <kbd>Ctrl+D</kbd> duplicates the selection. <kbd>Delete</kbd> removes it. One slide must remain.
+- <kbd>Enter</kbd> opens the focused slide. <kbd>Esc</kbd> or <kbd>Ctrl+Alt+1</kbd> returns to Normal.
 
 ## Write in Outline
 
-Press `Ctrl+Alt+3`. Select a numbered title or a bullet and type in the field below the preview. Up and Down choose a line. Changes appear on the slide as you type.
+Press <kbd>Ctrl+Alt+3</kbd>. Select a numbered title or a bullet and type in the field below the preview. <kbd>Up</kbd> and <kbd>Down</kbd> choose a line. Changes appear on the slide as you type.
 
-- Choose **New slide** or press Ctrl+M to add a title, then press Enter to add a bullet.
-- Tab demotes a bullet and Shift+Tab promotes it. There are nine bullet levels.
-- Alt+Up and Alt+Down move a bullet within its text box or move a title with its entire slide. Choose **Remove bullet** to delete a point.
+- Choose **New slide** or press <kbd>Ctrl+M</kbd> to add a title, then press <kbd>Enter</kbd> to add a bullet.
+- <kbd>Tab</kbd> demotes a bullet and <kbd>Shift+Tab</kbd> promotes it. There are nine bullet levels.
+- <kbd>Alt+Up</kbd> and <kbd>Alt+Down</kbd> move a bullet within its text box or move a title with its entire slide. Choose **Remove bullet** to delete a point.
