@@ -946,6 +946,10 @@ impl ImageFormat {
 pub enum KeptKind {
     Chart,
     Diagram,
+    Ole,
+    Model,
+    Outline,
+    Effect,
     Media,
     Connector,
     Picture,
@@ -1118,6 +1122,25 @@ pub struct SlideElement {
 }
 
 impl SlideElement {
+    /// Preserved details without editing tools. Position and supported text
+    /// remain independent of the original outline or effects.
+    pub fn read_only_content(&self) -> impl Iterator<Item = KeptKind> {
+        let object = match self.kind {
+            ElementKind::Kept {
+                what: KeptKind::Connector,
+                ..
+            } => None,
+            ElementKind::Kept { what, .. } => Some(what),
+            ElementKind::Shape {
+                shape: ShapeKind::Other,
+                ..
+            } => Some(KeptKind::Outline),
+            _ => None,
+        };
+        let effect = self.origin.get().is_some_and(|o| o.preserved_effect);
+        object.into_iter().chain(effect.then_some(KeptKind::Effect))
+    }
+
     fn glyph_count(&self) -> usize {
         self.kind.glyph_count()
     }
@@ -1374,13 +1397,13 @@ impl DeckSession {
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
     ) -> Result<(Self, bool)> {
         // What opens like this can be saved again.
-        if crate::keep::usable(deck)
-            && let Ok(opened) = Self::read(deck, &raster, true)
+        if let Ok(source) = crate::keep::source(deck)
+            && let Ok(opened) = Self::read(deck, &raster, source)
             && crate::keep::assemble(&opened.0).is_ok()
         {
             return Ok(opened);
         }
-        Self::read(deck, &raster, false)
+        Self::read(deck, &raster, crate::keep::Import::Objects)
     }
 
     /// Import a presentation the way one is that can't be put together again.
@@ -1389,13 +1412,13 @@ impl DeckSession {
         deck: &crate::Deck,
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
     ) -> Result<(Self, bool)> {
-        Self::read(deck, &raster, false)
+        Self::read(deck, &raster, crate::keep::Import::Objects)
     }
 
     fn read(
         deck: &crate::Deck,
         raster: &impl Fn(&crate::Slide) -> Result<Vec<u8>>,
-        keeps: bool,
+        source: crate::keep::Import,
     ) -> Result<(Self, bool)> {
         let first = deck.slide(0).context("empty presentation")?;
         let mut session = Self::new_blank(SlideAspect::Custom {
@@ -1413,7 +1436,7 @@ impl DeckSession {
         for i in 0..deck.len() {
             let slide = deck.slide(i).context("missing slide")?;
             let kept = match &deck.inner.source {
-                crate::DeckSource::Pptx(src) if keeps => {
+                crate::DeckSource::Pptx(src) if source != crate::keep::Import::Objects => {
                     src.kept(deck, i, &mut media, &mut remaining_text)?
                 }
                 _ => None,
@@ -1449,7 +1472,9 @@ impl DeckSession {
                 new.resolve_connections();
                 new.origin = opened.slide.origin;
                 new.layout = opened.slide.layout;
-                session.origin = Some(deck.clone());
+                if source == crate::keep::Import::Package {
+                    session.origin = Some(deck.clone());
+                }
                 held.push(Held::Whole);
                 continue;
             }
