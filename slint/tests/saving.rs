@@ -70,14 +70,39 @@ fn files(dir: &Path) -> usize {
 /// The same presentation with a name in it that PowerPoint does not use. The
 /// editor can't put such a file together again.
 fn unusual() -> Vec<u8> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(DECK)).unwrap();
+    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    modified(&write_pptx_bytes(&blank).unwrap(), false)
+}
+
+fn modified(input: &[u8], macros: bool) -> Vec<u8> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(input)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(vec![]));
     for i in 0..zip.len() {
         let mut part = zip.by_index(i).unwrap();
         let name = part.name().unwrap().into_owned();
         let mut data = vec![];
         part.read_to_end(&mut data).unwrap();
-        if name == "ppt/presentation.xml" {
+        if macros && name == "[Content_Types].xml" {
+            data = String::from_utf8(data).unwrap()
+                .replace("application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml", "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml")
+                .replace("</Types>", r#"<Override PartName="/ppt/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>"#).into_bytes();
+        } else if macros && name == "ppt/_rels/presentation.xml.rels" {
+            data = String::from_utf8(data).unwrap().replace("</Relationships>", r#"<Relationship Id="rVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>"#).into_bytes();
+        } else if !macros && name == "ppt/slides/slide1.xml" && input == DECK {
+            data = String::from_utf8(data)
+                .unwrap()
+                .replacen(
+                    "<a:effectLst/>",
+                    "<a:effectLst><a:softEdge rad=\"100\"/></a:effectLst>",
+                    1,
+                )
+                .into_bytes();
+        } else if !macros && name == "ppt/theme/theme1.xml" {
+            data = String::from_utf8(data)
+                .unwrap()
+                .replace("2563EB", "AA3366")
+                .into_bytes();
+        } else if !macros && name == "ppt/presentation.xml" {
             let xml = String::from_utf8(data).unwrap();
             let new = xml
                 .replace("<p:", "<deck:")
@@ -90,7 +115,65 @@ fn unusual() -> Vec<u8> {
             .unwrap();
         out.write_all(&data).unwrap();
     }
+    if macros {
+        out.start_file(
+            "ppt/vbaProject.bin",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        out.write_all(b"VBA").unwrap();
+    }
     out.finish().unwrap().into_inner()
+}
+
+fn a_preview_never_replaces_the_original_even_on_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preview.pptx");
+    let original = modified(DECK, false);
+    std::fs::write(&path, &original).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.get_flattened());
+    ui.invoke_notes_changed("updated".into());
+    ctrl_s(&ui);
+    assert!(ui.get_copy_only() && ui.get_save_warning().contains("pictures"));
+    press(&ui, Key::Escape);
+    ui.set_ui_rtl(true);
+    ui.invoke_quick_save(true);
+    assert!(ui.get_copy_only() && ui.get_save_warning().contains("صور"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    ui.hide().unwrap();
+}
+
+fn ctrl_s_keeps_macros_and_save_as_names_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Company.PPTM");
+    std::fs::write(&path, modified(DECK, true)).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    ui.invoke_notes_changed("edited".into());
+    ctrl_s(&ui);
+    assert!(!ui.get_dirty() && ui.get_save_warning().is_empty());
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(
+        shara2e7_core::open(&bytes).unwrap().slide(0).unwrap().notes,
+        "edited"
+    );
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut vba = vec![];
+    zip.by_name("ppt/vbaProject.bin")
+        .unwrap()
+        .read_to_end(&mut vba)
+        .unwrap();
+    assert_eq!(vba, b"VBA");
+    for (rtl, name) in [(false, "Macros"), (true, "وحدات الماكرو")] {
+        ui.set_ui_rtl(rtl);
+        press(&ui, Key::F12);
+        assert!(ui.invoke_odp_losses("copy.odp".into(), rtl).contains(name));
+        assert!(ui.get_losing().contains(name));
+        press(&ui, Key::Escape);
+    }
+    ui.hide().unwrap();
 }
 
 /// Every part is the original byte for byte. Only the first slide says, once,
@@ -546,6 +629,8 @@ fn odp_save_as_warns_before_writing() {
 #[test]
 fn ctrl_s_writes_the_open_file() {
     i_slint_backend_testing::init_integration_test_with_system_time();
+    a_preview_never_replaces_the_original_even_on_confirmation();
+    ctrl_s_keeps_macros_and_save_as_names_them();
     an_edit_the_file_can_keep_is_saved_without_a_question();
     a_file_changed_elsewhere_is_never_overwritten_silently();
     save_before_closing_closes_only_after_the_save();

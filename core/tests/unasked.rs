@@ -252,6 +252,79 @@ fn discussed() -> Parts {
     parts
 }
 
+#[test]
+fn guide_changes_cannot_reuse_the_unchanged_file() {
+    let parts = file(&pages());
+    let mut s = read(&parts);
+    s.show_guides(!s.guides_shown());
+    assert!(shara2e7_core::write::with_original_slides(&zip_up(&parts), s.slides(), &s).is_none());
+}
+
+#[test]
+fn an_arabic_correction_leaves_every_other_byte_alone() {
+    let mut parts = discussed();
+    let rels = "ppt/_rels/presentation.xml.rels";
+    let office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    for (id, role, target, kind, data) in [
+        (
+            "rFont",
+            format!("{office}/font"),
+            "ppt/fonts/font1.fntdata",
+            "application/x-fontdata",
+            vec![0, 255, 1],
+        ),
+        (
+            "rXml",
+            format!("{office}/customXml"),
+            "customXml/item1.xml",
+            "application/xml",
+            b"<company/>".to_vec(),
+        ),
+        (
+            "rExtra",
+            "urn:vendor:extra".into(),
+            "ppt/vendor.dat",
+            "application/x-vendor",
+            vec![255, 0, 2],
+        ),
+    ] {
+        let entry = format!(
+            r#"<Relationship Id="{id}" Type="{role}" Target="/{target}"/></Relationships>"#
+        );
+        parts.insert(
+            rels.into(),
+            text(&parts, rels)
+                .replace("</Relationships>", &entry)
+                .into(),
+        );
+        let entry = format!(r#"<Override PartName="/{target}" ContentType="{kind}"/></Types>"#);
+        let types = "[Content_Types].xml";
+        parts.insert(
+            types.into(),
+            text(&parts, types).replace("</Types>", &entry).into(),
+        );
+        parts.insert(target.into(), data);
+    }
+    let font = r#"<p:embeddedFontLst><p:embeddedFont><p:font typeface="Company"/><p:regular r:id="rFont"/></p:embeddedFont></p:embeddedFontLst>"#;
+    parts.insert(
+        MAIN.into(),
+        text(&parts, MAIN)
+            .replace("<p:custShowLst>", &format!("{font}<p:custShowLst>"))
+            .into(),
+    );
+    assert!(text(&parts, MAIN).contains("rFont"));
+    let unknown = r#"  <!-- company marker --> <v:widget xmlns:v="urn:vendor" flag="keep" />"#;
+    let xml = text(&parts, SLIDE).replace("</p:spTree>", &format!("{unknown}</p:spTree>"));
+    assert!(xml.contains(unknown) && xml.contains(r#"rtl="1""#));
+    parts.insert(SLIDE.into(), xml.clone().into());
+    let mut s = read(&parts);
+    assert_eq!(save(&s), parts);
+    assert_eq!(s.replace_all(&find("جدول"), "تقرير").unwrap(), 1);
+    parts.insert(SLIDE.into(), xml.replace("الجدول", "التقرير").into());
+    assert_eq!(save(&s), parts);
+    assert_eq!(named(&s), []);
+}
+
 fn has(parts: &Parts, what: &str) -> bool {
     let mut xml = parts.iter().filter(|(path, _)| path.ends_with(".xml"));
     xml.any(|(_, data)| String::from_utf8_lossy(data).contains(what))

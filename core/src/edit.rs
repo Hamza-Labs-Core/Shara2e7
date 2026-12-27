@@ -25,7 +25,11 @@ mod fragment;
 mod grid;
 mod guides;
 mod notes;
+mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
+mod sections;
+pub use sections::Section;
+pub(crate) use sections::{Sections, membership};
 mod part;
 mod picture;
 mod proof;
@@ -1252,6 +1256,7 @@ struct DeckSnapshot {
     shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
+    pub(crate) sections: Arc<Sections>,
     guides: Vec<Guide>,
     revision: u64,
     bytes: usize,
@@ -1296,6 +1301,7 @@ pub struct DeckSession {
     width: f32,
     height: f32,
     slides: Vec<EditableSlide>,
+    pub(crate) sections: Arc<Sections>,
     pub(crate) guides: Guides,
     next_id: u64,
     revision: u64,
@@ -1360,6 +1366,7 @@ impl DeckSession {
             height: self.height,
             first_number: self.first_number,
             slides: self.slides.clone(),
+            sections: self.sections.clone(),
             guides: self.guides.clone(),
             show: self.show.clone(),
             shows: self.shows.clone(),
@@ -1545,6 +1552,7 @@ impl DeckSession {
             }
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
+            session.sections = Arc::new(Sections::read(parts, &session.slides));
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
             for show in deck.custom_shows() {
@@ -1618,6 +1626,24 @@ impl DeckSession {
         (slide.map(|slide| slide.id), lost.what.clone())
     }
 
+    /// A preview may be exported after confirmation, but must never take
+    /// the place of the original slide. Direct XML patches are still safe.
+    pub fn can_rewrite_original(&self) -> bool {
+        !self.losses.iter().any(|(kind, opened)| {
+            *kind == crate::loss::LossKind::Picture
+                && self.slides.iter().any(|s| s.opened == *opened)
+        })
+    }
+
+    /// Keep the warning for a future conversion to .pptx.
+    pub fn accept_pptm_losses(&mut self) {
+        let macros = self.losses.contains(&(crate::loss::LossKind::Macros, None));
+        self.accept_losses();
+        if macros {
+            self.losses.push((crate::loss::LossKind::Macros, None));
+        }
+    }
+
     /// The document is now a file without this content, so the next save has
     /// nothing more to say about it. A deleted slide that undo brings back does.
     pub fn accept_losses(&mut self) {
@@ -1651,6 +1677,7 @@ impl DeckSession {
             height,
             slides: Vec::new(),
             guides: Guides::default(),
+            sections: Arc::default(),
             show: ShowSettings::default(),
             shows: Shows::default(),
             next_show: 0,
@@ -1731,6 +1758,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
             }
         }
+        self.sections = prev.sections;
         self.slides = prev.slides;
         self.show = prev.show;
         self.shows = prev.shows;
@@ -1755,6 +1783,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
             }
         }
+        self.sections = next.sections;
         self.slides = next.slides;
         self.show = next.show;
         self.shows = next.shows;
@@ -2808,12 +2837,16 @@ impl DeckSession {
         self.slides
             .iter()
             .map(EditableSlide::approx_snapshot_bytes)
-            .fold(shows, usize::saturating_add)
+            .fold(
+                shows.saturating_add(self.sections.bytes()),
+                usize::saturating_add,
+            )
     }
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
             slides: self.slides.clone(),
+            sections: self.sections.clone(),
             guides: self.guides.lines.clone(),
             show: self.show.clone(),
             shows: self.shows.clone(),
