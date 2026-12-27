@@ -1017,6 +1017,12 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("cSld", "name") => return (!value.is_empty()).then_some(Names),
         ("bgPr", "shadeToTitle") => true,
         ("cNvPr", "id" | "hidden") => true,
+        ("cNvPr", "name")
+            if n.parent()
+                .is_some_and(|p| matches!(p.tag(), "nvSpPr" | "nvPicPr" | "nvGraphicFramePr")) =>
+        {
+            true
+        }
         ("cNvPr", "name") => {
             let given = n.a("id").parse::<usize>().ok().filter(|id| *id > 1);
             let own = ["Shape", "Image", "Table", "Group"]
@@ -1030,8 +1036,10 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
             return (!own && !frame && !value.is_empty()).then_some(Names);
         }
         ("cNvPr", "descr") => {
-            let picture = n.parent().is_some_and(|p| p.tag() == "nvPicPr");
-            return (!picture && !value.is_empty()).then_some(Names);
+            let described = n
+                .parent()
+                .is_some_and(|p| matches!(p.tag(), "nvPicPr" | "nvSpPr"));
+            return (!described && !value.is_empty()).then_some(Names);
         }
         ("cNvPr", "title") => return (!value.is_empty()).then_some(Names),
         ("cNvSpPr", "txBox") | ("cNvPicPr", "preferRelativeResize") => true,

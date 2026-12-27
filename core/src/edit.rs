@@ -1455,13 +1455,7 @@ impl DeckSession {
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
                 for el in elements {
-                    let id = session.add_element(i, el.bounds, el.kind)?;
-                    let new = session.slides[i].element_mut(id)?;
-                    new.footer = el.footer;
-                    new.rotation_deg = el.rotation_deg;
-                    new.flip = el.flip;
-                    new.text_frame = el.text_frame;
-                    new.groups = el.groups;
+                    session.add(i, el)?;
                 }
                 Ok(())
             };

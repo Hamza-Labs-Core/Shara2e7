@@ -49,13 +49,23 @@ fn title_roles_survive_rebuilding_a_slide() {
             r#"<p:ph type="title"/>"#,
             &format!(r#"<p:ph type="{kind}"/>"#),
         );
+        let package = package.swap(
+            S3,
+            r#"name="Shape "#,
+            r#"descr="Diagram &amp; key" name="Overview "#,
+        );
         let deck = package.import_apart();
-        assert!(deck.losses().is_empty());
-        assert!(deck.slides()[0].elements[0].is_title());
+        let check_metadata = |session: &DeckSession| {
+            assert!(session.losses().is_empty());
+            assert!(session.slides()[0].elements[0].is_title());
+            let shape = &session.slides()[2].elements[0];
+            assert!(shape.object_name().starts_with("Overview "));
+            assert_eq!(shape.description(), "Diagram & key");
+        };
+        check_metadata(&deck);
         let bytes = shara2e7_core::write::write_pptx_bytes(&deck).unwrap();
         let rebuilt = Package::read(&bytes).import_apart();
-        assert!(rebuilt.slides()[0].elements[0].is_title());
-        assert!(rebuilt.losses().is_empty());
+        check_metadata(&rebuilt);
     }
 }
 
@@ -294,6 +304,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "name and description",
         p().swap(S3, r#"name="Shape 2""#, r#"name="المخطط" descr="ميناء""#),
+        &[],
+    );
+    check(
+        "separate object title",
+        p().swap(
+            S3,
+            r#"name="Shape 2""#,
+            r#"name="Shape 2" title="Overview""#,
+        ),
         &[(Names, &[3])],
     );
     check(
