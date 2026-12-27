@@ -4,6 +4,7 @@
 //! an object, so that the rest of the file survives.
 pub(crate) mod comments;
 mod content;
+mod embedded;
 mod guides;
 pub(crate) mod notes;
 mod package;

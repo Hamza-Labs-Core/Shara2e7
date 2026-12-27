@@ -416,6 +416,9 @@ pub(crate) fn read_links(parts: &Parts, slides: &mut [EditableSlide]) -> Result<
             let Some(n) = nodes.get(&origin.range.start) else {
                 continue;
             };
+            if n.find("oleObj").is_element() {
+                continue;
+            }
             el.hyperlink = read(n.find("cNvPr"));
             if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
                 for r in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
@@ -1293,6 +1296,16 @@ impl<'a> Writer<'a, '_> {
         };
         let id = self.shape_id();
         self.numbers.insert(el.id, id.to_string());
+        if let Some([stroke]) = el.ink.as_deref() {
+            let path = self.package.free("ppt/ink/ink1.xml");
+            self.package
+                .write(&path, stroke.inkml(), "application/inkml+xml");
+            let rel = self.relate("customXml", path);
+            return Ok(Piece {
+                xml: el.ink_object(id, &rel),
+                same: None,
+            });
+        }
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
         self.decorate_xml(&mut xml, el, None)?;

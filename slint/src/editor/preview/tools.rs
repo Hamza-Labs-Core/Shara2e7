@@ -1,29 +1,55 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::{ShowTile, ShowView};
-use shara2e7_core::edit::Picture;
+use shara2e7_core::edit::InkStroke;
 use slint::{ModelRc, SharedPixelBuffer, VecModel, platform::Key};
 use tiny_skia::{LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 type Point = (f32, f32);
 
+#[derive(Clone)]
 struct Mark {
+    shape: bool,
     marker: bool,
     points: Vec<Point>,
 }
 
 impl Mark {
-    fn touches(&self, (x, y): Point, aspect: f32) -> bool {
-        // Test the entire segment even when pointer events were far apart.
-        self.points
-            .iter()
-            .zip(self.points.iter().skip(1).chain(self.points.last()))
-            .any(|(&(a, b), &(c, d))| {
-                let (u, v) = (c - a, (d - b) * aspect);
-                let (px, py) = (x - a, (y - b) * aspect);
-                let t = ((px * u + py * v) / (u * u + v * v).max(f32::EPSILON)).clamp(0., 1.);
-                (px - t * u).hypot(py - t * v) < 0.016
-            })
+    fn stroke(&self, w: f32, h: f32, pen: Option<u32>) -> InkStroke {
+        let points = self.points.iter().map(|&(x, y)| (x * w, y * h)).collect();
+        InkStroke::pen(points, self.marker, pen.unwrap_or(0xe62432), w)
+    }
+    fn outline(&self, w: f32, h: f32) -> Option<Vec<Point>> {
+        let (shape, b, angle) = self.stroke(w, h, None).recognized()?;
+        let (cx, cy) = b.center();
+        let (s, c) = angle.to_radians().sin_cos();
+        let points = match shape {
+            ShapeKind::Line => vec![(-1., 0.), (1., 0.)],
+            ShapeKind::Arrow => vec![
+                (-1., -0.5),
+                (0.45, -0.5),
+                (0.45, -1.),
+                (1., 0.),
+                (0.45, 1.),
+                (0.45, 0.5),
+                (-1., 0.5),
+                (-1., -0.5),
+            ],
+            ShapeKind::Rect => vec![(-1., -1.), (1., -1.), (1., 1.), (-1., 1.), (-1., -1.)],
+            ShapeKind::Ellipse => (0..=64)
+                .map(|i| (i as f32 * std::f32::consts::TAU / 64.).sin_cos())
+                .collect(),
+            _ => vec![(0., -1.), (-1., 1.), (1., 1.), (0., -1.)],
+        };
+        Some(
+            points
+                .into_iter()
+                .map(|(x, y)| {
+                    let (x, y) = (x * b.w * 0.5, y * b.h * 0.5);
+                    ((cx + c * x - s * y) / w, (cy + c * y + s * x) / h)
+                })
+                .collect(),
+        )
     }
 }
 
@@ -34,6 +60,8 @@ pub(super) struct Tools {
     digits: String,
     drag: Option<Point>,
     marks: HashMap<i32, Vec<Mark>>,
+    undo: Vec<(i32, Vec<Mark>)>,
+    redo: Vec<(i32, Vec<Mark>)>,
 }
 
 impl Tools {
@@ -57,16 +85,31 @@ impl Tools {
         self.grid.is_some() || self.view.blank != 0 || !self.digits.is_empty()
     }
 
+    fn remember(&mut self, index: i32) {
+        self.redo.clear();
+        if self.undo.len() >= 32 {
+            self.undo.remove(0);
+        }
+        self.undo
+            .push((index, self.marks.get(&index).cloned().unwrap_or_default()));
+    }
+
     fn raster(&self, index: i32, pen: Option<u32>, w: u32, h: u32) -> Option<Pixmap> {
         let marks = self.marks.get(&index).filter(|m| !m.is_empty())?;
         let mut pixels = Pixmap::new(w, h)?;
         let [_, r, g, b] = pen.unwrap_or(0xe62432).to_be_bytes();
         for mark in marks {
             let mut path = PathBuilder::new();
-            let (x, y) = mark.points[0];
+            let outline = if mark.shape {
+                mark.outline(w as f32, h as f32)
+            } else {
+                None
+            };
+            let points = outline.as_deref().unwrap_or(&mark.points);
+            let (x, y) = points[0];
             path.move_to(x * w as f32, y * h as f32);
             path.line_to(x * w as f32 + 0.01, y * h as f32);
-            for &(x, y) in &mark.points[1..] {
+            for &(x, y) in &points[1..] {
                 path.line_to(x * w as f32, y * h as f32);
             }
             let mut paint = Paint::default();
@@ -110,25 +153,14 @@ impl Tools {
         }
         deck.together(|deck| {
             let (width, height) = (deck.width(), deck.height());
-            let scale = 2048. / width.max(height);
             for (&index, marks) in &self.marks {
-                if marks.is_empty() {
-                    continue;
+                for mark in marks {
+                    let i = index as usize;
+                    let id = deck.draw_ink(i, mark.stroke(width, height, pen))?;
+                    if mark.shape {
+                        deck.ink_to_shape(i, id)?;
+                    }
                 }
-                let pixels = self
-                    .raster(
-                        index,
-                        pen,
-                        (width * scale).round() as u32,
-                        (height * scale).round() as u32,
-                    )
-                    .context("invalid ink size")?;
-                // PNG retains marker transparency and is also readable by older PowerPoint versions.
-                let picture = Picture::read(&pixels.encode_png()?)?;
-                let i = index as usize;
-                let id = deck.insert_picture(i, picture)?;
-                deck.resize_element(i, id, Box2::new(0., 0., width, height))?;
-                deck.set_picture_alt(i, id, "Presentation ink · حبر العرض".into())?;
             }
             Ok(())
         })
@@ -149,6 +181,7 @@ impl Tools {
         self.close_grid();
         self.digits.clear();
         self.drag = None;
+        self.view.cursor = false;
         self.view.blank = 0;
         self.view.laser = false;
         self.view.zoom = 1.;
@@ -177,20 +210,20 @@ impl Tools {
         pen: Option<u32>,
         ui: &EditorWindow,
     ) {
-        let v = &mut self.view;
+        let v = &self.view;
         if self.grid.is_some() || v.blank != 0 {
             return;
         }
         let u = 0.5 + (x - 0.5 - v.dx) / v.zoom;
         let t = 0.5 + (y - 0.5 - v.dy) / v.zoom;
         let inside = (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&t);
+        if kind == 1 && inside && matches!(v.tool.as_str(), "i" | "h" | "e" | "x") {
+            self.remember(index);
+        }
+        let v = &mut self.view;
         if v.tool == "l" {
             v.laser = inside && x >= 0. && y >= 0.;
             (v.lx, v.ly) = (u, t);
-            return;
-        }
-        if kind == 3 {
-            self.drag = None;
             return;
         }
         if kind == 1 && inside {
@@ -200,7 +233,10 @@ impl Tools {
         if kind == 0 {
             return;
         }
-        self.drag = Some((x, y));
+        self.drag = (kind != 3).then_some((x, y));
+        if kind == 3 && (a, b) == (x, y) {
+            return;
+        }
         match v.tool.as_str() {
             "" if v.zoom > 1. => {
                 let limit = (v.zoom - 1.) / 2.;
@@ -211,20 +247,52 @@ impl Tools {
             "i" | "h" => {
                 let marks = self.marks.entry(index).or_default();
                 if kind == 1 {
+                    if marks.len() >= 1024
+                        || marks.iter().map(|m| m.points.len()).sum::<usize>() >= 16384
+                    {
+                        self.drag = None;
+                        return;
+                    }
                     marks.push(Mark {
+                        shape: false,
                         marker: v.tool == "h",
                         points: vec![(u, t)],
                     });
-                } else if let Some(mark) = marks.last_mut() {
+                } else if let Some(mark) = marks.last_mut()
+                    && mark.points.len() < 4096
+                {
                     mark.points.push((u.clamp(0., 1.), t.clamp(0., 1.)));
                 }
             }
-            "e" => {
-                let size = ui.get_frame().size();
+            "e" | "x" => {
+                let (w, h) = (ui.get_page_width(), ui.get_page_height());
                 if let Some(marks) = self.marks.get_mut(&index) {
-                    marks.retain(|mark| {
-                        !mark.touches((u, t), size.height as f32 / size.width as f32)
-                    });
+                    let dx = (x - a) / v.zoom;
+                    let dy = (y - b) / v.zoom;
+                    let steps = ((dx * w).hypot(dy * h) / (w * 0.012))
+                        .ceil()
+                        .clamp(1., 256.) as usize;
+                    for step in 1..=steps {
+                        let left = 1. - step as f32 / steps as f32;
+                        let center = ((u - dx * left) * w, (t - dy * left) * h);
+                        let mut next = vec![];
+                        for mark in marks.drain(..) {
+                            if let Some(parts) =
+                                mark.stroke(w, h, pen)
+                                    .erase(center, w * 0.012, v.tool == "e")
+                            {
+                                next.extend(parts.into_iter().map(|s| Mark {
+                                    shape: false,
+                                    marker: mark.marker,
+                                    points:
+                                        s.points.into_iter().map(|(x, y)| (x / w, y / h)).collect(),
+                                }));
+                            } else {
+                                next.push(mark);
+                            }
+                        }
+                        *marks = next;
+                    }
                 }
             }
             _ => return,
@@ -361,6 +429,90 @@ impl Show {
 
         let tools = &mut self.tools;
         let key = key.to_ascii_lowercase();
+        let index = self.index;
+        let drawing = matches!(tools.view.tool.as_str(), "i" | "h" | "e" | "x");
+        if drawing
+            && tools.view.blank == 0
+            && (key == " " || horizontal != 0 || is(Key::DownArrow) || is(Key::UpArrow))
+        {
+            let v = &mut tools.view;
+            if !v.cursor {
+                v.lx = 0.5;
+                v.ly = 0.5;
+                v.cursor = true;
+            }
+            let dx = if is(Key::LeftArrow) {
+                -1.
+            } else if is(Key::RightArrow) {
+                1.
+            } else {
+                0.
+            };
+            let dy = if is(Key::UpArrow) {
+                -1.
+            } else if is(Key::DownArrow) {
+                1.
+            } else {
+                0.
+            };
+            v.lx = (v.lx + dx * 0.01 / v.zoom).clamp(0., 1.);
+            v.ly = (v.ly + dy * 0.01 / v.zoom).clamp(0., 1.);
+            let (x, y) = (
+                0.5 + (v.lx - 0.5) * v.zoom + v.dx,
+                0.5 + (v.ly - 0.5) * v.zoom + v.dy,
+            );
+            let phase = match (key.as_str(), tools.drag.is_some()) {
+                (" ", true) => 3,
+                (" ", false) => 1,
+                (_, true) => 2,
+                _ => 0,
+            };
+            v.status = format!("X {:.0}% Y {:.0}%", v.lx * 100., v.ly * 100.).into();
+            tools.point(phase, x, y, index, self.settings.pen, ui);
+            tools.sync(ui, win);
+            return true;
+        }
+        if matches!(key.as_str(), "z" | "y" | "t") {
+            if key == "t" {
+                if tools
+                    .marks
+                    .get(&index)
+                    .and_then(|m| m.last())
+                    .is_some_and(|m| {
+                        m.stroke(ui.get_page_width(), ui.get_page_height(), None)
+                            .recognized()
+                            .is_some()
+                    })
+                {
+                    tools.remember(index);
+                    if let Some(m) = tools.marks.get_mut(&index).and_then(|m| m.last_mut()) {
+                        m.shape = true;
+                    }
+                    tools.view.status = label("Ink to shape", "تحويل الحبر إلى شكل");
+                } else {
+                    tools.view.status = label("Draw a shape first", "ارسم شكلاً أولاً");
+                }
+            } else {
+                let (from, to) = if key == "z" {
+                    (&mut tools.undo, &mut tools.redo)
+                } else {
+                    (&mut tools.redo, &mut tools.undo)
+                };
+                if let Some(at) = from.iter().rposition(|(i, _)| *i == index) {
+                    let (_, before) = from.remove(at);
+                    to.push((index, tools.marks.insert(index, before).unwrap_or_default()));
+                    tools.view.status = if key == "z" {
+                        label("Undo ink", "تراجع عن الحبر")
+                    } else {
+                        label("Redo ink", "إعادة الحبر")
+                    };
+                }
+            }
+            tools.drag = None;
+            tools.redraw(index, self.settings.pen, ui);
+            tools.sync(ui, win);
+            return true;
+        }
         let digit = key
             .parse::<char>()
             .ok()
@@ -408,7 +560,7 @@ impl Show {
                         _ => label("Slide visible", "الشريحة ظاهرة"),
                     }
                 }
-                "l" | "i" | "h" | "e" => {
+                "l" | "i" | "h" | "e" | "x" => {
                     v.tool = if v.tool == key.as_str() {
                         Default::default()
                     } else {
@@ -419,6 +571,7 @@ impl Show {
                         "i" => label("Pen", "قلم"),
                         "h" => label("Marker", "تمييز"),
                         "e" => label("Eraser", "ممحاة"),
+                        "x" => label("Point eraser", "ممحاة النقاط"),
                         _ => label("Pointer", "المؤشر"),
                     }
                 }
@@ -449,6 +602,7 @@ impl Show {
             };
             tools.drag = None;
             v.laser = false;
+            v.cursor = false;
         }
         self.tools.sync(ui, win);
         true
@@ -456,7 +610,7 @@ impl Show {
 }
 
 #[test]
-fn kept_marks_round_trip_through_pptx_as_transparent_pictures() -> Result<()> {
+fn kept_marks_round_trip_through_pptx_as_editable_ink() -> Result<()> {
     use shara2e7_core::{edit::SlideAspect, open, write::write_pptx_bytes};
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
     deck.add_slide(None, SlideLayoutKind::Blank, false)?;
@@ -465,6 +619,7 @@ fn kept_marks_round_trip_through_pptx_as_transparent_pictures() -> Result<()> {
         tools.marks.insert(
             index,
             vec![Mark {
+                shape: false,
                 marker: index == 1,
                 points: vec![(0.25, 0.5), (0.75, 0.5)],
             }],
@@ -481,16 +636,10 @@ fn kept_marks_round_trip_through_pptx_as_transparent_pictures() -> Result<()> {
     for i in 0..2 {
         let slide = editable.slide(i).unwrap();
         let overlay = slide.elements.last().unwrap();
-        assert_eq!(
-            overlay.bounds,
-            Box2::new(0., 0., deck.width(), deck.height())
-        );
-        let ElementKind::Image { bytes, .. } = &overlay.kind else {
-            panic!("missing ink picture")
-        };
-        let png = ::image::load_from_memory(bytes)?.to_rgba8();
-        assert_eq!(png.get_pixel(0, 0).0[3], 0);
-        let pixel = png.get_pixel(png.width() / 2, png.height() / 2).0;
+        let strokes = overlay.ink_strokes();
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].points.len(), 2);
+        let pixel = strokes[0].color;
         if i == 0 {
             assert_eq!(pixel, [0, 255, 0, 255]);
         } else {

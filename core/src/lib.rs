@@ -14,6 +14,7 @@ use std::{
 };
 pub mod chart;
 pub mod edit;
+mod equation;
 pub mod find;
 mod fonts;
 mod keep;

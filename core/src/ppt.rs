@@ -291,7 +291,10 @@ impl Relations {
         let frames = owner
             .descendants()
             .filter(|n| n.tag() == "oleObj")
-            .filter_map(|n| n.ancestors().find(|p| p.tag() == "graphicFrame"))
+            .flat_map(|n| {
+                n.ancestors()
+                    .filter(|p| matches!(p.tag(), "graphicFrame" | "AlternateContent"))
+            })
             .map(|n| n.id())
             .collect::<HashSet<_>>();
         // Collect every id, link and embed attribute on OLE/hyperlink descendants (regardless
@@ -602,6 +605,21 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget, theme: &Theme) 
     .ok()
 }
 
+fn read_ink(
+    n: N,
+    rels: &Relations,
+    parts: &Parts,
+    budget: &mut Budget,
+) -> Option<Arc<[crate::edit::InkStroke]>> {
+    let id = n.a("id");
+    if rels.external.contains(id) {
+        return None;
+    }
+    let path = rels.ids.get(id)?;
+    let doc = xml(parts, path, budget).ok()?;
+    crate::edit::ink::read(doc.root_element(), &mut budget.points)
+}
+
 struct ContextP<'a> {
     position: usize,
     count: usize,
@@ -783,23 +801,91 @@ impl ContextP<'_> {
         for n in tree.children().filter(|n| {
             matches!(
                 n.tag(),
-                "sp" | "pic" | "cxnSp" | "graphicFrame" | "grpSp" | "AlternateContent"
+                "sp" | "pic"
+                    | "cxnSp"
+                    | "graphicFrame"
+                    | "grpSp"
+                    | "AlternateContent"
+                    | "contentPart"
             )
         }) {
             budget.spend(2048)?;
+            if matches!(n.tag(), "contentPart" | "AlternateContent") {
+                let part = n.find("contentPart");
+                if part.is_element()
+                    && let Some(ink) = read_ink(part, self.rels, self.parts, budget)
+                {
+                    if part.find("cNvPr").yes("hidden") {
+                        continue;
+                    }
+                    let xf = part.child("xfrm");
+                    let (off, ext) = (xf.child("off"), xf.child("ext"));
+                    let b = Box2::new(
+                        off.px("x"),
+                        off.px("y"),
+                        ext.px("cx").max(0.01),
+                        ext.px("cy").max(0.01),
+                    );
+                    let flip = crate::edit::Flip {
+                        across: xf.yes("flipH"),
+                        down: xf.yes("flipV"),
+                    };
+                    for stroke in
+                        crate::edit::ink::placed(&ink, b, xf.num("rot", 0.) / 60000., flip)
+                    {
+                        let mut path = PathBuilder::new();
+                        let (x, y) = stroke.points[0];
+                        path.move_to(x, y);
+                        if stroke.points.len() == 1 {
+                            path.line_to(x + 0.01, y);
+                        }
+                        for &(u, v) in &stroke.points[1..] {
+                            path.line_to(u, v);
+                        }
+                        if let Some(path) = path.finish() {
+                            s.page.items.push(Item::Shape(Shape {
+                                role: PresetPathFill::Normal,
+                                rule: FillRule::Winding,
+                                path,
+                                fill: None,
+                                stroke: Some(Stroke {
+                                    color: stroke.color,
+                                    width: stroke.width,
+                                    cap: LineCap::Round,
+                                    join: LineJoin::Round,
+                                    ..Default::default()
+                                }),
+                            }));
+                        }
+                    }
+                    continue;
+                }
+                if n.tag() == "contentPart" {
+                    continue;
+                }
+            }
             if n.tag() == "AlternateContent" {
-                let choice = n
-                    .children()
-                    .find(|c| {
-                        c.tag() == "Choice"
-                            && c.a("Requires")
-                                .split_whitespace()
-                                .all(|v| matches!(v, "a" | "p" | "a14" | "p14"))
-                            && c.children().any(|v| {
-                                matches!(v.tag(), "pic" | "sp" | "grpSp" | "graphicFrame" | "cxnSp")
-                            })
-                    })
-                    .unwrap_or(n.child("Fallback"));
+                // Whole-frame alternate content can put the preview in a
+                // sibling fallback, outside the OLE object's graphicData.
+                let fallback = n.child("Fallback");
+                let choice = if n.find("oleObj").is_element() && fallback.find("pic").is_element() {
+                    fallback
+                } else {
+                    n.children()
+                        .find(|c| {
+                            c.tag() == "Choice"
+                                && c.a("Requires")
+                                    .split_whitespace()
+                                    .all(|v| matches!(v, "a" | "p" | "a14" | "p14"))
+                                && c.children().any(|v| {
+                                    matches!(
+                                        v.tag(),
+                                        "pic" | "sp" | "grpSp" | "graphicFrame" | "cxnSp"
+                                    )
+                                })
+                        })
+                        .unwrap_or(fallback)
+                };
                 if choice.is_element() {
                     self.walk(choice, s, background, depth + 1, budget, parent)?
                 }
@@ -932,13 +1018,23 @@ impl ContextP<'_> {
                     continue;
                 } else {
                     if n.find("oleObj").is_element() {
-                        let mut preview = n.find("Fallback").find("pic").child("blipFill");
-                        if !preview.is_element() {
-                            preview = n.find("oleObj").find("pic").child("blipFill");
-                        }
-                        if let Some(fill) =
-                            bitmap(preview, self.rels, self.parts, budget, self.theme)
-                        {
+                        // A fallback and a direct preview may both exist. A damaged
+                        // first choice must not hide another usable picture.
+                        let dropped = budget.dropped_picture;
+                        let preview =
+                            n.descendants()
+                                .filter(|p| p.tag() == "pic")
+                                .find_map(|pic| {
+                                    bitmap(
+                                        pic.child("blipFill"),
+                                        self.rels,
+                                        self.parts,
+                                        budget,
+                                        self.theme,
+                                    )
+                                });
+                        if let Some(fill) = preview {
+                            budget.dropped_picture = dropped;
                             if shape(
                                 &mut s.page.items,
                                 b,
@@ -1228,9 +1324,9 @@ impl ContextP<'_> {
                 (r.num("sz", number(attr(&defs, "sz"), 1800.)) * scale / 75.).clamp(1., 512.)
             };
             // A line without text is as high as what is typed into it.
-            let blank = !para
-                .children()
-                .any(|r| matches!(r.tag(), "r" | "fld" | "br"));
+            let blank = !para.children().any(|r| {
+                matches!(r.tag(), "r" | "fld" | "br") || crate::equation::math(r).is_some()
+            });
             let default_size = size(if blank {
                 para.child("endParaRPr")
             } else {
@@ -1260,8 +1356,9 @@ impl ContextP<'_> {
                     .find(|c| matches!(c.tag(), "buChar" | "buAutoNum" | "buNone"))
             });
             let has_text = para.children().any(|r| {
-                matches!(r.tag(), "r" | "fld")
-                    && r.child("t").text().is_some_and(|v| !v.trim().is_empty())
+                crate::equation::math(r).is_some()
+                    || (matches!(r.tag(), "r" | "fld")
+                        && r.child("t").text().is_some_and(|v| !v.trim().is_empty()))
             });
             // An item without text has no number, and the next one counts on.
             if !bullet.is_some_and(|bu| bu.tag() == "buAutoNum") {
@@ -1307,13 +1404,39 @@ impl ContextP<'_> {
             }
             let mut runs: Vec<_> = para
                 .children()
-                .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))
+                .filter(|r| {
+                    matches!(r.tag(), "r" | "fld" | "br") || crate::equation::math(*r).is_some()
+                })
                 .collect();
             if number_pending && runs.is_empty() {
                 runs.push(para);
             }
             for (i, run) in runs.iter().enumerate() {
                 ensure!(p.spans.len() < 256, "span limit");
+                if let Some(math) = crate::equation::math(*run) {
+                    let props = math.find("rPr");
+                    budget.spend(math.range().len() * 8)?;
+                    if let Some(eq) =
+                        crate::equation::Equation::read(math, p.rtl, size(props), false)
+                        && eq.cost() <= budget.glyphs
+                    {
+                        budget.glyphs -= eq.cost();
+                        let at = p.spans.len();
+                        p.push(
+                            "\u{fffc}",
+                            fonts::resolve("", false, false),
+                            size(props),
+                            self.theme.color(props.child("solidFill")).unwrap_or(color),
+                            i as u32 + 1,
+                        );
+                        // Give Nosos the width before it breaks lines or positions carets.
+                        p.spans[at].style.object_width = eq.width.min(4096.);
+                        p.equations.insert(at, Arc::new(eq));
+                    } else {
+                        s.truncated = true;
+                    }
+                    continue;
+                }
                 let r = run.child("rPr");
                 let mut props = vec![r];
                 props.extend_from_slice(&defs);

@@ -569,6 +569,7 @@ impl OdpSource {
                     } else {
                         Default::default()
                     },
+                    ink: None,
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {

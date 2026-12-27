@@ -43,7 +43,8 @@ These shortcuts work in both windows. The audience sees the same marks, grid and
 - Press <kbd>L</kbd> and move the pointer to show a laser dot. Press <kbd>I</kbd> to draw with the pen, <kbd>H</kbd> to highlight or <kbd>E</kbd> to erase a whole stroke. Drag on the slide. Press the same key again to stop using that tool.
 - Press <kbd>+</kbd> to zoom in and drag to pan. Press <kbd>−</kbd> to zoom out. Changing slides restores the full view.
 - Ink stays on its slide until the show ends. To keep it, turn on **Keep ink** with <kbd>K</kbd> before ending the show. Press <kbd>K</kbd> again to discard it on exit. Read-only shows always discard ink.
-- Save the presentation to include the marks in the PPTX. PowerPoint shows one transparent picture per marked slide. You can undo all the pictures together in the editor. The laser dot is never saved.
+- Press <kbd>X</kbd> to erase part of a stroke. With a drawing tool active, use the arrows to move the pen and <kbd>Space</kbd> to start and stop drawing. Press <kbd>T</kbd> to turn the last drawing into a shape, <kbd>Z</kbd> to undo or <kbd>Y</kbd> to redo.
+- Save the presentation as PPTX to keep the strokes as editable ink and converted drawings as shapes. You can undo the whole set of marks together after the show. The laser dot is never saved.
 
 ## End the show
 

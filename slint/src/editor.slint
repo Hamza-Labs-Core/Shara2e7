@@ -471,6 +471,7 @@ export component EditorWindow inherits Window {
             : digit == "5" || digit == "٥" ? 4 : digit == "6" || digit == "٦" ? 5 : digit == "7" || digit == "٧" ? 6 : -1;
     }
     function change-view(mode: int) {
+        if root.ink-tool != 0 { root.stop-ink(); }
         if root.locked || root.modal || root.presenting || ReadyShapes.mode != "" || !root.flush() { return; }
         root.leave-text();
         if root.finding { root.end-finding(); }
@@ -964,6 +965,8 @@ export component EditorWindow inherits Window {
     changed update-installing => {
         root.help-refused = false;
         if root.update-installing {
+            root.special-mode = 0;
+            root.stop-ink();
             root.chart-open = false;
             root.inline-open = false;
             root.writing = false;
@@ -1159,6 +1162,56 @@ export component EditorWindow inherits Window {
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
     /// A question or a dialog is open. Files dropped then change nothing behind it.
+    in-out property <int> special-mode;
+    in-out property <string> special-text;
+    in-out property <string> special-error;
+    in-out property <bool> trust-file;
+    in-out property <bool> math-rtl;
+    in property <[string]> symbol-results;
+    in-out property <int> symbol-index;
+    in-out property <int> symbol-category;
+    callback search-symbols(string, int);
+    callback prepare-special(int) -> bool;
+    callback apply-special() -> bool;
+    callback math-preview(string, bool);
+    in property <string> math-description;
+    in property <image> math-image;
+    in-out property <int> ink-tool;
+    in property <string> ink-path;
+    private property <float> pen-x;
+    private property <float> pen-y;
+    private property <bool> pen-down;
+    callback ink-event(int, float, float);
+    function stop-ink() {
+        root.ink-tool = 0;
+        root.pen-down = false;
+        root.ink-event(0, 0, 0);
+    }
+    function special(id: int) {
+        if root.locked || root.presenting || root.modal || !root.flush() { return; }
+        let active = root.ink-tool;
+        root.stop-ink();
+        if id <= 972 {
+            if root.prepare-special(id) { root.special-mode = id; }
+        } else if id == 977 {
+            root.ink-event(4,0,0);
+            keys.focus();
+        } else if active != id {
+            root.leave-text();
+            keys.focus();
+            root.ink-tool = id;
+            root.pen-x = root.page-width / 2;
+            root.pen-y = root.page-height / 2;
+            root.told = root.ui-rtl ? "حرّك القلم بالأسهم واضغط مسافة للبدء والانتهاء. للخروج اضغط Esc." : "Use arrows to move, Space to start and stop, Esc to exit.";
+        }
+    }
+    function finish-special(commit: bool) {
+        if !commit || root.apply-special() {
+            root.special-mode = 0;
+            root.trust-file = false;
+            root.resume();
+        }
+    }
     in-out property <bool> chart-open;
     in-out property <int> chart-type;
     in-out property <string> chart-title;
@@ -1211,7 +1264,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.special-mode != 0 || root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1607,6 +1660,7 @@ export component EditorWindow inherits Window {
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "", enabled: true },
         { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5", enabled: !root.locked },
+        { id: 970, ar: "حفظ الملف المضمّن…", en: "Save embedded file…", keys: "", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
@@ -1843,6 +1897,14 @@ export component EditorWindow inherits Window {
         { id: 143, ar: "لغة النص: الإنجليزية (المملكة المتحدة)", en: "Text language: English (UK)", keys: "" },
         { id: 144, ar: "لغة النص: العربية", en: "Text language: Arabic", keys: "" },
         { id: 145, ar: "تدقيق النص المحدد إملائيًا أو تركه", en: "Check or skip the spelling of the selected text", keys: "" },
+        { id: 970, ar: "حفظ الملف المضمّن…", en: "Save embedded file…", keys: "" },
+        { id: 971, ar: "إدراج رمز…", en: "Insert symbol…", keys: "" },
+        { id: 972, ar: "إدراج معادلة أو تعديلها…", en: "Insert or edit equation…", keys: "Alt+=" },
+        { id: 973, ar: "قلم", en: "Pen", keys: "" },
+        { id: 974, ar: "قلم تمييز", en: "Highlighter", keys: "" },
+        { id: 975, ar: "ممحاة الخطوط", en: "Stroke eraser", keys: "" },
+        { id: 976, ar: "ممحاة النقاط", en: "Point eraser", keys: "" },
+        { id: 977, ar: "تحويل الحبر إلى شكل", en: "Ink to shape", keys: "" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 921, ar: "عادي", en: "Normal", keys: "Ctrl+Alt+1" },
         { id: 922, ar: "فارز الشرائح", en: "Slide Sorter", keys: "Ctrl+Alt+2" },
@@ -1867,7 +1929,8 @@ export component EditorWindow inherits Window {
         if root.update-installing || root.modal { return; }
         if id >= 921 && id <= 927 { root.change-view(id - 921); return; }
         if root.deck-view != 0 { root.change-view(0); }
-        if id == 240 || id == 241 { root.open-chart(id == 240); }
+        if id >= 970 && id <= 977 { root.special(id); }
+        else if id == 240 || id == 241 { root.open-chart(id == 240); }
         else if id == 911 { root.format(Command.copy-formatting); }
         else if id == 912 { root.format(Command.paste-formatting); }
         else if id == 913 { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
@@ -2032,6 +2095,7 @@ export component EditorWindow inherits Window {
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
         root.grid-cursor = root.current;
+        if root.ink-tool != 0 { root.stop-ink(); }
         root.preserved-dismissed = false;
         root.note-anchor = 0; root.note-caret = 0;
         inline-open = false;
@@ -2059,6 +2123,32 @@ export component EditorWindow inherits Window {
         first(e) => {
             if e.text != Key.Shift && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.UpArrow && e.text != Key.DownArrow {
                 root.end-nudge();
+            }
+            if root.special-mode != 0 && !root.update-installing {
+                if e.text == Key.Escape { root.finish-special(false); return accept; }
+                return reject;
+            }
+            if !root.modal && !root.locked && !root.presenting && e.modifiers.alt && e.text == "=" {
+                if !e.repeat { root.special(972); }
+                return accept;
+            }
+            if root.ink-tool != 0 && !root.modal && !root.presenting && !root.locked && !e.modifiers.control && !e.modifiers.meta {
+                if e.text == Key.Escape { root.stop-ink(); keys.focus(); return accept; }
+                if e.text == " " {
+                    if !e.repeat {
+                        root.pen-down = !root.pen-down;
+                        root.ink-event(root.pen-down ? 1 : 3, root.pen-x, root.pen-y);
+                    }
+                    return accept;
+                }
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    let step = e.modifiers.shift ? 1 : 8;
+                    root.pen-x = clamp(root.pen-x + (e.text == Key.LeftArrow ? -step : e.text == Key.RightArrow ? step : 0),0,root.page-width);
+                    root.pen-y = clamp(root.pen-y + (e.text == Key.UpArrow ? -step : e.text == Key.DownArrow ? step : 0),0,root.page-height);
+                    if root.pen-down { root.ink-event(2, root.pen-x, root.pen-y); }
+                    root.told = "X " + round(root.pen-x) + "  Y " + round(root.pen-y);
+                    return accept;
+                }
             }
             if root.chart-open && !root.update-installing {
                 if e.text == Key.Escape { root.finish-chart(false); return accept; }
@@ -2243,7 +2333,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
-                if root.chart-open { return reject; }
+                if root.special-mode != 0 || root.chart-open { return reject; }
                 if root.pictures-open && (e.text == Key.Tab || e.text == Key.Backtab) {
                     if e.text == Key.Backtab || e.modifiers.shift {
                         if picture-cancel.focused { picture-save.take-focus(); return accept; }
@@ -3963,6 +4053,43 @@ export component EditorWindow inherits Window {
                             tip: self.description; primary: !pin.resolved; ghost: pin.resolved;
                             trigger => { root.leave-text(); root.comments-open = true; root.comment-action("pin", i); comment-input.focus-input(); }
                         }
+                        if root.ink-tool != 0 && !root.locked: Rectangle {
+                            x: slide.x; y: slide.y; width: slide.width; height: slide.height; clip: true;
+                            Path {
+                                width: parent.width; height: parent.height;
+                                viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                commands: root.ink-path;
+                                stroke: root.ink-tool == 973 ? #e62432 : root.ink-tool == 974 ? #ffda006e : #77777770;
+                                stroke-width: parent.width * (root.ink-tool == 973 ? 0.0035 : root.ink-tool == 974 ? 0.022 : 0.024);
+                            }
+                            Rectangle {
+                                x: root.pen-x * stage.unit - self.width / 2; y: root.pen-y * stage.unit - self.height / 2;
+                                width: 12px; height: self.width; border-radius: self.width / 2;
+                                border-width: 2px; border-color: Tokens.accent;
+                                background: root.pen-down ? Tokens.accent : transparent;
+                            }
+                            TouchArea {
+                                mouse-cursor: crosshair;
+                                property <float> px: self.mouse-x / stage.unit;
+                                property <float> py: self.mouse-y / stage.unit;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        keys.focus(); root.pen-down = true;
+                                        root.pen-x = self.px; root.pen-y = self.py;
+                                        root.ink-event(1, self.px, self.py);
+                                    }
+                                    if e.kind == PointerEventKind.up && root.pen-down {
+                                        root.pen-down = false;
+                                        root.ink-event(3, self.px, self.py);
+                                    }
+                                    if e.kind == PointerEventKind.cancel { root.pen-down = false; root.ink-event(0,0,0); }
+                                }
+                                moved => {
+                                    root.pen-x = self.px; root.pen-y = self.py;
+                                    if self.pressed && root.pen-down { root.ink-event(2, self.px, self.py); }
+                                }
+                            }
+                        }
                         // Beside the word, or above the notes.
                         spell-card := SpellCard {
                             private property <length> left: slide.x + Spelling.card.x * stage.unit;
@@ -4026,6 +4153,21 @@ export component EditorWindow inherits Window {
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
+                                VerticalLayout {
+                                    padding: 10px; spacing: 4px;
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "رمز" : "Symbol"; enabled: !root.locked; trigger => { root.special(971); } }
+                                        Tool { label: root.ui-rtl ? "معادلة" : "Equation"; enabled: !root.locked; trigger => { root.special(972); } }
+                                    }
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.ink-tool == 973; enabled: !root.locked; trigger => { root.special(973); } }
+                                        Tool { label: root.ui-rtl ? "تمييز" : "Highlighter"; active: root.ink-tool == 974; enabled: !root.locked; trigger => { root.special(974); } }
+                                    }
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "محو خط" : "Erase stroke"; active: root.ink-tool == 975; enabled: !root.locked; trigger => { root.special(975); } }
+                                        Tool { label: root.ui-rtl ? "محو نقطة" : "Erase point"; active: root.ink-tool == 976; enabled: !root.locked; trigger => { root.special(976); } }
+                                    }
+                                }
                                 if root.selection.active: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
@@ -4213,6 +4355,8 @@ export component EditorWindow inherits Window {
                                 if root.selection.kept != Kept.none: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.kept-kind; }
+                                    if root.selection.kept == Kept.ole: Tool { enabled: !root.locked; label: root.ui-rtl ? "حفظ الملف المضمّن…" : "Save embedded file…"; trigger => { root.special(970); } }
+                                    if root.selection.kept == Kept.ink: Tool { enabled: !root.locked; label: root.ui-rtl ? "تحويل الحبر إلى شكل" : "Ink to shape"; trigger => { root.special(977); } }
                                     if root.selection.kept == Kept.diagram: Text {
                                         text: root.ui-rtl ? "نص SmartArt للقراءة فقط. يتطلب تعديله مزامنة الرسم مع بيانات التخطيط في PowerPoint."
                                             : "SmartArt text is read-only. Editing it requires updating both the drawing and its layout data in PowerPoint.";
@@ -4978,6 +5122,8 @@ export component EditorWindow inherits Window {
                         Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.show-view.tool == "i"; trigger => { root.show-key("i"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "تمييز" : "Marker"; active: root.show-view.tool == "h"; trigger => { root.show-key("h"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "ممحاة" : "Eraser"; active: root.show-view.tool == "e"; trigger => { root.show-key("e"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "محو نقطة" : "Point eraser"; active: root.show-view.tool == "x"; trigger => { root.show-key("x"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "تحويل لشكل" : "Ink to shape"; trigger => { root.show-key("t"); keys.focus(); } }
                         Tool { label: "−"; description: root.ui-rtl ? "تصغير" : "Zoom out"; trigger => { root.show-key("-"); keys.focus(); } }
                         Tool { label: "+"; description: root.ui-rtl ? "تكبير" : "Zoom in"; trigger => { root.show-key("+"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "أسهم يمينية" : "RTL arrows"; active: root.show-view.rtl; trigger => { root.show-key("d"); keys.focus(); } }
@@ -5010,6 +5156,91 @@ export component EditorWindow inherits Window {
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
                             NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
+                        }
+                    }
+                }
+            }
+            if root.special-mode != 0: FocusScope {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                capture-key-pressed(e) => {
+                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && special-input.has-focus { special-cancel.take-focus(); return accept; }
+                    if e.text == Key.Tab && !e.modifiers.shift && special-cancel.focused { special-input.focus(); return accept; }
+                    if special-input.has-focus && root.special-mode != 970 && e.text == Key.Return && !e.repeat {
+                        root.finish-special(true); return accept;
+                    }
+                    if root.special-mode == 971 && special-input.has-focus && (e.text == Key.DownArrow || e.text == Key.UpArrow) {
+                        root.symbol-index = clamp(root.symbol-index + (e.text == Key.DownArrow ? 1 : -1),0,max(0,root.symbol-results.length - 1));
+                        return accept;
+                    }
+                    return reject;
+                }
+                Rectangle { background: Tokens.scrim; TouchArea {} }
+                Field {
+                    width: min(620px, parent.width); height: min(410px, parent.height);
+                    background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text {
+                            text: root.special-mode == 970 ? (root.ui-rtl ? "حفظ نسخة من الملف المضمّن" : "Save a copy of the embedded file")
+                                : root.special-mode == 971 ? (root.ui-rtl ? "إدراج رمز" : "Insert symbol") : (root.ui-rtl ? "معادلة" : "Equation");
+                            font-size: 16px; font-weight: 600; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        if root.special-mode == 970: Text {
+                            text: "Embedded files may contain harmful programs or macros. Only save files from trusted sources. This file will not be opened.\nقد تحتوي الملفات المضمّنة على برامج ضارة أو وحدات ماكرو. لا تحفظ إلا ملفات من مصادر موثوقة. لن يُفتح الملف.";
+                            color: Tokens.warn-ink; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: assertive;
+                        }
+                        special-input := LineEdit {
+                            init => { self.focus(); }
+                            text <=> root.special-text;
+                            accessible-label: root.special-mode == 970 ? (root.ui-rtl ? "مسار الملف الجديد" : "New file path")
+                                : root.special-mode == 971 ? (root.ui-rtl ? "ابحث باسم الرمز أو اكتب U+221E" : "Search by name, character or U+221E")
+                                : (root.ui-rtl ? "اكتب معادلة خطية أو بصيغة LaTeX" : "Linear math or LaTeX");
+                            placeholder-text: self.accessible-label;
+                            edited(value) => {
+                                root.special-error = "";
+                                if root.special-mode == 971 { root.search-symbols(value, root.symbol-category); }
+                                if root.special-mode == 972 { root.math-preview(value,root.math-rtl); }
+                            }
+                        }
+                        if root.special-mode == 970: CheckBox {
+                            text: root.ui-rtl ? "أثق بالمصدر وأريد حفظ نسخة" : "I trust the source and want to save a copy";
+                            checked <=> root.trust-file;
+                        }
+                        if root.special-mode == 971: ComboBox {
+                            model: root.ui-rtl ? ["كل الرموز", "العربية", "الرياضيات العربية", "الرياضيات", "اليونانية", "الأسهم", "الترقيم والعملات", "المستخدمة مؤخرًا"]
+                                : ["All symbols", "Arabic", "Arabic mathematics", "Mathematics", "Greek", "Arrows", "Punctuation and currency", "Recent"];
+                            accessible-label: root.ui-rtl ? "فئة يونيكود" : "Unicode category";
+                            current-index <=> root.symbol-category;
+                            selected(value) => { root.search-symbols(root.special-text, self.current-index); }
+                        }
+                        if root.special-mode == 971: ListView {
+                            height: 138px;
+                            for entry[i] in root.symbol-results: Tool {
+                                width: parent.width; height: 32px; label: entry; active: i == root.symbol-index;
+                                trigger => { root.symbol-index = i; }
+                            }
+                        }
+                        if root.special-mode == 971: Text {
+                            text: root.symbol-results.length > 0 ? root.symbol-results[root.symbol-index] : (root.ui-rtl ? "لا توجد نتائج" : "No matches");
+                            color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                        }
+                        if root.special-mode == 972: CheckBox { text: root.ui-rtl ? "رياضيات من اليمين إلى اليسار" : "Right-to-left math"; checked <=> root.math-rtl; toggled => { root.math-preview(root.special-text, self.checked); } }
+                        if root.special-mode == 972: Text { text: "\\frac{1}{2}   \\sqrt{x^2+y_1}   س/٢   \\pi"; color: Tokens.ink-body; }
+                        if root.special-mode == 972: Image {
+                            height: 140px; source: root.math-image;
+                            image-fit: contain; accessible-role: text; accessible-live-region: polite;
+                            accessible-label: root.math-description != "" ? root.math-description : root.special-text;
+                        }
+                        Text { text: root.special-error; color: Tokens.err-ink; wrap: word-wrap; accessible-role: text; accessible-live-region: polite; accessible-label: self.text; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Tool {
+                                primary: true;
+                                enabled: root.special-mode == 970 ? root.trust-file : root.special-mode == 971 ? root.symbol-results.length > 0 : root.special-text != "";
+                                label: root.special-mode == 970 ? (root.ui-rtl ? "حفظ نسخة" : "Save copy") : (root.ui-rtl ? "تطبيق" : "Apply");
+                                trigger => { root.finish-special(true); }
+                            }
+                            special-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.finish-special(false); } }
                         }
                     }
                 }
