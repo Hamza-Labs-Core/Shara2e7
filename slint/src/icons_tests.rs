@@ -400,6 +400,11 @@ fn ribbon_preserves_quick_commands() {
         (908, "Insert icon: Bar chart"),
         (909, "Insert icon: Flag"),
         (910, "Insert screenshot"),
+        (911, "Copy formatting"),
+        (912, "Paste formatting"),
+        (913, "Format Painter"),
+        (914, "Lock Format Painter"),
+        (915, "Clear all formatting"),
         (894, "Photo album: 1 per slide"),
         (895, "Photo album: 2 per slide"),
         (896, "Photo album: 4 per slide"),
@@ -446,6 +451,7 @@ fn ribbon_preserves_quick_commands() {
         (162, "Insert shape: all shapes"),
         (206, "Check accessibility"),
         (207, "Reading order"),
+        (46, "Check for updates"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);
@@ -460,7 +466,7 @@ fn ribbon_preserves_quick_commands() {
                 "{label}"
             );
         }
-        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after.len(), before.len());
         assert_eq!(after.last().unwrap().1, "Check for updates");
         // Each command has an id of its own, below those of the recent files.
         let recent = ui.global::<crate::RecentFiles>().get_first_command();
