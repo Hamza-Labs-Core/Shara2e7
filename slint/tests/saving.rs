@@ -89,14 +89,16 @@ fn modified(input: &[u8], macros: bool) -> Vec<u8> {
         } else if macros && name == "ppt/_rels/presentation.xml.rels" {
             data = String::from_utf8(data).unwrap().replace("</Relationships>", r#"<Relationship Id="rVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>"#).into_bytes();
         } else if !macros && name == "ppt/slides/slide1.xml" && input == DECK {
-            data = String::from_utf8(data)
-                .unwrap()
-                .replacen(
-                    "<a:effectLst/>",
-                    "<a:effectLst><a:softEdge rad=\"100\"/></a:effectLst>",
-                    1,
-                )
-                .into_bytes();
+            // The alternate presentation prefix below forces object import.
+            // Its fallback cannot represent a dashed outline on the first rectangle.
+            let xml = String::from_utf8(data).unwrap();
+            let dashed = xml.replacen(
+                "<a:ln><a:noFill/></a:ln>",
+                r#"<a:ln w="19050"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:prstDash val="dash"/></a:ln>"#,
+                1,
+            );
+            assert_ne!(xml, dashed, "expected an unoutlined shape in Tideline");
+            data = dashed.into_bytes();
         } else if !macros && name == "ppt/theme/theme1.xml" {
             data = String::from_utf8(data)
                 .unwrap()

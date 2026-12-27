@@ -327,6 +327,16 @@ Select a shape or connector, open the side pane and expand **Fill and line style
 - For **Picture fill**, set opacity, choose **Stretch** or **Tile**, apply and choose an image or enter its path. The picture is embedded. **Change opacity only** keeps the current picture and crop. Choose **Solid fill** or **No color** to replace it.
 - **Apply line color** uses the first color. Set width in points, dash style, cap, join and line kind separately. **Line start** and **Line end** set independent ends on an open line. Choose **None** to remove one. Save as PowerPoint to keep the values.
 
+## Effects and WordArt
+
+Select a shape or text box and open **Effects and WordArt** at the bottom of the Inspector. Choose **Subtle** or **Strong** for Shadow, Glow, Reflection or Soft edges. Choose **None** to remove that effect. Apply each choice with the check mark beside it.
+
+For a title, choose **WordArt style** for plain, blue or gold lettering. Choose **WordArt shape** for straight text, an upward or downward arch, or a wave. The whole Arabic word bends together. You can still edit the text.
+
+Use Tab or Shift+Tab to move between controls, arrow keys to choose an option, then Tab to the check mark and press Enter or Space. Its accessible name includes the effect and option. Undo and Redo also work for effects.
+
+3-D effects appear flat in the preview. The Inspector flags them when you select the shape. Save as PPTX and open in PowerPoint to see the original 3-D settings. Custom warps and effects may look different in the preview.
+
 ## Check a deck for screen readers
 
 Open **Spelling and language → Check accessibility**, or press **Ctrl+K** and search for **Check accessibility**. Up and Down select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use Tab or Shift+Tab to reach a control, Enter to apply a change and Esc to return to the slide.

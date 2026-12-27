@@ -5,6 +5,7 @@ use crate::line_ends::{Line, connect};
 use paint::{Theme, connector, shape};
 use text_frame::{TextFrame, Turn};
 mod editable;
+pub(crate) mod effects;
 mod headings;
 mod keep;
 pub(crate) use editable::{Media, Placement};
@@ -37,7 +38,12 @@ impl PptxSource {
         Some(path.clone().unwrap_or_else(|| format!("#missing-{index}")))
     }
 
-    pub(super) fn build_slide(&self, index: usize, cache: &mut DeckCache) -> Slide {
+    pub(super) fn build_slide(
+        &self,
+        index: usize,
+        position: usize,
+        cache: &mut DeckCache,
+    ) -> Slide {
         let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
             page: Page::new("", 960., 540.),
             notes: String::new(),
@@ -47,6 +53,7 @@ impl PptxSource {
             runs: vec![],
             jumps: vec![],
             lines: vec![],
+            skipped_object: false,
             truncated: true,
         });
         let Some(Some(path)) = self.slides.get(index) else {
@@ -182,7 +189,7 @@ impl PptxSource {
                     continue;
                 }
                 let ctx = ContextP {
-                    number: self.first_number + index as i64,
+                    number: self.first_number + position as i64,
                     targets: &self.targets,
                     table_styles: &table_styles,
                     parts: &self.parts,
@@ -891,6 +898,12 @@ impl ContextP<'_> {
                     let form = first(&props, "prstGeom");
                     connector(&mut s.page.items, b, form, line, budget);
                 } else if b.w <= 0. || b.h <= 0. {
+                    if n.tag() == "graphicFrame"
+                        && n.find("oleObj").is_element()
+                        && !n.find("pic").is_element()
+                    {
+                        s.skipped_object = true;
+                    }
                     continue;
                 } else {
                     if n.find("oleObj").is_element() {
@@ -917,6 +930,8 @@ impl ContextP<'_> {
                             } else if !tr.is_identity() {
                                 group(s, start, tr);
                             }
+                        } else {
+                            s.skipped_object = true;
                         }
                         continue;
                     }
@@ -1007,7 +1022,13 @@ impl ContextP<'_> {
                             "body" => "bodyStyle",
                             _ => "otherStyle",
                         });
-                        text_start = Some(s.page.items.len());
+                        let fx = first(&props, "effectLst");
+                        let bare = s.page.items.len() == start;
+                        if !bare {
+                            effects::draw(&mut s.page.items, start, fx, self.theme, budget)?;
+                        }
+                        let letters = s.page.items.len();
+                        text_start = Some(letters);
                         let text_transform = n.child("txXfrm");
                         let offset = text_transform.child("off");
                         let extent = text_transform.child("ext");
@@ -1038,6 +1059,9 @@ impl ContextP<'_> {
                             false,
                             none,
                         )?;
+                        if bare {
+                            effects::draw(&mut s.page.items, letters, fx, self.theme, budget)?;
+                        }
                     }
                 }
             }
@@ -1119,6 +1143,7 @@ impl ContextP<'_> {
         if !bodies[0].is_element() {
             return Ok(());
         }
+        let first_run = s.runs.len();
         let bp = bodies.map(|x| x.child("bodyPr"));
         let auto = bp
             .iter()
@@ -1259,6 +1284,15 @@ impl ContextP<'_> {
                 let (letters, raised) = typography::raised(size(r), editable::baseline(&props));
                 let effects = editable::effects(self.theme, &props);
                 let marks = typography::Marks {
+                    source_style: props
+                        .iter()
+                        .find(|pr| {
+                            pr.is_element()
+                                && pr.children().any(|c| {
+                                    matches!(c.tag(), "ln" | "gradFill" | "effectLst" | "noFill")
+                                })
+                        })
+                        .map_or(0, |pr| pr.range().start),
                     effects,
                     line_width: effects.width.map(|w| w as f32 / 9525. * scale),
                     raised,
@@ -1324,6 +1358,14 @@ impl ContextP<'_> {
             } else {
                 cell.a("anchor")
             },
+            budget,
+        )?;
+        effects::letters(
+            &mut s.page.items,
+            first_item,
+            &s.runs[first_run..],
+            bodies[0],
+            self.theme,
             budget,
         )?;
         if frame.lies() {

@@ -211,6 +211,8 @@ impl State {
                 .iter()
                 .filter(|el| self.chosen.contains(&el.id))
         };
+        s.wordart_ready = chosen().any(|el| matches!(&el.kind, ElementKind::Shape { paragraphs, .. } if paragraphs.iter().any(|p| !p.runs.is_empty())));
+        s.flat_preview = chosen().any(|el| el.has_3d());
         s.groupable =
             units.len() > 1 && !chosen().any(|el| matches!(el.kind, ElementKind::Table { .. }));
         s.locked = chosen().any(|el| {
