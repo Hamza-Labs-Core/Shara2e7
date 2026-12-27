@@ -1091,6 +1091,20 @@ export component EditorWindow inherits Window {
     callback apply-show() -> bool;
     callback rehearsal(int);
     callback present(bool);
+    in-out property <bool> reduce-motion: Tokens.reduced-motion;
+    callback motion-action(string);
+    function open-motion() { if root.flush() { root.motion-action("load"); motion-popup.show(); } }
+    in-out property <int> transition-kind;
+    in-out property <int> transition-direction;
+    in-out property <int> transition-speed;
+    in-out property <int> effect-kind;
+    in-out property <int> effect-phase;
+    in-out property <int> effect-start;
+    in-out property <int> effect-speed;
+    in-out property <int> effect-index;
+    in property <int> effect-count;
+    in property <string> motion-status;
+
     callback end-show();
     /// Close the window. Changes that are not saved go with it.
     callback discard();
@@ -1590,6 +1604,7 @@ export component EditorWindow inherits Window {
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "", enabled: true },
+        { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
@@ -1623,6 +1638,7 @@ export component EditorWindow inherits Window {
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
         { id: 2, ar: "بدء العرض من البداية", en: "Present from the beginning", keys: "F5" },
+        { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5" },
         { id: 3, ar: "العرض من الشريحة الحالية", en: "Present from the current slide", keys: "Shift+F5" },
         { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
@@ -1885,6 +1901,7 @@ export component EditorWindow inherits Window {
         else if id == 1 { save(true); }
         else if id == 880 || id == 881 { root.request-pictures(id == 881); return; }
         else if id == 200 || id == 201 { root.request-print(id == 201); }
+        else if id == 916 && !root.locked { root.open-motion(); }
         else if id == 2 || id == 3 { keys.focus(); present(id == 3); }
         else if id == 4 { run(Command.undo); } else if id == 5 { run(Command.redo); }
         else if id == 6 { run(Command.blank); } else if id == 7 { run(Command.title); }
@@ -2269,6 +2286,7 @@ export component EditorWindow inherits Window {
                         return accept;
                     }
                 }
+                if e.text == Key.F5 && e.modifiers.control && e.modifiers.shift && !root.locked { root.palette-run(916); return accept; }
                 if root.deck-view != 0 {
                     if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && Letters.key(e.text) == "m" && root.deck-view <= 2 {
                         root.line-number = 0;
@@ -2485,6 +2503,65 @@ export component EditorWindow inherits Window {
                         text: root.ui-rtl ? "رقم الشريحة والتاريخ والتذييل" : "Slide number, date and footer";
                         shortcut: "Ctrl+Shift+H"; enabled: !root.locked;
                         clicked => { root.open-footers(); }
+                    }
+                    Tool { label: root.ui-rtl ? "الحركة" : "Motion"; enabled: !root.locked; trigger => { root.open-motion(); } }
+                    motion-popup := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px;
+                        y: 42px; width: min(510px, root.width - 16px); height: 406px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { motion-popup.close(); root.resume(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 8px;
+                                Caption { text: root.ui-rtl ? "انتقال الشريحة" : "Slide transition"; }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الانتقال" : "Transition";
+                                        model: root.ui-rtl ? ["بلا", "تلاشي", "دفع", "مسح", "انقسام", "قطع"] : ["None", "Fade", "Push", "Wipe", "Split", "Cut"];
+                                        current-index: root.transition-kind; selected(v) => { root.transition-kind = self.current-index; } }
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الاتجاه" : "Direction";
+                                        model: root.ui-rtl ? ["يسار", "يمين", "أعلى", "أسفل"] : ["Left", "Right", "Up", "Down"];
+                                        current-index: root.transition-direction; selected(v) => { root.transition-direction = self.current-index; } }
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration";
+                                        model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
+                                        current-index: root.transition-speed; selected(v) => { root.transition-speed = self.current-index; } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    Tool { label: root.ui-rtl ? "تطبيق" : "Apply"; enabled: true; trigger => { root.motion-action("apply"); } }
+                                    Tool { label: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; enabled: true; trigger => { root.motion-action("all"); } }
+                                }
+                                Caption { text: root.ui-rtl ? "حركات العناصر · حدد عنصراً قبل الإضافة" : "Object animations · Select an object before adding"; }
+                                Text { text: root.motion-status; color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; overflow: elide; }
+                                HorizontalLayout { spacing: 6px;
+                                    Tool { label: root.ui-rtl ? "السابق" : "Previous"; enabled: root.effect-index > 0; trigger => { root.motion-action("prev"); } }
+                                    Tool { label: root.ui-rtl ? "التالي" : "Next"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("next"); } }
+                                    Tool { label: root.ui-rtl ? "تقديم" : "Earlier"; enabled: root.effect-index > 0; trigger => { root.motion-action("up"); } }
+                                    Tool { label: root.ui-rtl ? "تأخير" : "Later"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("down"); } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الفئة" : "Phase";
+                                        model: root.ui-rtl ? ["دخول", "توكيد", "خروج"] : ["Entrance", "Emphasis", "Exit"];
+                                        current-index: root.effect-phase; selected(v) => { root.effect-phase = self.current-index; } }
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الحركة" : "Animation";
+                                        model: root.ui-rtl ? ["ظهور", "تلاشي", "طيران", "مسح", "تكبير"] : ["Appear", "Fade", "Fly", "Wipe", "Zoom"];
+                                        current-index: root.effect-kind; selected(v) => { root.effect-kind = self.current-index; } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "البدء" : "Start";
+                                        model: root.ui-rtl ? ["عند النقر", "مع السابق", "بعد السابق"] : ["On click", "With previous", "After previous"];
+                                        current-index: root.effect-start; selected(v) => { root.effect-start = self.current-index; } }
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration";
+                                        model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
+                                        current-index: root.effect-speed; selected(v) => { root.effect-speed = self.current-index; } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    Tool { label: root.ui-rtl ? "إضافة" : "Add"; enabled: true; trigger => { root.motion-action("add"); } }
+                                    Tool { label: root.ui-rtl ? "تعديل" : "Update"; enabled: root.effect-count > 0; trigger => { root.motion-action("edit"); } }
+                                    Tool { label: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.effect-count > 0; trigger => { root.motion-action("remove"); } }
+                                    Tool { label: root.ui-rtl ? "معاينة" : "Preview"; trigger => { motion-popup.close(); root.present(true); } }
+                                    Tool { label: root.ui-rtl ? "تم" : "Done"; trigger => { motion-popup.close(); root.resume(); } }
+                                }
+                            }
+                        }
                     }
                     Tool { label: root.ui-rtl ? "ارتباط" : "Link"; details: "Ctrl+K"; enabled: !root.locked && root.selection.objects == 1; trigger => { root.edit-destination(); } }
                     Tool { label: root.ui-rtl ? "حجم الشريحة" : "Slide size"; details: "Ctrl+Shift+K"; enabled: !root.locked; trigger => { root.edit-size(); } }

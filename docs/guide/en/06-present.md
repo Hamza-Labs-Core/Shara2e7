@@ -59,7 +59,7 @@ Select a slide and choose **Set up show** (<kbd>Ctrl+F5</kbd>). Enter seconds su
 
 Leave **Slides** blank for all slides, enter a range such as `2-5`, or enter an existing PowerPoint custom show ID such as `#0`. Hidden slides are skipped. **Loop until stopped** returns to the first selected slide. **Kiosk** blocks manual navigation. Give every selected slide a time and enable **Use timings** before turning on kiosk mode. Press <kbd>Esc</kbd> to exit.
 
-The presenter shows static slides. PowerPoint uses the saved narration and animation switches and pen colour (six hexadecimal digits such as `FF0000` for red). A slide with mouse advance disabled ignores audience clicks.
+Use **Without animation** to show all objects at once. PowerPoint uses the saved narration and animation switches and pen colour (six hexadecimal digits such as `FF0000` for red). A slide with mouse advance disabled ignores audience clicks.
 
 ## Rehearse timings
 
@@ -74,3 +74,13 @@ Choose **Set up show** and **Rehearse timings**. Advance at your own pace. The p
 Use **Previous** and **Next** to find a show. Change its name or numbers and save, or choose **Delete**. Close the panel to undo or redo. Moving slides preserves the selection. New slides stay out until added, and deleting a slide removes every occurrence.
 
 Use <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> to move between controls. During playback, click a PowerPoint custom-show link or press <kbd>Tab</kbd> to hear its name and <kbd>Enter</kbd> to start that show. To return to the full deck, clear **Slides** in **Set up show** and choose **Apply**.
+
+## Transitions and animations
+
+Select a slide and open **Motion** (<kbd>Ctrl+Shift+F5</kbd>). Choose a transition, direction and duration, then **Apply** or **Apply to all**. Choose **None** to clear a transition. A single **Undo** restores the previous settings across all slides.
+
+Select an object before opening **Motion**. Choose Entrance, Emphasis or Exit, the effect, its start and duration. Choose **Add**. Use **Previous** and **Next** to select a step, **Earlier** and **Later** to reorder it, **Update** to save changes or **Remove** to delete it. Use <kbd>Tab</kbd> to reach each control, the arrow keys to choose a value and <kbd>Space</kbd> to activate a button.
+
+Choose **Preview** to start here. Advance to play an **On click** step. **With previous** runs in the same step and **After previous** follows automatically. Reduced motion skips interpolation while keeping the sequence. Press <kbd>Esc</kbd> to return.
+
+Save as PowerPoint to keep object animations. OpenDocument supports a subset of transitions and approximate speeds. Complex PowerPoint effects may look different here. Editing the animation list replaces the slide’s original timing tree with the supported steps.

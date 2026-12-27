@@ -27,7 +27,7 @@ If the file cannot be replaced, a message says why. It can be read-only, open in
 
 Choose **PowerPoint Show** and end the name in `.ppsx` to start playback on open. Choose **PowerPoint Template** and end the name in `.potx` to reuse the slides as a starting point. Both copies omit macros. If you see a macro warning, press <kbd>Esc</kbd> and save the original `.pptm` with <kbd>Ctrl+S</kbd> to keep them.
 
-For LibreOffice Impress, choose **OpenDocument Presentation** and use a name ending in `.odp`. Review the list of features that may be lost, such as animations or picture effects. Press Escape to cancel or confirm to save. Arabic paragraphs keep their right-to-left direction.
+For LibreOffice Impress, choose **OpenDocument Presentation** and use a name ending in `.odp`. Review the list of features that may be lost, such as animations or picture effects. Press <kbd>Escape</kbd> to cancel or confirm to save. Arabic paragraphs keep their right-to-left direction.
 
 After a save, the name in the title bar is the name of the new file, and <kbd>Ctrl+S</kbd> saves there.
 
@@ -95,7 +95,7 @@ You can print a presentation that is open for reading only.
 
 A PowerPoint file keeps what it has. Parts you did not edit are written back as they were: layouts, themes, fonts, charts, SmartArt, video, animations, transitions, comments, sections and the rest. An object you edit keeps the rest of its look, its links and its animation. When you delete an object, its own steps leave the animation, and so do the steps that start with a click on it. Slides you move or copy keep their transition, animations and timings. In speaker notes, bold words, lists, links and line breaks stay in the file when you edit the notes. A whole line that you move takes them along. Text keeps the names of its fonts for Latin, Arabic and East Asian letters, also when this computer does not have them.
 
-A star below the slide number marks a transition, animation or automatic advance. Use <kbd>Page Up</kbd> and <kbd>Page Down</kbd> to move between slides. The slide status includes “Transition or animation” for screen readers. Switching to Arabic keeps the original direction of each effect. A push from the right still comes from the right. Use Undo to restore a deleted object and its steps, or Redo to remove them again. Open the saved file in PowerPoint to play the effects.
+A star below the slide number marks a transition, animation or automatic advance. Use <kbd>Page Up</kbd> and <kbd>Page Down</kbd> to move between slides. The slide status includes “Transition or animation” for screen readers. Switching to Arabic keeps the original direction of each effect. A push from the right still comes from the right. Use Undo to restore a deleted object and its steps, or Redo to remove them again.
 
 When a slide has comments, the status bar shows their count, including replies and resolved comments. A screen reader can read the count. Choose **Comments** or a numbered pin to read the discussion. A check mark means the thread is resolved.
 

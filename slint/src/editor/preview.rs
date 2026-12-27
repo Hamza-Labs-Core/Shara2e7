@@ -718,7 +718,9 @@ impl Stopwatch {
 
 mod tools;
 
+mod motion;
 struct Show {
+    playback: motion::Playback,
     tools: tools::Tools,
     selected_action: Option<usize>,
     order: Vec<usize>,
@@ -770,7 +772,11 @@ impl Show {
         index: i32,
     ) -> Result<()> {
         let page = self.slide(index)?;
-        let frame = image(&page, 2048)?;
+        let mut timeline = self.deck.motion(index as usize);
+        if self.settings.no_animation {
+            timeline.effects.clear();
+        }
+        let frame = self.playback.begin(timeline, &page, ui)?;
         let following = self.following().map(|p| self.order[p] as i32);
         let preview = if let Some(i) = following {
             let page = self.slide(i)?;
@@ -809,6 +815,7 @@ impl Show {
 }
 
 fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
+    motion::install(ui, state.clone());
     options(ui, &state);
     custom_options(ui, &state);
     let audience = Audience::new()?;
@@ -1020,6 +1027,14 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         };
         let mut guard = active.borrow_mut();
         let Some(show) = guard.as_mut() else { return };
+        if !boundary
+            && step != 0
+            && (show.rehearsal || !show.settings.kiosk)
+            && let Ok(page) = show.slide(show.index)
+            && show.playback.step(&page, step > 0, &ui, &win)
+        {
+            return;
+        }
         // Step 0 comes from the presentation timer.
         if !show.rehearsal
             && ((step != 0 && show.settings.kiosk)
@@ -1232,6 +1247,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             drop(s);
             let index = *order.get(position).context("no visible slides")? as i32;
             let mut show = Show {
+                playback: Default::default(),
                 tools: tools::Tools::new(ui.get_show_view().rtl),
                 selected_action: None,
                 settings: deck.show_settings(),
@@ -1259,6 +1275,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 ui.set_elapsed("00:00".into());
                 let weak = ui.as_weak();
                 let active = show.clone();
+                let display = audience.as_weak();
                 clock.start(
                     slint::TimerMode::Repeated,
                     Duration::from_millis(50),
@@ -1267,6 +1284,13 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                             let mut guard = active.borrow_mut();
                             let Some(show) = guard.as_mut() else { return };
                             show.watch.tick(Instant::now());
+                            if show.playback.pending()
+                                && !show.tools.browsing()
+                                && let Some(win) = display.upgrade()
+                                && let Ok(page) = show.slide(show.index)
+                            {
+                                show.playback.tick(&page, &ui, &win);
+                            }
                             ui.set_elapsed(Stopwatch::display(show.watch.total));
                             ui.set_slide_time(Stopwatch::display(show.watch.page));
                             let due = !show.tools.browsing() && show.watch.due(show.delay);

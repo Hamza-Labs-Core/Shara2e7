@@ -73,6 +73,7 @@
 
 | المفاتيح | الإجراء |
 |---|---|
+| <kbd>Ctrl+Shift+F5</kbd> | فتح الانتقالات والحركات |
 | <kbd>F5</kbd> | بدء العرض من البداية |
 | <kbd>Shift+F5</kbd> | العرض من الشريحة الحالية |
 | <kbd>→</kbd>، <kbd>↓</kbd>، <kbd>Page Down</kbd>، <kbd>Enter</kbd>، <kbd>Space</kbd> | الشريحة التالية |
