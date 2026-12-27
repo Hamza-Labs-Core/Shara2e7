@@ -25,6 +25,12 @@ pub(crate) const PRESENTATION: &str = "ppt/presentation.xml";
 const TYPES: &str = "[Content_Types].xml";
 const MAIN_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
+const PPTM_TYPE: &str = "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml";
+
+pub(crate) fn macro_enabled(parts: &Parts) -> bool {
+    Types::read(parts).is_ok_and(|types| types.of(PRESENTATION).is_some_and(|t| t == PPTM_TYPE))
+}
+
 /// The most a part may lead to other parts, one after another.
 const MAX_CHAIN: usize = 24;
 
@@ -546,6 +552,7 @@ impl<'a> Package<'a> {
         slides: &[String],
         follow: bool,
         first_number: i64,
+        pptm: bool,
     ) -> Result<(Parts, Vec<Lost>)> {
         self.slide = None;
         if follow {
@@ -561,10 +568,16 @@ impl<'a> Package<'a> {
             self.parts
                 .insert(PRESENTATION.into(), xml.into_bytes().into());
         }
-        // Without its macros, the file is an ordinary presentation.
-        rels.retain(|rel| role(&rel.kind) != "vbaProject");
+        if pptm {
+            ensure!(
+                self.types.of(PRESENTATION).is_some_and(|t| t == PPTM_TYPE),
+                "missing macro-enabled source"
+            );
+        } else {
+            rels.retain(|rel| role(&rel.kind) != "vbaProject");
+            self.types.set(PRESENTATION, MAIN_TYPE);
+        }
         self.set_relations(PRESENTATION, &rels)?;
-        self.types.set(PRESENTATION, MAIN_TYPE);
         // A signature is for the file as it was.
         let mut root = relations(&self.parts, "")?;
         root.retain(|rel| !rel.kind.contains("/digital-signature/"));

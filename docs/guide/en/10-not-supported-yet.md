@@ -4,8 +4,8 @@ These things do not work in this version of Shara2e7.
 
 ## Files
 
-- **Macros in the saved file.** A saved file does not hold them. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
-- **Saving in other formats.** You can open `.pptx` and `.odp` files. You can save in either format. A PDF is made from the print window. See [Print or save as PDF](07-save-and-export.md#print-or-save-as-pdf).
+- **Running macros.** Saving in place keeps macros in `.pptm` files. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+- **Saving in other formats.** New files are `.pptx` or `.odp`. Make a PDF from the print window. See [Print or save as PDF](07-save-and-export.md#print-or-save-as-pdf).
 - **Files over 32 MB.** They do not open.
 - **More than 512 slides.** Such a presentation opens for reading only.
 

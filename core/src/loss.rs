@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a save would leave out of the opened presentation.
 //!
-//! Most files are saved into the opened package and keep what is in it. Only
-//! macros and signatures can't stay, and what an edit takes away is told by
+//! Most files are saved into the opened package and keep what is in it.
+//! Conversion to `.pptx` drops macros. Edits invalidate signatures and can cause other losses listed by
 //! [`crate::keep::lost`]. A slide that is put together in a way the editor does
 //! not know, as in a Strict Open XML file, is written anew from the editing
 //! model, which holds less. While such a file is imported, this module walks

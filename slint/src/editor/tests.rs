@@ -584,7 +584,7 @@ fn inspector_flushes_before_selection_navigation_and_history() {
 }
 
 #[test]
-fn save_as_shortcuts() {
+fn import_and_save_as_shortcuts() {
     use slint::platform::{Key, WindowEvent};
     let ui = window();
     let chord = |keys: &[SharedString]| {
@@ -597,6 +597,14 @@ fn save_as_shortcuts() {
                 .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
         }
     };
+    for (id, rtl) in [(891, false), (892, true), (893, true)] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_palette_run(id);
+        assert!(ui.get_writing());
+        chord(&[Key::Escape.into()]);
+        assert!(!ui.get_modal() && !ui.get_dirty());
+    }
+    ui.set_ui_rtl(false);
     chord(&[Key::F12.into()]);
     assert!(ui.get_writing());
     chord(&[Key::Escape.into()]);

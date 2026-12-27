@@ -48,6 +48,17 @@ pub fn with_original_slides(
     baseline: &[EditableSlide],
     edited: &DeckSession,
 ) -> Option<Vec<u8>> {
+    patch_original(input, baseline, edited, false)
+}
+
+/// An in-place save can retain the macro-enabled package, including its
+/// signature when no bytes change. A .pptx copy must always convert it.
+pub fn patch_original(
+    input: &[u8],
+    baseline: &[EditableSlide],
+    edited: &DeckSession,
+    pptm: bool,
+) -> Option<Vec<u8>> {
     use std::io::Read;
     if baseline.len() != edited.slides().len() {
         return None;
@@ -60,6 +71,12 @@ pub fn with_original_slides(
     let crate::DeckSource::Pptx(source) = &deck.inner.source else {
         return None;
     };
+    if crate::keep::macro_enabled(source.parts()) != pptm
+        || crate::keep::guides(source.parts()) != edited.guides
+        || (!pptm && source.parts().contains_key("ppt/vbaProject.bin"))
+    {
+        return None;
+    }
     let mut changed = std::collections::HashMap::new();
     for (index, (old, new)) in baseline.iter().zip(edited.slides()).enumerate() {
         // Text that lost its link still compares equal.
@@ -105,7 +122,7 @@ pub fn with_original_slides(
     for index in 0..src.len() {
         let mut entry = src.by_index(index).ok()?;
         let name = entry.name().ok()?.into_owned();
-        if name.starts_with("_xmlsignatures/") || name.ends_with("vbaProject.bin") {
+        if name.starts_with("_xmlsignatures/") || (!pptm && name.ends_with("vbaProject.bin")) {
             return None;
         }
         if let Some((background, hidden)) = changed.remove(name.as_str()) {
@@ -181,6 +198,16 @@ const REL_TABLE_STYLES: &str =
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
     pack(session, &assemble(session)?)
+}
+
+/// Save an opened macro-enabled presentation without changing its format.
+pub fn write_pptm_bytes(session: &DeckSession) -> Result<Vec<u8>> {
+    ensure!(
+        session.can_rewrite_original(),
+        "a preview would replace a slide"
+    );
+    let (parts, _) = crate::keep::build_for(session, &crate::keep::Places::new(), true)?;
+    pack(session, &parts)
 }
 
 /// The presentation for a recovery copy: put together like a save, whatever its size.
