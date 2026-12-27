@@ -222,6 +222,9 @@ fn ribbon_preserves_quick_commands() {
     let before = [
         (102, "New presentation"),
         (103, "Open a presentation"),
+        (891, "Reuse slides with source formatting"),
+        (892, "Reuse slides with current theme"),
+        (893, "Insert slides from outline"),
         (0, "Save"),
         (101, "Save as"),
         (1, "Export a .pptx copy"),
