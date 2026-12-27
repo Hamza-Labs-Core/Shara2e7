@@ -354,20 +354,15 @@ impl OdpSource {
         } else {
             page
         };
-        if lookup.get(bg, "fill") != "none"
-            && let Some(color) = hex(lookup.get(bg, "fill-color"))
-        {
-            slide.background = color
+        slide.background_fill = lookup.background(bg, &self.parts, Some(media));
+        if let Some(fill) = &slide.background_fill {
+            slide.background = fill.swatch();
         }
+        slide.hide_master_graphics = matches!(
+            lookup.get(page, "background-objects-visible"),
+            "false" | "0"
+        );
         for layer in [master, page].into_iter().filter(Node::is_element) {
-            if layer == master
-                && matches!(
-                    lookup.get(page, "background-objects-visible"),
-                    "false" | "0"
-                )
-            {
-                continue;
-            }
             for (i, n) in layer.children().filter(Node::is_element).enumerate() {
                 if n.tag() == "notes" || n.yes("placeholder") {
                     continue;

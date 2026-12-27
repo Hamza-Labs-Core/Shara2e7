@@ -203,6 +203,13 @@ fn place(ui: &EditorWindow, export: bool, last: Option<PathBuf>) -> Save {
     };
     let mut kinds = vec![(kind.into(), vec!["pptx".into()])];
     if !export {
+        let (show, template) = if arabic {
+            ("عرض شرائح PowerPoint", "قالب PowerPoint")
+        } else {
+            ("PowerPoint Show", "PowerPoint Template")
+        };
+        kinds.push((show.into(), vec!["ppsx".into()]));
+        kinds.push((template.into(), vec!["potx".into()]));
         let odp = if arabic {
             "عرض تقديمي OpenDocument"
         } else {
@@ -244,7 +251,14 @@ fn question(arabic: bool, folder: Option<PathBuf>) -> Ask {
         title: title.into(),
         kinds: vec![(
             kind.into(),
-            vec!["pptx".into(), "pptm".into(), "odp".into()],
+            vec![
+                "pptx".into(),
+                "pptm".into(),
+                "ppsx".into(),
+                "potx".into(),
+                "odp".into(),
+                "otp".into(),
+            ],
         )],
         folder,
         many: true,

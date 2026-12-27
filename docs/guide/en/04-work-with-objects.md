@@ -349,7 +349,7 @@ Choose **Reading order** to review the current slide, or open it directly with *
 
 ## Copy or clear formatting
 
-Select a source, then choose **Format Painter** in the inspector and click a target. Choose **Lock Format Painter** to apply the same style to several targets, one click at a time. Press **Esc** or choose **Stop Format Painter** to finish. Undo and redo work separately for each application.
+Select a source, then choose **Format Painter** in the inspector and click a target. Choose **Lock Format Painter** to apply the same style to several targets, one click at a time. Press <kbd>Esc</kbd> or choose **Stop Format Painter** to finish. Undo and redo work separately for each application.
 
 - For selected text, press <kbd>Ctrl+Shift+C</kbd>, select the destination text and press <kbd>Ctrl+Shift+V</kbd>. The first selected run supplies the letter style. To copy direction, alignment, spacing and lists, select whole paragraphs or objects at both ends. A partial selection keeps the destination paragraph settings.
 - Copy between shapes, pictures, lines or table cells of the same kind. The content stays in place. For several cells, select the destination range and use **Paste formatting**.
