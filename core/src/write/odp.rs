@@ -571,6 +571,45 @@ impl Writer {
                 }
                 write!(out, "</table:table>{description}</draw:frame>").unwrap();
             }
+            ElementKind::Chart(c) => {
+                use crate::chart::Kind;
+                let class = match c.kind {
+                    Kind::Bar | Kind::Column => "bar",
+                    Kind::Line => "line",
+                    Kind::Pie => "circle",
+                    Kind::Doughnut => "ring",
+                    Kind::Scatter => "scatter",
+                    Kind::Area => "area",
+                };
+                write!(out,r#"<draw:frame {pos}><draw:object><office:document xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" office:mimetype="application/vnd.oasis.opendocument.chart" office:version="1.3"><office:automatic-styles><style:style style:name="chartTitle" style:family="paragraph"><style:paragraph-properties style:writing-mode="{}"/></style:style><style:style style:name="plot" style:family="chart"><style:chart-properties chart:vertical="{}" chart:stacked="{}" chart:percentage="{}"/></style:style></office:automatic-styles><office:body><office:chart><chart:chart chart:class="chart:{class}" svg:width="{}" svg:height="{}"><chart:title><text:p text:style-name="chartTitle">{}</text:p></chart:title>"#,direction(c.rtl),c.kind==Kind::Bar,c.stacked,c.percent,length(b.w),length(b.h),escape(&c.title)).unwrap();
+                if c.legend {
+                    out.push_str(r#"<chart:legend chart:legend-position="bottom"/>"#)
+                }
+                let end = c.categories.len() + 1;
+                write!(out,r#"<chart:plot-area chart:style-name="plot"><chart:axis chart:dimension="x" chart:name="x"><chart:categories table:cell-range-address="local-table.A2:.A{end}"/></chart:axis><chart:axis chart:dimension="y" chart:name="y"/>"#).unwrap();
+                for i in 0..c.series.len() {
+                    let col = (b'B' + i as u8) as char;
+                    write!(out,r#"<chart:series chart:class="chart:{class}" chart:values-cell-range-address="local-table.{col}2:.{col}{end}" chart:label-cell-address="local-table.{col}1"/>"#).unwrap();
+                }
+                out.push_str(r#"</chart:plot-area><table:table table:name="local-table"><table:table-header-rows><table:table-row><table:table-cell/>"#);
+                for s in &c.series {
+                    write!(out,r#"<table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell>"#,escape(&s.name)).unwrap()
+                }
+                out.push_str("</table:table-row></table:table-header-rows><table:table-rows>");
+                for (i, category) in c.categories.iter().enumerate() {
+                    write!(out,r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell>"#,escape(category)).unwrap();
+                    for s in &c.series {
+                        write!(
+                            out,
+                            r#"<table:table-cell office:value-type="float" office:value="{}"/>"#,
+                            s.values[i]
+                        )
+                        .unwrap()
+                    }
+                    out.push_str("</table:table-row>");
+                }
+                write!(out,"</table:table-rows></table:table></chart:chart></office:chart></office:body></office:document></draw:object>{description}</draw:frame>").unwrap()
+            }
             ElementKind::Kept {
                 what: crate::edit::KeptKind::Connector,
                 hidden: false,

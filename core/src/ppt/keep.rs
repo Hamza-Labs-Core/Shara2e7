@@ -485,7 +485,10 @@ impl<'a> Reader<'a, '_> {
                 one_form: locks.yes("noChangeShapeType"),
                 no_handles: locks.yes("noAdjustHandles"),
             }),
-            regions: if matches!(kind, ElementKind::Kept { .. } | ElementKind::Image { .. }) {
+            regions: if matches!(
+                kind,
+                ElementKind::Chart(_) | ElementKind::Kept { .. } | ElementKind::Image { .. }
+            ) {
                 search::object(self.parts, self.rels, n, bounds, self.search, self.room)
             } else {
                 Default::default()
@@ -620,6 +623,12 @@ impl<'a> Reader<'a, '_> {
                     paragraphs,
                 })
             }
+            "graphicFrame" if n.find("chart").is_element() => crate::chart::Chart::ppt(
+                self.parts,
+                self.rels.ids.get(n.find("chart").a("id"))?,
+                self.theme,
+            )
+            .map(ElementKind::Chart),
             "graphicFrame" if n.find("tbl").is_element() => {
                 let kind = table(self.theme, n.find("tbl"), from, Some(self.tables));
                 kind.valid_table().then_some(kind)

@@ -525,6 +525,8 @@ impl OdpSource {
                             dim(lookup.get(n, "stroke-width")).clamp(1., 256.),
                         )),
                     }
+                } else if let Some(data) = crate::chart::Chart::odp(n, &self.parts) {
+                    ElementKind::Chart(data)
                 } else if let Some((format, bytes)) = n
                     .children()
                     .filter(|c| c.tag() == "image")
@@ -583,14 +585,14 @@ impl OdpSource {
                         match n.a("class") {
                             "title" => Some(crate::edit::Starter::Title),
                             "subtitle" => Some(crate::edit::Starter::Subtitle),
-                            "outline" | "object" | "graphic" | "table" => {
+                            "outline" | "object" | "graphic" | "table" | "chart" => {
                                 Some(crate::edit::Starter::Body(1))
                             }
                             _ => None,
                         }
                     },
                     title: layer != master && n.a("class") == "title",
-                    regions: if matches!(kind, ElementKind::Image { .. }) {
+                    regions: if matches!(kind, ElementKind::Chart(_) | ElementKind::Image { .. }) {
                         regions(n, bounds, search_room, &self.parts, &mut search_budget)
                     } else {
                         Default::default()

@@ -860,6 +860,9 @@ pub(super) fn write(
     }
     let texts = Texts::new(text, object, &was.kind, spell.text);
     match (&el.kind, &was.kind) {
+        (ElementKind::Chart(a), ElementKind::Chart(b)) if a != b => {
+            patch.replace(object.find("chart").range(), "<newChartData/>")
+        }
         (
             ElementKind::Shape {
                 shape,

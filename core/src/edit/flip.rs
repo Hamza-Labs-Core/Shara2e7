@@ -35,7 +35,7 @@ impl Crop {
 fn flips(el: &SlideElement) -> bool {
     match &el.kind {
         ElementKind::Shape { .. } | ElementKind::Image { .. } => true,
-        ElementKind::Table { .. } => false,
+        ElementKind::Chart(_) | ElementKind::Table { .. } => false,
         ElementKind::Kept { what, hidden, .. } => {
             !hidden
                 && matches!(
@@ -147,6 +147,7 @@ impl EditableSlide {
             .find_map(|el| match &el.kind {
                 ElementKind::Shape { paragraphs, .. } => paragraphs.first().map(|p| p.rtl),
                 ElementKind::Table { rtl, .. } => Some(*rtl),
+                ElementKind::Chart(chart) => Some(chart.rtl),
                 _ => None,
             })
             .unwrap_or(false)
@@ -184,6 +185,7 @@ impl EditableSlide {
             }
             match &mut el.kind {
                 ElementKind::Shape { paragraphs, .. } => paragraphs.iter_mut().for_each(paragraph),
+                ElementKind::Chart(chart) => chart.rtl = rtl,
                 ElementKind::Table {
                     rtl: direction,
                     rows,

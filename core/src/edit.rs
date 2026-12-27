@@ -983,6 +983,7 @@ pub enum KeptKind {
 /// Content variants for a slide element.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElementKind {
+    Chart(crate::chart::Chart),
     Shape {
         shape: ShapeKind,
         fill: Option<[u8; 4]>,
@@ -1071,6 +1072,7 @@ impl ElementKind {
                 .iter()
                 .map(TableRow::glyph_count)
                 .fold(0usize, usize::saturating_add),
+            Self::Chart(c) => c.bytes(),
             Self::Image { .. } | Self::Kept { .. } => 0,
         }
     }
@@ -1085,6 +1087,7 @@ impl ElementKind {
                 .iter()
                 .map(TableRow::text_bytes)
                 .fold(0usize, usize::saturating_add),
+            Self::Chart(c) => c.bytes(),
             Self::Image { alt, .. } => alt.len(),
             Self::Kept { .. } => 0,
         }
@@ -1115,6 +1118,7 @@ impl ElementKind {
                         .map(TableRow::approx_bytes)
                         .fold(0usize, usize::saturating_add)
             }
+            Self::Chart(c) => 128 + c.bytes() + c.categories.len() * 24 + c.series.len() * 56,
             Self::Image { alt, .. } => 80 + alt.len(),
             Self::Kept { name, .. } => 32 + name.len(),
         }
@@ -2332,6 +2336,12 @@ impl DeckSession {
         validate_bounds(el.bounds)?;
         let known = el.origin.get().is_some();
         match &el.kind {
+            ElementKind::Chart(c) => {
+                c.validate()?;
+                if el.regions.is_empty() && !self.importing {
+                    el.regions = c.search_regions();
+                }
+            }
             ElementKind::Kept { .. } => ensure!(
                 known || el.connector.is_some(),
                 "not an object of a presentation"
@@ -3074,6 +3084,29 @@ impl DeckSession {
         }
     }
 
+    /// Replace a complete grid as one undoable operation.
+    pub fn set_chart(&mut self, index: usize, id: u64, chart: crate::chart::Chart) -> Result<()> {
+        chart.validate()?;
+        let slide = self.slide(index).context("missing slide")?;
+        let ElementKind::Chart(old) = &slide.element(id).context("missing chart")?.kind else {
+            anyhow::bail!("expected chart")
+        };
+        if *old == chart {
+            return Ok(());
+        }
+        let extra = chart.bytes().saturating_sub(old.bytes());
+        ensure!(
+            slide.body_text_bytes() + extra <= MAX_SLIDE_BODY_TEXT_BYTES
+                && slide.body_glyph_count() + extra <= MAX_SLIDE_GLYPHS
+                && self.total_text_bytes() + extra <= MAX_DECK_TEXT_BYTES,
+            "chart exceeds slide budget"
+        );
+        self.push_undo();
+        let el = self.slides[index].element_mut(id)?;
+        el.regions = chart.search_regions();
+        el.kind = ElementKind::Chart(chart);
+        Ok(())
+    }
     fn push_undo(&mut self) {
         if self.importing {
             return;

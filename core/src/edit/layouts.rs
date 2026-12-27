@@ -298,6 +298,7 @@ impl SlideElement {
             _ => match self.kind {
                 ElementKind::Image { .. } => "graphic",
                 ElementKind::Table { .. } => "table",
+                ElementKind::Chart(_) => "chart",
                 _ => "outline",
             },
         })
