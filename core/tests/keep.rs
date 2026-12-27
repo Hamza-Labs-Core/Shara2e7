@@ -255,6 +255,7 @@ fn objects_are_known_for_what_they_are() {
                     ..
                 } => "Custom".into(),
                 ElementKind::Shape { shape, .. } => format!("{shape:?}"),
+                ElementKind::Chart(_) => "Chart".into(),
                 ElementKind::Table { .. } => "Table".into(),
                 ElementKind::Image { .. } => "Image".into(),
                 ElementKind::Kept { what, hidden, .. } => {
@@ -278,7 +279,7 @@ fn objects_are_known_for_what_they_are() {
     assert_eq!(kinds("hidden and choice"), ["Object hidden", "Object"]);
     let chart = &s.slides()[at("chart")].elements[0];
     assert!(matches!(&chart.kind,
-        ElementKind::Kept { what: KeptKind::Chart, name, .. } if name == "Riders by quarter"));
+        ElementKind::Chart(c) if c.series[0].values == [10.,20.]));
     // The title takes its place, size and colour from the layout and master.
     let title = &s.slides()[0].elements[0];
     assert_eq!((title.bounds.x, title.bounds.w), (60., 840.));

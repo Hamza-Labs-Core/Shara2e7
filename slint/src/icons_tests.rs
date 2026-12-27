@@ -304,6 +304,8 @@ fn ribbon_preserves_quick_commands() {
         (210, "Hierarchy diagram"),
         (211, "List diagram"),
         (20, "Insert arrow"),
+        (240, "Insert Chart"),
+        (241, "Edit Chart Data"),
         (21, "Insert table"),
         (22, "Bring element to front"),
         (23, "Send element to back"),
@@ -487,11 +489,15 @@ fn ribbon_preserves_quick_commands() {
     for expanded in [false, true] {
         ui.set_more_open(expanded);
         let model = ui.get_palette();
+        for (id, label) in [(240, "إدراج مخطط بياني"), (241, "تعديل بيانات المخطط")]
+        {
+            assert!(model.iter().any(|item| item.id == id && item.ar == label));
+        }
         let after: Vec<_> = model
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 235);
+        assert_eq!(after.len(), 237);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))
