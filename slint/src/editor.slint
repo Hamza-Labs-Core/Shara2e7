@@ -855,7 +855,32 @@ export component EditorWindow inherits Window {
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
     /// A question or a dialog is open. Files dropped then change nothing behind it.
-    out property <bool> modal: recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    private property <bool> reviewing;
+    in-out property <bool> review-order;
+    in-out property <[string]> review-rows;
+    in-out property <int> review-row;
+    in-out property <int> review-start;
+    in-out property <int> review-count;
+    in-out property <string> review-status;
+    in-out property <string> review-fix;
+    in-out property <bool> review-input;
+    callback review(string, int, string);
+    function review-step(action: string, row: int) {
+        if action == "select" && root.review-input && review-value.has-focus { review-mode.take-focus(); }
+        root.review(action, row, review-value.text);
+        if root.error == "" { review-value.text = ""; }
+    }
+    function open-review(order: bool) {
+        if root.locked || root.presenting { root.read-only-notice = root.read-only; return; }
+        root.leave-text();
+        if !root.flush() { return; }
+        root.reviewing = true;
+        root.review-order = order;
+        root.review-step("open", 0);
+        review-mode.take-focus();
+    }
+    function close-review() { root.reviewing = false; keys.focus(); }
+    out property <bool> modal: root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1308,6 +1333,8 @@ export component EditorWindow inherits Window {
         { id: 162, ar: "إدراج شكل: كل الأشكال", en: "Insert shape: all shapes", keys: "" },
         { id: 72, ar: "بحث", en: "Find", keys: "Ctrl+F" },
         { id: 73, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
+        { id: 163, ar: "التحقق من إمكانية الوصول", en: "Check accessibility", keys: "" },
+        { id: 164, ar: "ترتيب القراءة", en: "Reading order", keys: "" },
         { id: 140, ar: "التدقيق الإملائي", en: "Check spelling", keys: "F7" },
         { id: 141, ar: "تسطير الأخطاء الإملائية أو إيقافه", en: "Turn the lines under misspelled words on or off", keys: "" },
         { id: 142, ar: "لغة النص: الإنجليزية (الولايات المتحدة)", en: "Text language: English (US)", keys: "" },
@@ -1403,6 +1430,7 @@ export component EditorWindow inherits Window {
         else if id == 150 { show-box(); }
         else if id >= 151 && id <= 153 { set-box("box-anchor", id - 151); }
         else if id >= 154 && id <= 156 { set-box("box-fit", id - 154); }
+        else if id == 163 || id == 164 { root.open-review(id == 164); }
         else if id == 140 { check-spelling(); } else if id == 141 { mark-spelling(); }
         else if id == 142 { choose-language("en-US"); } else if id == 143 { choose-language("en-GB"); }
         else if id == 144 { choose-language("ar-SA"); } else if id == 145 { choose-language("off"); }
@@ -1448,6 +1476,24 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if root.reviewing && !root.update-installing {
+                if e.text == Key.Escape { root.close-review(); return accept; }
+                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    let up = e.text == Key.UpArrow;
+                    if root.review-order && e.modifiers.control && root.review-count > 0 {
+                        root.review-step(up ? "earlier" : "later", root.review-row);
+                    } else { root.review-step("select", root.review-row + (up ? -1 : 1)); }
+                    return accept;
+                }
+                if e.modifiers.control && !review-value.has-focus && (e.text == "z" || e.text == "y") {
+                    root.review-step(e.text == "y" || e.modifiers.shift ? "redo" : "undo", root.review-row);
+                    return accept;
+                }
+                let back = e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift);
+                if back && review-mode.focused { review-close.take-focus(); return accept; }
+                if !back && e.text == Key.Tab && review-close.focused { review-mode.take-focus(); return accept; }
+                return reject;
+            }
             let enter = e.text == Key.Return || e.text == " ";
             if !e.repeat { root.card-key = enter && Spelling.card.shown; }
             // The last word is done, and the slide must not get the rest.
@@ -1824,12 +1870,13 @@ export component EditorWindow inherits Window {
                     IconButton { size: 32px; icon: MailIcons.print; text: root.ui-rtl ? "طباعة" : "Print"; enabled: !root.update-installing; clicked => { root.request-print(false); } }
                     spelling-button := IconButton { size: 32px; icon: SlideIcons.spelling; text: root.ui-rtl ? "الإملاء واللغة" : "Spelling and language"; enabled: !root.locked; clicked => { inline-input.tell(); spellings.show(); } }
                     spellings := PopupWindow {
-                        x: root.ui-rtl ? spelling-button.x : spelling-button.x + spelling-button.width - self.width; y: 42px; width: 264px; height: 233px;
+                        x: root.ui-rtl ? spelling-button.x : spelling-button.x + spelling-button.width - self.width; y: 42px; width: 264px; height: 265px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { spellings.close(); }
                             VerticalLayout {
                                 padding: 6px;
+                                Tool { width: 252px; enabled: !root.locked; label: root.ui-rtl ? "التحقق من إمكانية الوصول" : "Check accessibility"; trigger => { spellings.close(); root.open-review(false); } }
                                 Tool { width: 252px; enabled: !root.locked; label: root.ui-rtl ? "التدقيق الإملائي" : "Check spelling"; details: "F7"; trigger => { root.from-spellings(0); } }
                                 Tool { width: 252px; enabled: !root.locked; active: Spelling.marking; label: root.ui-rtl ? "تسطير الأخطاء الإملائية" : "Mark misspelled words"; details: self.active ? (root.ui-rtl ? "مفعّل" : "On") : (root.ui-rtl ? "متوقف" : "Off"); trigger => { root.from-spellings(1); } }
                                 Rectangle { height: 11px; Rectangle { y: 5px; height: 1px; background: Tokens.border-card; } }
@@ -3302,6 +3349,78 @@ export component EditorWindow inherits Window {
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
                             NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.reviewing;
+                y: 0px; height: parent.height; background: Tokens.scrim;
+                TouchArea {}
+                Field {
+                    width: min(590px, parent.width); height: 418px; background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 18px; spacing: 8px;
+                        Strip {
+                            height: 32px; gap: 12px;
+                            review-mode := Tool {
+                                ghost: true;
+                                label: root.review-order ? (root.ui-rtl ? "عرض المشكلات" : "Show issues") : (root.ui-rtl ? "ترتيب القراءة" : "Reading order");
+                                details: root.review-status;
+                                trigger => { root.open-review(!root.review-order); }
+                            }
+                            Text {
+                                width: 300px; color: Tokens.ink; font-size: 16px; font-weight: 600;
+                                text: root.review-order ? (root.ui-rtl ? "ترتيب القراءة" : "Reading order") : (root.ui-rtl ? "التحقق من إمكانية الوصول" : "Check accessibility");
+                                horizontal-alignment: root.ui-rtl ? right : left;
+                            }
+                        }
+                        Text {
+                            height: 42px; color: Tokens.ink; wrap: word-wrap;
+                            text: root.error != "" ? root.error : root.review-status;
+                            horizontal-alignment: root.ui-rtl ? right : left;
+                            accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                        }
+                        Rectangle {
+                            height: 160px; clip: true;
+                            for entry[i] in root.review-rows: Tool {
+                                y: i * 32px; width: parent.width; clip: true;
+                                label: entry; active: root.review-start + i == root.review-row;
+                                trigger => { root.review-step("select", root.review-start + i); }
+                            }
+                        }
+                        Strip {
+                            height: 32px; gap: 8px;
+                            Tool { ghost: true; label: root.ui-rtl ? "السابق" : "Previous"; enabled: root.review-row > 0; trigger => { root.review-step("select", root.review-row - 1); } }
+                            Tool { ghost: true; label: root.ui-rtl ? "التالي" : "Next"; enabled: root.review-row + 1 < root.review-count; trigger => { root.review-step("select", root.review-row + 1); } }
+                            if root.review-order: Tool { label: root.ui-rtl ? "تقديم" : "Earlier"; enabled: root.review-row > 0; trigger => { root.review-step("earlier", root.review-row); } }
+                            if root.review-order: Tool { label: root.ui-rtl ? "تأخير" : "Later"; enabled: root.review-row + 1 < root.review-count; trigger => { root.review-step("later", root.review-row); } }
+                        }
+                        Rectangle {
+                            height: 34px;
+                            Field {
+                                visible: root.review-input; width: 100%; height: 34px;
+                                border-color: review-value.has-focus ? Tokens.focus : Tokens.border-card;
+                                review-value := Typing {
+                                    x: 8px; width: parent.width - 16px; height: 100%; color: Tokens.ink;
+                                    single-line: true; horizontal-alignment: root.ui-rtl ? right : left; enabled: root.review-input; accessible-label: root.review-fix;
+                                    accepted => { if self.text != "" { review-mode.take-focus(); root.review-step("fix", root.review-row); } }
+                                }
+                            }
+                            if !root.review-input: Text {
+                                color: Tokens.ink-body; horizontal-alignment: root.ui-rtl ? right : left;
+                                text: root.review-order ? (root.ui-rtl ? "استخدم Ctrl مع السهم لأعلى أو لأسفل لتغيير الترتيب والتراكب" : "Ctrl + Up or Down changes reading order and stacking") : (root.ui-rtl ? "تنقّل بين المشكلات بالسهمين لأعلى ولأسفل" : "Use Up and Down to review issues");
+                            }
+                        }
+                        Strip {
+                            height: 30px; gap: 8px;
+                            if root.review-fix != "": Tool {
+                                primary: true; label: root.review-fix; enabled: !root.review-input || review-value.text != "";
+                                trigger => { review-mode.take-focus(); root.review-step("fix", root.review-row); }
+                            }
+                            Tool { enabled: root.can-undo; label: root.ui-rtl ? "تراجع" : "Undo"; trigger => { root.review-step("undo", root.review-row); } }
+                            Tool { enabled: root.can-redo; label: root.ui-rtl ? "إعادة" : "Redo"; trigger => { root.review-step("redo", root.review-row); } }
+                            review-close := Tool { ghost: true; label: root.ui-rtl ? "إغلاق" : "Close"; trigger => { root.close-review(); } }
                         }
                     }
                 }

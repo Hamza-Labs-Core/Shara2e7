@@ -322,7 +322,19 @@ impl<'a> Reader<'a> {
             .0
             .into_iter()
             .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
+        let nv = n.find("cNvPr");
+        let description = if matches!(kind, ElementKind::Shape { .. }) {
+            nv.a("descr").to_owned()
+        } else {
+            String::new()
+        };
         self.elements.push(SlideElement {
+            title: chain
+                .0
+                .iter()
+                .any(|shape| matches!(ph(*shape).a("type"), "title" | "ctrTitle")),
+            object_name: nv.a("name").into(),
+            description: description.clone(),
             footer,
             id: 0,
             bounds,
@@ -331,6 +343,7 @@ impl<'a> Reader<'a> {
             text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
+                description,
                 linear_fill: n.child("spPr").child("gradFill").child("lin").is_element(),
                 picture_fill: n.child("spPr").child("blipFill").child("blip").is_element(),
                 deck: self.deck.clone(),

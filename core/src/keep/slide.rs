@@ -1164,6 +1164,7 @@ fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
         && el.text_frame == was.text_frame
         && !el.rerouted()
         && el.appearance == Default::default()
+        && el.description == was.description
         && el.kind == was.kind
         && same_sources(&el.kind, &was.kind)
 }

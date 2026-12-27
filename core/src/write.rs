@@ -706,6 +706,13 @@ pub(crate) fn append_element_xml(
         String::new()
     };
     rot_attr.push_str(&flip_attrs(el.flip));
+    let name = |base: &str| {
+        if el.object_name.is_empty() {
+            format!("{base} {shape_id}")
+        } else {
+            escape(&el.object_name)
+        }
+    };
 
     match &el.kind {
         ElementKind::Shape {
@@ -717,13 +724,25 @@ pub(crate) fn append_element_xml(
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
+            let name = name("Shape");
+            let description = if el.description.is_empty() {
+                String::new()
+            } else {
+                format!(r#" descr="{}""#, escape(&el.description))
+            };
             let nv = el.footer.map_or_else(
-                || "<p:nvPr/>".to_owned(),
+                || {
+                    if el.title {
+                        r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#.to_owned()
+                    } else {
+                        "<p:nvPr/>".to_owned()
+                    }
+                },
                 |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
             );
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="{name}"{description}/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
@@ -762,10 +781,11 @@ pub(crate) fn append_element_xml(
             rows,
         } => {
             *nodes = nodes.saturating_add(16 + col_widths.len());
+            let table_name = name("Table");
             let props = table_properties(style, *rtl);
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="{table_name}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
@@ -808,10 +828,11 @@ pub(crate) fn append_element_xml(
             ..
         } => {
             if let Some(blip) = image_blip {
+                let name = name("Image");
                 *nodes = nodes.saturating_add(18);
                 let _ = write!(
                     out,
-                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
+                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="{name}" descr=""#
                 );
                 out.push_str(&escape(alt));
                 let locks = if *lock_ratio {

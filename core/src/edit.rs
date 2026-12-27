@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
+pub mod accessibility;
 mod appearance;
 mod arrange;
 pub use appearance::*;
@@ -1031,6 +1032,9 @@ impl ElementKind {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub(crate) title: bool,
+    pub(crate) object_name: String,
+    pub(crate) description: String,
     pub(crate) footer: Option<footer::Slot>,
     pub(crate) appearance: Appearance,
     /// Endpoints use stable session IDs. The original preset allows lossless saves.
@@ -1056,11 +1060,13 @@ impl SlideElement {
     }
 
     fn text_bytes(&self) -> usize {
-        self.kind.text_bytes()
+        self.kind.text_bytes() + self.description.len() + self.object_name.len()
     }
 
     fn approx_snapshot_bytes(&self) -> usize {
-        64 + self.groups.len() * 8
+        64 + self.description.len()
+            + self.object_name.len()
+            + self.groups.len() * 8
             + self.kind.approx_snapshot_bytes()
             + self.appearance.snapshot_bytes()
     }
@@ -1825,6 +1831,9 @@ impl DeckSession {
         self.add(
             slide_index,
             SlideElement {
+                title: false,
+                object_name: String::new(),
+                description: String::new(),
                 footer: None,
                 id: 0,
                 bounds,
@@ -2342,6 +2351,9 @@ impl DeckSession {
         let content_w = (w - 2.0 * pad_x).max(64.0);
         let mut elements = Vec::new();
         let make_text = |id: u64, bounds: Box2, text: &str, size: f32, bold: bool| SlideElement {
+            title: false,
+            object_name: String::new(),
+            description: String::new(),
             footer: None,
             id,
             bounds,
@@ -2501,6 +2513,9 @@ impl DeckSession {
                     false,
                 ));
             }
+        }
+        if let Some(first) = elements.first_mut() {
+            first.title = true;
         }
         EditableSlide {
             title_layout: layout == SlideLayoutKind::Title,

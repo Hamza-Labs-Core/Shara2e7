@@ -737,6 +737,12 @@ pub(super) fn write(
     joints: [Option<usize>; 2],
 ) -> Result<(String, [(LossKind, usize); 2])> {
     let mut patch = Patch::new(text);
+    if matches!(el.kind, ElementKind::Shape { .. }) {
+        let nv = object.child("nvSpPr").child("cNvPr");
+        if nv.a("descr") != el.description {
+            patch.attr(nv, "descr", Some(&el.description));
+        }
+    }
     if let Some(link) = &el.connector
         && el.rerouted()
     {
