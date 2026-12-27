@@ -231,6 +231,14 @@ impl Writer {
                 let italic = if r.italic { "italic" } else { "normal" };
                 let size = r.font_size * 0.75;
                 let mut extra = String::new();
+                if r.spacing != 0 {
+                    write!(
+                        extra,
+                        r#" fo:letter-spacing="{}pt""#,
+                        f64::from(r.spacing) / 100.
+                    )
+                    .unwrap();
+                }
                 if let Some(color) = r.highlight {
                     write!(extra, r#" fo:background-color="{}""#, rgb(color)).unwrap();
                 }

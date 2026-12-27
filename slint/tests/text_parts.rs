@@ -204,6 +204,29 @@ fn letters_of_a_part_further_apart() {
     assert_eq!(marked(&saved(&ui), wide), "The [ferry] leaves");
     control(&ui, "a");
     assert!(ui.get_selection().mixed_spacing);
+    ui.invoke_palette_run(212);
+    settle();
+    let field = ElementHandle::find_by_accessible_label(&ui, "Spacing in points")
+        .next()
+        .unwrap();
+    assert_eq!(field.accessible_value().unwrap(), "—");
+    assert!(
+        field
+            .accessible_description()
+            .unwrap()
+            .contains("Mixed values")
+    );
+    write(&ui, "1.35");
+    press(&ui, &[Key::Escape.into()]);
+    assert!(ui.get_selection().mixed_spacing);
+    ui.invoke_palette_run(212);
+    settle();
+    write(&ui, "۲٫۲۵");
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_selection().spacing, 225);
+    assert!(!ui.get_selection().mixed_spacing);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(marked(&saved(&ui), wide), "The [ferry] leaves");
 }
 
 /// The colour dialog takes the keyboard and gives it back.

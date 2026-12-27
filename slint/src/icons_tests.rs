@@ -402,6 +402,7 @@ fn ribbon_preserves_quick_commands() {
         (96, "Letter spacing: normal"),
         (97, "Letter spacing: loose"),
         (98, "Letter spacing: very loose"),
+        (212, "Exact letter spacing"),
         (104, "Insert row above in the table"),
         (105, "Insert row below in the table"),
         (106, "Insert column left in the table"),

@@ -147,7 +147,7 @@ export struct Selection {
     // and whether none of them are checked.
     language: string, arabic-text: bool, unchecked: bool,
     // Between the letters, in hundredths of a point, if they are not all joined.
-    spacing: int, spaceable: bool,
+    spacing: int, spacing-text: string, spaceable: bool,
     // Only some of the chosen letters look like this. A value that is not the
     // same for all is that of the first ones.
     mixed-bold: bool, mixed-italic: bool, mixed-underline: bool, mixed-strike: bool,
@@ -1232,6 +1232,26 @@ export component EditorWindow inherits Window {
     callback copy-list(bool) -> bool;
     callback paste-list() -> bool;
     function from-spellings(entry: int) { spellings.close(); root.palette-run(140 + entry); }
+    private property <string> spacing-error;
+    private property <string> spacing-note: root.ui-rtl
+        ? "قد يفصل التباعد غير الصفري الحروف العربية المتصلة في برامج أخرى."
+        : "Non-zero spacing can break joined Arabic letters in other apps.";
+    function open-spacing() {
+        if !root.formattable { return; }
+        inline-input.tell();
+        root.more-open = true;
+        root.spacing-error = "";
+        spacings.show();
+    }
+    function apply-spacing(value: string) {
+        if root.locked || !root.selection.spaceable || value == "—" { return; }
+        root.spacing-error = TextFormat.apply("spacing", value);
+        if root.spacing-error == "" {
+            spacings.close();
+            root.told = (root.ui-rtl ? "تباعد الأحرف بالنقاط: " : "Letter spacing in points: ") + root.selection.spacing-text;
+            root.resume();
+        }
+    }
     function choose-spacing(cmd: Command) { spacings.close(); root.format(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
@@ -1559,6 +1579,7 @@ export component EditorWindow inherits Window {
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
         { id: 97, ar: "تباعد الأحرف: متباعد", en: "Letter spacing: loose", keys: "" },
         { id: 98, ar: "تباعد الأحرف: متباعد جدًا", en: "Letter spacing: very loose", keys: "" },
+        { id: 212, ar: "تباعد الأحرف بالنقاط", en: "Exact letter spacing", keys: "" },
         { id: 104, ar: "إضافة صف في الجدول فوق الخلية المختارة", en: "Insert row above in the table", keys: "" },
         { id: 105, ar: "إضافة صف في الجدول تحت الخلية المختارة", en: "Insert row below in the table", keys: "" },
         { id: 106, ar: "إضافة عمود في الجدول يسار الخلية المختارة", en: "Insert column left in the table", keys: "" },
@@ -1783,6 +1804,7 @@ export component EditorWindow inherits Window {
         else if id == 140 { check-spelling(); } else if id == 141 { mark-spelling(); }
         else if id == 142 { choose-language("en-US"); } else if id == 143 { choose-language("en-GB"); }
         else if id == 144 { choose-language("ar-SA"); } else if id == 145 { choose-language("off"); }
+        else if id == 212 { root.open-spacing(); }
         else if id == 95 { format(Command.tight); }
         else if id == 96 { format(Command.normal-spacing); }
         else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
@@ -2511,7 +2533,7 @@ export component EditorWindow inherits Window {
                     LetterButton { mixed: root.selection.mixed-raised; icon: SlideIcons.superscript; text: root.ui-rtl ? "نص مرتفع" : "Superscript"; checked: root.selection.raised > 0; enabled: root.formattable; clicked => { root.format(Command.superscript); } }
                     LetterButton { mixed: root.selection.mixed-lowered; icon: SlideIcons.subscript; text: root.ui-rtl ? "نص منخفض" : "Subscript"; checked: root.selection.raised < 0; enabled: root.formattable; clicked => { root.format(Command.subscript); } }
                     case-button := IconButton { icon: SlideIcons.letter-case; text: root.ui-rtl ? "حالة الأحرف اللاتينية" : "Change case"; enabled: root.formattable && root.selection.cased; clicked => { cases.show(); } }
-                    spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { spacings.show(); } }
+                    spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { root.open-spacing(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.format(Command.bullet); } }
                     list-button := IconButton { icon: FormatIcons.numbering; directional: true; text: root.ui-rtl ? "أنماط القوائم" : "List styles"; checked: root.selection.numbered; enabled: root.formattable; clicked => { lists.show(); } }
                     paragraph-button := IconButton { icon: SlideIcons.paragraph; directional: true; text: root.ui-rtl ? "الفقرة" : "Paragraph"; enabled: root.formattable; clicked => { inline-input.tell(); paragraphs.show(); } }
@@ -2560,17 +2582,47 @@ export component EditorWindow inherits Window {
                         }
                     }
                     spacings := PopupWindow {
-                        x: root.ui-rtl ? spacing-button.x + spacing-button.width - self.width : spacing-button.x; y: 40px; width: 158px; height: 162px;
+                        x: root.ui-rtl ? spacing-button.x + spacing-button.width - self.width : spacing-button.x; y: 40px; width: 284px; height: 324px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
+                            takes-focus: false;
                             close => { spacings.close(); }
                             VerticalLayout {
-                                padding: 6px;
-                                Tool { width: 146px; active: root.selection.spacing == -300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متقارب جدًا" : "Very tight"; trigger => { root.choose-spacing(Command.very-tight); } }
-                                Tool { width: 146px; active: root.selection.spacing == -150 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متقارب" : "Tight"; trigger => { root.choose-spacing(Command.tight); } }
-                                Tool { width: 146px; active: root.selection.spacing == 0 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "عادي" : "Normal"; trigger => { root.choose-spacing(Command.normal-spacing); } }
-                                Tool { width: 146px; active: root.selection.spacing == 300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متباعد" : "Loose"; trigger => { root.choose-spacing(Command.loose); } }
-                                Tool { width: 146px; active: root.selection.spacing == 600 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متباعد جدًا" : "Very loose"; trigger => { root.choose-spacing(Command.very-loose); } }
+                                padding: 8px;
+                                Caption { text: root.ui-rtl ? "تباعد الأحرف بالنقاط" : "Letter spacing in points"; }
+                                HorizontalLayout {
+                                    height: 32px; spacing: 6px;
+                                    Field {
+                                        border-color: exact-spacing.has-focus ? Tokens.focus : Tokens.border-card;
+                                        exact-spacing := TextInput {
+                                            x: 6px; width: parent.width - 12px; height: 100%;
+                                            color: Tokens.ink; vertical-alignment: center; horizontal-alignment: center;
+                                            single-line: true;
+                                            read-only: !root.selection.spaceable || root.locked;
+                                            accessible-label: root.ui-rtl ? "التباعد بالنقاط" : "Spacing in points";
+                                            accessible-description: (root.selection.mixed-spacing ? (root.ui-rtl ? "قيم مختلفة. " : "Mixed values. ") : "") + root.spacing-note;
+                                            init => { self.text = root.selection.spacing-text; self.focus(); self.select-all(); }
+                                            edited => { root.spacing-error = ""; }
+                                            accepted => { root.apply-spacing(self.text); }
+                                        }
+                                    }
+                                    Tool {
+                                        label: root.ui-rtl ? "تطبيق" : "Apply";
+                                        enabled: !root.locked && root.selection.spaceable && exact-spacing.text != "—";
+                                        trigger => { root.apply-spacing(exact-spacing.text); }
+                                    }
+                                }
+                                Text {
+                                    text: root.spacing-error == "" ? root.spacing-note : root.spacing-error;
+                                    color: Tokens.ink; wrap: word-wrap; font-size: 13px;
+                                    horizontal-alignment: root.ui-rtl ? right : left;
+                                    accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: polite;
+                                }
+                                Tool { width: 268px; active: root.selection.spacing == -300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متقارب جدًا" : "Very tight"; trigger => { root.choose-spacing(Command.very-tight); } }
+                                Tool { width: 268px; active: root.selection.spacing == -150 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متقارب" : "Tight"; trigger => { root.choose-spacing(Command.tight); } }
+                                Tool { width: 268px; active: root.selection.spacing == 0 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "عادي" : "Normal"; trigger => { root.choose-spacing(Command.normal-spacing); } }
+                                Tool { width: 268px; active: root.selection.spacing == 300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متباعد" : "Loose"; trigger => { root.choose-spacing(Command.loose); } }
+                                Tool { width: 268px; active: root.selection.spacing == 600 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متباعد جدًا" : "Very loose"; trigger => { root.choose-spacing(Command.very-loose); } }
                             }
                         }
                     }
