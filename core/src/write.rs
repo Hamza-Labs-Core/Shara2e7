@@ -59,7 +59,36 @@ pub fn patch_original(
     edited: &DeckSession,
     pptm: bool,
 ) -> Option<Vec<u8>> {
+    patch_powerpoint(
+        input,
+        baseline,
+        edited,
+        if pptm {
+            PowerPointFormat::MacroEnabled
+        } else {
+            PowerPointFormat::Presentation
+        },
+    )
+}
+
+/// The package type of the PowerPoint main part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerPointFormat {
+    Presentation,
+    Show,
+    Template,
+    MacroEnabled,
+}
+
+/// Preserve unchanged parts when saving simple edits or changing file type.
+pub fn patch_powerpoint(
+    input: &[u8],
+    baseline: &[EditableSlide],
+    edited: &DeckSession,
+    format: PowerPointFormat,
+) -> Option<Vec<u8>> {
     use std::io::Read;
+    let pptm = format == PowerPointFormat::MacroEnabled;
     if edited.sections.edited || baseline.len() != edited.slides().len() {
         return None;
     }
@@ -116,7 +145,8 @@ pub fn patch_original(
             ),
         );
     }
-    if changed.is_empty() {
+    let manifest = crate::keep::manifest_for(source.parts(), format).ok()?;
+    if changed.is_empty() && manifest.is_none() {
         return Some(input.to_vec());
     }
     let mut src = ZipArchive::new(Cursor::new(input)).ok()?;
@@ -127,7 +157,12 @@ pub fn patch_original(
         if name.starts_with("_xmlsignatures/") || (!pptm && name.ends_with("vbaProject.bin")) {
             return None;
         }
-        if let Some((background, hidden)) = changed.remove(name.as_str()) {
+        if name == "[Content_Types].xml"
+            && let Some(xml) = &manifest
+        {
+            dst.start_file(name, SimpleFileOptions::default()).ok()?;
+            dst.write_all(xml.as_bytes()).ok()?;
+        } else if let Some((background, hidden)) = changed.remove(name.as_str()) {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).ok()?;
             if let Some([r, g, b, _]) = background {
@@ -200,6 +235,22 @@ const REL_TABLE_STYLES: &str =
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
     pack(session, &assemble(session)?)
+}
+
+/// Write a show, template or presentation. Only an existing macro-enabled
+/// package can supply a VBA project.
+pub fn write_powerpoint_bytes(session: &DeckSession, format: PowerPointFormat) -> Result<Vec<u8>> {
+    match format {
+        PowerPointFormat::Presentation => return write_pptx_bytes(session),
+        PowerPointFormat::MacroEnabled => return write_pptm_bytes(session),
+        PowerPointFormat::Show | PowerPointFormat::Template => {}
+    }
+    ensure!(!session.slides().is_empty(), "cannot export empty deck");
+    let mut parts = assemble(session)?;
+    if let Some(xml) = crate::keep::manifest_for(&parts, format)? {
+        parts.insert("[Content_Types].xml".into(), xml.into_bytes().into());
+    }
+    pack(session, &parts)
 }
 
 /// Save an opened macro-enabled presentation without changing its format.
