@@ -148,6 +148,15 @@ impl Paper {
                 ("Handouts, 9 slides", "نشرات، 9 شرائح في الصفحة"),
             ],
         });
+        config.extras.push(Extra {
+            id: "direction",
+            label: ("Handout direction", "اتجاه النشرات"),
+            choices: vec![
+                ("Automatic", "تلقائي"),
+                ("Left to right", "من اليسار إلى اليمين"),
+                ("Right to left", "من اليمين إلى اليسار"),
+            ],
+        });
         if self.pages.len() > 1 {
             config.extras.push(Extra {
                 id: "which",
@@ -180,9 +189,15 @@ impl Paper {
         if let Some(slide) = kept().slides.get(&index) {
             return Ok(Arc::clone(slide));
         }
-        let slide = self.pages[index]
-            .slide()
-            .map_err(|error| Error::Document(format!("{error:#}")))?;
+        let slide = match &self.pages[index] {
+            Page::Original(deck, at) => deck
+                .slide_for_print(*at, index)
+                .ok_or_else(|| Error::Document("preview unavailable".into()))?,
+            // A single-slide session already carries its current starting number.
+            page @ Page::Edited(_) => page
+                .slide()
+                .map_err(|error| Error::Document(format!("{error:#}")))?,
+        };
         let bytes = slide.weight();
         let mut kept = kept();
         if kept.bytes + bytes <= KEPT && kept.slides.insert(index, Arc::clone(&slide)).is_none() {
@@ -328,6 +343,7 @@ struct Sheets<'a> {
     setup: &'a Setup,
     chosen: Vec<usize>,
     arabic: bool,
+    skipped_object: Cell<bool>,
     partial: Cell<bool>,
     /// A slide is larger than its paper.
     cut: Cell<bool>,
@@ -448,6 +464,11 @@ impl Sheets<'_> {
 
     fn handouts(&self, each: usize, cancel: &Cancel) -> Result<Vec<Leaf>> {
         let (size, [top, right, bottom, left]) = self.page();
+        let rtl = match self.setup.option("direction") {
+            1 => false,
+            2 => true,
+            _ => self.arabic,
+        };
         let lined = each == 3;
         // Slides beside each other on the long side of the paper.
         let (mut cols, mut rows) = match each {
@@ -475,8 +496,7 @@ impl Sheets<'_> {
                 cancel.check()?;
                 let slide = self.paper.outline(index)?.size;
                 let (row, col) = (place / cols, place % cols);
-                // An Arabic presentation is read from the right.
-                let side = |col: usize| if self.arabic { columns - 1 - col } else { col };
+                let side = |col: usize| if rtl { columns - 1 - col } else { col };
                 let x = |col: usize| left + side(col) as f32 * (cell.0 + GAP);
                 let y = top + row as f32 * (cell.1 + GAP);
                 let room = (cell.0, cell.1 - CAPTION);
@@ -609,6 +629,9 @@ impl Laid<'_> {
     ) -> Result<()> {
         cancel.check()?;
         let slide = self.sheets.paper.slide(index)?;
+        if slide.skipped_object {
+            self.sheets.skipped_object.set(true);
+        }
         let (w, h) = (slide.page.width, slide.page.height);
         canvas.push_transform([scale, 0., 0., scale, x, y]);
         canvas.push_clip_rect(0., 0., w, h);
@@ -677,6 +700,7 @@ impl Source for Paper {
                 setup,
                 chosen: chosen.clone(),
                 arabic,
+                skipped_object: Cell::new(false),
                 partial: Cell::new(false),
                 cut: Cell::new(false),
                 failed: RefCell::default(),
@@ -698,6 +722,12 @@ impl Source for Paper {
             missing.dedup();
             printout.partial |= sheets.partial.get() || !missing.is_empty();
             printout.notes.extend(left_out(&missing));
+            if sheets.skipped_object.get() {
+                printout.notes.push((
+                    "Embedded objects without a preview picture were skipped.".into(),
+                    "تم تخطي الكائنات المضمّنة التي لا تتوفر لها صورة معاينة.".into(),
+                ));
+            }
             if sheets.cut.get() {
                 let (english, arabic) = CUT;
                 printout.notes.push((english.into(), arabic.into()));

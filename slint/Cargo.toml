@@ -53,6 +53,7 @@ name="windows"
 harness=false
 
 [dev-dependencies]
+chrono="0.4"
 shara2e7-slint={path=".",features=["test-settings"]}
 tempfile = "3"
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}

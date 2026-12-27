@@ -3802,6 +3802,13 @@ export component EditorWindow inherits Window {
         }
     }
     // Over the slides and under the title bar, which still moves the window.
+    if PrintState.open: Rectangle {
+        width: 1px;
+        height: 1px;
+        accessible-role: text;
+        accessible-label: PrintState.notes;
+        accessible-live-region: polite;
+    }
     if PrintState.open: PrintPanel {
         y: Tokens.titlebar-height;
         width: parent.width;

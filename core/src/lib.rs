@@ -318,6 +318,18 @@ impl Deck {
         }
     }
 
+    /// Re-evaluate PowerPoint fields at print time, including on moved slides.
+    /// Keep the screen cache separate, since it uses the original position.
+    pub fn slide_for_print(&self, index: usize, position: usize) -> Option<Arc<Slide>> {
+        let DeckSource::Pptx(src) = &self.inner.source else {
+            return self.slide(index);
+        };
+        src.slides.get(index)?;
+        let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
+        cache.look_at_fonts();
+        Some(Arc::new(src.build_slide(index, position, &mut cache)))
+    }
+
     /// Lazily import (or fetch from LRU cache) a single slide using a fresh per-slide budget.
     pub fn slide(&self, index: usize) -> Option<Arc<Slide>> {
         if index >= self.len() {
@@ -332,7 +344,7 @@ impl Deck {
                 if let Some(hit) = cache.slides.get(&key) {
                     return Some(hit);
                 }
-                let built = Arc::new(src.build_slide(index, &mut cache));
+                let built = Arc::new(src.build_slide(index, index, &mut cache));
                 cache.slides.insert(key, built.clone());
                 built
             }
@@ -365,6 +377,8 @@ pub struct Slide {
     /// The text behind the outlines on the page.
     pub runs: Vec<TextRun>,
     pub jumps: Vec<(Box2, usize)>,
+    /// An embedded object had no usable preview to draw.
+    pub skipped_object: bool,
     pub truncated: bool,
     /// The lines of the paragraphs, as they were drawn.
     #[doc(hidden)]
@@ -385,6 +399,7 @@ impl Slide {
             runs: vec![],
             jumps: vec![],
             lines: vec![],
+            skipped_object: false,
             truncated: false,
         })
     }
