@@ -20,6 +20,7 @@ mod case;
 mod cells;
 pub mod checker;
 mod diagram;
+pub mod themes;
 pub use diagram::Diagram;
 mod comments;
 mod find;
@@ -1360,6 +1361,7 @@ struct DeckSnapshot {
     designs_edited: bool,
     origin: Option<crate::Deck>,
     groups: Groups,
+    theme: Option<themes::Scheme>,
     shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
@@ -1402,6 +1404,7 @@ pub struct ShowSettings {
 #[derive(Clone)]
 pub struct DeckSession {
     pub(crate) designs_edited: bool,
+    pub(crate) theme: Option<themes::Scheme>,
     shows: Shows,
     next_show: u64,
     pub(crate) first_number: i64,
@@ -1472,6 +1475,7 @@ impl DeckSession {
         Self {
             width: self.width,
             height: self.height,
+            theme: self.theme.clone(),
             first_number: self.first_number,
             slides: self.slides.clone(),
             sections: self.sections.clone(),
@@ -1715,6 +1719,11 @@ impl DeckSession {
                 });
             }
         }
+        if let crate::DeckSource::Odp(src) = &deck.inner.source {
+            session.theme = themes::Scheme::from_odp(&src.parts);
+        } else if session.origin.is_some() {
+            session.theme = themes::Scheme::from_pptx(&session);
+        }
         session.refresh_fields();
         session.importing = false;
         session.import_flattened = held.contains(&Held::Picture);
@@ -1823,6 +1832,7 @@ impl DeckSession {
     ) -> Result<Self> {
         let (width, height) = aspect.dimensions()?;
         let mut session = Self {
+            theme: None,
             first_number: 1,
             width,
             height,
@@ -1911,6 +1921,7 @@ impl DeckSession {
             }
         }
         self.designs_edited = prev.designs_edited;
+        self.theme = prev.theme;
         self.origin = prev.origin;
         self.group_origins = prev.groups;
         self.sections = prev.sections;
@@ -1939,6 +1950,7 @@ impl DeckSession {
             }
         }
         self.designs_edited = next.designs_edited;
+        self.theme = next.theme;
         self.origin = next.origin;
         self.group_origins = next.groups;
         self.sections = next.sections;
@@ -3014,6 +3026,7 @@ impl DeckSession {
             designs_edited: self.designs_edited,
             origin: self.origin.clone(),
             groups: self.group_origins.clone(),
+            theme: self.theme.clone(),
             slides: self.slides.clone(),
             sections: self.sections.clone(),
             guides: self.guides.lines.clone(),

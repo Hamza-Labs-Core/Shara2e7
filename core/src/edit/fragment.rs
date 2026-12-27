@@ -198,7 +198,11 @@ impl DeckSession {
     /// backgrounds, each followed by one for text, and six others.
     pub fn theme_colors(&self, index: usize) -> [[u8; 4]; 10] {
         let Some(theme) = self.slide(index).and_then(theme_behind) else {
-            return OWN_COLORS;
+            return self
+                .theme
+                .as_ref()
+                .and_then(super::themes::Scheme::colors)
+                .unwrap_or(OWN_COLORS);
         };
         [
             "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5",

@@ -504,10 +504,18 @@ impl DeckSession {
             }
         }
         let selected = keep::design::apply(&mut parts, path, edit, self.width)?;
+        self.install_design(parts)?;
+        self.designs_edited = true;
+        Ok(selected)
+    }
+
+    // Both master edits and theme changes rebuild the package. Preserve the
+    // IDs used by the selection, sections and custom shows across either edit.
+    pub(super) fn install_design(&mut self, parts: crate::Parts) -> Result<()> {
         let deck = crate::from_parts(parts)?;
         let (mut fresh, _) = Self::read(
             &deck,
-            &|_| bail!("cannot flatten master edit"),
+            &|_| bail!("cannot flatten design edit"),
             keep::Import::Package,
         )?;
         ensure!(
@@ -532,9 +540,8 @@ impl DeckSession {
         self.next_id = self.next_id.max(fresh.next_id);
         self.slides = fresh.slides;
         self.origin = fresh.origin;
-        self.designs_edited = true;
         self.group_origins = fresh.group_origins;
-        Ok(selected)
+        Ok(())
     }
 }
 

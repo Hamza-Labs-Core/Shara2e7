@@ -1394,6 +1394,7 @@ export component EditorWindow inherits Window {
     /// while the presentation is open for reading only.
     private property <[FileCommand]> file-commands: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N", enabled: true },
+        { id: 930, ar: "القوالب والنُسق", en: "Templates and themes", keys: "", enabled: true },
         { id: 103, ar: "فتح…", en: "Open…", keys: "Ctrl+O", enabled: true },
         { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "", enabled: !root.locked },
         { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "", enabled: !root.locked },
@@ -1409,9 +1410,27 @@ export component EditorWindow inherits Window {
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
     out property <int> file-command-count: root.file-commands.length;
+    public pure function file-command-id(index: int) -> int { return root.file-commands[index].id; }
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
+        { id: 930, ar: "القوالب والنُسق", en: "Templates and themes", keys: "" },
+        { id: 931, ar: "قالب جديد: عرض الفكرة · المشكلة والحل", en: "New template: Classic pitch · problem and solution", keys: "" },
+        { id: 932, ar: "قالب جديد: التقرير التنفيذي · النتائج والقرارات", en: "New template: Executive report · results and decisions", keys: "" },
+        { id: 933, ar: "قالب جديد: خارطة المشروع · المراحل والمواعيد", en: "New template: Project roadmap · phases and dates", keys: "" },
+        { id: 934, ar: "قالب جديد: ورشة عمل · نشاط ونقاش", en: "New template: Workshop · activity and discussion", keys: "" },
+        { id: 935, ar: "قالب جديد: تقديم المنتج · الميزات والفوائد", en: "New template: Product showcase · features and benefits", keys: "" },
+        { id: 936, ar: "قالب جديد: المراجعة الفصلية · الإيرادات والمصروفات", en: "New template: Quarterly review · revenue and expenses", keys: "" },
+        { id: 937, ar: "تطبيق النسق: الميناء", en: "Apply theme: Harbour", keys: "" },
+        { id: 938, ar: "تطبيق النسق: الأردواز", en: "Apply theme: Slate", keys: "" },
+        { id: 939, ar: "تطبيق النسق: البستان", en: "Apply theme: Grove", keys: "" },
+        { id: 940, ar: "تطبيق النسق: الزعفران", en: "Apply theme: Saffron", keys: "" },
+        { id: 941, ar: "تطبيق النسق: السوسن", en: "Apply theme: Iris", keys: "" },
+        { id: 942, ar: "تطبيق النسق: البحيرة", en: "Apply theme: Lagoon", keys: "" },
+        { id: 943, ar: "الخط اللاتيني للعناوين", en: "Heading Latin font", keys: "" },
+        { id: 944, ar: "الخط العربي للعناوين", en: "Heading Arabic font", keys: "" },
+        { id: 945, ar: "الخط اللاتيني للمتن", en: "Body Latin font", keys: "" },
+        { id: 946, ar: "الخط العربي للمتن", en: "Body Arabic font", keys: "" },
         { id: 103, ar: "فتح عرض تقديمي", en: "Open a presentation", keys: "Ctrl+O" },
         { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "" },
         { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "" },
@@ -1640,6 +1659,16 @@ export component EditorWindow inherits Window {
         else if id == 914 { root.format(root.painter-locked ? Command.stop-painter : Command.lock-painter); }
         else if id == 915 { root.format(Command.clear-formatting); }
         else if id == 102 { root.new-window(); }
+        else if id == 930 { theme-gallery.show(); }
+        else if id >= 931 && id <= 936 {
+            if !root.new-template(id - 931, root.ui-rtl) { root.window-failed(); }
+        }
+        else if id >= 937 && id <= 942 {
+            if !root.locked { root.design(id - 937, ""); root.resume(); }
+        }
+        else if id >= 943 && id <= 946 {
+            if !root.locked { root.scheme-slot = id - 943; scheme-picker.show(); }
+        }
         else if id == 103 { root.open-files(); }
         else if id >= 900 && id <= 910 {
             if root.locked || !root.flush() { return; }
@@ -2293,6 +2322,53 @@ export component EditorWindow inherits Window {
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة" : "Slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
+                    IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "القوالب والنُسق" : "Templates and themes"; clicked => { theme-gallery.show(); } }
+                    theme-gallery := PopupWindow {
+                        x: 0px; y: 42px; width: 556px; height: 366px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { theme-gallery.close(); }
+                            VerticalLayout {
+                                padding: 10px; spacing: 4px;
+                                accessible-role: groupbox;
+                                accessible-label: root.ui-rtl ? "القوالب والنُسق" : "Templates and themes";
+                                for swatch[i] in [#154ba3, #334b67, #116344, #983b13, #6530a2, #006378]: HorizontalLayout {
+                                    spacing: 8px;
+                                    Tool { width: 340px; label: root.ui-rtl ? root.palette[2 + i].ar : root.palette[2 + i].en;
+                                        trigger => { theme-gallery.close(); root.palette-run(931 + i); } }
+                                    Rectangle { width: 12px; height: 24px; background: swatch; border-radius: 3px; }
+                                    Tool { width: 164px; enabled: !root.locked; label: root.ui-rtl ? root.palette[8 + i].ar : root.palette[8 + i].en;
+                                        trigger => { theme-gallery.close(); root.palette-run(937 + i); } }
+                                }
+                                for offset in [0, 2]: HorizontalLayout {
+                                    spacing: 8px;
+                                    for slot in [offset, offset + 1]: Tool {
+                                        width: 264px; enabled: !root.locked;
+                                        label: root.ui-rtl ? root.palette[14 + slot].ar : root.palette[14 + slot].en;
+                                        trigger => { theme-gallery.close(); root.palette-run(943 + slot); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    scheme-picker := PopupWindow {
+                        x: 0px; y: 42px; width: 284px; height: 340px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            takes-focus: false;
+                            close => { scheme-picker.close(); }
+                            VerticalLayout {
+                                padding: 10px;
+                                FontPicker {
+                                    name: root.ui-rtl ? root.palette[14 + root.scheme-slot].ar : root.palette[14 + root.scheme-slot].en;
+                                    value: root.scheme-fonts[root.scheme-slot];
+                                    open: true;
+                                    toggled => { scheme-picker.close(); }
+                                    chosen(name) => { scheme-picker.close(); root.design(root.scheme-slot, name); root.resume(); }
+                                }
+                            }
+                        }
+                    }
                     master-view := PopupWindow {
                         x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x;
                         y: 42px; width: 560px; height: 510px;
@@ -4525,6 +4601,10 @@ export component EditorWindow inherits Window {
     /// Open a file in a window of its own. False when it could not start.
     callback open-file(string) -> bool;
     /// Start a window on a new presentation. False when it could not start.
+    callback new-template(int, bool) -> bool;
+    callback design(int, string);
+    in property <[string]> scheme-fonts;
+    private property <int> scheme-slot;
     callback new-presentation() -> bool;
     function new-window() {
         if root.update-installing || root.modal || root.presenting { return; }

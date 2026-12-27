@@ -94,7 +94,8 @@ pub fn patch_powerpoint(
     }
     let deck = crate::open(input).ok()?;
     // Only the full writer updates presentation properties and transition times.
-    if &deck.show_settings() != edited.show_settings()
+    if edited.theme.is_some()
+        || &deck.show_settings() != edited.show_settings()
         || deck.custom_shows() != edited.custom_shows()
     {
         return None;
