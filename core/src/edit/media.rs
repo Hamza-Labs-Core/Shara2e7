@@ -362,6 +362,7 @@ mod tests {
             looping: true,
             slides: 5,
             hide: true,
+            narration: false,
             bookmarks: vec![(2000, "هنا & now".into())],
         };
         clip.captions = Some(Captions::parse(
