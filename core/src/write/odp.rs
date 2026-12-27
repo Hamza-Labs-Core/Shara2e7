@@ -25,6 +25,7 @@ struct Writer {
     media: Parts,
     entries: String,
     lists: usize,
+    resources: std::collections::BTreeMap<String, String>,
 }
 
 impl Writer {
@@ -125,6 +126,9 @@ impl Writer {
                 let italic = if r.italic { "italic" } else { "normal" };
                 let size = r.font_size * 0.75;
                 let mut extra = String::new();
+                if let Some(color) = r.highlight {
+                    write!(extra, r#" fo:background-color="{}""#, rgb(color)).unwrap();
+                }
                 if r.underline {
                     extra.push_str(r#" style:text-underline-style="solid""#);
                 }
@@ -154,6 +158,72 @@ impl Writer {
             out.push_str("</text:list-item></text:list>");
         }
     }
+    fn graphic(&mut self, el: &SlideElement, stroke: Option<([u8; 4], f32)>) -> String {
+        let mut properties = String::new();
+        if let Some((color, width)) = stroke {
+            let mut kind = "solid";
+            if let Some(dash) = el
+                .appearance
+                .dash
+                .filter(|i| *i > 0 && *i < crate::edit::DASHES.len())
+            {
+                kind = "dash";
+                let name = format!("{}-{}", self.prefix, crate::edit::DASHES[dash]);
+                let size = match dash {
+                    1 | 8 => 100,
+                    3 | 5 | 6 => 800,
+                    _ => 400,
+                };
+                let dots = match dash {
+                    4 | 5 | 9 => 1,
+                    6 | 10 => 2,
+                    _ => 0,
+                };
+                let extra = if dots == 0 {
+                    String::new()
+                } else {
+                    format!(r#" draw:dots2="{dots}" draw:dots2-length="100%""#)
+                };
+                self.resources.insert(name.clone(),format!(r#"<draw:stroke-dash {NS} draw:name="{name}" draw:style="rect" draw:dots1="1" draw:dots1-length="{size}%"{extra} draw:distance="200%"/>"#));
+                write!(properties, r#" draw:stroke-dash="{name}""#).unwrap();
+            }
+            write!(
+                properties,
+                r#" draw:stroke="{kind}" svg:stroke-color="{}" svg:stroke-width="{}""#,
+                rgb(color),
+                length(width)
+            )
+            .unwrap();
+            for (side, end) in ["start", "end"].into_iter().zip(el.appearance.ends) {
+                let Some(index) = end.filter(|i| *i > 0 && *i < crate::edit::ENDS.len()) else {
+                    continue;
+                };
+                let name = format!("{}-{}", self.prefix, crate::edit::ENDS[index]);
+                let path = match index {
+                    2 => "M0 20L10 0L20 20L10 15Z",
+                    3 => "M0 10L10 0L20 10L10 20Z",
+                    4 => "M10 0A10 10 0 1 1 9.99 0Z",
+                    5 => "M0 18L10 0L20 18L18 20L10 5L2 20Z",
+                    _ => "M0 20L10 0L20 20Z",
+                };
+                self.resources.insert(name.clone(),format!(r#"<draw:marker {NS} draw:name="{name}" svg:viewBox="0 0 20 20" svg:d="{path}"/>"#));
+                write!(
+                    properties,
+                    r#" draw:marker-{side}="{name}" draw:marker-{side}-width="{}""#,
+                    length(width * 3.)
+                )
+                .unwrap();
+            }
+        } else {
+            properties.push_str(r#" draw:stroke="none""#);
+        }
+        if let Some(level @ 1..=2) = el.appearance.effects[0] {
+            let offset = length(level as f32 * 3.);
+            write!(properties,r##" draw:shadow="visible" draw:shadow-color="#000000" draw:shadow-opacity="40%" draw:shadow-offset-x="{offset}" draw:shadow-offset-y="{offset}""##).unwrap();
+        }
+        properties
+    }
+
     fn element(&mut self, out: &mut String, el: &SlideElement) {
         let b = el.bounds;
         let mut pos = format!(
@@ -212,16 +282,7 @@ impl Writer {
                         )
                     },
                 );
-                let stroke = stroke.map_or_else(
-                    || r#"draw:stroke="none""#.into(),
-                    |(c, w)| {
-                        format!(
-                            r#"draw:stroke="solid" svg:stroke-color="{}" svg:stroke-width="{}""#,
-                            rgb(c),
-                            length(w)
-                        )
-                    },
-                );
+                let stroke = self.graphic(el, *stroke);
                 let style=self.style("graphic",format!(r#"<style:graphic-properties {fill} {stroke} draw:auto-grow-height="false"/>"#));
                 let tag = match shape {
                     ShapeKind::TextBox => "frame",
@@ -253,12 +314,22 @@ impl Writer {
                 write!(out, "{description}</draw:{tag}>").unwrap();
             }
             ElementKind::Image {
-                format, bytes, alt, ..
+                format,
+                bytes,
+                alt,
+                effects,
+                ..
             } => {
+                let [r, g, b] = effects.border_color;
+                let stroke = self.graphic(
+                    el,
+                    (effects.border > 0).then_some(([r, g, b, 255], f32::from(effects.border))),
+                );
+                let style=self.style("graphic",format!(r#"<style:graphic-properties {stroke} draw:image-opacity="{}%" draw:luminance="{}%" draw:contrast="{}%"/>"#,100-effects.transparency,effects.brightness,effects.contrast));
                 let name = format!("Pictures/{}{}.{}", self.prefix, el.id, format.extension());
                 self.media.insert(name.clone(), bytes.clone());
                 write!(self.entries,r#"<manifest:file-entry manifest:full-path="{name}" manifest:media-type="{}"/>"#,format.media_type()).unwrap();
-                write!(out,r#"<draw:frame {pos}><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
+                write!(out,r#"<draw:frame draw:style-name="{style}" {pos}><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
             }
             ElementKind::Table {
                 rtl,
@@ -307,7 +378,31 @@ impl Writer {
                             .take_while(|r| r.cells[j].merged == Merged::Above)
                             .count();
                         let color = cell.fill.map_or_else(|| "transparent".into(), rgb);
-                        let name=self.style("table-cell",format!(r##"<style:table-cell-properties fo:background-color="{color}" fo:border="0.75pt solid #808080"/>"##));
+                        let mut extra = String::new();
+                        for (i, side) in ["left", "right", "top", "bottom"].into_iter().enumerate()
+                        {
+                            if let Some((width, c)) = cell.format.borders[i] {
+                                let value = if width == 0 {
+                                    "none".into()
+                                } else {
+                                    format!("{}pt solid {}", width as f32 / 12700., rgb(c))
+                                };
+                                write!(extra, r#" fo:border-{side}="{value}""#).unwrap();
+                            }
+                            if let Some(margin) = cell.format.margins[i] {
+                                write!(extra, r#" fo:padding-{side}="{}""#, length(margin))
+                                    .unwrap();
+                            }
+                        }
+                        if let Some(anchor) = cell.format.anchor {
+                            let align = match anchor {
+                                "ctr" => "middle",
+                                "b" => "bottom",
+                                _ => "top",
+                            };
+                            write!(extra, r#" style:vertical-align="{align}""#).unwrap();
+                        }
+                        let name=self.style("table-cell",format!(r##"<style:table-cell-properties fo:background-color="{color}" fo:border="0.75pt solid #808080"{extra}/>"##));
                         write!(out,r#"<table:table-cell table:style-name="{name}" table:number-columns-spanned="{cols}" table:number-rows-spanned="{lines}">"#).unwrap();
                         self.text(out, &cell.paragraphs);
                         out.push_str("</table:table-cell>");
@@ -315,6 +410,21 @@ impl Writer {
                     out.push_str("</table:table-row>");
                 }
                 write!(out, "</table:table>{description}</draw:frame>").unwrap();
+            }
+            ElementKind::Kept {
+                what: crate::edit::KeptKind::Connector,
+                hidden: false,
+                stroke,
+                ..
+            } => {
+                let properties = self.graphic(el, *stroke);
+                let style = self.style(
+                    "graphic",
+                    format!(r#"<style:graphic-properties {properties}/>"#),
+                );
+                let (x, y) = el.end(0);
+                let (u, v) = el.end(1);
+                write!(out,r#"<draw:line draw:style-name="{style}" svg:x1="{}" svg:y1="{}" svg:x2="{}" svg:y2="{}"/>"#,length(x),length(y),length(u),length(v)).unwrap();
             }
             ElementKind::Kept { .. } => {}
         }
@@ -572,6 +682,38 @@ pub fn write_odp_bytes(
     parts
         .entry("styles.xml".into())
         .or_insert_with(|| layout(deck).into_bytes().into());
+    if !writer.resources.is_empty() {
+        let styles = source_part(&parts, "styles.xml")?;
+        let doc = Document::parse(styles)?;
+        let definitions = writer.resources.into_values().collect::<String>();
+        let mut xml = styles.to_owned();
+        if let Some(node) = doc
+            .root_element()
+            .children()
+            .find(|n| n.tag_name().name() == "styles")
+        {
+            let range = node.range();
+            let original = &styles[range.clone()];
+            if original.ends_with("/>") {
+                xml.replace_range(
+                    range,
+                    &format!("<office:styles {NS}>{definitions}</office:styles>"),
+                );
+            } else {
+                let end = range.start + original.rfind("</").context("styles end")?;
+                xml.insert_str(end, &definitions);
+            }
+        } else {
+            let start = doc.root_element().range().start;
+            let at = start + styles[start..].find('>').context("styles root")? + 1;
+            xml.insert_str(
+                at,
+                &format!("<office:styles {NS}>{definitions}</office:styles>"),
+            );
+        }
+        Document::parse(&xml)?;
+        parts.insert("styles.xml".into(), xml.into_bytes().into());
+    }
     parts.entry("meta.xml".into()).or_insert_with(||format!(r#"<office:document-meta {NS} office:version="1.3"><office:meta/></office:document-meta>"#).into_bytes().into());
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default()

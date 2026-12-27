@@ -34,6 +34,8 @@ pub use notes::{NoteFormat, NoteLine, NoteRun};
 mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
+mod painter;
+pub use painter::Formatting;
 mod part;
 mod picture;
 mod proof;

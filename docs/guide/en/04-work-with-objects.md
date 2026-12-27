@@ -78,7 +78,7 @@ To select several objects:
 ## Copy, cut and paste
 
 - Press <kbd>Ctrl+C</kbd> to copy the selected objects, <kbd>Ctrl+X</kbd> to cut them, and <kbd>Ctrl+V</kbd> to paste them. This also works between two Shara2e7 windows.
-- Press <kbd>Ctrl+Shift+V</kbd> to paste with the colors and font of the current slide.
+- With no formatting sample, press <kbd>Ctrl+Shift+V</kbd> to paste with the colors and font of the current slide.
 - Cells copied from a spreadsheet, such as Excel, become a table. See **Paste cells from a spreadsheet** below.
 - A title or list of a PowerPoint file becomes an ordinary text box when you duplicate it with Ctrl+D, paste a copy of it on any slide, or put it in a group. It keeps its line spacing, margins and position in the box.
 - Press <kbd>Ctrl+D</kbd> to duplicate the selected objects.
@@ -346,3 +346,12 @@ Open **Spelling and language → Check accessibility**, or press **Ctrl+K** and 
 - The contrast fix switches hard-to-read text to black or white based on the fill, slide color or highlight. Check text over photos, gradients and overlapping objects yourself.
 
 Choose **Reading order** to review the current slide, or open it directly with **Ctrl+K**. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then **Ctrl+Up** or **Ctrl+Down** to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.
+
+## Copy or clear formatting
+
+Select a source, then choose **Format Painter** in the inspector and click a target. Choose **Lock Format Painter** to apply the same style to several targets, one click at a time. Press **Esc** or choose **Stop Format Painter** to finish. Undo and redo work separately for each application.
+
+- For selected text, press <kbd>Ctrl+Shift+C</kbd>, select the destination text and press <kbd>Ctrl+Shift+V</kbd>. The first selected run supplies the letter style. To copy direction, alignment, spacing and lists, select whole paragraphs or objects at both ends. A partial selection keeps the destination paragraph settings.
+- Copy between shapes, pictures, lines or table cells of the same kind. The content stays in place. For several cells, select the destination range and use **Paste formatting**.
+- Choose **Clear all formatting** to reset the selected letters or all the text in the selected shape or cells. The words and their writing direction stay in place.
+- In ODP, connectors are saved as lines. Advanced picture and shape effects can look different or be lost. Keep a PowerPoint copy if these details matter.

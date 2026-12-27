@@ -73,6 +73,7 @@ export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
     diagram-process, diagram-cycle, diagram-tree, diagram-list,
+    copy-formatting, format-painter, lock-painter, stop-painter, paste-formatting, clear-formatting,
     bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
@@ -261,6 +262,10 @@ export component EditorWindow inherits Window {
     in property <string> document-name;
     in-out property <string> document-path;
     in property <bool> dirty;
+    in property <bool> has-format;
+    in property <bool> painting;
+    in property <bool> painter-locked;
+    in property <string> format-status;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <int> count;
@@ -1460,6 +1465,11 @@ export component EditorWindow inherits Window {
         { id: 907, ar: "إدراج أيقونة: فقاعة كلام", en: "Insert icon: Speech bubble", keys: "" },
         { id: 908, ar: "إدراج أيقونة: مخطط أعمدة", en: "Insert icon: Bar chart", keys: "" },
         { id: 909, ar: "إدراج أيقونة: علم", en: "Insert icon: Flag", keys: "" },
+        { id: 911, ar: "نسخ التنسيق", en: "Copy formatting", keys: "Ctrl+Shift+C" },
+        { id: 912, ar: "لصق التنسيق", en: "Paste formatting", keys: "Ctrl+Shift+V" },
+        { id: 913, ar: "نسخ التنسيق بالفرشاة", en: "Format Painter", keys: "" },
+        { id: 914, ar: "تثبيت نسخ التنسيق", en: "Lock Format Painter", keys: "" },
+        { id: 915, ar: "مسح كل التنسيق", en: "Clear all formatting", keys: "" },
         { id: 910, ar: "إدراج لقطة شاشة", en: "Insert screenshot", keys: "" },
         { id: 894, ar: "ألبوم صور: 1 لكل شريحة", en: "Photo album: 1 per slide", keys: "" },
         { id: 895, ar: "ألبوم صور: 2 لكل شريحة", en: "Photo album: 2 per slide", keys: "" },
@@ -1522,7 +1532,12 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing || root.modal { return; }
-        if id == 102 { root.new-window(); }
+        if id == 911 { root.format(Command.copy-formatting); }
+        else if id == 912 { root.format(Command.paste-formatting); }
+        else if id == 913 { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
+        else if id == 914 { root.format(root.painter-locked ? Command.stop-painter : Command.lock-painter); }
+        else if id == 915 { root.format(Command.clear-formatting); }
+        else if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
         else if id >= 900 && id <= 910 {
             if root.locked || !root.flush() { return; }
@@ -1852,6 +1867,17 @@ export component EditorWindow inherits Window {
                     || ((e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && Letters.key(e.text) == "u")) {
                     root.focus-update-banner();
                     return accept;
+                }
+                if e.text == Key.Escape && root.has-format { root.format(Command.stop-painter); return accept; }
+                if (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && !e.modifiers.alt && !root.locked {
+                    if Letters.key(e.text) == "c" && root.selection.objects == 1 {
+                        if !e.repeat { root.format(Command.copy-formatting); }
+                        return accept;
+                    }
+                    if Letters.key(e.text) == "v" && root.has-format {
+                        if !e.repeat { root.format(Command.paste-formatting); }
+                        return accept;
+                    }
                 }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
                 if e.text == Key.F8 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift
@@ -2703,6 +2729,12 @@ export component EditorWindow inherits Window {
                                     self.hx = 0; self.hy = 0;
                                     linking = root.read-only || e.modifiers.control || e.modifiers.meta;
                                     if linking { moving = false; return; }
+                                    if root.painting && !root.locked && e.button == PointerEventButton.left {
+                                        moving = false;
+                                        root.leave-text();
+                                        root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit);
+                                        return;
+                                    }
                                     if root.handles-shown && !e.modifiers.shift && e.button == PointerEventButton.left {
                                         yellow = ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 1px / stage.unit);
                                         if yellow >= 0 {
@@ -3555,6 +3587,33 @@ export component EditorWindow inherits Window {
                                         trigger => { root.run(diagram.cmd); }
                                     }
                                 }
+                                if root.selection.active || root.has-format: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Tool {
+                                        label: root.painting ? (root.ui-rtl ? "إيقاف نسخ التنسيق" : "Stop Format Painter") : (root.ui-rtl ? "نسخ التنسيق بالفرشاة" : "Format Painter");
+                                        enabled: !root.locked && (root.painting || root.selection.objects == 1);
+                                        trigger => { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
+                                    }
+                                    CheckBox {
+                                        text: root.ui-rtl ? "تثبيت نسخ التنسيق" : "Lock Format Painter";
+                                        checked: root.painter-locked;
+                                        enabled: !root.locked && (root.has-format || root.selection.objects == 1);
+                                        toggled => { root.format(root.painter-locked ? Command.stop-painter : Command.lock-painter); }
+                                    }
+                                    Tool {
+                                        label: root.ui-rtl ? "لصق التنسيق" : "Paste formatting";
+                                        enabled: !root.locked && root.has-format && root.selection.active;
+                                        trigger => { root.format(Command.paste-formatting); }
+                                    }
+                                    Tool {
+                                        label: root.ui-rtl ? "مسح كل التنسيق" : "Clear all formatting";
+                                        enabled: root.formattable;
+                                        trigger => { root.format(Command.clear-formatting); }
+                                    }
+                                    Text {
+                                        text: root.format-status; color: Tokens.ink-body; wrap: word-wrap;
+                                    }
+                                }
                                 if root.selection.objects == 1: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "اسم العنصر" : "Object name"; }
@@ -3703,6 +3762,11 @@ export component EditorWindow inherits Window {
                     if root.colour-message == "" { root.cancel-dialog(); }
                 }
                 cancel => { root.cancel-dialog(); }
+            }
+            Text {
+                width: 1px; height: 1px; color: transparent;
+                accessible-role: text; accessible-label: root.format-status;
+                accessible-live-region: polite;
             }
             Text {
                 width: 1px; height: 1px; color: transparent;

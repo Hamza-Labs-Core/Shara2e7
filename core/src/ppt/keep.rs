@@ -35,6 +35,114 @@ fn root<'a>(parts: &'a Parts, path: &str) -> Result<Xml<'a>> {
     }
 }
 
+impl SlideElement {
+    /// Imported objects normally retain their original XML unchanged. Read
+    /// portable properties only when someone samples the object.
+    pub(crate) fn sampled_appearance(&self) -> crate::edit::Appearance {
+        use crate::edit::{Brush, CAPS, COMPOUNDS, DASHES, ENDS, Ink, JOINS};
+        let mut look = self.appearance.clone();
+        let Some(origin) = self.origin.get() else {
+            return look;
+        };
+        let Some(parts) = origin.deck.parts() else {
+            return look;
+        };
+        let Ok(doc) = parse(parts, &origin.path) else {
+            return look;
+        };
+        let Some(object) = doc
+            .descendants()
+            .find(|n| n.is_element() && n.range() == origin.range)
+        else {
+            return look;
+        };
+        let pr = object.child("spPr");
+        let line = pr.child("ln");
+        let choice = |values: &[&str], value: &str| values.iter().position(|s| *s == value);
+        if look.line_style.is_none() {
+            look.dash = look
+                .dash
+                .or_else(|| choice(DASHES, line.child("prstDash").a("val")));
+            look.cap = look.cap.or_else(|| choice(CAPS, line.a("cap")));
+            look.compound = look.compound.or_else(|| choice(COMPOUNDS, line.a("cmpd")));
+            look.join = look
+                .join
+                .or_else(|| JOINS.iter().position(|name| line.child(name).is_element()));
+            for (end, tag) in look.ends.iter_mut().zip(["headEnd", "tailEnd"]) {
+                *end = end.or_else(|| choice(ENDS, line.child(tag).a("type")));
+            }
+        }
+        look.original_fx = look
+            .original_fx
+            .or_else(|| super::effects::original(object));
+        // Angle and opacity overrides refer to the original XML. A different
+        // target may have no gradient or picture to patch.
+        let angle = look.angle.take();
+        let opacity = look.opacity.take();
+        if look.fill.is_none()
+            && (pr.child("gradFill").is_element()
+                || pr.child("blipFill").is_element()
+                || pr.child("pattFill").is_element())
+            && let Ok(theme) = theme_of(parts, &origin.path)
+        {
+            let gradient = pr.child("gradFill");
+            if gradient.child("lin").is_element() {
+                let stops: Vec<_> = gradient
+                    .child("gsLst")
+                    .children()
+                    .filter(|n| n.tag() == "gs")
+                    .filter_map(|n| {
+                        Some((
+                            n.a("pos").parse::<u32>().ok()?.min(100000),
+                            Ink::Rgb(theme.color(n)?),
+                        ))
+                    })
+                    .take(32)
+                    .collect();
+                if stops.len() >= 2 {
+                    let degrees =
+                        (gradient.child("lin").num("ang", 0.) / 60000.).rem_euclid(360.) as u16;
+                    look.fill = Some(Brush::Linear(angle.unwrap_or(degrees), stops));
+                }
+            } else if pr.child("blipFill").is_element() {
+                let fill = pr.child("blipFill");
+                let mut pictures = paint::Pictures::default();
+                let mut budget = Budget::for_slide(&mut pictures);
+                if let Ok(rels) =
+                    Relations::load(parts, &origin.path, &mut budget, &mut vec![], &doc)
+                {
+                    let id = super::picture_id(fill, &rels, parts);
+                    let mut media = Media::new(crate::edit::MAX_IMAGE_BYTES);
+                    if !rels.external.contains(id)
+                        && let Some(key) = rels.ids.get(id)
+                        && let Some((format, bytes)) = media.picture(parts, key)
+                    {
+                        let alpha = fill.child("blip").child("alphaModFix").num("amt", 100000.);
+                        let opacity = opacity.unwrap_or_else(|| {
+                            (alpha * 255. / 100000.).round().clamp(0., 255.) as u8
+                        });
+                        look.fill = Some(Brush::Picture(
+                            format,
+                            bytes,
+                            opacity,
+                            fill.child("tile").is_element(),
+                        ));
+                    }
+                }
+            } else {
+                let pattern = pr.child("pattFill");
+                if let Some(index) = choice(crate::edit::PATTERNS, pattern.a("prst"))
+                    && let Some(fg) = theme.color(pattern.child("fgClr"))
+                    && let Some(bg) = theme.color(pattern.child("bgClr"))
+                {
+                    look.fill = Some(Brush::Pattern(index, Ink::Rgb(fg), Ink::Rgb(bg)));
+                }
+            }
+        }
+        look
+    }
+}
+
 /// The colours a slide goes by.
 pub(crate) fn theme_of(parts: &Parts, slide: &str) -> Result<Theme> {
     let layout = lead(parts, slide, "slideLayout").unwrap_or_default();

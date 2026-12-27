@@ -116,6 +116,7 @@ impl<'a> Styles<'a> {
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
                 run.italic = script("font-style", "font-style-complex") == "italic";
                 run.color = hex(prop("color")).unwrap_or([0, 0, 0, 255]);
+                run.highlight = hex(self.get(parent, "background-color"));
                 run.underline = !matches!(prop("text-underline-style"), "" | "none");
                 run.strike = !matches!(prop("text-line-through-style"), "" | "none");
                 let font = |family, name| {
@@ -192,6 +193,30 @@ impl<'a> Styles<'a> {
                             rows.len() + c.num("number-rows-spanned", 1.).clamp(1., 256.) as usize,
                         );
                         cell.fill = hex(self.get(c, "background-color"));
+                        for (i, side) in ["left", "right", "top", "bottom"].into_iter().enumerate()
+                        {
+                            let margin = self.get(c, &format!("padding-{side}"));
+                            if !margin.is_empty() {
+                                cell.format.margins[i] = Some(dim(margin).clamp(0., 5376.));
+                            }
+                            let border = self.get(c, &format!("border-{side}"));
+                            if border == "none" {
+                                cell.format.borders[i] = Some((0, [0, 0, 0, 255]));
+                            } else if let Some((width, color)) = border.split_once(" solid ")
+                                && let Some(rgb) = hex(color)
+                            {
+                                cell.format.borders[i] = Some((
+                                    (dim(width).clamp(0., 256.) * 9525.).round() as u32,
+                                    rgb,
+                                ));
+                            }
+                        }
+                        cell.format.anchor = match self.get(c, "vertical-align") {
+                            "middle" => Some("ctr"),
+                            "bottom" => Some("b"),
+                            "top" => Some("t"),
+                            _ => None,
+                        };
                         let paragraphs = self.paragraphs(c, remaining)?;
                         if !paragraphs.is_empty() {
                             cell.paragraphs = paragraphs
@@ -412,7 +437,29 @@ impl OdpSource {
                         String::new()
                     },
                     crop: Default::default(),
-                    effects: Default::default(),
+                    effects: {
+                        let percent = |key, default| {
+                            number(lookup.get(n, key).trim_end_matches('%'), default)
+                                .clamp(-100., 100.) as i16
+                        };
+                        let [r, g, b, _] = hex(lookup.get(n, "stroke-color")).unwrap_or(INK);
+                        crate::edit::PictureEffects {
+                            transparency: (100 - percent("image-opacity", 100.).max(0)) as u8,
+                            brightness: percent("luminance", 0.),
+                            contrast: percent("contrast", 0.),
+                            border: if lookup.get(n, "stroke") == "solid" {
+                                dim(lookup.get(n, "stroke-width")).round().clamp(0., 100.) as u8
+                            } else {
+                                0
+                            },
+                            border_color: if lookup.get(n, "stroke") == "solid" {
+                                [r, g, b]
+                            } else {
+                                [0; 3]
+                            },
+                            ..Default::default()
+                        }
+                    },
                     lock_ratio: true,
                 };
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
@@ -481,7 +528,27 @@ impl OdpSource {
                     info,
                     footer: None,
                     connector: None,
-                    appearance: Default::default(),
+                    appearance: {
+                        let preset = |key, values: &[&str]| {
+                            let value = lookup.get(n, key).rsplit('-').next().unwrap_or_default();
+                            values.iter().position(|s| *s == value)
+                        };
+                        let mut appearance = crate::edit::Appearance {
+                            dash: preset("stroke-dash", crate::edit::DASHES),
+                            ends: ["marker-start", "marker-end"]
+                                .map(|key| preset(key, crate::edit::ENDS)),
+                            ..Default::default()
+                        };
+                        if lookup.get(n, "shadow") == "visible" {
+                            appearance.effects[0] =
+                                Some(if dim(lookup.get(n, "shadow-offset-x")) > 4.5 {
+                                    2
+                                } else {
+                                    1
+                                });
+                        }
+                        appearance
+                    },
                     text_frame: Default::default(),
                     groups: vec![],
                     group_info: vec![],
