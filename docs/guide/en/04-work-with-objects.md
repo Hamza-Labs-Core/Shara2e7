@@ -12,6 +12,14 @@ The first shape is selected. Press <kbd>Tab</kbd> to move between objects. Movin
 
 When a PowerPoint file includes a saved SmartArt drawing, you can see it and edit the objects around it. To change the SmartArt text, use PowerPoint so the drawing and layout data stay in sync. Saving keeps untouched SmartArt parts and links intact.
 
+## Icons, screenshots and photo albums
+
+Press <kbd>Ctrl+K</kbd> and type **icon**, **arrow** or **سهم**. Use the arrow keys and <kbd>Enter</kbd> to insert a result. Directional icons follow the interface direction. Press <kbd>F8</kbd> and tab to **Fill** to change the color. PPTX keeps the SVG and a PNG copy for older readers.
+
+Choose **Insert screenshot** in the command field. Windows captures all screens, so hide private content first. On macOS or Linux, select an area. Linux needs GNOME Screenshot or Spectacle. If capture is unavailable, check screen recording permissions or paste a picture with <kbd>Ctrl+V</kbd>.
+
+Search for **Photo album**. Choose 1, 2 or 4 photos per slide, with or without editable captions from filenames. Enter a folder path for filename order, or separate individual paths with a vertical bar (|) for your own order. Press <kbd>Enter</kbd> to append slides. Large photos are reduced automatically. The originals stay unchanged. Undo and Redo apply to the whole album.
+
 ## Name an object and add alt text
 
 Select a shape, text box, connector, picture, table or group with <kbd>Tab</kbd> on the slide. Press <kbd>F8</kbd> to open **Inspector** at **Object name**. Give it a short name you can recognize in PowerPoint.

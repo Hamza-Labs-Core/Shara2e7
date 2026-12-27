@@ -42,6 +42,9 @@ objc2-app-kit={version="0.3",default-features=false,features=["std","NSColor","N
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus="5"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = "3"
+
 [build-dependencies]
 slint-build="=1.19.1"
 # Checks the user guide and puts it into the app. No features: no Slint.
@@ -54,7 +57,6 @@ harness=false
 
 [dev-dependencies]
 shara2e7-slint={path=".",features=["test-settings"]}
-tempfile = "3"
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}
 # Packs the long deck of tests/opened.rs, as the importer reads it.
 zip={version="9.9.0",default-features=false}

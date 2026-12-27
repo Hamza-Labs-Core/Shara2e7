@@ -126,6 +126,13 @@ impl State {
 impl State {
     /// Another colour as see-through as the one it replaces.
     fn recolour(&mut self, kind: Paint, colour: Color) -> Result<()> {
+        if kind == Paint::Fill
+            && self
+                .element()
+                .is_ok_and(|el| el.kind.icon_color().is_some())
+        {
+            return self.paint(kind, colour);
+        }
         let [r, g, b, _] = rgba(colour);
         let like = |old: Option<[u8; 4]>| {
             let alpha = old.map(|old| old[3]).filter(|alpha| *alpha != 0);

@@ -395,7 +395,148 @@ impl Picture {
     }
 }
 
+// The original path drawings below are also offered under the MIT license.
+// Keep their IDs stable across releases so saved pictures remain recolorable.
+const ICONS: &[(&str, bool)] = &[
+    ("M2 10H14V4L22 12L14 20V14H2Z", true),
+    ("M2 4H17L23 10L17 16H14V23H10V16H2Z", true),
+    ("M2 12L5 9L10 14L19 4L22 7L10 20Z", false),
+    (
+        "M12 1L15 8L23 9L17 15L19 23L12 19L5 23L7 15L1 9L9 8Z",
+        false,
+    ),
+    ("M12 22L3 13C-4 5 6 -2 12 5C18 -2 28 5 21 13Z", false),
+    ("M1 11L12 1L23 11H20V22H14V15H10V22H4V11Z", false),
+    ("M12 1L24 22H0ZM11 8V15H13V8ZM11 17V19H13V17Z", false),
+    ("M2 3H22V18H10L3 23V18H2Z", true),
+    ("M3 20H7V12H3ZM10 20H14V4H10ZM17 20H21V8H17Z", false),
+    ("M5 2H9V4H20V18H9V22H5ZM9 7V15H17V7Z", true),
+];
+fn drawing(index: usize, rtl: bool, [r, g, b]: [u8; 3]) -> Option<String> {
+    let &(path, directional) = ICONS.get(index)?;
+    let transform = if rtl && directional {
+        "translate(24 0) scale(-1 1)"
+    } else {
+        "translate(0 0)"
+    };
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 24 24" id="icon-{index}"><path fill-rule="evenodd" transform="{transform}" d="{path}" fill="#{r:02x}{g:02x}{b:02x}"/></svg>"##
+    ))
+}
+
+impl Picture {
+    pub fn icon(index: usize, rtl: bool, rgb: [u8; 3]) -> Result<Self> {
+        Ok(Self::read(
+            drawing(index, rtl, rgb).context("unknown icon")?.as_bytes(),
+        )?)
+    }
+}
+
+impl ElementKind {
+    fn icon_parts(&self) -> Option<(usize, bool, [u8; 3])> {
+        let Self::Image {
+            format: ImageFormat::Svg,
+            bytes,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if bytes.len() > 512 {
+            return None;
+        }
+        let svg = std::str::from_utf8(bytes).ok()?;
+        let index = svg
+            .split_once("id=\"icon-")?
+            .1
+            .split_once('"')?
+            .0
+            .parse()
+            .ok()?;
+        let rtl = svg.contains("scale(-1 1)");
+        let hex = svg.split_once("fill=\"#")?.1.split_once('"')?.0;
+        let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+        let rgb = [r, g, b];
+        (drawing(index, rtl, rgb)? == svg).then_some((index, rtl, rgb))
+    }
+    pub fn icon_color(&self) -> Option<[u8; 4]> {
+        self.icon_parts().map(|(_, _, [r, g, b])| [r, g, b, 255])
+    }
+}
+
 impl DeckSession {
+    pub fn color_icon(&mut self, slide: usize, id: u64, rgb: [u8; 3]) -> Result<()> {
+        let (index, rtl, _) = self
+            .picture(slide, id)?
+            .0
+            .kind
+            .icon_parts()
+            .context("select an icon")?;
+        let picture = Picture::icon(index, rtl, rgb)?;
+        self.room_for(slide, &picture, Some(id))?;
+        self.push_undo();
+        if let ElementKind::Image { bytes, .. } = &mut self.slides[slide].element_mut(id)?.kind {
+            *bytes = picture.bytes;
+        }
+        self.trim_history();
+        Ok(())
+    }
+
+    /// Append in reading order. Load lazily so the deck limits also bound decoded input.
+    pub fn append_album(
+        &mut self,
+        photos: impl IntoIterator<Item = Result<(Picture, String)>>,
+        per: usize,
+        captions: bool,
+        rtl: bool,
+    ) -> Result<usize> {
+        ensure!(matches!(per, 1 | 2 | 4), "invalid album layout");
+        self.together(|deck| {
+            let start = deck.slide_count();
+            let cols = per.min(2);
+            let cw = deck.width / cols as f32;
+            let ch = deck.height / (per / cols) as f32;
+            let caption = if captions { (ch * 0.2).min(44.) } else { 0. };
+            for (i, item) in photos.into_iter().enumerate() {
+                let (photo, name) = item?;
+                let slot = i % per;
+                if slot == 0 {
+                    deck.add_slide(None, SlideLayoutKind::Blank, rtl)?;
+                }
+                let at = deck.slide_count() - 1;
+                let col = if rtl {
+                    cols - 1 - slot % cols
+                } else {
+                    slot % cols
+                };
+                let x = col as f32 * cw;
+                let y = (slot / cols) as f32 * ch;
+                let (w, h) = photo.fit(cw * 0.92, ch * 0.92 - caption, true);
+                let id = deck.insert_picture(at, photo)?;
+                deck.resize_element(
+                    at,
+                    id,
+                    Box2::new(x + (cw - w) / 2., y + (ch - caption - h) / 2., w, h),
+                )?;
+                deck.set_picture_alt(at, id, name.clone())?;
+                if captions {
+                    deck.add_element(
+                        at,
+                        Box2::new(x + cw * 0.04, y + ch - caption, cw * 0.92, caption),
+                        ElementKind::Shape {
+                            shape: ShapeKind::TextBox,
+                            fill: None,
+                            stroke: None,
+                            paragraphs: vec![TextParagraph::plain(name, 16., rtl)],
+                        },
+                    )?;
+                }
+            }
+            ensure!(deck.slide_count() > start, "empty album");
+            Ok(deck.slide_count() - start)
+        })
+    }
+
     /// Put a picture in the middle of a slide, selected by the returned ID.
     pub fn insert_picture(&mut self, slide_index: usize, picture: Picture) -> Result<u64> {
         let slide = self
@@ -729,6 +870,54 @@ mod tests {
 
     fn deck() -> DeckSession {
         DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap()
+    }
+
+    #[test]
+    fn icons_keep_their_direction_and_color_in_powerpoint() -> Result<()> {
+        for i in 0..ICONS.len() {
+            let normal = Picture::icon(i, false, [1, 2, 3])?;
+            let mirrored = Picture::icon(i, true, [1, 2, 3])?;
+            assert_eq!(normal.bytes != mirrored.bytes, matches!(i, 0 | 1 | 7 | 9));
+        }
+        let mut s = deck();
+        let id = s.insert_picture(0, Picture::icon(0, true, [1, 2, 3])?)?;
+        s.color_icon(0, id, [12, 34, 56])?;
+        let saved = crate::write::write_pptx_bytes(&s)?;
+        let opened = crate::open(&saved)?;
+        let parts = opened.parts().unwrap();
+        assert!(parts.values().any(|v| v.starts_with(b"\x89PNG")));
+        let expected = Picture::icon(0, true, [12, 34, 56])?;
+        assert!(parts.values().any(|v| v == &expected.bytes));
+        assert!(std::str::from_utf8(&parts["ppt/slides/slide1.xml"])?.contains("asvg:svgBlip"));
+        let (again, _) = DeckSession::import(&opened, |_| bail!("flattened icon"))?;
+        assert_eq!(
+            again.slides()[0].elements[0].kind.icon_color(),
+            Some([12, 34, 56, 255])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn album_is_one_reversible_edit() -> Result<()> {
+        for per in [1, 2, 4] {
+            let mut s = deck();
+            let pictures =
+                (0..5).map(|i| Ok((Picture::from_rgba(2, 1, vec![255; 8])?, i.to_string())));
+            let count = s.append_album(pictures, per, true, true)?;
+            assert_eq!(count, 5_usize.div_ceil(per));
+            assert_eq!(s.slides()[1].elements.len(), per * 2);
+            assert!(s.undo());
+            assert_eq!(s.slide_count(), 1);
+            assert!(s.redo());
+            assert_eq!(s.slide_count(), 1 + count);
+            let broken = [
+                Ok((Picture::from_rgba(1, 1, vec![255; 4])?, String::new())),
+                Err(anyhow::anyhow!("bad photo")),
+            ];
+            assert!(s.append_album(broken, 1, false, false).is_err());
+            assert_eq!(s.slide_count(), 1 + count);
+        }
+        Ok(())
     }
 
     fn cut(s: &DeckSession, id: u64) -> (Box2, Crop) {

@@ -153,7 +153,7 @@ export struct Selection {
     same-width: bool, same-height: bool, same-size: bool,
     brightness: float, contrast: float, saturation: float, transparency: float, border-width: float,
     oval: bool, grayscale: bool, sepia: bool, clear-background: bool,
-    picture: bool, locked: bool, picture-key: string,
+    picture: bool, library-icon: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
     // Something kept as it was opened: what it is, and its name in the file.
     kept: Kept, kept-name: string,
@@ -967,7 +967,7 @@ export component EditorWindow inherits Window {
     changed formattable => { if !root.formattable { root.fonts-open = 0; } }
     function choose-colour(target: string) {
         if root.locked { root.read-only-notice = root.read-only; return; }
-        if target != "background" && !root.selection.shape && !(root.selection.table && (target == "ink" || target == "highlight")) && !(root.selection.line && target == "stroke") { return; }
+        if !(root.selection.library-icon && target == "fill") && target != "background" && !root.selection.shape && !(root.selection.table && (target == "ink" || target == "highlight")) && !(root.selection.line && target == "stroke") { return; }
         inline-input.tell();
         if root.writing-in == 0 || (target != "ink" && target != "highlight") { root.leave-text(); }
         TextFormat.prepare();
@@ -1226,18 +1226,20 @@ export component EditorWindow inherits Window {
     // The list of losses the user has seen.
     private property <string> agreed;
     callback load-source(string) -> int;
+    callback insert-media(int) -> string;
     callback insert-source(string, int) -> int;
     private property <int> source-count;
     private property <string> import-message;
     private property <string> import-label: root.source-count > 0
         ? (root.ui-rtl ? "أرقام الشرائح من 1 إلى " + root.source-count + " (مثال 1، 3-5 أو * للكل)" : "Slides 1–" + root.source-count + " (e.g. 1, 3-5 or * for all)")
+        : root.picking >= 8 ? (root.ui-rtl ? "مسار مجلد أو صور مفصولة بعلامة | (تُصغّر الصور الكبيرة)" : "Folder or photo paths separated by | (large photos resized)")
         : root.picking == 7 ? (root.ui-rtl ? "مسار المخطط التفصيلي DOCX أو TXT" : "Path to DOCX or TXT outline")
         : (root.ui-rtl ? "مسار العرض التقديمي PPTX" : "Path to PPTX presentation");
     function submit() {
         if root.update-installing { return; }
         if picking >= 5 {
             if root.locked { return; }
-            if picking != 7 && source-count == 0 {
+            if picking < 7 && source-count == 0 {
                 source-count = root.load-source(target.text);
                 if source-count > 0 {
                     target.text = "*";
@@ -1250,7 +1252,8 @@ export component EditorWindow inherits Window {
                     root.import-message = root.ui-rtl ? "عدد الشرائح المدرجة " + added : "Slides inserted " + added;
                     return;
                 }
-                root.import-message = root.ui-rtl ? "تعذّر الإدراج. تحقّق من الملف والأرقام وحدود العرض." : "Cannot insert. Check the file, slide numbers and deck limits.";
+                root.import-message = root.picking >= 8 ? (root.ui-rtl ? "تعذّر إنشاء الألبوم. تحقّق من الصور والمسار وحجم العرض." : "Cannot create album. Check photos, paths and deck size.")
+                    : root.ui-rtl ? "تعذّر الإدراج. تحقّق من الملف والأرقام وحدود العرض." : "Cannot insert. Check the file, slide numbers and deck limits.";
             }
             target.focus(); target.select-all();
             return;
@@ -1447,6 +1450,23 @@ export component EditorWindow inherits Window {
         { id: 110, ar: "صفوف الجدول بارتفاع واحد", en: "Equal row heights in the table", keys: "" },
         { id: 111, ar: "أعمدة الجدول بعرض واحد", en: "Equal column widths in the table", keys: "" },
         { id: 74, ar: root.white-page ? "صفحة داكنة" : "صفحة بيضاء", en: root.white-page ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
+        { id: 900, ar: "إدراج أيقونة: سهم للأمام", en: "Insert icon: Forward arrow", keys: "" },
+        { id: 901, ar: "إدراج أيقونة: لافتة اتجاه", en: "Insert icon: Direction sign", keys: "" },
+        { id: 902, ar: "إدراج أيقونة: علامة صح", en: "Insert icon: Check mark", keys: "" },
+        { id: 903, ar: "إدراج أيقونة: نجمة", en: "Insert icon: Star", keys: "" },
+        { id: 904, ar: "إدراج أيقونة: قلب", en: "Insert icon: Heart", keys: "" },
+        { id: 905, ar: "إدراج أيقونة: منزل", en: "Insert icon: Home", keys: "" },
+        { id: 906, ar: "إدراج أيقونة: تحذير", en: "Insert icon: Warning", keys: "" },
+        { id: 907, ar: "إدراج أيقونة: فقاعة كلام", en: "Insert icon: Speech bubble", keys: "" },
+        { id: 908, ar: "إدراج أيقونة: مخطط أعمدة", en: "Insert icon: Bar chart", keys: "" },
+        { id: 909, ar: "إدراج أيقونة: علم", en: "Insert icon: Flag", keys: "" },
+        { id: 910, ar: "إدراج لقطة شاشة", en: "Insert screenshot", keys: "" },
+        { id: 894, ar: "ألبوم صور: 1 لكل شريحة", en: "Photo album: 1 per slide", keys: "" },
+        { id: 895, ar: "ألبوم صور: 2 لكل شريحة", en: "Photo album: 2 per slide", keys: "" },
+        { id: 896, ar: "ألبوم صور: 4 لكل شريحة", en: "Photo album: 4 per slide", keys: "" },
+        { id: 897, ar: "ألبوم صور: 1 لكل شريحة مع تسميات", en: "Photo album: 1 per slide with captions", keys: "" },
+        { id: 898, ar: "ألبوم صور: 2 لكل شريحة مع تسميات", en: "Photo album: 2 per slide with captions", keys: "" },
+        { id: 899, ar: "ألبوم صور: 4 لكل شريحة مع تسميات", en: "Photo album: 4 per slide with captions", keys: "" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
         { id: 52, ar: "اقتصاص الصورة", en: "Crop picture", keys: "" },
@@ -1504,7 +1524,13 @@ export component EditorWindow inherits Window {
         if root.update-installing || root.modal { return; }
         if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
-        else if id >= 891 && id <= 893 {
+        else if id >= 900 && id <= 910 {
+            if root.locked || !root.flush() { return; }
+            root.import-message = "";
+            keys.focus();
+            root.import-message = root.insert-media(id);
+        }
+        else if id >= 891 && id <= 899 {
             if root.locked || !root.flush() { return; }
             root.import-message = "";
             root.picking = id - 886;
@@ -3490,7 +3516,7 @@ export component EditorWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.selection.shape || root.selection.table || root.selection.line: VerticalLayout {
+                                if root.selection.library-icon || root.selection.shape || root.selection.table || root.selection.line: VerticalLayout {
                                     spacing: 7px; padding-left: 14px; padding-right: 14px; padding-bottom: 14px;
                                     if root.selection.shape || root.selection.table: VerticalLayout {
                                         spacing: 7px;
@@ -3501,11 +3527,11 @@ export component EditorWindow inherits Window {
                                             colour: root.selection.highlight; listed: root.selection.mixed-highlight || highlights.listed; more => { root.choose-colour("highlight"); } }
                                         highlights := Swatches { marker: true; clearable: true; chosen: root.selection.highlight; mixed: root.selection.mixed-highlight; enabled: !root.locked; picked(c) => { root.colour-text(Paint.highlight, c); } }
                                     }
-                                    if root.selection.shape: VerticalLayout {
+                                    if root.selection.shape || root.selection.library-icon: VerticalLayout {
                                         spacing: 7px;
                                         ColourCaption { title: root.ui-rtl ? "التعبئة" : "Fill"; button: root.ui-rtl ? "لون تعبئة آخر" : "More fill colors"; enabled: !root.locked;
                                             colour: root.selection.fill; listed: fills.listed; more => { root.choose-colour("fill"); } }
-                                        fills := Swatches { clearable: true; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
+                                        fills := Swatches { clearable: !root.selection.library-icon; chosen: root.selection.fill; enabled: !root.locked; picked(c) => { root.paint(Paint.fill, c); } }
                                     }
                                     if root.selection.shape || root.selection.line: VerticalLayout {
                                         spacing: 7px;
@@ -3629,7 +3655,7 @@ export component EditorWindow inherits Window {
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.picking >= 5 && root.picking != 7 && root.source-count == 0 ? (root.ui-rtl ? "التالي" : "Next") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.picking >= 5 && root.picking < 7 && root.source-count == 0 ? (root.ui-rtl ? "التالي" : "Next") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { root.submit(); } }
                             }
                             Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
