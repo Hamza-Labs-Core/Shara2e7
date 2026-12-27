@@ -323,6 +323,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
+        assert_eq!(ui.get_palette().row_count(), 210);
         assert_eq!(ui.get_file_command_count(), 14);
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });

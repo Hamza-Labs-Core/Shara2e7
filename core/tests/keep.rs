@@ -97,7 +97,7 @@ fn smartart_uses_its_own_drawing_and_survives_an_adjacent_edit() {
     let drawing = "ppt/diagrams/drawing7.xml";
     parts.insert(
         data.into(),
-        br#"<dataModel><extLst><ext><dataModelExt relId="rId9"/></ext></extLst></dataModel>"#
+        br#"<dataModel><ptLst><pt><t><p><r><t>Director</t></r></p></t></pt><pt><t><p><r><t>Deputy</t></r></p></t></pt></ptLst><extLst><ext><dataModelExt relId="rId9"/></ext></extLst></dataModel>"#
             .to_vec(),
     );
     parts.insert(relationships.into(), br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="drawing7.xml"/></Relationships>"#.to_vec());
@@ -124,6 +124,26 @@ fn smartart_uses_its_own_drawing_and_survives_an_adjacent_edit() {
             ..
         }
     ));
+    assert!(differ(&parts, &save(&session)).is_empty());
+    let find = shara2e7_core::find::Find {
+        text: "Director".into(),
+        ..Default::default()
+    };
+    let hits = session.find(&find);
+    assert_eq!(hits.len(), 1);
+    let model_only = session.find(&shara2e7_core::find::Find {
+        text: "Deputy".into(),
+        ..Default::default()
+    });
+    assert_eq!(model_only.len(), 1);
+    assert_eq!(
+        session.read_only_area(&model_only[0]),
+        Some(session.slides()[0].elements[1].bounds)
+    );
+    let area = session.read_only_area(&hits[0]).unwrap();
+    assert!((area.x - 100.).abs() < 0.01 && (area.w - 200.).abs() < 0.01);
+    assert!(session.replace(&find, &hits[0], "Chief").is_err());
+    assert_eq!(session.replace_all(&find, "Chief").unwrap(), 0);
     assert!(differ(&parts, &save(&session)).is_empty());
     write_text(&mut session, 0, 0, "Changed title");
     let saved = save(&session);
@@ -1276,6 +1296,16 @@ fn outline_has_a_body_even_when_the_file_only_offers_a_title() {
 }
 
 #[test]
+fn default_slides_end_with_the_common_slide_data() {
+    let mut deck = blank();
+    for layout in [SlideLayoutKind::Blank, SlideLayoutKind::TitleAndContent] {
+        deck.apply_layout(&[0], layout, false).unwrap();
+        let parts = save(&deck);
+        assert!(text(&parts, "ppt/slides/slide1.xml").ends_with("</p:cSld></p:sld>"));
+    }
+}
+
+#[test]
 fn apply_named_layout_rebinds_existing_text_and_undo_restores_the_source() {
     let (mut parts, _) = only("layout");
     let path = "ppt/slideLayouts/slideLayout1.xml";
@@ -1446,4 +1476,45 @@ fn changing_layout_preserves_explicit_fills_and_follows_inherited_backgrounds() 
     assert_eq!(again.slides()[0].background, [0x12, 0x34, 0x56, 255]);
     assert_eq!(again.slides()[1].background_fill.as_ref(), Some(&fill));
     assert!(again.slides()[1].hide_master_graphics);
+}
+
+#[test]
+fn chart_labels_survive_mixed_replace_all() {
+    let (mut parts, _) = only("chart");
+    let key = "ppt/charts/chart1.xml";
+    let xml=String::from_utf8(parts[key].clone()).unwrap()
+        .replace("<c:ser>",r#"<c:ser><c:tx><c:v>Port</c:v></c:tx><c:cat><c:strRef><c:f>Port!A1</c:f><c:strCache><c:pt idx="0"><c:v>Port</c:v></c:pt></c:strCache></c:strRef></c:cat><c:dLbls><c:dLbl><c:tx><c:v>Port</c:v></c:tx></c:dLbl></c:dLbls>"#)
+        .replace("<c:catAx>","<c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>Po</a:t></a:r><a:r><a:t>rt</a:t></a:r></a:p></c:rich></c:tx></c:title>");
+    parts.insert(key.into(), xml.into_bytes());
+    let mut s = read(&parts);
+    s.set_slide_notes(0, "Port".into()).unwrap();
+    let find = shara2e7_core::find::Find {
+        text: "port".into(),
+        ..Default::default()
+    };
+    assert_eq!(s.find(&find).len(), 5);
+    assert_eq!(s.replace_all(&find, "Dock").unwrap(), 1);
+    let saved = save(&s);
+    assert_eq!(saved[key], parts[key]);
+    assert_eq!(read(&saved).find(&find).len(), 4);
+}
+
+#[test]
+fn a_flattened_slide_retains_the_original_text_position() {
+    let mut page = pages().into_iter().find(|p| p.name == "chart").unwrap();
+    page.objects += &shape(7, [80, 90, 200, 70], "", &samples::line("أَح\u{200f}مد"));
+    let parts = file(&[page]);
+    let deck = open(&zip_up(&parts)).unwrap();
+    let (mut s, flat) = DeckSession::import_apart(&deck, |_| Ok(samples::png(1))).unwrap();
+    assert!(flat);
+    let find = shara2e7_core::find::Find {
+        text: "احمد".into(),
+        ..Default::default()
+    };
+    let hits = s.find(&find);
+    assert_eq!(hits.len(), 1);
+    let b = s.read_only_area(&hits[0]).unwrap();
+    assert!((b.x - 80.).abs() < 0.1 && (b.y - 90.).abs() < 0.1);
+    assert_eq!(s.replace_all(&find, "new").unwrap(), 0);
+    assert_eq!(s.find(&find), hits);
 }

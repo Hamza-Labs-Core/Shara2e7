@@ -1101,6 +1101,68 @@ fn applying_a_layout_announces_the_change_without_adding_a_slide() {
 }
 
 #[test]
+fn format_painter_once_locked_and_clear() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    let shortcut = |key: SharedString| {
+        let keys = [Key::Control.into(), Key::Shift.into(), key];
+        for text in keys.iter().cloned() {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+        }
+        for text in keys.into_iter().rev() {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    for (x, text) in [(20., "Source"), (260., "First"), (500., "Second")] {
+        ui.invoke_action(Command::TextBox);
+        ui.invoke_text_changed(text.into());
+        ui.invoke_bounds(x, 30., 180., 80.);
+        ui.invoke_action(Command::Ltr);
+        if ui.get_selection().bold {
+            ui.invoke_action(Command::Bold);
+        }
+    }
+    ui.invoke_hit(60., 60.);
+    ui.invoke_action(Command::Bold);
+    ui.invoke_action(Command::Rtl);
+    ui.invoke_choose_part(0, 3);
+    shortcut("C".into());
+    assert!(ui.get_has_format() && !ui.get_painting());
+    ui.invoke_hit(300., 60.);
+    shortcut("V".into());
+    assert!(ui.get_selection().bold && !ui.get_selection().rtl);
+    assert!(!ui.get_has_format());
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_selection().bold);
+    ui.invoke_hit(60., 60.);
+    ui.invoke_action(Command::FormatPainter);
+    assert!(ui.get_painting());
+    ui.invoke_hit(300., 60.);
+    assert!(ui.get_selection().rtl && !ui.get_painting());
+    ui.invoke_action(Command::Undo);
+    ui.invoke_hit(60., 60.);
+    ui.invoke_action(Command::LockPainter);
+    for x in [300., 540.] {
+        ui.invoke_hit(x, 60.);
+        assert!(ui.get_selection().bold && ui.get_selection().rtl);
+        assert!(ui.get_painter_locked());
+    }
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+    assert!(!ui.get_has_format() && !ui.get_painting());
+    ui.invoke_action(Command::ClearFormatting);
+    assert!(!ui.get_selection().bold);
+    assert_eq!(ui.get_body(), "Second");
+    ui.invoke_action(Command::Undo);
+    assert!(ui.get_selection().bold);
+    ui.invoke_action(Command::Redo);
+    assert!(!ui.get_selection().bold);
+}
+
+#[test]
 fn presenter_remote_grid_and_number_shortcuts() {
     use slint::{
         Model,

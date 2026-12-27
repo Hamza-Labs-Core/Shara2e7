@@ -16,13 +16,13 @@ Titles and content move to matching positions. Extra text, pictures, tables and 
 
 ## Reuse slides from another presentation
 
-Select the slide to insert after. In **File**, choose **Reuse slides with source formatting** to keep the original look or **Reuse slides with current theme** to use the selected slide’s design. You can also press **Ctrl+K**, search for the command and press **Enter**.
+Select the slide to insert after. In **File**, choose **Reuse slides with source formatting** to keep the original look or **Reuse slides with current theme** to use the selected slide’s design. You can also press <kbd>Ctrl+K</kbd>, search for the command and press <kbd>Enter</kbd>.
 
-Enter the path to a PPTX file and press **Enter**. The next field gives the slide count. Leave `*` for all slides or type numbers and ranges such as `1, 3-5`. Press **Enter** to insert in source order or **Esc** to cancel. Pictures, speaker notes and text direction travel with the slides. Undo removes the entire import in one step.
+Enter the path to a PPTX file and press <kbd>Enter</kbd>. The next field gives the slide count. Leave `*` for all slides or type numbers and ranges such as `1, 3-5`. Press <kbd>Enter</kbd> to insert in source order or <kbd>Esc</kbd> to cancel. Pictures, speaker notes and text direction travel with the slides. Undo removes the entire import in one step.
 
 ## Insert slides from an outline
 
-Choose **File → Insert slides from outline**, enter the DOCX or UTF-8 TXT path and press **Enter**. In Word, use **Heading 1** for each slide title, **Heading 2** for bullets and **Heading 3** for nested bullets. Ordinary paragraphs become bullets. Explicit paragraph direction takes precedence.
+Choose **File → Insert slides from outline**, enter the DOCX or UTF-8 TXT path and press <kbd>Enter</kbd>. In Word, use **Heading 1** for each slide title, **Heading 2** for bullets and **Heading 3** for nested bullets. Ordinary paragraphs become bullets. Explicit paragraph direction takes precedence.
 
 In text files, start each title at the left margin. Indent bullets with one tab or four spaces per level. You can also use `# Title`, `## Point` and `### Detail`. The first nonblank line starts a slide. Arabic and English lines can appear together.
 
@@ -63,13 +63,15 @@ Press <kbd>Ctrl+F</kbd>, or click **Find** in the toolbar, and type. Shara2e7 lo
 - Click **Match case** or **Whole words only** to find less.
 - Press <kbd>Esc</kbd> to close the search.
 
-To replace text, press <kbd>Ctrl+H</kbd> and type the new text. **Replace** changes the place you are at and goes to the next one. **Replace all** changes every place in the presentation. One <kbd>Ctrl+Z</kbd> brings them all back. The new text keeps the look of the text it replaces.
+To replace text, press <kbd>Ctrl+H</kbd> and type the new text. **Replace** changes the place you are at and goes to the next one. **Replace all** changes every editable match. One <kbd>Ctrl+Z</kbd> brings them all back. The new text keeps the look of the text it replaces.
+
+Find also looks in chart titles and labels, SmartArt, and text or descriptions stored with pictures. For slides that opened as pictures, it uses the original file’s text. It cannot read letters from pixels. The bar identifies read-only results, and the highlight may cover the whole object or slide. **Replace** skips a read-only result and moves on. **Replace all** reports how many matches changed and how many it skipped. Notes remain editable.
 
 ### Arabic text
 
 The search finds a word however it is written: with or without vowel marks or stretched letters, and with any hamza on the alef. So **احمد** also finds **أحمد**. To find only the same spelling, click **Match Arabic marks and letter forms**.
 
-Text on a slide that opened as a picture is not found. The notes of that slide are. A phrase that goes across a line break is not found.
+A phrase that goes across a line break is not found.
 
 ## Grid
 
@@ -84,11 +86,11 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 
 ## Cross out a price or format a unit
 
-- Select the old price. Press **Ctrl+K**, type **Double strikethrough** and press **Enter**. Use **Strikethrough** to remove it.
+- Select the old price. Press <kbd>Ctrl+K</kbd>, type **Double strikethrough** and press <kbd>Enter</kbd>. Use **Strikethrough** to remove it.
 - For m², type m2, select the 2 and press **Ctrl+Shift+=**. For H₂O, select the 2 and choose **Subscript** in the command field.
 - Search for **underline** to choose a pattern, colour or width. **Words only underline** skips spaces. **Underline in text colour** restores the text colour.
 - **Display all caps** and **Display small caps** change how letters look. **Display original case** shows the spelling you typed.
-- Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use **Ctrl+Z** to undo and **Ctrl+Y** to redo.
+- Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use <kbd>Ctrl+Z</kbd> to undo and <kbd>Ctrl+Y</kbd> to redo.
 
 ## Slide numbers, dates and footers
 

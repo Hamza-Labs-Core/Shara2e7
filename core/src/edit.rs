@@ -38,6 +38,8 @@ pub use notes::{NoteFormat, NoteLine, NoteRun};
 mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
+mod painter;
+pub use painter::Formatting;
 mod part;
 pub mod paths;
 mod picture;
@@ -1151,6 +1153,8 @@ pub struct SlideElement {
     pub(crate) origin: Origin<ElementOrigin>,
     /// Colours and fonts by name are those of the presentation it comes from.
     pub(crate) keep_look: bool,
+    /// Search-only text travels with the object across copies and undo.
+    pub(crate) regions: Arc<[crate::find::Region]>,
     /// Index among the original ODP page children, or a master object.
     pub(crate) odp_node: Option<crate::odp::Object>,
 }
@@ -1568,6 +1572,7 @@ impl DeckSession {
         let mut held = vec![];
         let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
+        let mut search_room = MAX_DECK_TEXT_BYTES;
         if let crate::DeckSource::Pptx(src) = &deck.inner.source {
             session.first_number = src.first_number;
         }
@@ -1577,7 +1582,7 @@ impl DeckSession {
             let slide = deck.slide(i).context("missing slide")?;
             let kept = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) if source != crate::keep::Import::Objects => {
-                    src.kept(deck, i, &mut media, &mut remaining_text)?
+                    src.kept(deck, i, &mut media, &mut remaining_text, &mut search_room)?
                 }
                 _ => None,
             };
@@ -1626,12 +1631,15 @@ impl DeckSession {
             }
             let media_before_slide = media.clone();
             let native = match &deck.inner.source {
-                crate::DeckSource::Pptx(src) => src.editable(i, &mut media, &mut remaining_text)?,
+                crate::DeckSource::Pptx(src) => {
+                    src.editable(i, &mut media, &mut remaining_text, &mut search_room)?
+                }
                 crate::DeckSource::Odp(src) => src.editable(
                     i,
                     session.slides[i].clone(),
                     &mut media,
                     &mut remaining_text,
+                    &mut search_room,
                     raster,
                 )?,
                 _ => None,
@@ -1682,6 +1690,16 @@ impl DeckSession {
                         lock_ratio: true,
                     },
                 )?;
+                let el = &mut session.slides[i].elements[0];
+                el.regions = match &deck.inner.source {
+                    crate::DeckSource::Pptx(src) => {
+                        src.picture_regions(i, el.bounds, &mut search_room)
+                    }
+                    crate::DeckSource::Odp(src) => {
+                        src.picture_regions(i, el.bounds, &mut search_room)
+                    }
+                    _ => Default::default(),
+                };
             }
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
@@ -2248,6 +2266,7 @@ impl DeckSession {
                 group_info: vec![],
                 kind,
                 origin: Origin::default(),
+                regions: Default::default(),
                 odp_node: None,
                 keep_look: false,
                 binding: None,
@@ -2729,6 +2748,7 @@ impl DeckSession {
             info: Default::default(),
             group_info: vec![],
             origin: Origin::default(),
+            regions: Default::default(),
             odp_node: None,
             keep_look: false,
             binding: None,

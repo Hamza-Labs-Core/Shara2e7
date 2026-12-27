@@ -106,7 +106,13 @@ impl DeckSession {
         };
         let mut remaining = MAX_DECK_TEXT_BYTES;
         let mut slide = src
-            .kept(&deck, 0, &mut crate::ppt::Media::new(0), &mut remaining)?
+            .kept(
+                &deck,
+                0,
+                &mut crate::ppt::Media::new(0),
+                &mut remaining,
+                &mut 0,
+            )?
             .context("invalid layout")?
             .slide;
         // Outline import fills the first two text boxes of this preset.

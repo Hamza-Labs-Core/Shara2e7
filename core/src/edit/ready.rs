@@ -116,7 +116,7 @@ impl SlideElement {
     }
 
     /// Where a connector starts, or ends.
-    fn end(&self, end: usize) -> Point {
+    pub(crate) fn end(&self, end: usize) -> Point {
         let at = [(0., 0.), (self.bounds.w, self.bounds.h)][end];
         self.turned(at, false)
     }
@@ -369,6 +369,7 @@ impl DeckSession {
             group_info: vec![],
             text_frame: TextFrame::default(),
             origin: Origin::default(),
+            regions: Default::default(),
             odp_node: None,
             keep_look: false,
             binding: None,
