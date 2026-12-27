@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: MPL-2.0
+//! ODF presentation package and automatic styles.
+use super::*;
+use crate::edit::{Merged, ShapeKind};
+use roxmltree::{Document, Node};
+
+const MIME: &str = "application/vnd.oasis.opendocument.presentation";
+const NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink""#;
+fn length(px: f32) -> String {
+    format!("{:.5}cm", px * 2.54 / 96.)
+}
+fn rgb([r, g, b, _]: [u8; 4]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+fn direction(rtl: bool) -> &'static str {
+    if rtl { "rl-tb" } else { "lr-tb" }
+}
+
+#[derive(Default)]
+struct Writer {
+    styles: String,
+    prefix: String,
+    names: std::collections::HashMap<String, String>,
+    media: Parts,
+    entries: String,
+}
+
+impl Writer {
+    fn style(&mut self, family: &str, properties: String) -> String {
+        let key = format!("{family}:{properties}");
+        if let Some(name) = self.names.get(&key) {
+            return name.clone();
+        }
+        let name = format!("{}s{}", self.prefix, self.names.len());
+        write!(
+            self.styles,
+            r#"<style:style style:name="{name}" style:family="{family}">{properties}</style:style>"#
+        )
+        .unwrap();
+        self.names.insert(key, name.clone());
+        name
+    }
+    fn text(&mut self, out: &mut String, paras: &[TextParagraph]) {
+        for p in paras {
+            let align = match p.align {
+                TextAlign::Left => "left",
+                TextAlign::Right => "right",
+                TextAlign::Center => "center",
+                _ => "justify",
+            };
+            let style=self.style("paragraph",format!(r#"<style:paragraph-properties style:writing-mode="{}" fo:text-align="{align}"/>"#,direction(p.rtl)));
+            write!(out, r#"<text:p text:style-name="{style}">"#).unwrap();
+            for r in &p.runs {
+                let weight = if r.bold { "bold" } else { "normal" };
+                let italic = if r.italic { "italic" } else { "normal" };
+                let size = r.font_size * 0.75;
+                let mut extra = String::new();
+                if r.underline {
+                    extra.push_str(r#" style:text-underline-style="solid""#);
+                }
+                if r.strike {
+                    extra.push_str(r#" style:text-line-through-style="solid""#);
+                }
+                if let Some(font) = &r.font.latin {
+                    write!(extra, r#" fo:font-family="{}""#, escape(font)).unwrap();
+                }
+                if let Some(font) = &r.font.arabic {
+                    write!(extra, r#" style:font-family-complex="{}""#, escape(font)).unwrap();
+                }
+                let style=self.style("text",format!(r#"<style:text-properties fo:font-size="{size}pt" style:font-size-complex="{size}pt" fo:font-weight="{weight}" style:font-weight-complex="{weight}" fo:font-style="{italic}" style:font-style-complex="{italic}" fo:color="{}"{extra}/>"#,rgb(r.color)));
+                let text = escape(&r.text.replace('\u{b}', "\n"))
+                    .replace('\t', "<text:tab/>")
+                    .replace('\n', "<text:line-break/>")
+                    .replace("  ", "<text:s text:c=\"2\"/>");
+                write!(
+                    out,
+                    r#"<text:span text:style-name="{style}">{text}</text:span>"#
+                )
+                .unwrap();
+            }
+            out.push_str("</text:p>");
+        }
+    }
+    fn element(&mut self, out: &mut String, el: &SlideElement) {
+        let b = el.bounds;
+        let mut pos = format!(
+            r#"svg:width="{}" svg:height="{}""#,
+            length(b.w),
+            length(b.h)
+        );
+        if el.rotation_deg == 0. {
+            write!(pos, r#" svg:x="{}" svg:y="{}""#, length(b.x), length(b.y)).unwrap();
+        } else {
+            write!(
+                pos,
+                r#" draw:transform="translate({} {}) rotate({}) translate({} {})""#,
+                length(-b.w / 2.),
+                length(-b.h / 2.),
+                -el.rotation_deg.to_radians(),
+                length(b.x + b.w / 2.),
+                length(b.y + b.h / 2.)
+            )
+            .unwrap();
+        }
+        match &el.kind {
+            ElementKind::Shape {
+                shape,
+                fill,
+                stroke,
+                paragraphs,
+            } => {
+                let fill = fill.map_or_else(
+                    || r#"draw:fill="none""#.into(),
+                    |c| {
+                        format!(
+                            r#"draw:fill="solid" draw:fill-color="{}" draw:opacity="{}%""#,
+                            rgb(c),
+                            u32::from(c[3]) * 100 / 255
+                        )
+                    },
+                );
+                let stroke = stroke.map_or_else(
+                    || r#"draw:stroke="none""#.into(),
+                    |(c, w)| {
+                        format!(
+                            r#"draw:stroke="solid" svg:stroke-color="{}" svg:stroke-width="{}""#,
+                            rgb(c),
+                            length(w)
+                        )
+                    },
+                );
+                let style=self.style("graphic",format!(r#"<style:graphic-properties {fill} {stroke} draw:auto-grow-height="false"/>"#));
+                let tag = match shape {
+                    ShapeKind::TextBox => "frame",
+                    ShapeKind::Rect => "rect",
+                    ShapeKind::Ellipse => "ellipse",
+                    ShapeKind::Line => {
+                        write!(out,r#"<draw:line draw:style-name="{style}" svg:x1="{}" svg:y1="{}" svg:x2="{}" svg:y2="{}"/>"#,length(b.x),length(b.y),length(b.x+b.w),length(b.y+b.h)).unwrap();
+                        return;
+                    }
+                    _ => "custom-shape",
+                };
+                write!(out, r#"<draw:{tag} draw:style-name="{style}" {pos}>"#).unwrap();
+                if tag == "frame" {
+                    out.push_str("<draw:text-box>");
+                }
+                self.text(out, paragraphs);
+                if tag == "frame" {
+                    out.push_str("</draw:text-box>");
+                }
+                if tag == "custom-shape" {
+                    let kind = match shape {
+                        ShapeKind::RoundRect => "round-rectangle".into(),
+                        ShapeKind::Diamond => "diamond".into(),
+                        ShapeKind::Arrow => "right-arrow".into(),
+                        _ => format!("ooxml-{}", shape.ready().map_or("rect", |r| r.id())),
+                    };
+                    write!(out, r#"<draw:enhanced-geometry draw:type="{kind}"/>"#).unwrap();
+                }
+                write!(out, "</draw:{tag}>").unwrap();
+            }
+            ElementKind::Image {
+                format, bytes, alt, ..
+            } => {
+                let name = format!("Pictures/{}{}.{}", self.prefix, el.id, format.extension());
+                self.media.insert(name.clone(), bytes.clone());
+                write!(self.entries,r#"<manifest:file-entry manifest:full-path="{name}" manifest:media-type="{}"/>"#,format.media_type()).unwrap();
+                write!(out,r#"<draw:frame {pos}><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
+            }
+            ElementKind::Table {
+                rtl,
+                col_widths,
+                rows,
+                ..
+            } => {
+                let style = self.style(
+                    "table",
+                    format!(
+                        r#"<style:table-properties style:writing-mode="{}"/>"#,
+                        direction(*rtl)
+                    ),
+                );
+                write!(out,r#"<draw:frame {pos}><table:table table:name="Table{}" table:style-name="{style}">"#,el.id).unwrap();
+                for w in col_widths {
+                    let name = self.style(
+                        "table-column",
+                        format!(
+                            r#"<style:table-column-properties style:column-width="{}"/>"#,
+                            length(*w)
+                        ),
+                    );
+                    write!(out, r#"<table:table-column table:style-name="{name}"/>"#).unwrap();
+                }
+                for (i, row) in rows.iter().enumerate() {
+                    let name = self.style(
+                        "table-row",
+                        format!(
+                            r#"<style:table-row-properties style:row-height="{}"/>"#,
+                            length(row.height)
+                        ),
+                    );
+                    write!(out, r#"<table:table-row table:style-name="{name}">"#).unwrap();
+                    for (j, cell) in row.cells.iter().enumerate() {
+                        if cell.merged != Merged::No {
+                            out.push_str("<table:covered-table-cell/>");
+                            continue;
+                        }
+                        let cols = 1 + row.cells[j + 1..]
+                            .iter()
+                            .take_while(|c| c.merged == Merged::Before)
+                            .count();
+                        let lines = 1 + rows[i + 1..]
+                            .iter()
+                            .take_while(|r| r.cells[j].merged == Merged::Above)
+                            .count();
+                        let color = cell.fill.map_or_else(|| "transparent".into(), rgb);
+                        let name=self.style("table-cell",format!(r##"<style:table-cell-properties fo:background-color="{color}" fo:border="0.75pt solid #808080"/>"##));
+                        write!(out,r#"<table:table-cell table:style-name="{name}" table:number-columns-spanned="{cols}" table:number-rows-spanned="{lines}">"#).unwrap();
+                        self.text(out, &cell.paragraphs);
+                        out.push_str("</table:table-cell>");
+                    }
+                    out.push_str("</table:table-row>");
+                }
+                out.push_str("</table:table></draw:frame>");
+            }
+            ElementKind::Kept { .. } => {}
+        }
+    }
+}
+
+fn attr<'a>(node: Node<'a, '_>, key: &str) -> Option<&'a str> {
+    node.attributes()
+        .find(|a| a.name() == key)
+        .map(|a| a.value())
+}
+fn notes(out: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    out.push_str(r#"<presentation:notes><draw:frame presentation:class="notes" svg:x="2cm" svg:y="12cm" svg:width="17cm" svg:height="13cm"><draw:text-box>"#);
+    for line in text.split('\n') {
+        write!(out, "<text:p>{}</text:p>", escape(line)).unwrap();
+    }
+    out.push_str("</draw:text-box></draw:frame></presentation:notes>");
+}
+
+fn layout(deck: &DeckSession) -> String {
+    format!(
+        r#"<office:document-styles {NS} office:version="1.3"><office:styles/><office:automatic-styles><style:page-layout style:name="Layout"><style:page-layout-properties fo:page-width="{}" fo:page-height="{}" style:print-orientation="{}" fo:margin="0cm"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="Layout"/></office:master-styles></office:document-styles>"#,
+        length(deck.width()),
+        length(deck.height()),
+        if deck.width() >= deck.height() {
+            "landscape"
+        } else {
+            "portrait"
+        }
+    )
+}
+
+fn source_part<'a>(parts: &'a Parts, key: &str) -> Result<&'a str> {
+    Ok(std::str::from_utf8(
+        parts.get(key).map_or(&[][..], |v| v.as_ref()),
+    )?)
+}
+
+/// Save to ODP. Supply the original ODP and its matching editing snapshot
+/// together so unchanged page objects can stay in their native form.
+pub fn write_odp_bytes(
+    deck: &DeckSession,
+    original: Option<(&[u8], &[EditableSlide])>,
+) -> Result<Vec<u8>> {
+    let (mut parts, baseline) = match original {
+        Some((bytes, old)) => (crate::unpack(bytes, None, &crate::USUAL)?, old),
+        None => (Parts::new(), &[][..]),
+    };
+    let mut writer = Writer::default();
+    let source = source_part(&parts, "content.xml")?;
+    let doc = (!source.is_empty())
+        .then(|| Document::parse(source))
+        .transpose()?;
+    let mut namespaces = String::new();
+    let mut automatic = String::new();
+    let mut pages = vec![];
+    if let Some(doc) = &doc {
+        let root = doc.root_element();
+        for ns in root.namespaces() {
+            if let Some(name) = ns.name()
+                && !NS.contains(&format!("xmlns:{name}="))
+            {
+                write!(namespaces, r#" xmlns:{name}="{}""#, escape(ns.uri())).unwrap();
+            }
+        }
+        for node in root.children().filter(Node::is_element) {
+            match node.tag_name().name() {
+                "automatic-styles" => {
+                    for style in node.children().filter(Node::is_element) {
+                        automatic.push_str(&source[style.range()]);
+                    }
+                }
+                "body" => pages.extend(
+                    node.children()
+                        .filter(|n| n.tag_name().name() == "presentation")
+                        .flat_map(|n| n.children())
+                        .filter(|n| n.tag_name().name() == "page"),
+                ),
+                _ => {}
+            }
+        }
+    }
+    for i in 0.. {
+        let prefix = format!("Shr{i}_");
+        let media_prefix = format!("Pictures/{prefix}");
+        if !source.contains(&prefix) && !parts.keys().any(|k| k.starts_with(&media_prefix)) {
+            writer.prefix = prefix;
+            break;
+        }
+    }
+    let mut body = String::new();
+    for (index, slide) in deck.slides().iter().enumerate() {
+        let old = baseline
+            .iter()
+            .position(|s| s.id == slide.id)
+            .and_then(|i| pages.get(i).map(|n| (&baseline[i], *n)));
+        let keep = old.filter(|(before, _)| slide.elements.starts_with(&before.elements));
+        if let Some((before, page)) = keep
+            && before == slide
+        {
+            body.push_str(&source[page.range()]);
+            continue;
+        }
+        let rtl = slide.elements.iter().any(|el| match &el.kind {
+            ElementKind::Shape { paragraphs, .. } => paragraphs.iter().any(|p| p.rtl),
+            ElementKind::Table { rtl, .. } => *rtl,
+            _ => false,
+        });
+        let style = if let Some((before, page)) = keep
+            && before.background == slide.background
+        {
+            escape(attr(page, "style-name").unwrap_or(""))
+        } else {
+            writer.style("drawing-page",format!(r#"<style:drawing-page-properties draw:fill="solid" draw:fill-color="{}" style:writing-mode="{}"/>"#,rgb(slide.background),direction(rtl)))
+        };
+        let master = old
+            .and_then(|(_, p)| attr(p, "master-page-name"))
+            .or_else(|| pages.first().and_then(|p| attr(*p, "master-page-name")))
+            .unwrap_or("Default");
+        let name = old
+            .and_then(|(_, p)| attr(p, "name"))
+            .map_or_else(|| format!("Slide {}", index + 1), escape);
+        let visible = if slide.hidden { "hidden" } else { "visible" };
+        write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}" draw:style-name="{style}" presentation:visibility="{visible}">"#,escape(master)).unwrap();
+        let mut skip = 0;
+        let mut kept_notes = None;
+        if let Some((before, page)) = keep {
+            skip = before.elements.len();
+            for child in page.children().filter(Node::is_element) {
+                if child.tag_name().name() == "notes" {
+                    if before.notes == slide.notes {
+                        kept_notes = Some(&source[child.range()]);
+                    }
+                } else {
+                    body.push_str(&source[child.range()]);
+                }
+            }
+        }
+        for el in &slide.elements[skip..] {
+            writer.element(&mut body, el);
+        }
+        if let Some(xml) = kept_notes {
+            body.push_str(xml);
+        } else {
+            notes(&mut body, &slide.notes);
+        }
+        body.push_str("</draw:page>");
+    }
+    let fonts = doc
+        .as_ref()
+        .and_then(|d| {
+            d.root_element()
+                .children()
+                .find(|n| n.tag_name().name() == "font-face-decls")
+        })
+        .map_or("", |n| &source[n.range()]);
+    let content = format!(
+        r#"<office:document-content {NS}{namespaces} office:version="1.3">{fonts}<office:automatic-styles>{automatic}{}</office:automatic-styles><office:body><office:presentation>{body}</office:presentation></office:body></office:document-content>"#,
+        writer.styles
+    );
+    let manifest = source_part(&parts, "META-INF/manifest.xml")?;
+    let mut extra = String::new();
+    let mut manifest_ns = String::new();
+    if !manifest.is_empty() {
+        let doc = Document::parse(manifest)?;
+        for ns in doc.root_element().namespaces() {
+            if let Some(name) = ns.name()
+                && name != "manifest"
+            {
+                write!(manifest_ns, r#" xmlns:{name}="{}""#, escape(ns.uri())).unwrap();
+            }
+        }
+        for node in doc.root_element().children().filter(Node::is_element) {
+            if !matches!(
+                attr(node, "full-path"),
+                Some("/" | "content.xml" | "styles.xml" | "meta.xml")
+            ) {
+                extra.push_str(&manifest[node.range()]);
+            }
+        }
+    }
+    let manifest = format!(
+        r#"<manifest:manifest{manifest_ns} xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{MIME}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{extra}{}</manifest:manifest>"#,
+        writer.entries
+    );
+    Document::parse(&manifest)?;
+    parts.remove("mimetype");
+    parts.extend(writer.media);
+    parts.insert("content.xml".into(), content.into_bytes().into());
+    parts.insert("META-INF/manifest.xml".into(), manifest.into_bytes().into());
+    parts
+        .entry("styles.xml".into())
+        .or_insert_with(|| layout(deck).into_bytes().into());
+    parts.entry("meta.xml".into()).or_insert_with(||format!(r#"<office:document-meta {NS} office:version="1.3"><office:meta/></office:document-meta>"#).into_bytes().into());
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Stored)
+        .last_modified_time(zip::DateTime::default());
+    zip.start_file("mimetype", options)?;
+    zip.write_all(MIME.as_bytes())?;
+    let mut names = parts.keys().collect::<Vec<_>>();
+    names.sort_unstable();
+    for name in names {
+        zip.start_file(name.as_str(), options)?;
+        zip.write_all(&parts[name])?;
+    }
+    let bytes = zip.finish()?.into_inner();
+    let opened = crate::open(&bytes)?;
+    ensure!(
+        opened.len() == deck.slide_count()
+            && (0..opened.len()).all(|i| opened.slide(i).is_some_and(|slide| !slide.truncated)),
+        "incomplete ODP"
+    );
+    Ok(bytes)
+}

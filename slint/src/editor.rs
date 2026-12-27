@@ -120,6 +120,37 @@ struct State {
     copies: unsaved_copy::Copies,
 }
 
+fn preserved_notice(kinds: &[KeptKind], rtl: bool) -> String {
+    if kinds.is_empty() {
+        return String::new();
+    }
+    let names = kinds
+        .iter()
+        .map(|kind| {
+            let (en, ar) = match kind {
+                KeptKind::Chart => ("Chart", "مخطط بياني"),
+                KeptKind::Diagram => ("SmartArt", "SmartArt"),
+                KeptKind::Ole => ("OLE object", "كائن OLE"),
+                KeptKind::Model => ("3D model", "نموذج ثلاثي الأبعاد"),
+                KeptKind::Media => ("Audio or video", "صوت أو فيديو"),
+                KeptKind::Picture => ("Picture", "صورة"),
+                KeptKind::Group => ("Group", "مجموعة"),
+                KeptKind::Ink => ("Ink", "رسم بالقلم"),
+                KeptKind::Object => ("Embedded object", "عنصر مضمن"),
+                KeptKind::Connector => ("Connector", "رابط بين العناصر"),
+                KeptKind::Outline => ("Shape outline", "محيط الشكل"),
+                KeptKind::Effect => ("Visual effect", "تأثير مرئي"),
+            };
+            if rtl { ar } else { en }
+        })
+        .collect::<Vec<_>>();
+    if rtl {
+        format!("محتوى للقراءة فقط: {}", names.join("، "))
+    } else {
+        format!("Read-only content: {}", names.join(", "))
+    }
+}
+
 fn color([r, g, b, a]: [u8; 4]) -> Color {
     Color::from_argb_u8(a, r, g, b)
 }
@@ -341,6 +372,24 @@ impl State {
         ui.set_can_undo(self.deck.can_undo());
         ui.set_can_redo(self.deck.can_redo());
         ui.set_slide_hidden(self.current().hidden);
+        let mut preserved = Vec::new();
+        for el in &self.current().elements {
+            for what in el.read_only_content() {
+                if !preserved.contains(&what) {
+                    preserved.push(what);
+                }
+            }
+        }
+        let notice = preserved_notice(&preserved, false);
+        if ui.get_preserved_en().as_str() != notice {
+            tracing::debug!(
+                slide = self.index,
+                kinds = preserved.len(),
+                "read-only content changed"
+            );
+            ui.set_preserved_en(notice.into());
+            ui.set_preserved_ar(preserved_notice(&preserved, true).into());
+        }
         let comments = self.deck.comment_count(self.index) as i32;
         if ui.get_comment_count() != comments {
             tracing::debug!(slide = self.index, comments, "slide comment count changed");
@@ -354,7 +403,7 @@ impl State {
             ..Default::default()
         };
         let mut text = String::new();
-        let mut description = "";
+
         if self.chosen.len() > 1 {
             self.describe_several(&mut s);
         } else if let Ok(el) = self.element() {
@@ -382,7 +431,6 @@ impl State {
                         .map(|cell| &cell.paragraphs)
                 }
                 ElementKind::Image {
-                    alt,
                     bytes,
                     crop,
                     effects,
@@ -412,7 +460,6 @@ impl State {
                     let crop = crop.seen(flip);
                     (s.crop_left, s.crop_top) = (crop.left, crop.top);
                     (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
-                    description = alt;
                     None
                 }
                 ElementKind::Kept { what, name, .. } => {
@@ -423,6 +470,9 @@ impl State {
                     s.kept = match what {
                         KeptKind::Chart => Kept::Chart,
                         KeptKind::Diagram => Kept::Diagram,
+                        KeptKind::Model => Kept::Model,
+                        KeptKind::Ole => Kept::Ole,
+                        KeptKind::Outline | KeptKind::Effect => Kept::Object,
                         KeptKind::Media => Kept::Media,
                         KeptKind::Connector => Kept::Connector,
                         KeptKind::Picture => Kept::Picture,
@@ -441,7 +491,15 @@ impl State {
             }
         }
         ui.set_body(text.into());
-        ui.set_description(description.into());
+        let info = self.current().object_info(&self.chosen).unwrap_or_default();
+        ui.set_object_name(info.name.unwrap_or_default().into());
+        let first = info.description.chars().find(|c| c.is_alphabetic());
+        ui.set_description_rtl(first.map_or_else(
+            || ui.get_ui_rtl(),
+            |c| shara2e7_core::proofing::has_arabic(&c.to_string()),
+        ));
+        ui.set_description(info.description.into());
+        ui.set_decorative(info.decorative);
         s.flippable = self.current().can_flip(&self.chosen);
         if let (Some(lead), slide) = (self.lead, self.current()) {
             let fits = |sides| slide.can_match(&self.chosen, lead, sides);
@@ -892,15 +950,13 @@ impl State {
         rtl: bool,
     ) -> std::result::Result<Option<Refused>, SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
-            tracing::warn!(
-                path = %path.display(),
-                "refusing to save presentation inside managed installation directory"
-            );
+            tracing::warn!("refusing to save presentation inside managed installation directory");
             return Err(SaveFailure::InsideInstallDir);
         }
-        if !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
+        if (export || !saving::odp(path))
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
         {
             return Err(SaveFailure::Other);
         }
@@ -919,7 +975,7 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let (bytes, retained) = self.packed().map_err(|_| SaveFailure::Other)?;
+        let (bytes, retained) = self.packed(path).map_err(|_| SaveFailure::Other)?;
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }
@@ -1461,6 +1517,33 @@ fn editor_internal(
     bind!(on_angle, true, |s, ui, angle| {
         let id = s.element()?.id;
         s.deck.rotate_element(s.index, id, angle)
+    });
+    bind!(on_rename_object, false, |s, ui, name| {
+        let mut info = s
+            .current()
+            .object_info(&s.chosen)
+            .context("choose one object")?;
+        info.name = Some(name.to_string());
+        tracing::debug!("editing object name");
+        s.deck.set_object_info(s.index, &s.chosen, info)
+    });
+    bind!(on_describe, false, |s, ui, text| {
+        let mut info = s
+            .current()
+            .object_info(&s.chosen)
+            .context("choose one object")?;
+        info.description = text.to_string();
+        tracing::debug!("editing object description");
+        s.deck.set_object_info(s.index, &s.chosen, info)
+    });
+    bind!(on_mark_decorative, false, |s, ui, marked| {
+        let mut info = s
+            .current()
+            .object_info(&s.chosen)
+            .context("choose one object")?;
+        info.decorative = marked;
+        tracing::debug!(marked, "editing decorative status");
+        s.deck.set_object_info(s.index, &s.chosen, info)
     });
     bind!(on_format_notes, false, |s, ui, key, anchor, caret| {
         use shara2e7_core::edit::NoteFormat;

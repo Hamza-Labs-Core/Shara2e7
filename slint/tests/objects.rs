@@ -680,3 +680,35 @@ fn keyboard_selects_siblings_and_returns_to_the_group() {
     assert_eq!(ui.get_selection().group_depth, 0);
     near(ui.get_selection().w, 600.);
 }
+
+#[test]
+fn keyboard_and_inspector_describe_one_group_or_object() {
+    let ui = window(&Memory::default());
+    three(&ui);
+    ctrl(&ui, "a");
+    ctrl(&ui, "g");
+    press(&ui, &[Key::F8.into()]);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    assert!(ui.get_inspector_open());
+    press(&ui, &["A".into()]);
+    assert_eq!(ui.get_object_name(), "A");
+    ui.invoke_describe("١٢ سفينة".into());
+    assert!(ui.get_description_rtl());
+    ui.invoke_mark_decorative(true);
+    assert!(ui.get_decorative());
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_decorative());
+    ui.invoke_action(Command::Redo);
+    assert!(ui.get_decorative());
+    ui.invoke_focus_canvas();
+    ui.invoke_hit(150., 130.);
+    ui.invoke_settle(150., 130.);
+    assert!(ui.get_object_name().is_empty());
+    ui.set_ui_rtl(true);
+    ui.invoke_describe("Boats في الميناء".into());
+    assert!(!ui.get_description_rtl());
+    ui.invoke_hit(900., 500.);
+    ui.invoke_hit(150., 130.);
+    assert_eq!(ui.get_object_name(), "A");
+    assert_eq!(ui.get_description(), "١٢ سفينة");
+}

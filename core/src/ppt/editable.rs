@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Convert supported DrawingML objects and layout placeholders for authoring.
-//! Use the viewer raster for artwork that cannot be expressed by DeckSession.
+//! The object-only fallback runs after XML preservation is unavailable.
+//! Its budget checks also cover preserved slides with missing design parts.
 use super::*;
 use crate::edit::{
     Crop, EditableSlide, ElementKind, Flip, ImageFormat, MAX_ALT_TEXT_BYTES,
@@ -1023,6 +1024,8 @@ impl PptxSource {
                 (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
+                info: crate::edit::ObjectInfo::for_element(n, &kind),
+                group_info: crate::edit::ObjectInfo::parents(n, &groups, slide.elements.last()),
                 footer: chain
                     .into_iter()
                     .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),

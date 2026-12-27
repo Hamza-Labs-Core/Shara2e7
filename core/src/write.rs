@@ -24,6 +24,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+mod odp;
+pub use odp::write_odp_bytes;
+
 /// Say on the slide's own element whether the show skips it.
 fn with_visibility(xml: &str, hidden: bool) -> Option<String> {
     let doc = roxmltree::Document::parse(xml).ok()?;
@@ -707,6 +710,19 @@ pub(crate) fn append_element_xml(
     };
     rot_attr.push_str(&flip_attrs(el.flip));
 
+    let info = el.object_info();
+    let nv = info.xml(
+        shape_id as u32,
+        match &el.kind {
+            ElementKind::Shape { .. } => "Shape",
+            ElementKind::Image { .. } => "Image",
+            ElementKind::Table { .. } => "Table",
+            ElementKind::Kept { .. } => "Connector",
+        },
+    );
+    if info.decorative {
+        *nodes += 3;
+    }
     match &el.kind {
         ElementKind::Shape {
             shape,
@@ -717,13 +733,13 @@ pub(crate) fn append_element_xml(
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
-            let nv = el.footer.map_or_else(
+            let placeholder = el.footer.map_or_else(
                 || "<p:nvPr/>".to_owned(),
                 |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
             );
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Shape {shape_id}"/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr>{nv}<p:cNvSpPr/>{placeholder}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
@@ -765,7 +781,7 @@ pub(crate) fn append_element_xml(
             let props = table_properties(style, *rtl);
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
@@ -801,7 +817,6 @@ pub(crate) fn append_element_xml(
             out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         }
         ElementKind::Image {
-            alt,
             crop,
             effects,
             lock_ratio,
@@ -809,11 +824,6 @@ pub(crate) fn append_element_xml(
         } => {
             if let Some(blip) = image_blip {
                 *nodes = nodes.saturating_add(18);
-                let _ = write!(
-                    out,
-                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image {shape_id}" descr=""#
-                );
-                out.push_str(&escape(alt));
                 let locks = if *lock_ratio {
                     r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>"#
                 } else {
@@ -830,7 +840,7 @@ pub(crate) fn append_element_xml(
                 };
                 let _ = write!(
                     out,
-                    r#""/>{locks}<p:nvPr/></p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
+                    r#"<p:pic><p:nvPicPr>{nv}{locks}<p:nvPr/></p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
                 );
             }
         }
@@ -844,7 +854,7 @@ pub(crate) fn append_element_xml(
                 .xml();
             let _ = write!(
                 out,
-                r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="{shape_id}" name="Connector {shape_id}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:cxnSp><p:nvCxnSpPr>{nv}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
             );
             if let Some((color, width)) = stroke {
                 let _ = write!(out, r#"<a:ln w="{}"><a:solidFill>"#, line_width(*width));
@@ -1207,7 +1217,7 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    fn tiny_png() -> Vec<u8> {
+    pub(super) fn tiny_png() -> Vec<u8> {
         let mut buf = Vec::new();
         {
             let mut enc = png::Encoder::new(&mut buf, 2, 2);
@@ -1586,5 +1596,109 @@ fn preserve_slide_package_when_changing_background() {
         } else {
             assert_eq!(a, b, "{name}");
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "bundled-fonts", not(target_arch = "wasm32"))))]
+mod odp_tests {
+    use super::*;
+    use crate::edit::{ShapeKind, SlideAspect};
+    use std::io::Read;
+
+    #[test]
+    fn odp_round_trip_and_preservation() {
+        #[cfg(not(feature = "bundled-fonts"))]
+        common::register_test_font();
+        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        deck.add_element(
+            0,
+            crate::Box2::new(20., 30., 400., 100.),
+            ElementKind::Shape {
+                shape: ShapeKind::Rect,
+                fill: Some([20, 40, 80, 255]),
+                stroke: None,
+                paragraphs: vec![TextParagraph::plain("مرحبا & أهلا", 32., true)],
+            },
+        )
+        .unwrap();
+        use crate::edit::{ImageFormat, TableCell, TableRow};
+        deck.add_element(
+            0,
+            crate::Box2::new(40., 180., 400., 50.),
+            ElementKind::Table {
+                rtl: true,
+                col_widths: vec![200., 200.],
+                style: Default::default(),
+                rows: vec![TableRow {
+                    origin: Default::default(),
+                    height: 50.,
+                    cells: vec![
+                        TableCell::text("القيمة", true),
+                        TableCell::text("10", false),
+                    ],
+                }],
+            },
+        )
+        .unwrap();
+        deck.add_element(
+            0,
+            crate::Box2::new(520., 320., 80., 80.),
+            ElementKind::Image {
+                format: ImageFormat::Png,
+                bytes: tests::tiny_png().into(),
+                alt: "sample".into(),
+                crop: Default::default(),
+                effects: Default::default(),
+                lock_ratio: true,
+            },
+        )
+        .unwrap();
+        deck.set_slide_notes(0, "one & two".into()).unwrap();
+        let bytes = write_odp_bytes(&deck, None).unwrap();
+        let mut z = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut first = z.by_index(0).unwrap();
+        assert_eq!(first.name().unwrap().as_ref(), "mimetype");
+        assert_eq!(first.compression(), CompressionMethod::Stored);
+        let mut mime = String::new();
+        first.read_to_string(&mut mime).unwrap();
+        assert_eq!(mime, "application/vnd.oasis.opendocument.presentation");
+        drop(first);
+        for part in [
+            "content.xml",
+            "styles.xml",
+            "meta.xml",
+            "META-INF/manifest.xml",
+        ] {
+            let mut xml = String::new();
+            z.by_name(part).unwrap().read_to_string(&mut xml).unwrap();
+            roxmltree::Document::parse(&xml).unwrap();
+            if part == "content.xml" {
+                assert!(xml.contains("مرحبا &amp; أهلا") && xml.contains("القيمة"));
+                assert!(xml.contains("<draw:image") && xml.contains("<table:table "));
+                assert!(xml.matches("style:writing-mode=\"rl-tb\"").count() >= 2);
+            }
+        }
+        let slide = crate::open(&bytes).unwrap().slide(0).unwrap();
+        assert_eq!(slide.notes, "one & two");
+        assert!(!slide.truncated && !slide.page.items.is_empty());
+        let mut z = ZipWriter::new_append(Cursor::new(bytes)).unwrap();
+        z.start_file("custom/opaque", SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"opaque").unwrap();
+        let input = z.finish().unwrap().into_inner();
+        let old = deck.slides().to_vec();
+        deck.set_slide_notes(0, "changed".into()).unwrap();
+        let saved = write_odp_bytes(&deck, Some((&input, &old))).unwrap();
+        assert_eq!(
+            crate::open(&saved).unwrap().slide(0).unwrap().notes,
+            "changed"
+        );
+        let mut z = ZipArchive::new(Cursor::new(saved)).unwrap();
+        let mut data = Vec::new();
+        z.by_name("custom/opaque")
+            .unwrap()
+            .read_to_end(&mut data)
+            .unwrap();
+        assert_eq!(data, b"opaque");
     }
 }

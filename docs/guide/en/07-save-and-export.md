@@ -1,12 +1,12 @@
 # Save and export
 
-Shara2e7 saves PowerPoint files only, as `.pptx`. When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint (`.pptx`) and OpenDocument presentations (`.odp`). When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Save
 
 Press <kbd>Ctrl+S</kbd>, or click **Save** in the title bar. Shara2e7 writes to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
 
-A new presentation has no file yet, and an OpenDocument file cannot be saved in its own format. For these, Shara2e7 asks where to save, as in [Save as](07-save-and-export.md#save-as).
+For a new presentation, choose a location with **Save as**. Ctrl+S saves an opened OpenDocument presentation in its original format.
 
 A question opens first in these cases:
 
@@ -23,11 +23,11 @@ If the file cannot be replaced, a message says why. It can be read-only, open in
 2. The window of your system for saving files appears. It suggests the name and folder of the open file. For a new presentation, it suggests `Presentation.pptx` in the folder you used last.
 3. Choose the name and folder, then save.
 
-If a file of that name is there, your system asks before it is replaced. If you leave out `.pptx`, it is added.
+For LibreOffice Impress, choose **OpenDocument Presentation** and use a name ending in `.odp`. Review the list of features that may be lost, such as animations or picture effects. Press Escape to cancel or confirm to save. Arabic paragraphs keep their right-to-left direction.
 
 After a save, the name in the title bar is the name of the new file, and <kbd>Ctrl+S</kbd> saves there.
 
-Some Linux desktops have no such window. There, a box asks for the path. Type a name that ends in `.pptx` and is not taken yet: the box never replaces a file.
+Some Linux desktops have no such window. There, a box asks for the path. Type a name that ends in `.pptx` or `.odp` and is not taken yet: the box never replaces a file.
 
 ## If a save was cut short
 
@@ -95,7 +95,7 @@ These are lost:
 - **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
 - **Slides that opened as pictures.** They are saved as pictures. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
-A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", and every OpenDocument file, loses more: its design, animations and comments, for example.
+A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design, animations and comments, for example.
 
 When something is lost, Shara2e7 says so before it saves or exports, with the slides it is on. Keep the original file if you need any of it.
 
