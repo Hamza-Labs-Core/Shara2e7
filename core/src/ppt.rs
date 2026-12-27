@@ -4,6 +4,7 @@ use crate::edit::Ready;
 use crate::line_ends::{Line, connect};
 use paint::{Theme, connector, shape};
 use text_frame::{TextFrame, Turn};
+mod clips;
 mod editable;
 pub(crate) mod effects;
 mod headings;
@@ -620,6 +621,32 @@ fn read_ink(
     crate::edit::ink::read(doc.root_element(), &mut budget.points)
 }
 
+/// What a show can move, reveal or click as one object. Ink and equations are
+/// in alternate content, but are objects like any other.
+fn show_object(
+    n: N,
+    bounds: Box2,
+    angle: f32,
+    items: std::ops::Range<usize>,
+    [paragraphs, runs]: [std::ops::Range<usize>; 2],
+) -> Option<crate::motion::ShapeItems> {
+    let info = n.descendants().find(|v| v.tag() == "cNvPr")?;
+    Some(crate::motion::ShapeItems {
+        id: info.a("id").parse().ok()?,
+        name: info.a("name").chars().take(256).collect(),
+        creation: info
+            .find("creationId")
+            .attribute("id")
+            .filter(|v| !v.is_empty() && v.len() <= 64)
+            .map(str::to_owned),
+        bounds,
+        angle,
+        items,
+        paragraphs,
+        runs,
+    })
+}
+
 struct ContextP<'a> {
     position: usize,
     count: usize,
@@ -830,9 +857,9 @@ impl ContextP<'_> {
                         across: xf.yes("flipH"),
                         down: xf.yes("flipV"),
                     };
-                    for stroke in
-                        crate::edit::ink::placed(&ink, b, xf.num("rot", 0.) / 60000., flip)
-                    {
+                    let angle = xf.num("rot", 0.) / 60000.;
+                    let start = s.page.items.len();
+                    for stroke in crate::edit::ink::placed(&ink, b, angle, flip) {
                         let mut path = PathBuilder::new();
                         let (x, y) = stroke.points[0];
                         path.move_to(x, y);
@@ -857,6 +884,12 @@ impl ContextP<'_> {
                                 }),
                             }));
                         }
+                    }
+                    if !background && depth == 0 {
+                        let none = [s.paragraphs.len(), s.runs.len()].map(|at| at..at);
+                        let items = start..s.page.items.len();
+                        s.shape_items
+                            .extend(show_object(part, b, angle, items, none));
                     }
                     continue;
                 }
@@ -955,6 +988,8 @@ impl ContextP<'_> {
             let link_start = s.page.links.len();
             let jump_start = s.jumps.len();
             let line_start = s.lines.len();
+            let first_para = s.paragraphs.len();
+            let first_run = s.runs.len();
             let mut text_start = None;
             let (cx, cy) = b.center();
             let mut tr = Transform::from_rotate_at(xf.num("rot", 0.) / 60000., cx, cy);
@@ -1075,7 +1110,11 @@ impl ContextP<'_> {
                         && let Some(data) = crate::chart::Chart::ppt(self.parts, path, self.theme)
                     {
                         data.draw(s, b, budget)?;
-                    } else if let Some(reference) = media {
+                    } else if let Some(reference) = media
+                        && !(n.tag() == "pic"
+                            && n.child("blipFill").is_element()
+                            && matches!(reference, "videoFile" | "audioFile" | "media"))
+                    {
                         s.page.items.push(Item::Placeholder {
                             bounds: b,
                             reference: reference.into(),
@@ -1246,13 +1285,12 @@ impl ContextP<'_> {
                 }
             }
             if !background
-                && depth == 0
-                && let Some(id) = n
-                    .descendants()
-                    .find(|v| v.tag() == "cNvPr")
-                    .and_then(|v| v.attribute("id")?.parse().ok())
+                && (depth == 0 || (depth == 1 && matches!(tree.tag(), "Choice" | "Fallback")))
             {
-                s.shape_items.push((id, start..s.page.items.len()));
+                let text = [first_para..s.paragraphs.len(), first_run..s.runs.len()];
+                let items = start..s.page.items.len();
+                let angle = xf.num("rot", 0.) / 60000.;
+                s.shape_items.extend(show_object(n, b, angle, items, text));
             }
         }
         Ok(())

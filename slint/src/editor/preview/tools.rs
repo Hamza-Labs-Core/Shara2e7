@@ -81,6 +81,10 @@ impl Tools {
         win.set_show_view(self.view.clone());
     }
 
+    pub(super) fn drawing(&self) -> bool {
+        matches!(self.view.tool.as_str(), "i" | "h" | "e" | "x")
+    }
+
     pub(super) fn browsing(&self) -> bool {
         self.grid.is_some() || self.view.blank != 0 || !self.digits.is_empty()
     }
@@ -430,8 +434,7 @@ impl Show {
         let tools = &mut self.tools;
         let key = key.to_ascii_lowercase();
         let index = self.index;
-        let drawing = matches!(tools.view.tool.as_str(), "i" | "h" | "e" | "x");
-        if drawing
+        if tools.drawing()
             && tools.view.blank == 0
             && (key == " " || horizontal != 0 || is(Key::DownArrow) || is(Key::UpArrow))
         {

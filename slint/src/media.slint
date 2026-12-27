@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MPL-2.0
+import { Button, Slider } from "std-widgets.slint";
+
+export struct MediaForm {
+    start: string, end: string, fade-in: string, fade-out: string,
+    volume: string, automatic: bool, looping: bool, across: bool,
+    hide: bool, bookmarks: string, muted: bool, remove-captions: bool,
+    first-frame: bool,
+}
+
+export struct ClipView {
+    active: bool, playing: bool, muted: bool, volume: float, progress: float,
+    frame: image, left: float, top: float, w: float, h: float,
+    caption: string, status: string, time: string, rtl: bool,
+}
+
+export component MediaLayer inherits Rectangle {
+    in property <ClipView> media;
+    clip: true;
+    if root.media.frame.width > 0: Image {
+        x: parent.width * root.media.left; y: parent.height * root.media.top;
+        width: parent.width * root.media.w; height: parent.height * root.media.h;
+        source: root.media.frame; image-fit: fill;
+    }
+    if root.media.caption != "": Rectangle {
+        background: #000c; border-radius: 5px;
+        width: parent.width * 0.88; x: parent.width * 0.06;
+        height: min(parent.height * 0.45, words.preferred-height + 10px);
+        y: parent.height * 0.94 - self.height;
+        clip: true;
+        words := Text {
+            x: 6px; width: parent.width - 12px; height: parent.height;
+            color: white; text: root.media.caption; wrap: word-wrap;
+            horizontal-alignment: center; vertical-alignment: center;
+            font-size: clamp(root.height * 0.05, 14px, 48px);
+            accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+        }
+    }
+    Text { text: root.media.status; color: transparent; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; }
+}
+
+export component MediaBar inherits Rectangle {
+    in property <ClipView> media;
+    callback action(string, float);
+    background: #16191e; border-radius: 6px;
+    height: 66px;
+    VerticalLayout {
+        padding: 4px; spacing: 2px;
+        HorizontalLayout {
+            spacing: 4px;
+            Button { text: root.media.playing ? (root.media.rtl ? "إيقاف مؤقت" : "Pause") : (root.media.rtl ? "تشغيل" : "Play"); clicked => { root.action("v",0); } }
+            Slider {
+                horizontal-stretch: 2; minimum: 0; maximum: 1; value: root.media.progress;
+                accessible-label: root.media.rtl ? "موضع التشغيل" : "Playback position";
+                changed(v) => { root.action("seek",v); }
+            }
+            Button { text: root.media.muted ? (root.media.rtl ? "إلغاء الكتم" : "Unmute") : (root.media.rtl ? "كتم" : "Mute"); clicked => { root.action("m",0); } }
+            Slider {
+                width: 82px; minimum: 0; maximum: 100; value: root.media.volume;
+                accessible-label: root.media.rtl ? "مستوى الصوت" : "Volume";
+                changed(v) => { root.action("volume",v); }
+            }
+            Button { text: root.media.rtl ? "إيقاف" : "Stop"; clicked => { root.action("stop",0); } }
+        }
+        HorizontalLayout {
+            height: 20px; spacing: 10px;
+            Text { text: root.media.time; color: white; font-size: 12px; }
+            Text { text: root.media.status; color: white; font-size: 12px; overflow: elide; horizontal-stretch: 1; horizontal-alignment: root.media.rtl ? right : left; }
+        }
+    }
+}

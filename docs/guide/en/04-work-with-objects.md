@@ -65,6 +65,22 @@ Some shapes have yellow handles that change their form, such as how round a corn
 
 An arrow keeps its direction when you work in Arabic. To turn it around, [flip it](04-work-with-objects.md#flip-objects).
 
+## Insert video or sound
+
+1. Choose **Video or sound** in **More**, or run **Insert video or sound** from the command field.
+2. Choose a local MP4, WebM, animated GIF, WAV, MP3, OGG, FLAC or M4A file. You can also type its path. Each clip can be up to 16 MiB. Pictures, captions and clips together have 24 MiB per presentation.
+3. Set **Start** and **End** in milliseconds from the beginning of the original file. For a five-second clip, enter 1200 and 4100 to play 2.9 seconds. Leave the end empty to use the rest. The original stays intact.
+4. Enter the sound fade times in milliseconds and the volume as a percentage. Choose **Start automatically** to play on entry. Otherwise click the poster during the show. You can loop the trimmed range until stopped, continue the sound across slides or hide the icon during the show.
+5. Choose a poster picture or use the first frame at the start of the trim. Choose **Apply** or press <kbd>Ctrl+Enter</kbd>. Press <kbd>Esc</kbd> to cancel.
+
+Select the poster to move or resize it and add alt text. Choose **Trim, captions and playback** in the inspector to change settings later. Press <kbd>V</kbd> on the canvas to preview or pause.
+
+### Captions and bookmarks
+
+Choose **Choose captions** and a UTF-8 WebVTT or SRT file up to 256 KiB. Times refer to the original clip. Arabic lines read from right to left, even with an English interface. To clear the track, select **Remove captions** and apply.
+
+Enter bookmark times and labels separated by a vertical bar, for example 2000=Introduction | 8000=Results. Press <kbd>F</kbd> to move to the next bookmark in the selected range.
+
 ## Insert a picture
 
 - In the **More** row, click **Picture** and choose a file.

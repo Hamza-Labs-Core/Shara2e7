@@ -29,6 +29,8 @@ Run `shara2e7` for a blank deck or `shara2e7 FILE` to open one. `edit` and `--ed
 
 Use **+ Slide** to choose a layout. Select an object to edit its geometry, text and colors. Drag it to move, drag an edge or corner to resize, and double-click a shape to type on the slide. Select a table cell to change its text in the inspector. Press **Esc** to finish inline editing. **Ctrl+Z**, **Ctrl+Y** and **Ctrl+Shift+Z** step through history. Use **F5** to present the current unsaved deck or **Shift+F5** to start at the current slide. Hidden slides are skipped, and remain available in the editor. The editor shows the current slide, notes and next visible slide. The audience window opens fullscreen on another monitor when available and stays movable on a single monitor.
 
+Choose **Video or sound** in **More** to embed a local clip. Select it and use **Trim, captions and playback** to set a range, poster, bookmarks and subtitles. Press **V** to play or pause. The desktop app looks for ffprobe, ffmpeg and ffplay on the system path. It never downloads a decoder or follows a media URL.
+
 To add a picture, use **Picture** in the **More** toolbar, drag a file onto the window, or press **Ctrl+V** with a picture or a copied file on the clipboard. PNG, JPEG, GIF, BMP and WebP work. A picture wider or taller than 2933 pixels, or over 4 MB, is made smaller. A corner keeps the proportions unless you turn off **Lock proportions** in the inspector. Double-click a picture to crop it: drag the handles to cut, drag inside to move the picture behind the frame, and press **Esc** or **Enter** to finish. The inspector also replaces the picture, sets the crop in numbers, and holds the description that screen readers read.
 
 To work on several objects, drag a box around them, hold **Shift** while you click, or press **Ctrl+A**. **Ctrl+C**, **Ctrl+X**, **Ctrl+V** and **Ctrl+D** copy, cut, paste and duplicate them, also between windows. With no object selected, they work on the slide, or on all the slides you chose in the slides pane with **Shift** or **Ctrl**. **Ctrl+Shift+V** pastes with the colours and font of the current slide. Text copied in another app becomes a text box. **Ctrl+G** groups objects and **Ctrl+Shift+G** ungroups them. A second click selects the object inside a group. The inspector aligns objects and makes the gaps between them equal. While you drag, lines show where an object meets the others or the slide; hold **Alt** to move freely.
@@ -62,12 +64,12 @@ Before requesting slides, use `shara2e7_core::FontRegistry::default().register(n
 
 | Area | Working subset | Limitations |
 | --- | --- | --- |
-| PPTX | Presentation order and size, slide visibility, notes, master and layout artwork, placeholder frames and text defaults, backgrounds, theme colour maps, font aliases, luminance, tint, shade and alpha | Partial style cascade and theme matrices. No animations or transitions. |
+| PPTX | Presentation order and size, slide visibility, notes, master and layout artwork, placeholder frames and text defaults, backgrounds, theme colour maps, font aliases, luminance, tint, shade and alpha | Partial style cascade and theme matrices. The editor supports timed animations, paths, triggers, Morph and Zoom navigation. Complex effects may look different. |
 | Drawing | Rosoom presets with numeric adjustments, custom line and Bézier paths, fills, strokes, rotation, flips, nested groups, embedded PNG, JPEG, GIF and BMP, crop, stretch and tile | Guide formulae, arc commands, complex gradients, effects and vector picture formats are incomplete. |
 | Text | Arabic shaping, bidi, run font and colour, paragraph alignment, explicit autofit scale and line spacing reduction, insets, anchoring, columns, indentation, character bullets, hanging indents and numbered lists | Font substitution, wrapping, overflow, spacing and numbering formats can differ from Office. Links use object bounds. |
 | Tables | PPTX grid spans, merged cells, RTL grids, cell margins, fills, borders and table styles | Built-in styles approximate the default Office accent treatment. ODP uses equal cell sizes and simplified borders. |
 | ODP | Page layouts and masters, named and inherited styles, text frames, polygons, paths, lines, transformed groups, images, links, notes, visibility and simple tables | Partial placeholder, transform and list support. No enhanced geometry formula language. |
-| Other content | Charts, SmartArt and media have placeholder representations | No chart engine, SmartArt layout or playback. |
+| Video and sound | Embed local clips and captions, trim, set fades and play in the editor and slide show | Desktop playback uses local ffprobe, ffmpeg and ffplay. A static export shows the poster. |
 
 ## Attachment handling
 

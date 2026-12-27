@@ -1530,3 +1530,141 @@ fn extracting_an_embedded_file_requires_consent_and_a_new_destination() -> Resul
     assert!(!ui.get_dirty());
     Ok(())
 }
+
+#[test]
+fn offline_animation_editor_and_show_share_controls_and_arabic_captions() -> Result<()> {
+    use ::image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    use std::io::Write;
+    let ui = window();
+    ui.set_ui_rtl(true);
+    let mut file = tempfile::Builder::new().suffix(".gif").tempfile()?;
+    {
+        let mut encoder = GifEncoder::new(&mut file);
+        for tone in [10, 220] {
+            let frame = RgbaImage::from_pixel(4, 4, Rgba([tone, 10, 60, 255]));
+            encoder.encode_frame(Frame::from_parts(
+                frame,
+                0,
+                0,
+                Delay::from_numer_denom_ms(1000, 1),
+            ))?;
+        }
+    }
+    file.flush()?;
+    let mut track = tempfile::Builder::new().suffix(".srt").tempfile()?;
+    writeln!(track, "1\n00:00:00,500 --> 00:00:01,700\nأهلاً")?;
+    ui.invoke_palette_run(242);
+    assert!(ui.get_media_open() && ui.get_modal());
+    ui.set_media_path(file.path().to_string_lossy().as_ref().into());
+    ui.set_track_path(track.path().to_string_lossy().as_ref().into());
+    let mut form = ui.get_media_form();
+    form.start = "٢٥٠".into();
+    form.end = "١٧٥٠".into();
+    form.bookmarks = "1000=هنا".into();
+    form.automatic = true;
+    assert!(ui.invoke_apply_media(form));
+    ui.set_media_open(false);
+    assert!(ui.get_clip_selected());
+    ui.invoke_palette_run(244);
+    assert!(ui.get_clip_view().playing);
+    assert!(ui.invoke_media_event("v".into(), 0., 0.));
+    assert!(!ui.get_clip_view().playing);
+    assert!(ui.invoke_media_event("seek".into(), 0.5, 0.));
+    assert!(ui.get_clip_view().caption.starts_with('\u{200f}'));
+    assert!(ui.get_clip_view().frame.size().width > 0);
+    ui.invoke_palette_run(243);
+    assert_eq!(ui.get_media_form().end, "1750");
+    ui.set_media_open(false);
+    ui.invoke_present(false);
+    assert!(ui.get_presenting() && ui.get_clip_view().playing);
+    // T converts ink while a pen is in hand, and picks a clip otherwise.
+    ui.invoke_show_key("i".into());
+    let before = ui.get_clip_view().status;
+    assert!(ui.invoke_show_key("t".into()));
+    assert_eq!(ui.get_show_view().status, "ارسم شكلاً أولاً");
+    assert_eq!(ui.get_clip_view().status, before);
+    ui.invoke_show_key("i".into());
+    assert!(ui.invoke_show_key("ة".into()));
+    assert!(ui.get_clip_view().muted);
+    assert!(ui.invoke_show_key("v".into()));
+    assert!(!ui.get_clip_view().playing);
+    assert!(ui.invoke_show_key("f".into()));
+    assert!(ui.get_clip_view().caption.contains("أهلاً"));
+    assert!(ui.invoke_show_key("c".into()));
+    assert!(ui.get_clip_view().caption.is_empty());
+    ui.invoke_end_show();
+    assert!(!ui.get_clip_view().active);
+    Ok(())
+}
+
+#[test]
+fn timing_pane_drag_keyboard_painter_and_trigger_navigation() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_action(Command::Rectangle);
+    let action = |cmd: &str| ui.invoke_motion_action(cmd.into());
+    action("load");
+    ui.set_effect_kind(9);
+    ui.invoke_path_point(0.75, 0.7);
+    assert!(ui.get_effect_path().contains("L "));
+    ui.set_effect_trigger(1);
+    ui.set_effect_delay("١٢٥".into());
+    ui.set_effect_length("٧٥٠".into());
+    action("add");
+    assert_eq!(ui.get_effect_delay(), "125");
+    assert_eq!(ui.get_effect_length(), "750");
+    ui.set_effect_kind(1);
+    ui.set_effect_phase(2);
+    ui.set_effect_start(2);
+    action("add");
+    ui.set_effect_drop(0);
+    action("drop");
+    assert_eq!(ui.get_effect_index(), 0);
+    ui.set_motion_open(true);
+    for key in [Key::Alt, Key::DownArrow] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    }
+    for key in [Key::DownArrow, Key::Alt] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    }
+    assert_eq!(ui.get_effect_index(), 1);
+    ui.set_motion_open(false);
+    ui.set_paint_target(0);
+    action("paint");
+    assert_eq!(ui.get_effect_count(), 4);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_present(false);
+    assert!(ui.invoke_show_action(1, 0., 0.));
+    assert!(ui.get_action_label().contains("تشغيل"));
+    assert!(ui.invoke_show_action(0, 0., 0.));
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_end_show();
+}
+
+#[test]
+fn slide_zoom_returns_after_the_destination_in_reduced_motion() {
+    let ui = window();
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.invoke_motion_action("load".into());
+    ui.set_zoom_slide(1);
+    ui.set_zoom_return(true);
+    ui.invoke_motion_action("zoom-add".into());
+    assert!(ui.get_has_zoom(), "{}", ui.get_error());
+    ui.invoke_present(false);
+    assert!(ui.invoke_show_action(1, 0., 0.));
+    assert!(ui.invoke_show_action(0, 0., 0.));
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_end_show();
+}

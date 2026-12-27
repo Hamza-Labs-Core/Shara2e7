@@ -275,6 +275,8 @@ fn ribbon_preserves_quick_commands() {
         (1, "Export a .pptx copy"),
         (2, "Present from the beginning"),
         (916, "Transitions and animations"),
+        (917, "Animation timing pane"),
+        (918, "Slide, Section and Summary Zoom"),
         (3, "Present from the current slide"),
         (200, "Print…"),
         (201, "Save as PDF…"),
@@ -437,6 +439,9 @@ fn ribbon_preserves_quick_commands() {
         (897, "Photo album: 1 per slide with captions"),
         (898, "Photo album: 2 per slide with captions"),
         (899, "Photo album: 4 per slide with captions"),
+        (242, "Insert video or sound"),
+        (243, "Trim, captions and playback"),
+        (244, "Play or pause media"),
         (50, "Insert picture"),
         (51, "Replace picture"),
         (52, "Crop picture"),
@@ -506,7 +511,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 246);
+        assert_eq!(after.len(), 251);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

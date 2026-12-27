@@ -17,12 +17,37 @@ pub struct ShapedLine {
 pub struct TextRun {
     /// [`outline_key`] of the path of the shape.
     pub outline: u64,
+    pub(crate) paragraph: usize,
+    pub(crate) offset: usize,
     pub(crate) source_style: usize,
     pub line: Arc<ShapedLine>,
     pub glyphs: std::ops::Range<usize>,
     /// Where the line starts, on its baseline.
     pub x: f32,
     pub y: f32,
+}
+
+impl TextRun {
+    // Reuse shaping, joining and bidi positions. A split across style runs
+    // must still reveal every glyph of the same logical word together.
+    pub(crate) fn partial(&self, visible: impl Fn(usize) -> bool) -> Option<Path> {
+        let mut pb = PathBuilder::new();
+        for g in &self.line.glyphs[self.glyphs.clone()] {
+            if visible(self.offset + g.byte) {
+                let face = g.font.try_face()?;
+                face.outline_glyph(
+                    GlyphId(g.id),
+                    &mut Pen(
+                        &mut pb,
+                        self.x + g.x,
+                        self.y + g.y,
+                        g.size / face.units_per_em() as f32,
+                    ),
+                );
+            }
+        }
+        pb.finish()
+    }
 }
 
 /// Tells the outlines on a slide apart by where they lie and how they run.
@@ -1180,6 +1205,8 @@ pub(crate) fn lay_out(
             if let Some(path) = pb.finish() {
                 s.runs.push(TextRun {
                     outline: outline_key(&path),
+                    paragraph: s.paragraphs.len() + placed.para,
+                    offset: from + range.start,
                     source_style: marks.map_or(0, |m| m.source_style),
                     line: line.clone(),
                     glyphs: start..end,
@@ -1243,6 +1270,8 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
         if lines.is_empty() {
             let run = TextRun {
                 outline: 0,
+                paragraph: 0,
+                offset: 0,
                 source_style: 0,
                 line: empty.clone(),
                 glyphs: 0..0,
@@ -1261,6 +1290,8 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
             }
             let run = TextRun {
                 outline: 0,
+                paragraph: 0,
+                offset: 0,
                 source_style: 0,
                 glyphs: 0..glyphs.len(),
                 line: Arc::new(ShapedLine {

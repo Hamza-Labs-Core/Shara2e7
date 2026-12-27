@@ -592,12 +592,18 @@ impl DeckSession {
                         let placed = s.place_elements(at, slide.elements, dx, dy)?;
                         let ids: HashMap<_, _> = old_ids.into_iter().zip(placed).collect();
                         let mut motion = slide.motion;
-                        for e in &mut motion.effects {
-                            if let Some(id) = ids.get(&e.target) {
-                                e.target = *id;
-                            }
-                        }
+                        motion.remap(&ids);
                         s.slides[at].motion = motion;
+                    }
+                    for slide in &mut s.slides[index + 1..index + 1 + count] {
+                        slide.motion.zooms.retain_mut(|z| {
+                            if let Some(id) = targets.get(&z.destination) {
+                                z.destination = *id;
+                                true
+                            } else {
+                                same_deck
+                            }
+                        });
                     }
                     let remap = |link: &mut Option<Hyperlink>| {
                         if let Some(Hyperlink::Slide(id)) = link {
@@ -733,7 +739,7 @@ impl DeckSession {
         let known = self
             .slides
             .iter()
-            .flat_map(slide_media)
+            .flat_map(slide_pictures)
             .cloned()
             .collect::<Vec<_>>();
         for slide in &mut *slides {

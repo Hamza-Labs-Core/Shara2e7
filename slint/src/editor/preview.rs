@@ -727,7 +727,15 @@ impl Stopwatch {
 mod tools;
 
 mod motion;
+struct ZoomReturn {
+    parent: usize,
+    first: usize,
+    last: usize,
+    bounds: Box2,
+    ms: u32,
+}
 struct Show {
+    returns: Vec<ZoomReturn>,
     playback: motion::Playback,
     tools: tools::Tools,
     selected_action: Option<usize>,
@@ -755,6 +763,11 @@ impl Show {
         }
     }
     fn following(&self) -> Option<usize> {
+        if let Some(z) = self.returns.last()
+            && self.position == z.last
+        {
+            return Some(z.parent);
+        }
         if self.position + 1 < self.order.len() {
             Some(self.position + 1)
         } else if self.settings.looping && !self.rehearsal {
@@ -818,6 +831,9 @@ impl Show {
         ui.set_following(following.unwrap_or(-1));
         win.set_frame(frame);
         self.tools.display(index, self.settings.pen, ui, win);
+        if ui.get_presenting() {
+            ui.invoke_media_event("page".into(), 0., 0.);
+        }
         Ok(())
     }
 }
@@ -827,6 +843,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     options(ui, &state);
     custom_options(ui, &state);
     let audience = Audience::new()?;
+    media::install(ui, &audience, state.clone());
     let show = Rc::new(RefCell::new(None::<Show>));
     let host = ui.as_weak();
     audience.on_show_key(move |key| host.upgrade().is_some_and(|ui| ui.invoke_show_key(key)));
@@ -850,6 +867,16 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
+        let (browsing, drawing) = active.borrow().as_ref().map_or_else(Default::default, |s| {
+            (s.tools.browsing(), s.tools.drawing())
+        });
+        // T picks the next clip, but belongs to the ink with a pen in hand.
+        // The button always means the ink.
+        let ink = key == "ink-shape" || (drawing && key.eq_ignore_ascii_case("t"));
+        let key = if ink { "t".into() } else { key };
+        if !browsing && !ink && ui.invoke_media_event(key.clone(), 0., 0.) {
+            return true;
+        }
         active
             .borrow_mut()
             .as_mut()
@@ -888,41 +915,82 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
+        // A clip can also be the button that starts an animation.
+        let played = key == 2 && ui.invoke_media_event("hit".into(), x, y);
         let mut guard = active.borrow_mut();
         let Some(show) = guard.as_mut().filter(|s| !s.rehearsal) else {
-            return false;
+            return played;
         };
         let Ok(page) = show.slide(show.index) else {
-            return false;
+            return played;
         };
         #[derive(Clone, Copy)]
         enum Action<'a> {
             Show(u32),
             Slide(usize),
             Address(&'a str),
+            Trigger(u64),
+            Zoom(usize),
         }
         // Pointer hits on ordinary links use the editor's text hit testing.
         // Keyboard traversal includes them alongside custom shows.
         let mut links = Vec::new();
         for (bounds, url) in &page.page.links {
             if let Some(id) = shara2e7_core::custom_show_id(url) {
-                links.push((bounds, Action::Show(id)));
+                links.push((*bounds, Action::Show(id)));
             } else if key != 2
                 && !show.settings.kiosk
                 && shara2e7_core::edit::Hyperlink::external(url).is_ok()
             {
-                links.push((bounds, Action::Address(url)));
+                links.push((*bounds, Action::Address(url)));
             }
         }
         if key != 2 && !show.settings.kiosk {
             links.extend(
                 page.jumps
                     .iter()
-                    .map(|(bounds, i)| (bounds, Action::Slide(*i))),
+                    .filter(|(area, i)| {
+                        // Only the fallback picture duplicates the Zoom action.
+                        // Keep other links to the same destination in Tab order.
+                        let (x, y) = area.center();
+                        !show.playback.timeline.zooms.iter().any(|z| {
+                            z.destination == *i as u64
+                                && page
+                                    .shape_items
+                                    .iter()
+                                    .any(|s| s.id == z.object && z.bounds(s.bounds).contains(x, y))
+                        })
+                    })
+                    .map(|(bounds, i)| (*bounds, Action::Slide(*i))),
             );
         }
+        let timeline = &show.playback.timeline;
+        for shape in &page.shape_items {
+            if !timeline.zooms.iter().any(|z| z.object == shape.id)
+                && !timeline.effects.iter().any(|e| e.trigger == Some(shape.id))
+            {
+                continue;
+            }
+            let Some(bounds) = show.playback.hit_bounds(shape.id, shape.bounds, &page) else {
+                continue;
+            };
+            for (i, z) in timeline
+                .zooms
+                .iter()
+                .enumerate()
+                .filter(|(_, z)| z.object == shape.id)
+            {
+                links.push((z.bounds(bounds), Action::Zoom(i)));
+            }
+            if timeline.effects.iter().any(|e| e.trigger == Some(shape.id)) {
+                links.push((bounds, Action::Trigger(shape.id)));
+            }
+        }
+        if played {
+            links.retain(|(_, action)| matches!(action, Action::Trigger(_)));
+        }
         if links.is_empty() {
-            return false;
+            return played;
         }
         let action = match key {
             2 => links
@@ -961,6 +1029,21 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                             format!("Slide {} · Enter", to + 1)
                         }
                     }
+                    Action::Trigger(id) => {
+                        if rtl {
+                            format!("تشغيل حركة العنصر {id} · Enter")
+                        } else {
+                            format!("Trigger object {id} · Enter")
+                        }
+                    }
+                    Action::Zoom(i) => {
+                        let to = timeline.zooms[i].destination + 1;
+                        if rtl {
+                            format!("تكبير الشريحة {to} · Enter")
+                        } else {
+                            format!("Zoom to slide {to} · Enter")
+                        }
+                    }
                     Action::Address(url) => format!(
                         "\u{2066}{}\u{2069} · Enter",
                         opened::address(url).unwrap_or_else(|| url.to_owned())
@@ -972,7 +1055,61 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             }
         };
         let id = match action {
-            None => return false,
+            None => return played,
+            Some(Action::Trigger(id)) => {
+                show.playback.play(&page, true, Some(id), &ui, &win);
+                show.selected_action = None;
+                ui.set_action_label(Default::default());
+                win.set_action_label(Default::default());
+                return true;
+            }
+            Some(Action::Zoom(i)) => {
+                let z = &timeline.zooms[i];
+                let target = z.destination as usize;
+                let range = target..target.saturating_add(z.span);
+                let Some(first) = show.order.iter().position(|s| range.contains(s)) else {
+                    return true;
+                };
+                let last = first
+                    + show.order[first..]
+                        .iter()
+                        .take_while(|s| range.contains(s))
+                        .count()
+                    - 1;
+                let Some((b, _)) = links
+                    .iter()
+                    .find(|(_, action)| matches!(action,Action::Zoom(n) if *n==i))
+                else {
+                    return true;
+                };
+                let (w, h) = (page.page.width, page.page.height);
+                let bounds = Box2::new(b.x / w, b.y / h, b.w / w, b.h / h);
+                let ms = z.ms;
+                let returns = z.return_to_parent;
+                if first == show.position || show.returns.len() >= 32 {
+                    return true;
+                }
+                if returns {
+                    let parent = show.position;
+                    show.returns.push(ZoomReturn {
+                        parent,
+                        first,
+                        last,
+                        bounds,
+                        ms,
+                    });
+                } else {
+                    show.returns.clear();
+                }
+                show.playback.zoom = Some((bounds, false, ms));
+                show.position = first;
+                let index = show.order[first] as i32;
+                if show.display(&win, &ui, &shared, index).is_err() {
+                    drop(guard);
+                    ui.invoke_end_show();
+                }
+                return true;
+            }
             Some(Action::Show(id)) => id,
             Some(Action::Address(url)) => {
                 let address = opened::preview_address(url, shared.borrow().source.as_deref());
@@ -992,6 +1129,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             }
             Some(Action::Slide(i)) => {
                 if let Some(pos) = show.order.iter().position(|v| *v == i) {
+                    show.returns.clear();
                     show.position = pos;
                     if show.display(&win, &ui, &shared, i as i32).is_err() {
                         drop(guard);
@@ -1003,6 +1141,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         };
         if let Some(order) = show.deck.custom_order(id).filter(|v| !v.is_empty()) {
             let first = order[0];
+            show.returns.clear();
             show.order = order;
             show.position = 0;
             if show.display(&win, &ui, &shared, first as i32).is_err() {
@@ -1050,7 +1189,20 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         {
             return;
         }
-        let to = if boundary {
+        let returning = !boundary
+            && show.returns.last().is_some_and(|z| {
+                if step < 0 {
+                    show.position == z.first
+                } else {
+                    show.position == z.last
+                }
+            });
+        let to = if returning {
+            let z = show.returns.pop().unwrap();
+            show.playback.zoom = Some((z.bounds, true, z.ms));
+            Some(z.parent)
+        } else if boundary {
+            show.returns.clear();
             Some(if step > 0 { 0 } else { show.order.len() - 1 })
         } else if step < 0 {
             show.position.checked_sub(1)
@@ -1099,6 +1251,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 if let (Some(show), Some(win)) = (guard.as_mut(), weak.upgrade())
                     && let Some(pos) = show.order.iter().position(|v| *v == i)
                 {
+                    show.returns.clear();
                     show.position = pos;
                     if show.display(&win, &ui, &shared, i as i32).is_ok() {
                         return;
@@ -1176,6 +1329,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             ui.set_rehearsing(false);
             ui.set_paused(false);
             ui.set_presenting(false);
+            ui.invoke_media_event("stop".into(), 0., 0.);
             if ui.get_show_view().keep && !ui.get_read_only() && !ui.get_update_installing() {
                 update(&ui, &shared, false, |s| {
                     show.tools.save(&mut s.deck, show.settings.pen)
@@ -1255,6 +1409,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             drop(s);
             let index = *order.get(position).context("no visible slides")? as i32;
             let mut show = Show {
+                returns: vec![],
                 playback: Default::default(),
                 tools: tools::Tools::new(ui.get_show_view().rtl),
                 selected_action: None,
@@ -1280,6 +1435,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 *show.borrow_mut() = Some(active);
                 ui.set_error(SharedString::default());
                 ui.set_presenting(true);
+                ui.invoke_media_event("page".into(), 0., 0.);
                 ui.set_elapsed("00:00".into());
                 let weak = ui.as_weak();
                 let active = show.clone();
@@ -1301,7 +1457,9 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                             }
                             ui.set_elapsed(Stopwatch::display(show.watch.total));
                             ui.set_slide_time(Stopwatch::display(show.watch.page));
-                            let due = !show.tools.browsing() && show.watch.due(show.delay);
+                            let due = !show.tools.browsing()
+                                && !show.playback.pending()
+                                && show.watch.due(show.delay);
                             drop(guard);
                             if due {
                                 ui.invoke_show_step(0, false);

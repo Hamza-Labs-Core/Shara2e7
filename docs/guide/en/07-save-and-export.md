@@ -162,3 +162,9 @@ When the computer shuts down or restarts, or when you sign out, Shara2e7 asks ab
 - A Mac stops the shutdown. Answer the question, then shut down again.
 
 On Linux there is no question at a shutdown, only the copy of your work that comes back the next time.
+
+## Save a presentation with media
+
+PowerPoint and OpenDocument files include the clip, poster and caption track. You can move the presentation without carrying the original files. Trimming keeps the full recording in the file, including the parts you skip. Use a separate edited recording to remove private material.
+
+Save as PPTX for PowerPoint playback settings and bookmarks. Shara2e7 saves SRT as WebVTT and reads its embedded track when you reopen the file. Other players may ignore the caption track or some OpenDocument settings. Print, PDF and still pictures show the poster.

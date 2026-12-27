@@ -1650,3 +1650,44 @@ fn ink_roundtrip_split_erase_convert_and_history() {
     assert!(reopened.undo());
     assert_eq!(reopened.slides()[0].elements[0].ink_strokes().len(), 1);
 }
+
+#[test]
+fn ink_and_equations_animate_like_other_objects() {
+    use shara2e7_core::edit::{Effect, InkStroke, TextRun};
+    let mut s = blank();
+    let stroke = InkStroke::pen(vec![(300., 120.), (50., 120.)], false, 0, 960.);
+    s.draw_ink(0, stroke).unwrap();
+    let mut p = TextParagraph::plain("I ", 24., false);
+    p.runs.push(TextRun::equation("a/2", 24., false).unwrap());
+    s.add_element(
+        0,
+        Box2::new(10., 200., 600., 200.),
+        ElementKind::Shape {
+            shape: ShapeKind::TextBox,
+            fill: None,
+            stroke: Some(([0, 0, 0, 255], 2.)),
+            paragraphs: vec![p],
+        },
+    )
+    .unwrap();
+    let effects = s.slides()[0]
+        .elements
+        .iter()
+        .map(|el| Effect {
+            target: el.id,
+            kind: 1,
+            ms: 400,
+            ..Default::default()
+        })
+        .collect();
+    s.set_effects(0, effects).unwrap();
+    let deck = s.to_deck().unwrap();
+    let page = deck.slide(0).unwrap();
+    let motion = deck.motion(0);
+    assert_eq!(motion.effects.len(), 2);
+    for step in 0..=2 {
+        let frame = motion.frame(&page, step);
+        let shown = frame.shape_items.iter().filter(|v| !v.items.is_empty());
+        assert_eq!((frame.shape_items.len(), shown.count()), (2, step));
+    }
+}
