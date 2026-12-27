@@ -869,6 +869,8 @@ impl ContextP<'_> {
             let link_start = s.page.links.len();
             let jump_start = s.jumps.len();
             let line_start = s.lines.len();
+            let first_para = s.paragraphs.len();
+            let first_run = s.runs.len();
             let mut text_start = None;
             let (cx, cy) = b.center();
             let mut tr = Transform::from_rotate_at(xf.num("rot", 0.) / 60000., cx, cy);
@@ -1150,13 +1152,24 @@ impl ContextP<'_> {
                 }
             }
             if !background
-                && depth == 0
-                && let Some(id) = n
-                    .descendants()
-                    .find(|v| v.tag() == "cNvPr")
-                    .and_then(|v| v.attribute("id")?.parse().ok())
+                && (depth == 0 || (depth == 1 && tree.tag() == "Fallback"))
+                && let Some(info) = n.descendants().find(|v| v.tag() == "cNvPr")
+                && let Ok(id) = info.a("id").parse()
             {
-                s.shape_items.push((id, start..s.page.items.len()));
+                s.shape_items.push(crate::motion::ShapeItems {
+                    id,
+                    name: info.a("name").chars().take(256).collect(),
+                    creation: info
+                        .find("creationId")
+                        .attribute("id")
+                        .filter(|v| !v.is_empty() && v.len() <= 64)
+                        .map(str::to_owned),
+                    bounds: b,
+                    angle: xf.num("rot", 0.) / 60000.,
+                    items: start..s.page.items.len(),
+                    paragraphs: first_para..s.paragraphs.len(),
+                    runs: first_run..s.runs.len(),
+                });
             }
         }
         Ok(())

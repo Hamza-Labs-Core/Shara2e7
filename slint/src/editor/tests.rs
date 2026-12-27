@@ -1403,3 +1403,75 @@ fn motion_editor_and_reduced_motion_step_order() {
     }
     ui.invoke_end_show();
 }
+
+#[test]
+fn timing_pane_drag_keyboard_painter_and_trigger_navigation() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Rectangle);
+    ui.invoke_action(Command::Rectangle);
+    let action = |cmd: &str| ui.invoke_motion_action(cmd.into());
+    action("load");
+    ui.set_effect_kind(9);
+    ui.invoke_path_point(0.75, 0.7);
+    assert!(ui.get_effect_path().contains("L "));
+    ui.set_effect_trigger(1);
+    ui.set_effect_delay("١٢٥".into());
+    ui.set_effect_length("٧٥٠".into());
+    action("add");
+    assert_eq!(ui.get_effect_delay(), "125");
+    assert_eq!(ui.get_effect_length(), "750");
+    ui.set_effect_kind(1);
+    ui.set_effect_phase(2);
+    ui.set_effect_start(2);
+    action("add");
+    ui.set_effect_drop(0);
+    action("drop");
+    assert_eq!(ui.get_effect_index(), 0);
+    ui.set_motion_open(true);
+    for key in [Key::Alt, Key::DownArrow] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    }
+    for key in [Key::DownArrow, Key::Alt] {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    }
+    assert_eq!(ui.get_effect_index(), 1);
+    ui.set_motion_open(false);
+    ui.set_paint_target(0);
+    action("paint");
+    assert_eq!(ui.get_effect_count(), 4);
+    ui.invoke_action(Command::Undo);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_present(false);
+    assert!(ui.invoke_show_action(1, 0., 0.));
+    assert!(ui.get_action_label().contains("تشغيل"));
+    assert!(ui.invoke_show_action(0, 0., 0.));
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_end_show();
+}
+
+#[test]
+fn slide_zoom_returns_after_the_destination_in_reduced_motion() {
+    let ui = window();
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.invoke_motion_action("load".into());
+    ui.set_zoom_slide(1);
+    ui.set_zoom_return(true);
+    ui.invoke_motion_action("zoom-add".into());
+    assert!(ui.get_has_zoom(), "{}", ui.get_error());
+    ui.invoke_present(false);
+    assert!(ui.invoke_show_action(1, 0., 0.));
+    assert!(ui.invoke_show_action(0, 0., 0.));
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_show_step(1, false);
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_end_show();
+}

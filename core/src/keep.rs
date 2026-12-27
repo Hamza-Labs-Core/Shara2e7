@@ -14,6 +14,7 @@ mod slide;
 mod styles;
 mod timing;
 mod worn;
+mod zoom;
 
 use crate::{
     Box2, Deck, Element, Parts,
@@ -364,9 +365,18 @@ pub(crate) fn build_for(
             package.sites.entry(from).or_insert(here);
         }
     }
+    let mut zoom_maps = Vec::new();
     for (i, (slide, (name, own))) in session.slides().iter().zip(&names).enumerate() {
         package.slide = Some(i);
-        slide::write(session, slide, name, *own, &layout, &mut package, &names)?;
+        zoom_maps.push(slide::write(
+            session,
+            slide,
+            name,
+            *own,
+            &layout,
+            &mut package,
+            &names,
+        )?);
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
     let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
@@ -382,6 +392,7 @@ pub(crate) fn build_for(
     {
         theme.apply(&mut parts, crate::edit::themes::Change::Restore)?;
     }
+    zoom::write(&mut parts, session, &names, &zoom_maps)?;
     Ok((parts, lost))
 }
 

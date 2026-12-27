@@ -37,6 +37,22 @@ pub fn render_cancellable(
     Ok(preview.pixmap)
 }
 
+/// Render both endpoints at the same interpolated object geometry, then
+/// mix premultiplied pixels. Unmatched objects and paper cross-fade.
+pub fn morph(from: &Slide, to: &Slide, progress: f32, edge: u32) -> Result<Pixmap> {
+    let p = progress.clamp(0., 1.);
+    let mut left = render(&from.morph_towards(to, p), edge)?;
+    let right = render(&to.morph_towards(from, 1. - p), edge)?;
+    ensure!(
+        left.width() == right.width() && left.height() == right.height(),
+        "slide size changed"
+    );
+    for (a, b) in left.data_mut().iter_mut().zip(right.data()) {
+        *a = (*a as f32 * (1. - p) + *b as f32 * p).round() as u8;
+    }
+    Ok(left)
+}
+
 pub fn thumbnail(slide: &Slide) -> Result<Pixmap> {
     render(slide, 192)
 }
