@@ -50,6 +50,8 @@ Click **Delete slide**. Shara2e7 does not ask first. If you delete the wrong sli
 
 Click **Undo** or **Redo** in the **More** row, or press <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd>. Shara2e7 keeps up to 100 steps, and fewer when the changes are large.
 
+While typing in a field, use <kbd>Ctrl+Z</kbd> to undo typing and <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> to redo it. When you move a selection with the arrow keys, one undo reverses the whole sequence until you pause, click or press another key.
+
 ## Go to a slide
 
 - Click a thumbnail in the slides pane.
@@ -57,7 +59,7 @@ Click **Undo** or **Redo** in the **More** row, or press <kbd>Ctrl+Z</kbd> and <
 
 ## Find and replace
 
-Press <kbd>Ctrl+F</kbd>, or click **Find** in the toolbar, and type. Shara2e7 looks in the text of all the slides, in tables and in the notes, also on hidden slides. The places on the slide are marked, and a line says which one you are at, such as **2 of 7**.
+Press <kbd>Ctrl+F</kbd>, or click **Find** in the toolbar, and type. Shara2e7 looks in the text of all the slides, in tables and in the notes, also on hidden slides. The places on the slide are marked, and a line says which one you are at, such as **2 of 7**. Find also works when a presentation opens for reading only. Replace is available only while editing.
 
 - Press <kbd>Enter</kbd> or <kbd>F3</kbd> for the next place, and <kbd>Shift+Enter</kbd> or <kbd>Shift+F3</kbd> for the previous one.
 - Click **Match case** or **Whole words only** to find less.
@@ -120,7 +122,7 @@ For the closest match, save as PowerPoint. OpenDocument uses the first and last 
 
 Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With only a text caret or nothing selected, <kbd>Ctrl+K</kbd> opens the command field.
 
-- Choose **Web, email or file** for an address such as https://example.org, mailto:team@example.org or ./notes.pdf. A relative path starts in the folder of the saved presentation.
+- Choose **Web, email or file** and enter a web address, an email address or a file path such as ./notes.pdf. A relative path starts in the folder of the saved presentation.
 - Choose **Slide number** and enter the destination, or choose the first, last, next or previous slide. A numbered link follows its slide when you reorder the deck.
 - Choose **Apply link**. Reopen the dialog to edit it, choose **Follow link** or choose **Remove link**. You can also hold <kbd>Ctrl</kbd> and click the link. Check the address before opening it. Hovering never opens a link.
 

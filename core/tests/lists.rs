@@ -777,3 +777,46 @@ fn broken_html_ends() {
     let many = "<li>a".repeat(5_000);
     assert!(in_html(&format!("<ul>{many}")).is_none());
 }
+
+#[test]
+fn symbols_render_from_bullet_run_and_symbol_faces_without_changing_the_source() {
+    let parts = file(
+        r#"<a:p><a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#xF0FC;"/></a:pPr>
+        <a:r><a:rPr><a:sym typeface="Wingdings"/></a:rPr><a:t>ü&#xF0FC;</a:t></a:r>
+        <a:r><a:rPr><a:latin typeface="Symbol"/></a:rPr><a:t>a</a:t></a:r></a:p>"#,
+    );
+    let original = open(&zip_up(&parts)).unwrap();
+    assert_eq!(original.slide(0).unwrap().paragraphs[0].text, "✓ ✓✓α");
+    let session = read(&parts);
+    let paragraphs = lines(&session);
+    assert_eq!(
+        paragraphs[0].runs[0].font.symbol.as_deref(),
+        Some("Wingdings")
+    );
+    assert_eq!(paragraphs[0].plain_text(), "ü\u{f0fc}a");
+    assert!(paragraphs[0].bullet_font.is_none());
+    assert_eq!(drawn(&session)[0], "✓ ✓✓α");
+}
+
+#[test]
+fn unmapped_bullets_keep_their_font_for_missing_font_reporting() {
+    let parts = file(&item(
+        "",
+        r#"<a:buFont typeface="Rare Signs"/><a:buChar char="&#xF0FC;"/>"#,
+        "Text",
+    ));
+    assert_eq!(
+        lines(&read(&parts))[0].bullet_font.as_deref(),
+        Some("Rare Signs")
+    );
+}
+
+#[test]
+fn automatic_numbers_only_record_a_nondefault_face() {
+    let number = r#"<a:buAutoNum type="arabicPeriod"/>"#;
+    for (face, expected) in [("+mj-lt", None), ("Rare Numbers", Some("Rare Numbers"))] {
+        let props = format!(r#"<a:buFont typeface="{face}"/>{number}"#);
+        let parts = file(&item("", &props, "Text"));
+        assert_eq!(lines(&read(&parts))[0].bullet_font.as_deref(), expected);
+    }
+}

@@ -56,6 +56,16 @@ export component Typing inherits TextInput {
     key-pressed(e) => {
         root.tell();
         root.pressed-here = true;
+        // Slint's default redo shortcut differs between Windows and other platforms.
+        if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt {
+            let key = Letters.key(e.text);
+            if key == "z" || key == "y" {
+                if !self.read-only {
+                    if key == "y" || e.modifiers.shift { self.redo(); } else { self.undo(); }
+                }
+                return accept;
+            }
+        }
         if root.formats && !self.read-only && !e.modifiers.control && !e.modifiers.meta {
             if e.text == Key.Tab || e.text == Key.Backtab {
                 return !e.modifiers.alt && !root.passing && root.tab-level(e.text == Key.Tab && !e.modifiers.shift) ? accept : reject;

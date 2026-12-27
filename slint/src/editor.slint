@@ -443,6 +443,7 @@ export component EditorWindow inherits Window {
     in-out property <bool> align-to-slide;
     callback crop-to(float, float, float, float);
     callback crop-pan(float, float);
+    callback end-nudge();
     callback nudge(float, float);
     callback describe(string);
     callback group-level(bool);
@@ -531,7 +532,7 @@ export component EditorWindow inherits Window {
     public function mark-notes(from: int, to: int) { notes-memo.mark(from, to); }
     public function start-finding(replacing: bool) {
         if root.update-installing || root.modal || root.presenting { return; }
-        if root.read-only { root.read-only-notice = true; return; }
+        if root.read-only && replacing { return; }
         root.inline-open = false; root.cropping = false; root.end-writing();
         root.finding = true;
         root.find-replacing = replacing;
@@ -877,6 +878,7 @@ export component EditorWindow inherits Window {
     in property <int> completed;
     callback draft(Geometry, string) -> int;
     callback finish(int);
+    callback text-input-focused() -> bool;
     callback flush() -> bool;
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
@@ -1929,12 +1931,17 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if e.text != Key.Shift && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.UpArrow && e.text != Key.DownArrow {
+                root.end-nudge();
+            }
             if root.chart-open && !root.update-installing {
                 if e.text == Key.Escape { root.finish-chart(false); return accept; }
                 if e.text == Key.Return && e.modifiers.control { root.finish-chart(true); return accept; }
                 return reject;
             }
             if ReadyShapes.mode != "" {
+                // Let the editor route history shortcuts even with a shape handle active.
+                if (e.modifiers.control || e.modifiers.meta) && (Letters.key(e.text) == "z" || Letters.key(e.text) == "y") { return reject; }
                 if e.text == Key.Escape { ReadyShapes.path-action("cancel", 0, 0); return accept; }
                 if e.text == Key.Return { ReadyShapes.path-action("done", 0, 0); return accept; }
                 if e.text == Key.Tab || e.text == Key.Backtab { ReadyShapes.path-action(e.modifiers.shift || e.text == Key.Backtab ? "prev" : "next", 0, 0); return accept; }
@@ -2215,9 +2222,15 @@ export component EditorWindow inherits Window {
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
+                    let letter = Letters.key(e.text);
+                    if letter == "z" || letter == "y" {
+                        // Only standalone fields own their typing history. Inline edits
+                        // and formatting share the presentation's undo stack.
+                        if !inline-input.has-focus && root.text-input-focused() { return reject; }
+                        root.run-here(letter == "y" || e.modifiers.shift ? Command.redo : Command.undo);
+                        return accept;
+                    }
                     if Letters.key(e.text) == "p" { root.request-print(false); return accept; }
-                    if Letters.key(e.text) == "z" { root.run-here(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                    if Letters.key(e.text) == "y" { root.run-here(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
                         if Letters.key(e.text) == "f" { root.start-finding(false); return accept; }
                         if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
@@ -2739,7 +2752,7 @@ export component EditorWindow inherits Window {
                         active: root.comments-open; enabled: !root.locked;
                         trigger => { if root.comments-open { root.close-comments(); } else { root.compose-comment("add", 0); } }
                     }
-                    IconButton { size: 32px; icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.locked; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
+                    IconButton { size: 32px; icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.update-installing; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
                     IconButton { size: 32px; icon: MailIcons.print; text: root.ui-rtl ? "طباعة" : "Print"; enabled: !root.update-installing; clicked => { root.request-print(false); } }
                     spelling-button := IconButton { size: 32px; icon: SlideIcons.spelling; text: root.ui-rtl ? "الإملاء واللغة" : "Spelling and language"; enabled: !root.locked; clicked => { inline-input.tell(); spellings.show(); } }
                     spellings := PopupWindow {
@@ -3037,6 +3050,7 @@ export component EditorWindow inherits Window {
                                     property <bool> also;
                                     enabled: !root.update-installing;
                                     pointer-event(e) => {
+                                        if e.kind == PointerEventKind.down { root.end-nudge(); }
                                         if e.kind == PointerEventKind.down { range = e.modifiers.shift; also = e.modifiers.control || e.modifiers.meta; }
                                     }
                                     clicked => {
@@ -3122,7 +3136,8 @@ export component EditorWindow inherits Window {
                         query <=> root.find-text; with <=> root.replace-text;
                         match-case <=> root.find-case; whole-words <=> root.find-words; exact <=> root.find-exact;
                         replacing <=> root.find-replacing;
-                        enabled: !root.locked && root.finding;
+                        enabled: !root.update-installing && root.finding;
+                        can-replace: !root.read-only;
                         count: root.found-count; at: root.found-at; in-notes: root.found-in-notes; replaced: root.replaced;
                         source: root.found-source; skipped: root.skipped;
                         search => { root.find(self.query); }
@@ -3325,6 +3340,7 @@ export component EditorWindow inherits Window {
                             property <float> rx: (local-x * cosine + local-y * sine);
                             property <float> ry: (local-y * cosine - local-x * sine);
                             pointer-event(e) => {
+                                if e.kind == PointerEventKind.down { root.end-nudge(); }
                                 if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; guide = -1; yellow = -1; return; }
                                 loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !root.cropping
@@ -3670,6 +3686,7 @@ export component EditorWindow inherits Window {
                             y: outline.y + (outline.height - self.height) / 2;
                             mouse-cursor: text;
                             pointer-event(e) => {
+                                if e.kind == PointerEventKind.down { root.end-nudge(); }
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     root.write-to(self.x + self.mouse-x - slide.x, self.y + self.mouse-y - slide.y, stage.unit, e.modifiers.shift ? 1 : 0);
                                 }
@@ -3735,6 +3752,7 @@ export component EditorWindow inherits Window {
                                 property <float> px-slide: (self.mouse-x - slide.x) / stage.unit;
                                 property <float> py-slide: (self.mouse-y - slide.y) / stage.unit;
                                 pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down { root.end-nudge(); }
                                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { ReadyShapes.path-action("down", self.px-slide, self.py-slide); }
                                     if e.kind == PointerEventKind.up { ReadyShapes.path-action("up", self.px-slide, self.py-slide); }
                                 }

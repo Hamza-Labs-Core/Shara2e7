@@ -253,7 +253,11 @@ fn guides_of_the_user_with_the_pointer_and_the_keyboard() {
     press(&ui, &[Key::Delete.into()]);
     assert_eq!(guides(&ui), [(true, 547.)]);
     ctrl(&ui, "z");
-    assert_eq!(guides(&ui).len(), 2);
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
+    ctrl(&ui, "y");
+    assert_eq!(guides(&ui), [(true, 547.)]);
+    ctrl(&ui, "z");
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
     // The third one has the keyboard when an undo takes it away.
     ui.invoke_palette_run(136);
     ctrl(&ui, "z");

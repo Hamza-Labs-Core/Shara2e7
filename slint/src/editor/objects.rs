@@ -11,6 +11,7 @@ use shara2e7_core::edit::{Align, Arrived, Copied, Design, EditableSlide, Stack};
 impl State {
     /// Choose these objects. Tools for one object work when it is alone.
     pub(super) fn choose(&mut self, ids: Vec<u64>) {
+        self.nudge = None;
         self.selected = match ids[..] {
             [one] => Some(one),
             _ => None,

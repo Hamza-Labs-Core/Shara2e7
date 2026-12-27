@@ -66,7 +66,13 @@ fn review_by_keyboard_in_both_directions() {
     assert_eq!(ui.get_comment_notice(), "Comment added");
     assert!(find(&ui, "Comment 1 · علي").is_some());
     click(&ui, "Reply");
-    write(&ui, "Hello");
+    write(&ui, "H");
+    press(&ui, &[Key::Control.into(), "z".into()]);
+    assert_eq!(ui.get_comment_draft(), "");
+    assert_eq!(ui.get_comment_count(), 1);
+    press(&ui, &[Key::Control.into(), "y".into()]);
+    assert_eq!(ui.get_comment_draft(), "H");
+    write(&ui, "ello");
     click(&ui, "Post reply");
     assert_eq!(ui.get_comment_count(), 2);
     click(&ui, "Resolve");

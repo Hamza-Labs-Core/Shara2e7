@@ -40,6 +40,7 @@ export component FindBar inherits Rectangle {
     in-out property <bool> match-case;
     in-out property <bool> whole-words;
     in-out property <bool> exact;
+    in property <bool> can-replace: true;
     in-out property <bool> replacing;
     in property <bool> enabled: true;
     in property <int> count;
@@ -97,10 +98,10 @@ export component FindBar inherits Rectangle {
             accessible-label: root.status;
             accessible-live-region: polite;
         }
-        IconButton { icon: SlideIcons.replace; text: Tokens.rtl ? "استبدال" : "Replace"; shortcut: "Ctrl+H"; checkable: true; checked <=> root.replacing; enabled: root.enabled; }
+        if root.can-replace: IconButton { icon: SlideIcons.replace; text: Tokens.rtl ? "استبدال" : "Replace"; shortcut: "Ctrl+H"; checkable: true; checked <=> root.replacing; enabled: root.enabled; }
         IconButton { icon: AppIcons.close; text: Tokens.rtl ? "إغلاق البحث" : "Close find"; shortcut: "Esc"; clicked => { root.close(); } }
     }
-    if root.replacing: Strip {
+    if root.can-replace && root.replacing: Strip {
         y: 42px; height: 38px; inset: 14px; gap: 6px;
         put := Line {
             width: root.field-width;

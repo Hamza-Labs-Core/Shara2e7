@@ -258,6 +258,7 @@ impl State {
             ui.set_page_width(slide.page.width);
             ui.set_page_height(slide.page.height);
         }
+        self.sync_finder(ui);
     }
 }
 

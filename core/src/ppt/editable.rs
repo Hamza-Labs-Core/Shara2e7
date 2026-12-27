@@ -519,6 +519,7 @@ pub(super) fn paragraphs(
             let mut paragraph = TextParagraph {
                 origin: origin(p),
                 rtl,
+                bullet_font: lists::bullet_font(&props, theme),
                 list: lists::read(
                     &props,
                     styles[usize::from(rtl)].get_or_insert_with(|| {

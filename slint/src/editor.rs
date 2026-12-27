@@ -94,6 +94,7 @@ struct State {
     index: usize,
     /// The chosen objects, and the one of them when it is alone.
     chosen: Vec<u64>,
+    nudge: Option<pictures::Nudge>,
     connector_start: Option<(u64, u64)>,
     selected: Option<u64>,
     // A text caret keeps its box selected for formatting. Ctrl+K should
@@ -1362,6 +1363,7 @@ fn editor_internal(
         ticket: 0,
         index: 0,
         chosen: vec![],
+        nudge: None,
         connector_start: None,
         selected: None,
         object_selected: false,
@@ -1393,6 +1395,12 @@ fn editor_internal(
     let drawn = original
         .map(|deck| opened::import(&ui, &state, deck))
         .transpose()?;
+    let weak = ui.as_weak();
+    ui.on_text_input_focused(move || {
+        weak.upgrade()
+            .is_some_and(|ui| crate::composing::text_input_focused(ui.window()))
+    });
+
     // Numeric fields can contain incomplete numbers. Store edits at input
     // time, and let blur acknowledge only its own still-pending ticket.
     let shared = state.clone();
