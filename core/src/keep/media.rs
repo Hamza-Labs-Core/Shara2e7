@@ -86,6 +86,9 @@ fn narration_is_a_timed_powerpoint_media_object() -> anyhow::Result<()> {
         screen: None,
     };
     session.record_show(vec![(0, 1234, take.clone())])?;
+    // The voice is no picture. The slide still takes one.
+    let poster = crate::edit::media::Clip::new("wav", wav.clone())?.icon()?;
+    session.without_history().insert_picture(0, poster)?;
     let bytes = crate::write::write_pptx_bytes(&session)?;
     if let Some(dir) = std::env::var_os("PPTX_OUT") {
         std::fs::create_dir_all(&dir)?;

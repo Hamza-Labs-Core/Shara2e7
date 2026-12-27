@@ -3314,12 +3314,6 @@ fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
     };
     background
         .into_iter()
-        .chain(
-            slide
-                .recording
-                .iter()
-                .flat_map(|r| std::iter::once(&r.wav).chain(r.screen.iter())),
-        )
         .chain(slide.elements.iter().filter_map(|el| match &el.kind {
             ElementKind::Image { bytes, .. } => Some(bytes),
             _ => el.appearance.picture().map(|(bytes, _)| bytes),
@@ -3327,7 +3321,11 @@ fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
 }
 
 fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
-    slide_pictures(slide).chain(
+    let recorded = slide
+        .recording
+        .iter()
+        .flat_map(|r| std::iter::once(&r.wav).chain(r.screen.iter()));
+    slide_pictures(slide).chain(recorded).chain(
         slide
             .elements
             .iter()
