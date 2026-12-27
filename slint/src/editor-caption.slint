@@ -127,6 +127,8 @@ export component TitleBar inherits Rectangle {
     in property <[PaletteItem]> commands;
     /// The File menu, before the recent files.
     in property <[FileCommand]> file-commands;
+    /// Available space below the bar before the File menu needs to scroll.
+    in property <length> menu-space;
     callback file-menu-closed();
     /// Which suite apps were found on this device, in `Suite.apps` order.
     in property <[bool]> installed;
@@ -256,6 +258,7 @@ export component TitleBar inherits Rectangle {
             file-menu := FileMenu {
                 y: 30px;
                 commands: root.file-commands;
+                most-height: root.menu-space;
                 command(id) => { root.command(id); }
                 closed => { root.file-menu-closed(); }
             }

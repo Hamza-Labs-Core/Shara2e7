@@ -2238,6 +2238,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: PrintState.open ? [] : root.palette;
             file-commands: root.file-commands;
+            menu-space: root.height - self.height;
             file-menu-closed => { if !root.pictures-open { root.resume(); } }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
@@ -4153,21 +4154,6 @@ export component EditorWindow inherits Window {
                                     }
                                 }
                                 Rectangle { height: 1px; background: Tokens.border-card; }
-                                VerticalLayout {
-                                    padding: 10px; spacing: 4px;
-                                    HorizontalLayout {
-                                        Tool { label: root.ui-rtl ? "رمز" : "Symbol"; enabled: !root.locked; trigger => { root.special(971); } }
-                                        Tool { label: root.ui-rtl ? "معادلة" : "Equation"; enabled: !root.locked; trigger => { root.special(972); } }
-                                    }
-                                    HorizontalLayout {
-                                        Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.ink-tool == 973; enabled: !root.locked; trigger => { root.special(973); } }
-                                        Tool { label: root.ui-rtl ? "تمييز" : "Highlighter"; active: root.ink-tool == 974; enabled: !root.locked; trigger => { root.special(974); } }
-                                    }
-                                    HorizontalLayout {
-                                        Tool { label: root.ui-rtl ? "محو خط" : "Erase stroke"; active: root.ink-tool == 975; enabled: !root.locked; trigger => { root.special(975); } }
-                                        Tool { label: root.ui-rtl ? "محو نقطة" : "Erase point"; active: root.ink-tool == 976; enabled: !root.locked; trigger => { root.special(976); } }
-                                    }
-                                }
                                 if root.selection.active: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "الموضع والحجم" : "Position & size"; }
@@ -4546,6 +4532,21 @@ export component EditorWindow inherits Window {
                                             IconButton { width: (parent.width - 6px) / 4; height: 24px; icon: SlideIcons.text-margins; enabled: !root.locked;
                                                 text: root.ui-rtl ? "إعدادات مربع النص" : "Text box settings"; clicked => { root.show-box(); } }
                                         }
+                                    }
+                                }
+                                VerticalLayout {
+                                    padding: 10px; spacing: 4px;
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "رمز" : "Symbol"; enabled: !root.locked; trigger => { root.special(971); } }
+                                        Tool { label: root.ui-rtl ? "معادلة" : "Equation"; enabled: !root.locked; trigger => { root.special(972); } }
+                                    }
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.ink-tool == 973; enabled: !root.locked; trigger => { root.special(973); } }
+                                        Tool { label: root.ui-rtl ? "تمييز" : "Highlighter"; active: root.ink-tool == 974; enabled: !root.locked; trigger => { root.special(974); } }
+                                    }
+                                    HorizontalLayout {
+                                        Tool { label: root.ui-rtl ? "محو خط" : "Erase stroke"; active: root.ink-tool == 975; enabled: !root.locked; trigger => { root.special(975); } }
+                                        Tool { label: root.ui-rtl ? "محو نقطة" : "Erase point"; active: root.ink-tool == 976; enabled: !root.locked; trigger => { root.special(976); } }
                                     }
                                 }
                                 if root.selection.library-icon || root.selection.shape || root.selection.table || root.selection.line: VerticalLayout {
@@ -5283,8 +5284,8 @@ export component EditorWindow inherits Window {
                         Image { height: 150px; source: root.chart-preview; image-fit: contain; accessible-label: root.chart-status; }
                         ScrollView {
                             vertical-stretch: 1;
-                            viewport-height: root.chart-rows.length * 36px;
-                            viewport-width: max(self.width, root.chart-rows.length > 0 ? root.chart-rows[0].length * 140px : 0px);
+                            content-height: root.chart-rows.length * 36px;
+                            content-width: max(self.width, root.chart-rows.length > 0 ? root.chart-rows[0].length * 140px : 0px);
                             for row[r] in root.chart-rows: Rectangle {
                                 y: r * 36px; height: 36px; width: parent.width;
                                 for cell[c] in row: LineEdit {
