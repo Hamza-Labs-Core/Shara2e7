@@ -1342,6 +1342,7 @@ export component EditorWindow inherits Window {
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
+    out property <int> file-command-count: root.file-commands.length;
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
