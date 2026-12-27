@@ -713,3 +713,67 @@ fn print_window_captures() {
         ui.hide().unwrap();
     }
 }
+
+#[test]
+fn jump_destinations_use_final_sheets() {
+    use shara2e7_core::edit::Hyperlink;
+    let mut deck = lettered(7);
+    deck.set_slide_hidden(1, true).unwrap();
+    let links = [
+        Hyperlink::Slide(deck.slides()[5].id),
+        Hyperlink::First,
+        Hyperlink::Next,
+        Hyperlink::Previous,
+        Hyperlink::First,
+        Hyperlink::Last,
+        Hyperlink::Slide(deck.slides()[1].id),
+    ];
+    for (at, link) in links.into_iter().enumerate() {
+        let id = deck.slides()[at].elements[0].id;
+        deck.set_shape_link(at, id, link).unwrap();
+    }
+    let paper = Paper::of_edited(&deck, "jumps").unwrap();
+    let mut setup = paper.config(false, true).setup;
+    setup.pages = "1-4,6-7".into();
+    for (what, expected) in [
+        (0, vec![3, 2, 1, 4]),
+        (1, vec![3, 2, 1, 4]),
+        (2, vec![1, 1, 0, 2]),
+    ] {
+        setup.options.insert("what", what);
+        let job = build(&paper, &setup);
+        // The PDFium CI test independently enumerates each page's links.
+        let text = String::from_utf8_lossy(&job.pdf);
+        let kids = text
+            .split_once("/Kids")
+            .unwrap()
+            .1
+            .split_once('[')
+            .unwrap()
+            .1
+            .split_once(']')
+            .unwrap()
+            .0;
+        let pages: Vec<_> = kids.split_ascii_whitespace().step_by(3).collect();
+        let targets: Vec<_> = text
+            .split("/Dest [")
+            .skip(1)
+            .filter_map(|dest| {
+                let (id, rest) = dest.split_once(' ')?;
+                if !rest.starts_with("0 R /XYZ null null null]") {
+                    return None;
+                }
+                Some(pages.iter().position(|&page| page == id).unwrap())
+            })
+            .collect();
+        assert_eq!(targets, expected);
+        if let Some(folder) = std::env::var_os("SHARA2E7_PRINT_OUT") {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                PathBuf::from(folder).join(format!("links-{what}.bin")),
+                job.pdf,
+            )
+            .unwrap();
+        }
+    }
+}

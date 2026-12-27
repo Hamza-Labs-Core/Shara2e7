@@ -60,7 +60,7 @@ fn form(p: &Play, duration: u32) -> MediaForm {
     }
 }
 
-fn settings(f: &MediaForm, duration: u32, slides: u32) -> Result<Play> {
+fn settings(f: &MediaForm, duration: u32, old: &Play) -> Result<Play> {
     let volume = digits(&f.volume).parse::<f64>()?;
     ensure!((0.0..=100.).contains(&volume), "volume");
     let end = if f.end.trim().is_empty() {
@@ -89,12 +89,13 @@ fn settings(f: &MediaForm, duration: u32, slides: u32) -> Result<Play> {
         looping: f.looping,
         slides: if !f.across {
             1
-        } else if slides > 1 {
-            slides
+        } else if old.slides > 1 {
+            old.slides
         } else {
             999
         },
         hide: f.hide,
+        narration: old.narration,
         bookmarks,
     };
     p.range(duration)?;
@@ -123,7 +124,7 @@ fn apply(ui: &EditorWindow, s: &mut State, f: MediaForm) -> Result<()> {
             .clone()
     };
     let source = decoder::Source::open(&clip)?;
-    clip.play = settings(&f, source.duration, clip.play.slides)?;
+    clip.play = settings(&f, source.duration, &clip.play)?;
     let track = ui.get_track_path();
     if !track.trim().is_empty() {
         clip.captions = Some(Captions::parse(&local(&track, MAX_CAPTION_BYTES)?)?);
@@ -284,8 +285,8 @@ fn absolute_end_and_arabic_values_round_trip() -> Result<()> {
     let mut f = form(&original, 5000);
     assert_eq!(f.end, "4100");
     f.end = "٤١٠٠".into();
-    assert_eq!(settings(&f, 5000, 5)?, original);
+    assert_eq!(settings(&f, 5000, &original)?, original);
     f.end = "۱۰۰۰".into();
-    assert!(settings(&f, 5000, 5).is_err());
+    assert!(settings(&f, 5000, &original).is_err());
     Ok(())
 }

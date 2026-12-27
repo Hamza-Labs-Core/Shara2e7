@@ -49,9 +49,11 @@ pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
 mod painter;
 pub use painter::Formatting;
+mod gif_frames;
 mod part;
 pub mod paths;
 mod picture;
+pub use gif_frames::{GifFrames, GifInfo};
 mod proof;
 mod ready;
 pub(crate) use ready::Connector;
@@ -1274,6 +1276,14 @@ pub use crate::keep::show::{Effect, Motion, Transition};
 mod background;
 pub use background::{Background, PictureMode};
 
+/// A take waiting to be written to the package. Reopened takes live in
+/// their original parts, like any other embedded PowerPoint media.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub wav: Arc<[u8]>,
+    pub screen: Option<Arc<[u8]>>,
+}
+
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
@@ -1283,6 +1293,7 @@ pub struct EditableSlide {
     pub fade: bool,
     pub motion: Motion,
     pub advance_ms: Option<u32>,
+    pub recording: Option<Recording>,
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
     pub opened: Option<usize>,
@@ -2250,6 +2261,45 @@ impl DeckSession {
         &self.show
     }
 
+    /// Commit timings and takes together, including the case where only
+    /// the voice changed. Check the resulting package before touching undo.
+    pub fn record_show(&mut self, takes: Vec<(usize, u32, Recording)>) -> Result<()> {
+        ensure!(!takes.is_empty(), "empty recording");
+        let mut candidate = self.without_history();
+        candidate.show.manual = false;
+        candidate.show.no_narration = false;
+        for (i, ms, take) in takes {
+            ensure!(
+                ms > 0
+                    && take.wav.starts_with(b"RIFF")
+                    && take.wav.get(8..12) == Some(b"WAVE")
+                    && take
+                        .screen
+                        .as_ref()
+                        .is_none_or(|v| v.len() <= MAX_IMAGE_BYTES && v.starts_with(b"GIF")),
+                "invalid recording"
+            );
+            let slide = candidate.slides.get_mut(i).context("invalid slide")?;
+            slide.advance_ms = Some(ms);
+            // The new take replaces the voice the slide was opened with.
+            slide
+                .elements
+                .retain(|el| el.clip().is_none_or(|c| !c.play.narrates()));
+            slide.tidy_groups();
+            slide.recording = Some(take);
+        }
+        ensure!(
+            candidate.total_media_bytes() <= MAX_DECK_MEDIA_BYTES,
+            "recording too large"
+        );
+        crate::write::check_size(&candidate)?;
+        self.push_undo();
+        self.show = candidate.show;
+        self.slides = candidate.slides;
+        self.trim_history();
+        Ok(())
+    }
+
     /// Apply a rehearsal (or a single slide edit) in one undo step.
     pub fn set_show(&mut self, show: ShowSettings, times: &[(usize, Option<u32>)]) -> Result<()> {
         ensure!(
@@ -3097,6 +3147,7 @@ impl DeckSession {
             title_layout: layout == SlideLayoutKind::Title,
             skip_title: false,
             motion: Default::default(),
+            recording: None,
             advance_ms: None,
             fade: false,
             id: slide_id,
@@ -3268,7 +3319,11 @@ fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
 }
 
 fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
-    slide_pictures(slide).chain(
+    let recorded = slide
+        .recording
+        .iter()
+        .flat_map(|r| std::iter::once(&r.wav).chain(r.screen.iter()));
+    slide_pictures(slide).chain(recorded).chain(
         slide
             .elements
             .iter()

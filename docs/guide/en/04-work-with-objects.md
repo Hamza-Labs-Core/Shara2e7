@@ -87,7 +87,7 @@ Enter bookmark times and labels separated by a vertical bar, for example 2000=In
 - Or drag a picture file onto the window.
 - Or copy a picture, or a picture file, and press <kbd>Ctrl+V</kbd>.
 
-You can insert PNG, JPEG, GIF, BMP, WebP, TIFF, SVG, EMF and WMF pictures. Animated GIFs appear still. For a raster picture over 2933 pixels on either side or a file over 4 MB, choose **Make smaller** to store a reduced copy or **Cancel** to skip it. The original file stays unchanged. To recover full resolution later, replace the picture from that file.
+You can insert PNG, JPEG, GIF, BMP, WebP, TIFF, SVG, EMF and WMF pictures. A GIF shows its first frame while you edit and moves during the show and in movie exports. GIFs up to 8 MB and 2933 pixels on each side can keep their original bytes. Larger GIFs are reduced frame by frame, keeping the delays and loop count. If a damaged or unusually complex animation cannot fit safely, a message tells you it was inserted as a still picture. For other raster pictures over 2933 pixels on either side or files over 4 MB, choose **Make smaller** to store a reduced copy or **Cancel** to skip it. The original file stays unchanged. To recover full resolution later, replace the picture from that file.
 
 ## Select an object
 

@@ -18,6 +18,7 @@ mod equation;
 pub mod find;
 mod fonts;
 mod keep;
+pub use keep::media::{PlaybackMedia, Sound};
 mod line_ends;
 mod lists;
 pub mod loss;

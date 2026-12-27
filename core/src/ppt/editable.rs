@@ -1025,6 +1025,7 @@ impl PptxSource {
             title_layout: layout.root_element().a("type") == "title",
             skip_title: false,
             motion: Default::default(),
+            recording: None,
             advance_ms: crate::keep::show::advance(root),
             fade: crate::loss::plain_fade(root.child("transition")),
             id: 0,

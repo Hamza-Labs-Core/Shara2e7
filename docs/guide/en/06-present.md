@@ -113,3 +113,13 @@ Save as PowerPoint to keep these effects. OpenDocument supports a subset of tran
 Click a video or sound icon or press <kbd>V</kbd> to play or pause. With several clips, press <kbd>T</kbd> to select the next one. While a drawing tool is active, <kbd>T</kbd> turns ink into a shape instead. A hidden icon can still be played by keyboard. Use the presenter controls or move the pointer to the bottom of the audience window to scrub, change volume or stop. The screen reader announces playback changes and captions.
 
 Press <kbd>C</kbd> to toggle captions. A looping clip repeats the trimmed part. With playback across slides, the sound and captions continue after the picture leaves the screen. Stopping playback or ending the show stops the sound.
+
+## Record a presentation
+
+Open **File** or press <kbd>Ctrl+K</kbd>. Choose **Record presentation with voice** or **Record voice and audience screen**. Allow microphone access. On Linux, install alsa-utils for microphone recording and playback. Recording starts with the first slide of the selected show. The screen option also records the audience window, including ink and the pointer. Other windows and the presenter’s notes stay private.
+
+Advance with <kbd>Space</kbd> or the arrow keys. Press <kbd>P</kbd> to pause or resume and <kbd>R</kbd> to restart the current take. Returning to a slide replaces its earlier take. Press <kbd>S</kbd> to keep the visited slides or <kbd>Esc</kbd> to discard this session. Undo reverses a saved recording in one step.
+
+Save as PowerPoint to keep slide timings, embedded WAV narration and any audience clips. The deck has 24 MB for new media. If you reach the limit, shorten the recording or use voice alone. Choose **Without narration** in **Set up show** to skip playback of the recording.
+
+To show a subtitle, start a separate line in the speaker notes with CC: followed by the caption. You can also use ترجمة: for Arabic. Only the first marked line appears. Keep it short enough for two lines on screen.

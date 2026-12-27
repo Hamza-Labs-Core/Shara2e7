@@ -164,10 +164,6 @@ impl Writer<'_, '_> {
                 patch.attr(old, "numSld", Some(&play.slides.to_string()));
                 let tn = old.child("cTn");
                 patch.attr(tn, "repeatCount", play.looping.then_some("indefinite"));
-                let cond = tn.child("stCondLst").child("cond");
-                if cond.is_element() {
-                    patch.attr(cond, "delay", Some("indefinite"));
-                }
             } else {
                 next += 1;
                 nodes.push_str(&media_node(id, clip, next));
@@ -220,7 +216,15 @@ impl Writer<'_, '_> {
                     }
                 }
             }
-            if !toggle {
+            // A narration starts with its own node, unless a cue plays it.
+            let cond = old
+                .map(|n| n.child("cTn").child("stCondLst").child("cond"))
+                .filter(|n| n.is_element());
+            if let Some(cond) = cond {
+                let own = play.narrates() && !auto;
+                patch.attr(cond, "delay", Some(if own { "0" } else { "indefinite" }));
+            }
+            if !toggle && !play.narrates() {
                 let seq = next + 1;
                 next += 1;
                 let body = call(id, &mut next, false, "");
@@ -232,7 +236,7 @@ impl Writer<'_, '_> {
                     r#"<p:seq concurrent="1" nextAc="seek"><p:cTn id="{seq}" restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq"><p:stCondLst>{click}</p:stCondLst><p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync><p:childTnLst>{body}</p:childTnLst></p:cTn><p:nextCondLst>{click}</p:nextCondLst></p:seq>"#
                 );
             }
-            if play.automatic && !auto {
+            if play.automatic && !auto && !play.narrates() {
                 let seq = main.map_or("2", |n| n.a("id"));
                 calls.push_str(&call(id, &mut next, true, seq));
             }
@@ -288,6 +292,7 @@ fn media_node(id: &str, clip: &Clip, number: u32) -> String {
         hide,
         slides,
         looping,
+        narration,
         ..
     } = clip.play;
     let repeat = if looping {
@@ -295,8 +300,18 @@ fn media_node(id: &str, clip: &Clip, number: u32) -> String {
     } else {
         ""
     };
+    let voice = if narration && clip.audio() {
+        r#" isNarration="1""#
+    } else {
+        ""
+    };
+    let start = if clip.play.narrates() {
+        "0"
+    } else {
+        "indefinite"
+    };
     format!(
-        r#"<p:{tag}><p:cMediaNode vol="{volume}" mute="{}" numSld="{slides}" showWhenStopped="{}"><p:cTn id="{number}"{repeat} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cMediaNode></p:{tag}>"#,
+        r#"<p:{tag}{voice}><p:cMediaNode vol="{volume}" mute="{}" numSld="{slides}" showWhenStopped="{}"><p:cTn id="{number}"{repeat} fill="hold" display="0"><p:stCondLst><p:cond delay="{start}"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cMediaNode></p:{tag}>"#,
         bit(muted),
         bit(!hide)
     )

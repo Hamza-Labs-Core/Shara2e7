@@ -6,6 +6,7 @@ pub(crate) mod comments;
 mod content;
 mod embedded;
 mod guides;
+pub(crate) mod media;
 pub(crate) mod notes;
 mod package;
 pub(crate) use package::design;

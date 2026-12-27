@@ -529,7 +529,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) {
 mod playback;
 pub(super) use playback::Playback;
 
-fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
+pub(super) fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
     let mut result = next.clone();
     let w = next.width() as usize;
     let h = next.height() as usize;

@@ -29,6 +29,8 @@ pub struct Play {
     pub looping: bool,
     pub slides: u32,
     pub hide: bool,
+    /// The recorded voice of the slide, not a clip the presenter starts.
+    pub narration: bool,
     pub bookmarks: Vec<(u32, String)>,
 }
 
@@ -45,12 +47,18 @@ impl Default for Play {
             looping: false,
             slides: 1,
             hide: false,
+            narration: false,
             bookmarks: vec![],
         }
     }
 }
 
 impl Play {
+    /// Speaks by itself for as long as its slide shows, without a transport.
+    pub fn narrates(&self) -> bool {
+        self.narration && self.automatic
+    }
+
     pub fn range(&self, duration: u32) -> Result<std::ops::Range<u32>> {
         let end = duration.saturating_sub(self.tail);
         ensure!(
@@ -354,6 +362,7 @@ mod tests {
             looping: true,
             slides: 5,
             hide: true,
+            narration: false,
             bookmarks: vec![(2000, "هنا & now".into())],
         };
         clip.captions = Some(Captions::parse(

@@ -225,6 +225,28 @@ impl Playback {
             self.scene = Some(scene);
         }
     }
+    /// Show the next picture of an animated image or a recorded screen.
+    /// False when a transition or an animation is drawing the slide.
+    pub(in crate::editor::preview) fn redraw(
+        &mut self,
+        page: &Slide,
+        moving: &super::super::moving::Moving,
+        ui: &EditorWindow,
+        win: &Audience,
+    ) -> bool {
+        if self.tween.is_some() || !self.schedule.running.is_empty() {
+            return false;
+        }
+        if let Some(previous) = &self.frame
+            && let Some(screen) = moving.screen(previous.width(), previous.height())
+        {
+            publish(screen.clone(), ui, win);
+            self.frame = Some(screen);
+        } else {
+            self.draw(page, ui, win);
+        }
+        true
+    }
     pub(in crate::editor::preview) fn tick(
         &mut self,
         page: &Slide,

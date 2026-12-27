@@ -774,6 +774,7 @@ fn plugin(node: N, parts: &Parts, media: &mut ppt::Media) -> Option<Arc<crate::e
         fade_in: number("FadeIn"),
         fade_out: number("FadeOut"),
         slides: number("Slides").max(1),
+        narration: false,
         bookmarks: params()
             .filter(|n| n.a("name") == "Bookmark")
             .take(256)

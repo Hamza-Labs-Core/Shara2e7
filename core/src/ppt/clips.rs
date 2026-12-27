@@ -24,6 +24,19 @@ pub(super) fn read(n: N, rels: &Relations, parts: &Parts, media: &mut Media) -> 
     .into_iter()
     .find_map(local)?;
     let mut clip = Clip::new(path.rsplit_once('.')?.1, media.payload(parts, path).ok()?).ok()?;
+    clip.play = play(n);
+    clip.captions = nv
+        .descendants()
+        .filter(|v| matches!(v.tag(), "track" | "captionTrack" | "caption" | "captions"))
+        .flat_map(|v| [v.a("embed"), v.a("id"), v.a("link")])
+        .filter_map(local)
+        .find_map(|p| media.track(parts, p));
+    Some(Arc::new(clip))
+}
+
+/// How PowerPoint plays the media object `n`.
+pub(crate) fn play(n: N) -> Play {
+    let movie = n.child("nvPicPr").child("nvPr").find("media");
     let id = n.find("cNvPr").a("id");
     let timing = n.document().root_element().child("timing");
     let target = |v: N| v.find("spTgt").a("spid") == id;
@@ -43,7 +56,7 @@ pub(super) fn read(n: N, rels: &Relations, parts: &Parts, media: &mut Media) -> 
     let trim = movie.child("trim");
     let fade = movie.child("fade");
     let number = |n: N, key: &str| n.a(key).parse().unwrap_or(0);
-    clip.play = Play {
+    Play {
         start: number(trim, "st"),
         tail: number(trim, "end"),
         fade_in: number(fade, "in"),
@@ -53,6 +66,7 @@ pub(super) fn read(n: N, rels: &Relations, parts: &Parts, media: &mut Media) -> 
         automatic,
         looping: tn.a("repeatCount") == "indefinite",
         slides: number(node, "numSld").max(1),
+        narration: node.parent().is_some_and(|v| v.yes("isNarration")),
         hide: matches!(node.a("showWhenStopped"), "0" | "false"),
         bookmarks: movie
             .child("bmkLst")
@@ -61,12 +75,5 @@ pub(super) fn read(n: N, rels: &Relations, parts: &Parts, media: &mut Media) -> 
             .take(256)
             .map(|b| (number(b, "time"), b.a("name").to_owned()))
             .collect(),
-    };
-    clip.captions = nv
-        .descendants()
-        .filter(|v| matches!(v.tag(), "track" | "captionTrack" | "caption" | "captions"))
-        .flat_map(|v| [v.a("embed"), v.a("id"), v.a("link")])
-        .filter_map(local)
-        .find_map(|p| media.track(parts, p));
-    Some(Arc::new(clip))
+    }
 }

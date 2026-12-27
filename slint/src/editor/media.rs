@@ -279,9 +279,14 @@ fn publish(ui: &EditorWindow, win: &Audience, active: &Option<Player>) {
     ui.set_clip_view(view);
 }
 
+/// The show itself plays a slide's narration in the background.
+fn started(el: &SlideElement) -> bool {
+    el.clip().is_some_and(|c| !c.play.narrates())
+}
+
 fn select(s: &State, show: bool, key: &str, x: f32, y: f32) -> Option<u64> {
     let elements = &s.deck.slide(s.index)?.elements;
-    let mut clips = elements.iter().filter(|e| e.clip().is_some());
+    let mut clips = elements.iter().filter(|e| started(e));
     if !show {
         return s
             .element()
@@ -392,7 +397,7 @@ pub(super) fn install(ui: &EditorWindow, win: &Audience, state: SharedState) {
                     .iter()
                     .skip_while(|e| e.id != p.id)
                     .skip(1)
-                    .find(|e| e.clip().is_some())
+                    .find(|e| started(e))
                     .map(|e| e.id)
                     .or(id);
             }

@@ -4,7 +4,7 @@ use crate::edit::Ready;
 use crate::line_ends::{Line, connect};
 use paint::{Theme, connector, shape};
 use text_frame::{TextFrame, Turn};
-mod clips;
+pub(crate) mod clips;
 mod editable;
 pub(crate) mod effects;
 mod headings;

@@ -372,6 +372,7 @@ impl DeckSession {
             title_layout: false,
             skip_title: false,
             motion: Default::default(),
+            recording: None,
             advance_ms: None,
             fade: false,
             id: 0,
@@ -583,6 +584,8 @@ impl DeckSession {
                         s.slides[at].skip_title = slide.skip_title;
                         s.slides[at].fade = slide.fade;
                         s.slides[at].advance_ms = slide.advance_ms;
+                        s.slides[at].recording = slide.recording;
+                        ensure!(s.total_media_bytes() <= MAX_DECK_MEDIA_BYTES, "media limit");
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
                         s.slides[at].moved = true;

@@ -95,7 +95,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let ok = update(&ui, &state, true, |s| {
             if (8..=13).contains(&mode) {
                 let start = s.deck.slide_count();
-                let count = pictures::album(&mut s.deck, &input, mode, ui.get_ui_rtl())?;
+                let (count, still) = pictures::album(&mut s.deck, &input, mode, ui.get_ui_rtl())?;
+                if still {
+                    s.hint = Some(pictures::STILL);
+                }
                 s.mark_slides(start, count);
                 inserted = count as i32;
                 return Ok(());
