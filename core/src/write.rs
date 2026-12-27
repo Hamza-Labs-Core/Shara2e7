@@ -398,7 +398,7 @@ fn check_parts(parts: &Parts, opened: Option<&Parts>) -> Result<()> {
     Ok(())
 }
 
-fn zip_parts(parts: &Parts, method: CompressionMethod) -> Result<Vec<u8>> {
+pub(crate) fn zip_parts(parts: &Parts, method: CompressionMethod) -> Result<Vec<u8>> {
     let opts = SimpleFileOptions::default()
         .compression_method(method)
         .last_modified_time(zip::DateTime::default());
@@ -813,6 +813,7 @@ pub(crate) fn append_element_xml(
         match &el.kind {
             ElementKind::Shape { .. } => "Shape",
             ElementKind::Image { .. } => "Image",
+            ElementKind::Chart(_) => "Chart",
             ElementKind::Table { .. } => "Table",
             ElementKind::Kept { .. } => "Connector",
         },
@@ -829,6 +830,13 @@ pub(crate) fn append_element_xml(
         "<p:nvPr/>".to_owned()
     };
     match &el.kind {
+        ElementKind::Chart(_) => {
+            let reference = image_blip.context("missing chart relationship")?;
+            write!(
+                out,
+                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/>{placeholder}</p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">{reference}</a:graphicData></a:graphic></p:graphicFrame>"#
+            )?;
+        }
         ElementKind::Shape {
             shape,
             fill,

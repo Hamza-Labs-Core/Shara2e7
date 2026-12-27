@@ -12,6 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+pub mod chart;
 pub mod edit;
 pub mod find;
 mod fonts;
