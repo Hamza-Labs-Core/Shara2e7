@@ -40,7 +40,13 @@ fn a_plain_fade_goes_with_a_copied_slide() {
         deck.paste(0, &copied.html, Design::Keep).unwrap();
         assert!(!deck.slides()[0].fade && deck.slides()[1].fade);
         assert!(deck.losses().is_empty());
-        let saved = Package::read(&write_pptx_bytes(&deck).unwrap()).import();
+        let saved = Package::read(&write_pptx_bytes(&deck).unwrap());
+        assert!(
+            saved
+                .text("ppt/slides/slide2.xml")
+                .contains(r#"<p:ph type="ctrTitle"/>"#)
+        );
+        let saved = saved.import();
         assert!(!saved.slides()[0].fade && saved.slides()[1].fade);
     }
 }

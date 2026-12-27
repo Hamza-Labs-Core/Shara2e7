@@ -478,6 +478,8 @@ impl OdpSource {
                     kind,
                     info,
                     footer: None,
+                    starter: None,
+                    title: false,
                     connector: None,
                     appearance: Default::default(),
                     text_frame: Default::default(),

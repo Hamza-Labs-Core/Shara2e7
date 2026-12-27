@@ -371,6 +371,7 @@ impl DeckSession {
             origin: Origin::default(),
             odp_node: None,
             keep_look: false,
+            starter: None,
             appearance: Default::default(),
             connector: Some(connector),
             kind: ElementKind::Kept {

@@ -762,14 +762,19 @@ pub(crate) fn append_element_xml(
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
+            use crate::edit::Starter;
+            // A title added by the accessibility checker has no starter template.
+            let role = el.starter.or(el.title.then_some(Starter::Title));
+            let starter = match role.filter(|_| el.groups.is_empty()) {
+                Some(Starter::Title) => r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#,
+                Some(Starter::CenteredTitle) => r#"<p:nvPr><p:ph type="ctrTitle"/></p:nvPr>"#,
+                Some(Starter::Subtitle) => r#"<p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr>"#,
+                Some(Starter::Body(1)) => r#"<p:nvPr><p:ph type="body" idx="1"/></p:nvPr>"#,
+                Some(Starter::Body(_)) => r#"<p:nvPr><p:ph type="body" idx="2"/></p:nvPr>"#,
+                None => "<p:nvPr/>",
+            };
             let placeholder = el.footer.map_or_else(
-                || {
-                    if el.title {
-                        r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#.to_owned()
-                    } else {
-                        "<p:nvPr/>".to_owned()
-                    }
-                },
+                || starter.to_owned(),
                 |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
             );
             let _ = write!(
