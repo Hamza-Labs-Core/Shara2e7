@@ -201,9 +201,18 @@ fn place(ui: &EditorWindow, export: bool, last: Option<PathBuf>) -> Save {
     } else {
         "PowerPoint presentation"
     };
+    let mut kinds = vec![(kind.into(), vec!["pptx".into()])];
+    if !export {
+        let odp = if arabic {
+            "عرض تقديمي OpenDocument"
+        } else {
+            "OpenDocument Presentation"
+        };
+        kinds.push((odp.into(), vec!["odp".into()]));
+    }
     Save {
         title: title.into(),
-        kinds: vec![(kind.into(), vec!["pptx".into()])],
+        kinds,
         folder,
         name,
     }
