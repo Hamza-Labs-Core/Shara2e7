@@ -1371,6 +1371,7 @@ impl ContextP<'_> {
                 } else {
                     run.child("t").text().unwrap_or("")
                 };
+                let start = p.text.len() - p.bullet_end;
                 let mut parts = spacing::styled_parts(text, p.rtl, spacing, effects.cap);
                 // The runs still to come need their room too.
                 if p.spans.len() + parts.len() + runs.len() - i > 256 {
@@ -1397,6 +1398,9 @@ impl ContextP<'_> {
                     );
                     p.mark(marks);
                     p.space(gap);
+                }
+                if run.tag() == "fld" {
+                    p.fields.push(start..p.text.len() - p.bullet_end);
                 }
             }
             paras.push(p);

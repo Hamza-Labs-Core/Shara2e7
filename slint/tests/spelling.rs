@@ -357,3 +357,76 @@ fn the_language_of_text_is_chosen_from_the_menu() {
     settle(&ui);
     assert!(!ui.global::<Spelling>().get_marking());
 }
+
+#[test]
+fn notes_follow_the_input_and_open_the_card_by_pointer_and_keyboard() {
+    use slint::{LogicalPosition, VecModel, platform::PointerEventButton};
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let notes = format!("harbuor السفيننة {} agian", "the ship ".repeat(60));
+    deck.set_slide_notes(0, notes.clone()).unwrap();
+    let ui = show(deck);
+    let tools = ui.global::<Spelling>();
+    // The testing backend has no preview event loop. Deliver its byte ranges.
+    let marks = ["harbuor", "السفيننة", "agian"].map(|word| {
+        let start = notes.find(word).unwrap();
+        shara2e7_slint::NoteMark {
+            start: start as i32,
+            end: (start + word.len()) as i32,
+        }
+    });
+    tools.set_note_marks(VecModel::from_slice(&marks));
+    tools.set_checked_notes(notes.as_str().into());
+    let field = ElementHandle::find_by_accessible_label(&ui, "Speaker notes")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::TextInput) && e.size().width > 0.)
+        .unwrap();
+    ui.invoke_focus_notes();
+    ui.invoke_mark_notes(0, 0);
+    settle(&ui);
+    let first = ui.get_notes_wave();
+    assert_eq!(first.matches('M').count(), 2, "{first}");
+    let at = field.absolute_position();
+    let position = LogicalPosition::new(at.x + 5., at.y + 6.);
+    let button = PointerEventButton::Right;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle(&ui);
+    assert!(card(&ui).in_notes);
+    assert_eq!(word(&ui), "harbuor");
+    press(&ui, &[Key::Escape.into()]);
+    ui.invoke_focus_notes();
+    ui.invoke_mark_notes(8, 8);
+    press(&ui, &[Key::Shift.into(), Key::F10.into()]);
+    assert_eq!(word(&ui), "السفيننة");
+    tools.invoke_run("ignore".into(), "".into());
+    settle(&ui);
+    ui.invoke_focus_notes();
+    let end = notes.len() as i32;
+    ui.invoke_mark_notes(end, end);
+    settle(&ui);
+    let bottom = ui.get_notes_wave();
+    assert_eq!(bottom.matches('M').count(), 1, "{bottom}");
+    ui.window().set_size(PhysicalSize::new(1100, 760));
+    settle(&ui);
+    ui.invoke_mark_notes(end, end);
+    settle(&ui);
+    let wrapped = ui.get_notes_wave();
+    assert!(wrapped.starts_with('M') && wrapped != bottom);
+    ui.set_presenting(true);
+    assert_eq!(ui.get_notes_wave(), "");
+    ui.set_presenting(false);
+    ui.invoke_focus_notes();
+    ui.invoke_mark_notes(0, 0);
+    press(&ui, &[Key::Menu.into()]);
+    assert_eq!(word(&ui), "harbuor");
+    let choice = card(&ui).words.iter().position(|w| w == "harbor").unwrap();
+    tools.invoke_run("use".into(), choice.to_string().into());
+    settle(&ui);
+    assert!(ui.get_notes().starts_with("harbor "));
+    assert_eq!(ui.get_notes_wave(), "");
+    ui.invoke_focus_notes();
+    ui.invoke_mark_notes(0, 0);
+    press(&ui, &["x".into()]);
+    assert!(ui.get_notes().starts_with("xharbor"));
+}
