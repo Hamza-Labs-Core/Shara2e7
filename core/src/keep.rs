@@ -4,6 +4,7 @@
 //! an object, so that the rest of the file survives.
 pub(crate) mod comments;
 mod content;
+mod embedded;
 mod guides;
 pub(crate) mod media;
 pub(crate) mod notes;
@@ -15,6 +16,7 @@ mod slide;
 mod styles;
 mod timing;
 mod worn;
+mod zoom;
 
 use crate::{
     Box2, Deck, Element, Parts,
@@ -123,6 +125,7 @@ pub(crate) struct Layout {
 
 /// An object as it was opened: its XML, and what the session read from it.
 pub(crate) struct ElementOrigin {
+    pub(crate) clip: Option<std::sync::Arc<crate::edit::media::Clip>>,
     pub(crate) has_3d: bool,
     pub(crate) preserved_effect: bool,
     pub(crate) linear_fill: bool,
@@ -365,9 +368,18 @@ pub(crate) fn build_for(
             package.sites.entry(from).or_insert(here);
         }
     }
+    let mut zoom_maps = Vec::new();
     for (i, (slide, (name, own))) in session.slides().iter().zip(&names).enumerate() {
         package.slide = Some(i);
-        slide::write(session, slide, name, *own, &layout, &mut package, &names)?;
+        zoom_maps.push(slide::write(
+            session,
+            slide,
+            name,
+            *own,
+            &layout,
+            &mut package,
+            &names,
+        )?);
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
     let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
@@ -383,6 +395,7 @@ pub(crate) fn build_for(
     {
         theme.apply(&mut parts, crate::edit::themes::Change::Restore)?;
     }
+    zoom::write(&mut parts, session, &names, &zoom_maps)?;
     Ok((parts, lost))
 }
 

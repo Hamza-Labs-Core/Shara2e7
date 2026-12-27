@@ -152,8 +152,8 @@ impl Moving {
         }
         for p in &self.0 {
             if let (Some(id), Some(pic)) = (p.id, &p.pixels)
-                && let Some((_, range)) = slide.shape_items.iter().find(|v| v.0 == id)
-                && let Some(items) = slide.page.items.get_mut(range.clone())
+                && let Some(shape) = slide.shape_items.iter().find(|v| v.id == id)
+                && let Some(items) = slide.page.items.get_mut(shape.items.clone())
             {
                 replace(items, pic);
             }

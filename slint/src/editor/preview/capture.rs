@@ -217,7 +217,7 @@ fn mock_capture_splits_and_replaces_takes_without_devices() -> Result<()> {
     assert_eq!(takes.len(), 2);
     for (i, ms, r) in takes {
         assert_eq!(ms, if i == 0 { 300 } else { 200 });
-        assert_eq!(mix(&[r.wav])?, [1, 2, -1, 0]);
+        assert_eq!(mix(&[r.wav.into()])?, [1, 2, -1, 0]);
         assert!(r.screen.unwrap().starts_with(b"GIF"));
     }
     Ok(())

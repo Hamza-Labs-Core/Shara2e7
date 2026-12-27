@@ -43,7 +43,8 @@ These shortcuts work in both windows. The audience sees the same marks, grid and
 - Press <kbd>L</kbd> and move the pointer to show a laser dot. Press <kbd>I</kbd> to draw with the pen, <kbd>H</kbd> to highlight or <kbd>E</kbd> to erase a whole stroke. Drag on the slide. Press the same key again to stop using that tool.
 - Press <kbd>+</kbd> to zoom in and drag to pan. Press <kbd>−</kbd> to zoom out. Changing slides restores the full view.
 - Ink stays on its slide until the show ends. To keep it, turn on **Keep ink** with <kbd>K</kbd> before ending the show. Press <kbd>K</kbd> again to discard it on exit. Read-only shows always discard ink.
-- Save the presentation to include the marks in the PPTX. PowerPoint shows one transparent picture per marked slide. You can undo all the pictures together in the editor. The laser dot is never saved.
+- Press <kbd>X</kbd> to erase part of a stroke. With a drawing tool active, use the arrows to move the pen and <kbd>Space</kbd> to start and stop drawing. Press <kbd>T</kbd> to turn the last drawing into a shape, <kbd>Z</kbd> to undo or <kbd>Y</kbd> to redo.
+- Save the presentation as PPTX to keep the strokes as editable ink and converted drawings as shapes. You can undo the whole set of marks together after the show. The laser dot is never saved.
 
 ## End the show
 
@@ -77,13 +78,41 @@ Use <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> to move between controls. During pla
 
 ## Transitions and animations
 
-Select a slide and open **Motion** (<kbd>Ctrl+Shift+F5</kbd>). Choose a transition, direction and duration, then **Apply** or **Apply to all**. Choose **None** to clear a transition. A single **Undo** restores the previous settings across all slides.
+Select an object and open **Motion** with <kbd>Ctrl+Shift+F5</kbd>. The **Animation timing** pane lists the steps on this slide. Each entry gives its order, object, start, length, delay and any trigger. Use <kbd>Tab</kbd> to reach a control, arrow keys to choose a value and <kbd>Space</kbd> to activate a button.
 
-Select an object before opening **Motion**. Choose Entrance, Emphasis or Exit, the effect, its start and duration. Choose **Add**. Use **Previous** and **Next** to select a step, **Earlier** and **Later** to reorder it, **Update** to save changes or **Remove** to delete it. Use <kbd>Tab</kbd> to reach each control, the arrow keys to choose a value and <kbd>Space</kbd> to activate a button.
+Choose an effect and a phase. **On click** waits for the next advance. **With previous** starts when the previous effect starts. **After previous** waits for that effect to finish. Set the length and delay in milliseconds, then choose **Add**. For example, a delay of 500 waits half a second after the chosen start.
 
-Choose **Preview** to start here. Advance to play an **On click** step. **With previous** runs in the same step and **After previous** follows automatically. Reduced motion skips interpolation while keeping the sequence. Press <kbd>Esc</kbd> to return.
+Choose **All at once**, **By paragraph** or **By word** for text. Arabic words keep their connected letters and vowel marks together, including when the formatting changes within a word.
 
-Save as PowerPoint to keep object animations. OpenDocument supports a subset of transitions and approximate speeds. Complex PowerPoint effects may look different here. Editing the animation list replaces the slide’s original timing tree with the supported steps.
+Drag a step up or down, or select it with **Previous** and **Next** and press <kbd>Alt+Up</kbd> or <kbd>Alt+Down</kbd>. The pane announces the selected step. Use **Update** to save changes or **Remove** to delete it. To copy the listed object's sequence, choose another object as the destination and press **Animation Painter**. This replaces the destination's animations. Close the pane and use <kbd>Ctrl+Z</kbd> to undo.
+
+## Paths and triggers
+
+Choose **Line**, **Arc**, **Turn** or **Loop** to move an object. For **Custom path**, choose **Edit path on canvas** and click to place successive points. The dot marks the object's centre. **Clear** starts again. You can also type a path in the field. Start with M 0 0, use L for a straight segment or C for a curve and end with E. Coordinates are fractions of slide width and height. For example, M 0 0 L 0.25 0 E moves a quarter of the slide to the right. Choose **Use path**, then **Add** or **Update**.
+
+To reveal an answer from a button, select the answer before opening the pane. Set **Trigger on click of** to the button and add an entrance effect. During the show click the button, or press <kbd>Tab</kbd> until you hear the trigger and press <kbd>Enter</kbd>. Other advances skip triggered steps.
+
+## Morph and slide transitions
+
+Open **Motion** and choose **Slide transition**. Select an effect, direction and duration, then **Apply** or **Apply to all**. Choose **None** to clear a transition. One undo restores the earlier settings across all slides.
+
+For **Morph**, duplicate a slide and move, rotate, resize or recolour objects on the copy. Apply Morph to the copy and start the show on the preceding slide. Matching names beginning with two exclamation marks, such as !!Title, take priority over object numbers. **Vortex** and **Prism** also work between slides.
+
+## Slide, Section and Summary Zoom
+
+Open **Motion** and choose **Slide Zoom**. Choose a type and destination. **Slide Zoom** opens one slide. **Section Zoom** starts at a section's first slide. **Summary Zoom** adds a section thumbnail, or choose **Insert all sections** to make a grid. Create sections with <kbd>Shift+F8</kbd> first.
+
+Choose **Return to Zoom** to come back after the destination slide or the last slide of the section. Choose **Insert Zoom** and position the thumbnail like a picture. To change the destination or return behaviour, select the thumbnail, reopen the pane and choose **Update selected**.
+
+Choose **Preview** to start here. Click a thumbnail or use <kbd>Tab</kbd> and <kbd>Enter</kbd>. Advance through the destination to return. Press <kbd>Esc</kbd> to end the show. System reduced motion skips the movement while keeping click order, destinations and returns.
+
+Save as PowerPoint to keep these effects. OpenDocument supports a subset of transitions and approximate speeds. Complex PowerPoint effects may look different here. Editing the animation list replaces the slide’s original timing tree with the supported steps.
+
+## Play a clip during a show
+
+Click a video or sound icon or press <kbd>V</kbd> to play or pause. With several clips, press <kbd>T</kbd> to select the next one. While a drawing tool is active, <kbd>T</kbd> turns ink into a shape instead. A hidden icon can still be played by keyboard. Use the presenter controls or move the pointer to the bottom of the audience window to scrub, change volume or stop. The screen reader announces playback changes and captions.
+
+Press <kbd>C</kbd> to toggle captions. A looping clip repeats the trimmed part. With playback across slides, the sound and captions continue after the picture leaves the screen. Stopping playback or ending the show stops the sound.
 
 ## Record a presentation
 

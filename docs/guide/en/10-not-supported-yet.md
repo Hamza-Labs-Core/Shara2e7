@@ -12,7 +12,8 @@ These things do not work in this version of Shara2e7.
 ## Slides
 
 - **Objects shown as pictures.** You can move or resize the picture, but cannot edit its contents.
-- **The inside of combination charts, charts without cached data, SmartArt, video and sound.** You can move, resize, copy and delete them. You cannot change what is in them, and playback is limited to recorded audience clips and embedded WAV audio. MP3 and AAC playback requires a local copy of FFmpeg.
+- **The inside of combination charts, charts without cached data and SmartArt.** You can move, resize, copy and delete them.
+- **Online and externally linked media.** Embed a local file instead. One clip plays at a time. Small animated GIFs play directly. Other clips need local FFmpeg tools.
 - **Dashes and arrowheads of lines in OpenDocument files.** Such a line is drawn whole and without ends. In PowerPoint files they are drawn.
 - **Complex PowerPoint effects.** Some animations and transitions look simpler during playback. The saved file keeps the original timing until you edit the animation list, with [a few exceptions](07-save-and-export.md#what-a-saved-file-loses).
 

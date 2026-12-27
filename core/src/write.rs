@@ -1156,6 +1156,10 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
 
 /// A run with `style`, its `rPr`. With `breaks`, lines end with real breaks.
 pub(crate) fn append_run_xml(out: &mut String, run: &TextRun, style: &str, breaks: bool) {
+    if let Some(rtl) = run.equation_rtl() {
+        out.push_str(&crate::equation::write(run, rtl));
+        return;
+    }
     if let Some(field) = run.origin.live {
         let id = out.len();
         let _ = write!(

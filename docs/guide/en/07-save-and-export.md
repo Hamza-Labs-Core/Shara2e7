@@ -167,6 +167,12 @@ On Linux there is no question at a shutdown, only the copy of your work that com
 
 Choose **File** and **Save as MP4 video…** or **Save as animated GIF…**. You can also press <kbd>Ctrl+K</kbd> and search for the format. Choose a new file name. Wait for the export message before closing the presentation.
 
-The selected show plays once in the video and loops in the GIF. Timed slides use their saved durations. Other slides last five seconds, or longer for audio in a video. Click animations are spaced across the slide. A recorded audience clip takes the place of the slide during playback. Subtitles appear in both formats.
+The selected show plays once in the video and loops in the GIF. Timed slides use their saved durations. Other slides last five seconds, or longer for audio in a video. Click animations are spaced across the slide, and triggered ones follow them. A recorded audience clip takes the place of the slide during playback. Subtitles appear in both formats.
 
-MP4 uses Motion JPEG and uncompressed mono audio. Use a player that supports both. GIF is silent. You can export slides and WAV narration offline. To include compressed audio from another presentation, such as MP3 or AAC, install FFmpeg locally.
+MP4 uses Motion JPEG and uncompressed mono audio. Use a player that supports both. GIF is silent. You can export slides and WAV narration offline. Sounds keep their trim and volume. Video clips show their poster. To include compressed audio from another presentation, such as MP3 or AAC, install FFmpeg locally.
+
+## Save a presentation with media
+
+PowerPoint and OpenDocument files include the clip, poster and caption track. You can move the presentation without carrying the original files. Trimming keeps the full recording in the file, including the parts you skip. Use a separate edited recording to remove private material.
+
+Save as PPTX for PowerPoint playback settings and bookmarks. Shara2e7 saves SRT as WebVTT and reads its embedded track when you reopen the file. Other players may ignore the caption track or some OpenDocument settings. Print, PDF and still pictures show the poster.

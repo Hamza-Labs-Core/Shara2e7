@@ -397,10 +397,13 @@ impl<'a> Reader<'a, '_> {
             }
         }
         let text_frame = TextFrame::read(&chain.0.map(|n| n.child("txBody").child("bodyPr")));
+        let clip = (!hidden)
+            .then(|| super::clips::read(n, self.rels, self.parts, media))
+            .flatten();
         let kind = if hidden {
             None
         } else {
-            self.kind(n, chain, media)
+            self.kind(n, chain, media, clip.as_deref())
         }
         .unwrap_or_else(|| {
             let name = n.find("cNvPr");
@@ -432,7 +435,19 @@ impl<'a> Reader<'a, '_> {
             .0
             .into_iter()
             .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
+        let ink = if matches!(
+            kind,
+            ElementKind::Kept {
+                what: KeptKind::Ink,
+                ..
+            }
+        ) {
+            read_ink(n.find("contentPart"), self.rels, self.parts, self.search)
+        } else {
+            None
+        };
         self.elements.push(SlideElement {
+            ink,
             hyperlink: None,
             title: chain
                 .0
@@ -448,6 +463,7 @@ impl<'a> Reader<'a, '_> {
             text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
+                clip: clip.clone(),
                 has_3d: n
                     .descendants()
                     .any(|c| matches!(c.tag(), "scene3d" | "sp3d")),
@@ -494,6 +510,7 @@ impl<'a> Reader<'a, '_> {
                 Default::default()
             },
             kind,
+            clip,
             odp_node: None,
             keep_look: false,
             binding: crate::edit::Binding::read(ph(n), ph(chain.0[1])),
@@ -572,10 +589,18 @@ impl<'a> Reader<'a, '_> {
     fn kind(
         &self,
         n: N<'a>,
-        (chain, style): ([N<'a>; 3], N<'a>),
+        (mut chain, style): ([N<'a>; 3], N<'a>),
         media: &mut Media,
+        clip: Option<&crate::edit::media::Clip>,
     ) -> Option<ElementKind> {
         let from = Some(n.range().start);
+        let n = if n.tag() == "AlternateContent" && crate::equation::math(n).is_some() {
+            let shape = n.child("Choice").child("sp");
+            chain[0] = shape;
+            shape
+        } else {
+            n
+        };
         match n.tag() {
             "sp" => {
                 let props = chain.map(|n| n.child("spPr"));
@@ -645,15 +670,19 @@ impl<'a> Reader<'a, '_> {
                 let id = super::picture_id(fill, self.rels, self.parts);
                 let crop = crop_of(fill.child("srcRect"));
                 let alt = name.child("cNvPr").a("descr");
-                if moving
-                    || id.is_empty()
-                    || self.rels.external.contains(id)
-                    || !crop.valid()
-                    || alt.len() > MAX_ALT_TEXT_BYTES
-                {
+                if (moving && clip.is_none()) || !crop.valid() || alt.len() > MAX_ALT_TEXT_BYTES {
                     return None;
                 }
-                let (format, bytes) = media.picture(self.parts, self.rels.ids.get(id)?)?;
+                let (format, bytes) = self
+                    .rels
+                    .ids
+                    .get(id)
+                    .filter(|_| !self.rels.external.contains(id))
+                    .and_then(|path| media.picture(self.parts, path))
+                    .or_else(|| {
+                        let poster = clip?.icon().ok()?;
+                        Some((poster.format, poster.bytes))
+                    })?;
                 Some(ElementKind::Image {
                     format,
                     bytes,

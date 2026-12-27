@@ -2,7 +2,7 @@
 //! Offline mono PCM for narration and the MP4 sound track.
 use super::super::mp4::RATE;
 use anyhow::{Context, Result, bail, ensure};
-use shara2e7_core::edit::MAX_DECK_MEDIA_BYTES;
+use shara2e7_core::{Sound, edit::MAX_DECK_MEDIA_BYTES};
 use std::{
     io::{Read, Write},
     process::{Command, Stdio},
@@ -111,13 +111,17 @@ impl std::fmt::Display for CompressedAudio {
     }
 }
 
-// Allow only the three compressed formats supported by the presenter. Input
+// Allow only the compressed formats supported by the presenter. Input
 // comes from a package part on stdin. No URLs, playlists or file references.
 fn compressed(bytes: &Arc<[u8]>) -> Result<Vec<i16>> {
     let format = if bytes.get(4..8) == Some(b"ftyp") {
         "mov"
     } else if bytes.starts_with(b"ID3") {
         "mp3"
+    } else if bytes.starts_with(b"OggS") {
+        "ogg"
+    } else if bytes.starts_with(b"fLaC") {
+        "flac"
     } else if let [0xff, b, ..] = **bytes
         && b & 0xe0 == 0xe0
     {
@@ -185,14 +189,41 @@ fn compressed(bytes: &Arc<[u8]>) -> Result<Vec<i16>> {
         .collect())
 }
 
-pub(in super::super) fn mix(sources: &[Arc<[u8]>]) -> Result<Vec<i16>> {
+/// Leave out what the author trimmed away. A movie must not leak it.
+fn cut(samples: &mut Vec<i16>, sound: &Sound) {
+    let p = &sound.play;
+    let count = |ms: u32| ms as usize * (RATE / 1000) as usize;
+    samples.truncate(samples.len().saturating_sub(count(p.tail)));
+    samples.drain(..count(p.start).min(samples.len()));
+    let len = samples.len();
+    let (rise, fall) = (count(p.fade_in), count(p.fade_out));
+    if p.volume == 100_000 && (rise, fall) == (0, 0) {
+        return;
+    }
+    for (i, sample) in samples.iter_mut().enumerate() {
+        let mut gain = p.volume as f32 / 100_000.;
+        if i < rise {
+            gain *= i as f32 / rise as f32;
+        }
+        if len - i < fall {
+            gain *= (len - i) as f32 / fall as f32;
+        }
+        *sample = (f32::from(*sample) * gain) as i16;
+    }
+}
+
+pub(in super::super) fn mix(sources: &[Sound]) -> Result<Vec<i16>> {
     let mut mixed = Vec::<i16>::new();
-    for bytes in sources {
-        let samples = if bytes.starts_with(b"RIFF") {
-            pcm(bytes)?
+    for sound in sources {
+        if sound.play.muted || sound.play.volume == 0 {
+            continue;
+        }
+        let mut samples = if sound.bytes.starts_with(b"RIFF") {
+            pcm(&sound.bytes)?
         } else {
-            compressed(bytes).context(CompressedAudio)?
+            compressed(&sound.bytes).context(CompressedAudio)?
         };
+        cut(&mut samples, sound);
         mixed.resize(mixed.len().max(samples.len()), 0);
         for (dest, sample) in mixed.iter_mut().zip(samples) {
             *dest = dest.saturating_add(sample);
@@ -205,7 +236,7 @@ pub(in super::super) fn mix(sources: &[Arc<[u8]>]) -> Result<Vec<i16>> {
 fn wave_chunks_resample_mix_and_reject_truncation() -> Result<()> {
     let input = wav(&[i16::MIN, -1, 0, i16::MAX])?;
     assert_eq!(
-        mix(&[input.clone(), input.clone()])?,
+        mix(&[input.clone().into(), input.clone().into()])?,
         [i16::MIN, -2, 0, i16::MAX]
     );
     for len in 0..input.len() {
@@ -218,5 +249,31 @@ fn wave_chunks_resample_mix_and_reject_truncation() -> Result<()> {
     stereo.splice(36..36, *b"JUNK\x01\0\0\0!\0");
     stereo[4..8].copy_from_slice(&54u32.to_le_bytes());
     assert_eq!(pcm(&stereo)?, [-16384, -16384, 16383, 16383]);
+    Ok(())
+}
+
+#[test]
+fn mixing_respects_trim_volume_fades_and_mute() -> Result<()> {
+    // One value per millisecond, 1000 to 6000.
+    let samples: Vec<i16> = (1..=6)
+        .flat_map(|v| vec![v * 1000; (RATE / 1000) as usize])
+        .collect();
+    let mut sound = Sound::from(wav(&samples)?);
+    sound.play.start = 1;
+    sound.play.tail = 2;
+    sound.play.volume = 50_000;
+    let each = |mixed: Vec<i16>| -> Vec<i16> {
+        mixed
+            .iter()
+            .step_by((RATE / 1000) as usize)
+            .copied()
+            .collect()
+    };
+    assert_eq!(each(mix(&[sound.clone()])?), [1000, 1500, 2000]);
+    sound.play.fade_in = 2;
+    sound.play.fade_out = 1;
+    assert_eq!(each(mix(&[sound.clone()])?), [0, 750, 2000]);
+    sound.play.muted = true;
+    assert!(mix(&[sound])?.is_empty());
     Ok(())
 }

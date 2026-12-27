@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Resolve only embedded assets. A show never fetches a linked sound or picture.
-use crate::{Deck, DeckSource, Element, keep};
+use crate::{Deck, DeckSource, Element, edit::media::Play, keep, ppt::clips};
 use std::{collections::HashMap, sync::Arc};
+
+/// One embedded sound, with the trim and volume its author chose.
+#[derive(Clone)]
+pub struct Sound {
+    pub bytes: Arc<[u8]>,
+    pub play: Play,
+}
+impl From<Arc<[u8]>> for Sound {
+    fn from(bytes: Arc<[u8]>) -> Self {
+        let play = Play {
+            volume: 100_000,
+            ..Default::default()
+        };
+        Self { bytes, play }
+    }
+}
 
 #[derive(Default)]
 pub struct PlaybackMedia {
-    pub audio: Vec<Arc<[u8]>>,
+    pub audio: Vec<Sound>,
     pub screen: Option<Arc<[u8]>>,
     pub gifs: Vec<(u64, Arc<[u8]>)>,
 }
@@ -40,7 +56,10 @@ impl Deck {
                 && (!audio.is_empty() || !wave.is_empty() || data.starts_with(b"RIFF"))
                 && out.audio.len() < 8
             {
-                out.audio.push(Arc::clone(data));
+                out.audio.push(Sound {
+                    bytes: Arc::clone(data),
+                    play: clips::play(pic),
+                });
             }
             if let Some(data) = rels.get(pic.child("blipFill").child("blip").a("embed"))
                 && data.starts_with(b"GIF")
@@ -99,16 +118,46 @@ fn narration_is_a_timed_powerpoint_media_object() -> anyhow::Result<()> {
         );
     }
     assert!(saved.motion(0).effects.is_empty());
-    assert_eq!(saved.playback_media(0).audio, vec![wav.clone()]);
+    let sounds = |deck: &Deck| -> Vec<_> {
+        let audio = deck.playback_media(0).audio;
+        assert!(audio.iter().all(|s| s.play.narrates()));
+        audio.into_iter().map(|s| s.bytes).collect()
+    };
+    assert_eq!(sounds(&saved), vec![wav.clone()]);
     assert!(saved.playback_media(1).audio.is_empty());
     assert!(session.undo());
     assert_eq!(session.slides()[0].advance_ms, None);
     assert!(session.slides()[0].recording.is_none());
     let (mut reopened, _) =
         DeckSession::import(&saved, |_| anyhow::bail!("unexpected flattening"))?;
+    // Animating the slide keeps the voice playing by itself, once.
+    let mut animated = reopened.without_history();
+    let id = animated.add_element(
+        0,
+        crate::Box2::new(10., 10., 50., 50.),
+        crate::edit::ElementKind::Shape {
+            shape: crate::edit::ShapeKind::Rect,
+            fill: Some([255, 0, 0, 255]),
+            stroke: None,
+            paragraphs: vec![],
+        },
+    )?;
+    let effect = crate::edit::Effect {
+        target: id,
+        kind: 1,
+        ms: 400,
+        ..Default::default()
+    };
+    animated.set_effects(0, vec![effect])?;
+    let animated = animated.to_deck()?;
+    assert_eq!(animated.motion(0).effects.len(), 1);
+    assert_eq!(sounds(&animated), vec![wav.clone()]);
+    let slide = keep::parse(animated.parts().unwrap(), "ppt/slides/slide1.xml")?;
+    let count = |tag: &str| slide.descendants().filter(|n| n.tag() == tag).count();
+    assert_eq!((count("cMediaNode"), count("cmd")), (1, 0));
     reopened.record_show(vec![(0, 1500, take)])?;
     let saved = reopened.to_deck()?;
     assert_eq!(saved.advance_ms(0), Some(1500));
-    assert_eq!(saved.playback_media(0).audio, vec![wav]);
+    assert_eq!(sounds(&saved), vec![wav]);
     Ok(())
 }

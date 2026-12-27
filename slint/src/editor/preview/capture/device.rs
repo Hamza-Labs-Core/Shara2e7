@@ -17,7 +17,7 @@ mod system;
 
 pub(super) use system::Microphone;
 pub(in super::super) use system::Playback;
-pub(in super::super) fn play(sources: &[Arc<[u8]>]) -> Result<Playback> {
+pub(in super::super) fn play(sources: &[shara2e7_core::Sound]) -> Result<Playback> {
     Playback::new(mix(sources)?)
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! One slide on its way into the file, with its objects and notes.
+mod media;
 use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     comments::{self, Remarks},
@@ -122,7 +123,7 @@ pub(super) fn write<'a>(
     default_layout: &str,
     package: &mut Package<'a>,
     names: &[(String, bool)],
-) -> Result<()> {
+) -> Result<HashMap<u64, String>> {
     ensure!(
         slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
         "slide text exceeds reader typography work budget"
@@ -230,6 +231,10 @@ pub(super) fn write<'a>(
     }
     writer.notes(slide, path, in_place)?;
     let xml = if raw.as_ref() != Some(&xml) || !dead.is_empty() {
+        // Newly authored text ranges already use the edited paragraphs.
+        if slide.motion.changed_effects {
+            writer.moved.clear();
+        }
         let (xml, lost) = clean(&xml, &dead, &writer.moved, &apart)?;
         for (kind, what) in lost {
             writer.package.lose(kind, what);
@@ -247,24 +252,11 @@ pub(super) fn write<'a>(
         patch.finish(0..xml.len())
     };
     let xml = writer.hyperlinks(xml, names)?;
-    let xml = if let Some(take) = &slide.recording {
-        writer.recording(xml, take)?
-    } else if slide.motion.changed_effects && xml.contains("Shara2e7 narration") {
-        // A motion edit rebuilt the timing tree. Restore the autoplay of
-        // a reopened narration without re-encoding or copying its WAV.
-        let doc = parse_text(&xml)?;
-        let mut patch = Patch::new(&xml);
-        if let Some(id) = doc
-            .descendants()
-            .find(|n| n.tag() == "cNvPr" && n.a("name") == "Shara2e7 narration")
-            .and_then(|n| n.a("id").parse::<u32>().ok())
-        {
-            autoplay(&mut patch, doc.root_element(), id)?;
-        }
-        patch.finish(0..xml.len())
-    } else {
-        xml
+    let xml = match &slide.recording {
+        Some(take) => writer.recording(xml, take)?,
+        None => xml,
     };
+    let xml = narrate(writer.playback(xml)?, slide)?;
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
@@ -294,7 +286,14 @@ pub(super) fn write<'a>(
     if !in_place || changed {
         writer.package.write(path, xml, SLIDE_TYPE);
     }
-    writer.package.set_relations(path, &rels)
+    writer.package.set_relations(path, &rels)?;
+    let zooms = slide
+        .motion
+        .zooms
+        .iter()
+        .filter_map(|z| Some((z.object, writer.numbers.get(&z.object)?.clone())))
+        .collect();
+    Ok(zooms)
 }
 
 /// Which object or group of a slide is the one of the file: of several, the
@@ -324,6 +323,28 @@ pub(super) fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<us
 }
 
 /// Run recorded sound from the root timeline, independently of click effects.
+/// A motion edit rebuilds the timing tree. Restore the autoplay of a reopened
+/// narration that is no clip of its own, such as one over the clip size.
+fn narrate(xml: String, slide: &EditableSlide) -> Result<String> {
+    if !slide.motion.changed_effects || !xml.contains("Shara2e7 narration") {
+        return Ok(xml);
+    }
+    let doc = parse_text(&xml)?;
+    let root = doc.root_element();
+    let mut patch = Patch::new(&xml);
+    let id = root
+        .descendants()
+        .find(|n| n.tag() == "cNvPr" && n.a("name") == "Shara2e7 narration")
+        .map_or("", |n| n.a("id"));
+    let timed = root
+        .descendants()
+        .any(|n| n.tag() == "cMediaNode" && n.find("spTgt").a("spid") == id);
+    if !timed && let Ok(id) = id.parse() {
+        autoplay(&mut patch, root, id)?;
+    }
+    Ok(patch.finish(0..xml.len()))
+}
+
 fn autoplay(patch: &mut Patch, root: N, id: u32) -> Result<()> {
     let timing = root.child("timing");
     let tn = root
@@ -478,6 +499,9 @@ pub(crate) fn read_links(parts: &Parts, slides: &mut [EditableSlide]) -> Result<
             let Some(n) = nodes.get(&origin.range.start) else {
                 continue;
             };
+            if n.find("oleObj").is_element() {
+                continue;
+            }
             el.hyperlink = read(n.find("cNvPr"));
             if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
                 for r in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
@@ -548,10 +572,41 @@ impl<'a> Writer<'a, '_> {
                 );
             }
         }
-        if objects.is_empty() {
+        let edits: Vec<_> = self
+            .slide
+            .motion
+            .zooms
+            .iter()
+            .filter(|z| z.changed)
+            .filter_map(|z| Some((z, z.member?)))
+            .collect();
+        if objects.is_empty() && edits.is_empty() {
             return Ok(xml);
         }
         let doc = parse_text(&xml)?;
+        for (tile, member) in edits {
+            let Some(el) = self.slide.element(tile.object) else {
+                continue;
+            };
+            let Some(id) = self
+                .numbers
+                .get(&tile.object)
+                .or_else(|| el.origin.get().map(|o| &o.number))
+            else {
+                continue;
+            };
+            let Some(group) = doc.descendants().find(|n| {
+                n.tag() == "grpSp" && plain(n.child("nvGrpSpPr").child("cNvPr"), "id") == id
+            }) else {
+                continue;
+            };
+            if let Some(pic) = group.descendants().filter(|n| n.tag() == "pic").nth(member) {
+                objects.insert(
+                    plain(pic.find("cNvPr"), "id").to_owned(),
+                    (Some(Hyperlink::Slide(tile.destination)), vec![]),
+                );
+            }
+        }
         let mut patch = Patch::new(&xml);
         let mut apply = |node: N, target: &Hyperlink, run: bool| {
             let pr = if run { node.child("rPr") } else { node };
@@ -1407,6 +1462,16 @@ impl<'a> Writer<'a, '_> {
         };
         let id = self.shape_id();
         self.numbers.insert(el.id, id.to_string());
+        if let Some([stroke]) = el.ink.as_deref() {
+            let path = self.package.free("ppt/ink/ink1.xml");
+            self.package
+                .write(&path, stroke.inkml(), "application/inkml+xml");
+            let rel = self.relate("customXml", path);
+            return Ok(Piece {
+                xml: el.ink_object(id, &rel),
+                same: None,
+            });
+        }
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
         self.decorate_xml(&mut xml, el, None)?;

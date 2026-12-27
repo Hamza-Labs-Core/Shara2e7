@@ -34,6 +34,7 @@ mod format;
 mod guides;
 mod lists;
 mod masters;
+mod media;
 mod notes;
 mod objects;
 mod on_slide;
@@ -48,6 +49,7 @@ mod reuse;
 mod saving;
 mod shapes;
 mod slide_pictures;
+mod special;
 mod spelling;
 mod text_box;
 mod unsaved_copy;
@@ -382,6 +384,10 @@ impl State {
         self.prune();
         self.prune_cells();
         self.look();
+        if !ui.get_presenting() && ui.get_clip_view().active {
+            ui.invoke_media_event("stop".into(), 0., 0.);
+        }
+        ui.set_clip_selected(self.element().is_ok_and(|e| e.clip().is_some()));
         ui.set_page_width(self.deck.width());
         ui.set_page_height(self.deck.height());
         ui.set_count(self.deck.slide_count() as i32);
@@ -1548,6 +1554,7 @@ fn editor_internal(
         }};
     }
     charts::install(&ui, &state);
+    special::install(&ui, &state);
     masters::install(&ui, &state);
     let layouts = state.clone();
     let weak = ui.as_weak();

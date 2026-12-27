@@ -8,10 +8,7 @@ use super::{
 use crate::Buffer;
 use anyhow::{Context, Result, ensure};
 use maktab_kit::files::{self, Answer, Save};
-use shara2e7_core::{
-    Deck, Slide,
-    edit::{Motion, Transition},
-};
+use shara2e7_core::{Deck, Slide, edit::Motion};
 use slint::{ComponentHandle, SharedString};
 use std::{
     io::{Seek, Write},
@@ -114,7 +111,7 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) {
                 .into(),
             );
             std::thread::spawn(move || {
-                let done = snapshot.and_then(|deck| save(&deck, &path, gif, ar));
+                let done = snapshot.and_then(|deck| save(&deck, &path, gif));
                 let _ = host.upgrade_in_event_loop(move |ui| result(&ui, done));
             });
         }) {
@@ -123,15 +120,9 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) {
     });
 }
 
-fn save(deck: &Deck, path: &Path, gif: bool, rtl: bool) -> Result<()> {
+fn save(deck: &Deck, path: &Path, gif: bool) -> Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().context("missing folder")?)?;
-    encode(
-        deck,
-        temp.as_file_mut(),
-        gif,
-        rtl,
-        if gif { 720 } else { 1280 },
-    )?;
+    encode(deck, temp.as_file_mut(), gif, if gif { 720 } else { 1280 })?;
     temp.persist_noclobber(path)?;
     Ok(())
 }
@@ -164,89 +155,117 @@ impl<W: Write + Seek> Output<W> {
     }
 }
 
-/// A click group starts together. In the absence of a presenter distribute
-/// clicks over the slide, keeping after-previous effects in order.
-struct Step {
+/// When one effect runs. Its whole click group becomes active at `group`.
+struct Cue {
+    effect: usize,
+    group: u32,
     start: u32,
     end: u32,
-    before: usize,
-    after: usize,
-    transition: Transition,
 }
-fn sequence(m: &Motion, ms: u32, rtl: bool) -> Vec<Step> {
-    let mut steps = Vec::new();
-    let mut at = 0;
-    let t = m.transition;
-    if (1..=4).contains(&t.kind) {
-        at = t.ms.min(ms);
-        steps.push(Step {
-            start: 0,
-            end: at,
-            before: 0,
-            after: 0,
-            transition: t,
-        });
-    }
-    let mut i = 0;
-    while let Some(e) = m.effects.get(i) {
-        let before = i;
-        i += 1;
-        let mut duration = e.ms;
-        while let Some(next) = m.effects.get(i).filter(|e| e.start == 1) {
-            duration = duration.max(next.ms);
-            i += 1;
+struct Sequence {
+    /// The slide transition ends here.
+    entered: u32,
+    cues: Vec<Cue>,
+}
+/// Time the groups as the presenter does. Without a presenter, distribute the
+/// clicks over the slide. Triggered groups follow the main sequence, so what
+/// they reveal is not missing from the movie.
+fn sequence(m: &Motion, ms: u32) -> Sequence {
+    let mut entered = match m.transition.kind {
+        0 | 5 => 0,
+        _ => m.transition.ms.min(ms),
+    };
+    let mut triggers = vec![None];
+    for e in &m.effects {
+        if !triggers.contains(&e.trigger) {
+            triggers.push(e.trigger);
         }
-        let kind = if e.phase == 1 {
-            6
+    }
+    let mut cues: Vec<Cue> = Vec::new();
+    // The number of clicks before each cue.
+    let mut clicks = Vec::new();
+    let mut count = 0;
+    let mut at = entered;
+    for trigger in triggers {
+        let (mut group, mut began, mut end) = (at, at, at);
+        let mut first = true;
+        for (effect, e) in m.effects.iter().enumerate() {
+            if e.trigger != trigger {
+                continue;
+            }
+            if e.start == 0 || (first && trigger.is_some()) {
+                count += 1;
+                (group, began, end) = (at, at, at);
+            }
+            first = false;
+            began = if e.start == 2 { end } else { began } + e.delay;
+            end = began + e.ms;
+            at = at.max(end);
+            cues.push(Cue {
+                effect,
+                group,
+                start: began,
+                end,
+            });
+            clicks.push(count);
+        }
+    }
+    let wait = ms.saturating_sub(at) / (count + 1);
+    let fit = |v: u32, clicks: u32| {
+        if at >= ms {
+            (u64::from(v) * u64::from(ms.saturating_sub(1)) / u64::from(at.max(1))) as u32
         } else {
-            match e.kind {
-                0 => 0,
-                2 => 7,
-                3 => 3,
-                4 => 8,
-                _ => 1,
-            }
-        };
-        let transition = Transition {
-            kind,
-            direction: u8::from(rtl) + 2 * u8::from(e.phase == 2),
-            ms: duration,
-        };
-        steps.push(Step {
-            start: at,
-            end: at + duration,
-            before,
-            after: i,
-            transition,
-        });
-        at += duration;
-    }
-    let clicks = m.effects.iter().filter(|e| e.start == 0).count() as u32;
-    let wait = ms.saturating_sub(at) / (clicks + 1);
-    let mut pause = 0;
-    for step in &mut steps {
-        if step.after > 0 && m.effects[step.before].start == 0 {
-            pause += wait
+            v + wait * clicks
         }
-        let fit = |v: u32| {
-            if at >= ms {
-                (u64::from(v) * u64::from(ms.saturating_sub(1)) / u64::from(at)) as u32
-            } else {
-                v + pause
-            }
-        };
-        step.start = fit(step.start);
-        step.end = fit(step.end);
+    };
+    entered = fit(entered, 0);
+    for (cue, clicks) in cues.iter_mut().zip(clicks) {
+        cue.group = fit(cue.group, clicks);
+        cue.start = fit(cue.start, clicks);
+        cue.end = fit(cue.end, clicks);
     }
-    steps
+    Sequence { entered, cues }
+}
+impl Sequence {
+    fn progress(&self, ms: u32) -> Vec<Option<f32>> {
+        let mut progress = vec![None; self.cues.len()];
+        for cue in self.cues.iter().filter(|c| c.group <= ms) {
+            progress[cue.effect] = Some(if ms >= cue.end {
+                1.
+            } else {
+                ms.saturating_sub(cue.start) as f32 / (cue.end - cue.start) as f32
+            });
+        }
+        progress
+    }
+    /// How long a frame drawn at `ms` stays right.
+    fn until(&self, ms: u32) -> u32 {
+        let running = |start: u32, end: u32| (start..end).contains(&ms);
+        let next = self
+            .cues
+            .iter()
+            .flat_map(|c| [c.group, c.start, c.end])
+            .chain([self.entered])
+            .filter(|t| *t > ms)
+            .min()
+            .unwrap_or(u32::MAX);
+        if running(0, self.entered) || self.cues.iter().any(|c| running(c.start, c.end)) {
+            next.min(ms + 80)
+        } else {
+            next
+        }
+    }
 }
 
 struct Scene<'a> {
     page: &'a Slide,
     timeline: Motion,
-    steps: Vec<Step>,
+    sequence: Sequence,
     edge: u32,
     previous: Buffer,
+    /// The slide before, as it was last drawn, for Morph.
+    before: Option<Slide>,
+    drawn: Option<Slide>,
     moving: Moving,
 }
 impl Scene<'_> {
@@ -255,49 +274,36 @@ impl Scene<'_> {
         let mut until = end.min(self.moving.next()).min(ms + 600_000);
         let (w, h) = (self.previous.width(), self.previous.height());
         if let Some(frame) = self.moving.screen(w, h) {
+            self.drawn = None;
             return Ok((frame, until));
         }
+        until = until.min(self.sequence.until(ms));
         let mut slide = self.page.clone();
         self.moving.apply(&mut slide);
         slide.draw_subtitle()?;
-        let step = self.steps.iter().find(|s| s.end > ms);
-        let cursor = step.map_or(self.timeline.effects.len(), |s| {
-            if ms < s.start { s.before } else { s.after }
-        });
-        let next = crate::buffer(&self.timeline.frame(&slide, cursor), self.edge)?;
-        if let Some(s) = step {
-            if ms < s.start {
-                until = until.min(s.start);
+        let scene = self.timeline.sample(&slide, &self.sequence.progress(ms));
+        let next = crate::buffer(&scene, self.edge)?;
+        let frame = if ms < self.sequence.entered {
+            let p = ms as f32 / self.sequence.entered as f32;
+            let p = p * p * (3. - 2. * p);
+            let t = self.timeline.transition;
+            if t.kind == 6
+                && let Some(before) = &self.before
+            {
+                let pix = shara2e7_render::morph(before, &scene, p, self.edge)?;
+                Buffer::clone_from_slice(pix.data(), pix.width(), pix.height())
             } else {
-                until = until.min(s.end).min(ms + 80);
-                if s.transition.kind != 0 {
-                    let old = if s.after == 0 {
-                        self.previous.clone()
-                    } else if s.transition.kind == 6 {
-                        let mut timeline = self.timeline.clone();
-                        let mut hidden = timeline.effects[s.before];
-                        hidden.phase = 2;
-                        timeline.effects.insert(cursor, hidden);
-                        crate::buffer(&timeline.frame(&slide, cursor + 1), self.edge)?
-                    } else {
-                        crate::buffer(&self.timeline.frame(&slide, s.before), self.edge)?
-                    };
-                    let p = (ms - s.start) as f32 / (s.end - s.start) as f32;
-                    return Ok((motion::blend(&old, &next, s.transition, p), until));
-                }
+                motion::blend(&self.previous, &next, t, p)
             }
-        }
-        Ok((next, until))
+        } else {
+            next
+        };
+        self.drawn = Some(scene);
+        Ok((frame, until))
     }
 }
 
-fn encode<W: Write + Seek>(
-    deck: &Deck,
-    writer: &mut W,
-    gif: bool,
-    rtl: bool,
-    edge: u32,
-) -> Result<()> {
+fn encode<W: Write + Seek>(deck: &Deck, writer: &mut W, gif: bool, edge: u32) -> Result<()> {
     let order = deck.show_order();
     let first = deck
         .slide(*order.first().context("no visible slides")?)
@@ -305,6 +311,7 @@ fn encode<W: Write + Seek>(
     let initial = crate::buffer(&first, edge)?;
     let size = (initial.width(), initial.height());
     let mut previous = Buffer::new(size.0, size.1);
+    let mut before = None;
     let options = deck.show_settings();
     let audio = !gif
         && !options.no_narration
@@ -337,14 +344,16 @@ fn encode<W: Write + Seek>(
             let ms = deck.advance_ms(index).unwrap_or(5000.max(sound_ms)).max(1);
             total += u64::from(ms);
             ensure!(total <= 10_800_000 && ms <= 1_800_000, "movie too long");
-            let steps = sequence(&timeline, ms, rtl);
+            let sequence = sequence(&timeline, ms);
             let moving = Moving::new(&media, !options.no_narration);
             let mut scene = Scene {
                 page: &page,
                 timeline,
-                steps,
+                sequence,
                 edge,
                 previous,
+                before,
+                drawn: None,
                 moving,
             };
             let mut at = 0;
@@ -359,6 +368,7 @@ fn encode<W: Write + Seek>(
                 at = until;
             }
             previous = last.context("missing frame")?;
+            before = scene.drawn;
             if audio && let Output::Movie(movie) = &mut output {
                 pcm.resize((ms * (RATE / 1000)) as usize, 0);
                 movie.sound(&pcm, ms)?;
@@ -375,7 +385,7 @@ fn encode<W: Write + Seek>(
 
 #[test]
 fn offline_exports_have_timed_frames_and_synchronised_audio() -> Result<()> {
-    use shara2e7_core::edit::{DeckSession, Recording, SlideAspect};
+    use shara2e7_core::edit::{DeckSession, Recording, SlideAspect, Transition};
     use std::io::Cursor;
     crate::document_fonts()?;
     let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
@@ -404,7 +414,7 @@ fn offline_exports_have_timed_frames_and_synchronised_audio() -> Result<()> {
     let deck = session.to_deck()?;
     assert_eq!(deck.slide(0).unwrap().subtitle(), Some("مرحبا"));
     let mut file = Cursor::new(Vec::new());
-    encode(&deck, &mut file, true, true, 160)?;
+    encode(&deck, &mut file, true, 160)?;
     use image::AnimationDecoder;
     assert_eq!(
         shara2e7_core::edit::GifInfo::read(file.get_ref())
@@ -422,7 +432,7 @@ fn offline_exports_have_timed_frames_and_synchronised_audio() -> Result<()> {
     assert_eq!(delays[0], 20);
     assert_eq!(delays.iter().sum::<u16>(), 70);
     let mut movie = Cursor::new(Vec::new());
-    encode(&deck, &mut movie, false, true, 160)?;
+    encode(&deck, &mut movie, false, 160)?;
     let bytes = movie.into_inner();
     assert_eq!(&bytes[4..8], b"ftyp");
     let offset = |kind: &[u8; 4]| bytes.windows(4).rposition(|v| v == kind).unwrap() + 4;
@@ -451,13 +461,74 @@ fn animation_groups_share_a_start_and_fit_the_slide() {
             phase: 0,
             start,
             ms: 500,
+            ..Default::default()
         });
     }
-    let steps = sequence(&m, 3000, true);
-    assert_eq!(steps.len(), 3);
-    assert_eq!(steps[0].after, 2);
-    assert_eq!(steps[0].end, steps[1].start);
-    assert!(steps[1].end < steps[2].start);
-    assert_eq!(steps[0].transition.direction, 1);
-    assert!(sequence(&m, 300, false).last().unwrap().end <= 300);
+    let steps = sequence(&m, 3000);
+    let c = &steps.cues;
+    assert_eq!(c.len(), 4);
+    assert_eq!((c[0].start, c[0].end), (c[1].start, c[1].end));
+    assert_eq!(c[1].end, c[2].start);
+    assert!(c[2].end < c[3].start);
+    assert_eq!(
+        steps.progress(c[0].start),
+        [Some(0.), Some(0.), Some(0.), None]
+    );
+    assert_eq!(steps.progress(3000), [Some(1.); 4]);
+    assert!(sequence(&m, 300).cues.iter().all(|c| c.end <= 300));
+
+    // A delay holds its own effect back, and a triggered one comes last.
+    m.effects[1].delay = 200;
+    m.effects[0].trigger = Some(7);
+    let c = sequence(&m, 10_000).cues;
+    let order: Vec<_> = c.iter().map(|c| c.effect).collect();
+    assert_eq!(order, [1, 2, 3, 0]);
+    assert_eq!((c[0].group, c[0].start), (0, 200));
+    assert_eq!(c[1].start, c[0].end);
+    assert!(c[2].end < c[3].start && c[3].end <= 10_000);
+}
+
+#[test]
+fn a_movie_morphs_from_the_slide_before() -> Result<()> {
+    use image::AnimationDecoder;
+    use shara2e7_core::{
+        Box2,
+        edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, Transition},
+    };
+    let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+    let (w, h) = (session.width(), session.height());
+    let id = session.add_element(
+        0,
+        Box2::new(0., 0., w / 4., h),
+        ElementKind::Shape {
+            shape: ShapeKind::Rect,
+            fill: Some([255, 0, 0, 255]),
+            stroke: None,
+            paragraphs: vec![],
+        },
+    )?;
+    session.rename_element(0, id, "!!bar".into())?;
+    session.duplicate_slide(0)?;
+    let id = session.slides()[1].elements[0].id;
+    session.move_elements(1, &[id], w * 0.75, 0.)?;
+    let morph = Transition {
+        kind: 6,
+        direction: 0,
+        ms: 400,
+    };
+    session.set_transition(1, morph, false)?;
+    let mut settings = session.show_settings().clone();
+    settings.manual = false;
+    session.set_show(settings, &[(0, Some(100)), (1, Some(500))])?;
+    let mut file = std::io::Cursor::new(Vec::new());
+    encode(&session.to_deck()?, &mut file, true, 160)?;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(file.get_ref()))?;
+    // The bar passes the middle, where neither slide has it.
+    let mut passed = false;
+    for frame in decoder.into_frames() {
+        let p = frame?.into_buffer().get_pixel(80, 45).0;
+        passed |= p[0] > 200 && p[1] < 60;
+    }
+    assert!(passed);
+    Ok(())
 }
