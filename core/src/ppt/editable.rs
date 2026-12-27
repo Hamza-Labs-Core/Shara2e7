@@ -994,6 +994,7 @@ impl PptxSource {
                 .as_ref()
                 .map_or([255; 4], crate::edit::Background::swatch),
             background_fill,
+            inherits_background: !bg.is_element(),
             hide_master_graphics: hides_master(root),
             elements: vec![],
             origin: Default::default(),
@@ -1139,6 +1140,7 @@ impl PptxSource {
                 },
                 odp_node: None,
                 keep_look: false,
+                binding: None,
                 starter: crate::edit::Starter::read(ph(n)),
                 appearance: crate::edit::Appearance {
                     original_fx: super::effects::original(n),

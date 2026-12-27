@@ -492,6 +492,7 @@ impl<'a> Reader<'a, '_> {
             kind,
             odp_node: None,
             keep_look: false,
+            binding: crate::edit::Binding::read(ph(n), ph(chain.0[1])),
             starter: None,
             appearance: Default::default(),
             connector: if n.tag() == "cxnSp" && !hidden {
@@ -782,6 +783,7 @@ impl PptxSource {
         let opened = EditableSlide {
             hide_master_graphics,
             background_fill: background_fill.clone(),
+            inherits_background: !slide.child("cSld").child("bg").is_element(),
             title_layout: layout_doc.root_element().a("type") == "title",
             layout_rtl: crate::keep::layout_direction(slide),
             skip_title: false,
