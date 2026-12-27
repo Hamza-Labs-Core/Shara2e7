@@ -1026,12 +1026,8 @@ impl PptxSource {
                 title: chain
                     .iter()
                     .any(|shape| matches!(ph(*shape).a("type"), "title" | "ctrTitle")),
-                object_name: n.find("cNvPr").a("name").into(),
-                description: if matches!(kind, ElementKind::Shape { .. }) {
-                    n.find("cNvPr").a("descr").into()
-                } else {
-                    String::new()
-                },
+                info: crate::edit::ObjectInfo::for_element(n, &kind),
+                group_info: crate::edit::ObjectInfo::parents(n, &groups, slide.elements.last()),
                 footer: chain
                     .into_iter()
                     .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),

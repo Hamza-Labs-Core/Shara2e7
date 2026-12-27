@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use shara2e7_core::edit::{Stack, accessibility::Problem};
+use shara2e7_core::edit::{Stack, checker::Problem};
 
 fn words(problem: Problem, rtl: bool) -> (&'static str, &'static str) {
     use Problem::*;

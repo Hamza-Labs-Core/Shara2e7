@@ -171,6 +171,7 @@ impl Writer {
                 rtl,
                 col_widths,
                 rows,
+                ..
             } => {
                 let style = self.style(
                     "table",

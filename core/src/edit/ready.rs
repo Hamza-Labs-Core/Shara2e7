@@ -359,14 +359,14 @@ impl DeckSession {
         };
         let mut el = SlideElement {
             title: false,
-            object_name: String::new(),
-            description: String::new(),
             footer: None,
             id: 0,
             bounds: Box2::new(start.0, start.1, THIN, THIN),
             rotation_deg: 0.,
             flip: Flip::default(),
             groups: vec![],
+            info: Default::default(),
+            group_info: vec![],
             text_frame: TextFrame::default(),
             origin: Origin::default(),
             keep_look: false,

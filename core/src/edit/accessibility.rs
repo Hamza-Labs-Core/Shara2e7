@@ -1,432 +1,265 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Checks on editable content. Reading order is the order in the shape tree.
+//! Non-visual properties of one object, including a whole group.
 use super::*;
-use crate::proofing::has_arabic;
+use crate::{
+    Element, N,
+    keep::{Patch, escape_attr},
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Problem {
-    Title,
-    Description,
-    Contrast,
-    Order,
-    Header,
-    Arabic,
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ObjectInfo {
+    /// None requests a generated name on first save. An explicit empty name is retained.
+    pub name: Option<String>,
+    pub description: String,
+    pub title: String,
+    pub decorative: bool,
+    pub hidden: bool,
+    pub(crate) edited: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Finding {
-    pub index: usize,
-    pub object: Option<u64>,
-    pub problem: Problem,
-}
-
-type Colour = [u8; 4];
-
-fn over(fg: Colour, bg: Colour) -> Colour {
-    let a = u32::from(fg[3]);
-    let mut result = [255; 4];
-    for i in 0..3 {
-        result[i] = ((u32::from(fg[i]) * a + u32::from(bg[i]) * (255 - a) + 127) / 255) as u8;
+impl std::fmt::Debug for ObjectInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObjectInfo")
+            .field("decorative", &self.decorative)
+            .field("hidden", &self.hidden)
+            .finish_non_exhaustive()
     }
-    result
 }
 
-fn luminance(c: Colour) -> f32 {
-    let [r, g, b, _] = c.map(|v| {
-        let v = f32::from(v) / 255.;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
+fn properties(object: N) -> N {
+    object
+        .children()
+        .find(|c| c.tag().starts_with("nv"))
+        .unwrap_or(object.document().root())
+        .child("cNvPr")
+}
+
+fn decorative(n: N) -> N {
+    let list = n.child("extLst");
+    if !list.is_element() {
+        return n.document().root();
+    }
+    list.descendants()
+        .find(|c| c.has_tag_name((ObjectInfo::DECORATIVE, "decorative")))
+        .unwrap_or(n.document().root())
+}
+
+impl ObjectInfo {
+    pub(crate) const DECORATIVE: &'static str =
+        "http://schemas.microsoft.com/office/drawing/2017/decorative";
+
+    fn read(object: N) -> Self {
+        let n = properties(object);
+        Self {
+            name: n.attribute("name").map(str::to_owned),
+            description: n.a("descr").into(),
+            title: n.a("title").into(),
+            decorative: decorative(n).yes("val"),
+            hidden: n.yes("hidden"),
+            edited: false,
         }
-    });
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-fn ink(bg: Colour) -> Colour {
-    if luminance(bg) > 0.179 {
-        [0, 0, 0, 255]
-    } else {
-        [255; 4]
     }
-}
 
-fn weak(run: &TextRun, bg: Colour) -> bool {
-    let a = luminance(bg) + 0.05;
-    let b = luminance(over(run.color, bg)) + 0.05;
-    let minimum = if run.font_size >= 18. || (run.bold && run.font_size >= 14.) {
-        3.
-    } else {
-        4.5
-    };
-    a.max(b) / a.min(b) < minimum
-}
-
-fn arabic(run: &TextRun) -> bool {
-    run.proofing.language.as_deref().is_some_and(|tag| {
-        tag.split('-')
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case("ar"))
-    })
-}
-
-#[derive(Default)]
-struct Checks {
-    contrast: bool,
-    arabic: bool,
-}
-
-impl Checks {
-    fn text(&mut self, paragraphs: &[TextParagraph], bg: Colour) {
-        for p in paragraphs {
-            for r in &p.runs {
-                if r.text.trim().is_empty() {
-                    continue;
+    pub(crate) fn for_element(object: N, kind: &ElementKind) -> Self {
+        let mut info = Self::read(object);
+        if matches!(kind, ElementKind::Image { .. }) {
+            info.description = String::new();
+        }
+        info
+    }
+    pub(crate) fn parents(
+        object: N,
+        groups: &[u64],
+        previous: Option<&SlideElement>,
+    ) -> Vec<Arc<Self>> {
+        let mut parents: Vec<_> = object
+            .ancestors()
+            .skip(1)
+            .filter(|p| p.tag() == "grpSp")
+            .take(groups.len())
+            .collect();
+        parents.reverse();
+        groups
+            .iter()
+            .enumerate()
+            .map(|(depth, id)| {
+                if let Some(el) = previous
+                    && el.groups.get(depth) == Some(id)
+                {
+                    return el.group_info[depth].clone();
                 }
-                self.contrast |= weak(r, over(r.highlight.unwrap_or_default(), bg));
-                self.arabic |= has_arabic(&r.text) && (!p.rtl || !arabic(r));
+                Arc::new(
+                    parents
+                        .get(depth)
+                        .copied()
+                        .map(Self::read)
+                        .unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.name.as_ref().map_or(0, String::len) + self.title.len() + self.description.len()
+    }
+
+    fn extension() -> String {
+        format!(
+            r#"<a:ext uri="{{C183D7F6-B498-43B3-948B-1728B52AA6E4}}"><adec:decorative xmlns:adec="{}" val="1"/></a:ext>"#,
+            Self::DECORATIVE
+        )
+    }
+
+    pub(crate) fn xml(&self, id: u32, kind: &str) -> String {
+        let name = self.name.clone().unwrap_or_else(|| format!("{kind} {id}"));
+        let mut xml = format!(r#"<p:cNvPr id="{id}" name="{}""#, escape_attr(&name));
+        for (key, value) in [("descr", &self.description), ("title", &self.title)] {
+            if !value.is_empty() || (kind == "Image" && key == "descr") {
+                xml.push_str(&format!(r#" {key}="{}""#, escape_attr(value)));
+            }
+        }
+        if self.hidden {
+            xml.push_str(r#" hidden="1""#);
+        }
+        if self.decorative {
+            xml.push_str(&format!(
+                "><a:extLst>{}</a:extLst></p:cNvPr>",
+                Self::extension()
+            ));
+        } else {
+            xml.push_str("/>");
+        }
+        xml
+    }
+
+    pub(crate) fn patch(&self, patch: &mut Patch, object: N) {
+        let n = properties(object);
+        if !n.is_element() {
+            return;
+        }
+        for (key, value) in [
+            ("name", self.name.as_deref()),
+            ("descr", Some(self.description.as_str())),
+        ] {
+            if let Some(value) = value
+                && n.a(key) != value
+            {
+                patch.attr(n, key, Some(value));
+            }
+        }
+        let flag = decorative(n);
+        if self.decorative == flag.yes("val") {
+            return;
+        }
+        if flag.is_element() {
+            patch.attr(flag, "val", Some(if self.decorative { "1" } else { "0" }));
+        } else {
+            let list = n.child("extLst");
+            if list.is_element() {
+                patch.append(list, &Self::extension());
+            } else {
+                patch.append(n, &format!("<a:extLst>{}</a:extLst>", Self::extension()));
             }
         }
     }
 }
 
 impl SlideElement {
-    pub fn description(&self) -> &str {
-        match &self.kind {
-            ElementKind::Image { alt, .. } => alt,
-            _ => &self.description,
+    pub(crate) fn object_info(&self) -> ObjectInfo {
+        let mut info = self.info.clone();
+        if let ElementKind::Image { alt, .. } = &self.kind {
+            info.description.clone_from(alt);
         }
+        info
     }
-    pub fn object_name(&self) -> &str {
-        &self.object_name
-    }
-    pub fn is_title(&self) -> bool {
-        let ElementKind::Shape { paragraphs, .. } = &self.kind else {
-            return false;
-        };
-        self.title
-            && paragraphs
-                .iter()
-                .flat_map(|p| &p.runs)
-                .any(|r| !r.text.trim().is_empty())
+}
+
+impl EditableSlide {
+    /// Only a single object or a complete group can be described as one.
+    pub fn object_info(&self, ids: &[u64]) -> Option<ObjectInfo> {
+        let el = self.element(*ids.first()?)?;
+        let depth = self.scope(ids).len();
+        if let Some(group) = el.groups.get(depth) {
+            if !ids.iter().all(|id| {
+                self.element(*id)
+                    .is_some_and(|e| e.groups.get(depth) == Some(group))
+            }) {
+                return None;
+            }
+            Some((*el.group_info[depth]).clone())
+        } else if ids.len() == 1 {
+            Some(el.object_info())
+        } else {
+            None
+        }
     }
 }
 
 impl DeckSession {
-    pub fn accessibility(&self) -> Vec<Finding> {
-        use Problem::*;
-        let mut result = vec![];
-        for (index, slide) in self.slides.iter().enumerate() {
-            let mut report = |object, problem| {
-                result.push(Finding {
-                    index,
-                    object,
-                    problem,
-                })
-            };
-            if !slide.elements.iter().any(SlideElement::is_title) {
-                report(None, Title);
-            }
-            let mut previous: Option<&SlideElement> = None;
-            for el in slide
-                .elements
-                .iter()
-                .filter(|e| !e.kind.is_hidden() && e.footer.is_none())
-            {
-                let mut checks = Checks::default();
-                let id = Some(el.id);
-                let bg = slide.background;
-                match &el.kind {
-                    ElementKind::Shape {
-                        shape,
-                        fill,
-                        paragraphs,
-                        ..
-                    } => {
-                        if !el.title
-                            && *shape != ShapeKind::TextBox
-                            && el.description.trim().is_empty()
-                        {
-                            report(id, Description);
-                        }
-                        checks.text(paragraphs, over(fill.unwrap_or_default(), bg));
-                    }
-                    ElementKind::Image { alt, .. } if alt.trim().is_empty() => {
-                        report(id, Description)
-                    }
-                    ElementKind::Table { style, rows, .. } => {
-                        if !style.flags[0] {
-                            report(id, Header);
-                        }
-                        for cell in rows.iter().flat_map(|row| &row.cells) {
-                            checks.text(&cell.paragraphs, over(cell.fill.unwrap_or_default(), bg));
-                        }
-                    }
-                    _ => {}
-                }
-                if checks.contrast {
-                    report(id, Contrast);
-                }
-                if checks.arabic {
-                    report(id, Arabic);
-                }
-                if let Some(prev) = previous
-                    && (el.is_title()
-                        || (!prev.is_title() && el.bounds.y + el.bounds.h <= prev.bounds.y))
-                {
-                    report(id, Order);
-                }
-                previous = Some(el);
-            }
+    pub fn set_object_info(
+        &mut self,
+        index: usize,
+        ids: &[u64],
+        mut info: ObjectInfo,
+    ) -> Result<()> {
+        let slide = self.slide(index).context("missing slide")?;
+        let old = slide.object_info(ids).context("choose one object")?;
+        // These properties are preserved, not edited by the accessibility pane.
+        if info.name.is_none() {
+            info.name.clone_from(&old.name);
         }
-        result
-    }
-
-    /// Apply a finding returned by the current scan.
-    pub fn repair(&mut self, f: Finding, value: &str) -> Result<u64> {
-        use Problem::*;
-        let i = f.index;
-        let slide = self.slide(i).context("missing slide")?;
-        if f.problem == Title {
-            let text = value.trim();
-            ensure!(!text.is_empty(), "empty title");
-            let rtl = has_arabic(text);
-            let mut p = TextParagraph::plain(text, 32., rtl);
-            p.runs[0].color = ink(slide.background);
-            if rtl {
-                p.runs[0].proofing.language = Some("ar-SA".into());
-            }
-            if let Some(el) = slide
-                .elements
-                .iter()
-                .find(|e| e.title && !e.is_title() && matches!(e.kind, ElementKind::Shape { .. }))
-            {
-                let id = el.id;
-                self.set_shape_paragraphs(i, id, vec![p])?;
-                return Ok(id);
-            }
-            let id = self.add_element(
-                i,
-                Box2::new(
-                    self.width() * 0.05,
-                    self.height() * 0.03,
-                    self.width() * 0.9,
-                    self.height() * 0.14,
-                ),
-                ElementKind::Shape {
-                    shape: ShapeKind::TextBox,
-                    fill: None,
-                    stroke: None,
-                    paragraphs: vec![p],
-                },
-            )?;
-            let elements = &mut self.slides[i].elements;
-            elements.rotate_right(1);
-            elements[0].title = true;
-            return Ok(id);
+        info.title.clone_from(&old.title);
+        info.hidden = old.hidden;
+        info.edited = old.edited;
+        if info == old {
+            return Ok(());
         }
-        let id = f.object.context("missing object")?;
-        let el = slide.element(id).context("missing object")?;
-        let bg = slide.background;
-        match f.problem {
-            Title => unreachable!(),
-            Order => self.stack_elements(
-                i,
-                &[id],
-                if el.is_title() {
-                    Stack::Back
-                } else {
-                    Stack::Backward
-                },
-            )?,
-            Header => {
-                ensure!(
-                    matches!(&el.kind, ElementKind::Table { style, .. } if !style.flags[0]),
-                    "expected table without header"
-                );
-                self.edit_table(i, id, TableEdit::Toggle("firstRow"))?;
-            }
-            Description => {
-                let text = value.trim();
-                ensure!(
-                    !text.is_empty() && text.len() <= MAX_ALT_TEXT_BYTES,
-                    "invalid description"
-                );
-                if matches!(el.kind, ElementKind::Image { .. }) {
-                    self.set_picture_alt(i, id, text.into())?;
-                } else {
-                    ensure!(
-                        matches!(el.kind, ElementKind::Shape { .. })
-                            && slide.body_text_bytes() + text.len() - el.description.len()
-                                <= MAX_SLIDE_BODY_TEXT_BYTES
-                            && self.total_text_bytes() + text.len() - el.description.len()
-                                <= MAX_DECK_TEXT_BYTES,
-                        "description limit"
-                    );
-                    self.push_undo();
-                    self.slides[i].element_mut(id)?.description = text.into();
-                    self.trim_history();
+        ensure!(
+            info.name.as_ref().is_none_or(|s| s.len() <= 4096)
+                && (info.description == old.description
+                    || info.description.len() <= MAX_ALT_TEXT_BYTES),
+            "object text too long"
+        );
+        let depth = slide.scope(ids).len();
+        let group = slide
+            .element(ids[0])
+            .and_then(|e| e.groups.get(depth))
+            .copied();
+        let added = info.bytes().saturating_sub(old.bytes());
+        ensure!(
+            slide.body_text_bytes() + added <= MAX_SLIDE_BODY_TEXT_BYTES
+                && self.total_text_bytes() + added <= MAX_DECK_TEXT_BYTES,
+            "object text budget exceeded"
+        );
+        info.edited = true;
+        self.push_undo();
+        let slide = &mut self.slides[index];
+        if let Some(group) = group {
+            let info = Arc::new(info);
+            for el in &mut slide.elements {
+                if el.groups.get(depth) == Some(&group) {
+                    el.group_info[depth] = info.clone();
                 }
             }
-            Contrast | Arabic => {
-                ensure!(
-                    matches!(
-                        el.kind,
-                        ElementKind::Shape { .. } | ElementKind::Table { .. }
-                    ),
-                    "no editable text"
-                );
-                self.push_undo();
-                let correct = |ps: &mut [TextParagraph], fill: Option<Colour>| {
-                    let bg = over(fill.unwrap_or_default(), bg);
-                    for p in ps {
-                        for r in &mut p.runs {
-                            if f.problem == Arabic && has_arabic(&r.text) {
-                                p.rtl = true;
-                                if !arabic(r) {
-                                    r.proofing.language = Some("ar-SA".into());
-                                }
-                            } else if f.problem == Contrast && !r.text.trim().is_empty() {
-                                let paper = over(r.highlight.unwrap_or_default(), bg);
-                                if weak(r, paper) {
-                                    r.color = ink(paper);
-                                }
-                            }
-                        }
-                    }
-                };
-                match &mut self.slides[i].element_mut(id)?.kind {
-                    ElementKind::Shape {
-                        paragraphs, fill, ..
-                    } => correct(paragraphs, *fill),
-                    ElementKind::Table { rows, .. } => {
-                        for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
-                            correct(&mut cell.paragraphs, cell.fill);
-                        }
-                    }
-                    _ => bail!("no text"),
-                }
+        } else {
+            let el = slide.element_mut(ids[0])?;
+            if let ElementKind::Image { alt, .. } = &mut el.kind {
+                *alt = std::mem::take(&mut info.description);
             }
+            if let ElementKind::Kept { name, .. } = &mut el.kind {
+                *name = [
+                    info.description.as_str(),
+                    info.title.as_str(),
+                    info.name.as_deref().unwrap_or_default(),
+                ]
+                .into_iter()
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or_default()
+                .to_owned();
+            }
+            el.info = info;
         }
-        Ok(id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use Problem::*;
-
-    fn shape(deck: &mut DeckSession) -> u64 {
-        deck.add_element(
-            0,
-            Box2::new(50., 300., 200., 80.),
-            ElementKind::Shape {
-                shape: ShapeKind::Ellipse,
-                fill: Some([255; 4]),
-                stroke: None,
-                paragraphs: vec![TextParagraph::plain("مرحبا", 16., false)],
-            },
-        )
-        .unwrap()
-    }
-    fn find(deck: &DeckSession, kind: Problem) -> Finding {
-        deck.accessibility()
-            .into_iter()
-            .find(|f| f.problem == kind)
-            .unwrap()
-    }
-
-    #[test]
-    fn check_and_fix_slide_and_table() {
-        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
-        let id = shape(&mut deck);
-        let mut arabic = TextParagraph::plain("العربية", 16., true);
-        arabic.runs[0].color = [201, 201, 201, 255];
-        deck.set_shape_paragraphs(0, id, vec![arabic]).unwrap();
-        let mut style = TableStyle::default();
-        style.flags[0] = false;
-        let table = deck
-            .add_element(
-                0,
-                Box2::new(50., 160., 200., 80.),
-                ElementKind::Table {
-                    style,
-                    rtl: true,
-                    col_widths: vec![200.],
-                    rows: vec![TableRow {
-                        origin: Default::default(),
-                        height: 80.,
-                        cells: vec![TableCell::text("Header", false)],
-                    }],
-                },
-            )
-            .unwrap();
-        assert_eq!(find(&deck, Order).object, Some(table));
-        for (problem, value) in [
-            (Title, "مقدمة"),
-            (Description, "دائرة"),
-            (Contrast, ""),
-            (Arabic, ""),
-            (Header, ""),
-            (Order, ""),
-        ] {
-            let f = find(&deck, problem);
-            deck.repair(f, value).unwrap();
-        }
-        assert!(deck.accessibility().is_empty());
-        let mut p = TextParagraph::plain("نص", 18., false);
-        p.runs[0].proofing.language = Some("ar-EG".into());
-        deck.set_shape_paragraphs(0, id, vec![p]).unwrap();
-        assert_eq!(find(&deck, Arabic).object, Some(id));
-    }
-
-    #[test]
-    #[cfg(any(feature = "bundled-fonts", not(target_arch = "wasm32")))]
-    fn descriptions_title_and_order_survive_both_save_paths() {
-        #[cfg(not(feature = "bundled-fonts"))]
-        crate::write::common::register_test_font();
-        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
-        let shape = shape(&mut deck);
-        let picture = deck
-            .insert_picture(0, Picture::from_rgba(2, 2, vec![255; 16]).unwrap())
-            .unwrap();
-        let title = find(&deck, Title);
-        deck.repair(title, "Introduction").unwrap();
-        for (object, text) in [(shape, "شكل & مثال"), (picture, "A \"picture\"")] {
-            let f = find(&deck, Description);
-            assert_eq!(f.object, Some(object));
-            deck.repair(f, text).unwrap();
-        }
-        deck.stack_elements(0, &[picture], Stack::Backward).unwrap();
-        let reopen = |d: &DeckSession| {
-            let bytes = crate::write::write_pptx_bytes(d).unwrap();
-            let source = crate::open(&bytes).unwrap();
-            DeckSession::import(&source, |_| bail!("unexpected flattening"))
-                .unwrap()
-                .0
-        };
-        let mut opened = reopen(&deck);
-        let elements = &opened.slides()[0].elements;
-        assert!(elements[0].is_title());
-        assert_eq!(elements[1].description(), "A \"picture\"");
-        assert_eq!(elements[2].description(), "شكل & مثال");
-        let id = elements[2].id;
-        let name = elements[2].object_name().to_owned();
-        opened
-            .repair(
-                Finding {
-                    index: 0,
-                    object: Some(id),
-                    problem: Description,
-                },
-                "Updated & saved",
-            )
-            .unwrap();
-        opened.stack_elements(0, &[id], Stack::Backward).unwrap();
-        let saved = reopen(&opened);
-        let first = &saved.slides()[0].elements[1];
-        assert_eq!(first.description(), "Updated & saved");
-        assert_eq!(first.object_name(), name);
+        self.trim_history();
+        Ok(())
     }
 }

@@ -383,7 +383,7 @@ fn arabic_checker_navigates_and_adds_a_title() {
     let ui = window();
     ui.set_ui_rtl(true);
     ui.invoke_action(Command::Blank);
-    ui.invoke_palette_run(163);
+    ui.invoke_palette_run(206);
     assert_eq!(ui.get_current(), 0);
     assert!(ui.get_review_status().contains("العنوان"));
     ui.invoke_review("select".into(), 1, "".into());
@@ -407,7 +407,7 @@ fn reading_order_keyboard_history() {
     ui.invoke_text_changed("First".into());
     ui.invoke_action(Command::Ellipse);
     ui.invoke_text_changed("Second".into());
-    ui.invoke_palette_run(164);
+    ui.invoke_palette_run(207);
     let first = || ui.get_review_rows().row_data(0).unwrap();
     assert!(first().contains("First"));
     for key in [Key::Control, Key::UpArrow] {

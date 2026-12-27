@@ -313,7 +313,7 @@ fn each_kind_of_content_is_named_with_its_slide() {
             r#"name="Shape 2""#,
             r#"name="Shape 2" title="Overview""#,
         ),
-        &[(Names, &[3])],
+        &[],
     );
     check(
         "language",
