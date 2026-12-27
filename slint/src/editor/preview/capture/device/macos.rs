@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Audio Toolbox delivers signed, packed PCM at the narration sample rate.
 use super::{RATE, Result, Shared, append, failed};
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use std::{
     ffi::c_void,
-    ptr::{null, null_mut},
+    ptr::{NonNull, null, null_mut},
 };
 
 type Queue = *mut c_void;
@@ -27,6 +27,17 @@ struct Buffer {
     data: *mut i16,
     size: u32,
 }
+const INPUT_BYTES: u32 = 640;
+
+impl Buffer {
+    // Audio Toolbox reports lengths in bytes, while the PCM pointers and
+    // sample counts below are for signed 16-bit values.
+    fn pcm(&self, bytes: u32) -> Option<NonNull<i16>> {
+        let data = NonNull::new(self.data)?;
+        (data.is_aligned() && bytes <= self.capacity && bytes.is_multiple_of(2)).then_some(data)
+    }
+}
+
 const PCM: Format = Format {
     rate: RATE as f64,
     id: u32::from_be_bytes(*b"lpcm"),
@@ -95,9 +106,22 @@ unsafe extern "C" fn received(
     // SAFETY: the callback owns the buffer until it is re-enqueued. The
     // recording holds a live Arc to the mutex through queue disposal.
     unsafe {
-        let input = &*user.cast::<std::sync::Mutex<super::Input>>();
-        let len = (*buffer).size.min((*buffer).capacity) as usize / 2;
-        append(input, std::slice::from_raw_parts((*buffer).data, len));
+        let Some(input) = user.cast::<std::sync::Mutex<super::Input>>().as_ref() else {
+            return;
+        };
+        let Some(buf) = buffer.as_ref() else {
+            return failed(input);
+        };
+        if queue.is_null() || buf.size > INPUT_BYTES {
+            return failed(input);
+        }
+        let Some(data) = buf.pcm(buf.size) else {
+            return failed(input);
+        };
+        append(
+            input,
+            std::slice::from_raw_parts(data.as_ptr(), buf.size as usize / 2),
+        );
         if AudioQueueEnqueueBuffer(queue, buffer, 0, null()) != 0 {
             failed(input);
         }
@@ -116,7 +140,8 @@ impl Microphone {
         // Toolbox allocates and releases all queued PCM buffers.
         unsafe {
             ensure!(
-                AudioQueueNewInput(&PCM, received, user, null(), null(), 0, &mut queue) == 0,
+                AudioQueueNewInput(&PCM, received, user, null(), null(), 0, &mut queue) == 0
+                    && !queue.is_null(),
                 "no microphone"
             );
             let mic = Self {
@@ -126,9 +151,14 @@ impl Microphone {
             for _ in 0..4 {
                 let mut buffer = null_mut();
                 ensure!(
-                    AudioQueueAllocateBuffer(queue, 640, &mut buffer) == 0
-                        && AudioQueueEnqueueBuffer(queue, buffer, 0, null()) == 0,
+                    AudioQueueAllocateBuffer(queue, INPUT_BYTES, &mut buffer) == 0,
                     "microphone buffer"
+                );
+                let buf = buffer.as_ref().context("missing microphone buffer")?;
+                ensure!(buf.pcm(INPUT_BYTES).is_some(), "invalid microphone buffer");
+                ensure!(
+                    AudioQueueEnqueueBuffer(queue, buffer, 0, null()) == 0,
+                    "cannot queue microphone buffer"
                 );
             }
             ensure!(
@@ -154,7 +184,8 @@ impl Playback {
         // before starting asynchronous playback.
         unsafe {
             ensure!(
-                AudioQueueNewOutput(&PCM, played, null_mut(), null(), null(), 0, &mut queue) == 0,
+                AudioQueueNewOutput(&PCM, played, null_mut(), null(), null(), 0, &mut queue) == 0
+                    && !queue.is_null(),
                 "no speaker"
             );
             let speaker = Self {
@@ -165,8 +196,10 @@ impl Playback {
                 AudioQueueAllocateBuffer(queue, bytes, &mut buffer) == 0,
                 "speaker buffer"
             );
-            std::ptr::copy_nonoverlapping(samples.as_ptr(), (*buffer).data, samples.len());
-            (*buffer).size = bytes;
+            let buf = buffer.as_mut().context("missing speaker buffer")?;
+            let data = buf.pcm(bytes).context("invalid speaker buffer")?;
+            std::ptr::copy_nonoverlapping(samples.as_ptr(), data.as_ptr(), samples.len());
+            buf.size = bytes;
             ensure!(
                 AudioQueueEnqueueBuffer(queue, buffer, 0, null()) == 0
                     && AudioQueueStart(queue, null()) == 0,
@@ -175,4 +208,22 @@ impl Playback {
             Ok(speaker)
         }
     }
+}
+
+#[test]
+fn pcm_requires_storage_and_whole_samples_within_capacity() {
+    let mut samples = [0i16; 2];
+    let mut buf = Buffer {
+        capacity: 4,
+        data: null_mut(),
+        size: 0,
+    };
+    assert!(buf.pcm(0).is_none());
+    assert!(buf.pcm(4).is_none());
+    buf.data = samples.as_mut_ptr();
+    assert!(buf.pcm(4).is_some());
+    assert!(buf.pcm(3).is_none());
+    assert!(buf.pcm(6).is_none());
+    buf.data = samples.as_mut_ptr().cast::<u8>().wrapping_add(1).cast();
+    assert!(buf.pcm(2).is_none());
 }

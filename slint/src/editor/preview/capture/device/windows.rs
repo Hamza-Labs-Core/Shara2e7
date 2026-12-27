@@ -5,7 +5,7 @@ use super::{RATE, Result, Shared, append, failed};
 use anyhow::ensure;
 use std::{
     ffi::c_void,
-    ptr::null_mut,
+    ptr::{NonNull, null_mut},
     sync::{Arc, mpsc},
     thread,
 };
@@ -108,15 +108,16 @@ fn capture(input: &Shared, quit: mpsc::Receiver<()>, start: mpsc::Sender<()>) ->
     ensure!(!event.is_null(), "cannot create microphone event");
     let status =
         unsafe { waveInOpen(&mut h, u32::MAX, &format, event as usize, 0, CALLBACK_EVENT) };
-    if status != 0 {
+    if status != 0 || h.is_null() {
         unsafe {
             CloseHandle(event);
         }
         anyhow::bail!("cannot open microphone");
     }
     let mut data = [[0i16; 320]; 4];
+    let buffers = data.each_mut().map(NonNull::from);
     let mut headers: [Header; 4] = std::array::from_fn(|i| Header {
-        data: data[i].as_mut_ptr(),
+        data: buffers[i].cast::<i16>().as_ptr(),
         size: 640,
         recorded: 0,
         user: 0,
@@ -126,19 +127,19 @@ fn capture(input: &Shared, quit: mpsc::Receiver<()>, start: mpsc::Sender<()>) ->
         reserved: 0,
     });
     let mut prepared = 0;
-    let ptr = headers.as_mut_ptr();
+    let slots = headers.each_mut().map(NonNull::from);
     // SAFETY: headers and their storage stay at fixed addresses on this
     // thread. The driver owns each buffer between enqueue and WHDR_DONE.
     // Reset returns every queued buffer before releasing any storage.
     let result = (|| unsafe {
-        for i in 0..4 {
+        for header in &slots {
             ensure!(
-                waveInPrepareHeader(h, ptr.add(i), LEN) == 0,
+                waveInPrepareHeader(h, header.as_ptr(), LEN) == 0,
                 "microphone format"
             );
             prepared += 1;
             ensure!(
-                waveInAddBuffer(h, ptr.add(i), LEN) == 0,
+                waveInAddBuffer(h, header.as_ptr(), LEN) == 0,
                 "microphone buffer"
             );
         }
@@ -152,22 +153,35 @@ fn capture(input: &Shared, quit: mpsc::Receiver<()>, start: mpsc::Sender<()>) ->
                 _ => anyhow::bail!("microphone unavailable"),
             }
             loop {
-                let header = ptr.add(index);
-                if (&raw const (*header).flags).read_volatile() & DONE == 0 {
+                let header = slots[index];
+                // Only read the volatile completion flag while WinMM owns the
+                // header. Borrow the original storage once it is returned.
+                if (&raw const (*header.as_ptr()).flags).read_volatile() & DONE == 0 {
                     break;
                 }
-                let n = ((*header).recorded as usize / 2).min(320);
-                append(input, std::slice::from_raw_parts((*header).data, n));
-                ensure!(waveInAddBuffer(h, header, LEN) == 0, "microphone stopped");
-                index = (index + 1) % 4;
+                let done = header.as_ref();
+                let samples = buffers[index].as_ref();
+                ensure!(
+                    std::ptr::eq(done.data, samples.as_ptr())
+                        && done.size as usize == std::mem::size_of_val(samples)
+                        && done.recorded <= done.size
+                        && done.recorded.is_multiple_of(2),
+                    "invalid microphone buffer"
+                );
+                append(input, &samples[..done.recorded as usize / 2]);
+                ensure!(
+                    waveInAddBuffer(h, header.as_ptr(), LEN) == 0,
+                    "microphone stopped"
+                );
+                index = (index + 1) % slots.len();
             }
         }
         Ok(())
     })();
     unsafe {
         waveInReset(h);
-        for i in 0..prepared {
-            waveInUnprepareHeader(h, ptr.add(i), LEN);
+        for header in &slots[..prepared] {
+            waveInUnprepareHeader(h, header.as_ptr(), LEN);
         }
         waveInClose(h);
         CloseHandle(event);
