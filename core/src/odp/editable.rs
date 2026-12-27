@@ -113,6 +113,17 @@ impl<'a> Styles<'a> {
                 };
                 let size = dim(script("font-size", "font-size-complex"));
                 let mut run = TextRun::plain(text, if size > 0. { size.min(512.) } else { 24. });
+                run.hyperlink = parent
+                    .ancestors()
+                    .take_while(|a| *a != p)
+                    .find(|a| a.tag() == "a")
+                    .and_then(|a| odp_link(a));
+                if parent.tag() == "page-number" {
+                    run.origin = run.origin.with_field("slidenum");
+                }
+                if parent.tag() == "date" {
+                    run.origin = run.origin.with_field("datetime1");
+                }
                 run.spacing = crate::spacing::read(prop("letter-spacing")).unwrap_or_default();
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
                 run.italic = script("font-style", "font-style-complex") == "italic";
@@ -386,6 +397,12 @@ impl OdpSource {
                 if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
                     continue;
                 }
+                let hyperlink = odp_link(n);
+                let n = if n.tag() == "a" && n.children().filter(Node::is_element).count() == 1 {
+                    n.children().find(Node::is_element).unwrap_or(n)
+                } else {
+                    n
+                };
                 let mut b = lookup.bounds(n, layer);
                 let mut flip = crate::edit::Flip::default();
                 if n.tag() == "line" {
@@ -527,6 +544,7 @@ impl OdpSource {
                     image(ImageFormat::Png, png.into())
                 };
                 slide.elements.push(SlideElement {
+                    hyperlink,
                     binding: None,
                     starter: if layer == master {
                         None
@@ -557,7 +575,12 @@ impl OdpSource {
                     rotation_deg,
                     kind,
                     info,
-                    footer: None,
+                    footer: match n.a("class") {
+                        "footer" => Some(crate::edit::footer::Slot::Footer),
+                        "page-number" => Some(crate::edit::footer::Slot::Number),
+                        "date-time" => Some(crate::edit::footer::Slot::Date),
+                        _ => None,
+                    },
                     connector: None,
                     appearance: {
                         let preset = |key, values: &[&str]| {
@@ -694,4 +717,23 @@ fn odp_label(p: N) -> String {
         }
     }
     text
+}
+
+fn odp_link(n: N) -> Option<crate::edit::Hyperlink> {
+    use crate::edit::Hyperlink;
+    if n.tag() != "a" {
+        return None;
+    }
+    let href = n.a("href");
+    if let Some(name) = href.strip_prefix('#') {
+        let index = n
+            .document()
+            .root_element()
+            .find("presentation")
+            .children()
+            .filter(|p| p.tag() == "page")
+            .position(|p| p.a("name") == name)?;
+        return Some(Hyperlink::Slide(index as u64));
+    }
+    Hyperlink::external(href).ok()
 }

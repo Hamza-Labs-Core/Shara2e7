@@ -95,6 +95,9 @@ struct State {
     chosen: Vec<u64>,
     connector_start: Option<(u64, u64)>,
     selected: Option<u64>,
+    // A text caret keeps its box selected for formatting. Ctrl+K should
+    // target the box only when the object itself was chosen.
+    object_selected: bool,
     /// The one that was chosen first gives the size to the others.
     lead: Option<u64>,
     /// The pointer went down on something that was already chosen.
@@ -377,6 +380,8 @@ impl State {
         self.prune();
         self.prune_cells();
         self.look();
+        ui.set_page_width(self.deck.width());
+        ui.set_page_height(self.deck.height());
         ui.set_count(self.deck.slide_count() as i32);
         self.sync_sections(ui);
         if ui.get_current() != self.index as i32 && ui.get_comments_open() {
@@ -542,6 +547,7 @@ impl State {
             ui.invoke_resume();
         }
         self.show_on_slide(ui);
+        ui.set_object_selected(self.object_selected);
         ui.set_selection(s);
         self.sync_finder(ui);
         self.sync_spelling(ui);
@@ -1352,6 +1358,7 @@ fn editor_internal(
         chosen: vec![],
         connector_start: None,
         selected: None,
+        object_selected: false,
         lead: None,
         held: false,
         marks: vec![],
@@ -1612,6 +1619,7 @@ fn editor_internal(
             let s = shared.borrow();
             let values = s.deck.footers(s.index);
             ui.set_footer_number(values.number);
+            ui.set_footer_time(values.include_time);
             ui.set_footer_date(values.date.is_some());
             ui.set_footer_auto(values.date.as_ref().is_none_or(String::is_empty));
             ui.set_footer_fixed(values.date.unwrap_or_default().into());
@@ -1620,10 +1628,123 @@ fn editor_internal(
             ui.set_footer_skip_title(values.skip_title);
         });
     }
+    {
+        use shara2e7_core::edit::{Hyperlink, ResizeMode, SlideAspect};
+        let shared = state.clone();
+        let weak = ui.as_weak();
+        ui.on_load_destination(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let s = shared.borrow();
+            let selected = if let Some(part) = s.part.as_ref().filter(|r| !r.is_empty()) {
+                s.letters_of(part)
+                    .into_iter()
+                    .flat_map(|p| p.runs)
+                    .find_map(|r| r.hyperlink)
+            } else {
+                s.element().ok().and_then(|e| e.hyperlink.clone())
+            };
+            let (kind, value) = match selected {
+                Some(Hyperlink::External(url)) => (0, url.to_string()),
+                Some(link @ Hyperlink::Slide(_)) => (
+                    1,
+                    link.destination(&s.deck, s.index)
+                        .map(|i| (i + 1).to_string())
+                        .unwrap_or_default(),
+                ),
+                Some(Hyperlink::First) => (2, String::new()),
+                Some(Hyperlink::Last) => (3, String::new()),
+                Some(Hyperlink::Next) => (4, String::new()),
+                Some(Hyperlink::Previous) => (5, String::new()),
+                _ => (0, String::new()),
+            };
+            ui.set_destination_kind(kind);
+            ui.set_destination(value.into());
+        });
+        let shared = state.clone();
+        let weak = ui.as_weak();
+        ui.on_page_preset(move |preset| {
+            let Some(ui) = weak.upgrade() else { return };
+            let s = shared.borrow();
+            let (w, h) = match preset {
+                0 => (960., 540.),
+                1 => (720., 540.),
+                2 => (960., 600.),
+                3 => (297. * 96. / 25.4, 210. * 96. / 25.4),
+                4 => (1056., 816.),
+                _ => (s.deck.width(), s.deck.height()),
+            };
+            ui.set_page_w(w.to_string().into());
+            ui.set_page_h(h.to_string().into());
+        });
+        bind!(on_change_page, true, |s, ui| {
+            let width = opened::digits(&ui.get_page_w()).parse()?;
+            let height = opened::digits(&ui.get_page_h()).parse()?;
+            let mode = match ui.get_page_mode() {
+                1 => ResizeMode::Maximize,
+                2 => ResizeMode::Keep,
+                _ => ResizeMode::Fit,
+            };
+            s.deck
+                .resize_slides(SlideAspect::Custom { width, height }, mode)?;
+            s.hint = Some(("تم تغيير حجم الشرائح", "Slide size changed"));
+            Ok(())
+        });
+        bind!(on_change_destination, true, |s, ui, action| {
+            let value = ui.get_destination();
+            let link = if action == 2 {
+                Hyperlink::Removed
+            } else {
+                match ui.get_destination_kind() {
+                    1 => {
+                        let index = opened::digits(&value)
+                            .parse::<usize>()?
+                            .checked_sub(1)
+                            .context("slide number")?;
+                        Hyperlink::Slide(s.deck.slide(index).context("unknown slide")?.id)
+                    }
+                    2 => Hyperlink::First,
+                    3 => Hyperlink::Last,
+                    4 => Hyperlink::Next,
+                    5 => Hyperlink::Previous,
+                    _ => Hyperlink::external(&value)?,
+                }
+            };
+            if action == 1 {
+                if let Hyperlink::External(url) = link {
+                    let address = opened::preview_address(&url, s.source.as_deref())
+                        .context("unsupported link")?;
+                    ui.set_link(address.into());
+                } else {
+                    s.select_slide(
+                        link.destination(&s.deck, s.index)
+                            .context("unknown slide")?,
+                    );
+                }
+            } else {
+                if s.part.as_ref().is_some_and(|r| !r.is_empty()) {
+                    s.letters(ui.get_ui_rtl(), |lines| {
+                        for r in lines.iter_mut().flat_map(|p| &mut p.runs) {
+                            r.hyperlink = Some(link.clone());
+                        }
+                    })?;
+                } else {
+                    let id = s.element()?.id;
+                    s.deck.set_shape_link(s.index, id, link)?;
+                }
+                s.hint = Some(if action == 2 {
+                    ("تمت إزالة الارتباط", "Link removed")
+                } else {
+                    ("تم تحديث الارتباط", "Link updated")
+                });
+            }
+            Ok(())
+        });
+    }
     bind!(on_apply_footers, true, |s, ui, all| {
         let rtl = ui.get_ui_rtl();
         let settings = shara2e7_core::edit::footer::Footers {
             number: ui.get_footer_number(),
+            include_time: ui.get_footer_auto() && ui.get_footer_time(),
             date: ui.get_footer_date().then(|| {
                 if ui.get_footer_auto() {
                     String::new()
@@ -1645,7 +1766,9 @@ fn editor_internal(
             skip_title = settings.skip_title,
             "applying slide footers"
         );
-        s.deck.set_footers(s.index, all, settings, rtl)
+        s.deck.set_footers(s.index, all, settings, rtl)?;
+        s.hint = Some(("تم تحديث التذييل", "Footer settings updated"));
+        Ok(())
     });
     bind!(on_review, true, |s, ui, action, row, value| {
         s.review(&ui, &action, row, &value)
