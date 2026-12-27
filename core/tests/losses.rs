@@ -37,8 +37,54 @@ fn check(what: &str, package: Package, expected: &[(LossKind, &[usize])]) {
 }
 
 #[test]
+fn preview_cannot_replace_the_original_slide() {
+    let package = Package::plain().swap(
+        S2,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        r#"<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    let mut session = package.import_apart();
+    assert!(session.import_flattened());
+    let baseline = session.slides().to_vec();
+    session.set_slide_hidden(0, true).unwrap();
+    let bytes =
+        shara2e7_core::write::with_original_slides(&package.bytes(), &baseline, &session).unwrap();
+    assert_eq!(Package::read(&bytes).text(S2), package.text(S2));
+    session.set_slide_notes(0, "new".into()).unwrap();
+    assert!(!session.can_rewrite_original());
+}
+
+#[test]
 fn a_file_written_by_the_app_loses_nothing() {
     check("plain", Package::plain(), &[]);
+}
+
+#[test]
+fn title_roles_survive_rebuilding_a_slide() {
+    for kind in ["title", "ctrTitle"] {
+        let package = Package::plain().swap(
+            S1,
+            r#"<p:ph type="title"/>"#,
+            &format!(r#"<p:ph type="{kind}"/>"#),
+        );
+        let package = package.swap(
+            S3,
+            r#"name="Shape "#,
+            r#"descr="Diagram &amp; key" name="Overview "#,
+        );
+        let deck = package.import_apart();
+        let check_metadata = |session: &DeckSession| {
+            assert!(session.losses().is_empty());
+            assert!(session.slides()[0].elements[0].is_title());
+            let shape = &session.slides()[2].elements[0];
+            assert!(shape.object_name().starts_with("Overview "));
+            assert_eq!(shape.description(), "Diagram & key");
+        };
+        check_metadata(&deck);
+        let bytes = shara2e7_core::write::write_pptx_bytes(&deck).unwrap();
+        let rebuilt = Package::read(&bytes).import_apart();
+        check_metadata(&rebuilt);
+    }
 }
 
 #[test]
@@ -126,11 +172,11 @@ fn each_kind_of_content_is_named_with_its_slide() {
         &[(Comments, &[1])],
     );
     check(
-        "title",
+        "body placeholder",
         p().swap(
             S1,
             "<p:nvPr/></p:nvSpPr>",
-            r#"<p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+            r#"<p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>"#,
         ),
         &[(Placeholders, &[1])],
     );
@@ -276,6 +322,15 @@ fn each_kind_of_content_is_named_with_its_slide() {
     check(
         "name and description",
         p().swap(S3, r#"name="Shape 2""#, r#"name="المخطط" descr="ميناء""#),
+        &[],
+    );
+    check(
+        "separate object title",
+        p().swap(
+            S3,
+            r#"name="Shape 2""#,
+            r#"name="Shape 2" title="Overview""#,
+        ),
         &[],
     );
     check(

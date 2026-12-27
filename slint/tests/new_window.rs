@@ -218,7 +218,7 @@ fn open_asks_the_system_or_takes_a_typed_path() {
         press(&ui, &[Key::Control], letter);
         let ask = asked.borrow_mut().pop().expect("asked");
         assert_eq!(ask.title, title);
-        assert_eq!(ask.kinds[0].1, ["pptx", "odp"]);
+        assert_eq!(ask.kinds[0].1, ["pptx", "pptm", "odp"]);
         assert_eq!(ask.folder.as_deref(), Some(dir.path()));
         assert!(ask.many && !ui.get_writing() && ui.get_error().is_empty());
     }
@@ -317,12 +317,13 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         launch::remember_files(&ui, Some(&now), Some(data.clone()));
         assert_eq!(kept(&data), ["now.pptx", "old.pptx", "قديم.pptx"]);
 
-        // New, Open, Save, Save as, Export, Print, Save as PDF, Settings,
-        // Help, then the files.
+        // New, Open, three import commands, Save, Save as, Export, Print,
+        // Save as PDF, Settings and Help precede the recent files.
+        let file_commands = 12;
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        down(10);
+        down(file_commands + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);
         assert_eq!(kept(&data), ["*old.pptx", "now.pptx", "قديم.pptx"]);

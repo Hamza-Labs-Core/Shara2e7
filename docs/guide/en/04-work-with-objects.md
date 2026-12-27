@@ -318,3 +318,13 @@ For a title, choose **WordArt style** for plain, blue or gold lettering. Choose 
 Use Tab or Shift+Tab to move between controls, arrow keys to choose an option, then Tab to the check mark and press Enter or Space. Its accessible name includes the effect and option. Undo and Redo also work for effects.
 
 3-D effects appear flat in the preview. The Inspector flags them when you select the shape. Save as PPTX and open in PowerPoint to see the original 3-D settings. Custom warps and effects may look different in the preview.
+
+## Check a deck for screen readers
+
+Open **Spelling and language → Check accessibility**, or press **Ctrl+K** and search for **Check accessibility**. Up and Down select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use Tab or Shift+Tab to reach a control, Enter to apply a change and Esc to return to the slide.
+
+- Enter a short slide title or describe what a picture or shape communicates. For example, “Sales doubled in May” tells listeners more than “Chart”. Check the placement of a new title after closing the dialog.
+- For a table, confirm that the first row labels the columns before marking it as a header. For Arabic text, the fix sets the affected paragraphs to right-to-left and marks Arabic runs with the Arabic language.
+- The contrast fix switches hard-to-read text to black or white based on the fill, slide color or highlight. Check text over photos, gradients and overlapping objects yourself.
+
+Choose **Reading order** to review the current slide, or open it directly with **Ctrl+K**. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then **Ctrl+Up** or **Ctrl+Down** to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.

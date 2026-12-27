@@ -25,6 +25,12 @@ pub(crate) const PRESENTATION: &str = "ppt/presentation.xml";
 const TYPES: &str = "[Content_Types].xml";
 const MAIN_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
+const PPTM_TYPE: &str = "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml";
+
+pub(crate) fn macro_enabled(parts: &Parts) -> bool {
+    Types::read(parts).is_ok_and(|types| types.of(PRESENTATION).is_some_and(|t| t == PPTM_TYPE))
+}
+
 /// The most a part may lead to other parts, one after another.
 const MAX_CHAIN: usize = 24;
 
@@ -256,6 +262,7 @@ pub(super) struct Package<'a> {
     pub(super) lost: Vec<Lost>,
     /// The slides somebody has moved, by their part.
     pub(super) moved: HashSet<String>,
+    pub(super) edited_sections: Option<Vec<crate::edit::Section>>,
     pub(super) remarks: Vec<super::comments::Remarks>,
 }
 
@@ -302,6 +309,7 @@ impl<'a> Package<'a> {
             slide: None,
             lost: vec![],
             moved: HashSet::new(),
+            edited_sections: None,
             remarks: vec![],
         })
     }
@@ -546,6 +554,7 @@ impl<'a> Package<'a> {
         slides: &[String],
         follow: bool,
         first_number: i64,
+        pptm: bool,
     ) -> Result<(Parts, Vec<Lost>)> {
         self.slide = None;
         if follow {
@@ -561,10 +570,16 @@ impl<'a> Package<'a> {
             self.parts
                 .insert(PRESENTATION.into(), xml.into_bytes().into());
         }
-        // Without its macros, the file is an ordinary presentation.
-        rels.retain(|rel| role(&rel.kind) != "vbaProject");
+        if pptm {
+            ensure!(
+                self.types.of(PRESENTATION).is_some_and(|t| t == PPTM_TYPE),
+                "missing macro-enabled source"
+            );
+        } else {
+            rels.retain(|rel| role(&rel.kind) != "vbaProject");
+            self.types.set(PRESENTATION, MAIN_TYPE);
+        }
         self.set_relations(PRESENTATION, &rels)?;
-        self.types.set(PRESENTATION, MAIN_TYPE);
         // A signature is for the file as it was.
         let mut root = relations(&self.parts, "")?;
         root.retain(|rel| !rel.kind.contains("/digital-signature/"));
@@ -762,6 +777,9 @@ impl<'a> Package<'a> {
             .collect();
         super::comments::prune_authors(&self.parts, rels, &gone);
         rels.retain(|rel| !gone.contains(&rel.id));
+        if let Some(groups) = &self.edited_sections {
+            write_sections(&mut patch, root, groups, &order);
+        }
         if order != old || !gone.is_empty() {
             if list.is_element() {
                 patch.replace(list.range(), fresh);
@@ -772,7 +790,9 @@ impl<'a> Package<'a> {
                 .iter()
                 .map(|path| self.moved.contains(path))
                 .collect();
-            sections(&mut patch, root, &old, &order, &moved);
+            if self.edited_sections.is_none() {
+                sections(&mut patch, root, &old, &order, &moved);
+            }
             for show in root.child("custShowLst").children() {
                 for slide in show.child("sldLst").children().filter(Node::is_element) {
                     if gone.contains(&rid(slide)) {
@@ -928,6 +948,49 @@ pub(super) fn next_id(rels: &[Rel]) -> u32 {
         .saturating_add(1)
 }
 
+/// Write explicit boundary edits even if no slide changed position.
+fn write_sections(patch: &mut Patch, root: N, groups: &[crate::edit::Section], order: &[String]) {
+    let extensions = root.child("extLst");
+    let old = extensions
+        .children()
+        .filter(|n| n.tag() == "ext")
+        .flat_map(|n| n.children())
+        .find(|n| n.tag() == "sectionLst");
+    if groups.is_empty() {
+        if let Some(ext) = old.and_then(|n| n.parent()) {
+            patch.remove(ext);
+        }
+        return;
+    }
+    let mut xml = String::from(
+        r#"<p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">"#,
+    );
+    let mut slides = order.iter();
+    for group in groups {
+        let _ = write!(
+            xml,
+            r#"<p14:section name="{}" id="{}"><p14:sldIdLst>"#,
+            escape(&group.name),
+            escape(&group.id)
+        );
+        for id in slides.by_ref().take(group.len) {
+            let _ = write!(xml, r#"<p14:sldId id="{}"/>"#, escape(id));
+        }
+        xml.push_str("</p14:sldIdLst></p14:section>");
+    }
+    xml.push_str("</p14:sectionLst>");
+    if let Some(old) = old {
+        patch.replace(old.range(), xml);
+    } else {
+        let ext = format!(r#"<p:ext uri="{{521415D9-36F7-43E2-AB2F-B90AF26B5E84}}">{xml}</p:ext>"#);
+        if extensions.is_element() {
+            patch.append(extensions, &ext);
+        } else {
+            patch.append(root, &format!("<p:extLst>{ext}</p:extLst>"));
+        }
+    }
+}
+
 /// Sections list the numbers of their slides. A new or moved slide belongs to
 /// the section of the slide before it, so that sections stay in one piece. One
 /// that comes back between slides of its own section belongs to it again.
@@ -954,48 +1017,14 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String], moved:
         .iter()
         .map(|number| old.iter().position(|known| known == number))
         .collect();
-    // Slides nobody moved keep their section, and so do as many others as fit
-    // between them: of several ways, the one with the most slides that still
-    // follow each other as before.
-    let mut best: Vec<((usize, usize, usize), Option<usize>)> = vec![];
-    for (i, section) in own.iter().enumerate() {
-        let after = |j: usize| {
-            let (still, length, kept) = best[j].0;
-            let kept = kept + usize::from(was[j] < was[i]);
-            (still + usize::from(!moved[i]), length + 1, kept)
-        };
-        let before = (0..i)
-            .filter(|j| section.is_some() && own[*j].is_some() && own[*j] <= *section)
-            .max_by_key(|j| after(*j));
-        let alone = match section {
-            Some(_) => (usize::from(!moved[i]), 1, 0),
-            None => (0, 0, 0),
-        };
-        let score = before.map_or(alone, after);
-        best.push((score, before));
-    }
-    let mut stays = vec![false; own.len()];
-    let mut at = (0..own.len())
-        .filter(|i| own[*i].is_some())
-        .max_by_key(|i| best[*i].0);
-    while let Some(i) = at {
-        stays[i] = true;
-        at = best[i].1;
-    }
-    let mut section = (0..own.len())
-        .find(|i| stays[*i])
-        .and_then(|i| own[i])
-        .unwrap_or(0);
+    let owners = crate::edit::membership(&own, &was, moved);
     let mut members = vec![String::new(); lists.len()];
     let prefix = lists[0]
         .tag_name()
         .namespace()
         .and_then(|ns| lists[0].lookup_prefix(ns))
         .map_or(String::new(), |prefix| format!("{prefix}:"));
-    for (i, number) in order.iter().enumerate() {
-        if stays[i] {
-            section = own[i].unwrap_or(section);
-        }
+    for (section, number) in owners.into_iter().zip(order) {
         let _ = write!(members[section], r#"<{prefix}sldId id="{number}"/>"#);
     }
     // It has to have one, and the list that is written anew is right.

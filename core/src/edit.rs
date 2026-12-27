@@ -18,6 +18,7 @@ mod arrange;
 pub use appearance::*;
 mod case;
 mod cells;
+pub mod checker;
 mod find;
 mod flip;
 pub mod footer;
@@ -25,7 +26,11 @@ mod fragment;
 mod grid;
 mod guides;
 mod notes;
+mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
+mod sections;
+pub use sections::Section;
+pub(crate) use sections::{Sections, membership};
 mod part;
 mod picture;
 mod proof;
@@ -1098,6 +1103,7 @@ impl ElementKind {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub(crate) title: bool,
     pub(crate) footer: Option<footer::Slot>,
     pub(crate) appearance: Appearance,
     /// Endpoints use stable session IDs. The original preset allows lossless saves.
@@ -1251,6 +1257,7 @@ fn missed(number: u64) -> (Option<u64>, String) {
 struct DeckSnapshot {
     show: ShowSettings,
     slides: Vec<EditableSlide>,
+    pub(crate) sections: Arc<Sections>,
     guides: Vec<Guide>,
     revision: u64,
     bytes: usize,
@@ -1279,6 +1286,7 @@ pub struct DeckSession {
     width: f32,
     height: f32,
     slides: Vec<EditableSlide>,
+    pub(crate) sections: Arc<Sections>,
     pub(crate) guides: Guides,
     next_id: u64,
     revision: u64,
@@ -1343,6 +1351,7 @@ impl DeckSession {
             height: self.height,
             first_number: self.first_number,
             slides: self.slides.clone(),
+            sections: self.sections.clone(),
             guides: self.guides.clone(),
             show: self.show.clone(),
             next_id: self.next_id,
@@ -1526,6 +1535,7 @@ impl DeckSession {
             }
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
+            session.sections = Arc::new(Sections::read(parts, &session.slides));
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
         }
@@ -1591,6 +1601,24 @@ impl DeckSession {
         (slide.map(|slide| slide.id), lost.what.clone())
     }
 
+    /// A preview may be exported after confirmation, but must never take
+    /// the place of the original slide. Direct XML patches are still safe.
+    pub fn can_rewrite_original(&self) -> bool {
+        !self.losses.iter().any(|(kind, opened)| {
+            *kind == crate::loss::LossKind::Picture
+                && self.slides.iter().any(|s| s.opened == *opened)
+        })
+    }
+
+    /// Keep the warning for a future conversion to .pptx.
+    pub fn accept_pptm_losses(&mut self) {
+        let macros = self.losses.contains(&(crate::loss::LossKind::Macros, None));
+        self.accept_losses();
+        if macros {
+            self.losses.push((crate::loss::LossKind::Macros, None));
+        }
+    }
+
     /// The document is now a file without this content, so the next save has
     /// nothing more to say about it. A deleted slide that undo brings back does.
     pub fn accept_losses(&mut self) {
@@ -1624,6 +1652,7 @@ impl DeckSession {
             height,
             slides: Vec::new(),
             guides: Guides::default(),
+            sections: Arc::default(),
             show: ShowSettings::default(),
             next_id: 1,
             revision: 0,
@@ -1702,6 +1731,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
             }
         }
+        self.sections = prev.sections;
         self.slides = prev.slides;
         self.show = prev.show;
         self.guides.lines = prev.guides;
@@ -1725,6 +1755,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
             }
         }
+        self.sections = next.sections;
         self.slides = next.slides;
         self.show = next.show;
         self.guides.lines = next.guides;
@@ -1925,6 +1956,7 @@ impl DeckSession {
         self.add(
             slide_index,
             SlideElement {
+                title: false,
                 footer: None,
                 id: 0,
                 bounds,
@@ -2445,6 +2477,7 @@ impl DeckSession {
         let content_w = (w - 2.0 * pad_x).max(64.0);
         let mut elements = Vec::new();
         let make_text = |id: u64, bounds: Box2, text: &str, size: f32, bold: bool| SlideElement {
+            title: false,
             footer: None,
             id,
             bounds,
@@ -2607,6 +2640,9 @@ impl DeckSession {
                 ));
             }
         }
+        if let Some(first) = elements.first_mut() {
+            first.title = true;
+        }
         EditableSlide {
             title_layout: layout == SlideLayoutKind::Title,
             skip_title: false,
@@ -2663,12 +2699,13 @@ impl DeckSession {
         self.slides
             .iter()
             .map(EditableSlide::approx_snapshot_bytes)
-            .fold(0usize, usize::saturating_add)
+            .fold(self.sections.bytes(), usize::saturating_add)
     }
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
             slides: self.slides.clone(),
+            sections: self.sections.clone(),
             guides: self.guides.lines.clone(),
             show: self.show.clone(),
             revision: self.revision,

@@ -243,3 +243,61 @@ fn a_section_without_a_list_does_not_stop_the_others() {
     );
     assert!(!xml.contains(r#"id="304""#) && xml.contains(r#"name="Empty""#));
 }
+
+#[test]
+fn edit_sections_as_units() {
+    let mut s = read(&file());
+    assert_eq!(
+        s.sections().iter().map(|x| x.len).collect::<Vec<_>>(),
+        [2, 3, 0, 1]
+    );
+    s.move_section(1, 0).unwrap();
+    let out = save("sections-block.pptx", &s);
+    assert_eq!(
+        numbers(&text(&out, MAIN), "p14:sldId"),
+        [303, 304, 305, 301, 302, 306]
+    );
+    assert!(s.undo());
+    assert_eq!(save("sections-block-undo.pptx", &s), file());
+    assert!(s.redo());
+    s.rename_section(0, "Arabic & <sea>").unwrap();
+    s.remove_section(2).unwrap();
+    s.add_section(1, NAMES[0], "Start").unwrap();
+    let saved = save("sections-split.pptx", &s);
+    let reopened = read(&saved);
+    assert_eq!(reopened.sections(), s.sections());
+    assert_eq!(reopened.sections()[0].name, "Arabic & <sea>");
+    assert_eq!(reopened.sections()[1].name, NAMES[0]);
+    assert_eq!(reopened.slide_count(), 6);
+}
+
+#[test]
+fn first_and_last_section_in_a_new_file() {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    s.duplicate_slide(0).unwrap();
+    s.add_section(1, NAMES[0], "Start").unwrap();
+    let mut reopened = read(&save("sections-new.pptx", &s));
+    assert_eq!(reopened.sections(), s.sections());
+    reopened.remove_section(0).unwrap();
+    assert_eq!(reopened.sections()[0].len, 2);
+    reopened.remove_section(0).unwrap();
+    assert!(!text(&save("sections-none.pptx", &reopened), MAIN).contains("sectionLst"));
+    assert!(reopened.undo());
+    assert_eq!(reopened.sections().len(), 1);
+}
+
+#[test]
+fn rename_alone_bypasses_the_slide_only_save_path() {
+    let parts = file();
+    let mut s = read(&parts);
+    let baseline = s.slides().to_vec();
+    s.rename_section(2, "أمواج & مدّ").unwrap();
+    assert!(shara2e7_core::write::with_original_slides(&zip_up(&parts), &baseline, &s).is_none());
+    let reopened = read(&save("sections-rename.pptx", &s));
+    assert_eq!(reopened.sections()[2].name, "أمواج & مدّ");
+    assert_eq!(reopened.sections()[2].len, 0);
+    assert!(s.undo());
+    assert!(!s.is_dirty());
+}

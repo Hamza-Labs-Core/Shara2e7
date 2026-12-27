@@ -64,6 +64,7 @@ fn editor_buttons_are_named_in_both_languages() {
         &ui,
         &[
             "Slides",
+            "Sections",
             "Inspector",
             "Grid",
             "Export",
@@ -104,6 +105,7 @@ fn editor_buttons_are_named_in_both_languages() {
         &ui,
         &[
             "الشرائح",
+            "الأقسام",
             "خصائص",
             "شبكة",
             "تصدير",
@@ -222,6 +224,9 @@ fn ribbon_preserves_quick_commands() {
     let before = [
         (102, "New presentation"),
         (103, "Open a presentation"),
+        (891, "Reuse slides with source formatting"),
+        (892, "Reuse slides with current theme"),
+        (893, "Insert slides from outline"),
         (0, "Save"),
         (101, "Save as"),
         (1, "Export a .pptx copy"),
@@ -396,6 +401,8 @@ fn ribbon_preserves_quick_commands() {
         (160, "Change shape"),
         (161, "Go to the yellow handles of the shape"),
         (162, "Insert shape: all shapes"),
+        (206, "Check accessibility"),
+        (207, "Reading order"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

@@ -5,6 +5,18 @@
 - Click **New slide** for a blank slide. It is added after the current slide.
 - Click **New slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
 
+## Reuse slides from another presentation
+
+Select the slide to insert after. In **File**, choose **Reuse slides with source formatting** to keep the original look or **Reuse slides with current theme** to use the selected slide’s design. You can also press **Ctrl+K**, search for the command and press **Enter**.
+
+Enter the path to a PPTX file and press **Enter**. The next field gives the slide count. Leave `*` for all slides or type numbers and ranges such as `1, 3-5`. Press **Enter** to insert in source order or **Esc** to cancel. Pictures, speaker notes and text direction travel with the slides. Undo removes the entire import in one step.
+
+## Insert slides from an outline
+
+Choose **File → Insert slides from outline**, enter the DOCX or UTF-8 TXT path and press **Enter**. In Word, use **Heading 1** for each slide title, **Heading 2** for bullets and **Heading 3** for nested bullets. Ordinary paragraphs become bullets. Explicit paragraph direction takes precedence.
+
+In text files, start each title at the left margin. Indent bullets with one tab or four spaces per level. You can also use `# Title`, `## Point` and `### Detail`. The first nonblank line starts a slide. Arabic and English lines can appear together.
+
 ## Duplicate a slide
 
 Click **Duplicate slide** at the bottom of the slides pane. The copy is added after the slide.
@@ -53,6 +65,13 @@ Text on a slide that opened as a picture is not found. The notes of that slide a
 ## Grid
 
 Click **Grid** in the status bar to show a grid over the slide. It helps you line up objects. The grid is not saved with the presentation.
+
+## Organize slides in sections
+
+- Select the first slide of a section. Choose **Sections** above the thumbnails or press <kbd>Shift</kbd>+<kbd>F8</kbd>. Enter a name and choose **Add at current slide**. Earlier slides stay together. Adding at an existing boundary leaves the previous heading empty.
+- Use **+** or **−** to expand or collapse a section. This changes only the slide list. The show still includes those slides.
+- Choose **…** beside a heading to rename it or move it up or down with all its slides. **Remove section** keeps the slides and merges them into the preceding section, or the next one for the first heading.
+- Press <kbd>Tab</kbd> to reach an action and <kbd>Enter</kbd> to apply it. Use Undo and Redo for section edits. Save as PowerPoint to keep names and order.
 
 ## Cross out a price or format a unit
 
