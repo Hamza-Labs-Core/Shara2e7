@@ -96,6 +96,24 @@ fn colors_and_each_script_survive_history_and_save() {
 }
 
 #[test]
+fn one_font_edit_keeps_the_other_slots_and_palette() {
+    package::fonts();
+    let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let palette = s.theme_colors(0);
+    let mut fonts = s.theme_fonts();
+    s.set_theme_font(1, "Noto Naskh Arabic").unwrap();
+    fonts[1] = "Noto Naskh Arabic".into();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let reopened = read(&bytes);
+    assert_eq!(reopened.theme_fonts(), fonts);
+    assert_eq!(reopened.theme_colors(0), palette);
+    assert!(s.undo());
+    assert!(s.theme_fonts().iter().all(String::is_empty));
+    assert!(s.redo());
+    assert_eq!(s.theme_fonts(), fonts);
+}
+
+#[test]
 fn invalid_choices_are_atomic() {
     package::fonts();
     let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();

@@ -351,7 +351,7 @@ pub(crate) fn build_for(
     if session.origin.is_none()
         && let Some(theme) = &session.theme
     {
-        theme.apply(&mut parts, false, true)?;
+        theme.apply(&mut parts, crate::edit::themes::Change::Restore)?;
     }
     Ok((parts, lost))
 }

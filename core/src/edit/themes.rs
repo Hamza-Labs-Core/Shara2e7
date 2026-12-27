@@ -29,6 +29,12 @@ pub(crate) struct Scheme {
     index: Option<usize>,
     fonts: [String; 4],
 }
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Change {
+    Design,
+    Font(usize),
+    Restore,
+}
 impl Scheme {
     fn preset(i: usize) -> Self {
         let serif = if i.is_multiple_of(2) {
@@ -94,14 +100,16 @@ impl Scheme {
             fonts: session.theme_fonts(),
         })
     }
-    fn theme_xml(&self, xml: &str) -> Result<String> {
+    fn theme_xml(&self, xml: &str, change: Change) -> Result<String> {
         let doc = roxmltree::Document::parse(xml)?;
         let root = doc.root_element();
         if root.tag() != "theme" {
             return Ok(xml.into());
         }
         let mut patch = Patch::new(xml);
-        if let Some(i) = self.index {
+        if !matches!(change, Change::Font(_))
+            && let Some(i) = self.index
+        {
             patch.attr(root, "name", Some(NAMES[i]));
             let colors = KEYS
                 .iter()
@@ -122,6 +130,9 @@ impl Scheme {
             let set = root.find(key);
             ensure!(set.tag() == *key, "missing font scheme");
             for (j, tag) in ["latin", "cs"].iter().enumerate() {
+                if matches!(change,Change::Font(slot) if slot != 2*i+j) {
+                    continue;
+                }
                 let face = &self.fonts[2 * i + j];
                 let n = set.child(tag);
                 if n.tag() == *tag {
@@ -140,6 +151,9 @@ impl Scheme {
                         ),
                     );
                 }
+            }
+            if matches!(change,Change::Font(slot) if slot != 2*i+1) {
+                continue;
             }
             for n in set
                 .children()
@@ -188,14 +202,14 @@ impl Scheme {
             }
         }
     }
-    pub(crate) fn apply(&self, parts: &mut Parts, background: bool, restore: bool) -> Result<()> {
+    pub(crate) fn apply(&self, parts: &mut Parts, change: Change) -> Result<()> {
         for (path, data) in parts.iter_mut() {
             if !path.ends_with(".xml") {
                 continue;
             }
             if path.starts_with("ppt/theme/") {
                 *data = self
-                    .theme_xml(std::str::from_utf8(data)?)?
+                    .theme_xml(std::str::from_utf8(data)?, change)?
                     .into_bytes()
                     .into();
             } else if path.starts_with("ppt/slides/") {
@@ -206,11 +220,11 @@ impl Scheme {
                     continue;
                 }
                 let mut patch = Patch::new(xml);
-                if restore {
+                if change == Change::Restore {
                     self.bind_styles(root, &mut patch);
                 }
                 let page = root.child("cSld");
-                if background && self.index.is_some() && page.tag() == "cSld" {
+                if change == Change::Design && page.tag() == "cSld" {
                     let bg = format!(
                         r#"<p:bg xmlns:p="{NS_P}" xmlns:a="{NS_A}"><p:bgPr><a:solidFill><a:schemeClr val="lt1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"#
                     );
@@ -226,7 +240,7 @@ impl Scheme {
                     let title = matches!(placeholder.a("type"), "title" | "ctrTitle");
                     let role = if title { "mj" } else { "mn" };
                     for pr in sp.descendants().filter(|n| n.tag() == "rPr") {
-                        if !background && self.index.is_some() {
+                        if change != Change::Design && self.index.is_some() {
                             continue;
                         }
                         let color = pr.child("solidFill").child("srgbClr");
@@ -285,37 +299,28 @@ impl DeckSession {
         ensure!(
             slot < 4
                 && !name.trim().is_empty()
+                && name.len() <= 128
                 && name.chars().count() <= 100
                 && !name.chars().any(char::is_control),
             "invalid font"
         );
         let mut fonts = self.theme_fonts();
-        for (i, face) in fonts.iter_mut().enumerate() {
-            if face.is_empty() {
-                *face = if i.is_multiple_of(2) {
-                    "DejaVu Sans"
-                } else {
-                    "Noto Naskh Arabic"
-                }
-                .into();
-            }
-        }
         fonts[slot] = name.trim().into();
         let index = self.theme.as_ref().and_then(|t| t.index);
-        self.restyle(Scheme { index, fonts }, false)
+        self.restyle(Scheme { index, fonts }, Change::Font(slot))
     }
     pub fn apply_theme(&mut self, index: usize) -> Result<()> {
         ensure!(index < NAMES.len(), "unknown theme");
-        self.restyle(Scheme::preset(index), true)
+        self.restyle(Scheme::preset(index), Change::Design)
     }
-    fn restyle(&mut self, theme: Scheme, background: bool) -> Result<()> {
+    fn restyle(&mut self, theme: Scheme, change: Change) -> Result<()> {
         let macros = self
             .origin
             .as_ref()
             .and_then(crate::Deck::parts)
             .is_some_and(crate::keep::macro_enabled);
         let (mut parts, _) = crate::keep::build_for(self, &Default::default(), macros)?;
-        theme.apply(&mut parts, background, false)?;
+        theme.apply(&mut parts, change)?;
         let source = crate::ppt::open_deck(parts)?;
         let (new, flat) = Self::import(&source, |_| bail!("theme would flatten slide"))?;
         ensure!(
