@@ -539,14 +539,8 @@ impl<'a> Writer<'a, '_> {
             s.push_str(&piece.xml);
         }
         s.push_str("</p:spTree></p:cSld>");
-        if let Some(ms) = slide.advance_ms {
-            let effect = if slide.fade { "<p:fade/>" } else { "" };
-            s.push_str(&format!(
-                r#"<p:transition advTm="{ms}">{effect}</p:transition>"#
-            ));
-        } else if slide.fade {
-            s.push_str("<p:transition><p:fade/></p:transition>");
-        }
+        s.push_str(&super::show::transition_xml(slide));
+        s.push_str(&super::show::effects_xml(slide, &self.numbers));
         s.push_str("</p:sld>");
         Ok(s)
     }
@@ -580,7 +574,7 @@ impl<'a> Writer<'a, '_> {
         if !self.names.contains_key(&Some("p".into())) {
             patch.declare(root, Some("p"), NS_P);
         }
-        super::show::timing(&mut patch, root, slide.advance_ms);
+
         if slide.hidden != origin.hidden {
             patch.attr(root, "show", slide.hidden.then_some("0"));
         }
@@ -641,6 +635,7 @@ impl<'a> Writer<'a, '_> {
                 patch.declare(root, Some("a"), NS_A);
             }
         }
+        super::show::patch_motion(&mut patch, root, slide, &self.numbers);
         Ok(patch.finish(0..text.len()))
     }
 

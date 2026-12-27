@@ -536,3 +536,119 @@ fn a_custom_action_without_a_relationship_selects_the_linked_subset() {
     assert_eq!(deck.custom_order(id), Some(vec![2, 1]));
     assert_eq!(deck.custom_order(99), None);
 }
+
+#[test]
+fn motion_sequence_maps_package_numbers_and_respects_click_groups() {
+    let parts = file(&[animated()]);
+    let deck = open(&zip_up(&parts)).unwrap();
+    let timeline = deck.motion(0);
+    assert_eq!(
+        (timeline.transition.kind, timeline.transition.direction),
+        (2, 1)
+    );
+    assert_eq!(
+        timeline
+            .effects
+            .iter()
+            .map(|e| (e.target, e.start))
+            .collect::<Vec<_>>(),
+        [(2, 0), (3, 1), (4, 2)]
+    );
+    let page = deck.slide(0).unwrap();
+    let items = |step| timeline.frame(&page, step).page.items.len();
+    assert!(items(0) < items(2) && items(2) < items(3));
+    assert_eq!(items(3), page.page.items.len());
+    let session = read(&parts);
+    assert_eq!(session.slides()[0].motion.effects.len(), 3);
+    assert_eq!(
+        show(&slides(&parts)[0].1),
+        show(&slides(&save("motion-original.pptx", &session))[0].1)
+    );
+}
+
+#[test]
+fn motion_history_round_trip_and_clear() {
+    use shara2e7_core::edit::{Effect, Transition};
+    let parts = file(&[animated(), morph()]);
+    let mut session = read(&parts);
+    let initial = session.slides().to_vec();
+    let transition = Transition {
+        kind: 3,
+        direction: 2,
+        ms: 2000,
+    };
+    session.set_transition(0, transition, true).unwrap();
+    assert!(
+        session
+            .slides()
+            .iter()
+            .all(|s| s.motion.transition == transition)
+    );
+    assert!(session.undo());
+    assert_eq!(session.slides(), initial);
+    assert!(session.redo());
+    let target = session.slides()[0].elements[0].id;
+    let effects: Vec<_> = (0..3)
+        .map(|phase| Effect {
+            target,
+            kind: 1,
+            phase,
+            start: phase,
+            ms: 1000,
+        })
+        .collect();
+    session.set_effects(0, effects.clone()).unwrap();
+    let saved = save("motion-edited.pptx", &session);
+    let mut again = read(&saved);
+    let motion = &again.slides()[0].motion;
+    assert_eq!(motion.transition, transition);
+    assert_eq!(
+        motion
+            .effects
+            .iter()
+            .map(|e| (e.phase, e.start, e.ms))
+            .collect::<Vec<_>>(),
+        [(0, 0, 1000), (1, 1, 1000), (2, 2, 1000)]
+    );
+    assert!(
+        again
+            .set_effects(
+                0,
+                vec![Effect {
+                    target: u64::MAX,
+                    ..effects[0]
+                }]
+            )
+            .is_err()
+    );
+    again.set_effects(0, vec![]).unwrap();
+    again
+        .set_transition(0, Transition::default(), false)
+        .unwrap();
+    let xml = &slides(&save("motion-cleared.pptx", &again))[0].1;
+    assert!(!xml.contains("<p:timing") && !xml.contains("<p:wipe"));
+    assert!(xml.contains("advTm=\"7000\""));
+}
+
+#[test]
+fn default_slide_has_no_empty_timeline() {
+    let session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let xml = &slides(&save("motion-blank.pptx", &session))[0].1;
+    assert!(xml.ends_with("</p:cSld></p:sld>"));
+}
+
+#[test]
+fn odp_preserves_push_direction_and_speed() {
+    use shara2e7_core::{edit::Transition, write::write_odp_bytes};
+    let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let transition = Transition {
+        kind: 2,
+        direction: 1,
+        ms: 1000,
+    };
+    session.set_transition(0, transition, false).unwrap();
+    let bytes = write_odp_bytes(&session, None).unwrap();
+    let deck = open(&bytes).unwrap();
+    let (again, _) = DeckSession::import(&deck, |_| panic!("blank page became a picture")).unwrap();
+    assert_eq!(again.slides()[0].motion.transition, transition);
+}

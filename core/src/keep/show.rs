@@ -208,15 +208,27 @@ impl crate::edit::DeckSession {
         let Some(slide) = self.slide(index) else {
             return false;
         };
-        if slide.fade || slide.advance_ms.is_some() {
+        if slide.fade
+            || slide.motion.transition.kind != 0
+            || (slide.motion.changed_effects
+                && slide
+                    .motion
+                    .effects
+                    .iter()
+                    .any(|e| slide.elements.iter().any(|el| el.id == e.target)))
+            || slide.advance_ms.is_some()
+        {
             return true;
         }
         let Some(origin) = slide.origin.get() else {
             return false;
         };
         let effects = &origin.effects;
-        if effects.transition || effects.targets.is_empty() {
-            return effects.transition;
+        if effects.transition && !slide.motion.changed_transition {
+            return true;
+        }
+        if slide.motion.changed_effects || effects.targets.is_empty() {
+            return false;
         }
         let owners = super::slide::owners(self, slide);
         effects.targets.iter().any(|at| owners.contains_key(at))
@@ -328,5 +340,428 @@ impl Deck {
         (start.saturating_sub(1)..end.min(self.len()))
             .filter(|i| !self.is_hidden(*i))
             .collect()
+    }
+}
+
+// The editor uses stable element IDs. The show reads the same timeline with
+// package shape numbers, which are also attached to the rendered item ranges.
+use crate::edit::{EditableSlide, SlideElement};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transition {
+    /// None, fade, push, wipe, split, cut.
+    pub kind: u8,
+    /// Left, right, up, down.
+    pub direction: u8,
+    pub ms: u32,
+}
+impl Default for Transition {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            direction: 0,
+            ms: 500,
+        }
+    }
+}
+const ODP_TRANSITIONS: [[&str; 4]; 5] = [
+    ["none"; 4],
+    ["fade-through-black"; 4],
+    [
+        "move-from-right",
+        "move-from-left",
+        "move-from-bottom",
+        "move-from-top",
+    ],
+    [
+        "fade-from-right",
+        "fade-from-left",
+        "fade-from-bottom",
+        "fade-from-top",
+    ],
+    [
+        "close-horizontal",
+        "open-horizontal",
+        "close-vertical",
+        "open-vertical",
+    ],
+];
+impl Transition {
+    pub(crate) fn odp_name(self) -> &'static str {
+        ODP_TRANSITIONS
+            .get(self.kind as usize)
+            .map_or("none", |names| names[self.direction as usize])
+    }
+    pub(crate) fn from_odp(style: &str, speed: &str) -> Self {
+        for (kind, names) in ODP_TRANSITIONS.iter().enumerate().skip(1) {
+            if let Some(direction) = names.iter().position(|v| *v == style) {
+                return Self {
+                    kind: kind as u8,
+                    direction: direction as u8,
+                    ms: match speed {
+                        "slow" => 2000,
+                        "medium" => 1000,
+                        _ => 500,
+                    },
+                };
+            }
+        }
+        Self::default()
+    }
+
+    pub(crate) fn valid(self) -> bool {
+        self.kind <= 5 && self.direction < 4 && (1..=60000).contains(&self.ms)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effect {
+    pub target: u64,
+    /// Appear, fade, fly, wipe, zoom.
+    pub kind: u8,
+    /// Entrance, emphasis, exit.
+    pub phase: u8,
+    /// Click, with previous, after previous.
+    pub start: u8,
+    pub ms: u32,
+}
+impl Effect {
+    pub(crate) fn valid(self) -> bool {
+        self.kind < 5 && self.phase < 3 && self.start < 3 && (1..=60000).contains(&self.ms)
+    }
+}
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct Motion {
+    pub transition: Transition,
+    pub effects: Vec<Effect>,
+    pub(crate) changed_transition: bool,
+    pub(crate) changed_effects: bool,
+}
+impl Motion {
+    pub(crate) fn bind(&mut self, elements: &[SlideElement]) {
+        let ids: HashMap<u64, u64> = elements
+            .iter()
+            .filter_map(|el| Some((el.origin.get()?.number.parse().ok()?, el.id)))
+            .collect();
+        self.effects.retain_mut(|e| {
+            if let Some(id) = ids.get(&e.target) {
+                e.target = *id;
+                true
+            } else {
+                false
+            }
+        });
+    }
+    pub fn frame(&self, page: &crate::Slide, step: usize) -> crate::Slide {
+        let mut frame = page.clone();
+        let mut visible = HashMap::new();
+        for (i, e) in self.effects.iter().enumerate() {
+            if e.phase != 1 {
+                let shown = visible.entry(e.target).or_insert(e.phase == 2);
+                if i < step {
+                    *shown = e.phase == 0;
+                }
+            }
+        }
+        for (id, range) in page.shape_items.iter().rev() {
+            if visible.get(id) == Some(&false) {
+                frame.page.items.drain(range.clone());
+            }
+        }
+        frame.shape_items.clear();
+        frame
+    }
+}
+impl Deck {
+    pub fn motion(&self, i: usize) -> Motion {
+        let read = || {
+            let DeckSource::Pptx(src) = &self.inner.source else {
+                return None;
+            };
+            let doc = parse(src.parts(), src.slides.get(i)?.as_ref()?).ok()?;
+            Some(read_motion(doc.root_element()))
+        };
+        read().unwrap_or_default()
+    }
+}
+fn read_motion(root: N) -> Motion {
+    let mut out = Motion::default();
+    if let Some(t) = transitions(root).next()
+        && let Some(n) = t
+            .children()
+            .find(|n| n.is_element() && !matches!(n.tag(), "sndAc" | "extLst"))
+    {
+        let kind = match n.tag() {
+            "push" | "cover" | "pull" => 2,
+            "wipe" => 3,
+            "split" => 4,
+            "cut" => 5,
+            _ => 1,
+        };
+        let direction = match (plain(n, "dir"), plain(n, "orient")) {
+            ("r", _) | ("out", "horz") => 1,
+            ("u", _) | ("in", "vert") => 2,
+            ("d", _) | ("out", "vert") => 3,
+            _ => 0,
+        };
+        let ms = t
+            .attributes()
+            .find(|a| a.name() == "dur")
+            .and_then(|a| a.value().parse::<u32>().ok())
+            .unwrap_or(match plain(t, "spd") {
+                "slow" => 1500,
+                "med" => 1000,
+                _ => 500,
+            })
+            .clamp(1, 60000);
+        out.transition = Transition {
+            kind,
+            direction,
+            ms,
+        };
+    }
+    let Some(timing) = root.descendants().find(|n| n.tag() == "timing") else {
+        return out;
+    };
+    let mut last = None;
+    for target in timing
+        .descendants()
+        .filter(|n| n.tag() == "spTgt")
+        .take(4096)
+    {
+        if target.ancestors().any(|n| n.tag() == "cond") {
+            continue;
+        }
+        let Ok(id) = plain(target, "spid").parse() else {
+            continue;
+        };
+        let owner = target.ancestors().find(|n| {
+            n.tag() == "cTn"
+                && (n.has_attribute("presetClass")
+                    || matches!(
+                        plain(*n, "nodeType"),
+                        "clickEffect" | "withEffect" | "afterEffect"
+                    ))
+        });
+        if owner.is_some() && last == Some((owner, id)) {
+            continue;
+        }
+        last = Some((owner, id));
+        let behavior = target
+            .ancestors()
+            .find(|n| {
+                matches!(
+                    n.tag(),
+                    "animEffect"
+                        | "animMotion"
+                        | "animScale"
+                        | "set"
+                        | "anim"
+                        | "animRot"
+                        | "animClr"
+                )
+            })
+            .unwrap_or(target);
+        let node = owner.unwrap_or(behavior);
+        let phase = match plain(node, "presetClass") {
+            "exit" => 2,
+            "emph" => 1,
+            _ if plain(behavior, "transition") == "out" => 2,
+            _ => 0,
+        };
+        let start = match plain(node, "nodeType") {
+            "withEffect" => 1,
+            "afterEffect" => 2,
+            _ => 0,
+        };
+        let kind = match plain(node, "presetID") {
+            "1" => 0,
+            "2" => 2,
+            "22" => 3,
+            "23" => 4,
+            _ => match behavior.tag() {
+                "set" => 0,
+                "animMotion" => 2,
+                "animScale" => 4,
+                _ if plain(behavior, "filter").starts_with("wipe") => 3,
+                _ => 1,
+            },
+        };
+        let ms = node
+            .descendants()
+            .take(128)
+            .filter(|n| n.tag() == "cTn")
+            .filter_map(|n| plain(n, "dur").parse::<u32>().ok())
+            .max()
+            .unwrap_or(500)
+            .clamp(1, 60000);
+        out.effects.push(Effect {
+            target: id,
+            kind,
+            phase,
+            start,
+            ms,
+        });
+        if out.effects.len() == 1024 {
+            break;
+        }
+    }
+    out
+}
+
+pub(super) fn transition_xml(slide: &EditableSlide) -> String {
+    let t = slide.motion.transition;
+    let time = slide
+        .advance_ms
+        .map(|ms| format!(r#" advTm="{ms}""#))
+        .unwrap_or_default();
+    if t.kind == 0 || slide.fade {
+        let effect = if slide.fade {
+            "<p:fade/>"
+        } else if time.is_empty() {
+            return String::new();
+        } else {
+            ""
+        };
+        return format!(r#"<p:transition{time}>{effect}</p:transition>"#);
+    }
+    let d = ["l", "r", "u", "d"][t.direction as usize];
+    let effect = match t.kind {
+        2 => format!(r#"<p:push dir="{d}"/>"#),
+        3 => format!(r#"<p:wipe dir="{d}"/>"#),
+        4 => format!(
+            r#"<p:split orient="{}" dir="{}"/>"#,
+            if t.direction < 2 { "horz" } else { "vert" },
+            if t.direction.is_multiple_of(2) {
+                "in"
+            } else {
+                "out"
+            }
+        ),
+        5 => "<p:cut/>".into(),
+        _ => "<p:fade/>".into(),
+    };
+    let speed = if t.ms < 750 {
+        "fast"
+    } else if t.ms < 1250 {
+        "med"
+    } else {
+        "slow"
+    };
+    format!(
+        r#"<p:transition xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="p14" spd="{speed}" p14:dur="{}"{time}>{effect}</p:transition>"#,
+        t.ms
+    )
+}
+pub(super) fn effects_xml(slide: &EditableSlide, numbers: &HashMap<u64, String>) -> String {
+    let mut body = String::new();
+    let mut previous = None;
+    for e in &slide.motion.effects {
+        let Some(el) = slide.elements.iter().find(|el| el.id == e.target) else {
+            continue;
+        };
+        let Some(id) = numbers
+            .get(&el.id)
+            .or_else(|| el.origin.get().map(|o| &o.number))
+            .and_then(|v| v.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let class = ["entr", "emph", "exit"][e.phase as usize];
+        let start = ["clickEffect", "withEffect", "afterEffect"][e.start as usize];
+        let preset = [1, 10, 2, 22, 23][e.kind as usize];
+        let filter =
+            ["fade", "fade", "slide(fromLeft)", "wipe(right)", "zoom(in)"][e.kind as usize];
+        let dir = if e.phase == 2 { "out" } else { "in" };
+        let n = previous.map_or(5, |id: usize| id + 4);
+        let group = previous.is_none() || e.start == 0;
+        if group {
+            if previous.is_some() {
+                body.push_str("</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
+            }
+            let delay = if e.start == 0 { "indefinite" } else { "0" };
+            body.push_str(&format!(r#"<p:par><p:cTn id="{}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>"#,n-2,n-1));
+        }
+        let condition = match e.start {
+            2 if previous.is_some() => format!(
+                r#"<p:cond evt="onEnd" delay="0"><p:tn val="{}"/></p:cond>"#,
+                n - 4
+            ),
+            _ => r#"<p:cond delay="0"/>"#.to_owned(),
+        };
+        previous = Some(n);
+        let ms = e.ms;
+        let bhvr = format!(
+            r#"<p:cBhvr><p:cTn id="{}" dur="{ms}" fill="hold"/><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cBhvr>"#,
+            n + 1
+        );
+        let action = if e.phase == 1 {
+            format!(r#"<p:animScale>{bhvr}<p:by x="115000" y="115000"/></p:animScale>"#)
+        } else if e.kind == 0 {
+            let value = if e.phase == 2 { "hidden" } else { "visible" };
+            let bhvr=bhvr.replace("</p:cBhvr>","<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>");
+            format!(r#"<p:set>{bhvr}<p:to><p:strVal val="{value}"/></p:to></p:set>"#)
+        } else {
+            format!(r#"<p:animEffect transition="{dir}" filter="{filter}">{bhvr}</p:animEffect>"#)
+        };
+        body.push_str(&format!(r#"<p:par><p:cTn id="{n}" presetID="{preset}" presetClass="{class}" nodeType="{start}" fill="hold"><p:stCondLst>{condition}</p:stCondLst><p:childTnLst>{action}</p:childTnLst></p:cTn></p:par>"#));
+    }
+    if body.is_empty() {
+        return body;
+    }
+    body.push_str("</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
+    format!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{body}</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#
+    )
+}
+pub(super) fn patch_motion(
+    patch: &mut Patch,
+    root: N,
+    slide: &EditableSlide,
+    numbers: &HashMap<u64, String>,
+) {
+    if slide.motion.changed_transition {
+        let xml = transition_xml(slide);
+        let mut nodes = transitions(root).peekable();
+        if nodes.peek().is_none() {
+            patch.insert(root, &["timing", "extLst"], &xml);
+        }
+        for n in nodes {
+            // Sound and mouse advance are independent of the visual choice.
+            let mut replacement = xml.clone();
+            let sound = n.child("sndAc");
+            let keep_click = matches!(plain(n, "advClick"), "0" | "false" | "off");
+            if replacement.is_empty() && (sound.is_element() || keep_click) {
+                replacement = "<p:transition></p:transition>".into();
+            }
+            if keep_click {
+                replacement =
+                    replacement.replacen("<p:transition", r#"<p:transition advClick="0""#, 1);
+            }
+            if sound.is_element() {
+                let raw = &n.document().input_text()[sound.range()];
+                replacement =
+                    replacement.replace("</p:transition>", &format!("{raw}</p:transition>"));
+            }
+            patch.replace(n.range(), replacement);
+        }
+    } else {
+        timing(patch, root, slide.advance_ms);
+    }
+    if slide.motion.changed_effects {
+        let xml = effects_xml(slide, numbers);
+        let mut found = false;
+        for n in root
+            .children()
+            .filter(|n| n.tag() != "cSld")
+            .flat_map(|n| n.descendants())
+            .filter(|n| n.tag() == "timing")
+        {
+            found = true;
+            patch.replace(n.range(), xml.clone());
+        }
+        if !found {
+            patch.insert(root, &["extLst"], &xml);
+        }
     }
 }

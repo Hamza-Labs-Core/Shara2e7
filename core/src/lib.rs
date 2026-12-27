@@ -368,6 +368,8 @@ impl Deck {
 #[derive(Debug, Clone)]
 pub struct Slide {
     pub page: Page,
+    #[doc(hidden)]
+    pub shape_items: Vec<(u64, std::ops::Range<usize>)>,
     pub notes: String,
     pub annotations: Vec<edit::Comment>,
     /// The languages of the notes, each with where it ends.
@@ -392,6 +394,7 @@ impl Slide {
             "invalid slide size"
         );
         Ok(Self {
+            shape_items: vec![],
             page: Page::new("", w, h),
             hidden,
             notes: String::new(),

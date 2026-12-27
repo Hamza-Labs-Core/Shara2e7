@@ -81,6 +81,7 @@ fn slide(width: f32, truncated: bool) -> Slide {
         jumps: vec![],
         runs: vec![],
         annotations: vec![],
+        shape_items: vec![],
         skipped_object: false,
         truncated,
     }

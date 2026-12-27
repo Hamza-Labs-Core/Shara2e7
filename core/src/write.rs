@@ -122,6 +122,7 @@ pub fn patch_powerpoint(
             || old.notes != new.notes
             || old.formatted_notes != new.formatted_notes
             || old.fade != new.fade
+            || old.motion != new.motion
             || old.advance_ms != new.advance_ms
             || old.elements != new.elements
             || (old.background_fill != new.background_fill

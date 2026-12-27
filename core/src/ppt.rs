@@ -46,6 +46,7 @@ impl PptxSource {
         cache: &mut DeckCache,
     ) -> Slide {
         let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
+            shape_items: vec![],
             page: Page::new("", 960., 540.),
             notes: String::new(),
             annotations: vec![],
@@ -1118,6 +1119,15 @@ impl ContextP<'_> {
                         s.truncated = true;
                     }
                 }
+            }
+            if !background
+                && depth == 0
+                && let Some(id) = n
+                    .descendants()
+                    .find(|v| v.tag() == "cNvPr")
+                    .and_then(|v| v.attribute("id")?.parse().ok())
+            {
+                s.shape_items.push((id, start..s.page.items.len()));
             }
         }
         Ok(())

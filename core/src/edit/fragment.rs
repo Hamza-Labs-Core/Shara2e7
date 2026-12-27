@@ -366,6 +366,7 @@ impl DeckSession {
         let copy = EditableSlide {
             title_layout: false,
             skip_title: false,
+            motion: Default::default(),
             advance_ms: None,
             fade: false,
             id: 0,
@@ -578,7 +579,16 @@ impl DeckSession {
                         s.slides[at].moved = true;
                         s.slides[at].origin = slide.origin;
                         s.slides[at].layout = slide.layout;
-                        s.place_elements(at, slide.elements, dx, dy)?;
+                        let old_ids: Vec<_> = slide.elements.iter().map(|el| el.id).collect();
+                        let placed = s.place_elements(at, slide.elements, dx, dy)?;
+                        let ids: HashMap<_, _> = old_ids.into_iter().zip(placed).collect();
+                        let mut motion = slide.motion;
+                        for e in &mut motion.effects {
+                            if let Some(id) = ids.get(&e.target) {
+                                e.target = *id;
+                            }
+                        }
+                        s.slides[at].motion = motion;
                     }
                     Ok(Arrived::Slides(index + 1, count))
                 })
