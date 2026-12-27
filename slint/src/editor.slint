@@ -506,6 +506,8 @@ export component EditorWindow inherits Window {
     in property <int> found-count;
     in property <int> found-at;
     in property <bool> found-in-notes;
+    in property <int> found-source;
+    in property <int> skipped;
     in property <int> replaced: -1;
     out property <string> find-status: find-bar.status;
     callback find(string);
@@ -2597,6 +2599,7 @@ export component EditorWindow inherits Window {
                         replacing <=> root.find-replacing;
                         enabled: !root.locked && root.finding;
                         count: root.found-count; at: root.found-at; in-notes: root.found-in-notes; replaced: root.replaced;
+                        source: root.found-source; skipped: root.skipped;
                         search => { root.find(self.query); }
                         step(by) => { root.find-step(by); }
                         replace => { root.replace-one(self.with); }

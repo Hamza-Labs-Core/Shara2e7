@@ -305,10 +305,13 @@ impl OdpSource {
         mut slide: EditableSlide,
         media: &mut ppt::Media,
         remaining: &mut usize,
+        search_room: &mut usize,
         raster: &impl Fn(&Slide) -> Result<Vec<u8>>,
     ) -> Result<Option<EditableSlide>> {
         let mut pictures = paint::Pictures::default();
         let mut budget = Budget::for_slide(&mut pictures);
+        let mut search_pictures = paint::Pictures::default();
+        let mut search_budget = Budget::for_slide(&mut search_pictures);
         let doc = xml(&self.parts, "content.xml", &mut budget)?;
         let styles = xml(&self.parts, "styles.xml", &mut budget)?;
         let lookup = build_styles(&doc, &styles);
@@ -463,6 +466,11 @@ impl OdpSource {
                 slide.elements.push(SlideElement {
                     starter: None,
                     title: false,
+                    regions: if matches!(kind, ElementKind::Image { .. }) {
+                        regions(n, bounds, search_room, &self.parts, &mut search_budget)
+                    } else {
+                        Default::default()
+                    },
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {
@@ -487,4 +495,108 @@ impl OdpSource {
         }
         Ok(Some(slide))
     }
+
+    pub(crate) fn picture_regions(
+        &self,
+        index: usize,
+        b: Box2,
+        room: &mut usize,
+    ) -> Arc<[crate::find::Region]> {
+        let mut pictures = paint::Pictures::default();
+        let Ok(doc) = xml(
+            &self.parts,
+            "content.xml",
+            &mut Budget::for_slide(&mut pictures),
+        ) else {
+            return Default::default();
+        };
+        let Some(page) = doc
+            .root_element()
+            .find("presentation")
+            .children()
+            .filter(|n| n.tag() == "page")
+            .nth(index)
+        else {
+            return Default::default();
+        };
+        regions(
+            page,
+            b,
+            room,
+            &self.parts,
+            &mut Budget::for_slide(&mut pictures),
+        )
+    }
+}
+
+fn regions(
+    n: N,
+    frame: Box2,
+    room: &mut usize,
+    parts: &Parts,
+    budget: &mut Budget,
+) -> Arc<[crate::find::Region]> {
+    use crate::find::{Regions, Source};
+    let mut out = Regions::default();
+    for p in n
+        .descendants()
+        .filter(|v| matches!(v.tag(), "p" | "h" | "desc" | "title" | "object"))
+    {
+        if p.ancestors()
+            .any(|a| matches!(a.tag(), "notes" | "annotation"))
+        {
+            continue;
+        }
+        let area = p
+            .ancestors()
+            .take_while(|a| *a != n)
+            .find(|a| !a.a("width").is_empty())
+            .map_or(frame, |a| {
+                Box2::new(
+                    dim(a.a("x")),
+                    dim(a.a("y")),
+                    dim(a.a("width")),
+                    dim(a.a("height")),
+                )
+            });
+        if p.tag() == "object" {
+            if p.a("href").is_empty() {
+                continue;
+            }
+            if let Some(dir) = resolve("content.xml", p.a("href").trim_end_matches('/'))
+                && let Ok(doc) = xml(parts, &format!("{dir}/content.xml"), budget)
+                && doc.root_element().find("chart").is_element()
+            {
+                for label in doc.descendants().filter(|v| v.tag() == "p") {
+                    out.add(Source::Chart, &odp_label(label), frame, area, room);
+                }
+            }
+            continue;
+        }
+        if p.tag() == "title" && p.find("p").is_element() {
+            continue;
+        }
+        let text = odp_label(p);
+        let source = if p.ancestors().any(|a| a.tag() == "chart") {
+            Source::Chart
+        } else {
+            Source::Picture
+        };
+        out.add(source, &text, frame, area, room);
+    }
+    out.0.into()
+}
+
+fn odp_label(p: N) -> String {
+    let mut text = String::new();
+    for node in p.descendants() {
+        if node.is_text() {
+            text.push_str(node.text().unwrap_or(""))
+        } else if node.tag() == "s" {
+            text.push(' ')
+        } else if node.tag() == "tab" {
+            text.push('\t')
+        }
+    }
+    text
 }
