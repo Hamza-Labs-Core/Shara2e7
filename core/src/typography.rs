@@ -68,6 +68,8 @@ pub struct Paragraph {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Marks {
+    pub effects: crate::edit::TextEffects,
+    pub line_width: Option<f32>,
     pub underline: bool,
     pub strike: bool,
     pub highlight: Option<Color>,
@@ -342,11 +344,71 @@ fn block(role: PresetPathFill, paint: Color, [l, t, r, b]: [f32; 4]) -> Option<I
     }))
 }
 
+/// One path per decoration, even for a densely dotted line.
+fn underline_path(
+    x: &std::ops::Range<f32>,
+    y: f32,
+    w: f32,
+    kind: &str,
+    ink: Color,
+) -> Option<Item> {
+    let pattern: &[f32] = if kind.starts_with("dotted") {
+        &[1.]
+    } else if kind.starts_with("dashLong") {
+        &[8.]
+    } else if kind.starts_with("dash") {
+        &[4.]
+    } else if kind.starts_with("dotDotDash") {
+        &[1., 1., 4.]
+    } else if kind.starts_with("dotDash") {
+        &[1., 4.]
+    } else {
+        &[]
+    };
+    let wave = kind.starts_with("wavy");
+    if !wave && pattern.is_empty() {
+        return block(
+            PresetPathFill::None,
+            ink,
+            [x.start, y - w / 2., x.end, y + w / 2.],
+        );
+    }
+    let mut path = PathBuilder::new();
+    let mut left = x.start;
+    let unit = w.max((x.end - x.start) / 4096.);
+    for i in 0..4096 {
+        if left >= x.end {
+            break;
+        }
+        let (len, a, b) = if wave {
+            let h = if i % 2 == 0 { w } else { -w };
+            (3., y - h, y + h)
+        } else {
+            (pattern[i % pattern.len()], y, y)
+        };
+        let right = (left + len * unit).min(x.end);
+        path.move_to(left, a - w / 2.);
+        path.line_to(right, b - w / 2.);
+        path.line_to(right, b + w / 2.);
+        path.line_to(left, a + w / 2.);
+        path.close();
+        left = if wave { right } else { right + 2. * unit };
+    }
+    Some(Item::Shape(Shape {
+        role: PresetPathFill::None,
+        rule: FillRule::Winding,
+        path: path.finish()?,
+        fill: Some(Fill::Solid(ink)),
+        stroke: None,
+    }))
+}
+
 impl PlacedLine {
     /// The marked spans on this line, with their colour and where they are.
     fn marked<'a>(
         &'a self,
         p: &'a Paragraph,
+        words: bool,
     ) -> impl Iterator<Item = (Marks, Color, Style, std::ops::Range<f32>)> + 'a {
         let start = self.start.unwrap_or(p.text.len());
         let line = self.line.range.clone();
@@ -364,6 +426,19 @@ impl PlacedLine {
                 let part = from.max(line.start)..to.min(end);
                 let areas = if part.is_empty() {
                     vec![]
+                } else if words && marks.underline && marks.effects.underline == "words" {
+                    let mut offset = part.start;
+                    let mut areas = Vec::new();
+                    for word in p.text[start + part.start..start + part.end]
+                        .split_inclusive(char::is_whitespace)
+                    {
+                        let end = offset + word.trim_end().len();
+                        if end > offset {
+                            areas.extend(self.line.selection(offset..end));
+                        }
+                        offset += word.len();
+                    }
+                    areas
                 } else {
                     self.line.selection(part)
                 };
@@ -378,7 +453,7 @@ impl PlacedLine {
     fn behind(&self, p: &Paragraph, y: f32) -> Vec<Item> {
         let (top, bottom) = (y - self.line.metrics.ascent, y + self.line.metrics.descent);
         let mut areas: Vec<_> = self
-            .marked(p)
+            .marked(p, false)
             .filter_map(|(marks, _, _, x)| Some((marks.highlight?, x)))
             .collect();
         areas.sort_by(|a, b| a.1.start.total_cmp(&b.1.start));
@@ -403,7 +478,7 @@ impl PlacedLine {
     /// The lines under the text and through it. Letters of several fonts, such
     /// as Latin and Arabic ones, share a line without a step in it.
     fn strokes(&self, p: &Paragraph, y: f32) -> Vec<Item> {
-        let marked: Vec<_> = self.marked(p).collect();
+        let marked: Vec<_> = self.marked(p, false).collect();
         let (mut under, mut thick) = (0_f32, 0_f32);
         for (_, _, style, _) in marked.iter().filter(|(marks, ..)| marks.underline) {
             let metrics = style.font.metrics(style.size);
@@ -423,19 +498,44 @@ impl PlacedLine {
                 .fold(0., f32::max)
         };
         let mut out = vec![];
-        for (marks, color, style, x) in &marked {
-            let mut line = |middle: f32, thick: f32| {
-                let area = [x.start, middle - thick / 2., x.end, middle + thick / 2.];
-                out.extend(block(PresetPathFill::None, *color, area));
-            };
+        for (marks, color, _, x) in self.marked(p, true) {
             if marks.underline {
-                line(y + under, thick);
+                let e = marks.effects;
+                let ink = e.fill.or(e.line).unwrap_or(color);
+                let kind = e.underline;
+                let heavy = kind == "heavy" || kind.ends_with("Heavy");
+                let w = marks.line_width.filter(|w| *w > 0.).unwrap_or(if heavy {
+                    thick * 2.
+                } else {
+                    thick
+                });
+                let at = y + under - marks.raised;
+                out.extend(underline_path(&x, at, w, kind, ink));
+                if matches!(kind, "dbl" | "wavyDbl") {
+                    out.extend(underline_path(&x, at + 3. * w, w, kind, ink));
+                }
             }
+        }
+        for (marks, color, style, x) in &marked {
             if marks.strike {
                 // Some fonts have a zero there, which is no place for it.
                 let up = through(style.size);
                 let up = if up > 0. { up } else { style.size * 0.28 };
-                line(y - marks.raised - up, style.size / 20.);
+                let at = y - marks.raised - up;
+                let w = style.size / 20.;
+                let mut draw = |mid: f32| {
+                    out.extend(block(
+                        PresetPathFill::None,
+                        *color,
+                        [x.start, mid - w / 2., x.end, mid + w / 2.],
+                    ))
+                };
+                if marks.effects.double_strike {
+                    draw(at - w);
+                    draw(at + w);
+                } else {
+                    draw(at);
+                }
             }
         }
         out

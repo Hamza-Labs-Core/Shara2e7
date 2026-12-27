@@ -247,16 +247,19 @@ pub(super) fn measure(
                 p.bullet_end = p.text.len();
             }
             for (i, run) in line.runs.iter().enumerate() {
-                for (range, script) in spacing::parts(&run.text, line.rtl, run.spacing) {
+                for (range, script) in
+                    spacing::styled_parts(&run.text, line.rtl, run.spacing, run.effects.cap)
+                {
                     let name = match (run.font.of(script), theme) {
                         (None, Some(theme)) if script == Script::Complex => theme.minor.as_str(),
                         (name, _) => name.unwrap_or_default(),
                     };
                     let font = fonts::resolve(name, run.bold, run.italic);
                     p.push(
-                        &run.text[range.clone()],
+                        &spacing::display(&run.text[range.clone()], run.effects.cap),
                         font,
-                        typography::raised(px(run.font_size), run.baseline).0,
+                        typography::raised(px(run.font_size), run.baseline).0
+                            * spacing::cap_scale(&run.text[range.clone()], run.effects.cap),
                         black,
                         i as u32 + 1,
                     );

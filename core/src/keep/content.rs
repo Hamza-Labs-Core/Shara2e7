@@ -553,6 +553,9 @@ impl<'a> Texts<'a> {
             if let Some(color) = run.highlight.filter(|_| run.highlight != old.highlight) {
                 inside.push_str(&crate::write::highlight(color));
             }
+            if self.spell || run.effects != old.effects {
+                inside.push_str(&crate::write::underline_xml(run.effects));
+            }
             let was = old.font.elements();
             for ((tag, name), (_, was)) in run.font.elements().into_iter().zip(was) {
                 if let Some(name) = name.filter(|name| self.spell || Some(*name) != was) {
@@ -594,6 +597,41 @@ impl<'a> Texts<'a> {
                 patch.insert(pr, AFTER_HIGHLIGHT, &xml);
             }
         }
+        let (e, was) = (run.effects, old.effects);
+        if (e.line, e.width) != (was.line, was.width)
+            || (self.spell
+                && !pr.child("uLn").is_element()
+                && (e.line.is_some() || e.width.is_some()))
+        {
+            for n in pr.children().filter(|n| matches!(n.tag(), "uLn" | "uLnTx")) {
+                patch.remove(n);
+            }
+            let xml = crate::write::underline_xml(crate::edit::TextEffects { fill: None, ..e });
+            patch.insert(
+                pr,
+                &AFTER_HIGHLIGHT[2..],
+                if xml.is_empty() { "<a:uLnTx/>" } else { &xml },
+            );
+        }
+        if e.fill != was.fill || (self.spell && !pr.child("uFill").is_element() && e.fill.is_some())
+        {
+            for n in pr
+                .children()
+                .filter(|n| matches!(n.tag(), "uFill" | "uFillTx"))
+            {
+                patch.remove(n);
+            }
+            let xml = crate::write::underline_xml(crate::edit::TextEffects {
+                line: None,
+                width: None,
+                ..e
+            });
+            patch.insert(
+                pr,
+                &AFTER_HIGHLIGHT[4..],
+                if xml.is_empty() { "<a:uFillTx/>" } else { &xml },
+            );
+        }
         let was = old.font.elements();
         for (i, (tag, name)) in run.font.elements().into_iter().enumerate() {
             let has = pr.child(tag);
@@ -620,7 +658,7 @@ impl<'a> Texts<'a> {
         patch.finish(pr.range())
     }
 
-    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 8] {
+    fn marks(&self, run: &TextRun, old: &TextRun) -> [(&'static str, Option<String>); 9] {
         let all = self.spell;
         let on = |yes: bool| if yes { "1" } else { "0" }.to_owned();
         [
@@ -636,17 +674,23 @@ impl<'a> Texts<'a> {
             ),
             (
                 "u",
-                (run.underline != old.underline)
-                    .then(|| if run.underline { "sng" } else { "none" }.to_owned()),
+                (run.underline_name() != old.underline_name() || (all && run.underline))
+                    .then(|| run.underline_name().to_owned()),
             ),
             (
                 "strike",
-                (run.strike != old.strike)
-                    .then(|| if run.strike { "sngStrike" } else { "noStrike" }.to_owned()),
+                (run.strike_name() != old.strike_name() || (all && run.strike))
+                    .then(|| run.strike_name().to_owned()),
+            ),
+            (
+                "cap",
+                (run.capitals() != old.capitals() || (all && run.capitals() != "none"))
+                    .then(|| run.capitals().to_owned()),
             ),
             (
                 "baseline",
-                (run.baseline != old.baseline).then(|| run.baseline.to_string()),
+                (run.baseline != old.baseline || (all && run.baseline != 0))
+                    .then(|| run.baseline.to_string()),
             ),
             (
                 "spc",
