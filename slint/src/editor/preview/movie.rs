@@ -507,7 +507,10 @@ fn a_movie_morphs_from_the_slide_before() -> Result<()> {
             paragraphs: vec![],
         },
     )?;
-    session.rename_element(0, id, "!!bar".into())?;
+    // A name that starts with !! pairs the two bars.
+    let mut info = session.slides()[0].object_info(&[id]).unwrap();
+    info.name = Some("!!bar".into());
+    session.set_object_info(0, &[id], info)?;
     session.duplicate_slide(0)?;
     let id = session.slides()[1].elements[0].id;
     session.move_elements(1, &[id], w * 0.75, 0.)?;
