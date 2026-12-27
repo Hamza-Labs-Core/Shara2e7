@@ -519,7 +519,7 @@ mod tests {
             assert_eq!(motion.effects.len(), effects.len());
             assert!(motion.effects[0].trigger.is_some());
             // Hidden icons stay hidden, also once their entrance has run.
-            let page = deck.slide(0)?;
+            let page = deck.slide(0).unwrap();
             let last = vec![Some(1.); effects.len()];
             for frame in [motion.frame(&page, 0), motion.sample(&page, &last)] {
                 let icons: Vec<_> = frame
