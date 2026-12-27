@@ -396,6 +396,17 @@ pub(crate) fn source(deck: &Deck) -> Result<Import> {
     Ok(Import::Package)
 }
 
+/// Keep the order of the file, including layouts no slide uses yet.
+pub(crate) fn layout_paths(deck: &Deck) -> Result<Vec<String>> {
+    let parts = deck.parts().context("missing presentation")?;
+    slide::layouts(parts, &relations(parts, PRESENTATION)?)
+}
+
+pub(crate) fn layout_label(deck: &Deck, path: &str) -> Result<String> {
+    let (kind, name) = slide::layout_name(deck.parts().context("missing presentation")?, path)?;
+    Ok(if name.trim().is_empty() { kind } else { name })
+}
+
 /// The layout of one of these kinds, best first, that belongs with `near`.
 pub(crate) fn layout_beside(near: &Layout, kinds: &[&str]) -> Result<Option<Layout>> {
     let Some(parts) = near.deck.parts() else {

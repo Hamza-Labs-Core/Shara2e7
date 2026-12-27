@@ -699,8 +699,14 @@ impl DeckSession {
     pub(super) fn insert_elements(
         &mut self,
         index: usize,
-        elements: Vec<SlideElement>,
+        mut elements: Vec<SlideElement>,
     ) -> Result<Vec<u64>> {
+        // Only an entire slide carries its placeholder roles. A copied
+        // object must not introduce a second title on the destination.
+        for el in &mut elements {
+            el.starter = None;
+            el.title = false;
+        }
         const STEP: f32 = 16.;
         let slide = self.slide(index).context("slide index out of range")?;
         let covers = |by: f32| {

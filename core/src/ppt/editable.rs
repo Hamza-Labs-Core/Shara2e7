@@ -1048,6 +1048,7 @@ impl PptxSource {
                 origin: Default::default(),
                 odp_node: None,
                 keep_look: false,
+                starter: crate::edit::Starter::read(ph(n)),
                 appearance: Default::default(),
                 connector: None,
             });

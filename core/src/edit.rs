@@ -25,6 +25,7 @@ pub mod footer;
 mod fragment;
 mod grid;
 mod guides;
+mod layouts;
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
@@ -1100,9 +1101,19 @@ impl ElementKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Starter {
+    Title,
+    CenteredTitle,
+    Subtitle,
+    Body(u8),
+}
+
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    /// Placeholder role for starter shapes without an XML source.
+    pub(crate) starter: Option<Starter>,
     pub(crate) title: bool,
     pub(crate) footer: Option<footer::Slot>,
     pub(crate) appearance: Appearance,
@@ -1824,7 +1835,16 @@ impl DeckSession {
         };
         let beside = self.slides.get(insert_at.saturating_sub(1));
         let beside = beside.and_then(|slide| self.layout_beside(slide, layout));
-        let slide = self.build_layout_slide(beside, layout, rtl);
+        let slide = match beside {
+            Some(design) if layout != SlideLayoutKind::Blank && !self.importing => {
+                self.slide_from_design(design, rtl, Some(layout))?
+            }
+            _ => self.build_layout_slide(beside, layout, rtl),
+        };
+        self.insert_new_slide(insert_at, slide)
+    }
+
+    fn insert_new_slide(&mut self, insert_at: usize, slide: EditableSlide) -> Result<usize> {
         ensure!(
             self.total_text_bytes().saturating_add(slide.text_bytes()) <= MAX_DECK_TEXT_BYTES,
             "deck text budget exceeded"
@@ -2118,6 +2138,7 @@ impl DeckSession {
                 origin: Origin::default(),
                 odp_node: None,
                 keep_look: false,
+                starter: None,
                 appearance: Default::default(),
                 connector: None,
             },
@@ -2639,6 +2660,7 @@ impl DeckSession {
             origin: Origin::default(),
             odp_node: None,
             keep_look: false,
+            starter: None,
             appearance: Default::default(),
             connector: None,
             kind: ElementKind::Shape {
@@ -2790,8 +2812,14 @@ impl DeckSession {
                 ));
             }
         }
-        if let Some(first) = elements.first_mut() {
-            first.title = true;
+        for (index, el) in elements.iter_mut().enumerate() {
+            el.title = index == 0;
+            el.starter = Some(match (layout, index) {
+                (SlideLayoutKind::Title, 0) => Starter::CenteredTitle,
+                (SlideLayoutKind::Title, _) => Starter::Subtitle,
+                (_, 0) => Starter::Title,
+                _ => Starter::Body(index as u8),
+            });
         }
         EditableSlide {
             title_layout: layout == SlideLayoutKind::Title,
