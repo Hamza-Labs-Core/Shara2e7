@@ -14,21 +14,18 @@
 use crate::{EditorWindow, UpdatePhase};
 pub use maktab_kit::update::InstallDirSafety;
 use maktab_kit::update::{
-    AuthenticodePolicy, Gate, Lang, RECHECK_TICK, Recheck, StagedUpdate, StatusState,
-    TransferCause, TransferError, UpdateConfig, UpdateError, Updater, awake, clock, decode_hex,
-    default_install_dir, path_is_inside_dir,
-    peers::{self, Answer, Handoff, Initiator, Progress, Request, Stopped, Watch},
-    random_sample, recover_interrupted_install, scan_install_dir_safety, verifying_key_from_bytes,
+    AuthenticodePolicy, InstallMode, Lang, StatusState, UpdateConfig, UpdateController,
+    UpdateError, UpdateHost, UpdatePhase as Phase, UpdateView, decode_hex, default_install_dir,
+    path_is_inside_dir,
+    peers::{Answer, Stopped},
+    scan_install_dir_safety, verifying_key_from_bytes,
 };
 use slint::ComponentHandle;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
@@ -43,146 +40,6 @@ pub const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(5);
 
 /// How often an update that waits for a file window of the system looks again.
 const CHOOSING_TICK: Duration = Duration::from_millis(100);
-
-/// Whether an update check was requested explicitly by the user or triggered
-/// quietly by the background scheduler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CheckKind {
-    Manual,
-    Background,
-}
-
-/// Action to take after a manual check request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ManualCheckAction {
-    /// Start a new background worker thread for a manual check.
-    StartWorker,
-    /// An existing quiet background check was promoted to manual; signal its
-    /// `asked` flag without spawning a duplicate worker or download.
-    PromotedExisting,
-    /// A manual check is already in flight; ignore duplicate trigger.
-    AlreadyInFlight,
-    /// A verified update is already staged (e.g., recovering from `Blocked` or
-    /// re-showing a dismissed `Available` banner); keep/restore `Available`
-    /// without auto-installing or starting a redundant worker.
-    RestoredAvailable,
-    /// Rejected because an installation handoff is currently in progress.
-    RejectedInstalling,
-    /// Rejected because an in-place update replacement has already superseded
-    /// this running process on disk.
-    RejectedSuperseded,
-}
-
-/// Outcome of requesting an install handoff for the currently staged update.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HandoffDecision {
-    /// Safe to hand off the staged update to the platform installer.
-    Proceed(StagedUpdate),
-    /// The installation folder is not a safe update destination.
-    BlockedInstallDir,
-    /// A check or install handoff is already in progress.
-    Busy,
-    /// No verified staged update is currently available.
-    NoStagedUpdate,
-}
-
-/// Pure UI projection applied to `UpdateBanner` and the installation freeze
-/// guard on `EditorWindow`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BannerView {
-    pub phase: UpdatePhase,
-    pub message: String,
-    pub version: String,
-    pub busy: bool,
-    /// The window takes no edits.
-    pub installing: bool,
-    /// The user can still call the installation off.
-    pub cancellable: bool,
-}
-
-impl BannerView {
-    fn hidden(installing: bool) -> Self {
-        Self {
-            phase: UpdatePhase::Idle,
-            message: String::new(),
-            version: String::new(),
-            busy: installing,
-            installing,
-            cancellable: false,
-        }
-    }
-}
-
-/// Injectable backend for network update checks/downloads and the installation.
-///
-/// Production code uses [`maktab_kit::update::Updater`] and
-/// [`Initiator::install`]. Integration tests replace the network and the
-/// installer, and keep the Kit's agreement between the windows.
-pub trait UpdateBackend: Send + Sync + 'static {
-    /// Checks the signed feed and downloads/verifies any newer release,
-    /// honoring `asked` (manual promotion) and `cancelled` (cooperative cancel).
-    fn check_and_stage(
-        &self,
-        config: &UpdateConfig,
-        asked: &AtomicBool,
-        cancelled: &AtomicBool,
-    ) -> Result<Option<StagedUpdate>, TransferError>;
-
-    /// Installs `staged` once every window agreed. Runs on a worker thread.
-    fn install(
-        &self,
-        initiator: &Initiator,
-        config: &UpdateConfig,
-        staged: &StagedUpdate,
-        lang: Lang,
-        cancel: &AtomicBool,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<Handoff<()>, Stopped>;
-
-    /// Returns `true` when [`Self::install`] replaces the installation folder
-    /// itself (Unix), instead of starting a setup that waits for this process
-    /// to exit (Windows).
-    fn replaces_in_place(&self) -> bool {
-        false
-    }
-}
-
-struct ProductionUpdateBackend;
-
-impl UpdateBackend for ProductionUpdateBackend {
-    fn check_and_stage(
-        &self,
-        config: &UpdateConfig,
-        asked: &AtomicBool,
-        cancelled: &AtomicBool,
-    ) -> Result<Option<StagedUpdate>, TransferError> {
-        let updater = Updater::new(config.clone());
-        updater.check_and_stage_with_cancel(asked, cancelled)
-    }
-
-    fn install(
-        &self,
-        initiator: &Initiator,
-        config: &UpdateConfig,
-        staged: &StagedUpdate,
-        lang: Lang,
-        cancel: &AtomicBool,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<Handoff<()>, Stopped> {
-        initiator.install(
-            staged,
-            lang,
-            Path::new("shara2e7"),
-            cancel,
-            progress,
-            || ensure_install_dir_safe_for_handoff(&config.install_dir),
-        )
-    }
-
-    fn replaces_in_place(&self) -> bool {
-        cfg!(not(windows))
-    }
-}
 
 /// Decodes and validates the 64-hex Ed25519 release public key.
 pub fn parse_release_public_key(hex: &str) -> Result<[u8; 32], UpdateError> {
@@ -220,7 +77,7 @@ pub fn build_update_config(
 pub struct UpdateInjection {
     pub config: UpdateConfig,
     pub installed: bool,
-    pub backend: Arc<dyn UpdateBackend>,
+    pub backend: Option<UpdateBackend>,
     pub on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
     /// Whether a file window of the system is open: `maktab_kit::files::asking`.
     pub choosing: fn() -> bool,
@@ -397,1376 +254,410 @@ fn current_exe_is_installed(install_dir: &Path) -> bool {
         .is_some_and(|exe| is_installed_executable(&exe, install_dir))
 }
 
-/// Maps `maktab_kit::update::StatusState` to the Slint `UpdatePhase` enum.
-pub fn status_to_phase(status: &StatusState) -> UpdatePhase {
-    match status {
-        StatusState::Idle => UpdatePhase::Idle,
-        StatusState::Checking => UpdatePhase::Checking,
-        StatusState::Downloading => UpdatePhase::Downloading,
-        StatusState::Latest => UpdatePhase::Latest,
-        StatusState::Available(_) => UpdatePhase::Available,
-        StatusState::Paused => UpdatePhase::Paused,
-        StatusState::Blocked => UpdatePhase::Blocked,
-        StatusState::Waiting(_) => UpdatePhase::Waiting,
-        StatusState::Closing => UpdatePhase::Closing,
-        StatusState::RelaunchFailed => UpdatePhase::RelaunchFailed,
-        StatusState::Failed(_) => UpdatePhase::Failed,
+fn slint_phase(phase: Phase) -> UpdatePhase {
+    match phase {
+        Phase::Idle => UpdatePhase::Idle,
+        Phase::Checking => UpdatePhase::Checking,
+        Phase::Downloading => UpdatePhase::Downloading,
+        Phase::Latest => UpdatePhase::Latest,
+        Phase::Available => UpdatePhase::Available,
+        Phase::Paused => UpdatePhase::Paused,
+        Phase::Blocked => UpdatePhase::Blocked,
+        Phase::Waiting => UpdatePhase::Waiting,
+        Phase::Closing => UpdatePhase::Closing,
+        Phase::Failed => UpdatePhase::Failed,
+
+        // Only Dismiss is available after an in-place replacement.
+        Phase::RelaunchFailed => UpdatePhase::Latest,
     }
 }
 
-/// Pure, deterministic state machine for in-app update checks, background
-/// scheduling, the progress of an installation, and bilingual banner
-/// formatting.
-#[derive(Debug)]
-pub struct UpdateModel {
+fn blocked_notice(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => {
+            "Move presentation files out of the application installation folder before updating."
+        }
+        Lang::Ar => "انقل ملفات العروض التقديمية خارج مجلد تثبيت التطبيق قبل التحديث.",
+    }
+}
+
+fn settle(ui: &EditorWindow) -> bool {
+    // The question must not end up under the print window.
+    crate::editor::print_window::dismiss(ui);
+    // It would drop a word that an input method has not finished.
+    crate::composing::finish(ui.window());
+    ui.invoke_end_show();
+    let rtl = ui.get_ui_rtl();
+    ui.set_typed_in(false);
+    let is_typed = ui.invoke_settle_typed();
+    let is_chosen = !is_typed || ui.invoke_settle_dialogs();
+    if is_chosen {
+        ui.invoke_close_dialogs();
+    }
+    if !is_typed {
+        let reason = if rtl {
+            "توقّف التحديث لأن رقمًا كتبته لا يصلح. صحّحه ثم حدّث مرة أخرى."
+        } else {
+            "The update stopped because a number you typed can't be used. Correct it, then update again."
+        };
+        ui.set_error(reason.into());
+    } else if !is_chosen || !ui.invoke_settle_menus() {
+        // The menu stays, with what was typed in it. A dialog says why itself.
+        let stopped = if rtl {
+            "توقّف التحديث."
+        } else {
+            "The update stopped."
+        };
+        let reason = format!("{stopped} {}", ui.get_error());
+        ui.set_error(reason.trim_end().into());
+    } else {
+        crate::editor::keep_words(ui);
+        return true;
+    }
+    crate::reopen::raise(ui.window());
+    false
+}
+
+struct Session {
+    window: slint::Weak<EditorWindow>,
     config: UpdateConfig,
-    recheck: Recheck,
-    status: StatusState,
-    staged: Option<StagedUpdate>,
-    in_flight: Option<CheckKind>,
-    check_generation: u64,
-    cancelled: bool,
-    last_clock: Duration,
-    installing: bool,
-    replaced_in_place: bool,
-    dismissed: bool,
-    dismissed_version: Option<String>,
-    installed: bool,
-    startup_check_pending: bool,
-    lang: Lang,
-    last_error: Option<UpdateError>,
-    /// Why the last installation did not happen, while the banner says so.
-    stopped: Option<Stopped>,
-    /// What the installation waits for. `None` until the Kit says.
-    progress: Option<Progress>,
-    /// The window agreed to close: it takes no edits.
-    frozen: bool,
-}
-
-impl UpdateModel {
-    /// Creates a new [`UpdateModel`] in the idle state.
-    pub fn new(config: UpdateConfig, installed: bool, lang: Lang) -> Self {
-        Self {
-            config,
-            recheck: Recheck::new(),
-            status: StatusState::Idle,
-            staged: None,
-            in_flight: None,
-            check_generation: 0,
-            cancelled: false,
-            last_clock: Duration::ZERO,
-            installing: false,
-            replaced_in_place: false,
-            dismissed: false,
-            dismissed_version: None,
-            installed,
-            startup_check_pending: installed,
-            lang,
-            last_error: None,
-            stopped: None,
-            progress: None,
-            frozen: false,
-        }
-    }
-
-    /// Returns the active [`UpdateConfig`].
-    pub fn config(&self) -> &UpdateConfig {
-        &self.config
-    }
-
-    /// Returns the current [`StatusState`].
-    pub fn status(&self) -> &StatusState {
-        &self.status
-    }
-
-    /// Returns the currently staged verified update, if any.
-    pub fn staged(&self) -> Option<&StagedUpdate> {
-        self.staged.as_ref()
-    }
-
-    /// Returns whether an update check is currently in flight.
-    pub fn in_flight(&self) -> Option<CheckKind> {
-        self.in_flight
-    }
-
-    /// Returns the monotonic generation counter of the current/last check.
-    pub fn check_generation(&self) -> u64 {
-        self.check_generation
-    }
-
-    /// Returns whether an installation handoff is currently in progress.
-    pub fn is_installing(&self) -> bool {
-        self.installing
-    }
-
-    /// Returns whether an in-place replacement has already superseded this
-    /// running process on disk (Unix archive handoff).
-    pub fn is_replaced_in_place(&self) -> bool {
-        self.replaced_in_place
-    }
-
-    /// Returns whether the last installation was stopped with its update still ready.
-    pub fn is_blocked_with_staged(&self) -> bool {
-        self.status == StatusState::Blocked && self.staged.is_some()
-    }
-
-    /// Updates the display language and re-localizes any active error message.
-    pub fn set_lang(&mut self, lang: Lang) {
-        if self.lang == lang {
-            return;
-        }
-        self.lang = lang;
-        if matches!(self.status, StatusState::Failed(_))
-            && let Some(err) = &self.last_error
-        {
-            self.status = StatusState::Failed(err.message(lang));
-        }
-    }
-
-    /// Projects the current state into the update banner properties and the
-    /// installation freeze flag.
-    pub fn banner_view(&self) -> BannerView {
-        // This window agreed to another one's update, and closes with it.
-        if self.frozen && !self.installing {
-            return BannerView {
-                phase: UpdatePhase::Closing,
-                message: match self.lang {
-                    Lang::En => {
-                        "Another Shara2e7 window is updating the app. This window will close, then its presentation comes back."
-                    }
-                    Lang::Ar => {
-                        "تُحدّث نافذة أخرى تطبيق «شرائح». ستُغلق هذه النافذة ثم يعود عرضها."
-                    }
-                }
-                .to_owned(),
-                version: String::new(),
-                busy: true,
-                installing: true,
-                cancellable: false,
-            };
-        }
-        if self.dismissed || self.status == StatusState::Idle {
-            return BannerView::hidden(self.frozen);
-        }
-        let version = match &self.status {
-            StatusState::Available(v) => v.clone(),
-            _ => String::new(),
-        };
-        let busy = self.installing
-            || self.in_flight == Some(CheckKind::Manual)
-            || matches!(
-                self.status,
-                StatusState::Checking | StatusState::Waiting(_) | StatusState::Closing
-            );
-        let message = match (&self.status, &self.stopped) {
-            (StatusState::Checking, _) => match self.lang {
-                Lang::En => "Checking for and downloading updates…".to_owned(),
-                Lang::Ar => "جارٍ التحقق من وجود تحديثات وتنزيلها…".to_owned(),
-            },
-            (StatusState::Closing, _) => match self.progress {
-                Some(progress) => progress.message(&self.config, self.lang),
-                None => match self.lang {
-                    Lang::En => "Getting ready to update…".to_owned(),
-                    Lang::Ar => "جارٍ الاستعداد للتحديث…".to_owned(),
-                },
-            },
-            (StatusState::Blocked, Some(stopped)) => stopped.message(&self.config, self.lang),
-            (StatusState::Blocked, None) => match self.lang {
-                Lang::En => {
-                    "Move presentation files out of the application installation folder before updating."
-                        .to_owned()
-                }
-                Lang::Ar => {
-                    "انقل ملفات العروض التقديمية خارج مجلد تثبيت التطبيق قبل التحديث.".to_owned()
-                }
-            },
-            (StatusState::RelaunchFailed, _) if self.replaced_in_place => match self.lang {
-                Lang::En => "The update was installed, but Shara2e7 could not restart automatically. Close and reopen Shara2e7."
-                    .to_owned(),
-                Lang::Ar => "ثُبّت التحديث، لكن تعذّرت إعادة تشغيل التطبيق تلقائيًا. أغلقه وأعد فتحه."
-                    .to_owned(),
-            },
-            _ => self.config.format_status(&self.status, self.lang),
-        };
-        // The superseded process can't retry, so show a dismiss-only notice.
-        let phase = if self.replaced_in_place && self.status == StatusState::RelaunchFailed {
-            UpdatePhase::Latest
-        } else if self.can_cancel_install() {
-            UpdatePhase::Waiting
-        } else {
-            status_to_phase(&self.status)
-        };
-        BannerView {
-            phase,
-            message,
-            version,
-            busy,
-            installing: self.frozen,
-            cancellable: self.can_cancel_install(),
-        }
-    }
-
-    /// Whether the installation in progress still waits for the windows.
-    pub fn can_cancel_install(&self) -> bool {
-        self.installing && self.progress != Some(Progress::Installing)
-    }
-
-    /// Records what the installation waits for now.
-    pub fn install_progress(&mut self, progress: Progress) {
-        if self.installing {
-            self.progress = Some(progress);
-        }
-    }
-
-    /// Whether this window agreed to close for an update.
-    pub fn is_frozen(&self) -> bool {
-        self.frozen
-    }
-
-    /// Stops or allows edits, for the update of this window or of another.
-    pub fn set_frozen(&mut self, frozen: bool) {
-        self.frozen = frozen;
-    }
-
-    /// Handles an explicit user request to check for updates (from the command
-    /// palette, menu, or retry after error).
-    ///
-    /// - Always rejects while installation handoff is in progress (`installing` / `Closing`).
-    /// - Never auto-installs: if a verified update is already staged and the state is
-    ///   `Blocked`, `Available`, or `Idle`, restores/keeps `Available` and requires an
-    ///   explicit **Update now** click.
-    pub fn request_manual_check(&mut self, now: Duration) -> ManualCheckAction {
-        if self.replaced_in_place {
-            tracing::warn!(
-                "rejecting manual update check after in-place replacement superseded this process"
-            );
-            return ManualCheckAction::RejectedSuperseded;
-        }
-        if self.installing || self.frozen || self.status == StatusState::Closing {
-            tracing::warn!(
-                "rejecting manual update check while installation handoff is in progress"
-            );
-            return ManualCheckAction::RejectedInstalling;
-        }
-
-        self.last_clock = now;
-        self.dismissed = false;
-        self.dismissed_version = None;
-        self.startup_check_pending = false;
-        self.recheck.record_manual(now);
-
-        match self.in_flight {
-            Some(CheckKind::Manual) => {
-                tracing::debug!("ignoring duplicate manual update check while already in flight");
-                ManualCheckAction::AlreadyInFlight
-            }
-            Some(CheckKind::Background) => {
-                tracing::info!("promoting in-flight background update check to manual");
-                self.in_flight = Some(CheckKind::Manual);
-                self.cancelled = false;
-                self.last_error = None;
-                self.stopped = None;
-                self.status = StatusState::Checking;
-                ManualCheckAction::PromotedExisting
-            }
-            None => {
-                if let Some(staged) = &self.staged
-                    && matches!(
-                        self.status,
-                        StatusState::Blocked | StatusState::Available(_) | StatusState::Idle
-                    )
-                {
-                    let version = staged.version.clone();
-                    tracing::info!(
-                        version = %version,
-                        prev_status = ?self.status,
-                        "restoring Available banner for already-staged update without auto-installing"
-                    );
-                    self.last_error = None;
-                    self.stopped = None;
-                    self.status = StatusState::Available(version);
-                    return ManualCheckAction::RestoredAvailable;
-                }
-                self.check_generation = self.check_generation.wrapping_add(1);
-                self.in_flight = Some(CheckKind::Manual);
-                self.cancelled = false;
-                self.last_error = None;
-                self.stopped = None;
-                self.status = StatusState::Checking;
-                ManualCheckAction::StartWorker
-            }
-        }
-    }
-
-    /// Evaluates whether a quiet background check is due and permitted at `(now, awake_now)`.
-    pub fn request_background_check(&mut self, now: Duration, awake_now: Duration) -> bool {
-        if self.replaced_in_place
-            || self.installing
-            || self.frozen
-            || self.status == StatusState::Closing
-        {
-            return false;
-        }
-        self.last_clock = now;
-        let is_due = self.recheck.due(now, awake_now)
-            || (self.startup_check_pending && self.recheck.next_check().is_none());
-        if !is_due {
-            return false;
-        }
-        let gate = Gate {
-            installed: self.installed,
-            staged: self.staged.is_some(),
-            busy: self.in_flight.is_some()
-                || self.installing
-                || self.status == StatusState::Closing,
-            blocked: matches!(
-                self.status,
-                StatusState::Blocked
-                    | StatusState::Paused
-                    | StatusState::RelaunchFailed
-                    | StatusState::Failed(_)
-            ),
-        };
-        match self.recheck.allow_background(now, gate) {
-            Ok(()) => {
-                self.startup_check_pending = false;
-                self.check_generation = self.check_generation.wrapping_add(1);
-                self.in_flight = Some(CheckKind::Background);
-                self.cancelled = false;
-                true
-            }
-            Err(skip) => {
-                tracing::debug!(?skip, "skipping background update check");
-                false
-            }
-        }
-    }
-
-    fn ensure_future_recheck_scheduled(&mut self, now: Duration, sample: u64) {
-        if self.installed
-            && !self.replaced_in_place
-            && self.staged.is_none()
-            && self.recheck.next_check().is_none()
-        {
-            self.recheck.plan(now, TransferCause::Settled, sample);
-        }
-    }
-
-    /// Completes an in-flight check matching `generation` and schedules the next
-    /// background recheck. Returns `false` if the completion is stale, cancelled,
-    /// or no check is in flight (preserving future background recheck scheduling).
-    pub fn finish_check_for_generation(
-        &mut self,
-        generation: u64,
-        now: Duration,
-        sample: u64,
-        result: Result<Option<StagedUpdate>, TransferError>,
-    ) -> bool {
-        if self.replaced_in_place {
-            tracing::debug!(
-                generation,
-                "rejecting update check completion after in-place replacement"
-            );
-            return false;
-        }
-        if generation != self.check_generation || self.in_flight.is_none() || self.cancelled {
-            tracing::debug!(
-                generation,
-                current_generation = self.check_generation,
-                in_flight = ?self.in_flight,
-                cancelled = self.cancelled,
-                "rejecting stale or cancelled update check completion"
-            );
-            self.ensure_future_recheck_scheduled(now, sample);
-            return false;
-        }
-
-        let Some(kind) = self.in_flight.take() else {
-            self.ensure_future_recheck_scheduled(now, sample);
-            return false;
-        };
-        self.last_clock = now;
-        self.startup_check_pending = false;
-
-        match result {
-            Ok(Some(staged)) => {
-                self.recheck.plan(now, TransferCause::Settled, sample);
-                let version = staged.version.clone();
-                let already_dismissed = kind == CheckKind::Background
-                    && self.dismissed_version.as_deref() == Some(version.as_str());
-                self.staged = Some(staged);
-                self.last_error = None;
-                self.stopped = None;
-                self.status = StatusState::Available(version);
-                self.dismissed = already_dismissed;
-            }
-            Ok(None) => {
-                self.recheck.plan(now, TransferCause::Settled, sample);
-                self.staged = None;
-                self.last_error = None;
-                self.stopped = None;
-                self.dismissed_version = None;
-                match kind {
-                    CheckKind::Manual => {
-                        self.dismissed = false;
-                        self.status = StatusState::Latest;
-                    }
-                    CheckKind::Background => {
-                        self.dismissed = false;
-                        self.status = StatusState::Idle;
-                    }
-                }
-            }
-            Err(transfer_err) => {
-                if transfer_err.error == UpdateError::Cancelled {
-                    tracing::info!(?kind, "update check cancelled cooperatively");
-                    self.last_error = None;
-                    self.stopped = None;
-                    self.ensure_future_recheck_scheduled(now, sample);
-                    if self.status == StatusState::Checking {
-                        self.status = StatusState::Idle;
-                    }
-                    return true;
-                }
-                self.recheck.plan(now, transfer_err.cause, sample);
-                if transfer_err.error == UpdateError::BackgroundPaused {
-                    self.last_error = None;
-                    self.stopped = None;
-                    self.dismissed = false;
-                    self.status = StatusState::Paused;
-                    return true;
-                }
-                match kind {
-                    CheckKind::Manual => {
-                        self.dismissed = false;
-                        self.stopped = None;
-                        self.status = StatusState::Failed(transfer_err.error.message(self.lang));
-                        self.last_error = Some(transfer_err.error);
-                    }
-                    CheckKind::Background => {
-                        // Stay completely silent when offline or unreachable on background checks.
-                        self.last_error = None;
-                        self.stopped = None;
-                        self.dismissed = false;
-                        self.status = StatusState::Idle;
-                    }
-                }
-            }
-        }
-        true
-    }
-
-    /// Completes the current in-flight check and schedules the next background recheck.
-    pub fn finish_check(
-        &mut self,
-        now: Duration,
-        sample: u64,
-        result: Result<Option<StagedUpdate>, TransferError>,
-    ) {
-        let generation = self.check_generation;
-        let _ = self.finish_check_for_generation(generation, now, sample, result);
-    }
-
-    /// Attempts to begin installing the staged update. Unsaved work is no
-    /// reason to refuse: every window asks about its own.
-    pub fn begin_handoff(&mut self, install_dir_unsafe: bool) -> HandoffDecision {
-        if self.replaced_in_place {
-            return HandoffDecision::NoStagedUpdate;
-        }
-        if self.in_flight.is_some() || self.installing || self.status == StatusState::Closing {
-            return HandoffDecision::Busy;
-        }
-        let Some(staged) = self.staged.clone() else {
-            return HandoffDecision::NoStagedUpdate;
-        };
-        self.dismissed = false;
-        self.last_error = None;
-        self.stopped = None;
-        if install_dir_unsafe {
-            self.status = StatusState::Blocked;
-            return HandoffDecision::BlockedInstallDir;
-        }
-        self.installing = true;
-        self.progress = None;
-        self.status = StatusState::Closing;
-        HandoffDecision::Proceed(staged)
-    }
-
-    /// The update did not happen and this window stays open.
-    pub fn install_stopped(&mut self, stopped: Stopped, replaced_in_place: bool) {
-        match stopped {
-            Stopped::Failed(error) => {
-                self.handoff_failed_with_replacement(error, replaced_in_place)
-            }
-            // The user called it off here: offer it again.
-            Stopped::Cancelled => {
-                self.installing = false;
-                self.frozen = false;
-                self.last_error = None;
-                self.stopped = None;
-                self.status = match &self.staged {
-                    Some(staged) => StatusState::Available(staged.version.clone()),
-                    None => StatusState::Idle,
-                };
-            }
-            other => {
-                self.installing = false;
-                self.frozen = false;
-                self.dismissed = false;
-                self.last_error = None;
-                self.stopped = Some(other);
-                self.status = StatusState::Blocked;
-            }
-        }
-    }
-
-    /// Records a handoff failure, unfreezing editing without losing user state.
-    ///
-    /// Install-directory safety blocks map cleanly back to [`StatusState::Blocked`]
-    /// with the localized install-directory guidance and preserve `staged`.
-    ///
-    /// When `replaced_in_place` is `true` and the failure is a post-replacement
-    /// [`UpdateError::LaunchFailed`], the install directory has already been
-    /// replaced on disk: clears `staged` and disables further manual/background
-    /// checks and handoffs in this superseded process while surfacing
-    /// [`StatusState::RelaunchFailed`]. Otherwise preserves `staged` so
-    /// pre-replacement failures (e.g. Windows installer launch failures) remain
-    /// retryable.
-    pub fn handoff_failed_with_replacement(&mut self, error: UpdateError, replaced_in_place: bool) {
-        self.installing = false;
-        self.frozen = false;
-        self.dismissed = false;
-        if is_install_dir_blocked_error(&error) {
-            self.last_error = None;
-            self.stopped = None;
-            self.status = StatusState::Blocked;
-            return;
-        }
-        self.stopped = None;
-        match error {
-            UpdateError::LaunchFailed(_) => {
-                self.last_error = None;
-                self.status = StatusState::RelaunchFailed;
-                if replaced_in_place {
-                    self.staged = None;
-                    self.in_flight = None;
-                    self.replaced_in_place = true;
-                }
-            }
-            other => {
-                self.status = StatusState::Failed(other.message(self.lang));
-                self.last_error = Some(other);
-            }
-        }
-    }
-
-    /// Records a pre-replacement handoff failure, unfreezing editing without
-    /// losing user state or the staged update so the user can retry.
-    ///
-    /// Install-directory safety blocks map cleanly back to [`StatusState::Blocked`]
-    /// with the localized install-directory guidance.
-    pub fn handoff_failed(&mut self, error: UpdateError) {
-        self.handoff_failed_with_replacement(error, false);
-    }
-
-    /// Hides the banner cleanly and cancels any active check when dismissed,
-    /// synchronously invalidating `check_generation` while preserving future
-    /// background recheck scheduling.
-    pub fn dismiss_at(&mut self, now: Duration, sample: u64) -> bool {
-        if self.installing || matches!(self.status, StatusState::Closing | StatusState::Waiting(_))
-        {
-            return false;
-        }
-        let had_in_flight = self.in_flight.take().is_some();
-        self.check_generation = self.check_generation.wrapping_add(1);
-        self.cancelled = true;
-        self.dismissed = true;
-        self.stopped = None;
-        if had_in_flight {
-            self.ensure_future_recheck_scheduled(now, sample);
-        }
-        match &self.status {
-            StatusState::Available(v) => {
-                self.dismissed_version = Some(v.clone());
-            }
-            StatusState::Blocked => {
-                if let Some(staged) = &self.staged {
-                    self.dismissed_version = Some(staged.version.clone());
-                }
-                self.status = StatusState::Idle;
-                self.last_error = None;
-            }
-            _ => {
-                self.status = StatusState::Idle;
-                self.last_error = None;
-            }
-        }
-        true
-    }
-
-    /// Hides the banner cleanly and cancels any active check when dismissed.
-    /// Returns `true` if dismissal succeeded (and any active worker should be
-    /// signalled to cancel), or `false` if blocked by an in-progress install.
-    pub fn dismiss(&mut self) -> bool {
-        let now = self.last_clock;
-        self.dismiss_at(now, 0)
-    }
-}
-
-trait UpdateHost: ComponentHandle + 'static {
-    fn is_rtl(&self) -> bool;
-    /// Something is on its way to a printer or a PDF file.
-    fn is_printing(&self) -> bool;
-    /// Ends the slide show, closes the dialogs and applies a typed value.
-    /// False, with the reason in the window, when that value cannot be used.
-    fn settle(&self) -> bool;
-    fn is_dirty(&self) -> bool;
-    /// The file of the window and its view, as they come back.
-    fn document(&self) -> Option<peers::Document>;
-    /// The changes are saved or may go: they need no recovery copy.
-    fn let_work_go(&self);
-    /// Shows or hides the question about unsaved changes.
-    fn ask_to_save(&self, ask: bool);
-    fn apply_update_banner(&self, view: &BannerView);
-    fn on_check_updates_action(&self, f: impl FnMut() + 'static);
-    fn on_install_update_action(&self, f: impl FnMut() + 'static);
-    fn on_dismiss_update_action(&self, f: impl FnMut() + 'static);
-    /// `true`: the presentation is saved, or its changes may go.
-    fn on_save_answer(&self, f: impl FnMut(bool) + 'static);
-    fn on_ui_rtl_changed_action(&self, f: impl FnMut(bool) + 'static);
-}
-
-impl UpdateHost for EditorWindow {
-    fn is_rtl(&self) -> bool {
-        self.get_ui_rtl()
-    }
-    fn is_printing(&self) -> bool {
-        crate::editor::print_window::busy(self)
-    }
-    fn settle(&self) -> bool {
-        // The question must not end up under the print window.
-        crate::editor::print_window::dismiss(self);
-        // It would drop a word that an input method has not finished.
-        crate::composing::finish(self.window());
-        self.invoke_end_show();
-        let rtl = self.get_ui_rtl();
-        self.set_typed_in(false);
-        let is_typed = self.invoke_settle_typed();
-        let is_chosen = !is_typed || self.invoke_settle_dialogs();
-        if is_chosen {
-            self.invoke_close_dialogs();
-        }
-        if !is_typed {
-            self.set_error(
-                if rtl {
-                    "توقّف التحديث لأن رقمًا كتبته لا يصلح. صحّحه ثم حدّث مرة أخرى."
-                } else {
-                    "The update stopped because a number you typed can't be used. Correct it, then update again."
-                }
-                .into(),
-            );
-        } else if !is_chosen || !self.invoke_settle_menus() {
-            // The menu stays, with what was typed in it. A dialog says why itself.
-            let stopped = if rtl {
-                "توقّف التحديث."
-            } else {
-                "The update stopped."
-            };
-            let reason = format!("{stopped} {}", self.get_error());
-            self.set_error(reason.trim_end().into());
-        } else {
-            crate::editor::keep_words(self);
-            return true;
-        }
-        crate::reopen::raise(self.window());
-        false
-    }
-    fn is_dirty(&self) -> bool {
-        self.get_dirty()
-    }
-    fn document(&self) -> Option<peers::Document> {
-        let path = self.get_document_path();
-        (!path.is_empty()).then(|| (PathBuf::from(path.as_str()), crate::reopen::view(self)))
-    }
-    fn let_work_go(&self) {
-        self.invoke_let_work_go();
-    }
-    fn ask_to_save(&self, ask: bool) {
-        self.set_update_asking(ask);
-        if ask {
-            crate::reopen::raise(self.window());
-        }
-    }
-    fn apply_update_banner(&self, view: &BannerView) {
-        self.set_update_phase(view.phase);
-        self.set_update_message(view.message.as_str().into());
-        self.set_update_version(view.version.as_str().into());
-        self.set_update_busy(view.busy);
-        self.set_update_installing(view.installing);
-        self.set_update_cancellable(view.cancellable);
-    }
-    fn on_check_updates_action(&self, f: impl FnMut() + 'static) {
-        self.on_check_updates(f);
-    }
-    fn on_install_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_install_update(f);
-    }
-    fn on_dismiss_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_dismiss_update(f);
-    }
-    fn on_save_answer(&self, f: impl FnMut(bool) + 'static) {
-        self.on_update_answer(f);
-    }
-    fn on_ui_rtl_changed_action(&self, f: impl FnMut(bool) + 'static) {
-        self.on_ui_rtl_changed(f);
-    }
-}
-
-struct UpdateState {
-    model: UpdateModel,
-    active_asked: Option<Arc<AtomicBool>>,
-    active_cancel: Option<Arc<AtomicBool>>,
-    install_cancel: Option<Arc<AtomicBool>>,
-    shutdown: Arc<AtomicBool>,
-}
-
-impl UpdateState {
-    fn sync_ui<W: UpdateHost>(&mut self, ui: &W) {
-        self.model.set_lang(Lang::from_rtl(ui.is_rtl()));
-        let view = self.model.banner_view();
-        ui.apply_update_banner(&view);
-    }
-
-    fn cancel_active_check(&mut self) {
-        if let Some(cancel) = self.active_cancel.take() {
-            cancel.store(true, Ordering::SeqCst);
-        }
-        self.active_asked = None;
-    }
-
-    fn cancel_install(&self) {
-        if let Some(cancel) = &self.install_cancel {
-            cancel.store(true, Ordering::SeqCst);
-        }
-    }
-
-    fn mark_shutdown(&mut self) {
-        self.shutdown.store(true, Ordering::SeqCst);
-        self.cancel_install();
-        self.cancel_active_check();
-    }
-}
-
-type ExitHook<W> = Arc<dyn Fn(&W) + Send + Sync + 'static>;
-
-struct UpdateRuntime<W: UpdateHost> {
-    window: slint::Weak<W>,
-    state: Arc<Mutex<UpdateState>>,
-    backend: Arc<dyn UpdateBackend>,
-    on_exit: ExitHook<W>,
-    startup_timer: RefCell<Option<slint::Timer>>,
-    timer: RefCell<Option<slint::Timer>>,
-    /// This window among the windows of the app. See [`Self::register`].
-    watch: RefCell<Option<Watch>>,
-    /// Another window's update, or ours, waits for the user to save.
-    answer: RefCell<Option<Answer>>,
-    /// A file window of the system is open. Its answer belongs to this window,
-    /// so an update waits for it.
     choosing: fn() -> bool,
-    /// The window closes for an update: nothing may ask or cancel any more.
-    closing: Cell<bool>,
+    answer: RefCell<Option<Answer>>,
+    retry: slint::Timer,
+    on_exit: Box<dyn Fn(&EditorWindow)>,
 }
 
-impl<W: UpdateHost> UpdateRuntime<W> {
-    fn shutdown(&self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.mark_shutdown();
-        }
-        *self.startup_timer.borrow_mut() = None;
-        *self.timer.borrow_mut() = None;
-        self.answer.take();
-        // While closing, the Kit is still on the stack of this call.
-        if !self.closing.get() {
-            self.watch.take();
-        }
+impl Session {
+    fn blocked(&self, ui: &EditorWindow) -> bool {
+        let path = ui.get_document_path();
+        unsafe_install_root(&self.config.install_dir)
+            || (!path.is_empty()
+                && is_inside_install_dir(Path::new(path.as_str()), &self.config.install_dir))
     }
 
-    /// Join the windows of the app, so that they update together. An
-    /// installed copy does so at once, another one when it updates.
-    fn register(self: &Rc<Self>) -> Option<Initiator> {
-        if self.watch.borrow().is_none() {
-            let config = self.state.lock().ok()?.model.config().clone();
-            let runtime = Rc::downgrade(self);
-            let watch = peers::watch(&config, move |request| {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.requested(request);
-                }
-            });
-            *self.watch.borrow_mut() = Some(watch);
-        }
-        self.watch.borrow().as_ref().map(Watch::initiator)
-    }
-
-    fn requested(self: &Rc<Self>, request: Request) {
-        let Some(ui) = self.window.upgrade() else {
-            // Dropping an answer refuses.
-            return;
-        };
-        match request {
-            Request::Prepare(answer) => {
-                *self.answer.borrow_mut() = Some(answer);
-                self.prepare();
-            }
-            Request::Release => {
-                tracing::info!("the update was called off; this window stays open");
-                self.answer.take();
-                ui.ask_to_save(false);
-                self.freeze(&ui, false);
-            }
-            Request::Close => {
-                tracing::info!("closing this window for the update");
-                self.closing.set(true);
-                if let Ok(mut state) = self.state.lock() {
-                    state.mark_shutdown();
-                }
-                (self.on_exit)(&ui);
-            }
-        }
-    }
-
-    /// Close for the update, or ask to save first.
     fn prepare(self: &Rc<Self>) {
-        // It can be called off while this waits.
-        if self.answer.borrow().is_none() {
-            return;
-        }
         let Some(ui) = self.window.upgrade() else {
+            self.answer.take();
             return;
         };
-        if (self.choosing)() || ui.is_printing() {
-            let runtime = Rc::downgrade(self);
-            slint::Timer::single_shot(CHOOSING_TICK, move || {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.prepare();
-                }
-            });
+        if (self.choosing)() || crate::editor::print_window::busy(&ui) {
+            let weak = Rc::downgrade(self);
+            self.retry
+                .start(slint::TimerMode::SingleShot, CHOOSING_TICK, move || {
+                    if let Some(session) = weak.upgrade() {
+                        session.prepare();
+                    }
+                });
             return;
         }
-        if !ui.settle() {
-            if let Some(answer) = self.answer.take() {
-                tracing::info!("a typed number cannot be used; no update");
-                answer.refuse();
-            }
-            return;
-        }
-        if ui.is_dirty() {
+        if self.blocked(&ui) {
+            ui.set_error(blocked_notice(Lang::from_rtl(ui.get_ui_rtl())).into());
+            crate::reopen::raise(ui.window());
+            self.respond(false);
+        } else if !settle(&ui) {
+            tracing::info!("an unfinished edit stopped the update");
+            self.respond(false);
+        } else if ui.get_dirty() {
             tracing::info!("asking to save before the update");
-            ui.ask_to_save(true);
+            ui.set_update_asking(true);
+            crate::reopen::raise(ui.window());
         } else {
-            self.agree(&ui);
+            self.respond(true);
         }
     }
 
-    /// Everything is saved, or may go: this window can close.
-    fn agree(&self, ui: &W) {
-        let Some(answer) = self.answer.take() else {
-            return;
-        };
-        let document = ui.document();
-        ui.let_work_go();
-        self.freeze(ui, true);
-        answer.ready(document);
-    }
-
-    fn freeze(&self, ui: &W, frozen: bool) {
-        if let Ok(mut state) = self.state.lock() {
-            state.model.set_frozen(frozen);
-            state.sync_ui(ui);
-        }
-    }
-
-    fn save_answered(&self, agreed: bool) {
+    fn respond(&self, agreed: bool) {
         let Some(ui) = self.window.upgrade() else {
             return;
         };
-        // The question stays until the file window is closed.
+        // A native save dialog can re-enter the event loop.
         if agreed && (self.choosing)() {
             return;
         }
-        ui.ask_to_save(false);
-        if agreed {
-            self.agree(&ui);
-        } else if let Some(answer) = self.answer.take() {
-            tracing::info!("the user kept this window open; no update");
+        let Some(answer) = self.answer.take() else {
+            return;
+        };
+        ui.set_update_asking(false);
+        if !agreed {
+            tracing::info!("this window declined the update");
             answer.refuse();
-        }
-    }
-
-    fn refresh_language(&self, rtl: bool) {
-        if let Ok(mut state) = self.state.try_lock() {
-            let next = Lang::from_rtl(rtl);
-            state.model.set_lang(next);
-            if let Some(ui) = self.window.upgrade() {
-                ui.apply_update_banner(&state.model.banner_view());
-            }
-        }
-    }
-
-    fn spawn_check(&self, kind: CheckKind) {
-        let (config, check_id, asked, check_cancel, shutdown, weak_win, weak_state) = {
-            let Ok(mut state) = self.state.lock() else {
-                return;
-            };
-            if state.shutdown.load(Ordering::Acquire) {
-                return;
-            }
-            state.cancel_active_check();
-            let check_id = state.model.check_generation();
-            let asked = Arc::new(AtomicBool::new(kind == CheckKind::Manual));
-            let check_cancel = Arc::new(AtomicBool::new(false));
-            state.active_asked = Some(asked.clone());
-            state.active_cancel = Some(check_cancel.clone());
-            (
-                state.model.config().clone(),
-                check_id,
-                asked,
-                check_cancel,
-                state.shutdown.clone(),
-                self.window.clone(),
-                Arc::downgrade(&self.state),
-            )
-        };
-
-        let backend = self.backend.clone();
-        std::thread::spawn(move || {
-            let _span = tracing::info_span!(
-                "shara2e7_update_check",
-                kind = ?kind,
-                check_id,
-                version = %config.current_version
-            )
-            .entered();
-            if shutdown.load(Ordering::Acquire) || check_cancel.load(Ordering::Acquire) {
-                tracing::debug!("update check cancelled before start");
-                return;
-            }
-            tracing::info!("checking signed release feed and staging updates");
-            let result = backend.check_and_stage(&config, &asked, &check_cancel);
-
-            if shutdown.load(Ordering::Acquire) {
-                tracing::debug!("update check discarded after shutdown");
-                return;
-            }
-
-            let now = clock();
-            let sample = random_sample();
-            let _ = weak_win.upgrade_in_event_loop(move |ui| {
-                let Some(state_arc) = weak_state.upgrade() else {
-                    return;
-                };
-                let Ok(mut state) = state_arc.lock() else {
-                    return;
-                };
-                if state.shutdown.load(Ordering::Acquire)
-                    || state.model.check_generation() != check_id
-                {
-                    tracing::debug!(check_id, "ignoring stale update check completion");
-                    return;
-                }
-                state.active_asked = None;
-                state.active_cancel = None;
-                match &result {
-                    Ok(Some(staged)) => {
-                        tracing::info!(version = %staged.version, "update staged and ready");
-                    }
-                    Ok(None) => {
-                        tracing::info!("update check completed: up to date");
-                    }
-                    Err(err) if err.error == UpdateError::Cancelled => {
-                        tracing::info!("update check stopped on cancellation");
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            error = %err.error,
-                            cause = ?err.cause,
-                            "update check/stage failed"
-                        );
-                    }
-                }
-                if state
-                    .model
-                    .finish_check_for_generation(check_id, now, sample, result)
-                {
-                    state.sync_ui(&ui);
-                }
-            });
-        });
-    }
-
-    fn trigger_manual_check(&self) {
-        let action = {
-            let Ok(mut state) = self.state.lock() else {
-                return;
-            };
-            if state.shutdown.load(Ordering::Acquire) {
-                return;
-            }
-            let action = state.model.request_manual_check(clock());
-            match action {
-                ManualCheckAction::RejectedInstalling | ManualCheckAction::RejectedSuperseded => {
-                    // Never touch banner state or spawn a worker while installing or
-                    // after an in-place replacement superseded this process.
-                    return;
-                }
-                ManualCheckAction::PromotedExisting => {
-                    if let Some(asked) = &state.active_asked {
-                        asked.store(true, Ordering::SeqCst);
-                    }
-                }
-                ManualCheckAction::StartWorker
-                | ManualCheckAction::AlreadyInFlight
-                | ManualCheckAction::RestoredAvailable => {}
-            }
-            if let Some(ui) = self.window.upgrade() {
-                state.sync_ui(&ui);
-            }
-            action
-        };
-        if action == ManualCheckAction::StartWorker {
-            self.spawn_check(CheckKind::Manual);
-        }
-    }
-
-    fn trigger_background_tick(&self) {
-        let start = {
-            let Ok(mut state) = self.state.try_lock() else {
-                return;
-            };
-            if state.shutdown.load(Ordering::Acquire) {
-                return;
-            }
-            state.model.request_background_check(clock(), awake())
-        };
-        if start {
-            self.spawn_check(CheckKind::Background);
-        }
-    }
-
-    fn trigger_install(self: &Rc<Self>) {
-        let Some(ui) = self.window.upgrade() else {
-            return;
-        };
-        let lang = Lang::from_rtl(ui.is_rtl());
-        let Some(initiator) = self.register() else {
-            return;
-        };
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (staged, config, shutdown) = {
-            let Ok(mut state) = self.state.lock() else {
-                return;
-            };
-            // Another window is updating: this one waits for it.
-            if state.shutdown.load(Ordering::Acquire) || state.model.is_frozen() {
-                return;
-            }
-            let unsafe_dir = unsafe_install_root(&state.model.config().install_dir);
-            state.model.set_lang(lang);
-            let decision = state.model.begin_handoff(unsafe_dir);
-            tracing::info!(?decision, "installing the update was requested");
-            if decision == HandoffDecision::Busy {
-                return;
-            }
-            state.sync_ui(&ui);
-            let HandoffDecision::Proceed(staged) = decision else {
-                return;
-            };
-            state.install_cancel = Some(cancel.clone());
-            (staged, state.model.config().clone(), state.shutdown.clone())
-        };
-        let (weak_win, weak_state) = (self.window.clone(), Arc::downgrade(&self.state));
-        let backend = self.backend.clone();
-        let replaces_in_place = backend.replaces_in_place();
-        let on_exit = self.on_exit.clone();
-
-        std::thread::spawn(move || {
-            let _span = tracing::info_span!(
-                "shara2e7_update_install",
-                version = %staged.version,
-                target = %staged.target
-            )
-            .entered();
-            let mut progress = {
-                let (weak_win, weak_state) = (weak_win.clone(), weak_state.clone());
-                move |progress: Progress| {
-                    tracing::info!(?progress, "installing the update");
-                    let weak_state = weak_state.clone();
-                    let _ = weak_win.upgrade_in_event_loop(move |ui| {
-                        if let Some(state) = weak_state.upgrade()
-                            && let Ok(mut state) = state.lock()
-                        {
-                            state.model.install_progress(progress);
-                            state.sync_ui(&ui);
-                        }
-                    });
-                }
-            };
-            let outcome =
-                backend.install(&initiator, &config, &staged, lang, &cancel, &mut progress);
-            if let Err(stopped) = &outcome {
-                tracing::warn!(
-                    ?stopped,
-                    "the update was not installed; this window stays open"
-                );
-            }
-            // A window that is gone drops the handoff, which calls it off.
-            let _ = weak_win.upgrade_in_event_loop(move |ui| {
-                let Some(state) = weak_state.upgrade() else {
-                    return;
-                };
-                let Ok(mut state) = state.lock() else {
-                    return;
-                };
-                if shutdown.load(Ordering::Acquire) {
-                    return;
-                }
-                state.install_cancel = None;
-                match outcome {
-                    Ok(handoff) => {
-                        state.mark_shutdown();
-                        drop(state);
-                        handoff.accepted();
-                        on_exit(&ui);
-                    }
-                    Err(stopped) => {
-                        let replaced = replaces_in_place
-                            && matches!(&stopped, Stopped::Failed(UpdateError::LaunchFailed(_)));
-                        state.model.install_stopped(stopped, replaced);
-                        state.sync_ui(&ui);
-                    }
-                }
-            });
-        });
-    }
-
-    fn trigger_dismiss(&self) {
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        if state.model.can_cancel_install() {
-            tracing::info!("the user calls the installation off");
-            state.cancel_install();
             return;
         }
-        if !state.model.dismiss_at(clock(), random_sample()) {
-            tracing::debug!("ignoring dismiss while the update is being installed");
-            return;
-        }
-        tracing::info!(
-            generation = state.model.check_generation(),
-            "dismissing update banner, invalidating active generation, and cancelling any in-flight check"
-        );
-        state.cancel_active_check();
+        let path = ui.get_document_path();
+        let document =
+            (!path.is_empty()).then(|| (PathBuf::from(path.as_str()), crate::reopen::view(&ui)));
+        ui.invoke_let_work_go();
+        ui.set_update_installing(true);
+        answer.ready(document);
+    }
+
+    fn release(&self) {
+        self.retry.stop();
+        self.answer.take();
         if let Some(ui) = self.window.upgrade() {
-            state.sync_ui(&ui);
+            ui.set_update_asking(false);
+            ui.set_update_installing(false);
         }
     }
 }
 
-impl<W: UpdateHost> Drop for UpdateRuntime<W> {
-    fn drop(&mut self) {
-        self.shutdown();
+struct Host(Rc<Session>);
+impl UpdateHost for Host {
+    fn language(&self) -> Lang {
+        Lang::from_rtl(self.0.window.upgrade().is_some_and(|ui| ui.get_ui_rtl()))
+    }
+    fn dark(&self) -> bool {
+        self.0.window.upgrade().is_some_and(|ui| ui.get_dark())
+    }
+    fn render(&self, mut view: UpdateView) {
+        let Some(ui) = self.0.window.upgrade() else {
+            return;
+        };
+        let lang = self.language();
+        let config = &self.0.config;
+        let mut phase = slint_phase(view.phase);
+        // The shared view exposes localized text, not the underlying stop reason.
+        match view.phase {
+            Phase::Checking => view.message = match lang {
+                Lang::En => "Checking for and downloading updates…",
+                Lang::Ar => "جارٍ التحقق من وجود تحديثات وتنزيلها…",
+            }.into(),
+            Phase::Closing if view.message == config.format_status(&StatusState::Closing, lang) => {
+                view.message = match lang {
+                    Lang::En => "Another Shara2e7 window is updating the app. This window will close, then its presentation comes back.",
+                    Lang::Ar => "تُحدّث نافذة أخرى تطبيق «شرائح». ستُغلق هذه النافذة ثم يعود عرضها.",
+                }.into();
+            }
+            Phase::Blocked if view.message == Stopped::Cancelled.message(config, lang) => {
+                phase = UpdatePhase::Available;
+                view.message = config.format_status(&StatusState::Available(view.version.clone()), lang);
+            }
+            Phase::Failed if !view.version.is_empty() && view.message == UpdateError::LaunchFailed(String::new()).message(lang) => {
+                phase = UpdatePhase::RelaunchFailed;
+                view.message = config.format_status(&StatusState::RelaunchFailed, lang);
+            }
+            Phase::Failed if !view.version.is_empty() && unsafe_install_root(&config.install_dir) => {
+                phase = UpdatePhase::Blocked;
+                view.message = blocked_notice(lang).into();
+            }
+            Phase::RelaunchFailed => view.message = match lang {
+                Lang::En => "The update was installed, but Shara2e7 could not restart automatically. Close and reopen Shara2e7.",
+                Lang::Ar => "ثُبّت التحديث، لكن تعذّرت إعادة تشغيل التطبيق تلقائيًا. أغلقه وأعد فتحه.",
+            }.into(),
+            _ => {}
+        }
+        if phase != ui.get_update_phase() {
+            tracing::info!(?phase, "update status changed");
+        }
+        ui.set_update_phase(phase);
+        ui.set_update_message(view.message.into());
+        ui.set_update_version(if phase == UpdatePhase::Available {
+            view.version.into()
+        } else {
+            Default::default()
+        });
+        ui.set_update_busy(view.busy && !matches!(view.phase, Phase::Idle | Phase::RelaunchFailed));
+        ui.set_update_cancellable(view.can_cancel && phase == UpdatePhase::Waiting);
+        // Kit starts preparation before IME and save dialogs finish. Only
+        // respond(true) may lock the editor, after those edits are resolved.
+        if !view.installing {
+            ui.set_update_installing(false);
+        }
+    }
+    fn prepare(&self, answer: Answer) {
+        *self.0.answer.borrow_mut() = Some(answer);
+        self.0.prepare();
+    }
+    fn release(&self) {
+        tracing::info!("the update was called off; this window stays open");
+        self.0.release();
+    }
+    fn exit(&self) {
+        tracing::info!("closing this window for the update");
+        if let Some(ui) = self.0.window.upgrade() {
+            (self.0.on_exit)(&ui);
+        }
     }
 }
 
-/// Handle held by window close handlers (and tests) to cancel background checks
-/// cleanly when a window closes or the handle is dropped.
+/// Commands exercised by the editor's scripted integration tests.
+#[doc(hidden)]
+pub enum Action {
+    Check,
+    Install,
+    Dismiss,
+    Refresh,
+    Poll,
+}
+#[doc(hidden)]
+pub type Driver = Box<dyn Fn(Action)>;
+type ActiveDriver = Rc<dyn Fn(Action)>;
+#[doc(hidden)]
+pub type UpdateBackend = Box<dyn FnOnce(UpdateConfig, Rc<dyn UpdateHost>) -> Driver>;
+
 pub struct UpdateHandle {
-    shutdown: Box<dyn Fn()>,
+    session: Rc<Session>,
+    driver: RefCell<Option<ActiveDriver>>,
+    timer: slint::Timer,
 }
-
 impl UpdateHandle {
+    fn send(&self, action: Action) {
+        let driver = self.driver.borrow().clone();
+        if let Some(driver) = driver {
+            driver(action);
+        }
+    }
     pub fn shutdown(&self) {
-        (self.shutdown)();
+        self.timer.stop();
+        self.session.release();
+        self.driver.take();
     }
 }
 
-impl Drop for UpdateHandle {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
-}
-
-fn attach_host_with_backend<W: UpdateHost>(
-    ui: &W,
+fn attach(
+    ui: &EditorWindow,
     config: UpdateConfig,
     installed: bool,
-    backend: Arc<dyn UpdateBackend>,
-    on_exit: ExitHook<W>,
+    backend: Option<UpdateBackend>,
+    on_exit: impl Fn(&EditorWindow) + 'static,
     choosing: fn() -> bool,
-) -> Rc<UpdateHandle> {
-    let lang = Lang::from_rtl(ui.is_rtl());
-    tracing::debug!(installed, ?lang, "attached in-app updater controller");
-    let shared = Rc::new(UpdateRuntime {
+) -> Option<Rc<UpdateHandle>> {
+    let session = Rc::new(Session {
         window: ui.as_weak(),
-        state: Arc::new(Mutex::new(UpdateState {
-            model: UpdateModel::new(config, installed, lang),
-            active_asked: None,
-            active_cancel: None,
-            install_cancel: None,
-            shutdown: Arc::new(AtomicBool::new(false)),
-        })),
-        backend,
-        on_exit,
-        startup_timer: RefCell::new(None),
-        timer: RefCell::new(None),
-        watch: RefCell::new(None),
-        answer: RefCell::new(None),
+        config: config.clone(),
         choosing,
-        closing: Cell::new(false),
+        answer: RefCell::default(),
+        retry: slint::Timer::default(),
+        on_exit: Box::new(on_exit),
     });
+    let host = Host(session.clone());
+    let delayed = installed && backend.is_none();
+    let driver: Driver = if let Some(factory) = backend {
+        factory(config, Rc::new(host))
+    } else {
+        let controller = UpdateController::new(
+            config,
+            installed,
+            InstallMode::Platform("shara2e7".into()),
+            host,
+        )
+        .inspect_err(|err| tracing::warn!(%err, "could not start in-app updater"))
+        .ok()?;
+        Box::new(move |action| match action {
+            Action::Check => controller.check(),
+            Action::Install => controller.install(),
+            Action::Dismiss => controller.dismiss(),
+            Action::Refresh => controller.refresh(),
+            Action::Poll => controller.poll(),
+        })
+    };
 
-    if let Ok(mut state) = shared.state.lock() {
-        state.sync_ui(ui);
-    }
-
-    if installed {
-        shared.register();
-        let startup_timer = slint::Timer::default();
-        let weak_rt = Rc::downgrade(&shared);
-        startup_timer.start(
-            slint::TimerMode::SingleShot,
-            STARTUP_CHECK_DELAY,
-            move || {
-                if let Some(rt) = weak_rt.upgrade() {
-                    rt.trigger_background_tick();
-                }
-            },
-        );
-        *shared.startup_timer.borrow_mut() = Some(startup_timer);
-
-        let timer = slint::Timer::default();
-        let weak_rt = Rc::downgrade(&shared);
-        timer.start(slint::TimerMode::Repeated, RECHECK_TICK, move || {
-            if let Some(rt) = weak_rt.upgrade() {
-                rt.trigger_background_tick();
+    let handle = Rc::new(UpdateHandle {
+        session,
+        driver: RefCell::new(Some(Rc::from(driver))),
+        timer: slint::Timer::default(),
+    });
+    // Kit's first poll starts the background check. Allow two ticks of
+    // headroom for a peer's five-second deadline. Manual checks poll immediately.
+    let start = std::time::Instant::now();
+    let tick = Duration::from_millis(150);
+    let weak = Rc::downgrade(&handle);
+    handle
+        .timer
+        .start(slint::TimerMode::Repeated, tick, move || {
+            if let Some(h) = weak.upgrade()
+                && (!delayed
+                    || start.elapsed() + 2 * tick >= STARTUP_CHECK_DELAY
+                    || h.session
+                        .window
+                        .upgrade()
+                        .is_some_and(|ui| ui.get_update_phase() != UpdatePhase::Idle))
+            {
+                h.send(Action::Poll);
             }
         });
-        *shared.timer.borrow_mut() = Some(timer);
-    }
-
-    let c = shared.clone();
-    ui.on_check_updates_action(move || c.trigger_manual_check());
-    let c = shared.clone();
-    ui.on_install_update_action(move || c.trigger_install());
-    let c = shared.clone();
-    ui.on_dismiss_update_action(move || c.trigger_dismiss());
-    let weak_answer = Rc::downgrade(&shared);
-    ui.on_save_answer(move |agreed| {
-        if let Some(rt) = weak_answer.upgrade() {
-            rt.save_answered(agreed);
+    let h = handle.clone();
+    ui.on_check_updates(move || {
+        tracing::info!("manual update check requested");
+        h.send(Action::Check);
+    });
+    let h = handle.clone();
+    ui.on_install_update(move || {
+        let Some(ui) = h.session.window.upgrade() else {
+            return;
+        };
+        if !matches!(
+            ui.get_update_phase(),
+            UpdatePhase::Available | UpdatePhase::Blocked
+        ) || ui.get_update_installing()
+        {
+            return;
+        }
+        if h.session.blocked(&ui) {
+            tracing::warn!("unsafe installation folder");
+            ui.set_update_phase(UpdatePhase::Blocked);
+            ui.set_update_version(Default::default());
+            ui.set_update_message(blocked_notice(Lang::from_rtl(ui.get_ui_rtl())).into());
+            return;
+        }
+        tracing::info!("installing the update was requested");
+        h.send(Action::Install);
+    });
+    let h = handle.clone();
+    ui.on_dismiss_update(move || {
+        tracing::info!("dismissing update banner");
+        h.send(Action::Dismiss);
+    });
+    let h = handle.clone();
+    ui.on_update_answer(move |agreed| h.session.respond(agreed));
+    let h = handle.clone();
+    ui.on_ui_rtl_changed(move |rtl| {
+        if let Some(ui) = h.session.window.upgrade()
+            && ui.get_update_phase() == UpdatePhase::Blocked
+            && h.session.blocked(&ui)
+        {
+            ui.set_update_message(blocked_notice(Lang::from_rtl(rtl)).into());
+        } else {
+            h.send(Action::Refresh);
         }
     });
-    let weak_lang = Rc::downgrade(&shared);
-    ui.on_ui_rtl_changed_action(move |rtl| {
-        if let Some(rt) = weak_lang.upgrade() {
-            rt.refresh_language(rtl);
-        }
-    });
-
-    let weak_stop = Rc::downgrade(&shared);
-    Rc::new(UpdateHandle {
-        shutdown: Box::new(move || {
-            if let Some(rt) = weak_stop.upgrade() {
-                rt.shutdown();
-            }
-        }),
-    })
+    Some(handle)
 }
 
-fn attach_host<W: UpdateHost>(ui: &W) -> Option<Rc<UpdateHandle>> {
+pub(crate) fn attach_editor(ui: &EditorWindow) -> Option<Rc<UpdateHandle>> {
     let _span = tracing::info_span!("shara2e7_update_attach").entered();
-    let config = match default_update_config() {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            tracing::warn!(error = %err, "could not initialize in-app updater config");
-            return None;
-        }
-    };
-    if let Err(err) = recover_interrupted_install(&config.install_dir, &config.app_name) {
-        tracing::warn!(error = %err, "failed to recover interrupted install backup");
-    }
+    let config = default_update_config()
+        .inspect_err(|err| tracing::warn!(%err, "could not initialize in-app updater config"))
+        .ok()?;
     let installed = current_exe_is_installed(&config.install_dir);
-    let backend: Arc<dyn UpdateBackend> = Arc::new(ProductionUpdateBackend);
-    let on_exit: ExitHook<W> = Arc::new(|ui: &W| {
-        let _ = ui.hide();
-        let _ = slint::quit_event_loop();
-    });
-    Some(attach_host_with_backend(
+    attach(
         ui,
         config,
         installed,
-        backend,
-        on_exit,
+        None,
+        |ui| {
+            let _ = ui.hide();
+            let _ = slint::quit_event_loop();
+        },
         maktab_kit::files::asking,
-    ))
+    )
 }
 
-/// Attaches the signed in-app updater to an [`EditorWindow`].
-pub(crate) fn attach_editor(ui: &EditorWindow) -> Option<Rc<UpdateHandle>> {
-    attach_host(ui)
-}
-
-/// Attaches the real production update controller to an [`EditorWindow`] with
-/// an injectable [`UpdateBackend`] and exit hook (for integration tests).
+#[doc(hidden)]
 pub fn attach_editor_with_backend(
     ui: &EditorWindow,
     config: UpdateConfig,
     installed: bool,
-    backend: Arc<dyn UpdateBackend>,
-    on_exit: Arc<dyn Fn() + Send + Sync + 'static>,
+    backend: Option<UpdateBackend>,
+    on_exit: Arc<dyn Fn() + Send + Sync>,
     choosing: fn() -> bool,
 ) -> Rc<UpdateHandle> {
-    let exit_hook: ExitHook<EditorWindow> = Arc::new(move |_ui| {
-        on_exit();
-    });
-    attach_host_with_backend(ui, config, installed, backend, exit_hook, choosing)
+    attach(ui, config, installed, backend, move |_| on_exit(), choosing).expect("test updater")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maktab_kit::update::{RECHECK_FLOOR, ReleaseAsset};
-    use std::path::PathBuf;
-
-    fn sample_staged(version: &str) -> StagedUpdate {
-        StagedUpdate {
-            version: version.to_owned(),
-            target: "windows-x64".to_owned(),
-            path: PathBuf::from("Shara2e7Setup-test.exe"),
-            asset: ReleaseAsset {
-                size: 1024,
-                sha256: "0".repeat(64),
-                url: None,
-                filename: None,
-            },
-        }
-    }
-
-    fn test_config() -> UpdateConfig {
-        let key = parse_release_public_key(RELEASE_PUB_HEX).unwrap();
-        let mut cfg = UpdateConfig::with_dirs(
-            "Shara2e7",
-            "شرائح",
-            "0.1.6",
-            "https://github.com/Hamza-Labs-Core/Shara2e7/releases/latest/download/release.json",
-            key,
-            PathBuf::from("/tmp/shara2e7-install"),
-            PathBuf::from("/tmp/shara2e7-staging"),
-        );
-        cfg.authenticode_policy = AuthenticodePolicy::RequireValid;
-        cfg
-    }
-
     #[test]
     fn release_pub_decodes_to_valid_ed25519_key_and_builds_require_valid_config() {
         assert_eq!(RELEASE_PUB_HEX.trim().len(), 64);
@@ -1801,347 +692,6 @@ mod tests {
     fn invalid_release_pub_hex_is_rejected() {
         assert!(parse_release_public_key("not-hex").is_err());
         assert!(parse_release_public_key("abcd").is_err());
-    }
-
-    #[test]
-    fn manual_up_to_date_shows_bilingual_status_while_auto_stays_silent() {
-        let mut auto_model = UpdateModel::new(test_config(), true, Lang::En);
-        assert!(
-            auto_model.request_background_check(Duration::from_secs(5), Duration::from_secs(5))
-        );
-        assert_eq!(auto_model.banner_view().phase, UpdatePhase::Idle);
-        auto_model.finish_check(Duration::from_secs(6), 0, Ok(None));
-        assert_eq!(*auto_model.status(), StatusState::Idle);
-        assert_eq!(auto_model.banner_view().phase, UpdatePhase::Idle);
-        assert!(auto_model.banner_view().message.is_empty());
-
-        let mut manual_model = UpdateModel::new(test_config(), false, Lang::En);
-        assert_eq!(
-            manual_model.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::StartWorker
-        );
-        assert_eq!(manual_model.banner_view().phase, UpdatePhase::Checking);
-        assert!(manual_model.banner_view().busy);
-        assert!(!manual_model.banner_view().installing);
-        manual_model.finish_check(Duration::from_secs(11), 0, Ok(None));
-        assert_eq!(*manual_model.status(), StatusState::Latest);
-        let en_view = manual_model.banner_view();
-        assert_eq!(en_view.phase, UpdatePhase::Latest);
-        assert_eq!(en_view.message, "You have the latest version.");
-        assert!(!en_view.busy);
-
-        manual_model.set_lang(Lang::Ar);
-        let ar_view = manual_model.banner_view();
-        assert_eq!(ar_view.phase, UpdatePhase::Latest);
-        assert_eq!(ar_view.message, "لديك أحدث إصدار.");
-    }
-
-    #[test]
-    fn auto_offline_error_is_silent_and_manual_error_can_retry() {
-        let mut bg = UpdateModel::new(test_config(), true, Lang::En);
-        assert!(bg.request_background_check(Duration::from_secs(5), Duration::from_secs(5)));
-        bg.finish_check(
-            Duration::from_secs(6),
-            0,
-            Err(TransferError {
-                error: UpdateError::Network("offline".into()),
-                cause: TransferCause::Offline,
-            }),
-        );
-        assert_eq!(bg.banner_view().phase, UpdatePhase::Idle);
-        assert!(bg.banner_view().message.is_empty());
-
-        let mut manual = UpdateModel::new(test_config(), false, Lang::En);
-        assert_eq!(
-            manual.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::StartWorker
-        );
-        manual.finish_check(
-            Duration::from_secs(12),
-            0,
-            Err(TransferError {
-                error: UpdateError::Network("offline".into()),
-                cause: TransferCause::Offline,
-            }),
-        );
-        let err_en = manual.banner_view();
-        assert_eq!(err_en.phase, UpdatePhase::Failed);
-        assert!(
-            err_en
-                .message
-                .contains("Could not reach the update server.")
-        );
-        assert!(!err_en.busy);
-
-        manual.set_lang(Lang::Ar);
-        let err_ar = manual.banner_view();
-        assert_eq!(err_ar.phase, UpdatePhase::Failed);
-        assert!(err_ar.message.contains("تعذّر الوصول إلى خادم التحديثات."));
-
-        assert_eq!(
-            manual.request_manual_check(Duration::from_secs(20)),
-            ManualCheckAction::StartWorker
-        );
-        assert_eq!(manual.banner_view().phase, UpdatePhase::Checking);
-        assert!(manual.banner_view().busy);
-    }
-
-    /// A model with 0.2.0 ready to install.
-    fn staged_model() -> UpdateModel {
-        let mut model = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::StartWorker
-        );
-        model.finish_check(Duration::from_secs(6), 0, Ok(Some(sample_staged("0.2.0"))));
-        model
-    }
-
-    #[test]
-    fn an_installation_shows_what_it_waits_for_and_can_be_cancelled_until_it_installs() {
-        let mut model = staged_model();
-        let avail = model.banner_view();
-        assert_eq!(avail.phase, UpdatePhase::Available);
-        assert_eq!(avail.version, "0.2.0");
-        assert_eq!(avail.message, "Shara2e7 0.2.0 is available.");
-        assert!(!avail.installing && !avail.cancellable);
-        model.set_lang(Lang::Ar);
-        assert_eq!(
-            model.banner_view().message,
-            "الإصدار 0.2.0 من «شرائح» متاح الآن."
-        );
-
-        assert_eq!(
-            model.begin_handoff(false),
-            HandoffDecision::Proceed(sample_staged("0.2.0"))
-        );
-        assert_eq!(model.begin_handoff(false), HandoffDecision::Busy);
-        let shown = |model: &mut UpdateModel, en: &str, ar: &str, cancellable| {
-            for (lang, message) in [(Lang::En, en), (Lang::Ar, ar)] {
-                model.set_lang(lang);
-                let view = model.banner_view();
-                assert_eq!(view.message, message);
-                assert_eq!(view.cancellable, cancellable);
-                assert!(view.busy);
-                let phase = if cancellable {
-                    UpdatePhase::Waiting
-                } else {
-                    UpdatePhase::Closing
-                };
-                assert_eq!(view.phase, phase);
-            }
-        };
-        shown(
-            &mut model,
-            "Getting ready to update…",
-            "جارٍ الاستعداد للتحديث…",
-            true,
-        );
-        // Only the answer of this window stops the edits.
-        assert!(!model.banner_view().installing);
-        model.set_frozen(true);
-        assert!(model.banner_view().installing);
-        model.install_progress(Progress::Asking);
-        shown(
-            &mut model,
-            "Checking the other Shara2e7 windows…",
-            "جارٍ مراجعة نوافذ «شرائح» الأخرى…",
-            true,
-        );
-        model.install_progress(Progress::CloseOthers);
-        shown(
-            &mut model,
-            "Close the other Shara2e7 windows. The update will then continue by itself.",
-            "أغلق نوافذ «شرائح» الأخرى، وسيُستأنف التحديث تلقائيًا بعد ذلك.",
-            true,
-        );
-        model.install_progress(Progress::Installing);
-        shown(
-            &mut model,
-            "Installing the update…",
-            "جارٍ تثبيت التحديث…",
-            false,
-        );
-
-        // Nothing else starts meanwhile.
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::RejectedInstalling
-        );
-        let later = Duration::from_secs(70) + RECHECK_FLOOR;
-        assert!(!model.request_background_check(later, later));
-        assert!(!model.dismiss());
-        assert!(model.is_installing());
-
-        model.install_stopped(
-            Stopped::Failed(UpdateError::LaunchFailed("spawn failed".into())),
-            false,
-        );
-        let view = model.banner_view();
-        assert_eq!(view.phase, UpdatePhase::RelaunchFailed);
-        assert!(!view.busy && !view.installing && !view.cancellable);
-        assert!(model.staged().is_some());
-    }
-
-    #[test]
-    fn a_stopped_installation_says_why_and_can_be_tried_again() {
-        let mut model = staged_model();
-        for (stopped, en, ar) in [
-            (Stopped::Refused, "Nothing was closed", "لم تُغلق أي نافذة"),
-            (Stopped::NoAnswer, "did not answer", "لم تستجب نافذة أخرى"),
-            (Stopped::AlreadyUpdating, "already updating", "بالفعل"),
-        ] {
-            assert!(matches!(
-                model.begin_handoff(false),
-                HandoffDecision::Proceed(_)
-            ));
-            model.set_frozen(true);
-            model.install_stopped(stopped, false);
-            for (lang, part) in [(Lang::Ar, ar), (Lang::En, en)] {
-                model.set_lang(lang);
-                let view = model.banner_view();
-                assert_eq!(view.phase, UpdatePhase::Blocked);
-                assert!(view.message.contains(part), "{}", view.message);
-                assert!(!view.busy && !view.installing && !view.cancellable);
-            }
-            assert!(model.is_blocked_with_staged());
-        }
-        // Cancelled here: the update is offered again, without a notice.
-        assert!(matches!(
-            model.begin_handoff(false),
-            HandoffDecision::Proceed(_)
-        ));
-        model.install_stopped(Stopped::Cancelled, false);
-        assert_eq!(model.banner_view().phase, UpdatePhase::Available);
-        assert!(!model.is_installing());
-    }
-
-    #[test]
-    fn a_window_that_closes_for_another_one_says_so() {
-        let mut model = UpdateModel::new(test_config(), true, Lang::En);
-        model.set_frozen(true);
-        for (lang, part) in [
-            (Lang::En, "Another Shara2e7 window"),
-            (Lang::Ar, "نافذة أخرى"),
-        ] {
-            model.set_lang(lang);
-            let view = model.banner_view();
-            assert!(view.message.contains(part));
-            assert!(view.installing && !view.cancellable);
-        }
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::RejectedInstalling
-        );
-        model.set_frozen(false);
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-        assert!(!model.banner_view().installing);
-    }
-
-    #[test]
-    fn cancelled_check_returns_idle_without_error_banner() {
-        let mut model = UpdateModel::new(test_config(), false, Lang::En);
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::StartWorker
-        );
-        model.finish_check(
-            Duration::from_secs(11),
-            0,
-            Err(TransferError {
-                error: UpdateError::Cancelled,
-                cause: TransferCause::Stalled,
-            }),
-        );
-        assert_eq!(*model.status(), StatusState::Idle);
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-        assert!(!model.banner_view().busy);
-        assert!(model.banner_view().message.is_empty());
-
-        // Dismiss during active manual check cancels cleanly.
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(12)),
-            ManualCheckAction::StartWorker
-        );
-        assert!(model.dismiss());
-        assert_eq!(model.in_flight(), None);
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-    }
-
-    #[test]
-    fn dismiss_hides_banner_and_concurrent_background_check_promotes_cleanly() {
-        let mut model = UpdateModel::new(test_config(), true, Lang::En);
-        assert!(model.request_background_check(Duration::from_secs(5), Duration::from_secs(5)));
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::PromotedExisting
-        );
-        let checking_en = model.banner_view();
-        assert_eq!(checking_en.phase, UpdatePhase::Checking);
-        assert!(checking_en.busy);
-        assert!(
-            checking_en.message.contains("Checking") && checking_en.message.contains("downloading")
-        );
-        model.set_lang(Lang::Ar);
-        let checking_ar = model.banner_view();
-        assert!(checking_ar.message.contains("التحقق") && checking_ar.message.contains("تنزيلها"));
-        model.set_lang(Lang::En);
-
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(11)),
-            ManualCheckAction::AlreadyInFlight
-        );
-
-        model.finish_check(Duration::from_secs(15), 0, Ok(Some(sample_staged("0.2.0"))));
-        assert_eq!(model.banner_view().phase, UpdatePhase::Available);
-        assert!(model.dismiss());
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-        assert!(model.banner_view().message.is_empty());
-
-        let later = Duration::from_secs(15) + RECHECK_FLOOR + Duration::from_secs(10);
-        assert!(!model.request_background_check(later, later));
-    }
-
-    #[test]
-    fn dismissed_check_cannot_resurrect_and_preserves_future_background_recheck() {
-        use maktab_kit::update::{RECHECK_INTERVAL, RECHECK_JITTER};
-        let mut model = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::StartWorker
-        );
-        let gen1 = model.check_generation();
-        assert!(model.dismiss_at(Duration::from_secs(11), 0));
-        assert_ne!(model.check_generation(), gen1);
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-
-        // Stale completion for old generation is rejected cleanly.
-        assert!(!model.finish_check_for_generation(
-            gen1,
-            Duration::from_secs(12),
-            0,
-            Ok(Some(sample_staged("0.2.0"))),
-        ));
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-        assert!(model.staged().is_none());
-
-        // Even a completion with the current generation while in_flight is None is rejected.
-        let gen2 = model.check_generation();
-        assert!(!model.finish_check_for_generation(
-            gen2,
-            Duration::from_secs(12),
-            0,
-            Ok(Some(sample_staged("0.2.0"))),
-        ));
-        assert_eq!(model.banner_view().phase, UpdatePhase::Idle);
-        assert!(model.staged().is_none());
-
-        // Future background recheck remains scheduled and runs when due.
-        let future =
-            Duration::from_secs(11) + RECHECK_INTERVAL + RECHECK_JITTER + Duration::from_secs(60);
-        assert!(model.request_background_check(future, future));
     }
 
     #[test]
@@ -2202,35 +752,9 @@ mod tests {
             InstallDirSafety::ContainsUserFiles(files) if files.len() == 1
         ));
 
-        // Model blocks handoff with bilingual install-dir notice.
-        let mut model = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::StartWorker
-        );
-        model.finish_check(Duration::from_secs(6), 0, Ok(Some(sample_staged("0.2.0"))));
-        assert_eq!(
-            model.begin_handoff(true),
-            HandoffDecision::BlockedInstallDir
-        );
-        let en = model.banner_view();
-        assert_eq!(en.phase, UpdatePhase::Blocked);
-        assert!(en.message.contains("installation folder"));
-        model.set_lang(Lang::Ar);
-        let ar = model.banner_view();
-        assert_eq!(ar.phase, UpdatePhase::Blocked);
-        assert!(ar.message.contains("مجلد تثبيت التطبيق"));
-
+        assert!(blocked_notice(Lang::En).contains("installation folder"));
+        assert!(blocked_notice(Lang::Ar).contains("مجلد تثبيت التطبيق"));
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn not_installed_skips_background_checks() {
-        let mut model = UpdateModel::new(test_config(), false, Lang::En);
-        assert!(
-            !model.request_background_check(Duration::from_secs(120), Duration::from_secs(120))
-        );
-        assert_eq!(model.in_flight(), None);
     }
 
     #[test]
@@ -2458,24 +982,7 @@ mod tests {
             std::process::id()
         ));
         let install_dir = root.join("install");
-        let staging_dir = root.join("staging");
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&install_dir).unwrap();
-        std::fs::create_dir_all(&staging_dir).unwrap();
-
-        let key = parse_release_public_key(RELEASE_PUB_HEX).unwrap();
-        let mut cfg = UpdateConfig::with_dirs(
-            "Shara2e7",
-            "شرائح",
-            "0.1.6",
-            "https://github.com/Hamza-Labs-Core/Shara2e7/releases/latest/download/release.json",
-            key,
-            install_dir.clone(),
-            staging_dir,
-        );
-        cfg.authenticode_policy = AuthenticodePolicy::RequireValid;
-        let staged = sample_staged("0.2.0");
-
         use maktab_kit::update::owned_tree::{DEFAULT_MAX_MANIFEST_BYTES, write_manifest};
         std::fs::create_dir_all(&install_dir).unwrap();
         std::fs::write(install_dir.join("Shara2e7.exe"), b"bin").unwrap();
@@ -2492,30 +999,6 @@ mod tests {
         std::fs::write(&invalid_root, b"file").unwrap();
         let err = ensure_install_dir_safe_for_handoff(&invalid_root).unwrap_err();
         assert!(is_install_dir_blocked_error(&err));
-
-        // UpdateModel maps the blocked handoff error back to Blocked + unfreezes editing.
-        let mut model = UpdateModel::new(cfg.clone(), true, Lang::En);
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::StartWorker
-        );
-        model.finish_check(Duration::from_secs(6), 0, Ok(Some(staged.clone())));
-        assert!(matches!(
-            model.begin_handoff(false),
-            HandoffDecision::Proceed(_)
-        ));
-        assert!(model.is_installing());
-
-        model.handoff_failed(err);
-        assert!(!model.is_installing());
-        assert!(model.staged().is_some());
-        let view_en = model.banner_view();
-        assert_eq!(view_en.phase, UpdatePhase::Blocked);
-        assert!(view_en.message.contains("installation folder"));
-        model.set_lang(Lang::Ar);
-        let view_ar = model.banner_view();
-        assert_eq!(view_ar.phase, UpdatePhase::Blocked);
-        assert!(view_ar.message.contains("مجلد تثبيت التطبيق"));
 
         // Post-rename refusal from maktab_kit::update::install_tar_gz_atomically (both singular
         // and plural user-file messages) also maps cleanly to Blocked, while an ordinary
@@ -2541,15 +1024,6 @@ mod tests {
         assert!(!is_install_dir_blocked_error(&UpdateError::UnsafePath(
             "/tmp/staging/Shara2e7.tar.gz".to_owned()
         )));
-        model.set_lang(Lang::En);
-        assert!(matches!(
-            model.begin_handoff(false),
-            HandoffDecision::Proceed(_)
-        ));
-        model.handoff_failed(kit_refusal_plural);
-        assert!(!model.is_installing());
-        assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
-        assert!(model.banner_view().message.contains("installation folder"));
 
         // Setup moves an unrelated deep subtree as one entry.
         std::fs::remove_file(&deck).unwrap();
@@ -2687,112 +1161,5 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn in_place_replacement_disables_superseded_unix_process_while_preserving_windows_retry() {
-        use maktab_kit::update::{RECHECK_INTERVAL, RECHECK_JITTER};
-
-        assert_eq!(
-            ProductionUpdateBackend.replaces_in_place(),
-            cfg!(not(windows))
-        );
-
-        let far_future =
-            Duration::from_secs(100) + RECHECK_INTERVAL + RECHECK_JITTER + Duration::from_secs(60);
-
-        // Path 1: Unix `handoff_unix_archive` replaced disk, then relaunch failed
-        // (`UpdateError::LaunchFailed` with `replaced_in_place = true`) -> surfaces
-        // `RelaunchFailed`, unfreezes editing, clears `staged`, and disables further
-        // manual/background checks and handoffs.
-        let mut unix_relaunch_fail = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            unix_relaunch_fail.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::StartWorker
-        );
-        unix_relaunch_fail.finish_check(
-            Duration::from_secs(6),
-            0,
-            Ok(Some(sample_staged("0.2.0"))),
-        );
-        assert!(matches!(
-            unix_relaunch_fail.begin_handoff(false),
-            HandoffDecision::Proceed(_)
-        ));
-        unix_relaunch_fail.handoff_failed_with_replacement(
-            UpdateError::LaunchFailed("exec failed after replace".into()),
-            true,
-        );
-        assert!(!unix_relaunch_fail.is_installing());
-        assert!(unix_relaunch_fail.is_replaced_in_place());
-        assert!(unix_relaunch_fail.staged().is_none());
-        let fail_view = unix_relaunch_fail.banner_view();
-        assert_eq!(fail_view.phase, UpdatePhase::Latest);
-        assert!(fail_view.message.contains("Close and reopen Shara2e7"));
-        unix_relaunch_fail.set_lang(Lang::Ar);
-        assert!(
-            unix_relaunch_fail
-                .banner_view()
-                .message
-                .contains("أغلقه وأعد فتحه")
-        );
-        assert!(!fail_view.busy);
-        assert!(!fail_view.installing);
-        assert_eq!(
-            unix_relaunch_fail.request_manual_check(Duration::from_secs(20)),
-            ManualCheckAction::RejectedSuperseded
-        );
-        assert!(!unix_relaunch_fail.request_background_check(far_future, far_future));
-        assert_eq!(
-            unix_relaunch_fail.begin_handoff(false),
-            HandoffDecision::NoStagedUpdate
-        );
-        // Dismissing the banner still keeps the superseded process permanently disabled.
-        assert!(unix_relaunch_fail.dismiss());
-        assert!(unix_relaunch_fail.is_replaced_in_place());
-        assert_eq!(
-            unix_relaunch_fail.request_manual_check(Duration::from_secs(30)),
-            ManualCheckAction::RejectedSuperseded
-        );
-        assert!(!unix_relaunch_fail.request_background_check(far_future, far_future));
-
-        // Path 2: Windows pre-replacement `LaunchFailed` (`replaced_in_place = false`) and
-        // pre-replacement non-LaunchFailed errors keep `staged` and retry semantics intact!
-        let mut win_fail = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            win_fail.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::StartWorker
-        );
-        let staged = sample_staged("0.2.0");
-        win_fail.finish_check(Duration::from_secs(6), 0, Ok(Some(staged.clone())));
-        assert!(matches!(
-            win_fail.begin_handoff(false),
-            HandoffDecision::Proceed(_)
-        ));
-        win_fail.handoff_failed_with_replacement(
-            UpdateError::LaunchFailed("CreateProcess failed before replace".into()),
-            false,
-        );
-        assert!(!win_fail.is_installing());
-        assert!(!win_fail.is_replaced_in_place());
-        assert_eq!(win_fail.staged(), Some(&staged));
-        assert_eq!(win_fail.banner_view().phase, UpdatePhase::RelaunchFailed);
-        // User can retry handoff directly on Windows.
-        assert_eq!(
-            win_fail.begin_handoff(false),
-            HandoffDecision::Proceed(staged.clone())
-        );
-        // Pre-replacement non-LaunchFailed errors also preserve retry semantics even if the
-        // backend uses in-place replacement (handoff_unix_archive rolled back before launch).
-        win_fail.handoff_failed_with_replacement(UpdateError::Io("extract failed".into()), true);
-        assert!(!win_fail.is_installing());
-        assert!(!win_fail.is_replaced_in_place());
-        assert_eq!(win_fail.staged(), Some(&staged));
-        assert_eq!(win_fail.banner_view().phase, UpdatePhase::Failed);
-        // Manual retry check still starts a fresh worker on pre-replacement failure.
-        assert_eq!(
-            win_fail.request_manual_check(Duration::from_secs(20)),
-            ManualCheckAction::StartWorker
-        );
     }
 }
