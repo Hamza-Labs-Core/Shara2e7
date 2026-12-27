@@ -28,6 +28,7 @@ import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
+export struct OutlineRow { slide: int, line: int, level: int, words: string }
 export enum SectionAction { add, rename, remove, earlier, later, fold }
 export struct SectionHeader { name: string, count: int, folded: bool }
 
@@ -439,11 +440,126 @@ export component EditorWindow inherits Window {
     callback move-line(int, int, float);
     /// Choose more slides: up to this one, or this one too.
     callback mark(int, bool);
+    // 0 Normal, 1 Sorter, 2 Outline, 3 Notes, 4 Greyscale, 5 Black and white.
+    in property <int> deck-view;
+    callback switch-view(int);
+    callback grid-select(int, int);
+    callback drop-selection(int, int);
+    in property <int> mark-count;
+    in-out property <int> grid-cursor;
+    in-out property <int> range-start: -1;
+    out property <int> grid-columns: max(2, floor((keys.width - 28px) / 214px));
+    private property <int> drop-target: -1;
+    private property <length> grid-step: (keys.width - 28px) / root.grid-columns;
+    private property <length> row-step: root.grid-step * 9 / 16 + 32px;
+    in property <[OutlineRow]> outline-rows;
+    in property <int> active-line;
+    in-out property <int> line-number;
+    in-out property <string> line-text;
+    callback outline-action(string, string);
+    pure function view-label(mode: int) -> string {
+        if mode == 1 { return root.ui-rtl ? "فارز الشرائح" : "Slide Sorter"; }
+        if mode == 2 { return root.ui-rtl ? "المخطط التفصيلي" : "Outline"; }
+        if mode == 3 { return root.ui-rtl ? "صفحة الملاحظات" : "Notes Page"; }
+        if mode == 4 { return root.ui-rtl ? "تدرج الرمادي" : "Greyscale"; }
+        if mode == 5 { return root.ui-rtl ? "أبيض وأسود" : "Black and White"; }
+        if mode == 6 { return root.ui-rtl ? "الشريحة الرئيسية" : "Slide Master"; }
+        return root.ui-rtl ? "عادي" : "Normal";
+    }
+    public pure function view-digit(digit: string) -> int {
+        return digit == "1" || digit == "١" ? 0 : digit == "2" || digit == "٢" ? 1
+            : digit == "3" || digit == "٣" ? 2 : digit == "4" || digit == "٤" ? 3
+            : digit == "5" || digit == "٥" ? 4 : digit == "6" || digit == "٦" ? 5 : digit == "7" || digit == "٧" ? 6 : -1;
+    }
+    function change-view(mode: int) {
+        if root.locked || root.modal || root.presenting || ReadyShapes.mode != "" || !root.flush() { return; }
+        root.leave-text();
+        if root.finding { root.end-finding(); }
+        if root.painting { root.format(Command.stop-painter); }
+        // The master editor is a popup anchored to the Normal ribbon.
+        // Keep its command out of the deck and raster preview modes.
+        if mode == 6 {
+            if root.deck-view != 0 { root.switch-view(0); }
+            root.design-action("open", 0);
+            master-view.show();
+            return;
+        }
+        root.switch-view(mode);
+        keys.focus();
+        if mode == 2 { line-editor.focus-input(); }
+        if mode == 3 { page-editor.focus-input(); }
+        root.reveal-grid();
+        root.reveal-line();
+    }
+    function reveal-grid() {
+        if root.deck-view != 1 { return; }
+        let top = floor(root.grid-cursor / root.grid-columns) * root.row-step;
+        if top + sorter.content-y < 0px { sorter.content-y = -top; }
+        if top + root.row-step + sorter.content-y > sorter.height { sorter.content-y = min(0px, sorter.height - top - root.row-step); }
+    }
+    changed grid-cursor => { root.reveal-grid(); }
+    changed grid-columns => { root.reveal-grid(); }
+    function reveal-line() {
+        if root.deck-view != 2 { return; }
+        let top = root.active-line * 36px;
+        if top + lines.content-y < 0px { lines.content-y = -top; }
+        if top + 36px + lines.content-y > lines.height { lines.content-y = min(0px, lines.height - top - 36px); }
+    }
+    changed active-line => { root.reveal-line(); }
+    function pick-line(i: int) {
+        if i < 0 || i >= root.outline-rows.length { return; }
+        root.line-number = root.outline-rows[i].line;
+        root.navigate(root.outline-rows[i].slide);
+        line-editor.focus-input();
+    }
+    function edit-line(action: string) {
+        root.outline-action(action, "");
+        line-editor.focus-input();
+    }
+    function pick-tile(i: int, extend: bool, toggle: bool) {
+        if i < 0 || i >= root.count { return; }
+        keys.focus();
+        if extend {
+            if root.range-start < 0 || root.range-start >= root.count { root.range-start = root.current; }
+            root.grid-select(i, root.range-start);
+        } else {
+            root.range-start = -1;
+            if toggle { root.mark(i, false); } else { root.navigate(i); }
+        }
+        root.grid-cursor = i;
+    }
+    function grid-key(e: KeyEvent) -> bool {
+        let ctrl = e.modifiers.control || e.modifiers.meta;
+        let delta = e.text == Key.LeftArrow ? (root.ui-rtl ? 1 : -1)
+            : e.text == Key.RightArrow ? (root.ui-rtl ? -1 : 1)
+            : e.text == Key.UpArrow ? -root.grid-columns : e.text == Key.DownArrow ? root.grid-columns : 0;
+        if delta != 0 || e.text == Key.Home || e.text == Key.End {
+            if e.modifiers.alt && delta != 0 { root.run(delta < 0 ? Command.earlier : Command.later); return true; }
+            let dest = e.text == Key.Home ? 0 : e.text == Key.End ? root.count - 1 : clamp(root.grid-cursor + delta, 0, root.count - 1);
+            if ctrl && !e.modifiers.shift { root.grid-cursor = dest; }
+            else { root.pick-tile(dest, e.modifiers.shift, false); }
+            return true;
+        }
+        if e.text == " " { root.pick-tile(root.grid-cursor, e.modifiers.shift, ctrl); return true; }
+        if e.text == Key.Return { root.navigate(root.grid-cursor); root.change-view(0); return true; }
+        if e.text == Key.Delete { root.run(Command.remove-slide); return true; }
+        if ctrl {
+            let letter = Letters.key(e.text);
+            if letter == "a" { root.range-start = 0; root.grid-select(root.count - 1, 0); return true; }
+            if letter == "c" { root.copy-out(false); return true; }
+            if letter == "x" { root.copy-out(true); return true; }
+            if letter == "v" { root.paste-in(e.modifiers.shift); return true; }
+            if letter == "d" { root.run(Command.duplicate); return true; }
+        }
+        return false;
+    }
+
     pure callback marked(int) -> bool;
     /// Align to the slide instead of to each other.
     in-out property <bool> align-to-slide;
     callback crop-to(float, float, float, float);
     callback crop-pan(float, float);
+    callback end-nudge();
     callback nudge(float, float);
     callback describe(string);
     callback group-level(bool);
@@ -532,7 +648,7 @@ export component EditorWindow inherits Window {
     public function mark-notes(from: int, to: int) { notes-memo.mark(from, to); }
     public function start-finding(replacing: bool) {
         if root.update-installing || root.modal || root.presenting { return; }
-        if root.read-only { root.read-only-notice = true; return; }
+        if root.read-only && replacing { return; }
         root.inline-open = false; root.cropping = false; root.end-writing();
         root.finding = true;
         root.find-replacing = replacing;
@@ -642,6 +758,7 @@ export component EditorWindow inherits Window {
     out property <bool> editing-active:
         root.inline-open
         || inline-input.has-focus
+        || page-editor.has-focus || line-editor.has-focus
         || notes-memo.has-focus
         || target.has-focus
         || root.body-focused
@@ -878,6 +995,7 @@ export component EditorWindow inherits Window {
     in property <int> completed;
     callback draft(Geometry, string) -> int;
     callback finish(int);
+    callback text-input-focused() -> bool;
     callback flush() -> bool;
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
@@ -1675,7 +1793,7 @@ export component EditorWindow inherits Window {
         { id: 908, ar: "إدراج أيقونة: مخطط أعمدة", en: "Insert icon: Bar chart", keys: "" },
         { id: 909, ar: "إدراج أيقونة: علم", en: "Insert icon: Flag", keys: "" },
         { id: 911, ar: "نسخ التنسيق", en: "Copy formatting", keys: root.format-source ? "Ctrl+Shift+C" : "" },
-        { id: 912, ar: "لصق التنسيق", en: "Paste formatting", keys: root.has-format ? "Ctrl+Shift+V" : "" },
+        { id: 912, ar: "لصق التنسيق", en: "Paste formatting", keys: root.has-format && root.deck-view == 0 ? "Ctrl+Shift+V" : "" },
         { id: 913, ar: "نسخ التنسيق بالفرشاة", en: "Format Painter", keys: "" },
         { id: 914, ar: "تثبيت نسخ التنسيق", en: "Lock Format Painter", keys: "" },
         { id: 915, ar: "مسح كل التنسيق", en: "Clear all formatting", keys: "" },
@@ -1694,7 +1812,7 @@ export component EditorWindow inherits Window {
         { id: 55, ar: "لصق", en: "Paste", keys: "Ctrl+V" },
         { id: 56, ar: "نسخ", en: "Copy", keys: "Ctrl+C" },
         { id: 57, ar: "قص", en: "Cut", keys: "Ctrl+X" },
-        { id: 58, ar: "لصق بتصميم هذه الشريحة", en: "Paste in this slide's design", keys: !root.has-format ? "Ctrl+Shift+V" : "" },
+        { id: 58, ar: "لصق بتصميم هذه الشريحة", en: "Paste in this slide's design", keys: !root.has-format || root.deck-view != 0 ? "Ctrl+Shift+V" : "" },
         { id: 59, ar: "تكرار العناصر المحددة", en: "Duplicate selected objects", keys: "Ctrl+D" },
         { id: 60, ar: "تحديد كل العناصر", en: "Select all objects", keys: "Ctrl+A" },
         { id: 61, ar: "تجميع العناصر", en: "Group objects", keys: "Ctrl+G" },
@@ -1727,6 +1845,13 @@ export component EditorWindow inherits Window {
         { id: 144, ar: "لغة النص: العربية", en: "Text language: Arabic", keys: "" },
         { id: 145, ar: "تدقيق النص المحدد إملائيًا أو تركه", en: "Check or skip the spelling of the selected text", keys: "" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
+        { id: 921, ar: "عادي", en: "Normal", keys: "Ctrl+Alt+1" },
+        { id: 922, ar: "فارز الشرائح", en: "Slide Sorter", keys: "Ctrl+Alt+2" },
+        { id: 923, ar: "المخطط التفصيلي", en: "Outline", keys: "Ctrl+Alt+3" },
+        { id: 924, ar: "صفحة الملاحظات", en: "Notes Page", keys: "Ctrl+Alt+4" },
+        { id: 925, ar: "تدرج الرمادي", en: "Greyscale", keys: "Ctrl+Alt+5" },
+        { id: 926, ar: "أبيض وأسود", en: "Black and White", keys: "Ctrl+Alt+6" },
+        { id: 927, ar: "الشريحة الرئيسية", en: "Slide Master", keys: "Ctrl+Alt+7" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
     public function open-palette() { if !root.presenting && !root.modal { titlebar.open-palette(); } }
@@ -1741,6 +1866,8 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing || root.modal { return; }
+        if id >= 921 && id <= 927 { root.change-view(id - 921); return; }
+        if root.deck-view != 0 { root.change-view(0); }
         if id == 240 || id == 241 { root.open-chart(id == 240); }
         else if id == 911 { root.format(Command.copy-formatting); }
         else if id == 912 { root.format(Command.paste-formatting); }
@@ -1905,6 +2032,7 @@ export component EditorWindow inherits Window {
     }
     private property <length> thumbnail-step: min(112px, max(64px, film.height / 6 - 1px));
     changed current => {
+        root.grid-cursor = root.current;
         root.preserved-dismissed = false;
         root.note-anchor = 0; root.note-caret = 0;
         inline-open = false;
@@ -1930,12 +2058,17 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if e.text != Key.Shift && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.UpArrow && e.text != Key.DownArrow {
+                root.end-nudge();
+            }
             if root.chart-open && !root.update-installing {
                 if e.text == Key.Escape { root.finish-chart(false); return accept; }
                 if e.text == Key.Return && e.modifiers.control { root.finish-chart(true); return accept; }
                 return reject;
             }
             if ReadyShapes.mode != "" {
+                // Let the editor route history shortcuts even with a shape handle active.
+                if (e.modifiers.control || e.modifiers.meta) && (Letters.key(e.text) == "z" || Letters.key(e.text) == "y") { return reject; }
                 if e.text == Key.Escape { ReadyShapes.path-action("cancel", 0, 0); return accept; }
                 if e.text == Key.Return { ReadyShapes.path-action("done", 0, 0); return accept; }
                 if e.text == Key.Tab || e.text == Key.Backtab { ReadyShapes.path-action(e.modifiers.shift || e.text == Key.Backtab ? "prev" : "next", 0, 0); return accept; }
@@ -2126,14 +2259,74 @@ export component EditorWindow inherits Window {
                     if e.repeat && e.text == Key.Return && root.writing { return accept; }
                     return reject;
                 }
+                if e.modifiers.control && e.modifiers.alt && !e.modifiers.shift && !root.locked {
+                    let mode = root.view-digit(e.text);
+                    if mode >= 0 { root.change-view(mode); return accept; }
+                }
                 if update-banner.shown && ((e.text == Key.F6 && e.modifiers.shift)
                     || ((e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && Letters.key(e.text) == "u")) {
                     root.focus-update-banner();
                     return accept;
                 }
-                if !root.locked && (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && !e.modifiers.alt && Letters.key(e.text) == "m" {
-                    if !e.repeat { root.compose-comment("add", 0); }
-                    return accept;
+                // Handle shifted commands before the sorter's Ctrl+C and Ctrl+M.
+                if (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && !e.modifiers.alt {
+                    let letter = Letters.key(e.text);
+                    if !root.locked && letter == "m" {
+                        if !e.repeat {
+                            if root.deck-view != 0 { root.change-view(0); }
+                            root.compose-comment("add", 0);
+                        }
+                        return accept;
+                    }
+                    if letter == "c" || (root.ui-rtl && e.text == "}") {
+                        if !e.repeat {
+                            if root.deck-view == 0 && root.format-source { root.format(Command.copy-formatting); }
+                            else { root.request-pictures(true); }
+                        }
+                        return accept;
+                    }
+                    if letter == "v" && root.deck-view == 0 && root.has-format && !root.locked {
+                        if !e.repeat { root.format(Command.paste-formatting); }
+                        return accept;
+                    }
+                    if letter == "e" || e.text == "ُ" {
+                        if !e.repeat { root.request-pictures(false); }
+                        return accept;
+                    }
+                }
+                if e.text == Key.F5 && e.modifiers.control && e.modifiers.shift && !root.locked { root.palette-run(916); return accept; }
+                if root.deck-view != 0 {
+                    if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && Letters.key(e.text) == "m" && root.deck-view <= 2 {
+                        root.line-number = 0;
+                        root.run(Command.blank);
+                        if root.deck-view == 2 { line-editor.focus-input(); }
+                        return accept;
+                    }
+                    if e.text == Key.Escape { root.change-view(0); return accept; }
+                    if e.text == Key.PageUp || e.text == Key.PageDown {
+                        root.line-number = 0;
+                        root.navigate(clamp(root.current + (e.text == Key.PageUp ? -1 : 1), 0, root.count - 1));
+                        return accept;
+                    }
+                    if root.deck-view == 1 && root.grid-key(e) { return accept; }
+                    if root.deck-view == 2 {
+                        if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                            if e.modifiers.alt { root.edit-line(e.text == Key.UpArrow ? "up" : "down"); }
+                            else { root.pick-line(root.active-line + (e.text == Key.UpArrow ? -1 : 1)); }
+                            return accept;
+                        }
+                        if e.text == Key.Return { root.edit-line("insert"); return accept; }
+                        if e.text == Key.Tab || e.text == Key.Backtab {
+                            root.edit-line(e.text == Key.Backtab || e.modifiers.shift ? "promote" : "demote");
+                            return accept;
+                        }
+                    }
+                    if e.modifiers.control || e.modifiers.meta {
+                        let letter = Letters.key(e.text);
+                        if letter == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
+                        if letter == "z" || letter == "y" { root.action(letter == "y" || e.modifiers.shift ? Command.redo : Command.undo); return accept; }
+                    }
+                    return reject;
                 }
                 if root.comments-open && !root.locked {
                     if e.text == Key.Escape { root.close-comments(); return accept; }
@@ -2181,7 +2374,6 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.text == Key.F12 { root.save(false); return accept; }
-                if e.text == Key.F5 && e.modifiers.control && e.modifiers.shift && !root.locked { root.open-motion(); return accept; }
                 if e.text == Key.F5 && e.modifiers.control && !root.locked { root.load-show(); setup.show(); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 // As in PowerPoint.
@@ -2192,23 +2384,6 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.modifiers.control || e.modifiers.meta {
-                    if e.modifiers.shift && !e.modifiers.alt {
-                        if Letters.key(e.text) == "c" || (root.ui-rtl && e.text == "}") {
-                            if !e.repeat {
-                                if root.format-source { root.format(Command.copy-formatting); }
-                                else { root.request-pictures(true); }
-                            }
-                            return accept;
-                        }
-                        if Letters.key(e.text) == "v" && root.has-format && !root.locked {
-                            if !e.repeat { root.format(Command.paste-formatting); }
-                            return accept;
-                        }
-                        if Letters.key(e.text) == "e" || e.text == "ُ" {
-                            if !e.repeat { root.request-pictures(false); }
-                            return accept;
-                        }
-                    }
                     if e.modifiers.shift && !e.modifiers.alt && Letters.key(e.text) == "h" {
                         if !e.repeat { root.open-footers(); }
                         return accept;
@@ -2217,9 +2392,15 @@ export component EditorWindow inherits Window {
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
+                    let letter = Letters.key(e.text);
+                    if letter == "z" || letter == "y" {
+                        // Only standalone fields own their typing history. Inline edits
+                        // and formatting share the presentation's undo stack.
+                        if !inline-input.has-focus && root.text-input-focused() { return reject; }
+                        root.run-here(letter == "y" || e.modifiers.shift ? Command.redo : Command.undo);
+                        return accept;
+                    }
                     if Letters.key(e.text) == "p" { root.request-print(false); return accept; }
-                    if Letters.key(e.text) == "z" { root.run-here(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                    if Letters.key(e.text) == "y" { root.run-here(Command.redo); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
                         if Letters.key(e.text) == "f" { root.start-finding(false); return accept; }
                         if Letters.key(e.text) == "h" { root.start-finding(true); return accept; }
@@ -2241,6 +2422,7 @@ export component EditorWindow inherits Window {
             }
             key-pressed(e) => {
                 if root.update-installing || root.modal { return reject; }
+                if root.deck-view != 0 { return reject; }
                 if e.text == Key.Delete && !root.comments-open && root.selection.active { root.run(Command.remove-element); return accept; }
                 if e.text == Key.F3 && e.modifiers.shift && root.formattable {
                     if root.selection.cased { root.format(Command.next-case); }
@@ -2320,6 +2502,7 @@ export component EditorWindow inherits Window {
             }
 
             main := Rectangle {
+                visible: root.deck-view == 0;
                 x: 0px; width: parent.width;
                 y: 0px; height: parent.height;
                 Rectangle { height: root.ribbon-height; y: 0px; background: Tokens.surface; }
@@ -2725,7 +2908,7 @@ export component EditorWindow inherits Window {
                                     trigger => { root.apply-to-selection(false, preset-layout.current-index); }
                                 }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "الشريحة الرئيسية" : "Slide Master";
-                                    trigger => { layouts.close(); root.leave-text(); root.design-action("open", 0); master-view.show(); }
+                                    trigger => { layouts.close(); root.change-view(6); }
                                 }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
@@ -2741,7 +2924,7 @@ export component EditorWindow inherits Window {
                         active: root.comments-open; enabled: !root.locked;
                         trigger => { if root.comments-open { root.close-comments(); } else { root.compose-comment("add", 0); } }
                     }
-                    IconButton { size: 32px; icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.locked; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
+                    IconButton { size: 32px; icon: SlideIcons.find; text: root.ui-rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; checked: root.finding; enabled: !root.update-installing; clicked => { if root.finding { root.end-finding(); } else { root.start-finding(false); } } }
                     IconButton { size: 32px; icon: MailIcons.print; text: root.ui-rtl ? "طباعة" : "Print"; enabled: !root.update-installing; clicked => { root.request-print(false); } }
                     spelling-button := IconButton { size: 32px; icon: SlideIcons.spelling; text: root.ui-rtl ? "الإملاء واللغة" : "Spelling and language"; enabled: !root.locked; clicked => { inline-input.tell(); spellings.show(); } }
                     spellings := PopupWindow {
@@ -3039,6 +3222,7 @@ export component EditorWindow inherits Window {
                                     property <bool> also;
                                     enabled: !root.update-installing;
                                     pointer-event(e) => {
+                                        if e.kind == PointerEventKind.down { root.end-nudge(); }
                                         if e.kind == PointerEventKind.down { range = e.modifiers.shift; also = e.modifiers.control || e.modifiers.meta; }
                                     }
                                     clicked => {
@@ -3112,7 +3296,7 @@ export component EditorWindow inherits Window {
                                 value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing;
                                 edited(t) => { root.notes-changed(t); }
                                 note-keys: true;
-                                mark-notes: !root.presenting && !root.locked;
+                                mark-notes: root.deck-view == 0 && !root.presenting && !root.locked;
                                 placed(start, end) => { root.note-anchor = start; root.note-caret = end; }
                                 note-format(key, start, end) => { root.format-notes(key, start, end); }
                             }
@@ -3125,7 +3309,8 @@ export component EditorWindow inherits Window {
                         query <=> root.find-text; with <=> root.replace-text;
                         match-case <=> root.find-case; whole-words <=> root.find-words; exact <=> root.find-exact;
                         replacing <=> root.find-replacing;
-                        enabled: !root.locked && root.finding;
+                        enabled: !root.update-installing && root.finding;
+                        can-replace: !root.read-only;
                         count: root.found-count; at: root.found-at; in-notes: root.found-in-notes; replaced: root.replaced;
                         source: root.found-source; skipped: root.skipped;
                         search => { root.find(self.query); }
@@ -3328,6 +3513,7 @@ export component EditorWindow inherits Window {
                             property <float> rx: (local-x * cosine + local-y * sine);
                             property <float> ry: (local-y * cosine - local-x * sine);
                             pointer-event(e) => {
+                                if e.kind == PointerEventKind.down { root.end-nudge(); }
                                 if root.update-installing { moving = false; hx = 0; hy = 0; self.lining.which = 0; guide = -1; yellow = -1; return; }
                                 loose = e.modifiers.alt;
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !root.cropping
@@ -3673,6 +3859,7 @@ export component EditorWindow inherits Window {
                             y: outline.y + (outline.height - self.height) / 2;
                             mouse-cursor: text;
                             pointer-event(e) => {
+                                if e.kind == PointerEventKind.down { root.end-nudge(); }
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     root.write-to(self.x + self.mouse-x - slide.x, self.y + self.mouse-y - slide.y, stage.unit, e.modifiers.shift ? 1 : 0);
                                 }
@@ -3738,6 +3925,7 @@ export component EditorWindow inherits Window {
                                 property <float> px-slide: (self.mouse-x - slide.x) / stage.unit;
                                 property <float> py-slide: (self.mouse-y - slide.y) / stage.unit;
                                 pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down { root.end-nudge(); }
                                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { ReadyShapes.path-action("down", self.px-slide, self.py-slide); }
                                     if e.kind == PointerEventKind.up { ReadyShapes.path-action("up", self.px-slide, self.py-slide); }
                                 }
@@ -4430,8 +4618,13 @@ export component EditorWindow inherits Window {
                         font-size: 13px; color: Tokens.ink-body;
                     }
                     Dot {}
-                    Text { text: root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "يجري تجهيز العرض للتعديل…" : "Preparing for editing…")
-                        : root.read-only ? (root.ui-rtl ? "للقراءة فقط" : "Read only") : root.ui-rtl ? "وضع التحرير RTL" : "Editing LTR"; font-size: 13px; color: Tokens.ink-body; }
+                    Text {
+                        accessible-role: button;
+                        accessible-label: root.read-only ? self.text : root.view-label(1);
+                        accessible-action-default => { root.change-view(1); }
+                        TouchArea { enabled: !root.locked; clicked => { root.change-view(1); } }
+                        text: root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "يجري تجهيز العرض للتعديل…" : "Preparing for editing…")
+                        : root.read-only ? (root.ui-rtl ? "للقراءة فقط" : "Read only") : root.view-label(1); font-size: 13px; color: Tokens.ink-body; }
                     StateIcon { state: StateKind.custom; icon: root.ui-rtl ? FormatIcons.paragraph-rtl : FormatIcons.paragraph-ltr; color: Tokens.ink-muted;
                         text: root.ui-rtl ? "الواجهة: العربية، من اليمين إلى اليسار" : "Interface: English, left to right"; }
                     Rectangle { horizontal-stretch: 1; }
@@ -4448,6 +4641,145 @@ export component EditorWindow inherits Window {
                     IconButton { size: 27px; icon: AppIcons.info; text: root.ui-rtl ? "حول شرائح" : "About Shara2e7"; enabled: !root.update-installing; clicked => { root.about-open = true; keys.focus(); } }
                 }
                 Rectangle { y: parent.height - 32px; height: 1px; background: Tokens.border-stage; }
+            }
+            Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                visible: root.deck-view != 0;
+                background: Tokens.canvas;
+                Rectangle { height: 48px; background: Tokens.surface; }
+                Strip {
+                    height: 48px; inset: 12px; gap: 6px;
+                    for n in 7: Tool {
+                        label: root.view-label(n); active: root.deck-view == n;
+                        tip: self.label + "  Ctrl+Alt+" + (n + 1);
+                        trigger => { root.change-view(n); }
+                    }
+                }
+                Strip {
+                    y: 50px; height: 40px; inset: 12px; gap: 6px;
+                    if root.deck-view == 1: Tool { label: root.ui-rtl ? "قص" : "Cut"; trigger => { root.copy-out(true); } }
+                    if root.deck-view == 1: Tool { label: root.ui-rtl ? "نسخ" : "Copy"; trigger => { root.copy-out(false); } }
+                    if root.deck-view == 1: Tool { label: root.ui-rtl ? "لصق" : "Paste"; trigger => { root.paste-in(false); } }
+                    if root.deck-view == 1: Tool { label: root.ui-rtl ? "تكرار" : "Duplicate"; trigger => { root.run(Command.duplicate); } }
+                    if root.deck-view == 1: Tool { label: root.ui-rtl ? "حذف" : "Delete"; trigger => { root.run(Command.remove-slide); } }
+                    if root.deck-view == 2: Tool { details: "Ctrl+M"; label: root.ui-rtl ? "شريحة جديدة" : "New slide"; trigger => { root.line-number = 0; root.run(Command.blank); line-editor.focus-input(); } }
+                    if root.deck-view == 2: Tool { label: root.ui-rtl ? "نقطة جديدة" : "Add bullet"; trigger => { root.edit-line("insert"); } }
+                    if root.deck-view == 2: Tool { label: root.ui-rtl ? "ترقية" : "Promote"; enabled: root.line-number > 0; trigger => { root.edit-line("promote"); } }
+                    if root.deck-view == 2: Tool { label: root.ui-rtl ? "تخفيض" : "Demote"; enabled: root.line-number > 0; trigger => { root.edit-line("demote"); } }
+                    if root.deck-view == 2: Tool { label: root.ui-rtl ? "لأعلى" : "Move up"; trigger => { root.edit-line("up"); } }
+                    if root.deck-view == 2: Tool { label: root.ui-rtl ? "لأسفل" : "Move down"; trigger => { root.edit-line("down"); } }
+                    if root.deck-view == 2: Tool { label: root.ui-rtl ? "حذف النقطة" : "Remove bullet"; enabled: root.line-number > 0; trigger => { root.edit-line("remove"); } }
+                    if root.deck-view >= 3: Tool { label: root.ui-rtl ? "السابقة" : "Previous"; enabled: root.current > 0; trigger => { root.navigate(root.current - 1); } }
+                    if root.deck-view >= 3: Tool { label: root.ui-rtl ? "التالية" : "Next"; enabled: root.current + 1 < root.count; trigger => { root.navigate(root.current + 1); } }
+                }
+                sorter := ListView {
+                    visible: root.deck-view == 1;
+                    x: 6px; y: 96px; width: parent.width - 12px; height: parent.height - 136px;
+                    for r in (root.deck-view == 1 ? ceil(root.count / root.grid-columns) : 0): Rectangle {
+                        height: root.row-step;
+                        for col in root.grid-columns: Rectangle {
+                            property <int> number: r * root.grid-columns + col;
+                            property <bool> picked: number < root.count && (root.current == number || root.marked(number));
+                            visible: number < root.count;
+                            x: (root.ui-rtl ? root.grid-columns - 1 - col : col) * root.grid-step + 5px;
+                            y: 5px; width: root.grid-step - 10px; height: root.row-step - 10px;
+                            border-radius: 6px;
+                            border-color: root.grid-cursor == number ? Tokens.focus : picked ? Tokens.accent : Tokens.border-card;
+                            border-width: root.grid-cursor == number ? 3px : picked ? 2px : 1px;
+                            background: root.drop-target == number ? Tokens.accent : picked ? Tokens.accent-soft : tile.has-hover ? Tokens.control : Tokens.surface;
+                            accessible-role: button;
+                            accessible-label: (root.ui-rtl ? "الشريحة " : "Slide ") + number-label.text + (picked ? (root.ui-rtl ? "، محددة" : ", selected") : "");
+                            accessible-action-default => { root.pick-tile(number, false, false); }
+                            Image {
+                                x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 32px;
+                                source: number == root.current && root.frame.width > 0 ? root.shown-frame : root.thumbnail(number);
+                                image-fit: contain; opacity: root.hidden(number) ? 0.45 : 1;
+                            }
+                            number-label := Text { text: number + 1; y: parent.height - 25px; height: 22px; horizontal-alignment: center; color: Tokens.ink; }
+                            tile := TouchArea {
+                                property <bool> extend;
+                                property <bool> toggle;
+                                property <int> drop-column: col + (root.ui-rtl ? -1 : 1) * floor((self.mouse-x + 5px) / root.grid-step);
+                                property <int> drop-index: (r + floor((self.mouse-y + 5px) / root.row-step)) * root.grid-columns + drop-column;
+                                property <bool> valid: drop-column >= 0 && drop-column < root.grid-columns && drop-index >= 0 && drop-index < root.count;
+                                moved => { if self.pressed { root.drop-target = self.valid && self.drop-index != number ? self.drop-index : -1; } }
+                                pointer-event(e) => {
+                                    if e.kind != PointerEventKind.down { root.drop-target = -1; }
+                                    if e.kind == PointerEventKind.down {
+                                        extend = e.modifiers.shift;
+                                        toggle = e.modifiers.control || e.modifiers.meta;
+                                    }
+                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                        let dest = self.drop-index;
+                                        if self.valid {
+                                            if dest == number { root.pick-tile(number, extend, toggle); }
+                                            else { keys.focus(); root.range-start = -1; root.drop-selection(number, dest); root.grid-cursor = root.current; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                lines := ListView {
+                    visible: root.deck-view == 2;
+                    x: root.ui-rtl ? parent.width - self.width - 12px : 12px;
+                    y: 96px; width: parent.width * 0.48; height: parent.height - 136px;
+                    for entry[i] in root.outline-rows: Rectangle {
+                        height: 36px;
+                        background: i == root.active-line ? Tokens.accent-soft : Tokens.panel;
+                        accessible-role: button;
+                        accessible-label: line-label.text;
+                        accessible-action-default => { root.pick-line(i); }
+                        line-label := Text {
+                            x: root.ui-rtl ? 8px : 8px + entry.level * 14px;
+                            width: parent.width - 16px - entry.level * 14px;
+                            horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: center;
+                            text: (entry.level == 0 ? (entry.slide + 1) + ". " : "• ") + entry.words;
+                            font-weight: entry.level == 0 ? 700 : 400; color: Tokens.ink; overflow: elide;
+                        }
+                        TouchArea { clicked => { root.pick-line(i); } }
+                    }
+                }
+                Rectangle {
+                    visible: root.deck-view == 2;
+                    x: root.ui-rtl ? 12px : parent.width - self.width - 12px;
+                    y: 96px; width: parent.width * 0.47; height: parent.height - 136px;
+                    Image { source: root.shown-frame; height: parent.height - 126px; image-fit: contain; }
+                    Text { y: parent.height - 120px; height: 28px; color: Tokens.ink; text: line-editor.name; }
+                    line-editor := Memo {
+                        y: parent.height - 90px; height: 90px;
+                        name: root.line-number == 0 ? (root.ui-rtl ? "عنوان الشريحة" : "Slide title") : (root.ui-rtl ? "نص النقطة" : "Bullet text");
+                        rtl: root.ui-rtl; value <=> root.line-text; enabled: !root.locked;
+                        edited(t) => { root.outline-action("text", t); }
+                    }
+                }
+                Rectangle {
+                    visible: root.deck-view == 3;
+                    y: 96px; height: parent.height - 136px; width: min(parent.width - 32px, self.height * 0.78);
+                    x: (parent.width - self.width) / 2; background: white;
+                    Image { x: 16px; y: 16px; width: parent.width - 32px; height: parent.height * 0.47; image-fit: contain; source: root.frame; }
+                    Text { x: 16px; y: parent.height * 0.5 + 6px; height: 26px; width: parent.width - 32px; text: page-editor.name; color: #222; }
+                    page-editor := Memo {
+                        x: 16px; y: parent.height * 0.5 + 36px; width: parent.width - 32px; height: parent.height * 0.5 - 52px;
+                        name: root.ui-rtl ? "ملاحظات صفحة المتحدث" : "Notes page speaker notes";
+                        rtl: root.ui-rtl; value <=> root.notes; enabled: !root.locked; edited(t) => { root.notes-changed(t); }
+                        note-keys: true; note-format(key, start, end) => { root.format-notes(key, start, end); }
+                    }
+                }
+                if root.deck-view >= 4: Image {
+                    x: 16px; y: 96px; width: parent.width - 32px; height: parent.height - 136px;
+                    image-fit: contain; source: root.frame;
+                }
+                Text {
+                    y: parent.height - 36px; height: 32px;
+                    horizontal-alignment: center; vertical-alignment: center; color: Tokens.ink;
+                    accessible-role: text; accessible-live-region: polite; accessible-label: self.text;
+                    text: root.error != "" ? root.error : root.view-label(root.deck-view) + " · " +
+                        (root.ui-rtl ? "الشريحة " : "Slide ") + ((root.deck-view == 1 ? root.grid-cursor : root.current) + 1) + " / " + root.count
+                        + (root.deck-view == 1 ? (root.ui-rtl ? " · المحددة " : " · Selected ") + root.mark-count : "")
+                        + (root.deck-view == 2 && root.outline-rows.length > 0 ? (root.ui-rtl ? " · المستوى " : " · Level ") + root.outline-rows[root.active-line].level : "");
+                }
             }
             Rectangle {
                 y: 0px; height: parent.height;

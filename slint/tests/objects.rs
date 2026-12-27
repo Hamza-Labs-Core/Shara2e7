@@ -253,7 +253,11 @@ fn guides_of_the_user_with_the_pointer_and_the_keyboard() {
     press(&ui, &[Key::Delete.into()]);
     assert_eq!(guides(&ui), [(true, 547.)]);
     ctrl(&ui, "z");
-    assert_eq!(guides(&ui).len(), 2);
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
+    ctrl(&ui, "y");
+    assert_eq!(guides(&ui), [(true, 547.)]);
+    ctrl(&ui, "z");
+    assert_eq!(guides(&ui), [(true, 547.), (false, 278.)]);
     // The third one has the keyboard when an undo takes it away.
     ui.invoke_palette_run(136);
     ctrl(&ui, "z");
@@ -711,4 +715,251 @@ fn keyboard_and_inspector_describe_one_group_or_object() {
     ui.invoke_hit(150., 130.);
     assert_eq!(ui.get_object_name(), "A");
     assert_eq!(ui.get_description(), "١٢ سفينة");
+}
+
+fn deck_view(ui: &EditorWindow, digit: &str) {
+    press(ui, &[Key::Control.into(), Key::Alt.into(), digit.into()]);
+}
+
+#[test]
+fn sorter_keyboard_selection_and_clipboard_between_windows() {
+    let memory = Memory::default();
+    let ui = window(&memory);
+    for _ in 0..8 {
+        ui.invoke_action(Command::Blank);
+    }
+    ui.invoke_navigate(0);
+    deck_view(&ui, "2");
+    assert_eq!(ui.get_deck_view(), 1);
+    let columns = ui.get_grid_columns();
+    assert!(columns >= 2);
+    press(&ui, &[Key::DownArrow.into()]);
+    assert_eq!(ui.get_current(), columns);
+    press(&ui, &[Key::Home.into()]);
+    press(&ui, &[Key::Shift.into(), Key::RightArrow.into()]);
+    press(&ui, &[Key::Shift.into(), Key::RightArrow.into()]);
+    assert_eq!(ui.get_mark_count(), 3);
+    press(&ui, &[Key::Shift.into(), Key::LeftArrow.into()]);
+    assert_eq!(ui.get_mark_count(), 2);
+    ctrl(&ui, "c");
+    let other = window(&memory);
+    deck_view(&other, "2");
+    ctrl(&other, "v");
+    assert_eq!(other.get_count(), 3);
+    assert_eq!(other.get_mark_count(), 2);
+    ctrl(&other, "d");
+    assert_eq!(other.get_count(), 5);
+    press(&other, &[Key::Delete.into()]);
+    assert_eq!(other.get_count(), 3);
+    ctrl(&ui, "x");
+    assert_eq!(ui.get_count(), 7);
+    ctrl(&ui, "z");
+    assert_eq!(ui.get_count(), 9);
+    ctrl(&ui, "a");
+    assert_eq!(ui.get_mark_count(), 9);
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(ui.get_deck_view(), 0);
+}
+
+#[test]
+fn arabic_sorter_moves_left_and_announces_selection() {
+    let ui = window(&Memory::default());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.set_ui_rtl(true);
+    // Synthetic Windows events lack text_without_modifiers. Slint interprets
+    // Ctrl+Alt with non-ASCII text as AltGr and strips the modifiers there.
+    // Exercise the digit mapping independently of that backend heuristic.
+    for (mode, digit) in "١٢٣٤٥٦٧".chars().enumerate() {
+        assert_eq!(ui.invoke_view_digit(digit.to_string().into()), mode as i32);
+    }
+    press(&ui, &["٢".into()]);
+    assert_eq!(
+        ui.get_deck_view(),
+        0,
+        "typing a digit alone must not switch views"
+    );
+    deck_view(&ui, if cfg!(windows) { "2" } else { "٢" });
+    assert_eq!(ui.get_deck_view(), 1);
+    assert!(ui.get_canvas_has_focus());
+    press(&ui, &[Key::LeftArrow.into()]);
+    assert_eq!(ui.get_current(), 1);
+    press(&ui, &[Key::RightArrow.into()]);
+    assert_eq!(ui.get_current(), 0);
+    press(&ui, &[Key::LeftArrow.into()]);
+    assert_eq!(ui.get_current(), 1);
+    press(&ui, &[Key::Control.into(), Key::LeftArrow.into()]);
+    assert_eq!(ui.get_grid_cursor(), 2);
+    ctrl(&ui, " ");
+    assert_eq!(ui.get_mark_count(), 2);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "فارز الشرائح · الشريحة 3 / 3 · المحددة 2")
+            .any(|e| e.size().width > 0.)
+    );
+    ui.invoke_drop_selection(2, 0);
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_mark_count(), 2);
+}
+
+#[test]
+fn outline_keyboard_and_notes_share_the_active_slide() {
+    let ui = window(&Memory::default());
+    deck_view(&ui, "3");
+    assert_eq!(ui.get_deck_view(), 2);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Slide title").any(|e| e.size().width > 0.)
+    );
+    press(&ui, &["A".into()]);
+    press(&ui, &[Key::Return.into()]);
+    press(&ui, &["B".into()]);
+    press(&ui, &[Key::Tab.into()]);
+    let rows = ui.get_outline_rows();
+    assert_eq!(rows.row_data(0).unwrap().words, "A");
+    let bullet = rows.row_data(1).unwrap();
+    assert_eq!(bullet.words, "B");
+    assert_eq!(bullet.level, 2);
+    press(&ui, &[Key::Shift.into(), Key::Tab.into()]);
+    assert_eq!(ui.get_outline_rows().row_data(1).unwrap().level, 1);
+    deck_view(&ui, "4");
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Notes page speaker notes")
+            .any(|e| e.size().width > 0.)
+    );
+    press(&ui, &["N".into()]);
+    assert_eq!(ui.get_notes(), "N");
+    for mode in 4..=5 {
+        deck_view(&ui, &(mode + 1).to_string());
+        assert_eq!(ui.get_deck_view(), mode);
+    }
+    deck_view(&ui, "1");
+    assert_eq!(ui.get_deck_view(), 0);
+    assert_eq!(ui.get_notes(), "N");
+    deck_view(&ui, "3");
+    assert_eq!(ui.get_line_text(), "A");
+}
+
+#[test]
+fn sorter_tiles_mirror_and_drag_moves_the_selected_slides() {
+    let ui = window(&Memory::default());
+    ui.invoke_notes_changed("A".into());
+    for note in ["B", "C", "D"] {
+        ui.invoke_action(Command::Blank);
+        ui.invoke_notes_changed(note.into());
+    }
+    ui.invoke_navigate(0);
+    deck_view(&ui, "2");
+    let center = |label: &str| {
+        let tile = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|e| e.size().width > 0.)
+            .unwrap();
+        let pos = tile.absolute_position();
+        let size = tile.size();
+        LogicalPosition::new(pos.x + size.width / 2., pos.y + size.height / 2.)
+    };
+    assert!(center("Slide 1, selected").x < center("Slide 2").x);
+    ui.set_ui_rtl(true);
+    press(&ui, &[Key::Shift.into(), Key::LeftArrow.into()]);
+    let start = center("الشريحة 1، محددة");
+    let end = center("الشريحة 4");
+    assert!(start.x > end.x);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position: start },
+        WindowEvent::PointerPressed {
+            position: start,
+            button,
+        },
+        WindowEvent::PointerMoved { position: end },
+        WindowEvent::PointerReleased {
+            position: end,
+            button,
+        },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_mark_count(), 2);
+    for (i, note) in ["C", "D", "A", "B"].into_iter().enumerate() {
+        ui.invoke_navigate(i as i32);
+        assert_eq!(ui.get_notes(), note);
+    }
+}
+
+#[test]
+fn shifted_commands_take_precedence_in_sorter() {
+    let ui = window(&Memory::default());
+    deck_view(&ui, "2");
+    let shifted = |key: &str| press(&ui, &[Key::Control.into(), Key::Shift.into(), key.into()]);
+    let copied = Rc::new(std::cell::Cell::new(false));
+    let signal = copied.clone();
+    ui.on_copy_picture(move || signal.set(true));
+    shifted("c");
+    assert!(copied.get());
+    assert_eq!(ui.get_deck_view(), 1);
+    shifted("e");
+    assert!(ui.get_pictures_open());
+    press(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_pictures_open());
+    assert_eq!(ui.get_deck_view(), 1);
+    shifted("m");
+    assert_eq!(ui.get_count(), 1);
+    assert_eq!(ui.get_deck_view(), 0);
+    assert!(ui.get_comments_open());
+}
+
+#[test]
+fn master_shortcut_leaves_outline_before_opening_the_popup() {
+    let ui = window(&Memory::default());
+    let opened = Rc::new(std::cell::Cell::new(false));
+    let signal = opened.clone();
+    let weak = ui.as_weak();
+    ui.on_design_action(move |command, _| {
+        if command == "open" {
+            assert_eq!(weak.upgrade().unwrap().get_deck_view(), 0);
+            signal.set(true);
+        }
+    });
+    deck_view(&ui, "3");
+    assert_eq!(ui.get_deck_view(), 2);
+    deck_view(&ui, "7");
+    assert!(opened.get());
+    assert_eq!(ui.get_deck_view(), 0);
+}
+
+#[test]
+fn painter_and_view_palette_commands_are_independent() {
+    let ui = window(&Memory::default());
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_palette_run(913);
+    assert!(ui.get_painting());
+    assert_eq!(ui.get_deck_view(), 0);
+    ui.invoke_palette_run(922);
+    assert_eq!(ui.get_deck_view(), 1);
+    assert!(!ui.get_painting());
+    ui.invoke_palette_run(923);
+    assert_eq!(ui.get_deck_view(), 2);
+    ui.invoke_palette_run(921);
+    assert_eq!(ui.get_deck_view(), 0);
+}
+
+#[test]
+fn sorter_selection_reaches_the_layout_command_in_normal_view() {
+    let ui = window(&Memory::default());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    deck_view(&ui, "2");
+    press(&ui, &[Key::Shift.into(), Key::RightArrow.into()]);
+    deck_view(&ui, "1");
+    assert!(ui.invoke_marked(0) && ui.invoke_marked(1) && !ui.invoke_marked(2));
+    ui.invoke_apply_layout(false, 1);
+    assert_eq!(
+        ui.get_error().as_str(),
+        "Layout applied to the selected slides."
+    );
+    deck_view(&ui, "2");
+    assert_eq!(ui.get_mark_count(), 2);
+    press(&ui, &[Key::Return.into()]);
+    assert!(!ui.invoke_marked(0));
 }

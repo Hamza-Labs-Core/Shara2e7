@@ -124,7 +124,12 @@ impl State {
             }
             _ => bail!("unknown comment action"),
         };
+        // Comment buttons can leave the keyboard in the previous draft.
+        // Once it is cleared, undo belongs to the action just completed.
         ui.set_comment_draft("".into());
+        if command != "pin" {
+            ui.invoke_focus_canvas();
+        }
         ui.set_comment_mode("add".into());
         ui.set_comment_notice((if ui.get_ui_rtl() { ar } else { en }).into());
         Ok(())

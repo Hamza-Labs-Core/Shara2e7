@@ -222,6 +222,14 @@ impl EditableSlide {
 impl DeckSession {
     /// Make several edits one undo step. When one of them fails, none stays.
     pub fn together<T>(&mut self, edits: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.batch(false, edits)
+    }
+
+    fn batch<T>(
+        &mut self,
+        continuing: bool,
+        edits: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         if self.importing {
             return edits(self);
         }
@@ -269,7 +277,12 @@ impl DeckSession {
         if done.is_ok()
             && (resized != dimensions || edited != self.slides || lines != self.guides.lines)
         {
-            self.push_undo();
+            if continuing && self.is_dirty() && self.redo.is_empty() && self.can_undo() {
+                // Keep the snapshot before the first key, but invalidate previews.
+                self.revision = self.alloc_revision();
+            } else {
+                self.push_undo();
+            }
             (self.width, self.height) = resized;
             self.slides = edited;
             self.guides.lines = lines;
@@ -311,11 +324,23 @@ impl DeckSession {
     }
 
     pub fn move_elements(&mut self, index: usize, ids: &[u64], dx: f32, dy: f32) -> Result<()> {
+        self.nudge_elements(index, ids, dx, dy, None)
+    }
+
+    /// Continue a keyboard move only at the revision left by the preceding key.
+    pub fn nudge_elements(
+        &mut self,
+        index: usize,
+        ids: &[u64],
+        dx: f32,
+        dy: f32,
+        previous: Option<u64>,
+    ) -> Result<()> {
         let ids = self.chosen(index, ids)?.whole(ids);
         if (dx, dy) == (0., 0.) {
             return Ok(());
         }
-        self.together(|s| {
+        self.batch(previous == Some(self.revision), |s| {
             ids.iter()
                 .try_for_each(|id| s.move_element(index, *id, dx, dy))
         })
@@ -667,6 +692,37 @@ impl DeckSession {
             }
             Ok(())
         })
+    }
+
+    /// Drop an ordered selection on a slide. Moving forward places the
+    /// block after the target, moving backward places it before the target.
+    pub fn drop_slides(&mut self, indices: &[usize], target: usize) -> Result<usize> {
+        let first = *indices.first().context("nothing chosen")?;
+        ensure!(
+            target < self.slide_count()
+                && indices.last().is_some_and(|i| *i < self.slide_count())
+                && indices.windows(2).all(|pair| pair[0] < pair[1]),
+            "invalid slide selection"
+        );
+        if indices.contains(&target) {
+            return Ok(first);
+        }
+        let at = target - indices.partition_point(|i| *i < target) + usize::from(first < target);
+        self.push_undo();
+        let mut block = Vec::with_capacity(indices.len());
+        let mut rest = Vec::with_capacity(self.slides.len());
+        for (i, mut slide) in self.slides.drain(..).enumerate() {
+            if indices.get(block.len()) == Some(&i) {
+                slide.moved = true;
+                block.push(slide);
+            } else {
+                rest.push(slide);
+            }
+        }
+        rest.splice(at..at, block);
+        self.slides = rest;
+        self.refresh_fields();
+        Ok(at)
     }
 
     /// Move slides one place earlier or later. They stop at the end of the

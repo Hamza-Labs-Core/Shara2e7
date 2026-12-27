@@ -243,20 +243,14 @@ pub fn type_text(
     tail.runs.drain(..at);
     // When a whole line goes, the one after it stays as it is.
     if first != last && from == 0 && typed.new.is_empty() {
-        head = TextParagraph {
-            runs: vec![],
-            ..tail.clone()
-        };
+        head = tail.without_runs();
     }
 
     let mut new = lines[..first].to_vec();
     let mut now = head;
     for (i, piece) in typed.new.split('\n').enumerate() {
         if i > 0 {
-            let next = TextParagraph {
-                runs: vec![],
-                ..now.clone()
-            };
+            let next = now.without_runs();
             new.push(std::mem::replace(&mut now, next));
         }
         if !piece.is_empty() {

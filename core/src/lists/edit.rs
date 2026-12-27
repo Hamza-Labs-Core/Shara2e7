@@ -11,6 +11,9 @@ fn size(line: &TextParagraph) -> f32 {
 
 fn set(line: &mut TextParagraph, mark: Mark) {
     let size = size(line);
+    if line.list.mark() != mark {
+        line.bullet_font = None;
+    }
     line.list.set(mark, size);
 }
 

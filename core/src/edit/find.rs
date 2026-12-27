@@ -16,6 +16,8 @@ pub enum Spot {
     /// In a table: its id, row and column.
     Cell(u64, usize, usize),
     ReadOnly(u64, crate::find::Source),
+    /// Index in the rendered slide’s marks, without an editable object.
+    Rendered(usize),
     Notes,
 }
 
@@ -93,6 +95,36 @@ fn swap(paragraph: &mut TextParagraph, range: &Range<usize>, with: &str) {
 /// What is typed in one line goes into one paragraph.
 fn one_line(text: &str) -> String {
     text.replace(['\r', '\n', '\u{b}'], " ")
+}
+
+impl crate::Deck {
+    /// Search the slides as drawn, including those that cannot be imported.
+    pub fn find(&self, find: &Find) -> Vec<Found> {
+        let Some(needle) = Needle::new(find) else {
+            return vec![];
+        };
+        let mut found = Vec::new();
+        for slide in 0..self.len() {
+            let Some(page) = self.slide(slide) else {
+                continue;
+            };
+            for (index, mark) in page.marks(find).into_iter().enumerate() {
+                found.push(Found {
+                    slide,
+                    spot: Spot::Rendered(index),
+                    paragraph: 0,
+                    range: mark.start..mark.end,
+                });
+            }
+            found.extend(needle.places(&page.notes).into_iter().map(|range| Found {
+                slide,
+                spot: Spot::Notes,
+                paragraph: 0,
+                range,
+            }));
+        }
+        found
+    }
 }
 
 impl DeckSession {
@@ -180,7 +212,10 @@ impl DeckSession {
 
     /// Replace one place. It has to be found there still.
     pub fn replace(&mut self, find: &Find, found: &Found, with: &str) -> Result<()> {
-        ensure!(!matches!(found.spot, Spot::ReadOnly(..)), "read-only text");
+        ensure!(
+            !matches!(found.spot, Spot::ReadOnly(..) | Spot::Rendered(_)),
+            "read-only text"
+        );
         let needle = Needle::new(find).context("nothing to find")?;
         let text = self.text_around(found).context("text not found")?;
         ensure!(

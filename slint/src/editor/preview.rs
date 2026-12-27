@@ -209,8 +209,39 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> I
     })
 }
 
+// Convert only the preview raster. Keep premultiplied alpha intact.
+fn monochrome(buf: &mut crate::Buffer, binary: bool) {
+    for pixel in buf.make_mut_slice() {
+        let y =
+            (54 * u32::from(pixel.r) + 183 * u32::from(pixel.g) + 19 * u32::from(pixel.b) + 128)
+                >> 8;
+        let ink = if binary {
+            if 2 * y >= u32::from(pixel.a) {
+                pixel.a
+            } else {
+                0
+            }
+        } else {
+            y as u8
+        };
+        pixel.r = ink;
+        pixel.g = ink;
+        pixel.b = ink;
+    }
+}
+
+#[test]
+fn preview_luminance_and_threshold_preserve_alpha() {
+    let mut pixels = crate::Buffer::clone_from_slice(&[255u8, 0, 0, 255, 0, 128, 0, 128], 2, 1);
+    monochrome(&mut pixels, false);
+    assert_eq!(pixels.as_bytes(), &[54, 54, 54, 255, 92, 92, 92, 128]);
+    monochrome(&mut pixels, true);
+    assert_eq!(pixels.as_bytes(), &[0, 0, 0, 255, 128, 128, 128, 128]);
+}
+
 /// A slide to draw, and what to mark on it.
 struct Job {
+    view: i32,
     epoch: i32,
     page: Page,
     edge: u32,
@@ -277,6 +308,7 @@ pub(super) fn install(
         .spawn(move || {
             while let Some(job) = recv() {
                 let Job {
+                    view,
                     epoch,
                     page,
                     edge,
@@ -298,6 +330,12 @@ pub(super) fn install(
                     Ok(slide) => crate::buffer(slide, edge),
                     Err(error) => Err(anyhow::anyhow!("{error}")),
                 };
+                let frame = frame.map(|mut buf| {
+                    if view >= 4 {
+                        monochrome(&mut buf, view == 5);
+                    }
+                    buf
+                });
                 let areas = match (&marking, &source) {
                     (Some(marking), Ok(slide)) => marking.areas(slide),
                     _ => vec![],
@@ -388,7 +426,8 @@ pub(super) fn install(
     ui.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
         let edge = ui.get_preview_edge() as u32;
-        let dark = ui.get_page_shade();
+        let view = ui.get_deck_view();
+        let dark = if view >= 3 { 0 } else { ui.get_page_shade() };
         let epoch = ui.get_epoch().wrapping_add(1);
         ui.set_epoch(epoch);
         let (id, adopted) = {
@@ -405,7 +444,8 @@ pub(super) fn install(
             (id, std::mem::take(&mut s.adopted))
         };
         // The same slide keeps its picture when the editable one replaces it.
-        let turned = previous.replace(Some(id)) != Some(id) && !adopted;
+        let page_key = (id, if view >= 3 { view } else { 0 });
+        let turned = previous.replace(Some(page_key)) != Some(page_key) && !adopted;
         if turned {
             since.store(epoch, Ordering::Relaxed);
             ui.set_frame(Image::default());
@@ -420,6 +460,7 @@ pub(super) fn install(
             let s = shared.borrow();
             if let Ok(page) = s.page(s.index) {
                 send(Job {
+                    view,
                     epoch,
                     page,
                     edge,

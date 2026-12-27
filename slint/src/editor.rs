@@ -94,6 +94,7 @@ struct State {
     index: usize,
     /// The chosen objects, and the one of them when it is alone.
     chosen: Vec<u64>,
+    nudge: Option<pictures::Nudge>,
     connector_start: Option<(u64, u64)>,
     selected: Option<u64>,
     // A text caret keeps its box selected for formatting. Ctrl+K should
@@ -385,6 +386,33 @@ impl State {
         ui.set_page_height(self.deck.height());
         ui.set_count(self.deck.slide_count() as i32);
         self.sync_sections(ui);
+        if ui.get_deck_view() == 1 {
+            ui.set_mark_count(self.marked().len() as i32);
+        } else if ui.get_deck_view() == 2 {
+            let mut rows = Vec::new();
+            let mut active = 0;
+            let wanted = ui.get_line_number().max(0);
+            for (slide, page) in self.deck.slides().iter().enumerate() {
+                for (line, (level, text)) in page.outline_lines().enumerate() {
+                    if slide == self.index && (line as i32) <= wanted {
+                        active = rows.len();
+                    }
+                    rows.push(crate::OutlineRow {
+                        slide: slide as i32,
+                        line: line as i32,
+                        level: i32::from(level),
+                        words: text.into(),
+                    });
+                }
+            }
+            let selected = &rows[active];
+            ui.set_active_line(active as i32);
+            ui.set_line_number(selected.line);
+            if ui.get_line_text() != selected.words {
+                ui.set_line_text(selected.words.clone());
+            }
+            ui.set_outline_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        }
         if ui.get_current() != self.index as i32 && ui.get_comments_open() {
             ui.set_comment_mode("add".into());
             ui.set_comment_draft("".into());
@@ -1362,6 +1390,7 @@ fn editor_internal(
         ticket: 0,
         index: 0,
         chosen: vec![],
+        nudge: None,
         connector_start: None,
         selected: None,
         object_selected: false,
@@ -1393,6 +1422,12 @@ fn editor_internal(
     let drawn = original
         .map(|deck| opened::import(&ui, &state, deck))
         .transpose()?;
+    let weak = ui.as_weak();
+    ui.on_text_input_focused(move || {
+        weak.upgrade()
+            .is_some_and(|ui| crate::composing::text_input_focused(ui.window()))
+    });
+
     // Numeric fields can contain incomplete numbers. Store edits at input
     // time, and let blur acknowledge only its own still-pending ticket.
     let shared = state.clone();
@@ -1782,6 +1817,69 @@ fn editor_internal(
     });
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())
+    });
+    bind!(view on_switch_view, true, |s, ui, mode| {
+        ensure!((0..=5).contains(&mode) && (!s.reading() || mode != 2), "view unavailable");
+        s.choose(vec![]);
+        // Keep the selection when returning to the ribbon to apply a layout.
+        // Enter in the sorter already navigates to a single focused slide.
+        if mode > 1 {
+            s.marks.clear();
+        }
+        if mode != 2 && ui.get_deck_view() == 2 {
+            ui.set_outline_rows(Default::default());
+            ui.set_line_text(Default::default());
+        }
+        ui.set_deck_view(mode);
+        ui.set_line_number(0);
+        ui.set_range_start(-1);
+        ui.set_grid_cursor(s.index as i32);
+        Ok(())
+    });
+    bind!(on_grid_select, true, |s, _ui, target, anchor| {
+        let (at, from) = (usize::try_from(target)?, usize::try_from(anchor)?);
+        ensure!(at < s.count() && from < s.count(), "missing slide");
+        s.select_slide(at);
+        s.marks = s.deck.slides()[from.min(at)..=from.max(at)]
+            .iter()
+            .map(|slide| slide.id)
+            .collect();
+        Ok(())
+    });
+    bind!(on_drop_selection, true, |s, _ui, source, target| {
+        let (from, to) = (usize::try_from(source)?, usize::try_from(target)?);
+        let mut selected = s.marked();
+        if !selected.contains(&from) {
+            selected = vec![from];
+        }
+        if !selected.contains(&to) {
+            let at = s.deck.drop_slides(&selected, to)?;
+            s.mark_slides(at, selected.len());
+        }
+        Ok(())
+    });
+    bind!(on_outline_action, true, |s, ui, action, value| {
+        use shara2e7_core::edit::OutlineEdit::*;
+        ensure!(ui.get_deck_view() == 2, "outline closed");
+        let edit = match action.as_str() {
+            "text" => Text(value.as_str()),
+            "insert" => Insert,
+            "promote" => Promote,
+            "demote" => Demote,
+            "up" => Earlier,
+            "down" => Later,
+            "remove" => Remove,
+            _ => bail!("unknown outline action"),
+        };
+        let (index, line) = s.deck.edit_outline(
+            s.index,
+            ui.get_line_number() as usize,
+            edit,
+            objects::goes_left(&value, ui.get_ui_rtl()),
+        )?;
+        s.select_slide(index);
+        ui.set_line_number(line as i32);
+        Ok(())
     });
     bind!(view on_navigate, true, |s, ui, i| {
         ensure!((0..ui.get_count()).contains(&i), "slide index");

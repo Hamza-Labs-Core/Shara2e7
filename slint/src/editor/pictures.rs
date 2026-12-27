@@ -2,6 +2,13 @@
 //! Pictures in the editor window: from a file or a drop, and
 //! the crop and replace controls of the selected one.
 use super::*;
+
+pub(super) struct Nudge {
+    time: std::time::Instant,
+    slide: usize,
+    ids: Vec<u64>,
+    revision: u64,
+}
 use crate::PictureAction;
 use crate::picker::{self, Choice};
 use shara2e7_core::edit::Recolor;
@@ -525,9 +532,27 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         s.group_level(enter);
         Ok(())
     });
+    let shared = state.clone();
+    ui.on_end_nudge(move || shared.borrow_mut().nudge = None);
     bind!(on_nudge, |s, dx, dy| {
-        let ids = s.chosen.clone();
-        s.deck.move_elements(s.index, &ids, dx, dy)
+        let previous = s
+            .nudge
+            .take()
+            .filter(|last| {
+                last.slide == s.index
+                    && last.ids == s.chosen
+                    && last.time.elapsed() < std::time::Duration::from_millis(750)
+            })
+            .map(|last| last.revision);
+        s.deck
+            .nudge_elements(s.index, &s.chosen, dx, dy, previous)?;
+        s.nudge = Some(Nudge {
+            time: std::time::Instant::now(),
+            slide: s.index,
+            ids: s.chosen.clone(),
+            revision: s.deck.revision(),
+        });
+        Ok(())
     });
 
     let shared = state.clone();

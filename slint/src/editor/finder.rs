@@ -13,7 +13,7 @@ pub(super) struct Finder {
     find: Find,
     found: Vec<Found>,
     /// The edits `found` belongs to.
-    revision: Option<u64>,
+    revision: Option<(bool, u64)>,
     at: Option<usize>,
     /// The place was just shown: select it in the notes.
     fresh: bool,
@@ -25,6 +25,7 @@ pub(super) struct Marking {
     /// The text around the current place, where it starts, and how many of
     /// the same follow on the slide.
     current: Option<(String, usize, usize)>,
+    rendered: Option<usize>,
     region: Option<Box2>,
 }
 
@@ -35,11 +36,13 @@ impl Marking {
             return vec![(b, true)];
         }
         let marks = slide.marks(&self.find);
-        let current = self.current.as_ref().and_then(|(text, start, after)| {
-            let same = marks.iter().enumerate().rev();
-            same.filter(|(_, mark)| *mark.text == **text && mark.start == *start)
-                .nth(*after)
-                .map(|(i, _)| i)
+        let current = self.rendered.or_else(|| {
+            self.current.as_ref().and_then(|(text, start, after)| {
+                let same = marks.iter().enumerate().rev();
+                same.filter(|(_, mark)| *mark.text == **text && mark.start == *start)
+                    .nth(*after)
+                    .map(|(i, _)| i)
+            })
         });
         marks
             .into_iter()
@@ -74,7 +77,7 @@ impl State {
     /// Look again after an edit. The place on show stays, or the next one
     /// takes its turn.
     pub(super) fn look(&mut self) {
-        let revision = self.deck.revision();
+        let revision = (self.reading(), self.deck.revision());
         let Some(finder) = &mut self.finder else {
             return;
         };
@@ -82,7 +85,10 @@ impl State {
             return;
         }
         let before = finder.at.and_then(|at| finder.found.get(at)).cloned();
-        finder.found = self.deck.find(&finder.find);
+        finder.found = match &self.original {
+            Some(original) if revision.0 => original.deck.find(&finder.find),
+            _ => self.deck.find(&finder.find),
+        };
         finder.revision = Some(revision);
         finder.at = before.and_then(|before| finder.found.iter().position(|f| *f == before));
     }
@@ -161,7 +167,7 @@ impl State {
                 self.choose(vec![id]);
                 self.cell = (row, column);
             }
-            Spot::Notes => self.choose(vec![]),
+            Spot::Notes | Spot::Rendered(_) => self.choose(vec![]),
         }
     }
 
@@ -211,12 +217,12 @@ impl State {
     pub(super) fn marking(&self) -> Option<Marking> {
         let finder = self.finder.as_ref()?;
         let here = |f: &&Found| f.slide == self.index && f.spot != Spot::Notes;
-        if self.reading() || !finder.found.iter().any(|f| here(&f)) {
+        if !finder.found.iter().any(|f| here(&f)) {
             return None;
         }
         let current = finder.at.and_then(|at| {
             let now = finder.found.get(at).filter(here)?;
-            if matches!(now.spot, Spot::ReadOnly(..)) {
+            if matches!(now.spot, Spot::ReadOnly(..) | Spot::Rendered(_)) {
                 return None;
             }
             let text = self.deck.text_around(now)?;
@@ -236,7 +242,16 @@ impl State {
             .and_then(|at| finder.found.get(at))
             .filter(here)
             .and_then(|f| self.deck.read_only_area(f));
+        let rendered = finder
+            .at
+            .and_then(|at| finder.found.get(at))
+            .filter(here)
+            .and_then(|now| match now.spot {
+                Spot::Rendered(index) => Some(index),
+                _ => None,
+            });
         Some(Marking {
+            rendered,
             region,
             find: finder.find.clone(),
             current,
@@ -294,18 +309,18 @@ fn wanted(ui: &EditorWindow, text: &str) -> Find {
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     macro_rules! bind {
-        ($cb:ident, |$s:ident, $ui:ident $(, $arg:ident)*| $body:expr) => {{
+        ($cb:ident, $writing:literal, |$s:ident, $ui:ident $(, $arg:ident)*| $body:expr) => {{
             let shared = state.clone();
             let weak = ui.as_weak();
             ui.$cb(move |$($arg),*| {
                 let Some($ui) = weak.upgrade() else { return };
                 if $ui.get_update_installing()
-                    || $ui.get_read_only()
+                    || ($writing && $ui.get_read_only())
                     || $ui.get_presenting()
                 {
                     return;
                 }
-                if !$ui.invoke_flush() {
+                if !$ui.get_read_only() && !$ui.invoke_flush() {
                     // The edit before failed and says so. Do not go on with a
                     // search that is no longer the one in the box.
                     shared.borrow_mut().finder = None;
@@ -323,11 +338,11 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             });
         }};
     }
-    bind!(on_find, |s, ui, text| {
+    bind!(on_find, false, |s, ui, text| {
         s.start_finding(wanted(&ui, &text));
         Ok(())
     });
-    bind!(on_find_step, |s, ui, by| {
+    bind!(on_find_step, false, |s, ui, by| {
         if s.finder.is_some() {
             s.seek(by as isize);
         } else {
@@ -335,8 +350,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         }
         Ok(())
     });
-    bind!(on_replace_one, |s, ui, with| s.replace(&ui, &with));
-    bind!(on_replace_all, |s, ui, with| {
+    bind!(on_replace_one, true, |s, ui, with| s.replace(&ui, &with));
+    bind!(on_replace_all, true, |s, ui, with| {
         s.look();
         let Some(finder) = &s.finder else {
             return Ok(());

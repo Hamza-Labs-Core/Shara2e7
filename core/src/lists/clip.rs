@@ -3,7 +3,7 @@
 //! numbers in it, and theirs come in from HTML: that of Word, of PowerPoint
 //! and of web pages.
 use super::{
-    ABJAD, ALPHABET, Counts, DEEPEST, Mark, Scheme, letters, number_label, roman, sign_label,
+    ABJAD, ALPHABET, Counts, DEEPEST, Mark, Scheme, clipboard_sign, letters, number_label, roman,
     toggle,
 };
 use crate::edit::{
@@ -392,7 +392,7 @@ fn label_mark(label: &str, font: &str, roman: bool) -> Option<(Mark, Option<u32>
         .iter()
         .any(|name| font.contains(name));
     if symbols && label.chars().count() == 1 {
-        let sign = sign_label(label, "Wingdings").chars().next()?;
+        let sign = clipboard_sign(label);
         return Some((Mark::Sign(sign), None));
     }
     // A picture has none.
