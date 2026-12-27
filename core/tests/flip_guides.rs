@@ -343,3 +343,263 @@ fn guides_can_be_undone_and_leave_the_file_alone() {
     assert_eq!(part(&saved, "ppt/presentation.xml").unwrap(), before);
     assert!(part(&saved, "ppt/viewProps.xml").is_none());
 }
+
+#[test]
+fn turn_group_and_connector_once_and_keep_picture_pixels() {
+    use shara2e7_core::edit::Route;
+    let mut s = blank();
+    let a = shape(&mut s, ShapeKind::Arrow, [30., 80., 100., 60.]);
+    let b = shape(&mut s, ShapeKind::Rect, [370., 190., 80., 80.]);
+    let link = s.connect(0, a, b, Route::Straight, false).unwrap();
+    let logo = photo(&mut s);
+    s.move_elements(0, &[logo], -35., 0.).unwrap();
+    s.group_elements(0, &[a, logo]).unwrap();
+    s.turn_slides(&[0], false).unwrap();
+    s.duplicate_slide(0).unwrap();
+    let before = places(&s);
+    let second = s.slides()[1].clone();
+    assert_eq!(s.turn_slides(&[0, 0], true).unwrap(), 1);
+    assert_eq!(second, s.slides()[1]);
+    let after = places(&s);
+    for ((old, _), (new, _)) in before.iter().zip(&after) {
+        assert!((new[0] - (s.width() - old[0] - old[2])).abs() < 0.001);
+    }
+    assert!(place(&s, a).1[0]);
+    assert!(place(&s, link).1[0]);
+    assert_eq!(place(&s, logo).1, [false, false]);
+    let odp = read(&shara2e7_core::write::write_odp_bytes(&s, None).unwrap());
+    assert!(odp.slides()[0].elements.iter().any(|el| matches!(
+        el.kind,
+        ElementKind::Kept {
+            what: shara2e7_core::edit::KeptKind::Connector,
+            ..
+        }
+    ) && el.flip.across));
+    assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
+    assert!(s.undo());
+    same(&before, &places(&s));
+    assert!(s.redo());
+    same(&after, &places(&s));
+    assert_eq!(s.turn_slides(&[0, 1], false).unwrap(), 1);
+    same(&before, &places(&s));
+}
+
+#[test]
+fn deck_direction_survives_both_formats_and_imported_table_edits() {
+    use shara2e7_core::edit::{ListItem, TextAlign};
+    let mut s = blank();
+    let a = shape(&mut s, ShapeKind::Arrow, [30., 80., 100., 60.]);
+    let mut lines = vec![TextParagraph::plain("item", 18., false); 4];
+    lines[0].list = ListItem::bullet(18.);
+    lines[1].align = TextAlign::Center;
+    lines[2].align = TextAlign::Justify;
+    lines[3].align = TextAlign::Right;
+    s.set_shape_paragraphs(0, a, lines).unwrap();
+    s.add_element(
+        0,
+        Box2::new(140., 100., 200., 40.),
+        ElementKind::Table {
+            style: Default::default(),
+            rtl: false,
+            col_widths: vec![80., 120.],
+            rows: vec![TableRow {
+                origin: Default::default(),
+                height: 40.,
+                cells: vec![
+                    TableCell::text("first", false),
+                    TableCell::text("last", false),
+                ],
+            }],
+        },
+    )
+    .unwrap();
+    let mut s = read(&write_pptx_bytes(&s).unwrap());
+    s.turn_slides(&[0], true).unwrap();
+    let ppt = save(&s, "turn-deck.pptx");
+    assert!(
+        part(&ppt, "ppt/slides/slide1.xml")
+            .unwrap()
+            .contains("rtl=\"1\"")
+    );
+    for bytes in [
+        ppt,
+        shara2e7_core::write::write_odp_bytes(&s, None).unwrap(),
+    ] {
+        let mut copy = read(&bytes);
+        assert_eq!(copy.turn_slides(&[0], true).unwrap(), 0);
+        let els = &copy.slides()[0].elements;
+        assert!(els[0].flip.across);
+        let ElementKind::Shape { paragraphs, .. } = &els[0].kind else {
+            panic!()
+        };
+        assert!(paragraphs.iter().all(|p| p.rtl));
+        assert!(paragraphs[0].list.shows());
+        assert_eq!(
+            paragraphs.iter().map(|p| p.align).collect::<Vec<_>>(),
+            [
+                TextAlign::Right,
+                TextAlign::Center,
+                TextAlign::Justify,
+                TextAlign::Left
+            ]
+        );
+        let ElementKind::Table { rtl, rows, .. } = &els[1].kind else {
+            panic!()
+        };
+        assert!(*rtl && rows[0].cells[0].paragraphs[0].rtl);
+        copy.turn_slides(&[0], false).unwrap();
+        assert!((copy.slides()[0].elements[0].bounds.x - 30.).abs() < 0.1);
+    }
+}
+
+#[test]
+fn turning_custom_paths_preserves_mirrored_anchors_in_both_formats() {
+    let mut s = blank();
+    let mut path = shara2e7_core::edit::paths::Outline::default();
+    let anchors = [[40., 60.], [130., 90.], [70., 150.]];
+    for point in anchors {
+        assert!(path.add(point));
+    }
+    s.draw_path(0, path, false).unwrap();
+    s.turn_slides(&[0], true).unwrap();
+    for bytes in [
+        write_pptx_bytes(&s).unwrap(),
+        shara2e7_core::write::write_odp_bytes(&s, None).unwrap(),
+    ] {
+        let mut reopened = read(&bytes);
+        for rtl in [true, false] {
+            reopened.turn_slides(&[0], rtl).unwrap();
+            let outline = reopened.slides()[0].elements[0].points().unwrap();
+            assert_eq!(outline.anchors().count(), anchors.len());
+            for ([x, y], [u, v]) in anchors.into_iter().zip(outline.anchors()) {
+                let expected = if rtl { s.width() - x } else { x };
+                assert!((u - expected).abs() < 0.02 && (v - y).abs() < 0.02);
+            }
+        }
+    }
+}
+
+#[test]
+fn pptx_only_needs_a_direction_extension_when_content_cannot_convey_it() {
+    use shara2e7_core::edit::SlideLayoutKind;
+    let mut s = blank();
+    s.add_slide(None, SlideLayoutKind::Title, true).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    for n in [1, 2] {
+        let xml = part(&bytes, &format!("ppt/slides/slide{n}.xml")).unwrap();
+        assert!(xml.ends_with("</p:cSld></p:sld>"));
+    }
+    let mut s = read(&bytes);
+    assert_eq!(s.turn_slides(&[1], true).unwrap(), 0);
+    photo(&mut s);
+    s.turn_slides(&[0], true).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let xml = part(&bytes, "ppt/slides/slide1.xml").unwrap();
+    assert!(xml.contains("layoutDirection"));
+    let mut s = read(&bytes);
+    assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
+    s.turn_slides(&[0], false).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    assert!(
+        part(&bytes, "ppt/slides/slide1.xml")
+            .unwrap()
+            .ends_with("</p:cSld></p:sld>")
+    );
+}
+
+#[test]
+fn turning_a_slide_mirrors_only_horizontal_push_and_wipe() {
+    use shara2e7_core::edit::{Effect, Transition};
+    let mut s = blank();
+    let target = photo(&mut s);
+    let effect = Effect {
+        target,
+        kind: 1,
+        phase: 0,
+        start: 0,
+        ms: 750,
+        ..Default::default()
+    };
+    s.set_effects(0, vec![effect.clone()]).unwrap();
+    for (kind, direction, expected) in [(2, 0, 1), (3, 1, 0), (2, 2, 2), (3, 3, 3), (4, 0, 0)] {
+        let transition = Transition {
+            kind,
+            direction,
+            ms: 1000,
+        };
+        s.set_transition(0, transition, false).unwrap();
+        s.turn_slides(&[0], true).unwrap();
+        let motion = &s.slides()[0].motion;
+        assert_eq!(
+            motion.transition,
+            Transition {
+                direction: expected,
+                ..transition
+            }
+        );
+        assert_eq!(motion.effects, std::slice::from_ref(&effect));
+        assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
+        if kind == 2 && direction == 0 {
+            let bytes = save(&s, "turned-motion.pptx");
+            let xml = part(&bytes, "ppt/slides/slide1.xml").unwrap();
+            assert!(xml.contains(r#"<p:push dir="r"/>"#));
+            assert!(xml.find("<p:timing>").unwrap() < xml.find("layoutDirection").unwrap());
+            let mut reopened = read(&bytes);
+            assert_eq!(reopened.slides()[0].motion.transition.direction, 1);
+            reopened.turn_slides(&[0], false).unwrap();
+            let bytes = write_pptx_bytes(&reopened).unwrap();
+            assert!(
+                part(&bytes, "ppt/slides/slide1.xml")
+                    .unwrap()
+                    .contains(r#"<p:push dir="l"/>"#)
+            );
+            assert_eq!(read(&bytes).slides()[0].motion.effects.len(), 1);
+        }
+        assert!(s.undo());
+        assert_eq!(s.slides()[0].motion.transition, transition);
+        assert!(s.redo());
+        s.turn_slides(&[0], false).unwrap();
+        assert_eq!(s.slides()[0].motion.transition, transition);
+    }
+}
+
+#[test]
+fn turning_a_slide_mirrors_motion_paths_and_new_transitions() {
+    use shara2e7_core::edit::{Effect, Transition};
+    let mut s = blank();
+    let id = shape(&mut s, ShapeKind::Rect, [40., 60., 100., 80.]);
+    let moves = Effect {
+        target: id,
+        kind: 5,
+        phase: 1,
+        ms: 400,
+        path: Effect::PATHS[0].into(),
+        ..Default::default()
+    };
+    s.set_effects(0, vec![moves]).unwrap();
+    let prism = Transition {
+        kind: 8,
+        direction: 0,
+        ms: 400,
+    };
+    s.set_transition(0, prism, false).unwrap();
+    s.turn_slides(&[0], true).unwrap();
+    let state = |s: &DeckSession| {
+        let motion = &s.slides()[0].motion;
+        let path = motion.effects[0].path.clone();
+        (path, motion.transition.direction)
+    };
+    // An opened file keeps its own timing tree, with the paths mirrored.
+    let mut s = read(&save(&s, "turned-motion.pptx"));
+    let before = state(&s);
+    assert_eq!(s.turn_slides(&[0], false).unwrap(), 1);
+    let turned = state(&s);
+    let paths = [&before.0, &turned.0];
+    assert!(paths.contains(&&Effect::PATHS[0].to_owned()));
+    assert!(paths.contains(&&"M 0 0 L -0.25 0 E".to_owned()));
+    assert_ne!(before.1, turned.1);
+    let mut s = read(&save(&s, "turned-motion-again.pptx"));
+    assert_eq!(state(&s), turned);
+    s.turn_slides(&[0], true).unwrap();
+    assert_eq!(state(&s), before);
+}

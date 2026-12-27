@@ -191,3 +191,29 @@ fn reject_ragged_or_non_numeric_scatter_data() {
     c.series[1].values.pop();
     assert!(c.validate().is_err());
 }
+
+#[test]
+fn turn_slide_changes_chart_direction_without_reordering_data() {
+    let original = Chart::starter(false);
+    let (mut session, _) = deck(original.clone());
+    session.turn_slides(&[0], true).unwrap();
+    assert!(data(&session).rtl);
+    assert!(session.undo());
+    assert_eq!(data(&session), &original);
+    assert!(session.redo());
+    for bytes in [
+        write_pptx_bytes(&session).unwrap(),
+        write_odp_bytes(&session, None).unwrap(),
+    ] {
+        let mut reopened = read(&bytes);
+        assert!(data(&reopened).rtl);
+        assert_eq!(data(&reopened).categories, original.categories);
+        assert_eq!(data(&reopened).series, original.series);
+        assert_eq!(reopened.turn_slides(&[0], true).unwrap(), 0);
+        reopened.turn_slides(&[0], false).unwrap();
+        assert!(!data(&reopened).rtl);
+        let el = &reopened.slides()[0].elements[0];
+        assert!(el.flip.is_none());
+        assert!((el.bounds.x - 100.).abs() < 0.01);
+    }
+}

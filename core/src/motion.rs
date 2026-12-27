@@ -71,6 +71,35 @@ impl Effect {
         }
         (pts.len() > 1 && pts.iter().all(|(x, y)| x.abs() <= 16. && y.abs() <= 16.)).then_some(pts)
     }
+    /// The same path with left and right exchanged.
+    pub(crate) fn mirrored(path: &str) -> Option<String> {
+        use std::fmt::Write;
+        use svgtypes::SimplePathSegment::*;
+        let path = path.trim();
+        if path.is_empty() || path.len() > 4096 {
+            return None;
+        }
+        let mut out = String::new();
+        for seg in svgtypes::SimplifyingPathParser::from(path.trim_end_matches('E').trim()) {
+            match seg.ok()? {
+                MoveTo { x, y } => write!(out, "M {} {y} ", 0. - x),
+                LineTo { x, y } => write!(out, "L {} {y} ", 0. - x),
+                CurveTo {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    x,
+                    y,
+                } => write!(out, "C {} {y1} {} {y2} {} {y} ", 0. - x1, 0. - x2, 0. - x),
+                Quadratic { x1, y1, x, y } => write!(out, "Q {} {y1} {} {y} ", 0. - x1, 0. - x),
+                ClosePath => write!(out, "Z "),
+            }
+            .ok()?;
+        }
+        out.push('E');
+        Some(out)
+    }
     pub fn displacement(&self, p: f32, w: f32, h: f32) -> Point {
         let Some(points) = self.points() else {
             return (0., 0.);
@@ -345,6 +374,16 @@ fn words_are_logical_and_paths_are_relative() {
         assert!(e.points().is_some());
     }
     assert_eq!(e.displacement(1., 100., 100.), (0., 0.));
+    for path in Effect::PATHS {
+        let other = Effect::mirrored(path).unwrap();
+        assert_ne!(other, path);
+        assert_eq!(Effect::mirrored(&other).as_deref(), Some(path));
+    }
+    assert_eq!(
+        Effect::mirrored("m0,0 l.25,0 0,.1").as_deref(),
+        Some("M 0 0 L -0.25 0 L -0.25 0.1 E")
+    );
+    assert_eq!(Effect::mirrored("M 0 0 L nowhere"), None);
     e.path = Effect::PATHS[0].into();
     assert_eq!(e.displacement(0.5, 800., 600.), (100., 0.));
     e.path = Effect::PATHS[1].into();

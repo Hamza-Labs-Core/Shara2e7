@@ -67,7 +67,7 @@ pub(super) fn write<'a>(
             rows: old_rows,
             col_widths: old_widths,
             style: old_style,
-            ..
+            rtl: old_rtl,
         },
     ) = (new, &was.kind)
     else {
@@ -75,11 +75,14 @@ pub(super) fn write<'a>(
     };
     let base = object.range().start;
     let table = object.find("tbl");
-    if style != old_style {
+    if style != old_style || rtl != old_rtl {
         let pr = table.child("tblPr");
         if !pr.is_element() {
             patch.insert(table, &["tblGrid", "tr"], &table_properties(style, *rtl));
         } else {
+            if rtl != old_rtl {
+                patch.attr(pr, "rtl", Some(if *rtl { "1" } else { "0" }));
+            }
             for (i, name) in FLAGS.iter().enumerate() {
                 if style.flags[i] != old_style.flags[i] {
                     patch.attr(pr, name, Some(if style.flags[i] { "1" } else { "0" }));

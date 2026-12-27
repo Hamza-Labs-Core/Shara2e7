@@ -235,15 +235,19 @@ impl Outline {
         true
     }
     pub fn svg(&self, scale: f32) -> String {
-        self.encode(false, scale)
+        self.svg_with_flip(scale, Flip::default())
+    }
+    // ODP paths carry the reflection in the points, unlike PPTX transforms.
+    pub(crate) fn svg_with_flip(&self, scale: f32, flip: Flip) -> String {
+        self.encode(false, scale, flip)
     }
     pub(crate) fn xml(&self) -> String {
         format!(
             r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/><a:pathLst><a:path w="100000" h="100000">{}</a:path></a:pathLst></a:custGeom>"#,
-            self.encode(true, 100000.)
+            self.encode(true, 100000., Flip::default())
         )
     }
-    fn encode(&self, xml: bool, scale: f32) -> String {
+    fn encode(&self, xml: bool, scale: f32, flip: Flip) -> String {
         let mut out = String::new();
         for c in &self.0 {
             for (i, k) in c.nodes.iter().enumerate() {
@@ -259,7 +263,8 @@ impl Outline {
                     out.push_str(key)
                 }
                 for [x, y] in k.incoming.iter().chain([&k.at]) {
-                    let (x, y) = (x * scale, y * scale);
+                    let x = if flip.across { 1. - x } else { *x } * scale;
+                    let y = if flip.down { 1. - y } else { *y } * scale;
                     if xml {
                         let _ = write!(out, r#"<a:pt x="{x:.0}" y="{y:.0}"/>"#);
                     } else {

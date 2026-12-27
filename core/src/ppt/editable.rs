@@ -1023,6 +1023,7 @@ impl PptxSource {
         }
         let mut slide = EditableSlide {
             title_layout: layout.root_element().a("type") == "title",
+            layout_rtl: crate::keep::layout_direction(root),
             skip_title: false,
             motion: Default::default(),
             recording: None,

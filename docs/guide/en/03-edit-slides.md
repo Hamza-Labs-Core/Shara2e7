@@ -118,6 +118,16 @@ Click an empty area of the slide to clear the selection. In the inspector, go to
 
 For the closest match, save as PowerPoint. OpenDocument uses the first and last gradient colours and supports basic hatches. Other patterns become a crosshatch. Fill and crop embeds a cropped picture in OpenDocument.
 
+## Turn a presentation right to left or left to right
+
+Open **File** and choose **Turn presentation right to left (RTL)** or **Turn presentation left to right (LTR)**. Both commands are also on the ribbon. The interface language stays the same.
+
+To change only the current slide or selected slides, select their thumbnails. Press <kbd>Ctrl+K</kbd>, type **Turn selected slides**, choose the direction with the arrow keys and press <kbd>Enter</kbd>.
+
+Objects exchange sides, arrows reverse, and pictures and logos move without flipping. Text and lists change direction, centered and justified text keep their alignment, and table columns read from the new side. Repeating the same direction keeps positions in place. Press <kbd>Ctrl+Z</kbd> once to undo the conversion or <kbd>Ctrl+Y</kbd> to redo it.
+
+Turning a slide reverses horizontal push, wipe, vortex and prism transitions and mirrors motion paths. Vertical transitions and the order and timing of object animations stay the same.
+
 ## Add or edit a link
 
 Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With only a text caret or nothing selected, <kbd>Ctrl+K</kbd> opens the command field.

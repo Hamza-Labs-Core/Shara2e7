@@ -687,7 +687,7 @@ impl<'a> Styles<'a> {
                 apply(s, start, links, transform);
                 continue;
             }
-            if n.tag() == "line" {
+            if matches!(n.tag(), "line" | "connector") {
                 if self.get(n, "stroke") != "none" {
                     let points = [("x1", "y1"), ("x2", "y2")]
                         .map(|(x, y)| (dim(n.a(x)), dim(n.a(y))))
@@ -825,8 +825,25 @@ impl<'a> Styles<'a> {
                     continue;
                 }
             }
+            let geometry = n.child("enhanced-geometry");
+            let across = geometry.yes("mirror-horizontal");
+            let down = geometry.yes("mirror-vertical");
+            if across || down {
+                // Only the outline reflects. Text added below remains readable.
+                let mirror = Transform::from_row(
+                    if across { -1. } else { 1. },
+                    0.,
+                    0.,
+                    if down { -1. } else { 1. },
+                    if across { 2. * b.x + b.w } else { 0. },
+                    if down { 2. * b.y + b.h } else { 0. },
+                );
+                let end = s.page.links.len();
+                apply(s, start, end, mirror);
+            }
             let table = n.child("table");
             if table.is_element() {
+                let rtl = self.get(table, "writing-mode").starts_with("rl");
                 let rows = table
                     .children()
                     .filter(|v| v.tag() == "table-row")
@@ -843,7 +860,7 @@ impl<'a> Styles<'a> {
                         if c.tag() == "covered-table-cell" {
                             continue;
                         }
-                        let frame = Box2::new(
+                        let mut frame = Box2::new(
                             b.x + j as f32 * cw,
                             b.y + i as f32 * rh,
                             cw * c
@@ -855,6 +872,9 @@ impl<'a> Styles<'a> {
                                 .floor()
                                 .clamp(1., (rows.len() - i) as f32),
                         );
+                        if rtl {
+                            frame.x = b.x + b.w - j as f32 * cw - frame.w;
+                        }
                         let fill = hex(self.get(c, "background-color")).map(Fill::Solid);
                         if shape(
                             &mut s.page.items,

@@ -26,6 +26,15 @@ use std::{
     rc::Rc,
 };
 
+// PPTX has direction on paragraphs and tables but no per-slide flag.
+fn direction_extension(rtl: bool) -> String {
+    format!(
+        r#"<p:ext uri="{{BF7578D9-BA6E-49CB-B277-1A6DB46B793B}}"><s:layoutDirection xmlns:s="{}" rtl="{}"/></p:ext>"#,
+        super::DIRECTION_NS,
+        u8::from(rtl)
+    )
+}
+
 const SLIDE_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const NOTES_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
@@ -949,6 +958,16 @@ impl<'a> Writer<'a, '_> {
         s.push_str("</p:spTree></p:cSld>");
         s.push_str(&super::show::transition_xml(slide));
         s.push_str(&super::show::effects_xml(slide, &self.numbers));
+        // Paragraphs and tables already convey most slide directions.
+        // A picture-only RTL slide, for example, needs the extension.
+        if let Some(rtl) = slide.layout_rtl
+            && rtl != slide.content_rtl()
+        {
+            s.push_str(&format!(
+                "<p:extLst>{}</p:extLst>",
+                direction_extension(rtl)
+            ));
+        }
         s.push_str("</p:sld>");
         Ok(s)
     }
@@ -1046,6 +1065,33 @@ impl<'a> Writer<'a, '_> {
             }
         }
         super::show::patch_motion(&mut patch, root, slide, &self.numbers);
+        if let Some(rtl) = slide.layout_rtl
+            && Some(rtl) != super::layout_direction(root)
+        {
+            let list = root.child("extLst");
+            if let Some(marker) = list
+                .children()
+                .flat_map(|ext| ext.children())
+                .find(|n| n.has_tag_name((super::DIRECTION_NS, "layoutDirection")))
+            {
+                if rtl != slide.content_rtl() {
+                    patch.attr(marker, "rtl", Some(if rtl { "1" } else { "0" }));
+                } else if list.children().filter(Node::is_element).count() == 1 {
+                    patch.remove(list);
+                } else if let Some(ext) = marker.parent() {
+                    patch.remove(ext);
+                }
+            } else if rtl != slide.content_rtl() {
+                if list.is_element() {
+                    patch.append(list, &direction_extension(rtl));
+                } else {
+                    patch.append(
+                        root,
+                        &format!("<p:extLst>{}</p:extLst>", direction_extension(rtl)),
+                    );
+                }
+            }
+        }
         Ok(patch.finish(0..text.len()))
     }
 

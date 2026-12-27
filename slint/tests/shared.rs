@@ -76,20 +76,24 @@ fn click(ui: &EditorWindow, label: &str) {
     click_at(ui, at.x + size.width / 2., at.y + size.height / 2.);
 }
 
-/// Open the File menu and choose from it. What is in the menu reports its
-/// place inside the menu, which hangs from the edge of its button.
-fn choose_in_file_menu(ui: &EditorWindow, label: &str) {
-    let rtl = ui.get_ui_rtl();
-    let name = if rtl { "ملف" } else { "File" };
+/// Open the File menu and choose one of its last commands, which may be below
+/// the visible rows. Entries report their place inside the menu.
+fn choose_in_file_menu(ui: &EditorWindow, id: i32, label: &str) {
+    let name = if ui.get_ui_rtl() { "ملف" } else { "File" };
     click(ui, name);
+    let commands = ui.get_file_command_count();
+    assert!(
+        (0..commands).any(|i| ui.invoke_file_command_id(i) == id),
+        "missing File command {id}"
+    );
     // Settings and Help are the last commands, below the scroll fold.
     // Bring both into view before locating and clicking their actual rows.
     press(ui, &[Key::Home.into()]);
-    for _ in 1..ui.get_file_command_count() {
+    for _ in 1..commands {
         press(ui, &[Key::DownArrow.into()]);
     }
     let file = button(ui, name);
-    let left = if rtl {
+    let left = if ui.get_ui_rtl() {
         file.absolute_position().x + file.size().width - 340.
     } else {
         file.absolute_position().x
@@ -155,20 +159,22 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
         wait(1);
         assert!(!shows::<SettingsWindow>() && !shows::<HelpWindow>());
         // The suite supplies Settings and Help separately from editor commands.
-        assert_eq!(slint::Model::row_count(&ui.get_palette()), 257);
-        assert_eq!(ui.get_file_command_count(), 25);
+        assert_eq!(slint::Model::row_count(&ui.get_palette()), 261);
+        assert_eq!(ui.get_file_command_count(), 27);
         assert_eq!(ui.invoke_file_command_id(13), 882);
         assert_eq!(ui.invoke_file_command_id(14), 883);
         assert_eq!(ui.invoke_file_command_id(15), 884);
         assert_eq!(ui.invoke_file_command_id(16), 885);
         assert_eq!(ui.invoke_file_command_id(17), 916);
-        assert_eq!(ui.invoke_file_command_id(18), 917);
-        assert_eq!(ui.invoke_file_command_id(19), 918);
-        assert_eq!(ui.invoke_file_command_id(20), 950);
-        assert_eq!(ui.invoke_file_command_id(21), 951);
-        assert_eq!(ui.invoke_file_command_id(22), 970);
-        assert_eq!(ui.invoke_file_command_id(23), 9200);
-        assert_eq!(ui.invoke_file_command_id(24), 9201);
+        assert_eq!(ui.invoke_file_command_id(18), 213);
+        assert_eq!(ui.invoke_file_command_id(19), 214);
+        assert_eq!(ui.invoke_file_command_id(20), 917);
+        assert_eq!(ui.invoke_file_command_id(21), 918);
+        assert_eq!(ui.invoke_file_command_id(22), 950);
+        assert_eq!(ui.invoke_file_command_id(23), 951);
+        assert_eq!(ui.invoke_file_command_id(24), 970);
+        assert_eq!(ui.invoke_file_command_id(25), 9200);
+        assert_eq!(ui.invoke_file_command_id(26), 9201);
 
         click(&ui, words[0]);
         assert!(shows::<SettingsWindow>(), "the gear, {language:?}");
@@ -176,7 +182,7 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
             press(&ui, &[Key::Control.into(), comma.into()]);
             assert!(shows::<SettingsWindow>(), "Ctrl+{comma}");
         }
-        choose_in_file_menu(&ui, words[0]);
+        choose_in_file_menu(&ui, 9200, words[0]);
         assert!(shows::<SettingsWindow>(), "the File menu, {language:?}");
         run_command(&ui, words[0]);
         assert!(shows::<SettingsWindow>(), "the command, {language:?}");
@@ -186,7 +192,7 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
         assert!(shows::<HelpWindow>(), "the Help button, {language:?}");
         press(&ui, &[Key::F1.into()]);
         assert!(shows::<HelpWindow>(), "F1, {language:?}");
-        choose_in_file_menu(&ui, words[1]);
+        choose_in_file_menu(&ui, 9201, words[1]);
         assert!(shows::<HelpWindow>(), "the File menu, {language:?}");
         run_command(&ui, words[1]);
         assert!(shows::<HelpWindow>(), "the Help command, {language:?}");

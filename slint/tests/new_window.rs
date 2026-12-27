@@ -364,7 +364,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 25);
+        assert_eq!(ui.get_file_command_count(), 27);
         let menu: Vec<_> = (0..ui.get_file_command_count())
             .map(|i| ui.invoke_file_command_id(i))
             .collect();
@@ -372,14 +372,15 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
             menu,
             [
                 102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 882, 883, 884, 885,
-                916, 917, 918, 950, 951, 970, 9200, 9201
+                916, 213, 214, 917, 918, 950, 951, 970, 9200, 9201
             ]
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 257);
+        assert_eq!(palette.row_count(), 261);
         let unique: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
         assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
+        assert!((213..=216).all(|id| unique.contains(&id)));
         for id in menu {
             assert_eq!(
                 unique.contains(&id),
@@ -597,4 +598,47 @@ fn save_before_closing_waits_for_the_place_and_the_file() {
     press(&ui, &[], Key::Return);
     assert!(!ui.window().is_visible(), "{}", ui.get_error());
     assert!(dir.path().join("typed.pptx").is_file());
+}
+
+#[test]
+fn turn_presentation_by_keyboard_in_both_languages() {
+    i_slint_backend_testing::init_no_event_loop();
+    for ar in [false, true] {
+        let (ui, _) = shown(editor(blank(), None).unwrap(), true);
+        ui.set_ui_rtl(ar);
+        let label = if ar {
+            "تحويل العرض من اليمين إلى اليسار"
+        } else {
+            "Turn presentation right to left (RTL)"
+        };
+        click(&ui, if ar { "ملف" } else { "File" });
+        let _ = entry(&ui, label);
+        press(&ui, &[], Key::Escape);
+        ui.invoke_focus_canvas();
+        press(&ui, &[Key::Control], "k");
+        press(&ui, &[], label);
+        press(&ui, &[], Key::Return);
+        let notice = if ar {
+            "عدد الشرائح التي حُوّلت من اليمين إلى اليسار: 1"
+        } else {
+            "Slides turned right to left: 1"
+        };
+        assert_eq!(ui.get_direction_notice(), notice);
+        assert!(
+            ElementHandle::find_by_accessible_label(&ui, notice)
+                .any(|e| e.accessible_role() == Some(AccessibleRole::Text))
+        );
+        assert!(ui.get_dirty());
+        ui.invoke_action(Command::Undo);
+        assert!(!ui.get_dirty());
+        ui.invoke_action(Command::Redo);
+        assert!(ui.get_dirty());
+        ui.invoke_palette_run(216);
+        assert!(ui.get_direction_notice().contains(if ar {
+            "من اليسار إلى اليمين"
+        } else {
+            "left to right"
+        }));
+        ui.hide().unwrap();
+    }
 }

@@ -345,10 +345,13 @@ impl Chart {
             .ok()?;
             doc.root_element().descendants().find(|v| chart_node(*v))?
         };
+        // Each inline chart has its own automatic styles, often with the same names.
+        let document = root
+            .ancestors()
+            .find(|n| matches!(n.tag(), "document" | "document-content"))
+            .unwrap_or(root.document().root());
         let style = root.find("plot-area").a("style-name");
-        let props = root
-            .document()
-            .root()
+        let props = document
             .descendants()
             .find(|n| n.tag() == "style" && n.a("name") == style)
             .map(|s| s.child("chart-properties"))
@@ -408,7 +411,18 @@ impl Chart {
                 }
             }
         }
-        data.rtl = arabic(&data.title) || data.categories.iter().any(|c| arabic(c));
+        let title_style = root.child("title").find("p").a("style-name");
+        let mode = document
+            .descendants()
+            .find(|n| {
+                n.tag() == "style" && n.a("family") == "paragraph" && n.a("name") == title_style
+            })
+            .map(|n| n.child("paragraph-properties").a("writing-mode"));
+        data.rtl = match mode {
+            Some("rl-tb" | "rl") => true,
+            Some("lr-tb" | "lr") => false,
+            _ => arabic(&data.title) || data.categories.iter().any(|c| arabic(c)),
+        };
         data.validate().ok()?;
         Some(data)
     }

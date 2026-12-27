@@ -824,6 +824,7 @@ impl PptxSource {
             background_fill: background_fill.clone(),
             inherits_background: !slide.child("cSld").child("bg").is_element(),
             title_layout: layout_doc.root_element().a("type") == "title",
+            layout_rtl: crate::keep::layout_direction(slide),
             skip_title: false,
             id: 0,
             opened: None,

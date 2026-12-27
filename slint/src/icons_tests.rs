@@ -82,6 +82,8 @@ fn editor_buttons_are_named_in_both_languages() {
             "Italic",
             "Underline",
             "Bulleted list",
+            "Turn presentation right to left (RTL)",
+            "Turn presentation left to right (LTR)",
             "Text right to left",
             "Text left to right",
             "Text box",
@@ -129,6 +131,8 @@ fn editor_buttons_are_named_in_both_languages() {
             "حذف الشريحة",
             "تصغير العرض",
             "تكبير العرض",
+            "تحويل العرض من اليمين إلى اليسار",
+            "تحويل العرض من اليسار إلى اليمين",
             "الواجهة: العربية، من اليمين إلى اليسار",
         ],
     );
@@ -468,6 +472,10 @@ fn ribbon_preserves_quick_commands() {
         (69, "Equal gaps across"),
         (70, "Equal gaps down"),
         (71, "Align to the slide or to each other"),
+        (213, "Turn presentation right to left (RTL)"),
+        (214, "Turn presentation left to right (LTR)"),
+        (215, "Turn selected slides right to left (RTL)"),
+        (216, "Turn selected slides left to right (LTR)"),
         (130, "Flip horizontally"),
         (131, "Flip vertically"),
         (132, "Same width"),
@@ -517,7 +525,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 257);
+        assert_eq!(after.len(), 261);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

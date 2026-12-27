@@ -453,9 +453,28 @@ pub struct Motion {
     pub effects: Vec<Effect>,
     pub zooms: Vec<crate::edit::Zoom>,
     pub(crate) changed_transition: bool,
+    mirrored_transition: bool,
+    mirrored_paths: bool,
     pub(crate) changed_effects: bool,
 }
 impl Motion {
+    pub(crate) fn mirror_horizontal(&mut self) {
+        // Push, wipe, vortex and prism have left/right variants. Split uses
+        // in/out instead.
+        let t = &mut self.transition;
+        if matches!(t.kind, 2 | 3 | 7 | 8) && t.direction < 2 {
+            t.direction ^= 1;
+            self.mirrored_transition = !self.mirrored_transition;
+        }
+        // An object that has changed sides also moves the other way.
+        for e in &mut self.effects {
+            if let Some(path) = Effect::mirrored(&e.path) {
+                e.path = path;
+            }
+        }
+        self.mirrored_paths = !self.mirrored_paths;
+    }
+
     pub(crate) fn bind(&mut self, elements: &[SlideElement]) {
         let ids: HashMap<u64, u64> = elements
             .iter()
@@ -977,6 +996,26 @@ pub(super) fn patch_motion(
         }
     } else {
         timing(patch, root, slide.advance_ms);
+        if slide.motion.mirrored_transition {
+            // Preserve imported variants, sound and alternate content in place.
+            for effect in transitions(root).flat_map(|t| t.children()).filter(|n| {
+                matches!(
+                    n.tag(),
+                    "push" | "wipe" | "cover" | "pull" | "vortex" | "prism"
+                )
+            }) {
+                let dir = match plain(effect, "dir") {
+                    "" | "l" => "r",
+                    "r" => "l",
+                    "lu" => "ru",
+                    "ru" => "lu",
+                    "ld" => "rd",
+                    "rd" => "ld",
+                    _ => continue,
+                };
+                patch.attr(effect, "dir", Some(dir));
+            }
+        }
     }
     if slide.motion.changed_effects {
         let xml = effects_xml(slide, numbers);
@@ -992,6 +1031,18 @@ pub(super) fn patch_motion(
         }
         if !found {
             patch.insert(root, &["extLst"], &xml);
+        }
+    } else if slide.motion.mirrored_paths {
+        // Preserve the imported timing tree, with its unsupported effects.
+        for n in root.descendants().filter(|n| n.tag() == "animMotion") {
+            if let Some(path) = Effect::mirrored(plain(n, "path")) {
+                patch.attr(n, "path", Some(&path));
+            }
+            for point in n.children() {
+                if let Ok(x) = plain(point, "x").parse::<f64>() {
+                    patch.attr(point, "x", Some(&(0. - x).to_string()));
+                }
+            }
         }
     }
 }

@@ -1289,6 +1289,8 @@ pub struct Recording {
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
+    /// Explicit layout direction. Older presentations may only specify paragraph direction.
+    pub(crate) layout_rtl: Option<bool>,
     pub(crate) title_layout: bool,
     pub(crate) skip_title: bool,
     /// A simple fade has no references to shapes, media or other slides.
@@ -1664,6 +1666,7 @@ impl DeckSession {
                     el.id = session.alloc_id();
                 }
                 let new = &mut session.slides[i];
+                new.layout_rtl = opened.slide.layout_rtl;
                 new.title_layout = opened.slide.title_layout;
                 new.fade = opened.slide.fade;
                 new.motion = deck.motion(i);
@@ -1700,6 +1703,7 @@ impl DeckSession {
             };
             let paper = session.slides[i].background;
             let mut place = |source: EditableSlide| -> Result<()> {
+                session.slides[i].layout_rtl = source.layout_rtl;
                 session.slides[i].title_layout = source.title_layout;
                 session.slides[i].fade = source.fade;
                 session.slides[i].motion = source.motion;
@@ -3147,6 +3151,7 @@ impl DeckSession {
         }
         EditableSlide {
             title_layout: layout == SlideLayoutKind::Title,
+            layout_rtl: Some(rtl),
             skip_title: false,
             motion: Default::default(),
             recording: None,
