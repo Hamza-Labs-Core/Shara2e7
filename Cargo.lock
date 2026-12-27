@@ -4681,6 +4681,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "block2 0.6.2",
+ "chrono",
  "i-slint-backend-testing",
  "i-slint-core",
  "image",

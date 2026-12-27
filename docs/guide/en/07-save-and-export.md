@@ -62,12 +62,15 @@ What goes on the paper:
 - **Notes pages**: the slide with your notes below it. Long notes continue on the next page.
 - **Handouts**: 2, 3, 4, 6 or 9 slides on each page. With 3 slides there are lines to write on.
 
+Under **Handout direction**, choose **Left to right** or **Right to left**. **Automatic** starts on the right for mostly Arabic slides and on the left otherwise. With three slides, the writing lines switch sides too.
+
+Printing and PDF export update slide number fields and use today’s date and the current time for automatic date and time fields. Fixed text stays as typed.
+
 **Save as PDF…** makes pages as large as the slides. **Print…** starts with A4 paper. The PDF keeps the text, so you can search and copy it, in Arabic too. Web links work in it. Links from one slide to another do not.
 
 Limits of printing:
 
-- A picture that is not in the file is printed as a striped box. The print window tells you when part of a slide could not be drawn. An embedded object without a preview picture is left out, as on the screen.
-- Slide numbers and dates are printed as they are stored in the file.
+- A picture that is not in the file is printed as a striped box. The print window tells you when part of a slide could not be drawn. The print window also tells you when embedded objects are skipped because they have no preview picture.
 - On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
 - On macOS and Linux, a print job uses one paper size: that of the first page, or the usual paper of the printer if it does not have that size. A larger page becomes smaller to fit.
 - The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a heading, a list or a table.

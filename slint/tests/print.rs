@@ -201,6 +201,94 @@ fn lettered(count: u8) -> DeckSession {
     deck
 }
 
+// Put stale fields and a preview-less object on only the second slide.
+fn field_deck(replacement: &str) -> Deck {
+    use std::io::{Cursor, Read, Write};
+    let bytes = shara2e7_core::write::write_pptx_bytes(&lettered(2)).unwrap();
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut part = input.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        part.read_to_end(&mut data).unwrap();
+        if name == "ppt/slides/slide2.xml" {
+            let mut xml = String::from_utf8(data).unwrap();
+            let title = xml.find("<a:t>Slide B</a:t>").unwrap();
+            let start = xml[..title].rfind("<a:r>").unwrap();
+            let end = title + xml[title..].find("</a:r>").unwrap() + "</a:r>".len();
+            xml.replace_range(start..end, replacement);
+            data = xml.replace("</p:spTree>", r#"<p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="900000" cy="900000"/></p:xfrm><a:graphic><a:graphicData><p:oleObj/></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#).into_bytes();
+        }
+        output
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        output.write_all(&data).unwrap();
+    }
+    deck(&output.finish().unwrap().into_inner())
+}
+
+#[test]
+fn print_resolves_fields_and_reports_only_selected_objects() {
+    let source = field_deck(
+        r#"<a:fld type="slidenum"><a:t>99</a:t></a:fld><a:r><a:t> / </a:t></a:r><a:fld type="datetime1"><a:t>old</a:t></a:fld>"#,
+    );
+    let screen = source.slide(1).unwrap();
+    let moved = source.slide_for_print(1, 4).unwrap();
+    assert!(moved.paragraphs.iter().any(|p| p.text.contains("5 / ")));
+    assert!(Arc::ptr_eq(&screen, &source.slide(1).unwrap()));
+    let today = chrono::Local::now().format("%m/%d/%Y").to_string();
+    let expected = field_deck(&format!(
+        "<a:r><a:t>2</a:t></a:r><a:r><a:t> / </a:t></a:r><a:r><a:t>{today}</a:t></a:r>"
+    ));
+    let paper = Paper::of(&source, "Fields");
+    for pdf in [false, true] {
+        let mut setup = paper.config(false, pdf).setup;
+        setup.pages = "1".into();
+        assert!(build(&paper, &setup).notes.is_empty());
+        setup.pages = "2".into();
+        let job = build(&paper, &setup);
+        assert_eq!(job.notes.len(), 1);
+        let (en, ar) = &job.notes[0];
+        assert!(en.contains("without a preview picture") && en.contains("skipped"));
+        assert!(ar.contains("تخطي") && ar.contains("صورة معاينة"));
+        let render = |job: Printout| {
+            Preview::open(Arc::new(job.pdf))
+                .unwrap()
+                .page(0, 1., &Cancel::default())
+                .unwrap()
+                .rgba
+        };
+        if pdf {
+            keep("live-fields", &job, &[vec![format!("2 / {today}")]]);
+        }
+        assert!(render(job) == render(build(&Paper::of(&expected, "Fields"), &setup)));
+    }
+}
+
+#[test]
+fn handouts_start_on_the_chosen_side() {
+    for arabic in [false, true] {
+        let paper = Paper::of(&spoken("", arabic).to_deck().unwrap(), "Order");
+        let mut setup = paper.config(!arabic, true).setup;
+        setup.options.insert("what", 4);
+        for (choice, right) in [(0, arabic), (1, false), (2, true)] {
+            setup.options.insert("direction", choice);
+            let job = build(&paper, &setup);
+            let pdf = Preview::open(Arc::new(job.pdf)).unwrap();
+            let page = pdf.page(0, 1., &Cancel::default()).unwrap();
+            let mut ink = [0, 0];
+            for (i, pixel) in page.rgba.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[0] < 180 && pixel[3] > 0 {
+                    let x = i % page.width as usize;
+                    ink[usize::from(x >= page.width as usize / 2)] += 1;
+                }
+            }
+            assert!(ink[usize::from(right)] > ink[usize::from(!right)]);
+        }
+    }
+}
+
 fn texts(sheets: &[&[&str]]) -> Vec<Vec<String>> {
     let sheet = |lines: &&[&str]| lines.iter().map(|&line| line.into()).collect();
     sheets.iter().map(sheet).collect()
@@ -483,6 +571,23 @@ fn ctrl_p_prints_and_saves() {
         s.get_can_save() && s.get_preview().size().width > 0
     });
     escape(&ui);
+
+    let objects = field_deck("<a:r><a:t>Object</a:t></a:r>");
+    for (arabic, notice) in [(true, "صورة معاينة"), (false, "without a preview picture")]
+    {
+        ui.set_ui_rtl(arabic);
+        print::open(
+            &ui,
+            Paper::of(&objects, "Objects"),
+            "Objects.pdf".into(),
+            true,
+            Desktop {
+                printers: || Arc::new(Notes),
+            },
+        );
+        wait(&ui, |s| !s.get_busy() && s.get_notes().contains(notice));
+        escape(&ui);
+    }
 
     // From here with printers that only take notes.
     let weak = ui.as_weak();

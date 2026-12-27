@@ -38,7 +38,12 @@ impl PptxSource {
         Some(path.clone().unwrap_or_else(|| format!("#missing-{index}")))
     }
 
-    pub(super) fn build_slide(&self, index: usize, cache: &mut DeckCache) -> Slide {
+    pub(super) fn build_slide(
+        &self,
+        index: usize,
+        position: usize,
+        cache: &mut DeckCache,
+    ) -> Slide {
         let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
             page: Page::new("", 960., 540.),
             notes: String::new(),
@@ -48,6 +53,7 @@ impl PptxSource {
             runs: vec![],
             jumps: vec![],
             lines: vec![],
+            skipped_object: false,
             truncated: true,
         });
         let Some(Some(path)) = self.slides.get(index) else {
@@ -183,7 +189,7 @@ impl PptxSource {
                     continue;
                 }
                 let ctx = ContextP {
-                    number: self.first_number + index as i64,
+                    number: self.first_number + position as i64,
                     targets: &self.targets,
                     table_styles: &table_styles,
                     parts: &self.parts,
@@ -844,6 +850,12 @@ impl ContextP<'_> {
                     let form = first(&props, "prstGeom");
                     connector(&mut s.page.items, b, form, line, budget);
                 } else if b.w <= 0. || b.h <= 0. {
+                    if n.tag() == "graphicFrame"
+                        && n.find("oleObj").is_element()
+                        && !n.find("pic").is_element()
+                    {
+                        s.skipped_object = true;
+                    }
                     continue;
                 } else {
                     if n.find("oleObj").is_element() {
@@ -870,6 +882,8 @@ impl ContextP<'_> {
                             } else if !tr.is_identity() {
                                 group(s, start, tr);
                             }
+                        } else {
+                            s.skipped_object = true;
                         }
                         continue;
                     }
