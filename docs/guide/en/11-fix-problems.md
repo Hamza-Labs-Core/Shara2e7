@@ -33,8 +33,8 @@ Shara2e7 closes all its windows to update. Then it opens every saved presentatio
 
 An empty window opens, and a line says **Could not open “name”.** Check these things:
 
-- The file is still there, and it is a `.pptx`, `.pptm`, `.ppsx`, `.potx`, `.odp` or `.otp` presentation.
-- It has no password. Remove the password in the program that set it, then open the file again.
+- The file is still there, and it is a `.pptx`, `.ppt`, `.pptm`, `.ppsx`, `.potx`, `.odp` or `.otp` presentation.
+- For an encrypted `.pptx`, check the password and keyboard language. Encrypted binary `.ppt` files are unsupported.
 - It is not damaged, and it is under 32 MB.
 
 ## A presentation opens for reading only

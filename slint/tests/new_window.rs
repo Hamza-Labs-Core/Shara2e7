@@ -261,7 +261,7 @@ fn open_asks_the_system_or_takes_a_typed_path() {
         assert_eq!(ask.title, title);
         assert_eq!(
             ask.kinds[0].1,
-            ["pptx", "pptm", "ppsx", "potx", "odp", "otp"]
+            ["pptx", "ppt", "pptm", "ppsx", "potx", "odp", "otp"]
         );
         assert_eq!(ask.folder.as_deref(), Some(dir.path()));
         assert!(ask.many && !ui.get_writing() && ui.get_error().is_empty());
@@ -364,7 +364,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 23);
+        assert_eq!(ui.get_file_command_count(), 25);
         let menu: Vec<_> = (0..ui.get_file_command_count())
             .map(|i| ui.invoke_file_command_id(i))
             .collect();
@@ -372,12 +372,12 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
             menu,
             [
                 102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 882, 883, 884, 885,
-                916, 917, 918, 970, 9200, 9201
+                916, 917, 918, 950, 951, 970, 9200, 9201
             ]
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 255);
+        assert_eq!(palette.row_count(), 257);
         let unique: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
         assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
         for id in menu {

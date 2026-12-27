@@ -203,6 +203,9 @@ fn look_at_copies(ui: &EditorWindow, state: &SharedState) {
 /// Offer the first copy that was found, as soon as nothing else is asked. Not over work: it
 /// is restored in this window.
 fn offer(ui: &EditorWindow, state: &SharedState) {
+    if state.borrow().private_source || ui.get_read_only_reason() == 3 {
+        return;
+    }
     let found = state.borrow().tell_offer(ui);
     if found && ui.get_nothing_asked() && !ui.get_dirty() {
         ui.invoke_offer_work();
@@ -443,6 +446,9 @@ impl State {
     }
 
     fn copy_after_pause(&mut self, ui: &EditorWindow) {
+        if self.private_source || self.policy.protected() {
+            return;
+        }
         let edits = self.edits();
         let Some(mut recovery) = self.copies.recovery.take() else {
             return;
@@ -478,6 +484,9 @@ impl State {
         if self.work_may_go(ui) || !self.deck.is_dirty() {
             return true;
         }
+        if self.private_source || self.policy.protected() {
+            return false;
+        }
         let Some(mut recovery) = self.copies.recovery.take() else {
             return false;
         };
@@ -501,7 +510,7 @@ impl State {
 
     /// The work is saved, or not wanted, and the window goes. A copy that is being written
     /// ends first, so that the end of the app does not leave it behind.
-    fn drop_copy(&mut self) {
+    pub(super) fn drop_copy(&mut self) {
         if let Some(recovery) = &mut self.copies.recovery {
             recovery.clear();
             recovery.finish();

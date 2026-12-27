@@ -88,6 +88,10 @@ pub fn patch_powerpoint(
     format: PowerPointFormat,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
+    // Binary presentations and encrypted containers are never ZIP patches.
+    if !input.starts_with(b"PK") {
+        return None;
+    }
     let pptm = format == PowerPointFormat::MacroEnabled;
     if edited.designs_edited || edited.sections.edited || baseline.len() != edited.slides().len() {
         return None;

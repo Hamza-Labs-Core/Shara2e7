@@ -46,6 +46,7 @@ mod pictures;
 mod preview;
 pub mod print;
 mod reuse;
+mod review;
 mod saving;
 mod shapes;
 mod slide_pictures;
@@ -85,6 +86,10 @@ enum EditValue {
 }
 
 struct State {
+    policy: shara2e7_core::protection::Protection,
+    // Keep recovery disabled until an encrypted source was deliberately
+    // saved without protection, even if the password field was just cleared.
+    private_source: bool,
     painter: painter::Painter,
     baseline: Vec<shara2e7_core::edit::EditableSlide>,
     document: crate::store::Document,
@@ -1126,6 +1131,7 @@ impl State {
             }
             self.source = Some(path.to_owned());
             self.deck.mark_clean();
+            self.private_source = self.policy.protected();
             self.is_in_file(stamp);
         }
         Ok(kept)
@@ -1210,6 +1216,9 @@ fn try_update(
 /// Open a file with its editable session ready. Saving compares the file on
 /// disk with these bytes.
 pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
+    if shara2e7_core::protection::encrypted(&bytes) {
+        return open_file(path, bytes);
+    }
     let (deck, _) = import_deck(&shara2e7_core::open(&bytes)?)?;
     let document = crate::store::Document::from_input(&path, bytes);
     editor_internal(deck, Some(path), document, None, None, None)
@@ -1247,6 +1256,10 @@ pub fn open_deck(deck: Deck, source: Option<PathBuf>) -> Result<EditorWindow> {
 
 /// Open the bytes of a file like [`open_deck`], with Ctrl+S saving in place.
 pub fn open_file(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
+    if shara2e7_core::protection::encrypted(&bytes) {
+        let document = crate::store::Document::from_input(&path, bytes);
+        return locked_file(path, document, None);
+    }
     let deck = shara2e7_core::open(&bytes)?;
     let document = crate::store::Document::from_input(&path, bytes);
     open_deck_with(deck, Some(path), document, None)
@@ -1330,6 +1343,15 @@ pub(crate) fn open_deck_with(
     editor_internal(session, source, document, injection, Some(deck), None)
 }
 
+pub(crate) fn locked_file(
+    path: PathBuf,
+    document: crate::store::Document,
+    injection: Option<crate::update::UpdateInjection>,
+) -> Result<EditorWindow> {
+    let blank = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9)?;
+    editor_internal(blank, Some(path), document, injection, None, None)
+}
+
 fn editor_internal(
     deck: DeckSession,
     source: Option<PathBuf>,
@@ -1341,11 +1363,23 @@ fn editor_internal(
     use shara2e7_core::write::PowerPointFormat;
     let mark = source.as_deref().map(Mark::of).unwrap_or_default();
     let format = source.as_deref().and_then(saving::powerpoint);
-    let template = format == Some(PowerPointFormat::Template)
-        || source
-            .as_deref()
-            .and_then(Path::extension)
-            .is_some_and(|e| e.eq_ignore_ascii_case("otp"));
+    let sealed = original.is_none()
+        && document
+            .input()
+            .is_some_and(shara2e7_core::protection::encrypted);
+    let policy = if let Some(source) = &original {
+        shara2e7_core::protection::Protection::read(source)?
+    } else if !sealed && let Some(bytes) = document.input() {
+        shara2e7_core::protection::Protection::read(&shara2e7_core::open(bytes)?)?
+    } else {
+        Default::default()
+    };
+    let template = !sealed
+        && (format == Some(PowerPointFormat::Template)
+            || source
+                .as_deref()
+                .and_then(Path::extension)
+                .is_some_and(|e| e.eq_ignore_ascii_case("otp")));
     let auto_show = original.is_some() && format == Some(PowerPointFormat::Show);
     tracing::info!(?format, template, auto_show, "opening presentation");
     // A new document must have neither a save target nor the template's recovery identity.
@@ -1364,7 +1398,10 @@ fn editor_internal(
     fonts::install(&ui);
     fonts::look(&ui, &deck);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
-    ui.set_read_only(original.is_some());
+    ui.set_read_only(original.is_some() || sealed);
+    if sealed {
+        ui.set_deck_dialog(1);
+    }
     ui.on_open_link(|link| opened::open_link(&link));
     ui.set_page_width(deck.width());
     ui.set_page_height(deck.height());
@@ -1388,6 +1425,8 @@ fn editor_internal(
         mark.add_to(found.path());
     }
     let state = Rc::new(RefCell::new(State {
+        policy,
+        private_source: sealed,
         baseline: deck.slides().to_vec(),
         deck,
         document,
@@ -1422,6 +1461,10 @@ fn editor_internal(
         adopted: false,
         copies: Default::default(),
     }));
+    review::install(&ui, &state);
+    if original.is_none() && !sealed {
+        state.borrow().apply_policy(&ui);
+    }
     let offer = state.borrow().recovery_offer(ui.get_ui_rtl());
     ui.set_can_replace(state.borrow().replaceable());
     state.borrow_mut().sync(&ui);
@@ -2049,6 +2092,7 @@ fn editor_internal(
             Ok(kept) => kept,
         };
         if !export {
+            s.apply_policy(&ui);
             ui.set_from_show(false);
             ui.set_can_replace(true);
             ui.set_flattened(s.document.imported() && ui.get_flattened());

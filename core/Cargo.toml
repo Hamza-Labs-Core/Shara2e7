@@ -10,8 +10,10 @@ default = ["bundled-fonts"]
 bundled-fonts = ["nosos-text/bundled-fonts"]
 
 [dependencies]
+cfb="0.15"
+encoding_rs="0.8"
+flate2={version="1",default-features=false,features=["zlib-rs"]}
 anyhow.workspace=true
-cfb="0.12"
 chrono="0.4"
 rosoom-core.workspace=true
 nosos-text = { git = "https://github.com/Hamza-Labs-Core/Nosos", rev = "8ad9f051067a2a753cafa001ed0b2bd99e054d9d", default-features = false }
@@ -37,5 +39,10 @@ same-file="1"
 windows-sys={version="0.61",features=["Win32_Storage_FileSystem"]}
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+msoffice-crypto={version="0.1.1",features=["crypto-ops"]}
+sha1="0.11"
+sha2="0.11"
+subtle="2"
+zeroize="1"
 # Finds the fonts of the computer. Mapped, since they are hundreds of megabytes.
 fontdb={version="0.24",default-features=false,features=["fs","memmap"]}

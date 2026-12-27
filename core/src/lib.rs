@@ -30,6 +30,8 @@ mod paint;
 mod paragraph;
 mod ppt;
 pub mod proofing;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod protection;
 mod ready_shapes;
 pub mod recovery;
 mod spacing;
@@ -589,6 +591,11 @@ pub(crate) fn open_roomy(bytes: &[u8]) -> Result<Deck> {
 
 /// Open a presentation. Parts that `known` has as well are kept once.
 pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
+    if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+        ensure!(bytes.len() <= MAX_INPUT, "oversized input");
+        let converted = edit::legacy::convert(bytes)?;
+        return from_parts(unpack(&converted, None, &USUAL)?);
+    }
     from_parts(unpack(bytes, known.and_then(Deck::parts), &USUAL)?)
 }
 
