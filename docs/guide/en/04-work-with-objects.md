@@ -1,6 +1,16 @@
 # Work with objects
 
-An object is a text box, a shape, a table or a picture on the slide.
+An object is a text box, a shape, a table, a chart or a picture on the slide.
+
+## Insert and edit a chart
+
+With no object or text selected, press <kbd>Ctrl+K</kbd> and choose **Insert Chart**. Start with the sample data and choose **Column**, **Bar**, **Line**, **Pie**, **Doughnut**, **Area** or **Scatter**. To change a chart already on the slide, select it and choose **Edit Chart Data** in the inspector. The shortcut <kbd>Ctrl+Alt+C</kbd> edits a selected chart or starts a new one.
+
+In **Chart Data**, enter a title and use <kbd>Tab</kbd> to move through the grid. Rename series in the top row and categories in the first column. Enter numeric values in the other cells. Scatter charts also need numbers in the first column. Pie charts display the first series. The preview changes as you type.
+
+Turn on **Legend**, **Data labels**, **Stacked** or **Right to left** as needed. Press <kbd>Ctrl+Enter</kbd> to apply the whole edit or <kbd>Esc</kbd> to discard it. Use <kbd>Ctrl+Z</kbd> to undo and <kbd>Ctrl+Y</kbd> to redo.
+
+Save as PPTX to include an editable workbook. The slide show, thumbnails and exports use the chart on the slide. ODP charts with a local data table can also be opened.
 
 ## Turn a list into a diagram
 
@@ -177,7 +187,7 @@ A merged cell stays merged when you add or delete rows and columns inside it. <k
 
 ## Merge and format table cells
 
-Choose a cell, then hold `Shift` and click another cell to select a rectangle. You can also choose **Whole row**, **Whole column** or **Whole table** in the inspector.
+Choose a cell, then hold <kbd>Shift</kbd> and click another cell to select a rectangle. You can also choose **Whole row**, **Whole column** or **Whole table** in the inspector.
 
 - Choose **Merge cells** or press <kbd>Ctrl+Alt+M</kbd> with the slide focused. The first cell stays visible. Choose **Split cell** or press <kbd>Ctrl+Alt+S</kbd> to see the other cells and their text again.
 - Under **Table styles**, pick an accent or keep the original PowerPoint style. The style stays linked when you save. Turn the header, total, first or last column and alternating row or column colors on or off. In a right-to-left table, **First column** is on the right.

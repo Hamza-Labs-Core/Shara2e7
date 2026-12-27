@@ -376,7 +376,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 228);
+        assert_eq!(palette.row_count(), 230);
         let ids: Vec<_> = palette.iter().map(|item| item.id).collect();
         let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();
         assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
