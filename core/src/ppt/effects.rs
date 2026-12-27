@@ -246,6 +246,7 @@ fn raster(items: &[Item], map: &mut sk::Pixmap, tr: Transform) {
                 } => {
                     if let Some(shader) = sk::RadialGradient::new(
                         point(*center),
+                        0.,
                         point(*center),
                         *radius,
                         stops(colors),
