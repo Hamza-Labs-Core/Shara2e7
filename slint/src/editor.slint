@@ -77,6 +77,7 @@ export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
     diagram-process, diagram-cycle, diagram-tree, diagram-list,
+    copy-formatting, format-painter, lock-painter, stop-painter, paste-formatting, clear-formatting,
     bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
@@ -277,6 +278,12 @@ export component EditorWindow inherits Window {
     in property <string> document-name;
     in-out property <string> document-path;
     in property <bool> dirty;
+    private property <bool> format-source: !root.locked && root.selection.objects == 1
+        && (root.selection.shape || root.selection.picture || root.selection.table || root.selection.line);
+    in property <bool> has-format;
+    in property <bool> painting;
+    in property <bool> painter-locked;
+    in property <string> format-status;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <int> count;
@@ -518,6 +525,8 @@ export component EditorWindow inherits Window {
     in property <int> found-count;
     in property <int> found-at;
     in property <bool> found-in-notes;
+    in property <int> found-source;
+    in property <int> skipped;
     in property <int> replaced: -1;
     out property <string> find-status: find-bar.status;
     callback find(string);
@@ -1394,7 +1403,7 @@ export component EditorWindow inherits Window {
         { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P", enabled: true },
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
-        { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: "Ctrl+Shift+C", enabled: true },
+        { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "", enabled: true },
         { id: 212, ar: "تحويل العرض من اليمين إلى اليسار", en: "Turn presentation right to left (RTL)", keys: "", enabled: !root.locked },
         { id: 213, ar: "تحويل العرض من اليسار إلى اليمين", en: "Turn presentation left to right (LTR)", keys: "", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
@@ -1416,7 +1425,7 @@ export component EditorWindow inherits Window {
         { id: 200, ar: "طباعة…", en: "Print…", keys: "Ctrl+P" },
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "" },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E" },
-        { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: "Ctrl+Shift+C" },
+        { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "" },
         { id: 4, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 5, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 6, ar: "شريحة جديدة: فارغة", en: "New slide: Blank", keys: "" },
@@ -1559,6 +1568,11 @@ export component EditorWindow inherits Window {
         { id: 907, ar: "إدراج أيقونة: فقاعة كلام", en: "Insert icon: Speech bubble", keys: "" },
         { id: 908, ar: "إدراج أيقونة: مخطط أعمدة", en: "Insert icon: Bar chart", keys: "" },
         { id: 909, ar: "إدراج أيقونة: علم", en: "Insert icon: Flag", keys: "" },
+        { id: 911, ar: "نسخ التنسيق", en: "Copy formatting", keys: root.format-source ? "Ctrl+Shift+C" : "" },
+        { id: 912, ar: "لصق التنسيق", en: "Paste formatting", keys: root.has-format ? "Ctrl+Shift+V" : "" },
+        { id: 913, ar: "نسخ التنسيق بالفرشاة", en: "Format Painter", keys: "" },
+        { id: 914, ar: "تثبيت نسخ التنسيق", en: "Lock Format Painter", keys: "" },
+        { id: 915, ar: "مسح كل التنسيق", en: "Clear all formatting", keys: "" },
         { id: 910, ar: "إدراج لقطة شاشة", en: "Insert screenshot", keys: "" },
         { id: 894, ar: "ألبوم صور: 1 لكل شريحة", en: "Photo album: 1 per slide", keys: "" },
         { id: 895, ar: "ألبوم صور: 2 لكل شريحة", en: "Photo album: 2 per slide", keys: "" },
@@ -1574,7 +1588,7 @@ export component EditorWindow inherits Window {
         { id: 55, ar: "لصق", en: "Paste", keys: "Ctrl+V" },
         { id: 56, ar: "نسخ", en: "Copy", keys: "Ctrl+C" },
         { id: 57, ar: "قص", en: "Cut", keys: "Ctrl+X" },
-        { id: 58, ar: "لصق بتصميم هذه الشريحة", en: "Paste in this slide's design", keys: "Ctrl+Shift+V" },
+        { id: 58, ar: "لصق بتصميم هذه الشريحة", en: "Paste in this slide's design", keys: !root.has-format ? "Ctrl+Shift+V" : "" },
         { id: 59, ar: "تكرار العناصر المحددة", en: "Duplicate selected objects", keys: "Ctrl+D" },
         { id: 60, ar: "تحديد كل العناصر", en: "Select all objects", keys: "Ctrl+A" },
         { id: 61, ar: "تجميع العناصر", en: "Group objects", keys: "Ctrl+G" },
@@ -1625,7 +1639,12 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing || root.modal { return; }
-        if id == 102 { root.new-window(); }
+        if id == 911 { root.format(Command.copy-formatting); }
+        else if id == 912 { root.format(Command.paste-formatting); }
+        else if id == 913 { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
+        else if id == 914 { root.format(root.painter-locked ? Command.stop-painter : Command.lock-painter); }
+        else if id == 915 { root.format(Command.clear-formatting); }
+        else if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
         else if id >= 900 && id <= 910 {
             if root.locked || !root.flush() { return; }
@@ -1999,6 +2018,7 @@ export component EditorWindow inherits Window {
                         root.comment-action(e.text == Key.PageDown ? "next" : "previous", 0); return accept;
                     }
                 }
+                if e.text == Key.Escape && root.has-format { root.format(Command.stop-painter); return accept; }
                 if e.text == Key.Escape && Spelling.card.shown { Spelling.run("close", ""); return accept; }
                 if e.text == Key.F8 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift
                     && !root.locked && root.selection.objects == 1 {
@@ -2042,9 +2062,22 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.modifiers.control || e.modifiers.meta {
-                    if e.modifiers.shift && !e.modifiers.alt && (Letters.key(e.text) == "e" || Letters.key(e.text) == "c" || e.text == "ُ" || (root.ui-rtl && e.text == "}")) {
-                        if !e.repeat { root.request-pictures(Letters.key(e.text) == "c" || e.text == "}"); }
-                        return accept;
+                    if e.modifiers.shift && !e.modifiers.alt {
+                        if Letters.key(e.text) == "c" || (root.ui-rtl && e.text == "}") {
+                            if !e.repeat {
+                                if root.format-source { root.format(Command.copy-formatting); }
+                                else { root.request-pictures(true); }
+                            }
+                            return accept;
+                        }
+                        if Letters.key(e.text) == "v" && root.has-format && !root.locked {
+                            if !e.repeat { root.format(Command.paste-formatting); }
+                            return accept;
+                        }
+                        if Letters.key(e.text) == "e" || e.text == "ُ" {
+                            if !e.repeat { root.request-pictures(false); }
+                            return accept;
+                        }
                     }
                     if e.modifiers.shift && !e.modifiers.alt && Letters.key(e.text) == "h" {
                         if !e.repeat { root.open-footers(); }
@@ -2734,6 +2767,7 @@ export component EditorWindow inherits Window {
                         replacing <=> root.find-replacing;
                         enabled: !root.locked && root.finding;
                         count: root.found-count; at: root.found-at; in-notes: root.found-in-notes; replaced: root.replaced;
+                        source: root.found-source; skipped: root.skipped;
                         search => { root.find(self.query); }
                         step(by) => { root.find-step(by); }
                         replace => { root.replace-one(self.with); }
@@ -2949,6 +2983,12 @@ export component EditorWindow inherits Window {
                                     self.hx = 0; self.hy = 0;
                                     linking = root.read-only || e.modifiers.control || e.modifiers.meta;
                                     if linking { moving = false; return; }
+                                    if root.painting && !root.locked && e.button == PointerEventButton.left {
+                                        moving = false;
+                                        root.leave-text();
+                                        root.hit((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit);
+                                        return;
+                                    }
                                     if root.handles-shown && !e.modifiers.shift && e.button == PointerEventButton.left {
                                         yellow = ReadyShapes.handle-at((self.mouse-x - slide.x) / stage.unit, (self.mouse-y - slide.y) / stage.unit, 1px / stage.unit);
                                         if yellow >= 0 {
@@ -3435,7 +3475,7 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: SlideIcons.cut; text: root.ui-rtl ? "قص" : "Cut"; shortcut: "Ctrl+X"; enabled: !root.locked; clicked => { root.copy-out(true); } }
                                         IconButton { icon: EditIcons.copy; text: root.ui-rtl ? "نسخ" : "Copy"; shortcut: "Ctrl+C"; enabled: !root.locked; clicked => { root.copy-out(false); } }
                                         IconButton { icon: SlideIcons.paste; text: root.ui-rtl ? "لصق" : "Paste"; shortcut: "Ctrl+V"; enabled: !root.locked; clicked => { root.paste-in(false); } }
-                                        IconButton { icon: SlideIcons.paste-design; text: root.ui-rtl ? "لصق بتصميم هذه الشريحة" : "Paste in this slide's design"; shortcut: "Ctrl+Shift+V"; enabled: !root.locked; clicked => { root.paste-in(true); } }
+                                        IconButton { icon: SlideIcons.paste-design; text: root.ui-rtl ? "لصق بتصميم هذه الشريحة" : "Paste in this slide's design"; shortcut: root.has-format ? "" : "Ctrl+Shift+V"; enabled: !root.locked; clicked => { root.paste-in(true); } }
                                         IconButton { icon: SlideIcons.duplicate; text: root.selection.active ? (root.ui-rtl ? "تكرار العنصر" : "Duplicate object") : (root.ui-rtl ? "تكرار الشريحة" : "Duplicate slide"); shortcut: "Ctrl+D"; enabled: !root.locked;
                                             clicked => { root.run(root.selection.active ? Command.duplicate-element : Command.duplicate); } }
                                     }
@@ -3888,6 +3928,33 @@ export component EditorWindow inherits Window {
                                         trigger => { root.run(diagram.cmd); }
                                     }
                                 }
+                                if root.selection.active || root.has-format: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Tool {
+                                        label: root.painting ? (root.ui-rtl ? "إيقاف نسخ التنسيق" : "Stop Format Painter") : (root.ui-rtl ? "نسخ التنسيق بالفرشاة" : "Format Painter");
+                                        enabled: !root.locked && (root.painting || root.selection.objects == 1);
+                                        trigger => { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
+                                    }
+                                    CheckBox {
+                                        text: root.ui-rtl ? "تثبيت نسخ التنسيق" : "Lock Format Painter";
+                                        checked: root.painter-locked;
+                                        enabled: !root.locked && (root.has-format || root.selection.objects == 1);
+                                        toggled => { root.format(root.painter-locked ? Command.stop-painter : Command.lock-painter); }
+                                    }
+                                    Tool {
+                                        label: root.ui-rtl ? "لصق التنسيق" : "Paste formatting";
+                                        enabled: !root.locked && root.has-format && root.selection.active;
+                                        trigger => { root.format(Command.paste-formatting); }
+                                    }
+                                    Tool {
+                                        label: root.ui-rtl ? "مسح كل التنسيق" : "Clear all formatting";
+                                        enabled: root.formattable;
+                                        trigger => { root.format(Command.clear-formatting); }
+                                    }
+                                    Text {
+                                        text: root.format-status; color: Tokens.ink-body; wrap: word-wrap;
+                                    }
+                                }
                                 if root.selection.objects == 1: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "اسم العنصر" : "Object name"; }
@@ -4159,6 +4226,11 @@ export component EditorWindow inherits Window {
                     if root.colour-message == "" { root.cancel-dialog(); }
                 }
                 cancel => { root.cancel-dialog(); }
+            }
+            Text {
+                width: 1px; height: 1px; color: transparent;
+                accessible-role: text; accessible-label: root.format-status;
+                accessible-live-region: polite;
             }
             Text {
                 width: 1px; height: 1px; color: transparent;

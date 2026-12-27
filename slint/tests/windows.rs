@@ -3,6 +3,10 @@
 //! own process, as in the app: this program copies itself into a temporary
 //! install folder and starts from there, without showing anything. The Kit's
 //! agreement and records are real; the network and the installer are not.
+#[path = "support/updater.rs"]
+mod updater;
+use updater::{UpdateBackend, scripted};
+
 use maktab_kit::{
     files::{self, Answer},
     recent::Store,
@@ -16,7 +20,7 @@ use maktab_kit::{
 use shara2e7_slint::{
     Command as Edit, EditorWindow, RecentFiles, UpdatePhase, launch,
     reopen::start_window,
-    update::{RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, parse_release_public_key},
+    update::{RELEASE_PUB_HEX, UpdateInjection, parse_release_public_key},
 };
 use slint::{
     ComponentHandle, SharedString,
@@ -86,7 +90,6 @@ fn append(path: &Path, line: &str) {
 /// The installer of the test only says that it ran.
 struct Installer {
     root: PathBuf,
-    ready: bool,
 }
 
 impl UpdateBackend for Installer {
@@ -96,7 +99,7 @@ impl UpdateBackend for Installer {
         _: &AtomicBool,
         _: &AtomicBool,
     ) -> Result<Option<StagedUpdate>, TransferError> {
-        Ok(self.ready.then(|| StagedUpdate {
+        Ok(Some(StagedUpdate {
             version: "0.2.0".into(),
             target: "test".into(),
             path: "setup".into(),
@@ -143,11 +146,10 @@ fn window(root: &Path) {
     let closed = Arc::new(AtomicBool::new(false));
     let updates = UpdateInjection {
         config: config(root, &version),
-        installed: true,
-        backend: Arc::new(Installer {
-            root: root.into(),
-            ready: name == "A",
-        }),
+        // Only A needs a scripted feed and installer. Every other window
+        // runs the production controller with background downloads disabled.
+        installed: false,
+        backend: (name == "A").then(|| scripted(Arc::new(Installer { root: root.into() }))),
         on_exit: Arc::new({
             let closed = closed.clone();
             move || {

@@ -15,6 +15,7 @@ pub enum Spot {
     Shape(u64),
     /// In a table: its id, row and column.
     Cell(u64, usize, usize),
+    ReadOnly(u64, crate::find::Source),
     Notes,
 }
 
@@ -29,21 +30,23 @@ pub struct Found {
 }
 
 pub(super) fn lines(slide: &EditableSlide) -> impl Iterator<Item = (Spot, &[TextParagraph])> {
-    slide.elements.iter().flat_map(|el| {
-        let one = match &el.kind {
-            ElementKind::Shape { paragraphs, .. } => Some((Spot::Shape(el.id), &paragraphs[..])),
-            _ => None,
-        };
-        let rows = match &el.kind {
-            ElementKind::Table { rows, .. } => &rows[..],
-            _ => &[],
-        };
-        let cells = rows.iter().enumerate().flat_map(move |(r, row)| {
-            let cells = row.cells.iter().enumerate();
-            cells.map(move |(c, cell)| (Spot::Cell(el.id, r, c), &cell.paragraphs[..]))
-        });
-        one.into_iter().chain(cells)
-    })
+    slide.elements.iter().flat_map(element_lines)
+}
+
+fn element_lines(el: &SlideElement) -> impl Iterator<Item = (Spot, &[TextParagraph])> {
+    let one = match &el.kind {
+        ElementKind::Shape { paragraphs, .. } => Some((Spot::Shape(el.id), &paragraphs[..])),
+        _ => None,
+    };
+    let rows = match &el.kind {
+        ElementKind::Table { rows, .. } => &rows[..],
+        _ => &[],
+    };
+    let cells = rows.iter().enumerate().flat_map(move |(r, row)| {
+        let cells = row.cells.iter().enumerate();
+        cells.map(move |(c, cell)| (Spot::Cell(el.id, r, c), &cell.paragraphs[..]))
+    });
+    one.into_iter().chain(cells)
 }
 
 fn lines_mut(slide: &mut EditableSlide, spot: Spot) -> Option<&mut Vec<TextParagraph>> {
@@ -112,9 +115,14 @@ impl DeckSession {
                     range,
                 }));
             };
-            for (spot, paragraphs) in lines(slide) {
-                for (i, p) in paragraphs.iter().enumerate() {
-                    add(spot, i, &p.plain_text());
+            for el in &slide.elements {
+                for (i, region) in el.regions.iter().enumerate() {
+                    add(Spot::ReadOnly(el.id, region.source), i, &region.text);
+                }
+                for (spot, paragraphs) in element_lines(el) {
+                    for (i, p) in paragraphs.iter().enumerate() {
+                        add(spot, i, &p.plain_text());
+                    }
                 }
             }
             add(Spot::Notes, 0, &slide.notes);
@@ -122,9 +130,45 @@ impl DeckSession {
         out
     }
 
+    /// Project imported text into the current placement of its object.
+    pub fn read_only_area(&self, found: &Found) -> Option<crate::Box2> {
+        let Spot::ReadOnly(id, _) = found.spot else {
+            return None;
+        };
+        let el = self
+            .slide(found.slide)?
+            .elements
+            .iter()
+            .find(|e| e.id == id)?;
+        let region = el.regions.get(found.paragraph)?;
+        let b = el.bounds;
+        let r = region.relative;
+        if el.rotation_deg != 0. || el.flip != Default::default() {
+            return Some(b);
+        }
+        Some(crate::Box2::new(
+            b.x + b.w * r.x,
+            b.y + b.h * r.y,
+            b.w * r.w,
+            b.h * r.h,
+        ))
+    }
+
     /// The paragraph, or the notes, something was found in.
     pub fn text_around(&self, found: &Found) -> Option<String> {
         let slide = self.slide(found.slide)?;
+        if let Spot::ReadOnly(id, _) = found.spot {
+            return Some(
+                slide
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)?
+                    .regions
+                    .get(found.paragraph)?
+                    .text
+                    .clone(),
+            );
+        }
         if found.spot == Spot::Notes {
             return Some(slide.notes.clone());
         }
@@ -134,6 +178,7 @@ impl DeckSession {
 
     /// Replace one place. It has to be found there still.
     pub fn replace(&mut self, find: &Find, found: &Found, with: &str) -> Result<()> {
+        ensure!(!matches!(found.spot, Spot::ReadOnly(..)), "read-only text");
         let needle = Needle::new(find).context("nothing to find")?;
         let text = self.text_around(found).context("text not found")?;
         ensure!(
@@ -145,7 +190,11 @@ impl DeckSession {
 
     /// Replace all places as one step, and say how many there were.
     pub fn replace_all(&mut self, find: &Find, with: &str) -> Result<usize> {
-        let found = self.find(find);
+        let mut found = self.find(find);
+        found.retain(|f| !matches!(f.spot, Spot::ReadOnly(..)));
+        if found.is_empty() {
+            return Ok(0);
+        }
         self.put(&found, &one_line(with))?;
         Ok(found.len())
     }

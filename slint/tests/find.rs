@@ -10,12 +10,20 @@ use slint::{
     platform::{Key, WindowEvent},
 };
 
-fn window() -> EditorWindow {
+#[path = "../../core/tests/samples/mod.rs"]
+#[allow(dead_code)]
+mod samples;
+
+fn init() {
     // A thread has one backend for all its windows.
     thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if !READY.replace(true) {
         i_slint_backend_testing::init_no_event_loop();
     }
+}
+
+fn window() -> EditorWindow {
+    init();
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     for (i, text) in ["Tide one", "أحمد والمد", "tide two, tide three"]
         .into_iter()
@@ -133,7 +141,7 @@ fn replace_shows_the_place_first_and_all_is_one_step() {
 
     ui.invoke_replace_all("wave".into());
     assert_eq!((ui.get_replaced(), ui.get_found_count()), (4, 0));
-    assert_eq!(ui.get_find_status(), "4 replaced");
+    assert_eq!(ui.get_find_status(), "4 replaced, 0 read-only skipped");
     assert_eq!(ui.get_body(), "wave pool two, wave three");
     ui.invoke_action(Command::Undo);
     assert_eq!(ui.get_body(), "tide pool two, tide three");
@@ -187,4 +195,54 @@ fn the_keys_work_on_an_arabic_keyboard() {
     press(&ui, &[Key::Escape.into()]);
     press(&ui, &[Key::Control.into(), "ا".into()]);
     assert!(ui.get_finding() && ui.get_find_replacing());
+}
+
+#[test]
+fn chart_matches_announce_location_and_skips_in_both_languages() {
+    init();
+    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let base = shara2e7_core::write::write_pptx_bytes(&blank).unwrap();
+    let page = samples::pages()
+        .into_iter()
+        .find(|p| p.name == "chart")
+        .unwrap();
+    let mut parts = samples::deck(&base, &[page]);
+    let key = "ppt/charts/chart1.xml";
+    let xml = samples::text(&parts, key)
+        .replace("<c:ser>", "<c:ser><c:tx><c:v>أَح\u{200f}مد</c:v></c:tx>");
+    parts.insert(key.into(), xml.into_bytes());
+    let source = shara2e7_core::open(&samples::zip_up(&parts)).unwrap();
+    for rtl in [false, true] {
+        let (mut deck, _) = DeckSession::import(&source, |_| panic!("unexpected raster")).unwrap();
+        deck.set_slide_notes(0, "احمد".into()).unwrap();
+        let ui = editor(deck, None).unwrap();
+        ui.set_ui_rtl(rtl);
+        ui.show().unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 840));
+        ui.invoke_focus_canvas();
+        press(&ui, &[Key::Control.into(), "h".into()]);
+        ui.set_find_text("احمد".into());
+        ui.invoke_find("احمد".into());
+        assert_eq!(ui.get_found_count(), 2);
+        assert!(
+            ui.get_find_status()
+                .contains(if rtl { "مخطط" } else { "chart" })
+        );
+        ui.invoke_replace_one("Ali".into());
+        assert!(ui.get_found_in_notes());
+        assert_eq!((ui.get_replaced(), ui.get_skipped()), (0, 1));
+        press(&ui, &[Key::Shift.into(), Key::F3.into()]);
+        assert_eq!(ui.get_found_at(), 1);
+        ui.invoke_replace_all("Ali".into());
+        assert_eq!(
+            (ui.get_replaced(), ui.get_skipped(), ui.get_found_count()),
+            (1, 1, 1)
+        );
+        assert!(ui.get_find_status().contains(if rtl {
+            "تخطي 1"
+        } else {
+            "1 read-only skipped"
+        }));
+        ui.hide().unwrap();
+    }
 }

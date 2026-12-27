@@ -778,6 +778,7 @@ impl PptxSource {
         index: usize,
         media: &mut Media,
         remaining_text: &mut usize,
+        search_room: &mut usize,
     ) -> Result<Option<EditableSlide>> {
         let path = self.slides[index].as_deref().context("missing slide")?;
         let mut pictures = paint::Pictures::default();
@@ -1131,6 +1132,11 @@ impl PptxSource {
                 groups,
                 kind,
                 origin: Default::default(),
+                regions: if n.tag() == "pic" {
+                    super::search::object(&self.parts, &rel, n, bounds, &mut budget, search_room)
+                } else {
+                    Default::default()
+                },
                 odp_node: None,
                 keep_look: false,
                 starter: crate::edit::Starter::read(ph(n)),

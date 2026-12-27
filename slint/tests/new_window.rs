@@ -323,7 +323,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         assert_eq!(ui.get_file_command_count(), 16);
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 209);
+        assert_eq!(palette.row_count(), 214);
         let ids: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
         assert_eq!(ids.len(), palette.row_count());
         assert!((212..=215).all(|id| ids.contains(&id)));
