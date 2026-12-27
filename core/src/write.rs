@@ -54,7 +54,9 @@ pub fn with_original_slides(
     }
     let deck = crate::open(input).ok()?;
     // Only the full writer updates presentation properties and transition times.
-    if &deck.show_settings() != edited.show_settings() {
+    if &deck.show_settings() != edited.show_settings()
+        || deck.custom_shows() != edited.custom_shows()
+    {
         return None;
     }
     let crate::DeckSource::Pptx(source) = &deck.inner.source else {

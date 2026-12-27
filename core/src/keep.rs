@@ -289,6 +289,7 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     let layout = slide::blank_layout(&package.parts, &default)?;
 
     package.away = away.clone();
+    package.shows = session.changed_shows();
 
     // The oldest of equal slides is the one of the file, wherever it is now.
     // The others are copies.

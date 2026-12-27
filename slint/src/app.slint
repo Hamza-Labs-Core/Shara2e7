@@ -37,7 +37,17 @@ export component Audience inherits Window {
     preferred-width: 720px;
     preferred-height: 405px;
     Image { width: 100%; height: 100%; source: root.frame; image-fit: contain; }
-    TouchArea { clicked => { input.focus(); root.step(2); } }
+    callback show-action(int, float, float) -> bool;
+    in property <string> action-label;
+    Rectangle { visible: root.action-label != ""; background: black; height: 32px; Text { text: root.action-label; accessible-live-region: polite; color: white; } }
+    TouchArea {
+        property <length> fw: min(root.width, root.height * root.frame.width / max(1, root.frame.height));
+        property <length> fh: min(root.height, root.width * root.frame.height / max(1, root.frame.width));
+        clicked => {
+            input.focus();
+            if !root.show-action(2, (self.mouse-x - (root.width - self.fw) / 2) / self.fw, (self.mouse-y - (root.height - self.fh) / 2) / self.fh) { root.step(2); }
+        }
+    }
     input := FocusScope {
         key-pressed(event) => {
             if root.rehearsing && !event.repeat {
@@ -45,6 +55,8 @@ export component Audience inherits Window {
                 if event.text == "r" || event.text == "R" { root.rehearsal(1); return accept; }
                 if event.text == "s" || event.text == "S" { root.rehearsal(2); return accept; }
             }
+            if event.text == Key.Tab && root.show-action(event.modifiers.shift ? -1 : 1, 0, 0) { return accept; }
+            if event.text == Key.Return && root.show-action(0, 0, 0) { return accept; }
             if (event.text == Key.Home || event.text == Key.End) { root.boundary(event.text == Key.End); return accept; }
             if (event.text == Key.Escape || event.text == Key.F5) { root.finish(); return accept; }
             if (event.text == Key.RightArrow || event.text == Key.PageDown || event.text == Key.DownArrow || event.text == "n" || event.text == "N" || event.text == Key.Return || event.text == " ") { root.step(1); return accept; }

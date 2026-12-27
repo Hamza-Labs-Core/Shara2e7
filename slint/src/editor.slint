@@ -817,6 +817,15 @@ export component EditorWindow inherits Window {
     in property <bool> paused;
     in property <string> slide-time;
     callback load-show();
+    callback load-custom(int);
+    callback edit-custom(string) -> bool;
+    in-out property <int> custom-index;
+    in-out property <int> custom-count;
+    in-out property <string> custom-name;
+    in-out property <string> custom-pages;
+    in-out property <string> custom-message;
+    in-out property <string> action-label;
+    callback show-action(int, float, float) -> bool;
     callback apply-show() -> bool;
     callback rehearsal(int);
     callback present(bool);
@@ -1642,7 +1651,8 @@ export component EditorWindow inherits Window {
                         if e.text == "r" || e.text == "R" { root.rehearsal(1); return accept; }
                         if e.text == "s" || e.text == "S" { root.rehearsal(2); return accept; }
                     }
-                    if e.text == Key.Tab { return reject; }
+                    if e.text == Key.Tab { return root.show-action(e.modifiers.shift ? -1 : 1, 0, 0) ? accept : reject; }
+                    if e.text == Key.Return && root.show-action(0, 0, 0) { return accept; }
                     if e.text == Key.Escape || e.text == Key.F5 { root.end-show(); }
                     if e.text == Key.Home { root.show-step(1, true); }
                     if e.text == Key.End { root.show-step(-1, true); }
@@ -1849,8 +1859,35 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
+                    custom-shows := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 440px; height: 300px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { custom-shows.close(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 6px;
+                                Caption { text: root.ui-rtl ? "العروض المخصصة" : "Custom shows"; }
+                                Strip { height: 34px; gap: 6px;
+                                    Tool { label: root.ui-rtl ? "السابق" : "Previous"; enabled: root.custom-index > 0; trigger => { root.load-custom(root.custom-index - 1); } }
+                                    Tool { label: root.ui-rtl ? "التالي" : "Next"; enabled: root.custom-index + 1 < root.custom-count; trigger => { root.load-custom(root.custom-index + 1); } }
+                                    Tool { label: root.ui-rtl ? "جديد" : "New"; trigger => { root.load-custom(-1); } }
+                                }
+                                Caption { text: root.ui-rtl ? "اسم العرض" : "Show name"; }
+                                LineEdit { accessible-label: root.ui-rtl ? "اسم العرض" : "Show name"; text: root.custom-name; edited(value) => { root.custom-name = value; } }
+                                Caption { text: root.ui-rtl ? "أرقام الشرائح بالترتيب، مثل ٣، ١، ٣" : "Slide numbers in order, e.g. 3, 1, 3"; }
+                                LineEdit { accessible-label: root.ui-rtl ? "أرقام الشرائح بالترتيب" : "Slide numbers in order"; text: root.custom-pages; edited(value) => { root.custom-pages = value; } }
+                                Text { text: root.custom-message; color: Tokens.ink; accessible-live-region: polite; horizontal-alignment: root.ui-rtl ? right : left; overflow: elide; }
+                                Strip { height: 34px; gap: 6px;
+                                    Tool { primary: true; label: root.ui-rtl ? "حفظ" : "Save"; trigger => { root.edit-custom("save"); } }
+                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: root.custom-index >= 0; trigger => { root.edit-custom("delete"); } }
+                                    Tool { label: root.ui-rtl ? "حفظ وعرض" : "Save and present"; trigger => { if root.edit-custom("play") { custom-shows.close(); root.present(false); } } }
+                                    Tool { label: root.ui-rtl ? "إغلاق" : "Close"; trigger => { custom-shows.close(); root.resume(); } }
+                                }
+                            }
+                        }
+                    }
                     setup := PopupWindow {
-                        x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 426px;
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 468px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { setup.close(); }
@@ -1865,6 +1902,8 @@ export component EditorWindow inherits Window {
                                 LineEdit { accessible-label: root.ui-rtl ? "الثواني" : "Seconds"; text: root.options.seconds; edited(value) => { root.options.seconds = value; } }
                                 Caption { text: root.ui-rtl ? "الشرائح (فارغ للكل، 2-5 أو ‎#0 لعرض مخصص)" : "Slides (blank for all, 2-5 or custom show #0)"; }
                                 LineEdit { accessible-label: root.ui-rtl ? "الشرائح" : "Slides"; text: root.options.slides; edited(value) => { root.options.slides = value; } }
+                                Tool { height: 34px; label: root.ui-rtl ? "العروض المخصصة…" : "Custom shows…";
+                                    trigger => { setup.close(); root.load-custom(0); custom-shows.show(); } }
                                 Caption { text: root.ui-rtl ? "لون قلم PowerPoint (RRGGBB)" : "PowerPoint pen colour (RRGGBB)"; }
                                 LineEdit { accessible-label: root.ui-rtl ? "لون القلم" : "Pen colour"; text: root.options.pen; edited(value) => { root.options.pen = value; } }
                                 Strip { height: 34px; gap: 8px;
@@ -3382,6 +3421,7 @@ export component EditorWindow inherits Window {
                         }
                         VerticalLayout {
                             width: 300px; spacing: 12px;
+                            if root.action-label != "": Text { text: root.action-label; color: Tokens.ink; accessible-live-region: polite; overflow: elide; }
                             Caption { text: root.following < 0 ? (root.ui-rtl ? "نهاية العرض" : "End of show")
                                 : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
                             Image { height: 170px; source: root.preview; image-fit: contain; }
