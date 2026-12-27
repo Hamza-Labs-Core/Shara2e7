@@ -860,6 +860,9 @@ export component EditorWindow inherits Window {
     callback decorate(string,int,string,string,string);
     in-out property <string> fill-opacity: "100";
     in-out property <bool> fill-tiled;
+    in-out property <int> background-picture: -1;
+    in property <bool> master-hidden;
+    callback edit-background(string,int,string,string,string);
     callback fill-picture(string) -> bool;
     callback text-changed(string);
     callback notes-changed(string);
@@ -3530,8 +3533,8 @@ export component EditorWindow inherits Window {
                                         AppearancePanel {
                                             rtl: root.ui-rtl; shape: root.selection.shape; enabled: !root.locked;
                                             apply(k,i,a,b,v) => { root.decorate(k,i,a,b,v); }
-                                            picture(opacity,tiled) => {
-                                                root.fill-opacity = opacity; root.fill-tiled = tiled;
+                                            picture(opacity,mode) => {
+                                                root.background-picture = -1; root.fill-opacity = opacity; root.fill-tiled = mode == 1;
                                                 root.picking = 4; root.pick-picture(false);
                                             }
                                         }
@@ -3543,6 +3546,22 @@ export component EditorWindow inherits Window {
                                     ColourCaption { title: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; button: root.ui-rtl ? "لون خلفية آخر" : "More background colors"; enabled: !root.locked;
                                         colour: root.paper; listed: papers.listed; more => { root.choose-colour("background"); } }
                                     papers := Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
+                                    if root.selection.objects == 0: VerticalLayout {
+                                        spacing: 6px;
+                                        AppearancePanel {
+                                            rtl: root.ui-rtl; page: true; shape: true; enabled: !root.locked;
+                                            apply(k,i,a,b,v) => { root.edit-background(k,i,a,b,v); }
+                                            picture(opacity,mode) => {
+                                                root.background-picture = mode; root.fill-opacity = opacity;
+                                                root.picking = 4; root.pick-picture(false);
+                                            }
+                                        }
+                                        Tool { label: root.ui-rtl ? "تطبيق الخلفية على الكل" : "Apply background to all slides";
+                                            enabled: !root.locked; trigger => { root.edit-background("all",0,"","",""); } }
+                                        Tool { label: root.ui-rtl ? "إخفاء رسومات الخلفية" : "Hide background graphics";
+                                            active: root.master-hidden; enabled: !root.locked;
+                                            trigger => { root.edit-background("master",0,"","",""); } }
+                                    }
                                 }
                                 if root.selection.objects == 0 || (root.selection.shape && root.selection.writable && !root.selection.grouped): VerticalLayout {
                                     padding: 14px; spacing: 7px;

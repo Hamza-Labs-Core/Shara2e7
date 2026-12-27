@@ -181,11 +181,7 @@ impl PptxSource {
                 }
             }
             for i in 0..3 {
-                if i < 2
-                    && layers[i + 1..]
-                        .iter()
-                        .any(|n| matches!(n.a("showMasterSp"), "0" | "false"))
-                {
+                if i < 2 && layers[i + 1..].iter().any(|n| editable::hides_master(*n)) {
                     continue;
                 }
                 let ctx = ContextP {
@@ -578,15 +574,20 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget, theme: &Theme) 
     }
     let key = rels.ids.get(id)?;
     let crop = n.child("srcRect");
+    // Bitmap fills carry thousandths of a percent. Keep that precision until
+    // the final pixel conversion, without applying alpha twice.
+    let alpha = (n.child("blip").child("alphaModFix").num("amt", 100000.) / 100000.).clamp(0., 1.);
+    let mut effects = picture_effects(n, theme);
+    effects.transparency = 0;
     paint::adjusted_picture(
         key,
         parts.get(key)?,
         ["l", "t", "r", "b"].map(|k| crop.num(k, 0.) / 100000.),
         ["l", "t", "r", "b"].map(|k| n.child("stretch").child("fillRect").num(k, 0.) / 100000.),
-        1.,
+        alpha,
         n.child("tile").is_element(),
         b,
-        picture_effects(n, theme),
+        effects,
     )
     .inspect_err(|_| b.dropped_picture = true)
     .ok()

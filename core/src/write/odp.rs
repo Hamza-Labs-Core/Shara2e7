@@ -20,6 +20,9 @@ fn direction(rtl: bool) -> &'static str {
 #[derive(Default)]
 struct Writer {
     styles: String,
+    resources: String,
+    // All slides in a session keep their image Arcs alive throughout export.
+    background_images: std::collections::HashMap<(*const u8, crate::edit::PictureMode), String>,
     prefix: String,
     names: std::collections::HashMap<String, String>,
     media: Parts,
@@ -28,6 +31,107 @@ struct Writer {
 }
 
 impl Writer {
+    fn background(&mut self, slide: &EditableSlide) -> Result<String> {
+        use crate::edit::{Background, PictureMode};
+        let name = format!("{}bg{}", self.prefix, slide.id);
+        let alpha = |a: u8| f32::from(a) * 100. / 255.;
+        Ok(match &slide.background_fill {
+            None | Some(Background::Solid(_)) => format!(
+                r#"draw:fill="solid" draw:fill-color="{}" draw:opacity="{}%""#,
+                rgb(slide.background),
+                alpha(slide.background[3])
+            ),
+            Some(Background::Linear { angle, stops }) => {
+                let angle = (900 + 3600 - angle / 6000) % 3600;
+                write!(
+                    self.resources,
+                    r#"<draw:gradient {NS} draw:name="{name}" draw:style="linear" draw:start-color="{}" draw:end-color="{}" draw:angle="{angle}"/>"#,
+                    rgb(stops[0].1),
+                    rgb(stops[stops.len() - 1].1)
+                )?;
+                format!(r#"draw:fill="gradient" draw:fill-gradient-name="{name}""#)
+            }
+            Some(Background::Pattern {
+                preset,
+                foreground,
+                background,
+            }) => {
+                let (kind, rotation) = match preset {
+                    0 => ("single", 0),
+                    1 => ("single", 900),
+                    3 => ("single", 1350),
+                    4 => ("single", 450),
+                    5 => ("double", 450),
+                    _ => ("double", 0),
+                };
+                write!(
+                    self.resources,
+                    r#"<draw:hatch {NS} draw:name="{name}" draw:style="{kind}" draw:color="{}" draw:distance="0.2cm" draw:rotation="{rotation}"/>"#,
+                    rgb(*foreground)
+                )?;
+                format!(
+                    r#"draw:fill="hatch" draw:fill-hatch-name="{name}" draw:fill-hatch-solid="true" draw:fill-color="{}""#,
+                    rgb(*background)
+                )
+            }
+            Some(Background::Picture {
+                format,
+                bytes,
+                opacity,
+                mode,
+            }) => {
+                let key = (bytes.as_ptr(), *mode);
+                let name = if let Some(existing) = self.background_images.get(&key) {
+                    existing.clone()
+                } else {
+                    let (format, bytes) = if let PictureMode::Fill([l, t, r, b]) = *mode {
+                        let img = format.decode(bytes)?;
+                        let edge = |v: i32, size: u32| {
+                            (v as f64 * size as f64 / 100000.)
+                                .round()
+                                .clamp(0., f64::from(size - 1)) as u32
+                        };
+                        let (w, h) = (img.width(), img.height());
+                        let (x, y) = (edge(l, w), edge(t, h));
+                        let crop = img.crop_imm(
+                            x,
+                            y,
+                            w.saturating_sub(x + edge(r, w)).max(1),
+                            h.saturating_sub(y + edge(b, h)).max(1),
+                        );
+                        let mut out = Cursor::new(Vec::new());
+                        crop.write_to(&mut out, image::ImageFormat::Png)?;
+                        (crate::edit::ImageFormat::Png, out.into_inner().into())
+                    } else {
+                        (*format, bytes.clone())
+                    };
+                    let path = format!("Pictures/{name}.{}", format.extension());
+                    self.media.insert(path.clone(), bytes);
+                    write!(
+                        self.entries,
+                        r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{}"/>"#,
+                        format.media_type()
+                    )?;
+                    write!(
+                        self.resources,
+                        r#"<draw:fill-image {NS} draw:name="{name}" xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
+                    )?;
+                    self.background_images.insert(key, name.clone());
+                    name
+                };
+                let repeat = if *mode == PictureMode::Tile {
+                    "repeat"
+                } else {
+                    "stretch"
+                };
+                format!(
+                    r#"draw:fill="bitmap" draw:fill-image-name="{name}" style:repeat="{repeat}" draw:opacity="{}%""#,
+                    alpha(*opacity)
+                )
+            }
+        })
+    }
+
     fn style(&mut self, family: &str, properties: String) -> String {
         let key = format!("{family}:{properties}");
         if let Some(name) = self.names.get(&key) {
@@ -403,7 +507,10 @@ pub fn write_odp_bytes(
     for i in 0.. {
         let prefix = format!("Shr{i}_");
         let media_prefix = format!("Pictures/{prefix}");
-        if !source.contains(&prefix) && !parts.keys().any(|k| k.starts_with(&media_prefix)) {
+        if !source.contains(&prefix)
+            && !source_part(&parts, "styles.xml")?.contains(&prefix)
+            && !parts.keys().any(|k| k.starts_with(&media_prefix))
+        {
             writer.prefix = prefix;
             break;
         }
@@ -437,15 +544,24 @@ pub fn write_odp_bytes(
         let style = if let Some((before, page)) = old
             && !master_changed
             && before.background == slide.background
+            && before.background_fill == slide.background_fill
+            && before.hide_master_graphics == slide.hide_master_graphics
         {
             escape(attr(page, "style-name").unwrap_or(""))
         } else {
-            let hide = if master_changed {
+            let hide = if master_changed || slide.hide_master_graphics {
                 r#" presentation:background-objects-visible="false""#
             } else {
                 ""
             };
-            writer.style("drawing-page",format!(r#"<style:drawing-page-properties{hide} draw:fill="solid" draw:fill-color="{}" style:writing-mode="{}"/>"#,rgb(slide.background),direction(rtl)))
+            let fill = writer.background(slide)?;
+            writer.style(
+                "drawing-page",
+                format!(
+                    r#"<style:drawing-page-properties{hide} {fill} style:writing-mode="{}"/>"#,
+                    direction(rtl)
+                ),
+            )
         };
         let master = old
             .and_then(|(_, p)| attr(p, "master-page-name"))
@@ -512,6 +628,9 @@ pub fn write_odp_bytes(
             }
         }
         for el in &slide.elements[skip..] {
+            if slide.hide_master_graphics && el.odp_node == Some(Object::Master) {
+                continue;
+            }
             if let Some((before, xml)) = originals.get(&el.id)
                 && *before == el
             {
@@ -572,6 +691,25 @@ pub fn write_odp_bytes(
     parts
         .entry("styles.xml".into())
         .or_insert_with(|| layout(deck).into_bytes().into());
+    if !writer.resources.is_empty() {
+        let source = source_part(&parts, "styles.xml")?;
+        let doc = Document::parse(source)?;
+        let root = doc.root_element();
+        let mut patch = crate::keep::Patch::new(source);
+        let resources = writer.resources;
+        if let Some(node) = root.children().find(|n| n.has_tag_name("styles")) {
+            patch.append(node, &resources);
+        } else {
+            patch.insert(
+                root,
+                &["automatic-styles", "master-styles"],
+                &format!("<office:styles {NS}>{resources}</office:styles>"),
+            );
+        }
+        let styles = patch.finish(0..source.len());
+        Document::parse(&styles)?;
+        parts.insert("styles.xml".into(), styles.into_bytes().into());
+    }
     parts.entry("meta.xml".into()).or_insert_with(||format!(r#"<office:document-meta {NS} office:version="1.3"><office:meta/></office:document-meta>"#).into_bytes().into());
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default()

@@ -632,7 +632,32 @@ impl PptxSource {
         let hidden = matches!(slide.a("show"), "0" | "false");
         let drawn = deck.slide(index);
         let background = bg.map_or([255; 4], |bg| ground(&theme, bg));
+        let hide_master_graphics = editable::hides_master(slide);
+        let background_fill = if let Some(bg) = bg {
+            let inherited;
+            let owner = if !bg.child("bgPr").child("blipFill").is_element()
+                || std::ptr::eq(bg.document(), &doc)
+            {
+                &rels
+            } else {
+                let (path, source) = if std::ptr::eq(bg.document(), &layout_doc) {
+                    (layout_path, &layout_doc)
+                } else {
+                    (master_path.as_str(), &master_doc)
+                };
+                inherited = Relations::load(parts, path, &mut budget, &mut vec![], source)?;
+                &inherited
+            };
+            editable::background_fill(bg, &theme, owner, parts, media)
+        } else {
+            None
+        };
+        let background = background_fill
+            .as_ref()
+            .map_or(background, crate::edit::Background::swatch);
         let opened = EditableSlide {
+            hide_master_graphics,
+            background_fill: background_fill.clone(),
             title_layout: layout_doc.root_element().a("type") == "title",
             skip_title: false,
             id: 0,
@@ -645,6 +670,8 @@ impl PptxSource {
             background,
             elements,
             origin: Origin::of(SlideOrigin {
+                hide_master_graphics,
+                background_fill,
                 effects: crate::keep::show::effects(slide),
                 comment_count: Default::default(),
                 theme: Default::default(),

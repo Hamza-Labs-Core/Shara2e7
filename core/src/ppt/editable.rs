@@ -701,6 +701,75 @@ pub(super) fn table<'a>(
     }
 }
 
+pub(super) fn background_fill(
+    bg: N,
+    theme: &Theme,
+    rel: &Relations,
+    parts: &Parts,
+    media: &mut Media,
+) -> Option<crate::edit::Background> {
+    use crate::edit::{Background, PATTERNS, PictureMode};
+    let pr = bg.child("bgPr");
+    let grad = pr.child("gradFill");
+    if grad.is_element() {
+        let mut stops = grad
+            .child("gsLst")
+            .children()
+            .filter(|n| n.tag() == "gs")
+            .filter_map(|s| Some((s.num("pos", 0.).clamp(0., 100000.) as u32, theme.color(s)?)))
+            .take(64)
+            .collect::<Vec<_>>();
+        stops.sort_by_key(|s| s.0);
+        return (stops.len() >= 2).then(|| Background::Linear {
+            angle: grad.child("lin").num("ang", 0.).rem_euclid(21600000.) as u32,
+            stops,
+        });
+    }
+    let pat = pr.child("pattFill");
+    if pat.is_element() {
+        return Some(Background::Pattern {
+            preset: PATTERNS.iter().position(|p| *p == pat.a("prst"))?,
+            foreground: theme.color(pat.child("fgClr")).unwrap_or([0, 0, 0, 255]),
+            background: theme.color(pat.child("bgClr")).unwrap_or([255; 4]),
+        });
+    }
+    let pic = pr.child("blipFill");
+    if pic.is_element() {
+        let id = super::picture_id(pic, rel, parts);
+        if rel.external.contains(id) {
+            return None;
+        }
+        let (format, bytes) = media.picture(parts, rel.ids.get(id)?)?;
+        let rect = pic.child("srcRect");
+        let crop = ["l", "t", "r", "b"].map(|k| rect.num(k, 0.) as i32);
+        let mode = if pic.child("tile").is_element() {
+            PictureMode::Tile
+        } else if rect.is_element() {
+            PictureMode::Fill(crop)
+        } else {
+            PictureMode::Stretch
+        };
+        let opacity = (pic.child("blip").child("alphaModFix").num("amt", 100000.) * 255. / 100000.)
+            .round() as u8;
+        return Some(Background::Picture {
+            format,
+            bytes,
+            opacity,
+            mode,
+        });
+    }
+    theme
+        .color(pr.child("solidFill"))
+        .or_else(|| theme.color(bg.child("bgRef")))
+        .map(Background::Solid)
+}
+
+pub(super) fn hides_master(root: N) -> bool {
+    [root, root.child("cSld")]
+        .iter()
+        .any(|n| matches!(n.a("showMasterSp"), "0" | "false"))
+}
+
 impl PptxSource {
     /// Only representational gaps return Ok(None). Invalid parts and exhausted
     /// budgets remain errors, even when the slide also needs rasterization.
@@ -864,10 +933,12 @@ impl PptxSource {
             .checked_sub(slide_text_bytes)
             .context("deck text budget exceeded")?;
         let mut bg = body.child("bg");
-        for layer in [layout.root_element(), master.root_element()] {
+        let mut background_rel = &rel;
+        for (layer, layer_rel) in [(layout.root_element(), &lr), (master.root_element(), &mr)] {
             let source = layer.child("cSld");
             if !bg.is_element() {
                 bg = source.child("bg");
+                background_rel = layer_rel;
             }
             // The shared XML reader represents a missing part with <empty/>.
             // A missing child is the document root, whose children include that
@@ -902,7 +973,8 @@ impl PptxSource {
                             .any(|c| c.is_element() && c.tag() != "xfrm"))
                     || unsupported_tree(base))
         };
-        if unsupported_tree(tree) || unsupported_tree(bg) {
+        let background_fill = background_fill(bg, theme, background_rel, &self.parts, media);
+        if unsupported_tree(tree) || (bg.is_element() && background_fill.is_none()) {
             return Ok(None);
         }
         let mut slide = EditableSlide {
@@ -915,14 +987,11 @@ impl PptxSource {
             hidden: matches!(root.a("show"), "0" | "false"),
             notes: String::new(),
             formatted_notes: None,
-            background: if bg.is_element() {
-                let Some(color) = paint_of(theme, bg.child("bgPr")) else {
-                    return Ok(None);
-                };
-                color
-            } else {
-                [255; 4]
-            },
+            background: background_fill
+                .as_ref()
+                .map_or([255; 4], crate::edit::Background::swatch),
+            background_fill,
+            hide_master_graphics: hides_master(root),
             elements: vec![],
             origin: Default::default(),
             layout: Default::default(),
