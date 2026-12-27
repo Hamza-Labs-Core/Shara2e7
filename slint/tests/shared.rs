@@ -82,6 +82,12 @@ fn choose_in_file_menu(ui: &EditorWindow, label: &str) {
     let rtl = ui.get_ui_rtl();
     let name = if rtl { "ملف" } else { "File" };
     click(ui, name);
+    // Settings and Help are the last commands, below the scroll fold.
+    // Bring both into view before locating and clicking their actual rows.
+    press(ui, &[Key::Home.into()]);
+    for _ in 1..ui.get_file_command_count() {
+        press(ui, &[Key::DownArrow.into()]);
+    }
     let file = button(ui, name);
     let left = if rtl {
         file.absolute_position().x + file.size().width - 340.

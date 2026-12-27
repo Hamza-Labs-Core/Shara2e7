@@ -24,15 +24,17 @@ impl Player {
         Some(reader.into_frames())
     }
     fn open(id: Option<u64>, source: &Arc<[u8]>, room: &mut u64) -> Option<Self> {
-        let header = gif::DecodeOptions::new().read_info(&source[..]).ok()?;
-        let area = u64::from(header.width()) * u64::from(header.height());
+        let info = shara2e7_core::edit::GifInfo::read(source)?;
+        let (width, height) = GifDecoder::new(Cursor::new(&source[..])).ok()?.dimensions();
+        let area = u64::from(width) * u64::from(height);
         if area == 0 {
             return None;
         }
         *room = room.checked_sub(area)?;
-        let loops = match header.repeat() {
-            gif::Repeat::Finite(n) => Some(n),
-            gif::Repeat::Infinite => None,
+        let loops = match info.repeat {
+            None => Some(0),
+            Some(0) => None,
+            Some(n) => Some(n),
         };
         let decoder = Self::frames(source)?;
         Some(Self {
@@ -161,20 +163,12 @@ impl Moving {
 
 #[test]
 fn replay_uses_frame_delays_and_stops_after_the_last_repeat() -> anyhow::Result<()> {
-    let mut bytes = Vec::new();
-    {
-        let mut encoder = gif::Encoder::new(&mut bytes, 1, 1, &[255, 0, 0, 0, 0, 255])?;
-        encoder.set_repeat(gif::Repeat::Finite(1))?;
-        for i in [0, 1] {
-            encoder.write_frame(&gif::Frame {
-                width: 1,
-                height: 1,
-                delay: 10,
-                buffer: vec![i].into(),
-                ..Default::default()
-            })?;
-        }
+    let mut encoder = shara2e7_core::edit::GifFrames::new(4096, Some(1))?;
+    for colour in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+        let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba(colour));
+        assert!(encoder.push(pixels, image::Delay::from_numer_denom_ms(100, 1))?);
     }
+    let bytes = encoder.finish().unwrap();
     let media = PlaybackMedia {
         screen: Some(bytes.into()),
         ..Default::default()

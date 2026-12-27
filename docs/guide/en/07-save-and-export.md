@@ -169,4 +169,4 @@ Choose **File** and **Save as MP4 video…** or **Save as animated GIF…**. You
 
 The selected show plays once in the video and loops in the GIF. Timed slides use their saved durations. Other slides last five seconds, or longer for audio in a video. Click animations are spaced across the slide. A recorded audience clip takes the place of the slide during playback. Subtitles appear in both formats.
 
-MP4 uses Motion JPEG and uncompressed mono audio. Use a player that supports both. GIF is silent. You can export offline without installing a video converter.
+MP4 uses Motion JPEG and uncompressed mono audio. Use a player that supports both. GIF is silent. You can export slides and WAV narration offline. To include compressed audio from another presentation, such as MP3 or AAC, install FFmpeg locally.

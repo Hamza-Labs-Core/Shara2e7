@@ -31,7 +31,13 @@ fn result(ui: &EditorWindow, done: Result<()>) {
     let ar = ui.get_ui_rtl();
     if let Err(error) = done {
         tracing::warn!(%error,"movie export");
-        let reason = if ar {
+        let reason = if error.is::<capture::CompressedAudio>() {
+            if ar {
+                "تعذّرت قراءة الصوت المضغوط. تحقّق من تثبيت FFmpeg أو اختر العرض بدون سرد."
+            } else {
+                "Could not decode compressed audio. Check that FFmpeg is installed or choose Without narration."
+            }
+        } else if ar {
             "تعذّر التصدير. اختر اسمًا جديدًا وتحقّق من المساحة وحجم التسجيل."
         } else {
             "Export failed. Choose a new name and check the available space and recording length."
@@ -132,7 +138,7 @@ fn save(deck: &Deck, path: &Path, gif: bool, rtl: bool) -> Result<()> {
 
 enum Output<W: Write + Seek> {
     Movie(Movie<W>),
-    Gif(gif::Encoder<W>),
+    Gif(image::codecs::gif::GifEncoder<W>),
 }
 impl<W: Write + Seek> Output<W> {
     fn frame(&mut self, pixels: &Buffer, ms: u32) -> Result<()> {
@@ -147,14 +153,11 @@ impl<W: Write + Seek> Output<W> {
                     }
                     p[3] = 255;
                 }
-                let mut frame = gif::Frame::from_rgba_speed(
-                    pixels.width() as u16,
-                    pixels.height() as u16,
-                    &mut rgba,
-                    15,
-                );
-                frame.delay = ((ms + 5) / 10).clamp(1, 65535) as u16;
-                encoder.write_frame(&frame)?;
+                let pixels = image::RgbaImage::from_raw(pixels.width(), pixels.height(), rgba)
+                    .context("invalid frame size")?;
+                let delay =
+                    image::Delay::from_numer_denom_ms(((ms + 5) / 10).clamp(1, 65535) * 10, 1);
+                encoder.encode_frame(image::Frame::from_parts(pixels, 0, 0, delay))?;
             }
         }
         Ok(())
@@ -288,7 +291,13 @@ impl Scene<'_> {
     }
 }
 
-fn encode<W: Write + Seek>(deck: &Deck, writer: W, gif: bool, rtl: bool, edge: u32) -> Result<()> {
+fn encode<W: Write + Seek>(
+    deck: &Deck,
+    writer: &mut W,
+    gif: bool,
+    rtl: bool,
+    edge: u32,
+) -> Result<()> {
     let order = deck.show_order();
     let first = deck
         .slide(*order.first().context("no visible slides")?)
@@ -302,62 +311,65 @@ fn encode<W: Write + Seek>(deck: &Deck, writer: W, gif: bool, rtl: bool, edge: u
         && order
             .iter()
             .any(|&i| !deck.playback_media(i).audio.is_empty());
-    let mut output = if gif {
-        let mut encoder = gif::Encoder::new(writer, size.0 as u16, size.1 as u16, &[])?;
-        encoder.set_repeat(gif::Repeat::Infinite)?;
-        Output::Gif(encoder)
-    } else {
-        Output::Movie(Movie::new(writer, size)?)
-    };
-    let mut total = 0u64;
-    let mut frames = 0;
-    for index in order {
-        let page = deck.slide(index).context("missing slide")?;
-        let media = deck.playback_media(index);
-        let mut timeline = deck.motion(index);
-        if options.no_animation {
-            timeline.effects.clear();
-        }
-        let mut pcm = if audio {
-            capture::mix(&media.audio)?
+    {
+        let mut output = if gif {
+            let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut *writer, 15);
+            encoder.set_repeat(image::codecs::gif::Repeat::Infinite)?;
+            Output::Gif(encoder)
         } else {
-            vec![]
+            Output::Movie(Movie::new(&mut *writer, size)?)
         };
-        let sound_ms = pcm.len().div_ceil((RATE / 1000) as usize) as u32;
-        let ms = deck.advance_ms(index).unwrap_or(5000.max(sound_ms)).max(1);
-        total += u64::from(ms);
-        ensure!(total <= 10_800_000 && ms <= 1_800_000, "movie too long");
-        let steps = sequence(&timeline, ms, rtl);
-        let moving = Moving::new(&media, !options.no_narration);
-        let mut scene = Scene {
-            page: &page,
-            timeline,
-            steps,
-            edge,
-            previous,
-            moving,
-        };
-        let mut at = 0;
-        let mut last = None;
-        while at < ms {
-            frames += 1;
-            ensure!(frames <= 150_000, "too many frames");
-            let (frame, until) = scene.at(at, ms)?;
-            let until = until.max(at + 1);
-            output.frame(&frame, until - at)?;
-            last = Some(frame);
-            at = until;
+        let mut total = 0u64;
+        let mut frames = 0;
+        for index in order {
+            let page = deck.slide(index).context("missing slide")?;
+            let media = deck.playback_media(index);
+            let mut timeline = deck.motion(index);
+            if options.no_animation {
+                timeline.effects.clear();
+            }
+            let mut pcm = if audio {
+                capture::mix(&media.audio)?
+            } else {
+                vec![]
+            };
+            let sound_ms = pcm.len().div_ceil((RATE / 1000) as usize) as u32;
+            let ms = deck.advance_ms(index).unwrap_or(5000.max(sound_ms)).max(1);
+            total += u64::from(ms);
+            ensure!(total <= 10_800_000 && ms <= 1_800_000, "movie too long");
+            let steps = sequence(&timeline, ms, rtl);
+            let moving = Moving::new(&media, !options.no_narration);
+            let mut scene = Scene {
+                page: &page,
+                timeline,
+                steps,
+                edge,
+                previous,
+                moving,
+            };
+            let mut at = 0;
+            let mut last = None;
+            while at < ms {
+                frames += 1;
+                ensure!(frames <= 150_000, "too many frames");
+                let (frame, until) = scene.at(at, ms)?;
+                let until = until.max(at + 1);
+                output.frame(&frame, until - at)?;
+                last = Some(frame);
+                at = until;
+            }
+            previous = last.context("missing frame")?;
+            if audio && let Output::Movie(movie) = &mut output {
+                pcm.resize((ms * (RATE / 1000)) as usize, 0);
+                movie.sound(&pcm, ms)?;
+            }
         }
-        previous = last.context("missing frame")?;
-        if audio && let Output::Movie(movie) = &mut output {
-            pcm.resize((ms * (RATE / 1000)) as usize, 0);
-            movie.sound(&pcm, ms)?;
+        match output {
+            Output::Movie(movie) => movie.finish()?,
+            Output::Gif(encoder) => drop(encoder),
         }
     }
-    match output {
-        Output::Movie(movie) => movie.finish()?,
-        Output::Gif(encoder) => encoder.into_inner()?.flush()?,
-    }
+    writer.flush()?;
     Ok(())
 }
 
@@ -393,11 +405,18 @@ fn offline_exports_have_timed_frames_and_synchronised_audio() -> Result<()> {
     assert_eq!(deck.slide(0).unwrap().subtitle(), Some("مرحبا"));
     let mut file = Cursor::new(Vec::new());
     encode(&deck, &mut file, true, true, 160)?;
-    let mut decoder = gif::DecodeOptions::new().read_info(file.get_ref().as_slice())?;
-    assert_eq!(decoder.repeat(), gif::Repeat::Infinite);
+    use image::AnimationDecoder;
+    assert_eq!(
+        shara2e7_core::edit::GifInfo::read(file.get_ref())
+            .unwrap()
+            .repeat,
+        Some(0)
+    );
+    let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(file.get_ref()))?;
     let mut delays = vec![];
-    while let Some(f) = decoder.read_next_frame()? {
-        delays.push(f.delay);
+    for frame in decoder.into_frames() {
+        let (n, d) = frame?.delay().numer_denom_ms();
+        delays.push((n / d / 10) as u16);
     }
     assert!(delays.len() > 3);
     assert_eq!(delays[0], 20);

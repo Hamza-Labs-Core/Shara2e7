@@ -14,11 +14,6 @@ test-settings=[]
 anyhow.workspace=true
 base64="0.22"
 tiny-skia="0.12"
-lopdf={version="0.39",default-features=false}
-cpal="0.16"
-hound="3.5"
-symphonia={version="0.5",default-features=false,features=["aac","mp3","isomp4","pcm","wav"]}
-gif="0.14"
 shara2e7-core={path="../core"}
 shara2e7-render={path="../render"}
 slint.workspace=true

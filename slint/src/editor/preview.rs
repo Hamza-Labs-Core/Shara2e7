@@ -733,7 +733,7 @@ struct Show {
     watch: Stopwatch,
     rehearsal: bool,
     capture: Option<capture::Session>,
-    sound: Option<cpal::Stream>,
+    sound: Option<capture::Playback>,
     moving: moving::Moving,
     times: HashMap<usize, Option<u32>>,
     delay: Option<Duration>,
@@ -829,7 +829,19 @@ impl Show {
         };
         self.sound = None;
         if !self.rehearsal && !self.settings.no_narration && !media.audio.is_empty() {
-            self.sound = capture::play(&media.audio).ok();
+            self.sound =
+                capture::play(&media.audio)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error,"slide audio");
+                        if error.is::<capture::CompressedAudio>() {
+                            ui.set_told(if ui.get_ui_rtl() {
+                        "تعذّر تشغيل الصوت المضغوط. تحقّق من تثبيت FFmpeg."
+                    } else {
+                        "Could not play compressed audio. Check that FFmpeg is installed."
+                    }.into());
+                        }
+                    })
+                    .ok();
         }
         self.watch.reset();
         if let Some(capture) = &mut self.capture {

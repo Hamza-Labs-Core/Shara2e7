@@ -170,19 +170,12 @@ fn reduced_to_still(bytes: &[u8], picture: &Picture) -> bool {
 
 #[test]
 fn excessive_gif_work_is_reported_as_a_still() -> Result<()> {
-    let mut bytes = Vec::new();
-    {
-        let mut writer = gif::Encoder::new(&mut bytes, 3000, 4, &[0, 0, 0, 255, 255, 255])?;
-        for i in 0..4097 {
-            writer.write_frame(&gif::Frame {
-                width: 1,
-                height: 1,
-                delay: 1,
-                buffer: vec![(i % 2) as u8].into(),
-                ..Default::default()
-            })?;
-        }
+    // A 3000x4 logical screen, a two-colour palette and tiny 1x1 subframes.
+    let mut bytes = b"GIF89a\xb8\x0b\x04\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+    for _ in 0..4097 {
+        bytes.extend_from_slice(b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
     }
+    bytes.push(0x3b);
     let picture = Picture::read(&bytes)?;
     assert!(reduced_to_still(&bytes, &picture));
     assert!(STILL.0.contains("ثابتة") && STILL.1.contains("still picture"));

@@ -11,7 +11,7 @@
 
 ## Run
 
-Use stable Rust with the desktop prerequisites for Slint 1.19.1. On Ubuntu install libfontconfig1-dev, libxkbcommon-dev, libwayland-dev and libasound2-dev.
+Use stable Rust with the desktop prerequisites for Slint 1.19.1. On Ubuntu install libfontconfig1-dev, libxkbcommon-dev and libwayland-dev. On Linux the presenter uses alsa-utils for microphone recording and playback. The built-in WAV reader and movie writer run offline. Decoding compressed audio in imported decks requires a local FFmpeg installation.
 
 ```sh
 cargo build --release --locked -j 4

@@ -569,40 +569,7 @@ struct PageLink {
     rect: [f32; 4],
 }
 
-// Kit 0.9.45 accepts URLs only. Append real destinations to its existing
-// annotation arrays, preserving URI actions, outlines and text streams.
-fn page_links(bytes: &[u8], links: &[PageLink]) -> anyhow::Result<Vec<u8>> {
-    use lopdf::{Document, Object, dictionary};
-    let mut doc = Document::load_mem(bytes)?;
-    let pages: Vec<_> = doc.get_pages().into_values().collect();
-    for link in links {
-        let page = *pages
-            .get(link.from)
-            .ok_or_else(|| anyhow::anyhow!("missing PDF page"))?;
-        let target = *pages
-            .get(link.to)
-            .ok_or_else(|| anyhow::anyhow!("missing PDF target"))?;
-        let id = doc.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "Link",
-            "Rect" => link.rect.map(Object::Real).to_vec(),
-            "Border" => vec![0.into(),0.into(),0.into()],
-            "Dest" => vec![Object::Reference(target), "XYZ".into(), Object::Null, Object::Null, Object::Null],
-        });
-        let dict = doc.get_dictionary_mut(page)?;
-        if !dict.has(b"Annots") {
-            dict.set("Annots", Object::Array(Vec::new()));
-        }
-        let indirect = dict.get(b"Annots")?.as_reference().ok();
-        let annotations = match indirect {
-            Some(array) => doc.get_object_mut(array)?,
-            None => doc.get_dictionary_mut(page)?.get_mut(b"Annots")?,
-        };
-        annotations.as_array_mut()?.push(Object::Reference(id));
-    }
-    let mut out = Vec::new();
-    doc.save_to(&mut out)?;
-    Ok(out)
-}
+mod destinations;
 
 struct Laid<'a> {
     sheets: &'a Sheets<'a>,
@@ -870,7 +837,7 @@ impl Sheets<'_> {
         let links = laid.links.into_inner();
         if !links.is_empty() {
             cancel.check()?;
-            job.pdf = page_links(&job.pdf, &links).map_err(|e| Error::Document(e.to_string()))?;
+            destinations::add(&mut job.pdf, &links).map_err(|e| Error::Document(e.to_string()))?;
         }
         Ok(job)
     }

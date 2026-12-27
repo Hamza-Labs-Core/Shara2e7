@@ -87,7 +87,7 @@ Save as PowerPoint to keep object animations. OpenDocument supports a subset of 
 
 ## Record a presentation
 
-Open **File** or press <kbd>Ctrl+K</kbd>. Choose **Record presentation with voice** or **Record voice and audience screen**. Allow microphone access. Recording starts with the first slide of the selected show. The screen option also records the audience window, including ink and the pointer. Other windows and the presenter’s notes stay private.
+Open **File** or press <kbd>Ctrl+K</kbd>. Choose **Record presentation with voice** or **Record voice and audience screen**. Allow microphone access. On Linux, install alsa-utils for microphone recording and playback. Recording starts with the first slide of the selected show. The screen option also records the audience window, including ink and the pointer. Other windows and the presenter’s notes stay private.
 
 Advance with <kbd>Space</kbd> or the arrow keys. Press <kbd>P</kbd> to pause or resume and <kbd>R</kbd> to restart the current take. Returning to a slide replaces its earlier take. Press <kbd>S</kbd> to keep the visited slides or <kbd>Esc</kbd> to discard this session. Undo reverses a saved recording in one step.
 

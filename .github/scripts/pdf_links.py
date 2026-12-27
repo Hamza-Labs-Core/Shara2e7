@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Read the actual page destinations with PDFium, independently of lopdf."""
+"""Read the actual page destinations with PDFium, independently of the exporter."""
 import ctypes
 import pathlib
 import sys

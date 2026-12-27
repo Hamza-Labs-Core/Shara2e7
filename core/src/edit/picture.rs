@@ -432,24 +432,10 @@ fn smaller_gif(bytes: &[u8], width: u32, height: u32, limit: usize) -> Option<Pi
         return None;
     }
     // Inspect compressed blocks first. No allocation of all the canvases.
-    let mut options = gif::DecodeOptions::new();
-    options.check_frame_consistency(true);
-    options.skip_frame_decoding(true);
-    let mut header = options.read_info(bytes).ok()?;
-    let mut count = 0;
-    while let Some(frame) = header.read_next_frame().ok()? {
-        count += 1;
-        if count > 4096
-            || count * area > 320_000_000
-            || u64::from(frame.width) * u64::from(frame.height) > area
-        {
-            return None;
-        }
-    }
-    if count == 0 {
+    let info = GifInfo::read(bytes)?;
+    if info.frames > 4096 || info.frames * area > 320_000_000 {
         return None;
     }
-    let repeat = header.repeat();
     let mut edge = LONG_EDGE.min(width.max(height));
     // Limit the first attempt on noisy, poorly compressible inputs.
     if bytes.len() > limit {
@@ -457,43 +443,24 @@ fn smaller_gif(bytes: &[u8], width: u32, height: u32, limit: usize) -> Option<Pi
         edge = edge.min(((width.max(height) as f64 * ratio) as u32).max(1));
     }
     loop {
-        let mut out = Vec::new();
+        let mut encoder = GifFrames::new(limit, info.repeat).ok()?;
         let mut size = (0, 0);
-        let mut full = false;
-        {
-            let mut output = Some(&mut out);
-            let mut writer = None;
-            for frame in GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames() {
-                let frame = frame.ok()?;
-                let delay = frame.delay();
-                let pixels = DynamicImage::ImageRgba8(frame.into_buffer())
-                    .thumbnail(edge, edge)
-                    .into_rgba8();
-                size = pixels.dimensions();
-                if let Some(dest) = output.take() {
-                    let mut encoder =
-                        gif::Encoder::new(dest, size.0 as u16, size.1 as u16, &[]).ok()?;
-                    encoder.set_repeat(repeat).ok()?;
-                    writer = Some(encoder);
-                }
-                let encoder = writer.as_mut()?;
-                let mut resized = gif::Frame::from_rgba_speed(
-                    size.0 as u16,
-                    size.1 as u16,
-                    &mut pixels.into_raw(),
-                    15,
-                );
-                let (num, den) = delay.numer_denom_ms();
-                resized.delay = (num / den / 10) as u16;
-                resized.dispose = gif::DisposalMethod::Background;
-                encoder.write_frame(&resized).ok()?;
-                if encoder.get_ref().len() >= limit {
-                    full = true;
-                    break;
-                }
+        let mut count = 0;
+        for frame in GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames() {
+            let frame = frame.ok()?;
+            let delay = frame.delay();
+            let pixels = DynamicImage::ImageRgba8(frame.into_buffer())
+                .thumbnail(edge, edge)
+                .into_rgba8();
+            size = pixels.dimensions();
+            if !encoder.push(pixels, delay).ok()? {
+                break;
             }
+            count += 1;
         }
-        if !full && out.len() <= limit {
+        if count == info.frames
+            && let Some(out) = encoder.finish()
+        {
             return Some(Picture {
                 format: ImageFormat::Gif,
                 bytes: out.into(),
@@ -1077,34 +1044,29 @@ mod tests {
 
     #[test]
     fn reduced_gif_keeps_delays_loop_count_and_colours() {
-        let mut bytes = Vec::new();
-        {
-            let mut encoder =
-                gif::Encoder::new(&mut bytes, 3000, 4, &[255, 0, 0, 0, 0, 255]).unwrap();
-            encoder.set_repeat(gif::Repeat::Finite(3)).unwrap();
-            for (i, delay) in [7, 23].into_iter().enumerate() {
-                let frame = gif::Frame {
-                    width: 3000,
-                    height: 4,
-                    delay,
-                    buffer: vec![i as u8; 12000].into(),
-                    ..Default::default()
-                };
-                encoder.write_frame(&frame).unwrap();
-            }
+        use image::{AnimationDecoder, Delay, Rgba, RgbaImage, codecs::gif::GifDecoder};
+        let mut encoder = GifFrames::new(KEEP_BYTES, Some(3)).unwrap();
+        for (ms, colour) in [(70, [255, 0, 0, 255]), (230, [0, 0, 255, 255])] {
+            let frame = RgbaImage::from_pixel(3000, 4, Rgba(colour));
+            assert!(
+                encoder
+                    .push(frame, Delay::from_numer_denom_ms(ms, 1))
+                    .unwrap()
+            );
         }
+        let mut bytes = encoder.finish().unwrap();
         let pic = Picture::read(&bytes).unwrap();
         assert_eq!((pic.width, pic.format), (LONG_EDGE, ImageFormat::Gif));
-        let mut opts = gif::DecodeOptions::new();
-        opts.set_color_output(gif::ColorOutput::RGBA);
-        let mut decoder = opts.read_info(&pic.bytes[..]).unwrap();
-        assert_eq!(decoder.repeat(), gif::Repeat::Finite(3));
-        for (delay, rgb) in [(7, [255, 0, 0]), (23, [0, 0, 255])] {
-            let frame = decoder.read_next_frame().unwrap().unwrap();
-            assert_eq!(frame.delay, delay);
-            assert_eq!(frame.buffer[..3], rgb);
+        assert_eq!(GifInfo::read(&pic.bytes).unwrap().repeat, Some(3));
+        let mut decoder = GifDecoder::new(Cursor::new(&pic.bytes[..]))
+            .unwrap()
+            .into_frames();
+        for (ms, rgb) in [(70, [255, 0, 0]), (230, [0, 0, 255])] {
+            let frame = decoder.next().unwrap().unwrap();
+            assert_eq!(frame.delay(), Delay::from_numer_denom_ms(ms, 1));
+            assert_eq!(frame.buffer().as_raw()[..3], rgb);
         }
-        assert!(decoder.read_next_frame().unwrap().is_none());
+        assert!(decoder.next().is_none());
         let mut padded = pic.bytes.to_vec();
         padded.resize(KEEP_BYTES + 1, 0);
         assert_eq!(&*Picture::read(&padded).unwrap().bytes, padded);
