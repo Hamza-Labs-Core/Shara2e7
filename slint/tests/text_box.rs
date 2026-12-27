@@ -200,7 +200,20 @@ fn link_and_size_keyboard_commands_have_accessible_names() {
     assert!(ui.get_dirty() && ui.get_link().is_empty());
     ui.invoke_follow(0.1, 0.15);
     assert_eq!(ui.get_link(), "https://example.test/");
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let observed = opened.clone();
+    ui.on_open_link(move |address| {
+        assert_eq!(address, "https://example.test/");
+        observed.set(true);
+    });
+    ui.invoke_focus_canvas();
     press(&ui, &[Key::Escape.into()]);
+    assert!(!opened.get() && ui.get_link().is_empty());
+    press(&ui, &[Key::Control.into(), "k".into()]);
+    click(&ui, "Follow link");
+    assert!(!opened.get());
+    click(&ui, "Open in browser");
+    assert!(opened.get() && ui.get_link().is_empty());
     ui.set_ui_rtl(true);
     press(&ui, &[Key::Control.into(), "ن".into()]);
     assert_eq!(ui.get_destination(), "https://example.test/");

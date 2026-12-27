@@ -110,7 +110,7 @@ For the closest match, save as PowerPoint. OpenDocument uses the first and last 
 
 ## Add or edit a link
 
-Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With nothing selected, <kbd>Ctrl+K</kbd> opens the command field.
+Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With only a text caret or nothing selected, <kbd>Ctrl+K</kbd> opens the command field.
 
 - Choose **Web, email or file** for an address such as https://example.org, mailto:team@example.org or ./notes.pdf. A relative path starts in the folder of the saved presentation.
 - Choose **Slide number** and enter the destination, or choose the first, last, next or previous slide. A numbered link follows its slide when you reorder the deck.

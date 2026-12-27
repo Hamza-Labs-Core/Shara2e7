@@ -47,6 +47,7 @@ impl PptxSource {
         let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
             page: Page::new("", 960., 540.),
             notes: String::new(),
+            annotations: vec![],
             languages: vec![],
             hidden: false,
             paragraphs: vec![],
