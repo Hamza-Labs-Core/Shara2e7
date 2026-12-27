@@ -1078,3 +1078,152 @@ fn section_rows_follow_history_and_folding() {
     ui.invoke_action(Command::Redo);
     assert_eq!(ui.get_current(), 0);
 }
+
+#[test]
+fn presenter_remote_grid_and_number_shortcuts() {
+    use slint::{
+        Model,
+        platform::{Key, WindowEvent},
+    };
+    let ui = window();
+    ui.set_ui_rtl(false);
+    for _ in 1..10 {
+        ui.invoke_action(Command::Blank);
+    }
+    ui.invoke_navigate(1);
+    ui.invoke_action(Command::Visibility);
+    let press = |text: SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(Key::F5.into());
+    assert!(ui.get_presenting());
+    for (key, blank) in [("B", 1), (".", 0), ("w", 2), (",", 0)] {
+        press(key.into());
+        assert_eq!(ui.get_show_view().blank, blank);
+        assert_eq!(ui.get_current(), 0);
+    }
+    press(Key::PageDown.into());
+    assert_eq!(ui.get_current(), 2);
+    press(Key::PageUp.into());
+    assert_eq!(ui.get_current(), 0);
+    press("d".into());
+    press(Key::LeftArrow.into());
+    assert_eq!(ui.get_current(), 2);
+    press(Key::RightArrow.into());
+    assert_eq!(ui.get_current(), 0);
+    press("2".into());
+    press(Key::Return.into());
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_show_view().status, "Slide unavailable");
+    for digit in ["١", "٠"] {
+        press(digit.into());
+    }
+    press(Key::Return.into());
+    assert_eq!(ui.get_current(), 9);
+    press("G".into());
+    assert_eq!(ui.get_show_view().tiles.row_count(), 3);
+    press(Key::Home.into());
+    let grid = ui.get_show_view();
+    assert_eq!(grid.tiles.row_count(), 6);
+    assert_eq!(grid.tiles.row_data(1).unwrap().number, 3);
+    assert!(grid.tiles.row_data(0).unwrap().frame.size().width > 0);
+    press(Key::LeftArrow.into());
+    press(Key::Return.into());
+    assert_eq!(ui.get_current(), 2);
+    press("g".into());
+    ui.invoke_show_pick(2);
+    assert_eq!(ui.get_current(), 3);
+    press("g".into());
+    press(Key::Escape.into());
+    assert!(ui.get_presenting());
+    assert_eq!(ui.get_show_view().tiles.row_count(), 0);
+    press(Key::Escape.into());
+    assert!(!ui.get_presenting());
+    press(Key::F5.into());
+    press(Key::F5.into());
+    assert!(!ui.get_presenting());
+}
+
+#[test]
+fn presenter_pointer_pan_erase_and_exit_choice() {
+    let ui = window();
+    ui.set_ui_rtl(true);
+    let key = |k: &str| assert!(ui.invoke_show_key(k.into()));
+    let drag = || {
+        ui.invoke_show_point(1, 0.2, 0.5);
+        ui.invoke_show_point(2, 0.8, 0.5);
+        ui.invoke_show_point(3, 0.8, 0.5);
+    };
+    ui.invoke_present(false);
+    key("l");
+    ui.invoke_show_point(0, 0.3, 0.7);
+    assert!(ui.get_show_view().laser);
+    assert_eq!(ui.get_show_view().status, "مؤشر ليزر");
+    key("+");
+    drag();
+    let view = ui.get_show_view();
+    assert!(!view.laser);
+    assert_eq!((view.zoom, view.dx, view.dy), (2., 0.5, 0.));
+    key("-");
+    assert_eq!(ui.get_show_view().dx, 0.);
+    key("i");
+    drag();
+    assert!(ui.get_show_view().ink.size().width > 0);
+    key("e");
+    ui.invoke_show_point(1, 0.5, 0.5);
+    ui.invoke_show_point(3, 0.5, 0.5);
+    assert_eq!(ui.get_show_view().ink.size().width, 0);
+    key("h");
+    drag();
+    ui.invoke_end_show();
+    assert!(!ui.get_dirty());
+    ui.invoke_present(false);
+    assert_eq!(ui.get_show_view().ink.size().width, 0);
+    key("i");
+    drag();
+    key("k");
+    ui.invoke_end_show();
+    assert!(ui.get_dirty(), "{}", ui.get_error());
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_dirty());
+}
+
+#[test]
+fn audience_forwards_tools_before_advancing_and_respects_remote_keys() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.invoke_action(Command::Blank);
+    ui.invoke_present(false);
+    let audience = Audience::new().unwrap();
+    let host = ui.as_weak();
+    audience.on_show_key(move |key| host.unwrap().invoke_show_key(key));
+    let host = ui.as_weak();
+    audience.on_step(move |delta| host.unwrap().invoke_show_step(delta, false));
+    let host = ui.as_weak();
+    audience.on_finish(move || host.unwrap().invoke_end_show());
+    audience.show().unwrap();
+    let press = |text: SharedString| {
+        audience
+            .window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        audience
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(".".into());
+    assert_eq!(ui.get_show_view().blank, 1);
+    press("b".into());
+    press(Key::PageDown.into());
+    assert_eq!(ui.get_current(), 1);
+    press(Key::PageUp.into());
+    assert_eq!(ui.get_current(), 0);
+    press("1".into());
+    press(Key::Return.into());
+    assert_eq!(ui.get_current(), 0);
+    press(Key::F5.into());
+    assert!(!ui.get_presenting());
+    audience.hide().unwrap();
+}
