@@ -2185,6 +2185,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: PrintState.open ? [] : root.palette;
             file-commands: root.file-commands;
+            file-menu-max-height: root.height - self.height;
             file-menu-closed => { if !root.pictures-open && root.deck-dialog == 0 { root.resume(); } }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
@@ -5115,8 +5116,8 @@ export component EditorWindow inherits Window {
                         Image { height: 150px; source: root.chart-preview; image-fit: contain; accessible-label: root.chart-status; }
                         ScrollView {
                             vertical-stretch: 1;
-                            viewport-height: root.chart-rows.length * 36px;
-                            viewport-width: max(self.width, root.chart-rows.length > 0 ? root.chart-rows[0].length * 140px : 0px);
+                            content-height: root.chart-rows.length * 36px;
+                            content-width: max(self.width, root.chart-rows.length > 0 ? root.chart-rows[0].length * 140px : 0px);
                             for row[r] in root.chart-rows: Rectangle {
                                 y: r * 36px; height: 36px; width: parent.width;
                                 for cell[c] in row: LineEdit {
