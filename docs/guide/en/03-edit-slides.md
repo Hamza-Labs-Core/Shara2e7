@@ -61,6 +61,14 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 - Choose **…** beside a heading to rename it or move it up or down with all its slides. **Remove section** keeps the slides and merges them into the preceding section, or the next one for the first heading.
 - Press <kbd>Tab</kbd> to reach an action and <kbd>Enter</kbd> to apply it. Use Undo and Redo for section edits. Save as PowerPoint to keep names and order.
 
+## Cross out a price or format a unit
+
+- Select the old price. Press **Ctrl+K**, type **Double strikethrough** and press **Enter**. Use **Strikethrough** to remove it.
+- For m², type m2, select the 2 and press **Ctrl+Shift+=**. For H₂O, select the 2 and choose **Subscript** in the command field.
+- Search for **underline** to choose a pattern, colour or width. **Words only underline** skips spaces. **Underline in text colour** restores the text colour.
+- **Display all caps** and **Display small caps** change how letters look. **Display original case** shows the spelling you typed.
+- Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use **Ctrl+Z** to undo and **Ctrl+Y** to redo.
+
 ## Slide numbers, dates and footers
 
 Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> on Mac).

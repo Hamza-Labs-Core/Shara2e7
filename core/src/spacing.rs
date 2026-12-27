@@ -58,6 +58,55 @@ pub(crate) fn parts(text: &str, rtl: bool, spacing: i32) -> Vec<(Range<usize>, S
     out
 }
 
+/// Case is a display attribute. Keep the original spelling in the editor.
+pub(crate) fn display<'a>(text: &'a str, cap: &str) -> std::borrow::Cow<'a, str> {
+    if matches!(cap, "all" | "small") {
+        text.to_uppercase().into()
+    } else {
+        text.into()
+    }
+}
+
+pub(crate) fn styled_parts(
+    text: &str,
+    rtl: bool,
+    spacing: i32,
+    cap: &str,
+) -> Vec<(Range<usize>, Script)> {
+    let parts = parts(text, rtl, spacing);
+    if cap != "small" {
+        return parts;
+    }
+    let mut out = Vec::new();
+    for (range, script) in &parts {
+        let mut start = range.start;
+        let mut lower = None;
+        for (offset, c) in text[range.clone()].char_indices() {
+            if !c.is_alphabetic() {
+                continue;
+            }
+            if lower.is_some_and(|v| v != c.is_lowercase()) {
+                if out.len() >= 255 {
+                    return parts;
+                }
+                out.push((start..range.start + offset, *script));
+                start = range.start + offset;
+            }
+            lower = Some(c.is_lowercase());
+        }
+        out.push((start..range.end, *script));
+    }
+    out
+}
+
+pub(crate) fn cap_scale(text: &str, cap: &str) -> f32 {
+    if cap == "small" && text.chars().any(char::is_lowercase) {
+        0.8
+    } else {
+        1.
+    }
+}
+
 /// How far apart the letters of a part of a text are drawn. Arabic letters are
 /// joined, and a gap would tear a word into pieces.
 pub(crate) fn drawn(part: &str, spacing: i32, scale: f32) -> f32 {
