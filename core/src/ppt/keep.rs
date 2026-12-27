@@ -211,7 +211,7 @@ fn usual(root: N, tag: &str) -> bool {
     let free = |prefix: &str| root.lookup_namespace_uri(Some(prefix)).is_none();
     root.tag() == tag
         && root.tag_name().namespace() == Some(NS_P)
-        && known("p", NS_P)
+        && (known("p", NS_P) || (tag == "sld" && free("p")))
         && (known("a", NS_A) || free("a"))
         && (known("r", NS_R) || free("r"))
 }
@@ -336,6 +336,22 @@ impl<'a> Reader<'a> {
                 has_3d: n
                     .descendants()
                     .any(|c| matches!(c.tag(), "scene3d" | "sp3d")),
+                preserved_effect: n.descendants().any(|child| match child.tag() {
+                    "effectLst" => child.children().any(|c| {
+                        c.is_element()
+                            && !matches!(
+                                c.tag(),
+                                "glow"
+                                    | "innerShdw"
+                                    | "outerShdw"
+                                    | "prstShdw"
+                                    | "reflection"
+                                    | "softEdge"
+                            )
+                    }),
+                    "effectDag" | "scene3d" | "sp3d" => true,
+                    _ => false,
+                }),
                 linear_fill: n.child("spPr").child("gradFill").child("lin").is_element(),
                 picture_fill: n.child("spPr").child("blipFill").child("blip").is_element(),
                 deck: self.deck.clone(),
@@ -521,6 +537,10 @@ fn what(n: N) -> KeptKind {
         KeptKind::Connector
     } else if n.tag() == "grpSp" {
         KeptKind::Group
+    } else if has("oleObj") {
+        KeptKind::Ole
+    } else if has("model3d") {
+        KeptKind::Model
     } else if has("chart") {
         KeptKind::Chart
     } else if has("relIds") {
@@ -563,8 +583,11 @@ impl PptxSource {
         let layout_path = rels.path("slideLayout");
         let layout_doc = root(parts, layout_path)?;
         let master_path = lead(parts, layout_path, "slideMaster").unwrap_or_default();
+        let mut validated_room = *remaining_text;
         if !parts.contains_key(layout_path) || !parts.contains_key(&master_path) {
-            return Ok(None);
+            // Preserve the simple importer's limits on previously flattened
+            // slides, including text and media nested inside opaque objects.
+            self.editable(index, media, &mut validated_room)?;
         }
         let master_doc = root(parts, &master_path)?;
         let theme = layout_theme(parts, layout_path, slide)?;
@@ -627,7 +650,13 @@ impl PptxSource {
                 languages: drawn.map_or(vec![], |s| s.languages.clone()),
                 language: self.language.clone(),
             }),
-            layout: Origin::of(crate::ppt::layout(deck, layout_path)?),
+            // Missing design parts need not cost the slide its object origins.
+            // The writer supplies the presentation's default layout when absent.
+            layout: if parts.contains_key(layout_path) {
+                Origin::of(crate::ppt::layout(deck, layout_path)?)
+            } else {
+                Origin::default()
+            },
             missed: vec![],
             moved: false,
         };
@@ -642,7 +671,8 @@ impl PptxSource {
         debug_assert!(*remaining_text <= MAX_DECK_TEXT_BYTES);
         *remaining_text = remaining_text
             .checked_sub(opened.body_text_bytes())
-            .context("deck text budget exceeded")?;
+            .context("deck text budget exceeded")?
+            .min(validated_room);
         Ok(Some(Opened {
             slide: opened,
             groups,
