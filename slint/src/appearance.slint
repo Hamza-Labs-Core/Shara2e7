@@ -8,13 +8,15 @@ component Choice inherits VerticalLayout {
     in property <[string]> choices;
     in property <bool> enabled;
     callback apply(int);
+    in property <string> confirmation;
+    private property <int> applied: -1;
     spacing: 3px;
     Caption { text: root.title; }
     HorizontalLayout {
         spacing: 4px;
         pick := ComboBox { model: root.choices; accessible-label: root.title; enabled: root.enabled; min-width: 0px; horizontal-stretch: 1; }
-        Tool { label: "✓"; description: root.title + " " + pick.current-value; enabled: root.enabled;
-            trigger => { root.apply(pick.current-index); } }
+        Tool { label: "✓"; description: (root.applied == pick.current-index ? root.confirmation : "") + root.title + " " + pick.current-value; enabled: root.enabled;
+            trigger => { root.apply(pick.current-index); root.applied = pick.current-index; } }
     }
 }
 
@@ -77,5 +79,50 @@ export component AppearancePanel inherits VerticalLayout {
         Choice { title: root.rtl ? "طرف الخط" : "Line cap"; enabled: root.enabled; choices: root.rtl ? ["مسطّح", "مستدير", "مربّع"] : ["Flat","Round","Square"]; apply(i) => { root.apply("cap",i,"","",""); } }
         Choice { title: root.rtl ? "التقاء الخطوط" : "Line join"; enabled: root.enabled; choices: root.rtl ? ["مستدير", "مشطوف", "حاد"] : ["Round","Bevel","Miter"]; apply(i) => { root.apply("join",i,"","",""); } }
         Choice { title: root.rtl ? "نوع الخط" : "Line kind"; enabled: root.enabled; choices: root.rtl ? ["مفرد", "مزدوج", "سميك ورفيع", "رفيع وسميك", "ثلاثي"] : ["Single","Double","Thick thin","Thin thick","Triple"]; apply(i) => { root.apply("compound",i,"","",""); } }
+    }
+}
+
+export component EffectsPanel inherits VerticalLayout {
+    in property <bool> rtl;
+    in property <bool> enabled;
+    in property <bool> flat-preview;
+    in property <bool> wordart-ready;
+    callback apply(string,int);
+    private property <bool> expanded;
+    private property <[string]> levels: rtl ? ["بلا", "خفيف", "قوي"] : ["None", "Subtle", "Strong"];
+    padding: 14px; spacing: 6px;
+    if root.flat-preview: Text {
+        text: root.rtl ? "تظهر التأثيرات ثلاثية الأبعاد مسطحة هنا وتُحفظ في PowerPoint." : "3-D effects appear flat here and are preserved in PowerPoint.";
+        wrap: word-wrap; accessible-role: text; accessible-label: self.text;
+    }
+    Tool { label: root.rtl ? "التأثيرات وWordArt" : "Effects and WordArt"; enabled: root.enabled;
+        details: root.flat-preview ? (root.rtl ? "معاينة مسطحة، تُحفظ التأثيرات ثلاثية الأبعاد" : "Flat preview, 3-D effects preserved") : "";
+        active: root.expanded; trigger => { root.expanded = !root.expanded; } }
+    if root.expanded: VerticalLayout {
+        spacing: 6px;
+        Choice { title: root.rtl ? "الظل" : "Shadow"; enabled: root.enabled;
+            choices: root.levels; confirmation: root.rtl ? "تم تطبيق " : "Applied ";
+            apply(i) => { root.apply("shadow",i); }
+        }
+        Choice { title: root.rtl ? "التوهج" : "Glow"; enabled: root.enabled;
+            choices: root.levels; confirmation: root.rtl ? "تم تطبيق " : "Applied ";
+            apply(i) => { root.apply("glow",i); }
+        }
+        Choice { title: root.rtl ? "الانعكاس" : "Reflection"; enabled: root.enabled;
+            choices: root.levels; confirmation: root.rtl ? "تم تطبيق " : "Applied ";
+            apply(i) => { root.apply("reflection",i); }
+        }
+        Choice { title: root.rtl ? "حواف ناعمة" : "Soft edges"; enabled: root.enabled;
+            choices: root.levels; confirmation: root.rtl ? "تم تطبيق " : "Applied ";
+            apply(i) => { root.apply("soft",i); }
+        }
+        Choice { title: root.rtl ? "نمط WordArt" : "WordArt style"; enabled: root.enabled && root.wordart-ready;
+            choices: root.rtl ? ["عادي","أزرق","ذهبي"] : ["Plain","Blue","Gold"]; confirmation: root.rtl ? "تم تطبيق " : "Applied ";
+            apply(i) => { root.apply("wordart",i); }
+        }
+        Choice { title: root.rtl ? "شكل WordArt" : "WordArt shape"; enabled: root.enabled && root.wordart-ready;
+            choices: root.rtl ? ["مستقيم","قوس لأعلى","قوس لأسفل","موجة"] : ["Straight","Arch up","Arch down","Wave"]; confirmation: root.rtl ? "تم تطبيق " : "Applied ";
+            apply(i) => { root.apply("warp",i); }
+        }
     }
 }

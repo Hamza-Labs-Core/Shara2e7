@@ -840,6 +840,16 @@ impl<'a> Writer<'a, '_> {
                 }
             }
         }
+        if let Some(fx) = &look.original_fx {
+            let wrapped = format!("{wrapper}>{xml}</x>");
+            let doc = parse_text(&wrapped)?;
+            let object = doc
+                .root_element()
+                .children()
+                .find(Node::is_element)
+                .context("missing object")?;
+            *xml = content::restore_effects(&wrapped, object, fx);
+        }
         let wrapped = format!("{wrapper}>{xml}</x>");
         let doc = parse_text(&wrapped)?;
         let object = doc

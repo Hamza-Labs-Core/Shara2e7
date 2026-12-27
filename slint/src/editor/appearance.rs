@@ -50,6 +50,12 @@ fn ink(s: &str) -> Option<Ink> {
 pub(super) fn read(key: &str, choice: i32, a: &str, b: &str, value: &str) -> Option<Decoration> {
     use Decoration::*;
     let i = usize::try_from(choice).ok()?;
+    if let Some(property) = ["shadow", "glow", "reflection", "soft", "wordart", "warp"]
+        .iter()
+        .position(|k| *k == key)
+    {
+        return Some(Effect(property, i));
+    }
     Some(match key {
         "solid" => Fill(Brush::Solid(Some(ink(a)?))),
         "angle" => Angle(number(value)?.round().rem_euclid(360.) as u16),
@@ -81,7 +87,11 @@ impl State {
             .iter()
             .filter(|el| {
                 self.chosen.contains(&el.id)
-                    && el.kind.outline().is_some()
+                    && match edit {
+                        Decoration::Effect(4 | 5, _) => matches!(&el.kind, ElementKind::Shape { paragraphs, .. } if paragraphs.iter().any(|p| !p.runs.is_empty())),
+                        Decoration::Effect(..) => matches!(el.kind, ElementKind::Shape { .. } | ElementKind::Image {..}),
+                        _ => el.kind.outline().is_some(),
+                    }
                     && (!matches!(edit, Decoration::Fill(_))
                         || matches!(el.kind, ElementKind::Shape { .. }))
             })

@@ -604,6 +604,18 @@ impl Scan<'_> {
             });
         }
         let parent = n.parent().map_or("", |p| p.tag());
+        if matches!(
+            (parent, n.tag()),
+            ("spPr", "effectLst" | "scene3d" | "sp3d")
+                | ("bodyPr", "prstTxWarp" | "scene3d" | "sp3d")
+        ) && n
+            .ancestors()
+            .nth(2)
+            .is_some_and(|p| matches!(p.tag(), "sp" | "pic" | "txBody"))
+            && crate::ppt::effects::portable(n)
+        {
+            return;
+        }
         match n.tag() {
             "sld" | "cSld" | "bg" | "bgPr" | "spTree" | "nvGrpSpPr" | "cNvGrpSpPr" | "sp"
             | "pic" | "graphicFrame" | "nvSpPr" | "nvPicPr" | "nvGraphicFramePr" | "cNvPr"
@@ -762,6 +774,9 @@ impl Scan<'_> {
                         self.element(colour);
                     }
                 }
+                "ln" | "effectLst" | "gradFill" | "noFill"
+                    if pr.ancestors().any(|p| p.tag() == "sp")
+                        && crate::ppt::effects::portable(c) => {}
                 "effectLst" if elements(c).next().is_none() => {}
                 "ln" | "effectLst" | "effectDag" | "uLnTx" | "uLn" | "uFillTx" | "uFill"
                 | "rtl" => self.lost(TextEffects),

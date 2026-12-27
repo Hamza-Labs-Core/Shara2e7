@@ -1393,6 +1393,7 @@ impl DeckSession {
                     new.footer = el.footer;
                     new.rotation_deg = el.rotation_deg;
                     new.flip = el.flip;
+                    new.appearance = el.appearance;
                     new.text_frame = el.text_frame;
                     new.groups = el.groups;
                 }

@@ -869,3 +869,117 @@ fn invalid_appearance_does_not_change_history() {
     }
     assert_eq!(revision, s.revision());
 }
+
+#[test]
+fn editable_effects_preserve_depth_and_wordart_on_both_import_paths() {
+    use shara2e7_core::edit::Decoration::Effect;
+    let depth = r#"<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="63500"><a:bevelT w="25400" h="25400"/></a:sp3d>"#;
+    let shadow = r#"<a:outerShdw blurRad="19050" dist="38100" dir="2700000"><a:srgbClr val="223344"/></a:outerShdw>"#;
+    let warp = r#"<a:prstTxWarp prst="textArchDown"><a:avLst/></a:prstTxWarp>"#;
+    let ink = r#"<a:ln w="9525"><a:solidFill><a:srgbClr val="FF7700"/></a:solidFill></a:ln>"#;
+    let object = shape(
+        2,
+        [120, 100, 400, 140],
+        &format!("{FILL}<a:effectLst>{shadow}</a:effectLst>{depth}"),
+        &line("Title").replace(
+            r#"lang="en-US"/>"#,
+            &format!(r#"lang="en-US">{ink}{FILL}</a:rPr>"#),
+        ),
+    )
+    .replace("<a:bodyPr/>", &format!("<a:bodyPr>{warp}</a:bodyPr>"));
+    let mut parts = unzip(&write_pptx_bytes(&blank()).unwrap());
+    let xml = text(&parts, SLIDE).replace("</p:spTree>", &format!("{object}</p:spTree>"));
+    parts.insert(SLIDE.into(), xml.into_bytes());
+    let bytes = zip_up(&parts);
+    let deck = open(&bytes).unwrap();
+    let apart = DeckSession::import_apart(&deck, |_| panic!("flattened effects"))
+        .unwrap()
+        .0;
+    for mut session in [read(&bytes), apart] {
+        let el = &session.slides()[0].elements[0];
+        assert!(el.has_3d() && matches!(el.kind, ElementKind::Shape { .. }));
+        let id = el.id;
+        let before = slide(&write_pptx_bytes(&session).unwrap());
+        session
+            .together(|s| {
+                for change in [Effect(1, 1), Effect(2, 2), Effect(3, 1)] {
+                    s.decorate(0, id, change)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let saved = write_pptx_bytes(&session).unwrap();
+        let xml = slide(&saved);
+        for part in [
+            depth,
+            shadow,
+            warp,
+            ink,
+            "<a:glow ",
+            "<a:reflection ",
+            "<a:softEdge ",
+        ] {
+            assert!(xml.contains(part), "{part} in {xml}");
+        }
+        assert!(xml.find("<a:glow ").unwrap() < xml.find(shadow).unwrap());
+        assert!(session.undo());
+        assert_eq!(slide(&write_pptx_bytes(&session).unwrap()), before);
+        assert!(session.redo());
+        assert_eq!(slide(&write_pptx_bytes(&session).unwrap()), xml);
+        let mut reopened = read(&saved);
+        let id = reopened.slides()[0].elements[0].id;
+        reopened.decorate(0, id, Effect(0, 0)).unwrap();
+        let changed = slide(&write_pptx_bytes(&reopened).unwrap());
+        assert!(!changed.contains(shadow));
+        assert!(changed.contains(depth) && changed.contains("<a:glow "));
+    }
+}
+
+#[test]
+fn rtl_wordart_bends_the_joined_outline_after_shaping() {
+    use shara2e7_core::{Fill, edit::Decoration::Effect};
+    let mut s = blank();
+    let id = s
+        .add_element(
+            0,
+            Box2::new(80., 90., 450., 160.),
+            ElementKind::Shape {
+                shape: ShapeKind::TextBox,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![TextParagraph::plain("سلام", 52., true)],
+            },
+        )
+        .unwrap();
+    let glyphs = |s: &DeckSession| {
+        let page = s.to_deck().unwrap().slide(0).unwrap();
+        assert!(!page.truncated);
+        let run = page
+            .runs
+            .iter()
+            .find(|r| r.line.text.contains("سلام"))
+            .unwrap();
+        run.line
+            .glyphs
+            .iter()
+            .map(|g| (g.id, g.byte))
+            .collect::<Vec<_>>()
+    };
+    let before = glyphs(&s);
+    assert!(!before.is_empty());
+    for (i, kind) in ["textArchUp", "textArchDown", "textWave1"]
+        .iter()
+        .enumerate()
+    {
+        s.decorate(0, id, Effect(5, i + 1)).unwrap();
+        s.decorate(0, id, Effect(4, 1 + i % 2)).unwrap();
+        s.decorate(0, id, Effect(0, 1)).unwrap();
+        let bytes = write_pptx_bytes(&s).unwrap();
+        let xml = slide(&bytes);
+        assert!(xml.contains(*kind) && xml.contains(if i == 1 { "FFCA45" } else { "38BDF8" }));
+        let page = open(&bytes).unwrap().slide(0).unwrap();
+        assert!(page.page.items.iter().any(|item|matches!(item,Item::Shape(sh) if matches!(&sh.fill,Some(Fill::Image{rgba,..}) if rgba.chunks_exact(4).any(|p|p[3]>0)))));
+        assert!(page.page.items.iter().any(|item|matches!(item,Item::Shape(sh) if sh.stroke.is_some() && matches!(&sh.fill,Some(Fill::Solid(_))))));
+        assert_eq!(glyphs(&read(&bytes)), before);
+    }
+}

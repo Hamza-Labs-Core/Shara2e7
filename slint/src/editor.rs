@@ -307,6 +307,7 @@ impl State {
             self.describe_several(&mut s);
         } else if let Ok(el) = self.element() {
             s.objects = 1;
+            s.flat_preview = el.has_3d();
             let b = el.bounds;
             s.active = true;
             (s.left, s.top, s.w, s.h, s.angle) = (b.x, b.y, b.w, b.h, el.rotation_deg);
@@ -318,6 +319,7 @@ impl State {
                     ..
                 } => {
                     s.shape = true;
+                    s.wordart_ready = paragraphs.iter().any(|p| !p.runs.is_empty());
                     s.fill = fill.map(color).unwrap_or_default();
                     s.stroke = stroke.map(|(c, _)| color(c)).unwrap_or_default();
                     Some(paragraphs)

@@ -17,6 +17,7 @@ pub struct ShapedLine {
 pub struct TextRun {
     /// [`outline_key`] of the path of the shape.
     pub outline: u64,
+    pub(crate) source_style: usize,
     pub line: Arc<ShapedLine>,
     pub glyphs: std::ops::Range<usize>,
     /// Where the line starts, on its baseline.
@@ -68,6 +69,7 @@ pub struct Paragraph {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Marks {
+    pub(crate) source_style: usize,
     pub underline: bool,
     pub strike: bool,
     pub highlight: Option<Color>,
@@ -1038,6 +1040,7 @@ pub(crate) fn lay_out(
             if let Some(path) = pb.finish() {
                 s.runs.push(TextRun {
                     outline: outline_key(&path),
+                    source_style: marks.map_or(0, |m| m.source_style),
                     line: line.clone(),
                     glyphs: start..end,
                     x: placed.x,
@@ -1100,6 +1103,7 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
         if lines.is_empty() {
             let run = TextRun {
                 outline: 0,
+                source_style: 0,
                 line: empty.clone(),
                 glyphs: 0..0,
                 x: 0.,
@@ -1117,6 +1121,7 @@ pub fn plain_lines(text: &str, size: f32, width: f32) -> (Vec<PlainLine>, bool) 
             }
             let run = TextRun {
                 outline: 0,
+                source_style: 0,
                 glyphs: 0..glyphs.len(),
                 line: Arc::new(ShapedLine {
                     text: text.into(),

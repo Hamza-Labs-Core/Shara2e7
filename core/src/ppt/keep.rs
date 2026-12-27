@@ -331,6 +331,9 @@ impl<'a> Reader<'a> {
             text_frame,
             groups: groups.to_vec(),
             origin: Origin::of(ElementOrigin {
+                has_3d: n
+                    .descendants()
+                    .any(|c| matches!(c.tag(), "scene3d" | "sp3d")),
                 linear_fill: n.child("spPr").child("gradFill").child("lin").is_element(),
                 picture_fill: n.child("spPr").child("blipFill").child("blip").is_element(),
                 deck: self.deck.clone(),
