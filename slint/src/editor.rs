@@ -37,6 +37,7 @@ mod notes;
 mod objects;
 mod on_slide;
 mod opened;
+mod painter;
 mod paragraph;
 mod part;
 mod pictures;
@@ -81,6 +82,7 @@ enum EditValue {
 }
 
 struct State {
+    painter: painter::Painter,
     baseline: Vec<shara2e7_core::edit::EditableSlide>,
     document: crate::store::Document,
     recovered: Option<crate::store::Recovered>,
@@ -364,14 +366,13 @@ impl State {
     }
 
     fn sync(&mut self, ui: &EditorWindow) {
-        if !self.reading() {
-            ui.set_scheme_fonts(slint::ModelRc::new(slint::VecModel::from(
-                self.deck.theme_fonts().map(SharedString::from).to_vec(),
-            )));
-        }
+        self.painter.sync(ui);
         if self.reading() {
             return self.sync_reading(ui);
         }
+        ui.set_scheme_fonts(slint::ModelRc::new(slint::VecModel::from(
+            self.deck.theme_fonts().map(SharedString::from).to_vec(),
+        )));
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
         self.prune_cells();
@@ -679,6 +680,8 @@ impl State {
         use Command::*;
         let i = self.index;
         match cmd {
+            CopyFormatting | FormatPainter | LockPainter | StopPainter | PasteFormatting
+            | ClearFormatting => return self.paint_format(cmd),
             Undo | Redo => {
                 self.next = None;
                 let slide = self.current().id;
@@ -1359,6 +1362,7 @@ fn editor_internal(
         next: None,
         shown: Default::default(),
         hint: None,
+        painter: Default::default(),
         reduction: None,
         finder: None,
         findings: vec![],
@@ -1623,8 +1627,11 @@ fn editor_internal(
         s.select_slide(i as usize);
         Ok(())
     });
-    bind!(view on_hit, false, |s, ui, x, y| {
+    bind!(view on_hit, ui.get_painting(), |s, ui, x, y| {
         s.hit(x, y);
+        if ui.get_painting() && !ui.get_read_only() && !s.chosen.is_empty() {
+            s.paint_format(Command::PasteFormatting)?;
+        }
         Ok(())
     });
     bind!(on_bounds, true, |s, ui, x, y, w, h| {

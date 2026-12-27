@@ -154,3 +154,18 @@ fn theme_and_master_changes_share_history_and_keep_slide_identity() {
     assert_eq!(reopened.designs().unwrap().len(), count);
     assert_eq!(reopened.theme_colors(0), s.theme_colors(0));
 }
+
+#[test]
+fn default_slides_end_after_common_slide_data() {
+    package::fonts();
+    for deck in [
+        DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap(),
+        DeckSession::from_template(SlideAspect::Widescreen16x9, 0, true).unwrap(),
+    ] {
+        let package = Package::read(&write_pptx_bytes(&deck).unwrap());
+        for index in 1..=deck.slide_count() {
+            let xml = package.text(&format!("ppt/slides/slide{index}.xml"));
+            assert!(xml.ends_with("</p:cSld></p:sld>"), "slide {index}");
+        }
+    }
+}

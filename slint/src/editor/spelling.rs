@@ -547,7 +547,7 @@ impl State {
         } else {
             ui.set_inline_open(false);
             match spot {
-                Spot::Shape(id) => self.choose(vec![id]),
+                Spot::Shape(id) | Spot::ReadOnly(id, _) => self.choose(vec![id]),
                 Spot::Cell(id, row, column) => {
                     self.choose(vec![id]);
                     self.cell = (row, column);

@@ -114,6 +114,9 @@ fn editor_palette_and_update_banner_wire_check_install_and_dismiss() {
         assert_eq!(ui.get_workspace_y(), baseline_workspace_y + 42.0);
 
         let t = ui.global::<KitText>();
+        // A queued language change can arrive after the banner is shown.
+        ui.invoke_ui_rtl_changed(rtl);
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Available);
         let before_install = installs.get();
         click_label(&ui, &t.get_update_now());
         assert_eq!(installs.get(), before_install + 1);

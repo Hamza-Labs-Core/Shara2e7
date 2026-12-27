@@ -421,6 +421,11 @@ fn ribbon_preserves_quick_commands() {
         (907, "Insert icon: Speech bubble"),
         (908, "Insert icon: Bar chart"),
         (909, "Insert icon: Flag"),
+        (911, "Copy formatting"),
+        (912, "Paste formatting"),
+        (913, "Format Painter"),
+        (914, "Lock Format Painter"),
+        (915, "Clear all formatting"),
         (910, "Insert screenshot"),
         (894, "Photo album: 1 per slide"),
         (895, "Photo album: 2 per slide"),
@@ -478,6 +483,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
+        assert_eq!(after.len(), 227);
         let expected = before.map(|(id, label)| (id, label.to_owned()));
         assert_eq!(after.as_slice(), expected.as_slice());
         // Each command has an id of its own, below those of the recent files.
