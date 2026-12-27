@@ -11,11 +11,17 @@ use shara2e7_core::{
     write::{PowerPointFormat, patch_powerpoint, write_pptx_bytes},
 };
 
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+
 // Synthetic CFB v3, all three streams inside the mini stream. Its document
 // has one master, a listed Windows-1256 title, UTF-16 ellipse, PNG, OfficeArt
 // table group and notes page. No dependency on a local Office installation.
 const BINARY: &[u8] = include_bytes!("fixtures/legacy.ppt");
 fn read(bytes: &[u8]) -> Result<DeckSession> {
+    // Converting a binary deck validates text layout during the initial open.
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
     let (session, flattened) =
         DeckSession::import(&open(bytes)?, |_| anyhow::bail!("unexpected raster"))?;
     assert!(!flattened);
@@ -71,7 +77,9 @@ fn legacy_to_editable_ooxml() -> Result<()> {
 }
 
 #[test]
-fn truncated_cyclic_and_overlong_input_is_refused() {
+fn truncated_cyclic_and_overlong_input_is_refused() -> Result<()> {
+    // A failure unrelated to the mutations must not make this test pass.
+    read(BINARY)?;
     for len in (0..BINARY.len()).step_by(31) {
         assert!(open(&BINARY[..len]).is_err());
     }
@@ -87,8 +95,12 @@ fn truncated_cyclic_and_overlong_input_is_refused() {
         input[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         assert!(open(&input).is_err(), "corruption at byte {offset}");
     }
+    Ok(())
 }
+
 fn sample(names: &[&str]) -> Result<DeckSession> {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
     let mut d = DeckSession::new_blank(SlideAspect::Standard4x3)?;
     for (i, name) in names.iter().enumerate() {
         if i > 0 {
