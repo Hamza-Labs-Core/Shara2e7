@@ -817,7 +817,12 @@ pub(crate) fn append_element_xml(
         } => {
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
-            let outline = ready.context("unknown shape")?.xml();
+            let outline = if let crate::edit::ShapeKind::Custom(path) = shape {
+                *nodes = nodes.saturating_add(path.len() * 4 + 8);
+                path.xml()
+            } else {
+                ready.context("unknown shape")?.xml()
+            };
             use crate::edit::Starter;
             // A title added by the accessibility checker has no starter template.
             let role = el.starter.or(el.title.then_some(Starter::Title));

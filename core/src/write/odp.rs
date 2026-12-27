@@ -329,6 +329,7 @@ impl Writer {
                 );
                 let style=self.style("graphic",format!(r#"<style:graphic-properties {fill} {stroke} draw:auto-grow-height="false"/>"#));
                 let tag = match shape {
+                    ShapeKind::Custom(_) => "path",
                     ShapeKind::TextBox => "frame",
                     ShapeKind::Rect => "rect",
                     ShapeKind::Ellipse => "ellipse",
@@ -338,7 +339,19 @@ impl Writer {
                     }
                     _ => "custom-shape",
                 };
-                write!(out, r#"<draw:{tag} draw:style-name="{style}" {pos}>"#).unwrap();
+                let geometry = if let ShapeKind::Custom(path) = shape {
+                    format!(
+                        r#" svg:viewBox="0 0 100000 100000" svg:d="{}""#,
+                        path.svg(100000.)
+                    )
+                } else {
+                    String::new()
+                };
+                write!(
+                    out,
+                    r#"<draw:{tag} draw:style-name="{style}" {pos}{geometry}>"#
+                )
+                .unwrap();
                 if tag == "frame" {
                     out.push_str("<draw:text-box>");
                 }

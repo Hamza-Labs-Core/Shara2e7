@@ -346,3 +346,20 @@ Open **Spelling and language → Check accessibility**, or press **Ctrl+K** and 
 - The contrast fix switches hard-to-read text to black or white based on the fill, slide color or highlight. Check text over photos, gradients and overlapping objects yourself.
 
 Choose **Reading order** to review the current slide, or open it directly with **Ctrl+K**. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then **Ctrl+Up** or **Ctrl+Down** to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.
+
+## Draw and edit paths
+
+Open **Shape** and choose **Curve** for a Bézier curve or **Freeform** for straight segments. Click each point in order. For a polygon, choose **Open/close** after placing the last point. For **Scribble**, drag across the slide. Choose **Done** to save the path.
+
+To change a path or convert a preset, select the shape and choose **Shape → Edit Points**. Drag a point, or select it and choose **Add** to split the following segment. Use **Smooth**, **Corner** or **Straight** to change how the segments meet. The point number and coordinates are announced as you move.
+
+- Use <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> to cycle through points. The arrow keys move a point by one slide pixel. Hold <kbd>Shift</kbd> for ten pixels.
+- Press <kbd>Insert</kbd> to add a point or <kbd>Delete</kbd> to remove one. Press <kbd>O</kbd> to open or close the path.
+- Drag a round Bézier handle or press <kbd>H</kbd> to cycle through handles and use the arrow keys to adjust them.
+- Press <kbd>S</kbd> for smooth, <kbd>C</kbd> for corner or <kbd>L</kbd> for straight. Press <kbd>Enter</kbd> to apply the whole edit or <kbd>Esc</kbd> to discard it.
+
+## Join or cut shapes
+
+Select two or more ungrouped shapes, then open **Shape**. **Union** keeps the whole area. **Combine** removes areas covered an even number of times. **Fragment** creates separate pieces along intersections. **Intersect** keeps only the shared area. **Subtract** cuts the other shapes out of the first selection.
+
+These operations use the first shape’s colors and replace the selected objects, including their text. Curves become short straight segments. Use <kbd>Ctrl+Z</kbd> to restore the originals or <kbd>Ctrl+Y</kbd> to redo the operation. Save as PowerPoint to continue with **Edit Points** in PowerPoint.
