@@ -86,7 +86,7 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 
 ## Cross out a price or format a unit
 
-- Select the old price. Press <kbd>Ctrl+K</kbd>, type **Double strikethrough** and press <kbd>Enter</kbd>. Use **Strikethrough** to remove it.
+- Select the old price. Click the command field, type **Double strikethrough** and press <kbd>Enter</kbd>. Use **Strikethrough** to remove it.
 - For m², type m2, select the 2 and press <kbd>Ctrl+Shift+=</kbd>. For H₂O, select the 2 and choose **Subscript** in the command field.
 - Search for **underline** to choose a pattern, colour or width. **Words only underline** skips spaces. **Underline in text colour** restores the text colour.
 - **Display all caps** and **Display small caps** change how letters look. **Display original case** shows the spelling you typed.
@@ -123,6 +123,28 @@ Open **File** and choose **Turn presentation right to left (RTL)** or **Turn pre
 To change only the current slide or selected slides, select their thumbnails. Press <kbd>Ctrl+K</kbd>, type **Turn selected slides**, choose the direction with the arrow keys and press <kbd>Enter</kbd>.
 
 Objects exchange sides, arrows reverse, and pictures and logos move without flipping. Text and lists change direction, centered and justified text keep their alignment, and table columns read from the new side. Repeating the same direction keeps positions in place. Press <kbd>Ctrl+Z</kbd> once to undo the conversion or <kbd>Ctrl+Y</kbd> to redo it.
+
+## Add or edit a link
+
+Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With only a text caret or nothing selected, <kbd>Ctrl+K</kbd> opens the command field.
+
+- Choose **Web, email or file** for an address such as https://example.org, mailto:team@example.org or ./notes.pdf. A relative path starts in the folder of the saved presentation.
+- Choose **Slide number** and enter the destination, or choose the first, last, next or previous slide. A numbered link follows its slide when you reorder the deck.
+- Choose **Apply link**. Reopen the dialog to edit it, choose **Follow link** or choose **Remove link**. You can also hold <kbd>Ctrl</kbd> and click the link. Check the address before opening it. Hovering never opens a link.
+
+## Change slide size
+
+Choose **Slide size** or press <kbd>Ctrl+Shift+K</kbd>. Choose Widescreen (16:9), Standard (4:3), 16:10, A4, Letter or Custom. Enter the width and height in pixels from 96 to 5376. **Swap orientation** switches between portrait and landscape.
+
+- **Ensure Fit** keeps the whole slide in view and can leave space along two edges.
+- **Maximize** fills the slide and can move content beyond its edges.
+- **Keep size** centers the content without scaling it.
+
+Choose **Apply size**. Press <kbd>Ctrl+Z</kbd> once to undo the change across all slides.
+
+## Show the time
+
+Press <kbd>Ctrl+Shift+H</kbd> and select **Date**, **Update date automatically** and **Include time**. Choose **Apply to this slide** or **Apply to all**. In Arabic, automatic dates and slide numbers use Arabic-Indic digits.
 
 ## Edit a slide master and its layouts
 

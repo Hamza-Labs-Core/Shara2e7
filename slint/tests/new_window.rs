@@ -379,6 +379,15 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
                 102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 213, 214, 9200, 9201
             ]
         );
+        // All file actions except Settings and Help are shared with the palette.
+        for id in menu {
+            let count = palette.iter().filter(|item| item.id == id).count();
+            assert_eq!(
+                count,
+                usize::from(!matches!(id, 9200 | 9201)),
+                "command {id}"
+            );
+        }
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);

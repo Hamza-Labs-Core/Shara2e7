@@ -912,10 +912,30 @@ export component EditorWindow inherits Window {
     in-out property <bool> footer-number;
     in-out property <bool> footer-date;
     in-out property <bool> footer-auto;
+    in-out property <bool> footer-time;
     in-out property <string> footer-fixed;
     in-out property <bool> footer-visible;
     in-out property <string> footer-text;
     in-out property <bool> footer-skip-title;
+    in property <bool> object-selected;
+    in-out property <string> destination;
+    in-out property <int> destination-kind;
+    in-out property <string> page-w;
+    in-out property <string> page-h;
+    in-out property <int> page-mode;
+    callback load-destination();
+    callback change-destination(int);
+    callback page-preset(int);
+    callback change-page();
+    function edit-destination() {
+        if !root.locked && root.selection.objects == 1 && root.flush() {
+            root.load-destination();
+            destinations.show();
+        }
+    }
+    function edit-size() {
+        if !root.locked && root.flush() { root.page-mode = 0; root.page-preset(5); page-size.show(); }
+    }
     callback load-footers();
     callback apply-footers(bool);
     function open-footers() {
@@ -1083,7 +1103,7 @@ export component EditorWindow inherits Window {
     changed window-active => { if root.window-active { Spelling.run("look", ""); } }
     function close-menus() {
         titlebar.close-menus();
-        footers.close(); layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
+        destinations.close(); page-size.close(); footers.close(); layouts.close(); shapes.close(); cases.close(); spacings.close(); lists.close(); paragraphs.close(); spellings.close(); reshapes.close(); text-boxes.close();
     }
     /// Before the window closes: a colour that is picked in its dialog and a size that is typed
     /// count too. One that cannot be used stays there, with the reason. `flush` comes first.
@@ -1874,7 +1894,7 @@ export component EditorWindow inherits Window {
         }
     }
 
-    // Ctrl+K anywhere in the window opens the command field.
+    // With a selection, handle the link shortcut before ChromeKeys.
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
@@ -1895,6 +1915,13 @@ export component EditorWindow inherits Window {
                 if e.text == "c" { ReadyShapes.path-action("corner", 0, 0); return accept; }
                 if e.text == "l" { ReadyShapes.path-action("straight", 0, 0); return accept; }
                 return accept;
+            }
+            if !root.modal && !root.reviewing && !root.locked && !root.presenting && (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && (Letters.key(e.text) == "k" || (root.ui-rtl && e.modifiers.shift && e.text == "،")) {
+                if e.modifiers.shift { if !e.repeat { root.edit-size(); } return accept; }
+                if root.selection.objects == 1 && (root.object-selected || (root.writing-in != 0 && root.part-from != root.part-to)) {
+                    if !e.repeat { root.edit-destination(); }
+                    return accept;
+                }
             }
             if root.reviewing && !root.update-installing {
                 if e.text == Key.Escape { root.close-review(); return accept; }
@@ -2265,9 +2292,80 @@ export component EditorWindow inherits Window {
                         shortcut: "Ctrl+Shift+H"; enabled: !root.locked;
                         clicked => { root.open-footers(); }
                     }
+                    Tool { label: root.ui-rtl ? "ارتباط" : "Link"; details: "Ctrl+K"; enabled: !root.locked && root.selection.objects == 1; trigger => { root.edit-destination(); } }
+                    Tool { label: root.ui-rtl ? "حجم الشريحة" : "Slide size"; details: "Ctrl+Shift+K"; enabled: !root.locked; trigger => { root.edit-size(); } }
+                    destinations := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px;
+                        y: 42px; width: min(480px, root.width - 16px); height: 214px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { destinations.close(); root.resume(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 8px;
+                                Caption { text: root.ui-rtl ? "وجهة الارتباط" : "Link destination"; }
+                                ComboBox {
+                                    accessible-label: root.ui-rtl ? "نوع الارتباط" : "Link type";
+                                    model: [root.ui-rtl ? "ويب أو بريد أو ملف" : "Web, email or file", root.ui-rtl ? "رقم الشريحة" : "Slide number", root.ui-rtl ? "الشريحة الأولى" : "First slide", root.ui-rtl ? "الشريحة الأخيرة" : "Last slide", root.ui-rtl ? "الشريحة التالية" : "Next slide", root.ui-rtl ? "الشريحة السابقة" : "Previous slide"];
+                                    current-index <=> root.destination-kind;
+                                }
+                                LineEdit {
+                                    accessible-label: root.ui-rtl ? "العنوان أو رقم الشريحة" : "Address or slide number";
+                                    enabled: root.destination-kind < 2;
+                                    placeholder-text: root.destination-kind == 1 ? "1 … " + root.count : "https://  ·  mailto:  ·  ./file.pdf";
+                                    text <=> root.destination;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Tool { primary: true; label: root.ui-rtl ? "تطبيق الارتباط" : "Apply link"; trigger => { destinations.close(); root.change-destination(0); root.resume(); } }
+                                    Tool { label: root.ui-rtl ? "فتح الارتباط" : "Follow link"; details: root.destination; trigger => { destinations.close(); root.change-destination(1); root.resume(); } }
+                                    Tool { label: root.ui-rtl ? "إزالة الارتباط" : "Remove link"; trigger => { destinations.close(); root.change-destination(2); root.resume(); } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { destinations.close(); root.resume(); } }
+                                }
+                            }
+                        }
+                    }
+                    page-size := PopupWindow {
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px;
+                        y: 42px; width: min(460px, root.width - 16px); height: 292px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { page-size.close(); root.resume(); }
+                            VerticalLayout {
+                                padding: 14px; spacing: 8px;
+                                Caption { text: root.ui-rtl ? "حجم الشريحة بالبكسل" : "Slide size in pixels"; }
+                                ComboBox {
+                                    accessible-label: root.ui-rtl ? "مقاس جاهز" : "Size preset";
+                                    model: [root.ui-rtl ? "عريض 16:9" : "Widescreen 16:9", root.ui-rtl ? "قياسي 4:3" : "Standard 4:3", "16:10", "A4", "Letter", root.ui-rtl ? "مخصص" : "Custom"];
+                                    current-index: 5;
+                                    selected(value) => { root.page-preset(self.current-index); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        Caption { text: root.ui-rtl ? "العرض" : "Width"; }
+                                        LineEdit { accessible-label: root.ui-rtl ? "عرض الشريحة" : "Slide width"; text <=> root.page-w; }
+                                    }
+                                    VerticalLayout {
+                                        Caption { text: root.ui-rtl ? "الارتفاع" : "Height"; }
+                                        LineEdit { accessible-label: root.ui-rtl ? "ارتفاع الشريحة" : "Slide height"; text <=> root.page-h; }
+                                    }
+                                    Tool { label: root.ui-rtl ? "تبديل الاتجاه" : "Swap orientation"; trigger => { let w = root.page-w; root.page-w = root.page-h; root.page-h = w; } }
+                                }
+                                ComboBox {
+                                    accessible-label: root.ui-rtl ? "تغيير حجم المحتوى" : "Resize content";
+                                    model: [root.ui-rtl ? "ضمان الاحتواء" : "Ensure Fit",root.ui-rtl ? "تكبير" : "Maximize",root.ui-rtl ? "الاحتفاظ بالحجم" : "Keep size"];
+                                    current-index <=> root.page-mode;
+                                }
+                                HorizontalLayout {
+                                    Tool { primary: true; label: root.ui-rtl ? "تطبيق الحجم" : "Apply size"; trigger => { page-size.close(); root.change-page(); root.resume(); } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { page-size.close(); root.resume(); } }
+                                }
+                            }
+                        }
+                    }
                     footers := PopupWindow {
                         x: root.ui-rtl ? root.width - self.width - 8px : 8px;
-                        y: 42px; width: min(440px, root.width - 16px); height: 376px;
+                        y: 42px; width: min(440px, root.width - 16px); height: 410px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { footers.close(); root.resume(); }
@@ -2281,6 +2379,11 @@ export component EditorWindow inherits Window {
                                 CheckBox {
                                     text: root.ui-rtl ? "تحديث التاريخ الهجري تلقائيًا" : "Update date automatically";
                                     enabled: root.footer-date; checked: root.footer-auto; toggled => { root.footer-auto = self.checked; }
+                                }
+                                CheckBox {
+                                    text: root.ui-rtl ? "تضمين الوقت" : "Include time";
+                                    enabled: root.footer-date && root.footer-auto;
+                                    checked: root.footer-time; toggled => { root.footer-time = self.checked; }
                                 }
                                 LineEdit {
                                     accessible-label: root.ui-rtl ? "تاريخ ثابت" : "Fixed date";
@@ -4586,7 +4689,7 @@ export component EditorWindow inherits Window {
                         }
                         if root.link != "": address := ScrollView {
                             content-width: self.visible-width; vertical-stretch: 1;
-                            Text { width: address.visible-width; text: root.link; color: Tokens.ink-body; font-size: 13px; wrap: char-wrap; horizontal-alignment: left; }
+                            Text { width: address.visible-width; text: root.link; accessible-label: root.link; color: Tokens.ink-body; font-size: 13px; wrap: char-wrap; horizontal-alignment: left; }
                         }
                         if root.link == "": Text {
                             text: root.ui-rtl
@@ -4597,7 +4700,7 @@ export component EditorWindow inherits Window {
                         }
                         Strip {
                             height: 30px; gap: 8px;
-                            if root.link != "": Tool { primary: true; label: root.ui-rtl ? "فتح في المتصفح" : "Open in browser"; trigger => { root.answer(true); } }
+                            if root.link != "": Tool { primary: true; label: root.link.starts-with("file:") ? (root.ui-rtl ? "فتح الملف" : "Open file") : (root.ui-rtl ? "فتح في المتصفح" : "Open in browser"); details: root.link; trigger => { root.answer(true); } }
                             if root.link == "": Tool { ghost: true; label: root.ui-rtl ? "الشيفرة المصدرية والرخص" : "Source code and licenses"; trigger => { root.link = "https://github.com/Hamza-Labs-Core/Shara2e7"; } }
                             if root.link != "": Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.answer(false); } }
                             if root.link == "": IconButton { icon: AppIcons.close; text: root.ui-rtl ? "إغلاق" : "Close"; clicked => { root.answer(false); } }

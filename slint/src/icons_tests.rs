@@ -245,7 +245,7 @@ fn ribbon_preserves_quick_commands() {
     let ui = editor_window();
     ui.set_ui_rtl(false);
     ui.set_dark(false);
-    let before = [
+    let expected = [
         (102, "New presentation"),
         (930, "Templates and themes"),
         (931, "New template: Classic pitch · problem and solution"),
@@ -493,8 +493,11 @@ fn ribbon_preserves_quick_commands() {
             .map(|item| (item.id, item.en.to_string()))
             .collect();
         assert_eq!(after.len(), 232);
-        let expected = before.map(|(id, label)| (id, label.to_owned()));
-        assert_eq!(after.as_slice(), expected.as_slice());
+        let actual: Vec<_> = after
+            .iter()
+            .map(|(id, label)| (*id, label.as_str()))
+            .collect();
+        assert_eq!(actual.as_slice(), expected.as_slice());
         // Each command has an id of its own, below those of the recent files.
         let recent = ui.global::<crate::RecentFiles>().get_first_command();
         let ids: std::collections::BTreeSet<_> = after.iter().map(|(id, _)| *id).collect();

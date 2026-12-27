@@ -51,7 +51,7 @@ pub(crate) use package::{
     NS_A, NS_P, NS_R, PRESENTATION, macro_enabled, manifest_for, parse, relations,
 };
 pub(crate) use patch::{Patch, escape, escape_attr};
-pub(crate) use slide::same_texts;
+pub(crate) use slide::{read_links, same_texts};
 pub(crate) use worn::{Worn, line_of_theme, worn};
 
 /// Where something of a session comes from. It is no part of what a person
@@ -310,6 +310,33 @@ pub(crate) fn build_for(
         Some(parts) => parts.clone(),
         None => crate::write::blank_parts(session.width(), session.height()),
     };
+    let mut parts = parts;
+    let doc = parse(&parts, PRESENTATION)?;
+    let root = doc.root_element();
+    let size = root.child("sldSz");
+    let xml = doc.input_text();
+    let mut patch = Patch::new(xml);
+    let (cx, cy) = (
+        crate::write::px_to_emu(session.width()),
+        crate::write::px_to_emu(session.height()),
+    );
+    if size.is_element()
+        && ((size.px("cx") - session.width()).abs() > 0.001
+            || (size.px("cy") - session.height()).abs() > 0.001)
+    {
+        patch.attr(size, "cx", Some(&cx.to_string()));
+        patch.attr(size, "cy", Some(&cy.to_string()));
+        patch.attr(size, "type", None);
+    }
+    if session.slides().iter().all(|s| s.skip_title) {
+        patch.attr(root, "showSpecialPlsOnTitleSld", Some("0"));
+    } else if matches!(root.a("showSpecialPlsOnTitleSld"), "false" | "0") {
+        patch.attr(root, "showSpecialPlsOnTitleSld", None);
+    }
+    if !patch.is_empty() {
+        let updated = patch.finish(0..xml.len());
+        parts.insert(PRESENTATION.into(), updated.into_bytes().into());
+    }
     let default = relations(&parts, package::PRESENTATION)?;
     let mut package = Package::new(opened.map(Deck::key), parts)?;
     let layout = slide::blank_layout(&package.parts, &default)?;
@@ -349,7 +376,7 @@ pub(crate) fn build_for(
     }
     for (i, (slide, (name, own))) in session.slides().iter().zip(&names).enumerate() {
         package.slide = Some(i);
-        slide::write(session, slide, name, *own, &layout, &mut package)?;
+        slide::write(session, slide, name, *own, &layout, &mut package, &names)?;
     }
     let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
     let moved = slides.iter().zip(&names).filter(|(slide, _)| slide.moved);
