@@ -4,6 +4,7 @@ use crate::edit::Ready;
 use crate::line_ends::{Line, connect};
 use paint::{Theme, connector, shape};
 use text_frame::{TextFrame, Turn};
+mod clips;
 mod editable;
 pub(crate) mod effects;
 mod headings;
@@ -979,7 +980,11 @@ impl ContextP<'_> {
                         && let Some(data) = crate::chart::Chart::ppt(self.parts, path, self.theme)
                     {
                         data.draw(s, b, budget)?;
-                    } else if let Some(reference) = media {
+                    } else if let Some(reference) = media
+                        && !(n.tag() == "pic"
+                            && n.child("blipFill").is_element()
+                            && matches!(reference, "videoFile" | "audioFile" | "media"))
+                    {
                         s.page.items.push(Item::Placeholder {
                             bounds: b,
                             reference: reference.into(),

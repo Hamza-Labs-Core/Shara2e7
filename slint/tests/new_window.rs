@@ -376,7 +376,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 238);
+        assert_eq!(palette.row_count(), 241);
         for id in menu {
             let count = palette.iter().filter(|item| item.id == id).count();
             assert_eq!(

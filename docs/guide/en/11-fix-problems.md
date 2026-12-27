@@ -83,3 +83,7 @@ See [Save and export](07-save-and-export.md).
 
 - While you edit, hold <kbd>Ctrl</kbd> and click the link.
 - Check the address before confirming. For a relative link, save the presentation first and check that the document or image is still in its folder. Scripts and executable files cannot open.
+
+## A clip will not play
+
+Check that ffprobe, ffmpeg and ffplay are available on the system path. Shara2e7 uses these local FFmpeg tools for timing, video and sound. It never downloads software or streams a clip. Check the file in a local player, confirm the end is after the start and try a shorter clip. If the picture moves silently, check mute, volume and the sound output device.

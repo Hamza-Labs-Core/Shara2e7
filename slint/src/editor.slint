@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { ClipView, MediaForm, MediaLayer, MediaBar } from "media.slint";
 import { ShowView, ShowSurface } from "show.slint";
 import { AppearancePanel, EffectsPanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
@@ -965,6 +966,7 @@ export component EditorWindow inherits Window {
         root.help-refused = false;
         if root.update-installing {
             root.chart-open = false;
+            root.media-open = false;
             root.inline-open = false;
             root.writing = false;
             root.confirm-close = false;
@@ -1159,6 +1161,28 @@ export component EditorWindow inherits Window {
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
     /// A question or a dialog is open. Files dropped then change nothing behind it.
+    in property <ClipView> clip-view;
+    in property <bool> clip-selected;
+    in property <MediaForm> media-form;
+    in property <bool> new-media;
+    in-out property <bool> media-open;
+    in-out property <string> media-path;
+    in-out property <string> track-path;
+    in-out property <string> poster-path;
+    in property <string> media-message;
+    callback browse-media(int);
+    callback load-media(bool) -> bool;
+    callback apply-media(MediaForm) -> bool;
+    callback media-event(string, float, float) -> bool;
+    function open-media(insert: bool) {
+        if root.locked || root.modal || root.presenting { return; }
+        root.leave-text();
+        if root.flush() {
+            root.media-event("stop", 0, 0);
+            if root.load-media(insert) { root.media-open = true; }
+        }
+    }
+    function close-media() { root.media-open = false; keys.focus(); }
     in-out property <bool> chart-open;
     in-out property <int> chart-type;
     in-out property <string> chart-title;
@@ -1211,7 +1235,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.media-open || root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1803,6 +1827,9 @@ export component EditorWindow inherits Window {
         { id: 897, ar: "ألبوم صور: 1 لكل شريحة مع تسميات", en: "Photo album: 1 per slide with captions", keys: "" },
         { id: 898, ar: "ألبوم صور: 2 لكل شريحة مع تسميات", en: "Photo album: 2 per slide with captions", keys: "" },
         { id: 899, ar: "ألبوم صور: 4 لكل شريحة مع تسميات", en: "Photo album: 4 per slide with captions", keys: "" },
+        { id: 242, ar: "إدراج فيديو أو صوت", en: "Insert video or sound", keys: "" },
+        { id: 243, ar: "اقتطاع وترجمة وإعدادات التشغيل", en: "Trim, captions and playback", keys: "" },
+        { id: 244, ar: "تشغيل المقطع أو إيقافه مؤقتًا", en: "Play or pause media", keys: "" },
         { id: 50, ar: "إدراج صورة", en: "Insert picture", keys: "" },
         { id: 51, ar: "استبدال الصورة", en: "Replace picture", keys: "" },
         { id: 52, ar: "اقتصاص الصورة", en: "Crop picture", keys: "" },
@@ -1867,7 +1894,12 @@ export component EditorWindow inherits Window {
         if root.update-installing || root.modal { return; }
         if id >= 921 && id <= 927 { root.change-view(id - 921); return; }
         if root.deck-view != 0 { root.change-view(0); }
-        if id == 240 || id == 241 { root.open-chart(id == 240); }
+        if id == 242 || id == 243 { root.open-media(id == 242); }
+        else if id == 244 {
+            if !root.media-event("v", 0, 0) { root.error = root.ui-rtl ? "حدّد مقطع فيديو أو صوت." : "Select a video or sound first."; }
+            keys.focus();
+        }
+        else if id == 240 || id == 241 { root.open-chart(id == 240); }
         else if id == 911 { root.format(Command.copy-formatting); }
         else if id == 912 { root.format(Command.paste-formatting); }
         else if id == 913 { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
@@ -2060,6 +2092,10 @@ export component EditorWindow inherits Window {
             if e.text != Key.Shift && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.UpArrow && e.text != Key.DownArrow {
                 root.end-nudge();
             }
+            if root.media-open && !root.update-installing {
+                if e.text == Key.Escape { root.close-media(); return accept; }
+                return reject;
+            }
             if root.chart-open && !root.update-installing {
                 if e.text == Key.Escape { root.finish-chart(false); return accept; }
                 if e.text == Key.Return && e.modifiers.control { root.finish-chart(true); return accept; }
@@ -2243,7 +2279,11 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
-                if root.chart-open { return reject; }
+                if root.chart-open || root.media-open { return reject; }
+                if !root.modal && root.clip-selected && keys.has-focus && !e.modifiers.control && !e.modifiers.meta && !e.modifiers.alt {
+                    if e.text == Key.Escape && root.clip-view.active { root.media-event("stop",0,0); return accept; }
+                    if root.media-event(Letters.key(e.text),0,0) { return accept; }
+                }
                 if root.pictures-open && (e.text == Key.Tab || e.text == Key.Backtab) {
                     if e.text == Key.Backtab || e.modifiers.shift {
                         if picture-cancel.focused { picture-save.take-focus(); return accept; }
@@ -2976,6 +3016,7 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
                     IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
+                    Tool { label: root.ui-rtl ? "فيديو أو صوت" : "Video or sound"; enabled: !root.locked; trigger => { root.open-media(true); } }
                     lists := PopupWindow {
                         x: root.ui-rtl ? list-button.x + list-button.width - self.width : list-button.x; y: 40px; width: 262px; height: 300px;
                         close-policy: close-on-click-outside;
@@ -3336,6 +3377,7 @@ export component EditorWindow inherits Window {
                                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                                 clip: true; border-radius: 9px;
                                 Image { source: root.shown-frame; image-fit: fill; width: 100%; height: 100%; }
+                                if root.clip-view.active && !root.presenting: MediaLayer { media: root.clip-view; width: 100%; height: 100%; }
                             }
                             for mark in root.marks: Rectangle {
                                 visible: !TextFormat.looking;
@@ -3963,6 +4005,10 @@ export component EditorWindow inherits Window {
                             tip: self.description; primary: !pin.resolved; ghost: pin.resolved;
                             trigger => { root.leave-text(); root.comments-open = true; root.comment-action("pin", i); comment-input.focus-input(); }
                         }
+                        if root.clip-view.active && !root.presenting: MediaBar {
+                            media: root.clip-view; width: min(580px, parent.width); y: parent.height - self.height;
+                            action(k,v) => { root.media-event(k,v,0); keys.focus(); }
+                        }
                         // Beside the word, or above the notes.
                         spell-card := SpellCard {
                             private property <length> left: slide.x + Spelling.card.x * stage.unit;
@@ -4117,6 +4163,14 @@ export component EditorWindow inherits Window {
                                 Rectangle { height: 1px; background: Tokens.border-card; }
                                 if root.selection.picture: VerticalLayout {
                                     padding: 14px; spacing: 7px;
+                                    if root.clip-selected: Tool {
+                                        label: root.ui-rtl ? "تشغيل أو إيقاف مؤقت" : "Play or pause media";
+                                        trigger => { root.media-event("v",0,0); keys.focus(); }
+                                    }
+                                    if root.clip-selected: Tool {
+                                        label: root.ui-rtl ? "الاقتطاع والترجمة والتشغيل" : "Trim, captions and playback";
+                                        trigger => { root.open-media(false); }
+                                    }
                                     Caption { text: root.ui-rtl ? "الصورة" : "Picture"; }
                                     Strip {
                                         height: 30px;
@@ -4990,12 +5044,16 @@ export component EditorWindow inherits Window {
                         Tool { label: root.ui-rtl ? "إعادة (R)" : "Repeat (R)"; trigger => { root.rehearsal(1); } }
                         Tool { primary: true; label: root.ui-rtl ? "حفظ التوقيتات (S)" : "Save timings (S)"; trigger => { root.rehearsal(2); } }
                     }
+                    if root.clip-view.active && root.show-view.blank == 0 && root.show-view.tiles.length == 0: MediaBar {
+                        media: root.clip-view;
+                        action(k,v) => { root.media-event(k,v,0); keys.focus(); }
+                    }
                     HorizontalLayout {
                         spacing: 18px;
                         Rectangle {
                             background: Tokens.canvas; horizontal-stretch: 1;
                             ShowSurface {
-                                frame: root.frame; view: root.show-view;
+                                frame: root.frame; view: root.show-view; media: root.clip-view;
                                 point(k, x, y) => { root.show-point(k, x, y); }
                                 pick(i) => { root.show-pick(i); }
                                 activate(x, y) => { root.follow(x, y); }
@@ -5010,6 +5068,107 @@ export component EditorWindow inherits Window {
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
                             NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
+                        }
+                    }
+                }
+            }
+            if root.media-open: media-dialog := FocusScope {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                function save-media() {
+                    if root.apply-media({
+                        start: clip-start.text, end: clip-end.text, fade-in: fade-in-field.text, fade-out: fade-out-field.text,
+                        volume: clip-volume.text, automatic: clip-auto.checked, looping: clip-loop.checked,
+                        across: clip-across.checked, hide: clip-hide.checked, muted: clip-mute.checked,
+                        bookmarks: clip-marks.text, remove-captions: clip-remove.checked, first-frame: clip-first.checked,
+                    }) { root.close-media(); }
+                }
+                capture-key-pressed(e) => {
+                    if e.text == Key.Return && (e.modifiers.control || e.modifiers.meta) { self.save-media(); return accept; }
+                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && (media-file.has-focus || (!root.new-media && clip-start.has-focus)) { media-cancel.take-focus(); return accept; }
+                    if e.text == Key.Tab && !e.modifiers.shift && media-cancel.focused {
+                        if root.new-media { media-file.focus(); } else { clip-start.focus(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+                Rectangle { background: Tokens.scrim; TouchArea {} }
+                Field {
+                    width: min(680px, parent.width); height: min(474px, parent.height);
+                    background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 16px; spacing: 6px;
+                        Text {
+                            text: root.new-media ? (root.ui-rtl ? "إدراج فيديو أو صوت" : "Insert video or sound")
+                                : (root.ui-rtl ? "اقتطاع وترجمة وإعدادات التشغيل" : "Trim, captions and playback");
+                            color: Tokens.ink; font-weight: 600; horizontal-alignment: root.ui-rtl ? right : left;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            media-file := LineEdit {
+                                init => { if root.new-media { self.focus(); } }
+                                enabled: root.new-media; text <=> root.media-path;
+                                accessible-label: root.ui-rtl ? "ملف الفيديو أو الصوت" : "Video or sound file";
+                                placeholder-text: "MP4 · WebM · GIF · WAV · MP3 · OGG · FLAC · M4A";
+                            }
+                            Tool { enabled: root.new-media; label: root.ui-rtl ? "اختيار المقطع" : "Choose clip"; trigger => { root.browse-media(0); } }
+                        }
+                        Text { text: root.ui-rtl ? "الأوقات بالملّي ثانية من بداية الملف. اترك النهاية فارغة لتشغيل الباقي." : "Times in milliseconds from the start of the file. Leave End empty to play to the end."; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "البداية" : "Start"; }
+                                clip-start := LineEdit {
+                                    init => { if !root.new-media { self.focus(); } }
+                                    text: root.media-form.start; accessible-label: root.ui-rtl ? "البداية" : "Start";
+                                }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "النهاية" : "End"; }
+                                clip-end := LineEdit { text: root.media-form.end; accessible-label: root.ui-rtl ? "النهاية" : "End"; }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "تدرّج الدخول" : "Fade in"; }
+                                fade-in-field := LineEdit { text: root.media-form.fade-in; accessible-label: root.ui-rtl ? "تدرّج الدخول" : "Fade in"; }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "تدرّج الخروج" : "Fade out"; }
+                                fade-out-field := LineEdit { text: root.media-form.fade-out; accessible-label: root.ui-rtl ? "تدرّج الخروج" : "Fade out"; }
+                            }
+                            VerticalLayout {
+                                Caption { text: root.ui-rtl ? "الصوت ٪" : "Volume %"; }
+                                clip-volume := LineEdit { text: root.media-form.volume; accessible-label: root.ui-rtl ? "مستوى الصوت" : "Volume percent"; }
+                            }
+                        }
+                        HorizontalLayout {
+                            clip-auto := CheckBox { text: root.ui-rtl ? "بدء تلقائي" : "Start automatically"; checked: root.media-form.automatic; }
+                            clip-loop := CheckBox { text: root.ui-rtl ? "تكرار حتى الإيقاف" : "Loop until stopped"; checked: root.media-form.looping; }
+                            clip-mute := CheckBox { text: root.ui-rtl ? "كتم" : "Mute"; checked: root.media-form.muted; }
+                        }
+                        HorizontalLayout {
+                            clip-across := CheckBox { text: root.ui-rtl ? "متابعة عبر الشرائح" : "Play across slides"; checked: root.media-form.across; }
+                            clip-hide := CheckBox { text: root.ui-rtl ? "إخفاء الأيقونة أثناء العرض" : "Hide icon during show"; checked: root.media-form.hide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { text <=> root.track-path; placeholder-text: "WebVTT · SRT"; accessible-label: root.ui-rtl ? "ملف الترجمة" : "Caption file"; }
+                            Tool { label: root.ui-rtl ? "اختيار الترجمة" : "Choose captions"; trigger => { root.browse-media(1); } }
+                            clip-remove := CheckBox { text: root.ui-rtl ? "حذف الترجمة" : "Remove captions"; enabled: !root.new-media && root.track-path == ""; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { text <=> root.poster-path; placeholder-text: "PNG · JPEG"; accessible-label: root.ui-rtl ? "صورة الغلاف" : "Poster file"; }
+                            Tool { label: root.ui-rtl ? "اختيار الغلاف" : "Choose poster"; trigger => { root.browse-media(2); } }
+                            clip-first := CheckBox { text: root.ui-rtl ? "الإطار الأول" : "First frame"; checked: root.new-media; enabled: !root.new-media && root.poster-path == ""; }
+                        }
+                        clip-marks := LineEdit {
+                            text: root.media-form.bookmarks; accessible-label: root.ui-rtl ? "الإشارات المرجعية" : "Media bookmarks";
+                            placeholder-text: root.ui-rtl ? "الإشارات المرجعية   2000=مقدمة | 8000=النتائج" : "Bookmarks   2000=Introduction | 8000=Results";
+                        }
+                        Text { text: root.media-message; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; color: Tokens.ink; horizontal-alignment: root.ui-rtl ? right : left; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Tool { label: root.ui-rtl ? "تطبيق" : "Apply"; primary: true; trigger => { media-dialog.save-media(); } }
+                            media-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.close-media(); } }
                         }
                     }
                 }

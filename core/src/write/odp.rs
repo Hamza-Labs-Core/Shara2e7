@@ -367,6 +367,54 @@ impl Writer {
         properties
     }
 
+    fn plugin(&mut self, el: &SlideElement) -> String {
+        let Some(clip) = &el.clip else {
+            return String::new();
+        };
+        let mut store = |extension: &str, mime: &str, bytes: &std::sync::Arc<[u8]>| {
+            let path = format!("Media/{}{}.{}", self.prefix, el.id, extension);
+            self.media.insert(path.clone(), bytes.clone());
+            let _ = write!(
+                self.entries,
+                r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{mime}"/>"#
+            );
+            path
+        };
+        let path = store(clip.extension, clip.mime, &clip.bytes);
+        let mut xml = format!(
+            r#"<draw:plugin xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="application/vnd.sun.star.media">"#
+        );
+        let mut param = |name: &str, value: &str| {
+            let _ = write!(
+                xml,
+                r#"<draw:param draw:name="{name}" draw:value="{}"/>"#,
+                escape(value)
+            );
+        };
+        let p = &clip.play;
+        param("Loop", if p.looping { "true" } else { "false" });
+        param("Mute", if p.muted { "true" } else { "false" });
+        param("AutoPlay", if p.automatic { "true" } else { "false" });
+        param("HideWhenStopped", if p.hide { "true" } else { "false" });
+        for (name, value) in [
+            ("TrimStart", p.start),
+            ("TrimEnd", p.tail),
+            ("FadeIn", p.fade_in),
+            ("FadeOut", p.fade_out),
+            ("Volume", p.volume),
+            ("Slides", p.slides),
+        ] {
+            param(name, &value.to_string());
+        }
+        for (at, label) in &p.bookmarks {
+            param("Bookmark", &format!("{at}:{label}"));
+        }
+        if let Some(c) = &clip.captions {
+            param("Captions", &store("vtt", "text/vtt", &c.vtt));
+        }
+        xml.push_str("</draw:plugin>");
+        xml
+    }
     fn element(&mut self, out: &mut String, el: &SlideElement) {
         let b = el.bounds;
         let mut pos = format!(
@@ -488,7 +536,8 @@ impl Writer {
                 let name = format!("Pictures/{}{}.{}", self.prefix, el.id, format.extension());
                 self.media.insert(name.clone(), bytes.clone());
                 write!(self.entries,r#"<manifest:file-entry manifest:full-path="{name}" manifest:media-type="{}"/>"#,format.media_type()).unwrap();
-                write!(out,r#"<draw:frame draw:style-name="{style}" {pos}><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
+                let plugin = self.plugin(el);
+                write!(out,r#"<draw:frame draw:style-name="{style}" {pos}>{plugin}<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
             }
             ElementKind::Table {
                 rtl,
@@ -713,7 +762,11 @@ pub fn write_odp_bytes(
         let media_prefix = format!("Pictures/{prefix}");
         if !source.contains(&prefix)
             && !source_part(&parts, "styles.xml")?.contains(&prefix)
-            && !parts.keys().any(|k| k.starts_with(&media_prefix))
+            && !parts.keys().any(|k| {
+                k.starts_with(&media_prefix)
+                    || k.strip_prefix("Media/")
+                        .is_some_and(|s| s.starts_with(&prefix))
+            })
         {
             writer.prefix = prefix;
             break;

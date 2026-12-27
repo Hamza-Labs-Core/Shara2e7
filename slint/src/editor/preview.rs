@@ -810,6 +810,9 @@ impl Show {
         ui.set_following(following.unwrap_or(-1));
         win.set_frame(frame);
         self.tools.display(index, self.settings.pen, ui, win);
+        if ui.get_presenting() {
+            ui.invoke_media_event("page".into(), 0., 0.);
+        }
         Ok(())
     }
 }
@@ -819,6 +822,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     options(ui, &state);
     custom_options(ui, &state);
     let audience = Audience::new()?;
+    media::install(ui, &audience, state.clone());
     let show = Rc::new(RefCell::new(None::<Show>));
     let host = ui.as_weak();
     audience.on_show_key(move |key| host.upgrade().is_some_and(|ui| ui.invoke_show_key(key)));
@@ -842,6 +846,11 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
+        if !active.borrow().as_ref().is_some_and(|s| s.tools.browsing())
+            && ui.invoke_media_event(key.clone(), 0., 0.)
+        {
+            return true;
+        }
         active
             .borrow_mut()
             .as_mut()
@@ -880,6 +889,9 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
+        if key == 2 && ui.invoke_media_event("hit".into(), x, y) {
+            return true;
+        }
         let mut guard = active.borrow_mut();
         let Some(show) = guard.as_mut().filter(|s| !s.rehearsal) else {
             return false;
@@ -1168,6 +1180,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             ui.set_rehearsing(false);
             ui.set_paused(false);
             ui.set_presenting(false);
+            ui.invoke_media_event("stop".into(), 0., 0.);
             if ui.get_show_view().keep && !ui.get_read_only() && !ui.get_update_installing() {
                 update(&ui, &shared, false, |s| {
                     show.tools.save(&mut s.deck, show.settings.pen)
@@ -1272,6 +1285,7 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 *show.borrow_mut() = Some(active);
                 ui.set_error(SharedString::default());
                 ui.set_presenting(true);
+                ui.invoke_media_event("page".into(), 0., 0.);
                 ui.set_elapsed("00:00".into());
                 let weak = ui.as_weak();
                 let active = show.clone();

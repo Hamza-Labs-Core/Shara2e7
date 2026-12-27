@@ -84,3 +84,9 @@ Select an object before opening **Motion**. Choose Entrance, Emphasis or Exit, t
 Choose **Preview** to start here. Advance to play an **On click** step. **With previous** runs in the same step and **After previous** follows automatically. Reduced motion skips interpolation while keeping the sequence. Press <kbd>Esc</kbd> to return.
 
 Save as PowerPoint to keep object animations. OpenDocument supports a subset of transitions and approximate speeds. Complex PowerPoint effects may look different here. Editing the animation list replaces the slide’s original timing tree with the supported steps.
+
+## Play a clip during a show
+
+Click a video or sound icon or press <kbd>V</kbd> to play or pause. With several clips, press <kbd>T</kbd> to select the next one. A hidden icon can still be played by keyboard. Use the presenter controls or move the pointer to the bottom of the audience window to scrub, change volume or stop. The screen reader announces playback changes and captions.
+
+Press <kbd>C</kbd> to toggle captions. A looping clip repeats the trimmed part. With playback across slides, the sound and captions continue after the picture leaves the screen. Stopping playback or ending the show stops the sound.

@@ -22,6 +22,8 @@ export { Spelling, SpellingState } from "spelling.slint";
 export { MasterFields, OutlineRow, CommentPin, CommentRow, NoteRow, SectionHeader, SectionAction, ShowOptions, EditorWindow, PictureAction, Command, Selection, Kept, Snap, TableLine, Paint, Geometry, FoundMark } from "editor.slint";
 export { GuideLine, Measure } from "guides.slint";
 
+import { ClipView, MediaBar, MediaForm } from "media.slint";
+export { ClipView, MediaForm }
 import { ShowView, ShowTile, ShowSurface } from "show.slint";
 export { ShowView, ShowTile }
 export component Audience inherits Window {
@@ -39,16 +41,25 @@ export component Audience inherits Window {
     preferred-width: 720px;
     preferred-height: 405px;
     in property <ShowView> show-view;
+    in property <ClipView> clip-view;
+    callback media-event(string, float, float) -> bool;
     callback show-key(string) -> bool;
     callback show-point(int, float, float);
     callback show-pick(int);
     ShowSurface {
-        frame: root.frame; view: root.show-view;
+        frame: root.frame; view: root.show-view; media: root.clip-view;
         point(k, x, y) => { root.show-point(k, x, y); }
         pick(i) => { root.show-pick(i); }
         activate(x, y) => {
             input.focus();
             if !root.show-action(2, x, y) { root.step(2); }
+        }
+    }
+    if root.clip-view.active && root.show-view.blank == 0 && root.show-view.tiles.length == 0: transport-hover := TouchArea {
+        width: min(580px, parent.width); height: 68px; y: parent.height - self.height;
+        if transport-hover.has-hover: MediaBar {
+            media: root.clip-view; width: parent.width;
+            action(k,v) => { root.media-event(k,v,0); input.focus(); }
         }
     }
     callback show-action(int, float, float) -> bool;

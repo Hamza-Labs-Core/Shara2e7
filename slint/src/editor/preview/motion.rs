@@ -163,7 +163,7 @@ impl Playback {
     ) -> Result<Image> {
         self.cursor = 0;
         self.timeline = timeline;
-        let next = if self.timeline.effects.is_empty() {
+        let next = if self.timeline.effects.is_empty() && !self.timeline.hides_posters() {
             crate::buffer(page, 2048)?
         } else {
             crate::buffer(&self.timeline.frame(page, 0), 2048)?

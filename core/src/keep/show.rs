@@ -432,6 +432,7 @@ impl Effect {
 }
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Motion {
+    hidden_posters: Vec<u64>,
     pub transition: Transition,
     pub effects: Vec<Effect>,
     pub(crate) changed_transition: bool,
@@ -452,6 +453,9 @@ impl Motion {
             }
         });
     }
+    pub fn hides_posters(&self) -> bool {
+        !self.hidden_posters.is_empty()
+    }
     pub fn frame(&self, page: &crate::Slide, step: usize) -> crate::Slide {
         let mut frame = page.clone();
         let mut visible = HashMap::new();
@@ -464,7 +468,7 @@ impl Motion {
             }
         }
         for (id, range) in page.shape_items.iter().rev() {
-            if visible.get(id) == Some(&false) {
+            if self.hidden_posters.contains(id) || visible.get(id) == Some(&false) {
                 frame.page.items.drain(range.clone());
             }
         }
@@ -529,7 +533,18 @@ fn read_motion(root: N) -> Motion {
         .filter(|n| n.tag() == "spTgt")
         .take(4096)
     {
-        if target.ancestors().any(|n| n.tag() == "cond") {
+        if let Some(node) = target.ancestors().find(|n| n.tag() == "cMediaNode") {
+            if matches!(node.a("showWhenStopped"), "0" | "false")
+                && let Ok(id) = target.a("spid").parse()
+            {
+                out.hidden_posters.push(id);
+            }
+            continue;
+        }
+        if target
+            .ancestors()
+            .any(|n| matches!(n.tag(), "cond" | "cmd"))
+        {
             continue;
         }
         let Ok(id) = plain(target, "spid").parse() else {

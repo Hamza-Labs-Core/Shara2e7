@@ -35,6 +35,7 @@ mod layouts;
 pub use crate::keep::design::{DesignEdit, DesignObject, MasterDesign};
 pub use comments::{Comment, Message};
 pub(crate) use layouts::Binding;
+pub mod media;
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
@@ -1106,6 +1107,7 @@ pub(crate) enum Starter {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub(crate) clip: Option<Arc<media::Clip>>,
     pub hyperlink: Option<Hyperlink>,
     /// Original or reassigned layout slot, including custom placeholder indices.
     pub(crate) binding: Option<Binding>,
@@ -2338,6 +2340,7 @@ impl DeckSession {
                 kind,
                 origin: Origin::default(),
                 regions: Default::default(),
+                clip: None,
                 odp_node: None,
                 keep_look: false,
                 binding: None,
@@ -2398,6 +2401,18 @@ impl DeckSession {
                 ensure!(crop.valid(), "nothing left of the picture");
                 ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "image alt text too long");
                 let new_pixels = validate_image_payload(*format, bytes)?;
+                if let Some(clip) = &el.clip {
+                    ensure!(
+                        unique_media_bytes(
+                            self.slides
+                                .iter()
+                                .flat_map(slide_media)
+                                .chain(clip.payloads())
+                                .chain([bytes])
+                        ) <= MAX_DECK_MEDIA_BYTES,
+                        "media limit"
+                    );
+                }
                 ensure!(
                     self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES,
                     "deck media budget exceeded"
@@ -2827,6 +2842,7 @@ impl DeckSession {
             group_info: vec![],
             origin: Origin::default(),
             regions: Default::default(),
+            clip: None,
             odp_node: None,
             keep_look: false,
             binding: None,
@@ -3183,6 +3199,13 @@ fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
     };
     picture
         .into_iter()
+        .chain(
+            slide
+                .elements
+                .iter()
+                .filter_map(|el| el.clip.as_ref())
+                .flat_map(|c| c.payloads()),
+        )
         .chain(slide.elements.iter().filter_map(|el| match &el.kind {
             ElementKind::Image { bytes, .. } => Some(bytes),
             _ => el.appearance.picture().map(|(bytes, _)| bytes),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! One slide on its way into the file, with its objects and notes.
+mod media;
 use super::{
     Copies, ElementOrigin, GroupOrigin, Package, Rel,
     comments::{self, Remarks},
@@ -247,6 +248,7 @@ pub(super) fn write<'a>(
         patch.finish(0..xml.len())
     };
     let xml = writer.hyperlinks(xml, names)?;
+    let xml = writer.playback(xml)?;
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
