@@ -32,9 +32,9 @@ pub fn from_window(args: &[OsString]) -> (bool, &[OsString]) {
 }
 
 /// Start a window on `file`, or on a new presentation.
-fn start(file: Option<&Path>) -> io::Result<()> {
+fn start(file: Option<&Path>, flag: &str) -> io::Result<()> {
     let mut child = Command::new(std::env::current_exe()?)
-        .arg(FLAG)
+        .arg(flag)
         .args(file)
         .stdin(Stdio::null())
         .spawn()?;
@@ -46,13 +46,23 @@ fn start(file: Option<&Path>) -> io::Result<()> {
 }
 
 fn open(file: Option<&Path>) -> bool {
-    start(file)
+    start(file, FLAG)
         .inspect_err(|error| tracing::warn!(%error, "could not start another window"))
         .is_ok()
 }
 
 pub(crate) fn install(ui: &EditorWindow) {
     ui.on_open_file(|path| open(Some(Path::new(path.as_str()))));
+    ui.on_new_template(|index, rtl| {
+        start(
+            None,
+            &format!(
+                "--window=template-{index}-{}",
+                if rtl { "ar" } else { "en" }
+            ),
+        )
+        .is_ok()
+    });
     ui.on_new_presentation(|| open(None));
 }
 

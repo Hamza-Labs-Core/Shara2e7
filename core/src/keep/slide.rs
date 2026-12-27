@@ -527,9 +527,7 @@ impl<'a> Writer<'a, '_> {
         );
         // A slide with the background of its layout follows the layout.
         let layout = slide.layout.get();
-        if slide.background_fill.is_some()
-            || layout.is_none_or(|layout| layout.background != slide.background)
-        {
+        if layout.is_none() || !slide.inherits_background {
             s.push_str(&self.background(slide)?);
         }
         s.push_str(
@@ -588,7 +586,9 @@ impl<'a> Writer<'a, '_> {
                 patch.attr(content, "showMasterSp", None);
             }
         }
-        if slide.background != origin.background || slide.background_fill != origin.background_fill
+        if !slide.inherits_background
+            && (slide.background != origin.background
+                || slide.background_fill != origin.background_fill)
         {
             if !self.names.contains_key(&Some("a".into())) {
                 patch.declare(root, Some("a"), NS_A);
@@ -730,7 +730,7 @@ impl<'a> Writer<'a, '_> {
                 return self.stay(raw, deck, origin.range.start);
             }
             let look = members.iter().any(|el| el.keep_look);
-            let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, look)?;
+            let xml = self.adopt(&raw, &doc, deck, &origin.path, &origin.range, (look, false))?;
             for el in members {
                 self.remember_copy(el);
             }
@@ -755,7 +755,14 @@ impl<'a> Writer<'a, '_> {
             self.used.insert(origin.range.start);
             shell
         } else {
-            self.adopt(&shell, &doc, deck, &origin.path, &origin.range, false)?
+            self.adopt(
+                &shell,
+                &doc,
+                deck,
+                &origin.path,
+                &origin.range,
+                (false, false),
+            )?
         };
         self.fill_group(members, depth, shell, &around)
     }
@@ -810,10 +817,12 @@ impl<'a> Writer<'a, '_> {
         let text = doc.input_text();
         // A title or list that was put into a group is an ordinary text box.
         let replaced_number = origin.number_slot && el.footer.is_none();
-        let detached =
-            replaced_number || (origin.placeholder && !origin.inside && !el.groups.is_empty());
+        let applied = el.binding.as_ref().filter(|b| b.changed);
+        let detached = applied.is_some_and(|b| b.detached)
+            || replaced_number
+            || (origin.placeholder && !origin.inside && !el.groups.is_empty());
         let own = self.is_own(&origin.deck, &origin.path, &origin.range, el.id);
-        let loose = origin.placeholder && (detached || !own);
+        let loose = origin.placeholder && (detached || (!own && applied.is_none()));
         let object = content::at(doc.root(), &origin.range)?;
         // Avoid an inverse transform and EMU rounding for a text or paint
         // change when the child still has its original coordinate system.
@@ -838,7 +847,10 @@ impl<'a> Writer<'a, '_> {
         let spell = Spell {
             local: (place && !parents.is_empty()).then(|| local_place(el, parents)),
             place,
-            text: loose || (!own && el.keep_look),
+            // Preserve list levels and paragraph direction inherited from the old master.
+            text: loose
+                || (own && applied.is_some() && matches!(el.kind, ElementKind::Shape { .. }))
+                || (!own && el.keep_look),
             paint: loose,
             free: replaced_number || (own && detached),
         };
@@ -884,7 +896,7 @@ impl<'a> Writer<'a, '_> {
                 &origin.deck,
                 &origin.path,
                 &origin.range,
-                el.keep_look,
+                (el.keep_look, applied.is_some() && !detached),
             )?;
             self.remember_copy(el);
         }
@@ -1033,7 +1045,7 @@ impl<'a> Writer<'a, '_> {
         deck: &'a Deck,
         path: &str,
         range: &Range<usize>,
-        look: bool,
+        (look, keep_slot): (bool, bool),
     ) -> Result<String> {
         let place = content::at(from.root(), range)?;
         let around = place.parent().context("no slide")?;
@@ -1094,7 +1106,9 @@ impl<'a> Writer<'a, '_> {
                     let to = (deck.key(), path.to_owned(), plain(n, "id").to_owned());
                     self.ties.push((to, self.adopted));
                 }
-                "ph" if crate::edit::footer::Slot::read(n.a("type")).is_none() => patch.remove(n),
+                "ph" if !keep_slot && crate::edit::footer::Slot::read(n.a("type")).is_none() => {
+                    patch.remove(n)
+                }
                 _ => {}
             }
         }
@@ -1266,7 +1280,8 @@ impl<'a> Writer<'a, '_> {
 }
 
 fn unchanged(el: &SlideElement, was: &ElementOrigin) -> bool {
-    (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
+    !el.binding.as_ref().is_some_and(|b| b.changed)
+        && (el.bounds, el.rotation_deg, el.flip) == (was.bounds, was.rotation_deg, was.flip)
         && !el.info.edited
         && el.text_frame == was.text_frame
         && !el.rerouted()

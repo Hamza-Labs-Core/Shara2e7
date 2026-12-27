@@ -198,7 +198,11 @@ impl DeckSession {
     /// backgrounds, each followed by one for text, and six others.
     pub fn theme_colors(&self, index: usize) -> [[u8; 4]; 10] {
         let Some(theme) = self.slide(index).and_then(theme_behind) else {
-            return OWN_COLORS;
+            return self
+                .theme
+                .as_ref()
+                .and_then(super::themes::Scheme::colors)
+                .unwrap_or(OWN_COLORS);
         };
         [
             "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5",
@@ -374,6 +378,7 @@ impl DeckSession {
             hidden: false,
             background: slide.background,
             background_fill: None,
+            inherits_background: false,
             hide_master_graphics: false,
             notes: String::new(),
             comments: None,
@@ -563,6 +568,7 @@ impl DeckSession {
                         }
                         s.slides[at].background = slide.background;
                         s.slides[at].background_fill = slide.background_fill;
+                        s.slides[at].inherits_background = slide.inherits_background;
                         s.slides[at].hide_master_graphics = slide.hide_master_graphics;
                         s.set_slide_notes(at, slide.notes)?;
                         s.slides[at].formatted_notes = slide.formatted_notes;
@@ -691,6 +697,7 @@ impl DeckSession {
             for slide in &mut source.slides {
                 look.dress(&mut slide.elements);
                 slide.background = look.background;
+                slide.inherits_background = false;
                 slide.background_fill = None;
             }
         }
@@ -732,6 +739,7 @@ impl DeckSession {
         // Only an entire slide carries its placeholder roles. A copied
         // object must not introduce a second title on the destination.
         for el in &mut elements {
+            el.binding = None;
             el.starter = None;
             el.title = false;
         }

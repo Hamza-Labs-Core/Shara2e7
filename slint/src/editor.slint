@@ -147,7 +147,7 @@ export struct Selection {
     // and whether none of them are checked.
     language: string, arabic-text: bool, unchecked: bool,
     // Between the letters, in hundredths of a point, if they are not all joined.
-    spacing: int, spaceable: bool,
+    spacing: int, spacing-text: string, spaceable: bool,
     // Only some of the chosen letters look like this. A value that is not the
     // same for all is that of the first ones.
     mixed-bold: bool, mixed-italic: bool, mixed-underline: bool, mixed-strike: bool,
@@ -887,6 +887,14 @@ export component EditorWindow inherits Window {
     callback design-action(string, int);
     callback load-layouts();
     callback insert-layout(int);
+    callback apply-layout(bool, int);
+    function apply-to-selection(from-file: bool, index: int) {
+        layouts.close();
+        if root.locked || index < 0 { return; }
+        root.leave-text();
+        root.apply-layout(from-file, index);
+        root.focus-canvas();
+    }
     function choose-layout(index: int) {
         layouts.close();
         if root.locked || index < 0 { return; }
@@ -1246,6 +1254,26 @@ export component EditorWindow inherits Window {
     callback copy-list(bool) -> bool;
     callback paste-list() -> bool;
     function from-spellings(entry: int) { spellings.close(); root.palette-run(140 + entry); }
+    private property <string> spacing-error;
+    private property <string> spacing-note: root.ui-rtl
+        ? "قد يفصل التباعد غير الصفري الحروف العربية المتصلة في برامج أخرى."
+        : "Non-zero spacing can break joined Arabic letters in other apps.";
+    function open-spacing() {
+        if !root.formattable { return; }
+        inline-input.tell();
+        root.more-open = true;
+        root.spacing-error = "";
+        spacings.show();
+    }
+    function apply-spacing(value: string) {
+        if root.locked || !root.selection.spaceable || value == "—" { return; }
+        root.spacing-error = TextFormat.apply("spacing", value);
+        if root.spacing-error == "" {
+            spacings.close();
+            root.told = (root.ui-rtl ? "تباعد الأحرف بالنقاط: " : "Letter spacing in points: ") + root.selection.spacing-text;
+            root.resume();
+        }
+    }
     function choose-spacing(cmd: Command) { spacings.close(); root.format(cmd); }
     function save(export-copy: bool) {
         if root.update-installing { return; }
@@ -1400,6 +1428,7 @@ export component EditorWindow inherits Window {
     /// while the presentation is open for reading only.
     private property <[FileCommand]> file-commands: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N", enabled: true },
+        { id: 930, ar: "القوالب والنُسق", en: "Templates and themes", keys: "", enabled: true },
         { id: 103, ar: "فتح…", en: "Open…", keys: "Ctrl+O", enabled: true },
         { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "", enabled: !root.locked },
         { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "", enabled: !root.locked },
@@ -1416,9 +1445,27 @@ export component EditorWindow inherits Window {
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
     out property <int> file-command-count: root.file-commands.length;
+    public pure function file-command-id(index: int) -> int { return root.file-commands[index].id; }
     // Every entry is an existing command of the editor; nothing here is new.
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
+        { id: 930, ar: "القوالب والنُسق", en: "Templates and themes", keys: "" },
+        { id: 931, ar: "قالب جديد: عرض الفكرة · المشكلة والحل", en: "New template: Classic pitch · problem and solution", keys: "" },
+        { id: 932, ar: "قالب جديد: التقرير التنفيذي · النتائج والقرارات", en: "New template: Executive report · results and decisions", keys: "" },
+        { id: 933, ar: "قالب جديد: خارطة المشروع · المراحل والمواعيد", en: "New template: Project roadmap · phases and dates", keys: "" },
+        { id: 934, ar: "قالب جديد: ورشة عمل · نشاط ونقاش", en: "New template: Workshop · activity and discussion", keys: "" },
+        { id: 935, ar: "قالب جديد: تقديم المنتج · الميزات والفوائد", en: "New template: Product showcase · features and benefits", keys: "" },
+        { id: 936, ar: "قالب جديد: المراجعة الفصلية · الإيرادات والمصروفات", en: "New template: Quarterly review · revenue and expenses", keys: "" },
+        { id: 937, ar: "تطبيق النسق: الميناء", en: "Apply theme: Harbour", keys: "" },
+        { id: 938, ar: "تطبيق النسق: الأردواز", en: "Apply theme: Slate", keys: "" },
+        { id: 939, ar: "تطبيق النسق: البستان", en: "Apply theme: Grove", keys: "" },
+        { id: 940, ar: "تطبيق النسق: الزعفران", en: "Apply theme: Saffron", keys: "" },
+        { id: 941, ar: "تطبيق النسق: السوسن", en: "Apply theme: Iris", keys: "" },
+        { id: 942, ar: "تطبيق النسق: البحيرة", en: "Apply theme: Lagoon", keys: "" },
+        { id: 943, ar: "الخط اللاتيني للعناوين", en: "Heading Latin font", keys: "" },
+        { id: 944, ar: "الخط العربي للعناوين", en: "Heading Arabic font", keys: "" },
+        { id: 945, ar: "الخط اللاتيني للمتن", en: "Body Latin font", keys: "" },
+        { id: 946, ar: "الخط العربي للمتن", en: "Body Arabic font", keys: "" },
         { id: 103, ar: "فتح عرض تقديمي", en: "Open a presentation", keys: "Ctrl+O" },
         { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "" },
         { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "" },
@@ -1556,6 +1603,7 @@ export component EditorWindow inherits Window {
         { id: 96, ar: "تباعد الأحرف: عادي", en: "Letter spacing: normal", keys: "" },
         { id: 97, ar: "تباعد الأحرف: متباعد", en: "Letter spacing: loose", keys: "" },
         { id: 98, ar: "تباعد الأحرف: متباعد جدًا", en: "Letter spacing: very loose", keys: "" },
+        { id: 212, ar: "تباعد الأحرف بالنقاط", en: "Exact letter spacing", keys: "" },
         { id: 104, ar: "إضافة صف في الجدول فوق الخلية المختارة", en: "Insert row above in the table", keys: "" },
         { id: 105, ar: "إضافة صف في الجدول تحت الخلية المختارة", en: "Insert row below in the table", keys: "" },
         { id: 106, ar: "إضافة عمود في الجدول يسار الخلية المختارة", en: "Insert column left in the table", keys: "" },
@@ -1648,6 +1696,16 @@ export component EditorWindow inherits Window {
         else if id == 914 { root.format(root.painter-locked ? Command.stop-painter : Command.lock-painter); }
         else if id == 915 { root.format(Command.clear-formatting); }
         else if id == 102 { root.new-window(); }
+        else if id == 930 { theme-gallery.show(); }
+        else if id >= 931 && id <= 936 {
+            if !root.new-template(id - 931, root.ui-rtl) { root.window-failed(); }
+        }
+        else if id >= 937 && id <= 942 {
+            if !root.locked { root.design(id - 937, ""); root.resume(); }
+        }
+        else if id >= 943 && id <= 946 {
+            if !root.locked { root.scheme-slot = id - 943; scheme-picker.show(); }
+        }
         else if id == 103 { root.open-files(); }
         else if id >= 900 && id <= 910 {
             if root.locked || !root.flush() { return; }
@@ -1771,6 +1829,7 @@ export component EditorWindow inherits Window {
         else if id == 140 { check-spelling(); } else if id == 141 { mark-spelling(); }
         else if id == 142 { choose-language("en-US"); } else if id == 143 { choose-language("en-GB"); }
         else if id == 144 { choose-language("ar-SA"); } else if id == 145 { choose-language("off"); }
+        else if id == 212 { root.open-spacing(); }
         else if id == 95 { format(Command.tight); }
         else if id == 96 { format(Command.normal-spacing); }
         else if id == 97 { format(Command.loose); } else if id == 98 { format(Command.very-loose); }
@@ -2359,9 +2418,56 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
-                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
+                    layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة" : "Slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
+                    IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "القوالب والنُسق" : "Templates and themes"; clicked => { theme-gallery.show(); } }
+                    theme-gallery := PopupWindow {
+                        x: 0px; y: 42px; width: 556px; height: 366px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { theme-gallery.close(); }
+                            VerticalLayout {
+                                padding: 10px; spacing: 4px;
+                                accessible-role: groupbox;
+                                accessible-label: root.ui-rtl ? "القوالب والنُسق" : "Templates and themes";
+                                for swatch[i] in [#154ba3, #334b67, #116344, #983b13, #6530a2, #006378]: HorizontalLayout {
+                                    spacing: 8px;
+                                    Tool { width: 340px; label: root.ui-rtl ? root.palette[2 + i].ar : root.palette[2 + i].en;
+                                        trigger => { theme-gallery.close(); root.palette-run(931 + i); } }
+                                    Rectangle { width: 12px; height: 24px; background: swatch; border-radius: 3px; }
+                                    Tool { width: 164px; enabled: !root.locked; label: root.ui-rtl ? root.palette[8 + i].ar : root.palette[8 + i].en;
+                                        trigger => { theme-gallery.close(); root.palette-run(937 + i); } }
+                                }
+                                for offset in [0, 2]: HorizontalLayout {
+                                    spacing: 8px;
+                                    for slot in [offset, offset + 1]: Tool {
+                                        width: 264px; enabled: !root.locked;
+                                        label: root.ui-rtl ? root.palette[14 + slot].ar : root.palette[14 + slot].en;
+                                        trigger => { theme-gallery.close(); root.palette-run(943 + slot); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    scheme-picker := PopupWindow {
+                        x: 0px; y: 42px; width: 284px; height: 340px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            takes-focus: false;
+                            close => { scheme-picker.close(); }
+                            VerticalLayout {
+                                padding: 10px;
+                                FontPicker {
+                                    name: root.ui-rtl ? root.palette[14 + root.scheme-slot].ar : root.palette[14 + root.scheme-slot].en;
+                                    value: root.scheme-fonts[root.scheme-slot];
+                                    open: true;
+                                    toggled => { scheme-picker.close(); }
+                                    chosen(name) => { scheme-picker.close(); root.design(root.scheme-slot, name); root.resume(); }
+                                }
+                            }
+                        }
+                    }
                     master-view := PopupWindow {
                         x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x;
                         y: 42px; width: 560px; height: 510px;
@@ -2432,14 +2538,14 @@ export component EditorWindow inherits Window {
                         }
                     }
                     layouts := PopupWindow {
-                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 231px : 165px;
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: 304px; height: root.file-layouts.length > 0 ? 339px : 237px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { layouts.close(); }
                             VerticalLayout {
                                 padding: 6px;
                                 if root.file-layouts.length > 0: VerticalLayout {
-                                    height: 66px;
+                                    height: 102px;
                                     file-layout := ComboBox {
                                         model: root.file-layouts;
                                         accessible-label: root.ui-rtl ? "تخطيطات العرض" : "Presentation layouts";
@@ -2452,6 +2558,25 @@ export component EditorWindow inherits Window {
                                         enabled: !root.locked && file-layout.current-index >= 0;
                                         trigger => { root.choose-layout(file-layout.current-index); }
                                     }
+                                    Tool {
+                                        width: 100%;
+                                        label: root.ui-rtl ? "تطبيق تخطيط العرض على التحديد" : "Apply presentation layout to selection";
+                                        description: self.label + " " + file-layout.current-value;
+                                        enabled: !root.locked && file-layout.current-index >= 0;
+                                        trigger => { root.apply-to-selection(true, file-layout.current-index); }
+                                    }
+                                }
+                                preset-layout := ComboBox {
+                                    model: root.ui-rtl ? ["شريحة عنوان", "عنوان ومحتوى", "عنوان القسم", "محتويان", "مقارنة", "عنوان فقط", "فارغة"] : ["Title Slide", "Title and Content", "Section Header", "Two Content", "Comparison", "Title Only", "Blank"];
+                                    accessible-label: root.ui-rtl ? "التخطيطات المضمنة" : "Built-in layouts";
+                                    min-width: 0px;
+                                }
+                                Tool {
+                                    width: 100%; primary: true;
+                                    label: root.ui-rtl ? "تطبيق التخطيط على الشرائح المحددة" : "Apply layout to selected slides";
+                                    description: self.label + " " + preset-layout.current-value;
+                                    enabled: !root.locked && preset-layout.current-index >= 0;
+                                    trigger => { root.apply-to-selection(false, preset-layout.current-index); }
                                 }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "الشريحة الرئيسية" : "Slide Master";
                                     trigger => { layouts.close(); root.leave-text(); root.design-action("open", 0); master-view.show(); }
@@ -2512,7 +2637,7 @@ export component EditorWindow inherits Window {
                     LetterButton { mixed: root.selection.mixed-raised; icon: SlideIcons.superscript; text: root.ui-rtl ? "نص مرتفع" : "Superscript"; checked: root.selection.raised > 0; enabled: root.formattable; clicked => { root.format(Command.superscript); } }
                     LetterButton { mixed: root.selection.mixed-lowered; icon: SlideIcons.subscript; text: root.ui-rtl ? "نص منخفض" : "Subscript"; checked: root.selection.raised < 0; enabled: root.formattable; clicked => { root.format(Command.subscript); } }
                     case-button := IconButton { icon: SlideIcons.letter-case; text: root.ui-rtl ? "حالة الأحرف اللاتينية" : "Change case"; enabled: root.formattable && root.selection.cased; clicked => { cases.show(); } }
-                    spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { spacings.show(); } }
+                    spacing-button := LetterButton { mixed: root.selection.mixed-spacing; icon: SlideIcons.letter-spacing; text: root.ui-rtl ? "تباعد الأحرف" : "Letter spacing"; enabled: root.formattable && root.selection.spaceable; clicked => { root.open-spacing(); } }
                     IconButton { icon: FormatIcons.bullets; directional: true; text: root.ui-rtl ? "قائمة نقطية" : "Bulleted list"; checked: root.selection.bullet; enabled: root.formattable; clicked => { root.format(Command.bullet); } }
                     list-button := IconButton { icon: FormatIcons.numbering; directional: true; text: root.ui-rtl ? "أنماط القوائم" : "List styles"; checked: root.selection.numbered; enabled: root.formattable; clicked => { lists.show(); } }
                     paragraph-button := IconButton { icon: SlideIcons.paragraph; directional: true; text: root.ui-rtl ? "الفقرة" : "Paragraph"; enabled: root.formattable; clicked => { inline-input.tell(); paragraphs.show(); } }
@@ -2561,17 +2686,47 @@ export component EditorWindow inherits Window {
                         }
                     }
                     spacings := PopupWindow {
-                        x: root.ui-rtl ? spacing-button.x + spacing-button.width - self.width : spacing-button.x; y: 40px; width: 158px; height: 162px;
+                        x: root.ui-rtl ? spacing-button.x + spacing-button.width - self.width : spacing-button.x; y: 40px; width: 284px; height: 324px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
+                            takes-focus: false;
                             close => { spacings.close(); }
                             VerticalLayout {
-                                padding: 6px;
-                                Tool { width: 146px; active: root.selection.spacing == -300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متقارب جدًا" : "Very tight"; trigger => { root.choose-spacing(Command.very-tight); } }
-                                Tool { width: 146px; active: root.selection.spacing == -150 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متقارب" : "Tight"; trigger => { root.choose-spacing(Command.tight); } }
-                                Tool { width: 146px; active: root.selection.spacing == 0 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "عادي" : "Normal"; trigger => { root.choose-spacing(Command.normal-spacing); } }
-                                Tool { width: 146px; active: root.selection.spacing == 300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متباعد" : "Loose"; trigger => { root.choose-spacing(Command.loose); } }
-                                Tool { width: 146px; active: root.selection.spacing == 600 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked; label: root.ui-rtl ? "متباعد جدًا" : "Very loose"; trigger => { root.choose-spacing(Command.very-loose); } }
+                                padding: 8px;
+                                Caption { text: root.ui-rtl ? "تباعد الأحرف بالنقاط" : "Letter spacing in points"; }
+                                HorizontalLayout {
+                                    height: 32px; spacing: 6px;
+                                    Field {
+                                        border-color: exact-spacing.has-focus ? Tokens.focus : Tokens.border-card;
+                                        exact-spacing := TextInput {
+                                            x: 6px; width: parent.width - 12px; height: 100%;
+                                            color: Tokens.ink; vertical-alignment: center; horizontal-alignment: center;
+                                            single-line: true;
+                                            read-only: !root.selection.spaceable || root.locked;
+                                            accessible-label: root.ui-rtl ? "التباعد بالنقاط" : "Spacing in points";
+                                            accessible-description: (root.selection.mixed-spacing ? (root.ui-rtl ? "قيم مختلفة. " : "Mixed values. ") : "") + root.spacing-note;
+                                            init => { self.text = root.selection.spacing-text; self.focus(); self.select-all(); }
+                                            edited => { root.spacing-error = ""; }
+                                            accepted => { root.apply-spacing(self.text); }
+                                        }
+                                    }
+                                    Tool {
+                                        label: root.ui-rtl ? "تطبيق" : "Apply";
+                                        enabled: !root.locked && root.selection.spaceable && exact-spacing.text != "—";
+                                        trigger => { root.apply-spacing(exact-spacing.text); }
+                                    }
+                                }
+                                Text {
+                                    text: root.spacing-error == "" ? root.spacing-note : root.spacing-error;
+                                    color: Tokens.ink; wrap: word-wrap; font-size: 13px;
+                                    horizontal-alignment: root.ui-rtl ? right : left;
+                                    accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: polite;
+                                }
+                                Tool { width: 268px; active: root.selection.spacing == -300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متقارب جدًا" : "Very tight"; trigger => { root.choose-spacing(Command.very-tight); } }
+                                Tool { width: 268px; active: root.selection.spacing == -150 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متقارب" : "Tight"; trigger => { root.choose-spacing(Command.tight); } }
+                                Tool { width: 268px; active: root.selection.spacing == 0 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "عادي" : "Normal"; trigger => { root.choose-spacing(Command.normal-spacing); } }
+                                Tool { width: 268px; active: root.selection.spacing == 300 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متباعد" : "Loose"; trigger => { root.choose-spacing(Command.loose); } }
+                                Tool { width: 268px; active: root.selection.spacing == 600 && !root.selection.mixed-spacing; details: self.active ? (root.ui-rtl ? "التباعد الحالي" : "Current spacing") : ""; enabled: !root.locked && root.selection.spaceable; label: root.ui-rtl ? "متباعد جدًا" : "Very loose"; trigger => { root.choose-spacing(Command.very-loose); } }
                             }
                         }
                     }
@@ -4575,6 +4730,10 @@ export component EditorWindow inherits Window {
     /// Open a file in a window of its own. False when it could not start.
     callback open-file(string) -> bool;
     /// Start a window on a new presentation. False when it could not start.
+    callback new-template(int, bool) -> bool;
+    callback design(int, string);
+    in property <[string]> scheme-fonts;
+    private property <int> scheme-slot;
     callback new-presentation() -> bool;
     function new-window() {
         if root.update-installing || root.modal || root.presenting { return; }

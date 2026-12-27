@@ -94,7 +94,8 @@ pub fn patch_powerpoint(
     }
     let deck = crate::open(input).ok()?;
     // Only the full writer updates presentation properties and transition times.
-    if &deck.show_settings() != edited.show_settings()
+    if edited.theme.is_some()
+        || &deck.show_settings() != edited.show_settings()
         || deck.custom_shows() != edited.custom_shows()
     {
         return None;
@@ -113,6 +114,13 @@ pub fn patch_powerpoint(
         // Text that lost its link still compares equal.
         if !crate::keep::same_texts(old, new) {
             return None;
+        }
+        // Origin equality deliberately ignores package references. A layout
+        // change can affect only the slide relationship (e.g. two blank designs).
+        match (old.layout.get(), new.layout.get()) {
+            (None, None) => {}
+            (Some(a), Some(b)) if a.deck.key() == b.deck.key() && a.path == b.path => {}
+            _ => return None,
         }
         if old == new {
             continue;
@@ -809,6 +817,14 @@ pub(crate) fn append_element_xml(
     if info.decorative {
         *nodes += 3;
     }
+    let slot = el.slot().filter(|b| !b.detached);
+    let placeholder = if let Some(footer) = el.footer {
+        format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, footer.xml())
+    } else if let Some(binding) = &slot {
+        format!("<p:nvPr>{}</p:nvPr>", binding.xml())
+    } else {
+        "<p:nvPr/>".to_owned()
+    };
     match &el.kind {
         ElementKind::Shape {
             shape,
@@ -824,25 +840,17 @@ pub(crate) fn append_element_xml(
             } else {
                 ready.context("unknown shape")?.xml()
             };
-            use crate::edit::Starter;
-            // A title added by the accessibility checker has no starter template.
-            let role = el.starter.or(el.title.then_some(Starter::Title));
-            let starter = match role.filter(|_| el.groups.is_empty()) {
-                Some(Starter::Title) => r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#,
-                Some(Starter::CenteredTitle) => r#"<p:nvPr><p:ph type="ctrTitle"/></p:nvPr>"#,
-                Some(Starter::Subtitle) => r#"<p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr>"#,
-                Some(Starter::Body(1)) => r#"<p:nvPr><p:ph type="body" idx="1"/></p:nvPr>"#,
-                Some(Starter::Body(_)) => r#"<p:nvPr><p:ph type="body" idx="2"/></p:nvPr>"#,
-                None => "<p:nvPr/>",
-            };
-            let placeholder = el.footer.map_or_else(
-                || starter.to_owned(),
-                |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
-            );
             let _ = write!(
                 out,
-                r#"<p:sp><p:nvSpPr>{nv}<p:cNvSpPr/>{placeholder}</p:nvSpPr><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{outline}"#
+                r#"<p:sp><p:nvSpPr>{nv}<p:cNvSpPr/>{placeholder}</p:nvSpPr><p:spPr>"#
             );
+            if !slot.as_ref().is_some_and(|b| b.inherits(el)) {
+                let _ = write!(
+                    out,
+                    r#"<a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>"#
+                );
+            }
+            out.push_str(&outline);
             if let Some(c) = fill {
                 out.push_str("<a:solidFill>");
                 append_srgb_clr(out, *c);
@@ -883,7 +891,7 @@ pub(crate) fn append_element_xml(
             let props = table_properties(style, *rtl);
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/>{placeholder}</p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
@@ -942,7 +950,7 @@ pub(crate) fn append_element_xml(
                 };
                 let _ = write!(
                     out,
-                    r#"<p:pic><p:nvPicPr>{nv}{locks}<p:nvPr/></p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
+                    r#"<p:pic><p:nvPicPr>{nv}{locks}{placeholder}</p:nvPicPr><p:blipFill>{blip}{cuts}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{line}</p:spPr></p:pic>"#
                 );
             }
         }

@@ -44,6 +44,7 @@ fn run_cli_new(args: &[OsString]) -> Result<()> {
 fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -> Result<()> {
     let mut rtl = false;
     let mut force = false;
+    let mut template = None;
     let mut aspect = SlideAspect::Widescreen16x9;
     let mut out: Option<PathBuf> = None;
     let mut positional_only = false;
@@ -66,6 +67,15 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
                     force = true;
                     continue;
                 }
+                Some(s) if s.starts_with("--template=") => {
+                    template = Some(
+                        shara2e7_core::edit::themes::TEMPLATES
+                            .iter()
+                            .position(|name| *name == &s[11..])
+                            .context("unknown template")?,
+                    );
+                    continue;
+                }
                 Some("--aspect=16:9") => {
                     aspect = SlideAspect::Widescreen16x9;
                     continue;
@@ -76,7 +86,7 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
                 }
                 Some(s) if s.starts_with('-') => {
                     bail!(
-                        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>"
+                        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx>"
                     );
                 }
                 _ => {}
@@ -86,12 +96,12 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
             out = Some(PathBuf::from(arg));
         } else {
             bail!(
-                "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>"
+                "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx>"
             );
         }
     }
     let out = out.context(
-        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--] <out.pptx>",
+        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx>",
     )?;
     if let Some(dir) = install_dir
         && shara2e7_slint::update::is_inside_install_dir(&out, dir)
@@ -101,7 +111,10 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
             dir.display()
         );
     }
-    let session = DeckSession::new_with_layout(aspect, SlideLayoutKind::Title, rtl)?;
+    let session = match template {
+        Some(i) => DeckSession::from_template(aspect, i, rtl)?,
+        None => DeckSession::new_with_layout(aspect, SlideLayoutKind::Title, rtl)?,
+    };
     save_pptx_atomic(&session, &out, None, force)
 }
 

@@ -231,6 +231,14 @@ impl Writer {
                 let italic = if r.italic { "italic" } else { "normal" };
                 let size = r.font_size * 0.75;
                 let mut extra = String::new();
+                if r.spacing != 0 {
+                    write!(
+                        extra,
+                        r#" fo:letter-spacing="{}pt""#,
+                        f64::from(r.spacing) / 100.
+                    )
+                    .unwrap();
+                }
                 if let Some(color) = r.highlight {
                     write!(extra, r#" fo:background-color="{}""#, rgb(color)).unwrap();
                 }
@@ -349,6 +357,9 @@ impl Writer {
                 length(b.y + b.h / 2.)
             )
             .unwrap();
+        }
+        if let Some(class) = el.odp_class() {
+            write!(pos, r#" presentation:class="{class}""#).unwrap();
         }
         if let Some(name) = &el.info.name {
             write!(pos, r#" draw:name="{}""#, escape(name)).unwrap();
@@ -599,13 +610,13 @@ pub fn write_odp_bytes(
     let doc = (!source.is_empty())
         .then(|| Document::parse(source))
         .transpose()?;
-    let mut namespaces = String::new();
+    let mut namespaces = deck.theme.as_ref().map_or_else(String::new, |t| t.odp());
     let mut automatic = String::new();
     let mut pages = vec![];
     if let Some(doc) = &doc {
         let root = doc.root_element();
         for ns in root.namespaces() {
-            if let Some(name) = ns.name()
+            if let Some(name) = ns.name().filter(|s| *s != "shrtheme")
                 && !NS.contains(&format!("xmlns:{name}="))
             {
                 write!(namespaces, r#" xmlns:{name}="{}""#, escape(ns.uri())).unwrap();
