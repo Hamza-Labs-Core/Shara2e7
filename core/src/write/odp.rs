@@ -577,7 +577,11 @@ pub fn write_odp_bytes(
         if let Some((before, page)) = keep {
             skip = before.elements.len();
             for child in page.children().filter(Node::is_element) {
-                if child.tag_name().name() == "notes" {
+                if child.tag_name().name() == "annotation" {
+                    if before.comments == slide.comments {
+                        body.push_str(&source[child.range()]);
+                    }
+                } else if child.tag_name().name() == "notes" {
                     if before.notes == slide.notes {
                         kept_notes = Some(&source[child.range()]);
                     }
@@ -603,7 +607,7 @@ pub fn write_odp_bytes(
                 .children()
                 .filter(Node::is_element)
                 .enumerate()
-                .filter(|(_, c)| c.tag_name().name() != "notes");
+                .filter(|(_, c)| !matches!(c.tag_name().name(), "notes" | "annotation"));
             let by_index: std::collections::HashMap<_, _> =
                 if objects.clone().count() == children.clone().count() {
                     children.map(|(i, _)| i).zip(objects).collect()
@@ -616,7 +620,11 @@ pub fn write_odp_bytes(
                         .collect()
                 };
             for (i, child) in page.children().filter(Node::is_element).enumerate() {
-                if child.tag_name().name() == "notes" {
+                if child.tag_name().name() == "annotation" {
+                    if before.comments == slide.comments {
+                        body.push_str(&source[child.range()]);
+                    }
+                } else if child.tag_name().name() == "notes" {
                     if before.notes == slide.notes {
                         kept_notes = Some(&source[child.range()]);
                     }
@@ -637,6 +645,25 @@ pub fn write_odp_bytes(
                 body.push_str(xml);
             } else if master_changed || old.is_none() || el.odp_node != Some(Object::Master) {
                 writer.element(&mut body, el);
+            }
+        }
+        if old.is_none_or(|(before, _)| before.comments != slide.comments) {
+            for thread in deck.comments(index) {
+                for (i, m) in thread.messages().enumerate() {
+                    let reply = if i == 0 {
+                        ""
+                    } else {
+                        r#" shr:reply-to="previous""#
+                    };
+                    write!(body,r#"<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:shr="urn:shara2e7:comments:1.0" svg:x="{}" svg:y="{}" shr:resolved="{}"{reply}><dc:creator>{}</dc:creator>"#,length(thread.x),length(thread.y),thread.resolved,escape(&m.author)).unwrap();
+                    if !m.created.is_empty() {
+                        write!(body, "<dc:date>{}</dc:date>", escape(&m.created)).unwrap();
+                    }
+                    for line in m.text.split('\n') {
+                        write!(body, "<text:p>{}</text:p>", escape(line)).unwrap();
+                    }
+                    body.push_str("</office:annotation>");
+                }
             }
         }
         if let Some(xml) = kept_notes {
