@@ -324,7 +324,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
         // The palette includes charts. Master and path tools have their own menus.
-        assert_eq!(ui.get_palette().row_count(), 207);
+        assert_eq!(ui.get_palette().row_count(), 212);
         // Both picture commands precede recent files in the File menu.
         let file_commands = ui.get_file_command_count();
         assert_eq!(file_commands, 14);

@@ -116,6 +116,7 @@ impl<'a> Styles<'a> {
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
                 run.italic = script("font-style", "font-style-complex") == "italic";
                 run.color = hex(prop("color")).unwrap_or([0, 0, 0, 255]);
+                run.highlight = hex(self.get(parent, "background-color"));
                 run.underline = !matches!(prop("text-underline-style"), "" | "none");
                 run.strike = !matches!(prop("text-line-through-style"), "" | "none");
                 let font = |family, name| {
@@ -192,6 +193,30 @@ impl<'a> Styles<'a> {
                             rows.len() + c.num("number-rows-spanned", 1.).clamp(1., 256.) as usize,
                         );
                         cell.fill = hex(self.get(c, "background-color"));
+                        for (i, side) in ["left", "right", "top", "bottom"].into_iter().enumerate()
+                        {
+                            let margin = self.get(c, &format!("padding-{side}"));
+                            if !margin.is_empty() {
+                                cell.format.margins[i] = Some(dim(margin).clamp(0., 5376.));
+                            }
+                            let border = self.get(c, &format!("border-{side}"));
+                            if border == "none" {
+                                cell.format.borders[i] = Some((0, [0, 0, 0, 255]));
+                            } else if let Some((width, color)) = border.split_once(" solid ")
+                                && let Some(rgb) = hex(color)
+                            {
+                                cell.format.borders[i] = Some((
+                                    (dim(width).clamp(0., 256.) * 9525.).round() as u32,
+                                    rgb,
+                                ));
+                            }
+                        }
+                        cell.format.anchor = match self.get(c, "vertical-align") {
+                            "middle" => Some("ctr"),
+                            "bottom" => Some("b"),
+                            "top" => Some("t"),
+                            _ => None,
+                        };
                         let paragraphs = self.paragraphs(c, remaining)?;
                         if !paragraphs.is_empty() {
                             cell.paragraphs = paragraphs
@@ -319,10 +344,13 @@ impl OdpSource {
         mut slide: EditableSlide,
         media: &mut ppt::Media,
         remaining: &mut usize,
+        search_room: &mut usize,
         raster: &impl Fn(&Slide) -> Result<Vec<u8>>,
     ) -> Result<Option<EditableSlide>> {
         let mut pictures = paint::Pictures::default();
         let mut budget = Budget::for_slide(&mut pictures);
+        let mut search_pictures = paint::Pictures::default();
+        let mut search_budget = Budget::for_slide(&mut search_pictures);
         let doc = xml(&self.parts, "content.xml", &mut budget)?;
         let styles = xml(&self.parts, "styles.xml", &mut budget)?;
         let lookup = build_styles(&doc, &styles);
@@ -421,7 +449,29 @@ impl OdpSource {
                         String::new()
                     },
                     crop: Default::default(),
-                    effects: Default::default(),
+                    effects: {
+                        let percent = |key, default| {
+                            number(lookup.get(n, key).trim_end_matches('%'), default)
+                                .clamp(-100., 100.) as i16
+                        };
+                        let [r, g, b, _] = hex(lookup.get(n, "stroke-color")).unwrap_or(INK);
+                        crate::edit::PictureEffects {
+                            transparency: (100 - percent("image-opacity", 100.).max(0)) as u8,
+                            brightness: percent("luminance", 0.),
+                            contrast: percent("contrast", 0.),
+                            border: if lookup.get(n, "stroke") == "solid" {
+                                dim(lookup.get(n, "stroke-width")).round().clamp(0., 100.) as u8
+                            } else {
+                                0
+                            },
+                            border_color: if lookup.get(n, "stroke") == "solid" {
+                                [r, g, b]
+                            } else {
+                                [0; 3]
+                            },
+                            ..Default::default()
+                        }
+                    },
                     lock_ratio: true,
                 };
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
@@ -479,6 +529,11 @@ impl OdpSource {
                 slide.elements.push(SlideElement {
                     starter: None,
                     title: false,
+                    regions: if matches!(kind, ElementKind::Chart(_) | ElementKind::Image { .. }) {
+                        regions(n, bounds, search_room, &self.parts, &mut search_budget)
+                    } else {
+                        Default::default()
+                    },
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {
@@ -492,7 +547,27 @@ impl OdpSource {
                     info,
                     footer: None,
                     connector: None,
-                    appearance: Default::default(),
+                    appearance: {
+                        let preset = |key, values: &[&str]| {
+                            let value = lookup.get(n, key).rsplit('-').next().unwrap_or_default();
+                            values.iter().position(|s| *s == value)
+                        };
+                        let mut appearance = crate::edit::Appearance {
+                            dash: preset("stroke-dash", crate::edit::DASHES),
+                            ends: ["marker-start", "marker-end"]
+                                .map(|key| preset(key, crate::edit::ENDS)),
+                            ..Default::default()
+                        };
+                        if lookup.get(n, "shadow") == "visible" {
+                            appearance.effects[0] =
+                                Some(if dim(lookup.get(n, "shadow-offset-x")) > 4.5 {
+                                    2
+                                } else {
+                                    1
+                                });
+                        }
+                        appearance
+                    },
                     text_frame: Default::default(),
                     groups: vec![],
                     group_info: vec![],
@@ -503,4 +578,108 @@ impl OdpSource {
         }
         Ok(Some(slide))
     }
+
+    pub(crate) fn picture_regions(
+        &self,
+        index: usize,
+        b: Box2,
+        room: &mut usize,
+    ) -> Arc<[crate::find::Region]> {
+        let mut pictures = paint::Pictures::default();
+        let Ok(doc) = xml(
+            &self.parts,
+            "content.xml",
+            &mut Budget::for_slide(&mut pictures),
+        ) else {
+            return Default::default();
+        };
+        let Some(page) = doc
+            .root_element()
+            .find("presentation")
+            .children()
+            .filter(|n| n.tag() == "page")
+            .nth(index)
+        else {
+            return Default::default();
+        };
+        regions(
+            page,
+            b,
+            room,
+            &self.parts,
+            &mut Budget::for_slide(&mut pictures),
+        )
+    }
+}
+
+fn regions(
+    n: N,
+    frame: Box2,
+    room: &mut usize,
+    parts: &Parts,
+    budget: &mut Budget,
+) -> Arc<[crate::find::Region]> {
+    use crate::find::{Regions, Source};
+    let mut out = Regions::default();
+    for p in n
+        .descendants()
+        .filter(|v| matches!(v.tag(), "p" | "h" | "desc" | "title" | "object"))
+    {
+        if p.ancestors()
+            .any(|a| matches!(a.tag(), "notes" | "annotation"))
+        {
+            continue;
+        }
+        let area = p
+            .ancestors()
+            .take_while(|a| *a != n)
+            .find(|a| !a.a("width").is_empty())
+            .map_or(frame, |a| {
+                Box2::new(
+                    dim(a.a("x")),
+                    dim(a.a("y")),
+                    dim(a.a("width")),
+                    dim(a.a("height")),
+                )
+            });
+        if p.tag() == "object" {
+            if p.a("href").is_empty() {
+                continue;
+            }
+            if let Some(dir) = resolve("content.xml", p.a("href").trim_end_matches('/'))
+                && let Ok(doc) = xml(parts, &format!("{dir}/content.xml"), budget)
+                && doc.root_element().find("chart").is_element()
+            {
+                for label in doc.descendants().filter(|v| v.tag() == "p") {
+                    out.add(Source::Chart, &odp_label(label), frame, area, room);
+                }
+            }
+            continue;
+        }
+        if p.tag() == "title" && p.find("p").is_element() {
+            continue;
+        }
+        let text = odp_label(p);
+        let source = if p.ancestors().any(|a| a.tag() == "chart") {
+            Source::Chart
+        } else {
+            Source::Picture
+        };
+        out.add(source, &text, frame, area, room);
+    }
+    out.0.into()
+}
+
+fn odp_label(p: N) -> String {
+    let mut text = String::new();
+    for node in p.descendants() {
+        if node.is_text() {
+            text.push_str(node.text().unwrap_or(""))
+        } else if node.tag() == "s" {
+            text.push(' ')
+        } else if node.tag() == "tab" {
+            text.push('\t')
+        }
+    }
+    text
 }

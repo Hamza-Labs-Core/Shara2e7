@@ -54,7 +54,7 @@ Export writes a copy of the presentation as it is now. The presentation keeps it
 
 SVG keeps shapes and lettering as outlines. If a slide cannot be drawn fully as vectors, the SVG contains a PNG of the slide.
 
-To paste the current slide into an email or document, choose **File** then **Copy slide as picture** or press <kbd>Ctrl+Shift+C</kbd>. Paste in the other app. The longer edge of the copy is 1920 pixels.
+To paste the current slide into an email or document, choose **File** then **Copy slide as picture** or clear the object selection and press <kbd>Ctrl+Shift+C</kbd>. Paste in the other app. The longer edge of the copy is 1920 pixels.
 
 ## Print or save as PDF
 

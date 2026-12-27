@@ -69,8 +69,8 @@ Choose **Set up show** and **Rehearse timings**. Advance at your own pace. The p
 
 1. Press <kbd>Ctrl+F5</kbd> and choose **Custom shows…**. Choose **New** and enter a unique name.
 2. Enter slide numbers in playback order. For example, `3, 1, 3` starts on slide 3 and returns to it after slide 1. Hidden slides are skipped.
-3. Choose **Save** to keep the list, or **Save and present** to make it the selection for F5 and start it. Save the presentation to keep the shows in the PPTX file.
+3. Choose **Save** to keep the list, or **Save and present** to make it the selection for <kbd>F5</kbd> and start it. Save the presentation to keep the shows in the PPTX file.
 
 Use **Previous** and **Next** to find a show. Change its name or numbers and save, or choose **Delete**. Close the panel to undo or redo. Moving slides preserves the selection. New slides stay out until added, and deleting a slide removes every occurrence.
 
-Use Tab and <kbd>Shift+Tab</kbd> to move between controls. During playback, click a PowerPoint custom-show link or press Tab to hear its name and Enter to start that show. To return to the full deck, clear **Slides** in **Set up show** and choose **Apply**.
+Use <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> to move between controls. During playback, click a PowerPoint custom-show link or press <kbd>Tab</kbd> to hear its name and <kbd>Enter</kbd> to start that show. To return to the full deck, clear **Slides** in **Set up show** and choose **Apply**.

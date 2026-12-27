@@ -118,6 +118,37 @@ impl Chart {
             )
         }
     }
+    /// Newly authored labels have no source XML to search. Keep Find in sync
+    /// with the data grid while leaving replacements to the chart editor.
+    pub(crate) fn search_regions(&self) -> Arc<[crate::find::Region]> {
+        let mut labels = vec![];
+        let mut add = |text: &str| {
+            if !text.trim().is_empty() {
+                labels.push(crate::find::Region {
+                    source: crate::find::Source::Chart,
+                    relative: Box2::new(0., 0., 1., 1.),
+                    text: text.to_owned(),
+                });
+            }
+        };
+        add(&self.title);
+        for category in &self.categories {
+            add(category);
+        }
+        for series in &self.series {
+            add(&series.name);
+            if self.labels {
+                for value in &series.values {
+                    add(&value.to_string());
+                }
+            }
+        }
+        for title in &self.axes {
+            add(title);
+        }
+        labels.into()
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         self.title.len()
             + self.categories.iter().map(String::len).sum::<usize>()

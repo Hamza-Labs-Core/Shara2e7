@@ -8,6 +8,7 @@ mod editable;
 pub(crate) mod effects;
 mod headings;
 mod keep;
+mod search;
 pub(crate) use editable::{Media, Placement};
 pub(crate) use keep::{layout, restyled, theme_lines, theme_of, theme_of_layout, worn};
 

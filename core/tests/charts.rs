@@ -122,6 +122,35 @@ fn part(bytes: &[u8], name: &str) -> Vec<u8> {
     buf
 }
 #[test]
+fn chart_search_tracks_edits_and_undo() {
+    let (session, _) = deck(Chart::starter(false));
+    let query = |text: &str| shara2e7_core::find::Find {
+        text: text.into(),
+        ..Default::default()
+    };
+    assert_eq!(session.find(&query("Sales")).len(), 1);
+    let bytes = write_pptx_bytes(&session).unwrap();
+    assert!(part(&bytes, "ppt/slides/slide1.xml").ends_with(b"</p:cSld></p:sld>"));
+    let mut imported = read(&bytes);
+    let id = imported.slides()[0].elements[0].id;
+    let mut changed = data(&imported).clone();
+    changed.title = "Revenue".into();
+    changed.labels = true;
+    changed.series[0].values[0] = 9876.;
+    imported.set_chart(0, id, changed).unwrap();
+    assert!(imported.find(&query("Sales")).is_empty());
+    assert_eq!(imported.find(&query("9876")).len(), 1);
+    let hits = imported.find(&query("Revenue"));
+    assert_eq!(hits.len(), 1);
+    assert!(imported.read_only_area(&hits[0]).is_some());
+    assert!(imported.undo());
+    assert_eq!(imported.find(&query("Sales")).len(), 1);
+    assert!(imported.find(&query("Revenue")).is_empty());
+    assert!(imported.redo());
+    assert_eq!(imported.find(&query("Revenue")).len(), 1);
+}
+
+#[test]
 fn editing_imported_cache_also_replaces_the_workbook() {
     let (session, _) = deck(Chart::starter(false));
     let mut d = read(&write_pptx_bytes(&session).unwrap());

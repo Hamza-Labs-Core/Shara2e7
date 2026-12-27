@@ -21,6 +21,10 @@
 //! 9. Direct banner focus for BOTH `Shift+F6` and `Ctrl+Shift+U` while
 //!    modifiers remain held across an event-loop pump, plus activation & focus restore
 
+#[path = "support/updater.rs"]
+mod updater;
+use updater::{UpdateBackend, scripted};
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -34,8 +38,7 @@ use maktab_kit::update::{
 };
 use shara2e7_core::edit::{DeckSession, SlideAspect};
 use shara2e7_slint::update::{
-    RELEASE_PUB_HEX, UpdateBackend, UpdateInjection, is_inside_install_dir,
-    parse_release_public_key,
+    RELEASE_PUB_HEX, UpdateInjection, is_inside_install_dir, parse_release_public_key,
 };
 use shara2e7_slint::{
     Command, EditorWindow, Geometry, KitText, Paint, ParagraphFormat, UpdatePhase,
@@ -246,12 +249,14 @@ impl MockBackend {
     }
 
     /// The Kit asks this window on its event loop, so that has to run.
-    fn wait_for_handoff_entered(&self) {
+    fn wait_for_handoff_entered(&self, ui: &EditorWindow) {
         pump_until("the installation to start", || {
             self.handoff_gate.0.lock().unwrap().entered
         });
-        // The banner is told on the same loop.
-        pump();
+        // Progress reaches the banner on the next controller poll.
+        pump_until("install progress", || {
+            ui.get_update_phase() == UpdatePhase::Closing
+        });
     }
 
     fn release_handoff(&self, outcome: Result<(), UpdateError>) {
@@ -384,7 +389,7 @@ fn new_editor_with_backend(
         UpdateInjection {
             config,
             installed: false,
-            backend,
+            backend: Some(scripted(backend)),
             on_exit: Arc::new(move || {
                 exits_cb.fetch_add(1, Ordering::SeqCst);
             }),
@@ -421,7 +426,7 @@ fn delayed_handoff_freezes_edits_and_blocks_close_in_editor() {
 
     // 2. Trigger Update now -> enters delayed handoff and freezes ALL edits immediately.
     ui.invoke_install_update();
-    backend.wait_for_handoff_entered();
+    backend.wait_for_handoff_entered(&ui);
     assert_eq!(ui.get_update_phase(), UpdatePhase::Closing);
     assert!(ui.get_update_busy());
     assert!(ui.get_update_installing());
@@ -492,7 +497,7 @@ fn editor_handoff_failure_unfreezes_and_restores_close_handling() {
     });
 
     ui.invoke_install_update();
-    backend.wait_for_handoff_entered();
+    backend.wait_for_handoff_entered(&ui);
     assert!(ui.get_update_installing());
 
     // CloseRequested during handoff is blocked cleanly.
@@ -565,7 +570,16 @@ fn install_dir_save_rejection_and_handoff_protection() {
     pump_until("Available with a file in the folder", || {
         ui.get_update_phase() == UpdatePhase::Available
     });
-    std::fs::write(install_dir.join("legacy-deck.pptx"), b"legacy").unwrap();
+    let legacy = install_dir.join("legacy-deck.pptx");
+    std::fs::write(&legacy, b"legacy").unwrap();
+    // An open presentation in the install folder must be moved first.
+    ui.set_document_path(legacy.to_string_lossy().as_ref().into());
+    ui.invoke_install_update();
+    assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+    assert!(ui.get_update_message().contains("installation folder"));
+    assert!(!ui.get_update_installing());
+    assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    ui.set_document_path(safe_save.to_string_lossy().as_ref().into());
     backend.release_handoff(Ok(()));
     ui.invoke_install_update();
     pump_until("the update goes on", || exits.load(Ordering::SeqCst) == 1);
@@ -603,6 +617,27 @@ fn cancelling_the_question_keeps_everything_as_it_was() {
     assert!(!ui.get_dirty());
 }
 
+fn the_same_update_waits_through_cancelled_and_failed_saves() {
+    let (ui, dir, exits, backend) = unsaved_editor(None);
+    ui.on_ask_place(|_| true);
+    ui.invoke_install_update();
+    for path in [PathBuf::new(), dir.path().join("missing/deck.pptx")] {
+        answer(&ui, "Save");
+        assert!(!ui.get_unsaved_open());
+        ui.invoke_place_chosen(path.to_string_lossy().as_ref().into(), false);
+        pump_until("save question returns", || ui.get_unsaved_open());
+        assert!(ui.get_dirty() && ui.get_update_asking() && !ui.get_update_installing());
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+    }
+    answer(&ui, "Save");
+    let saved = dir.path().join("saved.pptx");
+    ui.invoke_place_chosen(saved.to_string_lossy().as_ref().into(), false);
+    backend.wait_for_handoff_entered(&ui);
+    assert!(saved.is_file() && !ui.get_dirty());
+    backend.release_handoff(Ok(()));
+    pump_until("exit after retry", || exits.load(Ordering::SeqCst) == 1);
+}
+
 fn saving_brings_the_new_file_back_at_the_same_place() {
     let (ui, dir, exits, backend) = unsaved_editor(None);
     ui.invoke_action(Command::Blank);
@@ -616,7 +651,7 @@ fn saving_brings_the_new_file_back_at_the_same_place() {
     let file = dir.path().join("saved.pptx");
     type_text(ui.window(), &file.to_string_lossy());
     press_key(ui.window(), Key::Return);
-    backend.wait_for_handoff_entered();
+    backend.wait_for_handoff_entered(&ui);
     assert!(file.is_file() && !ui.get_update_asking() && ui.get_update_installing());
     let saved = records(dir.path());
     assert_eq!(saved.len(), 1);
@@ -635,7 +670,7 @@ fn not_saving_brings_back_only_what_was_saved() {
         ui.invoke_install_update();
         pump_until("the question", || ui.get_update_asking());
         answer(&ui, "Discard changes");
-        backend.wait_for_handoff_entered();
+        backend.wait_for_handoff_entered(&ui);
         let saved = records(dir.path());
         assert_eq!(saved.len(), usize::from(named));
         assert!(saved.iter().all(|r| r.contains("before.pptx")), "{saved:?}");
@@ -789,8 +824,7 @@ fn reachable_ui_cancel_and_dismissal_resurrection_race() {
     wait_until("race worker completed check_and_stage", || {
         backend.check_completed.load(Ordering::Acquire)
     });
-    // Give the worker thread a moment to push its `upgrade_in_event_loop` callback
-    // into Slint's event queue while the main thread has NOT pumped yet.
+    // Let the worker queue its result before the next controller poll.
     std::thread::sleep(Duration::from_millis(25));
     assert_eq!(ui.get_update_phase(), UpdatePhase::Checking);
 
@@ -915,7 +949,7 @@ fn in_place_post_replacement_relaunch_failure_disables_superseded_controller() {
     assert_eq!(backend.check_calls.load(Ordering::SeqCst), 1);
 
     ui.invoke_install_update();
-    backend.wait_for_handoff_entered();
+    backend.wait_for_handoff_entered(&ui);
     assert!(ui.get_update_installing());
 
     // Post-replacement LaunchFailed: disk was already replaced on Unix!
@@ -956,6 +990,7 @@ fn production_update_controller_hardening_guarantees() {
     editor_handoff_failure_unfreezes_and_restores_close_handling();
     install_dir_save_rejection_and_handoff_protection();
     cancelling_the_question_keeps_everything_as_it_was();
+    the_same_update_waits_through_cancelled_and_failed_saves();
     saving_brings_the_new_file_back_at_the_same_place();
     not_saving_brings_back_only_what_was_saved();
     a_typed_value_is_applied_before_the_question();

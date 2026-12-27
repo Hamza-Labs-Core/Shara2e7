@@ -1888,7 +1888,7 @@ mod odp_tests {
             <list-style name="num"><list-level-style-number level="1" num-suffix="."/></list-style></automatic-styles>
             <body><presentation><page><frame name="Title" x="10" y="20" width="300" height="100"><text-box>
             <list style-name="num"><list-item><p style-name="p">ABC</p></list-item></list>
-            </text-box></frame><frame x="450" y="90" width="120" height="80"><object href="Object1"/></frame>
+            </text-box></frame><frame x="450" y="90" width="120" height="80"><object href="Object1"><p>ABC</p></object></frame>
             </page></presentation></body></doc>"#,
             ),
         ] {
@@ -1917,10 +1917,14 @@ mod odp_tests {
         assert!(
             paragraphs[0].rtl && matches!(paragraphs[0].list.mark(), crate::edit::Mark::Number(..))
         );
-        let mut edited = paragraphs.clone();
-        edited[0].runs[0].text = "جديد".into();
-        deck.set_shape_paragraphs(0, elements[0].id, edited)
-            .unwrap();
+        let find = crate::find::Find {
+            text: "ABC".into(),
+            ..Default::default()
+        };
+        let hits = deck.find(&find);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(deck.read_only_area(&hits[1]).unwrap().x, 450.);
+        assert_eq!(deck.replace_all(&find, "جديد").unwrap(), 1);
         let data = write_odp_bytes(&deck, Some((&input, &old))).unwrap();
         let mut zip = ZipArchive::new(Cursor::new(data)).unwrap();
         let mut xml = String::new();
@@ -1928,7 +1932,9 @@ mod odp_tests {
             .unwrap()
             .read_to_string(&mut xml)
             .unwrap();
-        assert!(xml.contains("جديد") && xml.contains(r#"<object href="Object1"/>"#));
+        assert!(
+            xml.contains("جديد") && xml.contains(r#"<object href="Object1"><p>ABC</p></object>"#)
+        );
     }
 
     #[test]
