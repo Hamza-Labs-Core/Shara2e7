@@ -263,6 +263,7 @@ fn question(arabic: bool, folder: Option<PathBuf>) -> Ask {
             kind.into(),
             vec![
                 "pptx".into(),
+                "ppt".into(),
                 "pptm".into(),
                 "ppsx".into(),
                 "potx".into(),

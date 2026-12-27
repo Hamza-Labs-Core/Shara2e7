@@ -14,12 +14,15 @@ use std::{
 };
 pub mod chart;
 pub mod edit;
+mod equation;
 pub mod find;
 mod fonts;
 mod keep;
+pub use keep::media::{PlaybackMedia, Sound};
 mod line_ends;
 mod lists;
 pub mod loss;
+mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod new_name;
 mod odp;
@@ -27,6 +30,8 @@ mod paint;
 mod paragraph;
 mod ppt;
 pub mod proofing;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod protection;
 mod ready_shapes;
 pub mod recovery;
 mod spacing;
@@ -370,7 +375,7 @@ impl Deck {
 pub struct Slide {
     pub page: Page,
     #[doc(hidden)]
-    pub shape_items: Vec<(u64, std::ops::Range<usize>)>,
+    pub shape_items: Vec<motion::ShapeItems>,
     pub notes: String,
     pub annotations: Vec<edit::Comment>,
     /// The languages of the notes, each with where it ends.
@@ -586,6 +591,11 @@ pub(crate) fn open_roomy(bytes: &[u8]) -> Result<Deck> {
 
 /// Open a presentation. Parts that `known` has as well are kept once.
 pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
+    if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+        ensure!(bytes.len() <= MAX_INPUT, "oversized input");
+        let converted = edit::legacy::convert(bytes)?;
+        return from_parts(unpack(&converted, None, &USUAL)?);
+    }
     from_parts(unpack(bytes, known.and_then(Deck::parts), &USUAL)?)
 }
 

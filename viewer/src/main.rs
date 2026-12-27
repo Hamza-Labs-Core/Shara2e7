@@ -308,7 +308,7 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
     let input = args
         .first()
         .map(PathBuf::from)
-        .context("usage: shara2e7 info <input.pptx|input.odp>")?;
+        .context("usage: shara2e7 info <input.pptx|input.odp|input.ppt>")?;
     let data = read_bounded(&input)?;
     let deck = shara2e7_core::open(&data)?;
     let open_truncated = deck.any_truncated();

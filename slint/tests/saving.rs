@@ -717,4 +717,59 @@ fn ctrl_s_writes_the_open_file() {
     an_update_asks_after_save_as_over_the_open_file();
     pictures_survive_a_save_to_the_open_file();
     odp_save_as_warns_before_writing();
+    legacy_password_and_comparison();
+}
+
+fn legacy_password_and_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("original.ppt");
+    let binary = include_bytes!("../../core/tests/fixtures/legacy.ppt");
+    std::fs::write(&old, binary).unwrap();
+    let ui = open(&old);
+    settled(&ui);
+    assert!(!ui.get_can_replace());
+    assert!(!ui.invoke_save_over(old.to_str().unwrap().into(), false));
+    let copy = dir.path().join("copy.pptx");
+    assert!(
+        ui.invoke_save_to(copy.to_str().unwrap().into(), false),
+        "{}",
+        ui.get_error()
+    );
+    assert_eq!(std::fs::read(&old).unwrap().as_slice(), binary);
+    assert!(std::fs::read(&copy).unwrap().starts_with(b"PK"));
+    ui.set_ui_rtl(true);
+    ui.invoke_palette_run(950);
+    assert_eq!(ui.get_deck_dialog(), 2);
+    let credential = SharedString::from(format!("حماية-{}", std::process::id()));
+    assert!(ui.invoke_deck_action("protect".into(), credential.clone(), true, false));
+    let locked = dir.path().join("locked.pptx");
+    assert!(ui.invoke_save_to(locked.to_str().unwrap().into(), false));
+    assert!(ui.get_read_only() && ui.get_marked_final());
+    ui.hide().unwrap();
+    let ui = open(&locked);
+    assert_eq!(ui.get_deck_dialog(), 1);
+    assert!(ui.invoke_deck_action("open".into(), credential, false, false));
+    let end = Instant::now() + Duration::from_secs(60);
+    while ui.get_read_only_reason() == 0 {
+        assert!(Instant::now() < end);
+        pump();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(ui.get_read_only_reason(), 3);
+    ui.invoke_palette_run(950);
+    assert!(ui.invoke_deck_action("edit".into(), Default::default(), false, false));
+    assert!(!ui.get_read_only());
+    ui.invoke_notes_changed("Changed notes".into());
+    ui.invoke_palette_run(951);
+    assert!(ui.invoke_deck_action("compare".into(), copy.to_str().unwrap().into(), true, false));
+    assert!(ui.get_more_changes());
+    assert!(ui.invoke_deck_action("reject".into(), Default::default(), false, false));
+    assert!(ui.invoke_deck_action("undo".into(), Default::default(), false, false));
+    assert!(ui.invoke_deck_action("accept".into(), Default::default(), false, false));
+    assert_eq!(ui.get_notes(), "Speaker notes");
+    assert!(ui.invoke_deck_action("undo".into(), Default::default(), false, false));
+    assert_eq!(ui.get_notes(), "Changed notes");
+    assert!(ui.invoke_deck_action("redo".into(), Default::default(), false, false));
+    assert_eq!(ui.get_notes(), "Speaker notes");
+    ui.hide().unwrap();
 }

@@ -65,7 +65,7 @@ pub struct Find {
 }
 
 /// Signs written on, below or after a letter.
-fn is_mark(c: char) -> bool {
+pub(crate) fn is_mark(c: char) -> bool {
     matches!(c,
         '\u{0610}'..='\u{061A}'
         | '\u{064B}'..='\u{065F}'

@@ -279,11 +279,17 @@ fn ribbon_preserves_quick_commands() {
         (1, "Export a .pptx copy"),
         (2, "Present from the beginning"),
         (916, "Transitions and animations"),
+        (917, "Animation timing pane"),
+        (918, "Slide, Section and Summary Zoom"),
         (3, "Present from the current slide"),
         (200, "Print…"),
         (201, "Save as PDF…"),
         (880, "Save slides as pictures…"),
         (881, "Copy slide as picture"),
+        (882, "Record presentation with voice"),
+        (883, "Record voice and audience screen"),
+        (884, "Save as MP4 video…"),
+        (885, "Save as animated GIF…"),
         (4, "Undo"),
         (5, "Redo"),
         (6, "New slide: Blank"),
@@ -441,6 +447,9 @@ fn ribbon_preserves_quick_commands() {
         (897, "Photo album: 1 per slide with captions"),
         (898, "Photo album: 2 per slide with captions"),
         (899, "Photo album: 4 per slide with captions"),
+        (242, "Insert video or sound"),
+        (243, "Trim, captions and playback"),
+        (244, "Play or pause media"),
         (50, "Insert picture"),
         (51, "Replace picture"),
         (52, "Crop picture"),
@@ -485,6 +494,16 @@ fn ribbon_preserves_quick_commands() {
         (143, "Text language: English (UK)"),
         (144, "Text language: Arabic"),
         (145, "Check or skip the spelling of the selected text"),
+        (950, "Protect presentation"),
+        (951, "Compare presentations"),
+        (970, "Save embedded file…"),
+        (971, "Insert symbol…"),
+        (972, "Insert or edit equation…"),
+        (973, "Pen"),
+        (974, "Highlighter"),
+        (975, "Stroke eraser"),
+        (976, "Point eraser"),
+        (977, "Ink to shape"),
         (49, "About Shara2e7"),
         (921, "Normal"),
         (922, "Slide Sorter"),
@@ -506,7 +525,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 242);
+        assert_eq!(after.len(), 261);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

@@ -411,6 +411,18 @@ impl<'a> Package<'a> {
         self.parts.insert(path.clone(), bytes.into());
         path
     }
+    pub(super) fn recording(&mut self, bytes: &Arc<[u8]>) -> String {
+        let index = self.slide.unwrap_or(0) + 1;
+        let mut path = format!("ppt/media/narration_slide{index}.wav");
+        // A duplicate slide may still use the earlier take.
+        if self.parts.contains_key(&path) {
+            path = self.free(&path);
+        }
+        self.types.set(&path, "audio/wav");
+        self.parts.insert(path.clone(), bytes.clone());
+        path
+    }
+
     pub(super) fn picture(&mut self, bytes: &Arc<[u8]>, extension: &str, kind: &str) -> String {
         if let Some(path) = self.same(bytes) {
             return path;

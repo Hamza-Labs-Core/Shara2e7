@@ -32,7 +32,7 @@ pub(crate) fn pick_picture(owner: Owner, arabic: bool) -> Choice {
         "Choose a picture"
     };
     #[cfg(windows)]
-    return windows::pick(owner.0, title, arabic);
+    return windows::pick(owner.0, title, arabic, false);
     #[cfg(target_os = "macos")]
     {
         let _ = (owner, arabic);
@@ -69,6 +69,31 @@ pub(crate) fn pick_picture(owner: Owner, arabic: bool) -> Choice {
         })
         .unwrap_or(Choice::Unavailable)
     }
+}
+
+pub(crate) fn pick_media(owner: Owner, arabic: bool) -> Choice {
+    let title = if arabic {
+        "اختيار ملف من الجهاز"
+    } else {
+        "Choose a local file"
+    };
+    #[cfg(windows)]
+    return windows::pick(owner.0, title, arabic, true);
+    #[cfg(not(windows))]
+    let _ = owner;
+    #[cfg(target_os = "macos")]
+    return ask(
+        "osascript",
+        &[
+            "-e",
+            &format!("POSIX path of (choose file with prompt \"{title}\")"),
+        ],
+    )
+    .unwrap_or(Choice::Unavailable);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    ask("zenity", &["--file-selection", &format!("--title={title}")])
+        .or_else(|| ask("kdialog", &["--title", title, "--getopenfilename", "."]))
+        .unwrap_or(Choice::Unavailable)
 }
 
 /// Run a dialog program that prints the chosen path. `None` when the system
@@ -173,7 +198,7 @@ mod windows {
         unsafe { GetActiveWindow() as isize }
     }
 
-    pub fn pick(owner: isize, title: &str, arabic: bool) -> Choice {
+    pub fn pick(owner: isize, title: &str, arabic: bool, media: bool) -> Choice {
         const KINDS: &str = "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.svg;*.emf;*.wmf;*.tif;*.tiff";
         // Pairs of a name and its pattern, each ended by a NUL.
         let (pictures, all) = if arabic {
@@ -181,7 +206,13 @@ mod windows {
         } else {
             ("Pictures", "All files")
         };
-        let filter = wide(&format!("{pictures}\0{KINDS}\0{all}\0*.*\0"));
+        let filter = if media {
+            wide(&format!(
+                "{title}\0*.mp4;*.webm;*.gif;*.mp3;*.wav;*.ogg;*.m4a;*.flac;*.vtt;*.srt;*.png;*.jpg;*.jpeg\0{all}\0*.*\0"
+            ))
+        } else {
+            wide(&format!("{pictures}\0{KINDS}\0{all}\0*.*\0"))
+        };
         let title = wide(title);
         let mut file = vec![0u16; 32_768];
         let mut dialog = OpenFileName {

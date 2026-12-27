@@ -371,6 +371,8 @@ impl DeckSession {
             text_frame: TextFrame::default(),
             origin: Origin::default(),
             regions: Default::default(),
+            ink: None,
+            clip: None,
             odp_node: None,
             keep_look: false,
             binding: None,

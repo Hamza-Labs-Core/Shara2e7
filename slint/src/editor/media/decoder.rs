@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: MPL-2.0
+//! A private seekable file for the embedded bytes. Neither a file name from
+//! the package nor a user-supplied URL is passed to a player. Force a single
+//! demuxer, disallow playlists and network protocols, and bound the frame queue.
+use super::*;
+use std::{
+    io::{Read, Write},
+    process::{Child, Command as Process, Stdio},
+    sync::mpsc::{self, Receiver},
+};
+use tempfile::TempPath;
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 360;
+const FRAME: usize = (WIDTH * HEIGHT * 4) as usize;
+const SCALE: &str =
+    "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2";
+
+fn command(program: &str, clip: &Clip) -> Process {
+    let mut cmd = Process::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let format = match clip.extension {
+        "mp4" | "m4a" => "mov",
+        "webm" => "matroska",
+        other => other,
+    };
+    cmd.stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::null())
+        .args(["-v", "error", "-protocol_whitelist", "file", "-f", format]);
+    cmd
+}
+
+// Wait for short operations without letting a damaged file block indefinitely.
+fn output(cmd: &mut Process, limit: usize) -> Result<Vec<u8>> {
+    let mut child = Job(cmd.stdout(Stdio::piped()).spawn()?);
+    let pipe = child.0.stdout.take().context("missing pipe")?;
+    let (send, read) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut data = vec![];
+        if pipe.take(limit as u64 + 1).read_to_end(&mut data).is_ok() {
+            let _ = send.send(data);
+        }
+    });
+    let data = read.recv_timeout(Duration::from_secs(5))?;
+    ensure!(
+        data.len() <= limit && !data.is_empty(),
+        "invalid decoder output"
+    );
+    Ok(data)
+}
+
+struct Animation {
+    frames: Vec<(u32, ::image::RgbaImage)>,
+}
+
+impl Animation {
+    fn read(clip: &Clip) -> Result<Source> {
+        use ::image::{AnimationDecoder, ImageDecoder, codecs::gif::GifDecoder};
+        let gif = GifDecoder::new(std::io::Cursor::new(clip.bytes.as_ref()))?;
+        let (w, h) = gif.dimensions();
+        let size = u64::from(w) * u64::from(h) * 4;
+        ensure!(size > 0 && size <= 16 * 1024 * 1024, "large animation");
+        let mut frames = vec![];
+        let mut duration = 0u32;
+        for frame in gif.into_frames() {
+            ensure!(
+                frames.len() < 2048 && (frames.len() as u64 + 1) * size <= 48 * 1024 * 1024,
+                "stream larger GIFs"
+            );
+            let frame = frame?;
+            let (ms, den) = frame.delay().numer_denom_ms();
+            duration = duration
+                .checked_add((ms / den.max(1)).max(10))
+                .context("animation duration")?;
+            frames.push((duration, frame.into_buffer()));
+        }
+        ensure!(!frames.is_empty(), "no GIF frames");
+        Ok(Source {
+            input: Input::Animation(Arc::new(Self { frames })),
+            duration,
+            sound: false,
+        })
+    }
+    fn at(&self, at: u32) -> &::image::RgbaImage {
+        let i = self.frames.partition_point(|(end, _)| *end <= at);
+        &self.frames[i.min(self.frames.len() - 1)].1
+    }
+}
+
+enum Input {
+    Animation(Arc<Animation>),
+    File(TempPath),
+}
+
+pub(super) struct Source {
+    input: Input,
+    pub duration: u32,
+    sound: bool,
+}
+
+impl Source {
+    pub fn open(clip: &Clip) -> Result<Self> {
+        if clip.extension == "gif"
+            && let Ok(source) = Animation::read(clip)
+        {
+            return Ok(source);
+        }
+        let mut file = tempfile::NamedTempFile::new()?;
+        file.write_all(&clip.bytes)?;
+        let path = file.into_temp_path();
+        let bytes = output(
+            command("ffprobe", clip)
+                .args([
+                    "-show_entries",
+                    "stream=codec_type:format=duration",
+                    "-of",
+                    "default=nw=1",
+                ])
+                .arg(&path),
+            8192,
+        )?;
+        let info = std::str::from_utf8(&bytes)?;
+        let duration = info
+            .lines()
+            .find_map(|l| l.strip_prefix("duration=")?.parse::<f64>().ok())
+            .context("unknown duration")?;
+        ensure!(duration > 0. && duration <= 86400., "duration out of range");
+        let sound = info.lines().any(|s| s == "codec_type=audio");
+        ensure!(
+            if clip.audio() {
+                sound
+            } else {
+                info.lines().any(|s| s == "codec_type=video")
+            },
+            "missing stream"
+        );
+        Ok(Self {
+            input: Input::File(path),
+            duration: (duration * 1000.).round() as u32,
+            sound,
+        })
+    }
+    pub fn poster(&self, clip: &Clip, at: u32) -> Result<Picture> {
+        if clip.audio() {
+            return clip.icon();
+        }
+        let path = match &self.input {
+            Input::Animation(gif) => {
+                let frame = gif.at(at);
+                return Ok(Picture::from_rgba(
+                    frame.width() as usize,
+                    frame.height() as usize,
+                    frame.as_raw().clone(),
+                )?);
+            }
+            Input::File(path) => path,
+        };
+        let bytes = output(
+            command("ffmpeg", clip)
+                .args(["-nostdin", "-ss", &seconds(at), "-i"])
+                .arg(path)
+                .args([
+                    "-an",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    SCALE,
+                    "-pix_fmt",
+                    "rgba",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ]),
+            FRAME,
+        )?;
+        Ok(Picture::from_rgba(WIDTH as usize, HEIGHT as usize, bytes)?)
+    }
+    pub fn play(&self, clip: &Clip, at: u32, volume: u32) -> Result<Stream> {
+        let p = &clip.play;
+        let range = p.range(self.duration)?;
+        ensure!(range.contains(&at), "seek outside clip");
+        let path = match &self.input {
+            Input::Animation(gif) => {
+                return Ok(Stream {
+                    animation: Some((gif.clone(), at)),
+                    ..Default::default()
+                });
+            }
+            Input::File(path) => path,
+        };
+        let length = seconds(range.end - at);
+        let offset = seconds(at);
+        let mut jobs = vec![];
+        let mut frames = None;
+        if !clip.audio() {
+            let mut video = Job(command("ffmpeg", clip)
+                .args(["-nostdin", "-ss", &offset, "-i"])
+                .arg(path)
+                .args([
+                    "-t",
+                    &length,
+                    "-an",
+                    "-vf",
+                    &format!("fps=20,{SCALE}"),
+                    "-pix_fmt",
+                    "rgba",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ])
+                .stdout(Stdio::piped())
+                .spawn()?);
+            let mut pipe = video.0.stdout.take().context("frames")?;
+            let (send, read) = mpsc::sync_channel(2);
+            std::thread::spawn(move || {
+                loop {
+                    let mut frame = vec![0; FRAME];
+                    if pipe.read_exact(&mut frame).is_err() || send.send(frame).is_err() {
+                        break;
+                    }
+                }
+            });
+            frames = Some(read);
+            jobs.push(video);
+        }
+        if self.sound && volume > 0 {
+            let filter = audio_filter(p, at, range.end, volume);
+            jobs.push(Job(command("ffplay", clip)
+                .args([
+                    "-nostats",
+                    "-nodisp",
+                    "-vn",
+                    "-autoexit",
+                    "-ss",
+                    &offset,
+                    "-t",
+                    &length,
+                    "-af",
+                    &filter,
+                ])
+                .arg(path)
+                .spawn()?));
+        }
+        Ok(Stream {
+            animation: None,
+            _jobs: jobs,
+            frames,
+            frame: 0,
+        })
+    }
+}
+fn seconds(ms: u32) -> String {
+    format!("{:.3}", f64::from(ms) / 1000.)
+}
+
+fn audio_filter(p: &Play, at: u32, end: u32, volume: u32) -> String {
+    // Use clip time for both ramps, including a seek partway through one.
+    let mut gain = (f64::from(volume) / 100000.).to_string();
+    if p.fade_in > 0 {
+        gain.push_str(&format!(
+            "*min(1,(t+{})/{})",
+            seconds(at - p.start),
+            seconds(p.fade_in)
+        ));
+    }
+    if p.fade_out > 0 {
+        gain.push_str(&format!(
+            "*max(0,min(1,({}-t)/{}))",
+            seconds(end - at),
+            seconds(p.fade_out)
+        ));
+    }
+    format!("asetpts=PTS-STARTPTS,volume='{gain}':eval=frame")
+}
+
+struct Job(Child);
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Stream {
+    animation: Option<(Arc<Animation>, u32)>,
+    _jobs: Vec<Job>,
+    frames: Option<Receiver<Vec<u8>>>,
+    frame: u32,
+}
+impl Stream {
+    pub fn next(&mut self, elapsed: u32) -> Option<Image> {
+        if let Some((gif, offset)) = &self.animation {
+            let at = offset.saturating_add(elapsed);
+            let index = gif.frames.partition_point(|(end, _)| *end <= at) as u32 + 1;
+            if self.frame == index {
+                return None;
+            }
+            self.frame = index;
+            let image = gif.at(at);
+            return Some(Image::from_rgba8(
+                slint::SharedPixelBuffer::clone_from_slice(
+                    image.as_raw(),
+                    image.width(),
+                    image.height(),
+                ),
+            ));
+        }
+        let frames = self.frames.as_ref()?;
+        let mut latest = None;
+        while self.frame <= elapsed / 50 {
+            let Ok(frame) = frames.try_recv() else { break };
+            self.frame += 1;
+            latest = Some(frame);
+        }
+        latest.map(|frame| {
+            Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
+                &frame, WIDTH, HEIGHT,
+            ))
+        })
+    }
+}
+
+#[test]
+fn seeking_preserves_fade_time() {
+    let p = Play {
+        start: 500,
+        fade_in: 2000,
+        fade_out: 300,
+        ..Default::default()
+    };
+    let filter = audio_filter(&p, 750, 3500, 40000);
+    assert!(filter.contains("t+0.250") && filter.contains("2.750-t") && filter.contains("0.4*"));
+}

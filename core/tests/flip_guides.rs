@@ -561,3 +561,43 @@ fn turning_a_slide_mirrors_only_horizontal_push_and_wipe() {
         assert_eq!(s.slides()[0].motion.transition, transition);
     }
 }
+
+#[test]
+fn turning_a_slide_mirrors_motion_paths_and_new_transitions() {
+    use shara2e7_core::edit::{Effect, Transition};
+    let mut s = blank();
+    let id = shape(&mut s, ShapeKind::Rect, [40., 60., 100., 80.]);
+    let moves = Effect {
+        target: id,
+        kind: 5,
+        ms: 400,
+        path: Effect::PATHS[0].into(),
+        ..Default::default()
+    };
+    s.set_effects(0, vec![moves]).unwrap();
+    let prism = Transition {
+        kind: 8,
+        direction: 0,
+        ms: 400,
+    };
+    s.set_transition(0, prism, false).unwrap();
+    s.turn_slides(&[0], true).unwrap();
+    let state = |s: &DeckSession| {
+        let motion = &s.slides()[0].motion;
+        let path = motion.effects[0].path.clone();
+        (path, motion.transition.direction)
+    };
+    // An opened file keeps its own timing tree, with the paths mirrored.
+    let mut s = read(&save(&s, "turned-motion.pptx"));
+    let before = state(&s);
+    assert_eq!(s.turn_slides(&[0], false).unwrap(), 1);
+    let turned = state(&s);
+    let paths = [&before.0, &turned.0];
+    assert!(paths.contains(&&Effect::PATHS[0].to_owned()));
+    assert!(paths.contains(&&"M 0 0 L -0.25 0 E".to_owned()));
+    assert_ne!(before.1, turned.1);
+    let mut s = read(&save(&s, "turned-motion-again.pptx"));
+    assert_eq!(state(&s), turned);
+    s.turn_slides(&[0], true).unwrap();
+    assert_eq!(state(&s), before);
+}

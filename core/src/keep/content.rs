@@ -69,7 +69,7 @@ pub(crate) fn placed<'a>(n: N<'a>, out: &mut Vec<N<'a>>) {
                 }
             }
         }
-        "sp" | "pic" | "cxnSp" | "grpSp" | "graphicFrame" => out.push(n),
+        "sp" | "pic" | "cxnSp" | "grpSp" | "graphicFrame" | "contentPart" => out.push(n),
         _ => {}
     }
 }
@@ -77,7 +77,7 @@ pub(crate) fn placed<'a>(n: N<'a>, out: &mut Vec<N<'a>>) {
 /// The element that has the place of an object, and its `xfrm`.
 pub(crate) fn frame(n: N) -> (N, N) {
     let holder = match n.tag() {
-        "graphicFrame" => n,
+        "graphicFrame" | "contentPart" => n,
         "grpSp" => n.child("grpSpPr"),
         _ => n.child("spPr"),
     };
@@ -197,7 +197,9 @@ impl<'a> Texts<'a> {
     ) -> Self {
         let nodes = part
             .descendants()
-            .filter(|n| matches!(n.tag(), "p" | "r" | "fld" | "br"))
+            .filter(|n| {
+                matches!(n.tag(), "p" | "r" | "fld" | "br") || crate::equation::math(*n).is_some()
+            })
             .map(|n| ((n.range().start - base) as u32, n))
             .collect();
         Self {
@@ -229,7 +231,11 @@ impl<'a> Texts<'a> {
         let known = ["pPr", "r", "fld", "br", "endParaRPr"];
         for n in paragraph.children().filter(Node::is_element) {
             let at = n.range().start;
-            if at < end && !known.contains(&n.tag()) && self.placed.borrow_mut().insert(at) {
+            if at < end
+                && !known.contains(&n.tag())
+                && crate::equation::math(n).is_none()
+                && self.placed.borrow_mut().insert(at)
+            {
                 out.push_str(self.raw(n));
             }
         }
@@ -877,6 +883,11 @@ pub(super) fn write(
                 paragraphs: old,
             },
         ) => {
+            let object = if object.tag() == "AlternateContent" {
+                object.child("Choice").child("sp")
+            } else {
+                object
+            };
             let pr = object.child("spPr");
             let own = pr
                 .children()

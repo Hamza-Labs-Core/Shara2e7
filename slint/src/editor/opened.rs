@@ -301,8 +301,8 @@ pub(super) fn import(
                 s.adopted = true;
                 s.sync(&ui);
                 fonts::look(&ui, &s.deck);
+                s.apply_policy(&ui);
                 drop(s);
-                ui.set_read_only(false);
                 // "Still loading" is over.
                 ui.set_read_only_notice(false);
                 ui.set_flattened(flattened);
