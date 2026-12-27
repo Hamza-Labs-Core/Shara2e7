@@ -364,24 +364,28 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 15);
+        assert_eq!(ui.get_file_command_count(), 16);
         let menu: Vec<_> = (0..ui.get_file_command_count())
             .map(|i| ui.invoke_file_command_id(i))
             .collect();
         assert_eq!(
             menu,
             [
-                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 9200, 9201
+                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 916, 9200, 9201
             ]
         );
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 230);
-        let ids: Vec<_> = palette.iter().map(|item| item.id).collect();
-        let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+        assert_eq!(palette.row_count(), 231);
+        let unique: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
         assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
-        let shared: Vec<_> = ids.into_iter().filter(|id| menu.contains(id)).collect();
-        assert_eq!(shared, &menu[..13]);
+        for id in menu {
+            assert_eq!(
+                unique.contains(&id),
+                !matches!(id, 9200 | 9201),
+                "command {id}"
+            );
+        }
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);

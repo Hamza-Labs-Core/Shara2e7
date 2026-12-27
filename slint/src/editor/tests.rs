@@ -1363,3 +1363,43 @@ fn edit_points_keyboard_and_bilingual_live_message() {
         ui.invoke_action(Command::Undo);
     }
 }
+
+#[test]
+fn motion_editor_and_reduced_motion_step_order() {
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.set_reduce_motion(true);
+    ui.invoke_action(Command::Rectangle);
+    let action = |cmd: &str| ui.invoke_motion_action(cmd.into());
+    action("load");
+    assert_eq!(ui.get_transition_direction(), 1);
+    ui.set_transition_kind(2);
+    action("apply");
+    ui.set_effect_kind(1);
+    action("add");
+    ui.set_effect_phase(2);
+    action("add");
+    assert_eq!(ui.get_effect_count(), 2);
+    action("up");
+    assert_eq!(ui.get_effect_index(), 0);
+    action("down");
+    ui.set_effect_kind(4);
+    action("edit");
+    action("prev");
+    assert_eq!(ui.get_effect_phase(), 0);
+    action("next");
+    assert_eq!(ui.get_effect_kind(), 4);
+    action("remove");
+    assert_eq!(ui.get_effect_count(), 1);
+    ui.invoke_action(Command::Undo);
+    action("load");
+    assert_eq!(ui.get_effect_count(), 2);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_present(false);
+    assert!(ui.get_presenting(), "{}", ui.get_error());
+    for (step, index) in [(1, 0), (-1, 0), (1, 0), (1, 0), (1, 1)] {
+        ui.invoke_show_step(step, false);
+        assert_eq!(ui.get_current(), index);
+    }
+    ui.invoke_end_show();
+}
