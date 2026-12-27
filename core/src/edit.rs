@@ -38,6 +38,7 @@ pub(crate) use layouts::Binding;
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
+pub use outline::OutlineEdit;
 mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
@@ -176,6 +177,7 @@ pub struct TextFont {
     pub latin: Option<Arc<str>>,
     pub arabic: Option<Arc<str>>,
     pub asian: Option<Arc<str>>,
+    pub symbol: Option<Arc<str>>,
 }
 
 /// Where text was in the file it was opened from, so that what the editor has
@@ -366,6 +368,8 @@ pub struct TextParagraph {
     pub runs: Vec<TextRun>,
     pub rtl: bool,
     pub list: ListItem,
+    /// Bullet face still needed when no Unicode equivalent is known.
+    pub bullet_font: Option<Arc<str>>,
     pub align: TextAlign,
     /// Between its lines, and before and after it.
     pub space: Spacing,
@@ -379,6 +383,7 @@ impl TextParagraph {
             runs: vec![TextRun::plain(text, font_size)],
             rtl,
             list: ListItem::default(),
+            bullet_font: None,
             align: if rtl {
                 TextAlign::Right
             } else {
@@ -395,6 +400,20 @@ impl TextParagraph {
             out.push_str(&run.text);
         }
         out
+    }
+
+    /// Copy paragraph formatting without copying runs that will be rebuilt.
+    fn without_runs(&self) -> Self {
+        Self {
+            origin: self.origin,
+            runs: Vec::new(),
+            rtl: self.rtl,
+            list: self.list,
+            bullet_font: self.bullet_font.clone(),
+            align: self.align,
+            space: self.space,
+            tabs: self.tabs.clone(),
+        }
     }
 
     /// Apply a plain-text edit to rich text while preserving run styles across
@@ -450,9 +469,8 @@ impl TextParagraph {
             if !rem_consumed {
                 let old_mid = &old[p_pref..old.len() - p_suff];
                 let mid = if old_mid.is_empty() {
-                    let template = old[..p_pref]
-                        .last()
-                        .or_else(|| old[old.len() - p_suff..].first());
+                    // At least one whole paragraph matched on either side.
+                    let template = old[..p_pref].last().unwrap_or(&old[0]);
                     let mut base_run = old[..p_pref]
                         .last()
                         .and_then(|p| p.runs.last())
@@ -472,20 +490,8 @@ impl TextParagraph {
                             let mut run = base_run.clone();
                             run.text = line.to_owned();
                             Self {
-                                origin: template.map(|p| p.origin).unwrap_or_default(),
                                 runs: vec![run],
-                                rtl: template.map_or(rtl, |p| p.rtl),
-                                list: template.map(|p| p.list).unwrap_or_default(),
-                                align: template.map_or(
-                                    if rtl {
-                                        TextAlign::Right
-                                    } else {
-                                        TextAlign::Left
-                                    },
-                                    |p| p.align,
-                                ),
-                                space: template.map(|p| p.space).unwrap_or_default(),
-                                tabs: template.map(|p| p.tabs.clone()).unwrap_or_default(),
+                                ..template.without_runs()
                             }
                         })
                         .collect()
@@ -602,15 +608,7 @@ impl TextParagraph {
         base_run.text.clear();
 
         let mut result: Vec<Self> = Vec::new();
-        let mut current = Self {
-            origin: old[0].origin,
-            runs: Vec::new(),
-            rtl: old[0].rtl,
-            list: old[0].list,
-            align: old[0].align,
-            space: old[0].space,
-            tabs: old[0].tabs.clone(),
-        };
+        let mut current = old[0].without_runs();
 
         // 1. Emit unchanged prefix (preserving existing hard & soft breaks and styles).
         for (pi, p) in old.iter().enumerate() {
@@ -619,15 +617,7 @@ impl TextParagraph {
                 if sep < prefix {
                     result.push(current);
                     ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
-                    current = Self {
-                        origin: p.origin,
-                        runs: Vec::new(),
-                        rtl: p.rtl,
-                        list: p.list,
-                        align: p.align,
-                        space: p.space,
-                        tabs: p.tabs.clone(),
-                    };
+                    current = p.without_runs();
                 } else {
                     break;
                 }
@@ -650,15 +640,7 @@ impl TextParagraph {
                     result.push(current);
                     ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
                     let prev = result.last().unwrap();
-                    current = Self {
-                        origin: prev.origin,
-                        runs: Vec::new(),
-                        rtl: prev.rtl,
-                        list: prev.list,
-                        align: prev.align,
-                        space: prev.space,
-                        tabs: prev.tabs.clone(),
-                    };
+                    current = prev.without_runs();
                 }
                 if !piece.is_empty() {
                     let mut run = base_run.clone();
@@ -675,12 +657,7 @@ impl TextParagraph {
         if current.runs.is_empty()
             && let Some(pi) = para_spans.iter().position(|&(ps, _)| ps == old_mid_end)
         {
-            current.origin = old[pi].origin;
-            current.rtl = old[pi].rtl;
-            current.list = old[pi].list;
-            current.align = old[pi].align;
-            current.space = old[pi].space;
-            current.tabs = old[pi].tabs.clone();
+            current = old[pi].without_runs();
         }
         for (pi, p) in old.iter().enumerate() {
             if pi > 0 {
@@ -688,15 +665,7 @@ impl TextParagraph {
                 if sep >= old_mid_end {
                     result.push(current);
                     ensure!(result.len() < MAX_PARAGRAPHS_PER_BOX, "paragraph limit");
-                    current = Self {
-                        origin: p.origin,
-                        runs: Vec::new(),
-                        rtl: p.rtl,
-                        list: p.list,
-                        align: p.align,
-                        space: p.space,
-                        tabs: p.tabs.clone(),
-                    };
+                    current = p.without_runs();
                 }
             }
             for (r, &(rs, re)) in p.runs.iter().zip(&run_spans[pi]) {
@@ -2880,6 +2849,7 @@ impl DeckSession {
                     }],
                     rtl,
                     list: ListItem::default(),
+                    bullet_font: None,
                     align: if rtl {
                         TextAlign::Right
                     } else {
@@ -3455,6 +3425,7 @@ mod tests {
         let mut first = TextParagraph::plain("Item ", 18., false);
         first.align = TextAlign::Center;
         first.list = ListItem::bullet(18.);
+        first.bullet_font = Some("Rare Signs".into());
         let mut run = TextRun::plain("one", 23.)
             .bold()
             .with_color([20, 40, 80, 120]);
@@ -3490,6 +3461,7 @@ mod tests {
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], first);
         assert_eq!(lines[1].plain_text(), "Inserted");
+        assert_eq!(lines[1].bullet_font, first.bullet_font);
         assert_eq!(lines[2], last);
         s.undo();
         let ElementKind::Table { rows, .. } = &s.slides()[0].elements[0].kind else {

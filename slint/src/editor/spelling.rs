@@ -552,7 +552,7 @@ impl State {
                     self.choose(vec![id]);
                     self.cell = (row, column);
                 }
-                Spot::Notes => self.choose(vec![]),
+                Spot::Notes | Spot::Rendered(_) => self.choose(vec![]),
             }
         }
         self.spelling.typing = false;

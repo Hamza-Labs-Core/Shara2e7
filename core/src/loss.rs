@@ -769,8 +769,7 @@ impl Scan<'_> {
         }
         for c in elements(pr) {
             match c.tag() {
-                "latin" | "cs" | "ea" => {}
-                "sym" => self.lost(Fonts),
+                "latin" | "cs" | "ea" | "sym" => {}
                 "solidFill" => self.element(c),
                 "highlight" => {
                     for colour in elements(c) {

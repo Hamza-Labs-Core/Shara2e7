@@ -479,3 +479,26 @@ fn mirroring_a_deck_moves_nested_groups_without_reversing_children() {
     assert_eq!(slide.elements[0].groups.len(), 2);
     assert!((slide.elements[1].bounds.x - slide.elements[0].bounds.x - 130.).abs() < 0.01);
 }
+
+#[test]
+fn repeated_nudges_keep_the_first_snapshot_and_respect_saved_revisions() {
+    let mut s = blank();
+    let id = shape(&mut s, 0, 40., 40., 60., 60.);
+    let before = at(&s, id);
+    let mut last = None;
+    for _ in 0..120 {
+        s.nudge_elements(0, &[id], 1., 0., last).unwrap();
+        last = Some(s.revision());
+    }
+    let moved = at(&s, id);
+    assert_eq!(moved.x, before.x + 120.);
+    s.mark_clean();
+    s.nudge_elements(0, &[id], 0., 8., last).unwrap();
+    assert!(s.undo());
+    assert_eq!(at(&s, id), moved);
+    assert!(!s.is_dirty());
+    assert!(s.undo());
+    assert_eq!(at(&s, id), before);
+    assert!(s.redo());
+    assert_eq!(at(&s, id), moved);
+}

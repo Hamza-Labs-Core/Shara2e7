@@ -8,6 +8,16 @@ use i_slint_core::{
 };
 use slint::platform::WindowEvent;
 
+/// LineEdit, Memo and other text fields give keyboard focus to their
+/// inner TextInput. Canvas controls such as guides have a FocusScope instead.
+pub(crate) fn text_input_focused(window: &slint::Window) -> bool {
+    WindowInner::from_pub(window)
+        .focus_item
+        .borrow()
+        .upgrade()
+        .is_some_and(|item| item.downcast::<TextInput>().is_some())
+}
+
 /// Put the word in its field, as if it was finished. The field keeps the keyboard. It tells about
 /// its new text, so nothing of the window may be borrowed.
 pub(crate) fn finish(window: &slint::Window) {

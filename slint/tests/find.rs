@@ -22,7 +22,7 @@ fn init() {
     }
 }
 
-fn window() -> EditorWindow {
+fn sample() -> DeckSession {
     init();
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     for (i, text) in ["Tide one", "أحمد والمد", "tide two, tide three"]
@@ -43,7 +43,11 @@ fn window() -> EditorWindow {
     }
     deck.set_slide_notes(1, "High tide".into()).unwrap();
     deck.mark_clean();
-    let ui = editor(deck, None).unwrap();
+    deck
+}
+
+fn window() -> EditorWindow {
+    let ui = editor(sample(), None).unwrap();
     ui.set_ui_rtl(false);
     ui.show().unwrap();
     ui.window().set_size(PhysicalSize::new(1440, 840));
@@ -245,4 +249,68 @@ fn chart_matches_announce_location_and_skips_in_both_languages() {
         }));
         ui.hide().unwrap();
     }
+}
+
+#[test]
+fn reading_uses_the_same_find_keys_without_replace() {
+    let deck = sample().to_deck().unwrap();
+    let ui = shara2e7_slint::open_deck(deck, None).unwrap();
+    ui.show().unwrap();
+    ui.window().set_size(PhysicalSize::new(1440, 840));
+    ui.invoke_focus_canvas();
+    assert!(ui.get_read_only());
+    press(&ui, &[Key::Control.into(), "f".into()]);
+    assert!(ui.get_finding());
+    ui.set_find_exact(false);
+    write(&ui, "احمد");
+    assert_eq!((ui.get_current(), ui.get_found_count()), (1, 1));
+    ui.set_find_text("tide".into());
+    ui.invoke_find("tide".into());
+    assert_eq!(ui.get_found_count(), 4);
+    press(&ui, &[Key::F3.into()]);
+    assert_eq!(ui.get_current(), 2);
+    press(&ui, &[Key::Shift.into(), Key::F3.into()]);
+    assert!(ui.get_found_in_notes());
+    press(&ui, &[Key::Control.into(), "h".into()]);
+    assert!(!ui.get_find_replacing());
+    ui.invoke_replace_all("changed".into());
+    assert!(!ui.get_dirty());
+    assert_eq!(ui.get_found_count(), 4);
+}
+
+#[test]
+fn find_has_its_own_undo_and_both_redo_shortcuts() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "f".into()]);
+    write(&ui, "x");
+    for redo in [
+        vec![Key::Control.into(), "y".into()],
+        vec![Key::Control.into(), Key::Shift.into(), "z".into()],
+    ] {
+        press(&ui, &[Key::Control.into(), "z".into()]);
+        assert_eq!(ui.get_find_text(), "");
+        assert!(!ui.get_dirty());
+        press(&ui, &redo);
+        assert_eq!(ui.get_find_text(), "x");
+    }
+}
+
+#[test]
+fn arrows_coalesce_until_another_key() {
+    let ui = window();
+    ui.invoke_start_finding(false);
+    ui.invoke_find("one".into());
+    ui.invoke_end_finding();
+    assert!(ui.get_selection().active);
+    for _ in 0..3 {
+        press(&ui, &[Key::RightArrow.into()]);
+    }
+    press(&ui, &[Key::Shift.into(), Key::DownArrow.into()]);
+    press(&ui, &["q".into()]);
+    ui.invoke_focus_canvas();
+    press(&ui, &[Key::LeftArrow.into()]);
+    press(&ui, &[Key::Control.into(), "z".into()]);
+    assert!(ui.get_dirty());
+    press(&ui, &[Key::Control.into(), "z".into()]);
+    assert!(!ui.get_dirty());
 }
