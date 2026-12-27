@@ -25,6 +25,7 @@ import { TextBoxMenu } from "text-box.slint";
 import { ReadyShapes, ShapeGallery, PulledShape, ShapeHandle } from "shapes.slint";
 import { Spelling, SpellCard } from "spelling.slint";
 import { UpdateBar } from "update-banner.slint";
+import { DeckDialog, Differences } from "deck-dialogs.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
@@ -224,8 +225,24 @@ export component EditorWindow inherits Window {
     /// The presentation is shown as it was opened. Edits wait for the import,
     /// or stay off when `read-only-reason` says why it cannot be edited.
     in property <bool> read-only;
+    // Open, protect, enable editing, choose comparison, review.
+    in-out property <int> deck-dialog;
+    in property <bool> marked-final;
+    in property <bool> has-password;
+    in property <bool> write-password;
+    in property <[string]> differences;
+    in property <int> active-difference;
+    in property <string> difference;
+    in property <bool> more-changes;
+    in property <bool> review-back;
+    in property <bool> review-forward;
+    callback deck-action(string, string, bool, bool) -> bool;
+    function dismiss-deck() {
+        root.deck-action("cancel", "", false, false);
+        root.resume();
+    }
     /// 0: none yet, 1: part of the file could not be read, 2: the editor does
-    /// not support its size or contents.
+    /// not support its size or contents, 3: read-only policy.
     in property <int> read-only-reason;
     in-out property <bool> read-only-notice;
     private property <bool> locked: root.update-installing || root.read-only;
@@ -252,6 +269,9 @@ export component EditorWindow inherits Window {
         : root.unread-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.unread-document + "». قد يكون الملف غير موجود، أو تالفًا، أو محميًا بكلمة مرور، أو أكبر من \u{2066}32 MB\u{2069}." : "Could not open “" + root.unread-document + "”. The file may be missing, damaged, protected by a password or larger than 32 MB.")
         : root.lost-document != "" ? (root.ui-rtl ? "تعذّر فتح «" + root.lost-document + "» الذي كان مفتوحًا قبل التحديث. تحقّق من وجود الملف في مكانه." : "Could not open “" + root.lost-document + "”, which was open before the update. Check that the file is still in its place.")
         : root.lost-windows ? (root.ui-rtl ? "تعذّرت إعادة فتح بعض العروض التي كانت مفتوحة قبل التحديث. افتحها من مجلداتها." : "Some presentations that were open before the update could not be reopened. Open them from their folders.")
+        : root.read-only && root.read-only-reason == 3 ? (root.marked-final
+            ? (root.ui-rtl ? "عرض نهائي للقراءة فقط. اختر حماية العرض التقديمي من ملف لتمكين التحرير." : "Marked as final. To enable editing, choose File → Protect presentation.")
+            : (root.ui-rtl ? "للقراءة فقط. اختر حماية العرض التقديمي من ملف لتمكين التحرير." : "Read only. To enable editing, choose File → Protect presentation."))
         : root.read-only-notice && root.read-only && root.read-only-reason == 0 ? (root.ui-rtl ? "ما زال العرض قيد التحميل. حاول مرة أخرى بعد لحظات." : "The presentation is still loading. Try again in a moment.")
         : root.read-only-notice && root.read-only-reason == 1 ? (root.ui-rtl ? "تعذّرت قراءة جزء من محتوى هذا العرض، لذلك فُتح للقراءة فقط." : "Part of this presentation could not be read, so it is open for reading only.")
         : root.read-only-notice && root.read-only-reason == 2 ? (root.ui-rtl ? "لا يدعم المحرّر حجم هذا العرض أو محتواه، لذلك فُتح للقراءة فقط." : "The editor does not support the size or contents of this presentation, so it is open for reading only.")
@@ -1211,7 +1231,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.deck-dialog > 0 || root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1582,6 +1602,7 @@ export component EditorWindow inherits Window {
     // Leaving the file name, or the list of what is lost, goes back to the
     // question about the update.
     function cancel-dialog() {
+        if root.deck-dialog > 0 { root.dismiss-deck(); return; }
         root.pictures-open = false;
         if root.picking >= 5 {
             root.source-count = root.load-source("");
@@ -1607,6 +1628,8 @@ export component EditorWindow inherits Window {
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: !root.format-source ? "Ctrl+Shift+C" : "", enabled: true },
         { id: 916, ar: "الانتقالات والحركات", en: "Transitions and animations", keys: "Ctrl+Shift+F5", enabled: !root.locked },
+        { id: 950, ar: "حماية العرض التقديمي", en: "Protect presentation", keys: "", enabled: !root.locked || root.read-only-reason == 3 },
+        { id: 951, ar: "مقارنة العروض التقديمية", en: "Compare presentations", keys: "", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
@@ -1843,6 +1866,8 @@ export component EditorWindow inherits Window {
         { id: 143, ar: "لغة النص: الإنجليزية (المملكة المتحدة)", en: "Text language: English (UK)", keys: "" },
         { id: 144, ar: "لغة النص: العربية", en: "Text language: Arabic", keys: "" },
         { id: 145, ar: "تدقيق النص المحدد إملائيًا أو تركه", en: "Check or skip the spelling of the selected text", keys: "" },
+        { id: 950, ar: "حماية العرض التقديمي", en: "Protect presentation", keys: "" },
+        { id: 951, ar: "مقارنة العروض التقديمية", en: "Compare presentations", keys: "" },
         { id: 49, ar: "حول شرائح", en: "About Shara2e7", keys: "" },
         { id: 921, ar: "عادي", en: "Normal", keys: "Ctrl+Alt+1" },
         { id: 922, ar: "فارز الشرائح", en: "Slide Sorter", keys: "Ctrl+Alt+2" },
@@ -1867,7 +1892,14 @@ export component EditorWindow inherits Window {
         if root.update-installing || root.modal { return; }
         if id >= 921 && id <= 927 { root.change-view(id - 921); return; }
         if root.deck-view != 0 { root.change-view(0); }
-        if id == 240 || id == 241 { root.open-chart(id == 240); }
+        if id == 950 || id == 951 {
+            if id == 950 && root.read-only-reason == 3 { root.deck-dialog = 3; }
+            else if !root.locked && root.flush() {
+                root.leave-text();
+                root.deck-dialog = id == 950 ? 2 : 4;
+            }
+        }
+        else if id == 240 || id == 241 { root.open-chart(id == 240); }
         else if id == 911 { root.format(Command.copy-formatting); }
         else if id == 912 { root.format(Command.paste-formatting); }
         else if id == 913 { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
@@ -2057,6 +2089,10 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if root.deck-dialog > 0 {
+                if e.text == Key.Escape { root.dismiss-deck(); return accept; }
+                return reject;
+            }
             if e.text != Key.Shift && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.UpArrow && e.text != Key.DownArrow {
                 root.end-nudge();
             }
@@ -2148,7 +2184,7 @@ export component EditorWindow inherits Window {
             installed: root.installed;
             commands: PrintState.open ? [] : root.palette;
             file-commands: root.file-commands;
-            file-menu-closed => { if !root.pictures-open { root.resume(); } }
+            file-menu-closed => { if !root.pictures-open && root.deck-dialog == 0 { root.resume(); } }
             chrome(action) => { root.chrome(action); }
             save => { if !root.presenting && !root.modal && !root.update-installing { root.quick-save(false); } }
             launch(i) => { root.launch(i); }
@@ -2243,7 +2279,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
-                if root.chart-open { return reject; }
+                if root.deck-dialog > 0 || root.chart-open { return reject; }
                 if root.pictures-open && (e.text == Key.Tab || e.text == Key.Backtab) {
                     if e.text == Key.Backtab || e.modifiers.shift {
                         if picture-cancel.focused { picture-save.take-focus(); return accept; }
@@ -4883,6 +4919,26 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
+            if root.deck-dialog > 0 && root.deck-dialog < 5: DeckDialog {
+                y: 0px; height: parent.height;
+                mode: root.deck-dialog; marked: root.marked-final;
+                protected-file: root.has-password; verifier: root.write-password;
+                apply(action, value, flag, remove) => {
+                    let done = root.deck-action(action, value, flag, remove);
+                    if done && root.deck-dialog == 0 { root.resume(); }
+                    return done;
+                }
+                dismiss => { root.dismiss-deck(); }
+            }
+            if root.deck-dialog == 5: Differences {
+                y: 0px; height: parent.height;
+                entries: root.differences; active: root.active-difference;
+                choose(index) => { root.deck-action("choose", "" + index, false, false); }
+                detail: root.difference; pending: root.more-changes;
+                back: root.review-back; forward: root.review-forward;
+                step(action) => { return root.deck-action(action, "", false, false); }
+                dismiss => { root.dismiss-deck(); }
+            }
             if root.losing != "": LossDialog {
                 y: 0px; height: parent.height;
                 text: root.losing;
@@ -4951,7 +5007,11 @@ export component EditorWindow inherits Window {
                 StateIcon { x: root.ui-rtl ? parent.width - 28px : 12px; y: 9px;
                     state: root.error != "" ? StateKind.error : StateKind.warning;
                     text: root.notice; }
-                IconButton { x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
+                if root.read-only-reason == 3 && root.error == "": IconButton {
+                    x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.info;
+                    text: root.ui-rtl ? "تمكين التحرير" : "Enable editing"; clicked => { root.palette-run(950); }
+                }
+                IconButton { visible: root.read-only-reason != 3 || root.error != ""; x: root.ui-rtl ? 8px : parent.width - 36px; y: 3px; icon: AppIcons.close; text: root.ui-rtl ? "إغلاق الرسالة" : "Dismiss";
                     clicked => { if root.error != "" { root.error = ""; } else if root.help-refused { root.help-refused = false; } else if root.unread-document != "" { root.unread-document = ""; } else if root.lost-document != "" { root.lost-document = ""; } else if root.lost-windows { root.lost-windows = false; } else if root.read-only-notice { root.read-only-notice = false; } else if root.flattened { root.flattened = false; } else if root.missing-fonts.length > 0 { root.missing-fonts = []; } else { root.preserved-dismissed = true; } } }
             }
             if root.presenting: Rectangle {

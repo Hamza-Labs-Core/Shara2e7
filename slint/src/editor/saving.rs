@@ -42,6 +42,10 @@ impl State {
     /// edited places changed.
     pub fn packed(&self, path: &Path) -> Result<(Vec<u8>, bool)> {
         if odp(path) {
+            ensure!(
+                !self.policy.protected() && !self.policy.marked && !self.policy.requires_verifier(),
+                "protection requires PowerPoint"
+            );
             let original = self
                 .document
                 .input()
@@ -61,14 +65,15 @@ impl State {
         let _span =
             tracing::info_span!("save_powerpoint", ?format, slides = self.deck.slide_count())
                 .entered();
-        Ok(match self.kept(format) {
+        let (bytes, kept) = match self.kept(format) {
             Some(bytes) => (bytes, true),
             None => (write_powerpoint_bytes(&self.deck, format)?, false),
-        })
+        };
+        Ok((self.policy.wrap(bytes)?, kept))
     }
 
     pub fn reads_back(&self, bytes: &[u8]) -> bool {
-        shara2e7_core::open(bytes).is_ok_and(|deck| deck.len() == self.deck.slide_count())
+        self.policy.read_back(bytes, self.deck.slide_count())
     }
 
     /// The opened file stays the base of the next save.
@@ -192,6 +197,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             return;
         }
         let format = powerpoint(&path);
+        if format.is_none() && !odp(&path) {
+            return;
+        }
         let pptm = format == Some(PowerPointFormat::MacroEnabled);
         ui.set_macro_source(pptm);
         if !odp(&path) && !s.deck.can_rewrite_original() && format.and_then(|kind| s.kept(kind)).is_none() {
@@ -228,11 +236,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
         let count = s.deck.slide_count();
         let stamp = maktab_kit::recovery::stamp(&bytes);
         let restored = s.restored_bytes(&bytes);
-        let result = s
-            .document
-            .save(&path, bytes, &loss, rtl, confirmed, |data| {
-                shara2e7_core::open(data).is_ok_and(|deck| deck.len() == count)
-            });
+        let State { document, policy, .. } = &mut *s;
+        let result = document.save(&path, bytes, &loss, rtl, confirmed, |data| {
+            policy.read_back(data, count)
+        });
         s.give_mark(&path, restored);
         match result {
             Ok(()) => {
@@ -247,6 +254,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
                     ui.set_flattened(false);
                 }
                 s.deck.mark_clean();
+                s.private_source = s.policy.protected();
+                s.apply_policy(&ui);
                 s.is_in_file(stamp);
                 ui.set_dirty(false);
             }

@@ -524,7 +524,7 @@ impl DeckSession {
             .collect()
     }
 
-    fn arrive(
+    pub(super) fn arrive(
         &mut self,
         index: usize,
         kind: &str,

@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MPL-2.0
+import { CheckBox, ScrollView, ListView } from "std-widgets.slint";
+import { Tokens } from "@maktab-kit/kit.slint";
+import { Tool, Strip, Field } from "editor-controls.slint";
+
+component Label inherits Text {
+    horizontal-alignment: Tokens.rtl ? right : left;
+    color: Tokens.ink;
+    font-size: 14px;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component Entry inherits Field {
+    in property <string> name;
+    in property <bool> secret: true;
+    in-out property <string> value <=> input.text;
+    out property <bool> focused: input.has-focus;
+    callback submit();
+    public function take-focus() { input.focus(); }
+    height: 36px;
+    border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
+    input := TextInput {
+        x: 10px; width: parent.width - 20px; height: 100%;
+        color: Tokens.ink;
+        input-type: root.secret ? InputType.password : InputType.text;
+        horizontal-alignment: Tokens.rtl ? right : left;
+        vertical-alignment: center;
+        accessible-label: root.name;
+        accepted => { root.submit(); }
+    }
+}
+
+export component DeckDialog inherits FocusScope {
+    in property <int> mode;
+    in property <bool> marked;
+    in property <bool> protected-file;
+    in property <bool> verifier;
+    callback apply(string, string, bool, bool) -> bool;
+    callback dismiss();
+    private property <bool> editing: root.mode == 3;
+    private property <bool> protecting: root.mode == 2;
+    private property <bool> comparing: root.mode == 4;
+    private property <bool> need-value: !root.editing || root.verifier;
+    private property <string> warning;
+    private property <string> heading: root.comparing ? (Tokens.rtl ? "مقارنة العروض التقديمية" : "Compare presentations")
+        : root.protecting ? (Tokens.rtl ? "حماية العرض التقديمي" : "Protect presentation")
+        : root.editing ? (Tokens.rtl ? "تمكين التحرير" : "Enable editing")
+        : (Tokens.rtl ? "فتح عرض محمي" : "Open protected presentation");
+    private property <string> prompt: root.comparing ? (Tokens.rtl ? "مسار النسخة الأخرى ‎(.pptx، .odp، .ppt)" : "Path to the other version (.pptx, .odp, .ppt)")
+        : root.protecting ? (Tokens.rtl ? "كلمة مرور جديدة للفتح. اتركها فارغة للاحتفاظ بالإعداد الحالي." : "New password to open. Leave blank to keep the current setting.")
+        : root.editing && !root.verifier ? (Tokens.rtl ? "هذا العرض للقراءة فقط. يمكنك تمكين التحرير لهذه الجلسة." : "This presentation is read only. You can enable editing for this session.")
+        : root.editing ? (Tokens.rtl ? "كلمة مرور التعديل" : "Password to modify")
+        : (Tokens.rtl ? "كلمة مرور الفتح" : "Password to open");
+    init => { if root.need-value { entry.take-focus(); } else { submit.take-focus(); } }
+    function send() {
+        if root.protecting && !remove.checked && entry.value != repeat-entry.value {
+            root.warning = Tokens.rtl ? "كلمتا المرور غير متطابقتين." : "Passwords do not match.";
+            repeat-entry.take-focus();
+            return;
+        }
+        if !root.apply(root.comparing ? "compare" : root.protecting ? "protect" : root.editing ? "edit" : "open",
+            entry.value, option.checked, remove.checked) {
+            root.warning = root.comparing ? (Tokens.rtl ? "تعذّرت قراءة العرض الآخر. تحقّق من المسار والملف." : "Cannot read the other presentation. Check the file and path.")
+                : root.protecting ? (Tokens.rtl ? "استخدم كلمة مرور أقصر." : "Use a shorter password.")
+                : (Tokens.rtl ? "تعذّر الفتح. تحقّق من كلمة المرور والملف." : "Could not unlock. Check the password and file.");
+            if !root.comparing { entry.value = ""; }
+            entry.take-focus();
+        }
+    }
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { root.dismiss(); return accept; }
+        if e.text == Key.Tab || e.text == Key.Backtab {
+            let back = e.text == Key.Backtab || e.modifiers.shift;
+            if back && (root.need-value ? entry.focused : submit.focused) { cancel.take-focus(); return accept; }
+            if !back && cancel.focused {
+                if root.need-value { entry.take-focus(); } else { submit.take-focus(); }
+                return accept;
+            }
+        }
+        if e.repeat && e.text == Key.Return { return accept; }
+        return reject;
+    }
+    Rectangle { background: Tokens.scrim; TouchArea {} }
+    Rectangle {
+        width: min(520px, root.width - 32px);
+        height: root.protecting ? 386px : root.comparing ? 262px : 222px;
+        border-radius: 10px; background: Tokens.popover;
+        border-width: 1px; border-color: Tokens.border-strong;
+        accessible-role: groupbox; accessible-label: root.heading;
+        VerticalLayout {
+            padding: 20px; spacing: 8px;
+            Label { text: root.heading; font-weight: 600; font-size: 17px; }
+            Label { text: root.prompt; }
+            entry := Entry {
+                visible: root.need-value;
+                name: root.prompt; secret: !root.comparing;
+                submit => { if root.protecting { repeat-entry.take-focus(); } else { root.send(); } }
+            }
+            repeat-entry := Entry {
+                visible: root.protecting;
+                name: Tokens.rtl ? "تأكيد كلمة المرور" : "Confirm password";
+                submit => { root.send(); }
+            }
+            remove := CheckBox {
+                visible: root.protecting && root.protected-file;
+                text: Tokens.rtl ? "إزالة كلمة مرور الفتح" : "Remove password to open";
+            }
+            option := CheckBox {
+                visible: root.protecting || root.comparing;
+                checked: root.protecting && root.marked;
+                text: root.comparing ? (Tokens.rtl ? "تجاهل التشكيل العربي" : "Ignore Arabic vowel marks")
+                    : (Tokens.rtl ? "وضع علامة نهائي عند الحفظ" : "Mark as final on save");
+            }
+            if root.protecting: Label {
+                font-size: 13px; color: Tokens.ink-body;
+                text: Tokens.rtl ? "أكّد كلمة المرور في الحقل الثاني ثم احفظ بصيغة PPTX. يتوقف الاسترداد التلقائي للملفات المشفّرة." : "Confirm the password in the second field, then save as PPTX. Automatic recovery is paused for encrypted files.";
+            }
+            Label { text: root.warning; color: Tokens.err-ink; accessible-live-region: polite; }
+            Strip {
+                height: 32px; gap: 8px;
+                submit := Tool {
+                    primary: true;
+                    label: root.comparing ? (Tokens.rtl ? "مقارنة" : "Compare")
+                        : root.protecting ? (Tokens.rtl ? "تطبيق" : "Apply")
+                        : root.editing ? (Tokens.rtl ? "تمكين التحرير" : "Enable editing") : (Tokens.rtl ? "فتح" : "Open");
+                    trigger => { root.send(); }
+                }
+                cancel := Tool { label: Tokens.rtl ? "إلغاء" : "Cancel"; trigger => { root.dismiss(); } }
+            }
+        }
+    }
+}
+
+export component Differences inherits FocusScope {
+    in property <[string]> entries;
+    in property <int> active;
+    callback choose(int);
+    changed active => {
+        let top = root.active * 32px;
+        if top + summary.content-y < 0px { summary.content-y = -top; }
+        if top + 32px + summary.content-y > summary.height { summary.content-y = summary.height - top - 32px; }
+    }
+    in property <string> detail;
+    in property <bool> pending;
+    in property <bool> back;
+    in property <bool> forward;
+    callback step(string) -> bool;
+    callback dismiss();
+    private property <string> warning;
+    function run(action: string) {
+        root.warning = root.step(action) ? "" : Tokens.rtl ? "تعذّر تطبيق التغيير." : "Could not apply this change.";
+        if !root.pending { close.take-focus(); }
+    }
+    init => { if root.pending { previous.take-focus(); } else { close.take-focus(); } }
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { root.dismiss(); return accept; }
+        if e.text == Key.UpArrow || e.text == Key.DownArrow { root.run(e.text == Key.UpArrow ? "previous" : "next"); return accept; }
+        if (e.modifiers.control || e.modifiers.meta) && (e.text == "z" || e.text == "y") {
+            root.run(e.text == "y" || e.modifiers.shift ? "redo" : "undo"); return accept;
+        }
+        if e.text == Key.Tab || e.text == Key.Backtab {
+            let backwards = e.modifiers.shift || e.text == Key.Backtab;
+            if backwards && (root.pending ? previous.focused : root.back ? undo.focused : root.forward ? redo.focused : close.focused) { close.take-focus(); return accept; }
+            if !backwards && close.focused {
+                if root.pending { previous.take-focus(); } else if root.back { undo.take-focus(); } else if root.forward { redo.take-focus(); }
+                return accept;
+            }
+        }
+        return reject;
+    }
+    Rectangle { background: Tokens.scrim; TouchArea {} }
+    Rectangle {
+        width: min(580px, root.width - 32px); height: min(514px, root.height - 32px);
+        background: Tokens.popover; border-radius: 10px;
+        border-width: 1px; border-color: Tokens.border-strong;
+        accessible-role: groupbox; accessible-label: title.text;
+        VerticalLayout {
+            padding: 20px; spacing: 10px;
+            title := Label { font-size: 17px; font-weight: 600; text: Tokens.rtl ? "مراجعة التغييرات" : "Review changes"; }
+            summary := ListView {
+                visible: root.pending;
+                height: min(128px, root.height * 0.24);
+                for item[i] in root.entries: Rectangle {
+                    height: 32px;
+                    background: i == root.active ? Tokens.accent-soft : Tokens.panel;
+                    accessible-role: button;
+                    accessible-label: item;
+                    accessible-action-default => { root.choose(i); }
+                    Text {
+                        x: 8px; width: parent.width - 16px; color: Tokens.ink;
+                        horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+                        text: item; overflow: elide;
+                    }
+                    TouchArea { clicked => { root.choose(i); } }
+                }
+            }
+            list := ScrollView {
+                vertical-stretch: 1; content-width: self.visible-width; content-height: change.preferred-height;
+                change := Label { width: list.visible-width; text: root.detail; accessible-live-region: polite; }
+            }
+            Label { text: root.warning; color: Tokens.err-ink; accessible-live-region: polite; }
+            Strip {
+                height: 32px; gap: 8px;
+                previous := Tool { enabled: root.pending; label: Tokens.rtl ? "السابق" : "Previous"; details: root.detail; trigger => { root.run("previous"); } }
+                Tool { enabled: root.pending; label: Tokens.rtl ? "التالي" : "Next"; trigger => { root.run("next"); } }
+                Tool { enabled: root.pending; primary: true; label: Tokens.rtl ? "قبول" : "Accept"; trigger => { root.run("accept"); } }
+                Tool { enabled: root.pending; label: Tokens.rtl ? "رفض" : "Reject"; trigger => { root.run("reject"); } }
+            }
+            Strip {
+                height: 32px; gap: 8px;
+                undo := Tool { enabled: root.back; label: Tokens.rtl ? "تراجع" : "Undo"; trigger => { root.run("undo"); } }
+                redo := Tool { enabled: root.forward; label: Tokens.rtl ? "إعادة" : "Redo"; trigger => { root.run("redo"); } }
+                close := Tool { label: Tokens.rtl ? "إغلاق" : "Close"; trigger => { root.dismiss(); } }
+            }
+        }
+    }
+}

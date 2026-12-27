@@ -47,7 +47,8 @@ pub fn start_window(
     let ui = match file {
         // Read it before the window takes `updates`.
         Some(file) => match read(&file) {
-            Ok((deck, document)) => open_deck_with(deck, Some(file), document, updates)?,
+            Ok((Some(deck), document)) => open_deck_with(deck, Some(file), document, updates)?,
+            Ok((None, document)) => crate::editor::locked_file(file, document, updates)?,
             Err(error) if picture => return Err(error),
             Err(error) => {
                 tracing::warn!(%error, "could not read the presentation");
@@ -95,7 +96,8 @@ fn bring_back(
     }
     // Read it before the window takes `updates`.
     let ui = match read(&path) {
-        Ok((deck, document)) => {
+        Ok((None, document)) => crate::editor::locked_file(path, document, updates)?,
+        Ok((Some(deck), document)) => {
             let ui = open_deck_with(deck, Some(path), document, updates)?;
             if let Some(view) = view {
                 restore(&ui, view);
@@ -130,18 +132,21 @@ fn name(path: &Path) -> slint::SharedString {
 }
 
 /// The presentation, and the bytes that Ctrl+S compares with the file.
-fn read(path: &Path) -> Result<(shara2e7_core::Deck, Document)> {
+fn read(path: &Path) -> Result<(Option<shara2e7_core::Deck>, Document)> {
     restore_missing(path);
     let mut data = vec![];
     File::open(path)?
         .take(shara2e7_core::MAX_INPUT as u64 + 1)
         .read_to_end(&mut data)?;
+    if shara2e7_core::protection::encrypted(&data) {
+        return Ok((None, Document::from_input(path, data)));
+    }
     let deck = shara2e7_core::open(&data)?;
     anyhow::ensure!(
         !deck.is_empty() && deck.slide(0).is_some(),
         "empty presentation"
     );
-    Ok((deck, Document::from_input(path, data)))
+    Ok((Some(deck), Document::from_input(path, data)))
 }
 
 /// The slide, zoom and scroll of the window. Language and theme are in the

@@ -477,6 +477,8 @@ fn ribbon_preserves_quick_commands() {
         (143, "Text language: English (UK)"),
         (144, "Text language: Arabic"),
         (145, "Check or skip the spelling of the selected text"),
+        (950, "Protect presentation"),
+        (951, "Compare presentations"),
         (49, "About Shara2e7"),
         (921, "Normal"),
         (922, "Slide Sorter"),
@@ -498,7 +500,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 238);
+        assert_eq!(after.len(), 240);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

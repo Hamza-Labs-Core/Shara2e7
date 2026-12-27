@@ -3,7 +3,7 @@ use super::*;
 use shara2e7_core::edit::{Arrived, Design};
 use std::io::Read;
 
-fn read(path: &str) -> Result<Vec<u8>> {
+pub(super) fn read(path: &str) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     let limit = 32 * 1024 * 1024;
     ensure!(file.metadata()?.is_file(), "expected file");
