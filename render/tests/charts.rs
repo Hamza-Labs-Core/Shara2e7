@@ -2,6 +2,22 @@
 use shara2e7_core::chart::{Chart, Kind};
 use shara2e7_render::{render, thumbnail};
 
+fn preview(c: &Chart) -> shara2e7_core::Slide {
+    #[cfg(not(feature = "bundled-fonts"))]
+    {
+        static FONT: std::sync::Once = std::sync::Once::new();
+        FONT.call_once(|| {
+            let bytes = include_bytes!("../../core/tests/fixtures/test-ink.ttf");
+            shara2e7_render::FontRegistry::default()
+                .register("Carlito", 400, false, bytes, 0)
+                .unwrap();
+        });
+    }
+    let slide = c.preview().unwrap();
+    assert!(!slide.truncated);
+    slide
+}
+
 #[test]
 fn chart_marks_survive_thumbnail_scaling_and_rtl_changes_order() {
     for kind in [
@@ -17,7 +33,7 @@ fn chart_marks_survive_thumbnail_scaling_and_rtl_changes_order() {
         c.kind = kind;
         c.legend = false;
         c.title.clear();
-        let slide = c.preview().unwrap();
+        let slide = preview(&c);
         let pix = thumbnail(&slide).unwrap();
         assert!(
             pix.data()
@@ -30,22 +46,37 @@ fn chart_marks_survive_thumbnail_scaling_and_rtl_changes_order() {
         if !matches!(kind, Kind::Pie | Kind::Doughnut) {
             let before = render(&slide, 640).unwrap();
             c.rtl = true;
-            assert_ne!(
-                before.data(),
-                render(&c.preview().unwrap(), 640).unwrap().data()
-            )
+            assert_ne!(before.data(), render(&preview(&c), 640).unwrap().data())
         }
     }
 }
 #[test]
-fn arabic_is_shaped_and_data_labels_are_text() {
+fn arabic_title_and_labels_are_slide_text() {
     let mut c = Chart::starter(true);
-    let page = c.preview().unwrap();
+    let page = preview(&c);
+    assert!(
+        page.paragraphs
+            .iter()
+            .any(|p| p.rtl && p.text == "المبيعات")
+    );
+    c.labels = true;
+    let labelled = preview(&c);
+    let added = labelled.paragraphs.len() - page.paragraphs.len();
+    assert_eq!(added, c.categories.len() * c.series.len());
+}
+
+// The runtime test font has just one glyph, U+0049. Exercise Arabic
+// outlines with the bundled faces and the runtime registration path with I.
+#[test]
+fn title_has_drawable_glyphs() {
+    let mut c = Chart::starter(true);
+    if !cfg!(feature = "bundled-fonts") {
+        c.title = "I".into();
+    }
+    let page = preview(&c);
     assert!(
         page.runs
             .iter()
-            .any(|run| run.line.text.contains("المبيعات") && !run.line.glyphs.is_empty())
+            .any(|run| run.line.text == c.title && !run.line.glyphs.is_empty())
     );
-    c.labels = true;
-    assert!(c.preview().unwrap().runs.len() > page.runs.len());
 }

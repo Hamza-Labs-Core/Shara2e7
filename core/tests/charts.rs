@@ -7,7 +7,17 @@ use shara2e7_core::{
     write::{write_odp_bytes, write_pptx_bytes},
 };
 use std::io::{Cursor, Read};
+
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+
 fn deck(chart: Chart) -> (DeckSession, u64) {
+    // Both writers reopen and lay out every label before accepting a save.
+    #[cfg(not(feature = "bundled-fonts"))]
+    {
+        static FONT: std::sync::Once = std::sync::Once::new();
+        FONT.call_once(common::register_test_font);
+    }
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
     let id = deck
         .add_element(
