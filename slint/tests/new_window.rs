@@ -322,7 +322,11 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
 
         let file = if rtl { "ملف" } else { "File" };
         assert_eq!(ui.get_file_command_count(), 16);
-        assert_eq!(ui.get_palette().row_count(), 209);
+        let palette = ui.get_palette();
+        assert_eq!(palette.row_count(), 209);
+        let ids: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
+        assert_eq!(ids.len(), palette.row_count());
+        assert!((212..=215).all(|id| ids.contains(&id)));
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.

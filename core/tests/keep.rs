@@ -230,6 +230,10 @@ fn objects_are_known_for_what_they_are() {
             .elements
             .iter()
             .map(|el| match &el.kind {
+                ElementKind::Shape {
+                    shape: ShapeKind::Custom(_),
+                    ..
+                } => "Custom".into(),
                 ElementKind::Shape { shape, .. } => format!("{shape:?}"),
                 ElementKind::Table { .. } => "Table".into(),
                 ElementKind::Image { .. } => "Image".into(),
@@ -243,7 +247,7 @@ fn objects_are_known_for_what_they_are() {
     assert_eq!(kinds("gradient"), ["Rect"]);
     assert_eq!(
         kinds("other outlines"),
-        ["Ready(star5 25000 105146 110557)", "Other"]
+        ["Ready(star5 25000 105146 110557)", "Custom"]
     );
     assert_eq!(kinds("merged table"), ["Table"]);
     assert_eq!(kinds("connector and style"), ["Rect", "Rect", "Connector"]);

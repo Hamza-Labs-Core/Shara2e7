@@ -115,3 +115,15 @@ Open **File** and choose **Turn presentation right to left (RTL)** or **Turn pre
 To change only the current slide or selected slides, select their thumbnails. Press <kbd>Ctrl+K</kbd>, type **Turn selected slides**, choose the direction with the arrow keys and press <kbd>Enter</kbd>.
 
 Objects exchange sides, arrows reverse, and pictures and logos move without flipping. Text and lists change direction, centered and justified text keep their alignment, and table columns read from the new side. Repeating the same direction keeps positions in place. Press <kbd>Ctrl+Z</kbd> once to undo the conversion or <kbd>Ctrl+Y</kbd> to redo it.
+
+## Edit a slide master and its layouts
+
+Open **New slide layout** and choose **Slide Master**. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
+
+- Select a master to change shared artwork or a layout to change only slides using that layout. Enter a name and choose **New master**, **New layout**, **Rename** or **Duplicate**. A master copy includes its layouts.
+- Choose **New object**, select a placeholder or shape, and enter its left edge, top edge, width and height in pixels. Set the six-digit colour and font size, then choose **Add object**. **Two content** divides the box into columns. **Comparison** adds headings too. Select an existing object and choose **Update** or **Remove** to change it.
+- Enter a full picture path and choose **Add logo** to repeat an image. **Set background** uses the colour field. Individual slide formatting can override a design.
+- Choose **Mirror for RTL** on a layout to create a copy with reflected placeholders and right-to-left paragraphs. **Apply to slide** links the current slide to the layout. To start with its placeholders, close Master View and choose **Add slide with this layout** in **New slide layout**.
+- Reassign slides before deleting their layout or master. Each master needs at least one layout. Use **Undo** or **Redo** to reverse or repeat a change, then **Close Master View** to return to the slide.
+
+PowerPoint saves masters and layouts separately. OpenDocument uses a master page for each layout. Other editors may discard the extra information that groups those pages under one master.

@@ -451,3 +451,30 @@ fn deck_direction_survives_both_formats_and_imported_table_edits() {
         assert!((copy.slides()[0].elements[0].bounds.x - 30.).abs() < 0.1);
     }
 }
+
+#[test]
+fn turning_custom_paths_preserves_mirrored_anchors_in_both_formats() {
+    let mut s = blank();
+    let mut path = shara2e7_core::edit::paths::Outline::default();
+    let anchors = [[40., 60.], [130., 90.], [70., 150.]];
+    for point in anchors {
+        assert!(path.add(point));
+    }
+    s.draw_path(0, path, false).unwrap();
+    s.turn_slides(&[0], true).unwrap();
+    for bytes in [
+        write_pptx_bytes(&s).unwrap(),
+        shara2e7_core::write::write_odp_bytes(&s, None).unwrap(),
+    ] {
+        let mut reopened = read(&bytes);
+        for rtl in [true, false] {
+            reopened.turn_slides(&[0], rtl).unwrap();
+            let outline = reopened.slides()[0].elements[0].points().unwrap();
+            assert_eq!(outline.anchors().count(), anchors.len());
+            for ([x, y], [u, v]) in anchors.into_iter().zip(outline.anchors()) {
+                let expected = if rtl { s.width() - x } else { x };
+                assert!((u - expected).abs() < 0.02 && (v - y).abs() < 0.02);
+            }
+        }
+    }
+}
