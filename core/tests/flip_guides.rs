@@ -571,6 +571,7 @@ fn turning_a_slide_mirrors_motion_paths_and_new_transitions() {
     let moves = Effect {
         target: id,
         kind: 5,
+        phase: 1,
         ms: 400,
         path: Effect::PATHS[0].into(),
         ..Default::default()
