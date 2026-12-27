@@ -22,6 +22,8 @@ export { Spelling, SpellingState } from "spelling.slint";
 export { NoteRow, SectionHeader, SectionAction, ShowOptions, EditorWindow, PictureAction, Command, Selection, Kept, Snap, TableLine, Paint, Geometry, FoundMark } from "editor.slint";
 export { GuideLine, Measure } from "guides.slint";
 
+import { ShowView, ShowTile, ShowSurface } from "show.slint";
+export { ShowView, ShowTile }
 export component Audience inherits Window {
     title: "شرائح";
     default-font-family: Tokens.font;
@@ -36,18 +38,23 @@ export component Audience inherits Window {
     forward-focus: input;
     preferred-width: 720px;
     preferred-height: 405px;
-    Image { width: 100%; height: 100%; source: root.frame; image-fit: contain; }
-    callback show-action(int, float, float) -> bool;
-    in property <string> action-label;
-    Rectangle { visible: root.action-label != ""; background: black; height: 32px; Text { text: root.action-label; accessible-live-region: polite; color: white; } }
-    TouchArea {
-        property <length> fw: min(root.width, root.height * root.frame.width / max(1, root.frame.height));
-        property <length> fh: min(root.height, root.width * root.frame.height / max(1, root.frame.width));
-        clicked => {
+    in property <ShowView> show-view;
+    callback show-key(string) -> bool;
+    callback show-point(int, float, float);
+    callback show-pick(int);
+    ShowSurface {
+        frame: root.frame; view: root.show-view;
+        point(k, x, y) => { root.show-point(k, x, y); }
+        pick(i) => { root.show-pick(i); }
+        activate(x, y) => {
             input.focus();
-            if !root.show-action(2, (self.mouse-x - (root.width - self.fw) / 2) / self.fw, (self.mouse-y - (root.height - self.fh) / 2) / self.fh) { root.step(2); }
+            if !root.show-action(2, x, y) { root.step(2); }
         }
     }
+    callback show-action(int, float, float) -> bool;
+    in property <string> action-label;
+    Rectangle { visible: root.action-label != "" && root.show-view.blank == 0; background: black; height: 32px; Text { text: root.action-label; accessible-live-region: polite; color: white; } }
+    Text { text: root.show-view.status; color: transparent; accessible-live-region: polite; accessible-label: self.text; }
     input := FocusScope {
         key-pressed(event) => {
             if root.rehearsing && !event.repeat {
@@ -55,12 +62,16 @@ export component Audience inherits Window {
                 if event.text == "r" || event.text == "R" { root.rehearsal(1); return accept; }
                 if event.text == "s" || event.text == "S" { root.rehearsal(2); return accept; }
             }
+            if root.show-key(event.text) { return accept; }
+            if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                root.step((event.text == Key.RightArrow) != root.show-view.rtl ? 1 : -1); return accept;
+            }
             if event.text == Key.Tab && root.show-action(event.modifiers.shift ? -1 : 1, 0, 0) { return accept; }
             if event.text == Key.Return && root.show-action(0, 0, 0) { return accept; }
             if (event.text == Key.Home || event.text == Key.End) { root.boundary(event.text == Key.End); return accept; }
             if (event.text == Key.Escape || event.text == Key.F5) { root.finish(); return accept; }
-            if (event.text == Key.RightArrow || event.text == Key.PageDown || event.text == Key.DownArrow || event.text == "n" || event.text == "N" || event.text == Key.Return || event.text == " ") { root.step(1); return accept; }
-            if (event.text == Key.LeftArrow || event.text == Key.PageUp || event.text == Key.UpArrow || event.text == "p" || event.text == "P") { root.step(-1); return accept; }
+            if (event.text == Key.PageDown || event.text == Key.DownArrow || event.text == "n" || event.text == "N" || event.text == Key.Return || event.text == " ") { root.step(1); return accept; }
+            if (event.text == Key.PageUp || event.text == Key.UpArrow || event.text == "p" || event.text == "P") { root.step(-1); return accept; }
             return reject;
         }
     }
