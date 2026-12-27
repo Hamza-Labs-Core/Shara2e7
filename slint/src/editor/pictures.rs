@@ -19,6 +19,7 @@ pub(super) enum Reduction {
         bytes: Vec<u8>,
         opacity: u8,
         tiled: bool,
+        background: i32,
     },
     Clipboard(usize, usize, Vec<u8>),
 }
@@ -151,9 +152,39 @@ pub(super) fn insert_files(ui: &EditorWindow, state: &SharedState, files: &[Path
     use_files(ui, state, files, false)
 }
 
-fn apply_fill(s: &mut State, bytes: &[u8], opacity: u8, tiled: bool) -> Result<()> {
+fn apply_fill(
+    s: &mut State,
+    bytes: &[u8],
+    opacity: u8,
+    tiled: bool,
+    background: i32,
+) -> Result<()> {
     use shara2e7_core::edit::{Brush, Decoration};
     let picture = Picture::read(bytes)?;
+    if background >= 0 {
+        use shara2e7_core::edit::{Background, PictureMode};
+        let mode = match background {
+            1 => PictureMode::Tile,
+            2 => PictureMode::cover(
+                (picture.width, picture.height),
+                (s.deck.width(), s.deck.height()),
+            ),
+            _ => PictureMode::Stretch,
+        };
+        tracing::info!(slide = s.index, ?mode, opacity, "picture background");
+        s.deck.set_background(
+            s.index,
+            Background::Picture {
+                format: picture.format,
+                bytes: picture.bytes,
+                opacity,
+                mode,
+            },
+            false,
+        )?;
+        s.hint = Some(("تغيّرت صورة الخلفية", "Picture background changed"));
+        return Ok(());
+    }
     s.decorate(Decoration::Fill(Brush::Picture(
         picture.format,
         picture.bytes,
@@ -566,16 +597,18 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 .context("invalid opacity")?;
             let bytes = read(Path::new(path.as_str()))?;
             let tiled = ui.get_fill_tiled();
+            let background = ui.get_background_picture();
             if Picture::needs_reduction(&bytes) {
                 s.reduction = Some(Reduction::Fill {
                     bytes,
                     opacity,
                     tiled,
+                    background,
                 });
                 ui.set_reducing(true);
                 return Ok(());
             }
-            apply_fill(s, &bytes, opacity, tiled)
+            apply_fill(s, &bytes, opacity, tiled, background)
         })
     });
     let shared = state.clone();
@@ -614,9 +647,12 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 bytes,
                 opacity,
                 tiled,
+                background,
             } => {
                 if yes {
-                    change(&ui, &shared, |s| apply_fill(s, &bytes, opacity, tiled));
+                    change(&ui, &shared, |s| {
+                        apply_fill(s, &bytes, opacity, tiled, background)
+                    });
                 }
             }
             Reduction::Clipboard(w, h, rgba) => {

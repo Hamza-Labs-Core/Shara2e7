@@ -98,6 +98,8 @@ pub(crate) struct SlideOrigin {
     pub(crate) path: String,
     pub(crate) hidden: bool,
     pub(crate) background: [u8; 4],
+    pub(crate) background_fill: Option<crate::edit::Background>,
+    pub(crate) hide_master_graphics: bool,
     pub(crate) notes: String,
     /// The languages of the notes.
     pub(crate) languages: Languages,
