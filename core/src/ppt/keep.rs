@@ -799,6 +799,7 @@ impl PptxSource {
             skip_title: false,
             id: 0,
             opened: None,
+            motion: Default::default(),
             advance_ms: crate::keep::show::advance(slide),
             fade: crate::loss::plain_fade(slide.child("transition")),
             hidden,

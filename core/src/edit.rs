@@ -1260,6 +1260,7 @@ impl SlideElement {
     }
 }
 
+pub use crate::keep::show::{Effect, Motion, Transition};
 mod background;
 pub use background::{Background, PictureMode};
 
@@ -1272,6 +1273,7 @@ pub struct EditableSlide {
     pub(crate) skip_title: bool,
     /// A simple fade has no references to shapes, media or other slides.
     pub fade: bool,
+    pub motion: Motion,
     pub advance_ms: Option<u32>,
     pub id: u64,
     /// The slide of the opened file this one came from, also as a copy.
@@ -1322,6 +1324,7 @@ impl EditableSlide {
 
     fn approx_snapshot_bytes(&self) -> usize {
         64 + self.notes.len()
+            + std::mem::size_of_val(self.motion.effects.as_slice())
             + match &self.background_fill {
                 Some(Background::Linear { stops, .. }) => std::mem::size_of_val(stops.as_slice()),
                 _ => 0,
@@ -1631,6 +1634,8 @@ impl DeckSession {
                 new.layout_rtl = opened.slide.layout_rtl;
                 new.title_layout = opened.slide.title_layout;
                 new.fade = opened.slide.fade;
+                new.motion = deck.motion(i);
+                new.motion.bind(&opened.slide.elements);
                 new.advance_ms = opened.slide.advance_ms;
                 new.background = opened.slide.background;
                 new.background_fill = opened.slide.background_fill;
@@ -1666,6 +1671,7 @@ impl DeckSession {
                 session.slides[i].layout_rtl = source.layout_rtl;
                 session.slides[i].title_layout = source.title_layout;
                 session.slides[i].fade = source.fade;
+                session.slides[i].motion = source.motion;
                 session.slides[i].advance_ms = source.advance_ms;
                 session.set_slide_background(i, source.background)?;
                 session.slides[i].background_fill = source.background_fill;
@@ -2068,6 +2074,11 @@ impl DeckSession {
             el.id = new;
         }
         ready::remap(&mut copy.elements, &ids);
+        for effect in &mut copy.motion.effects {
+            if let Some(id) = ids.get(&effect.target) {
+                effect.target = *id;
+            }
+        }
         self.renew_groups(&mut copy.elements);
         let insert_at = index + 1;
         self.slides.insert(insert_at, copy);
@@ -2253,6 +2264,51 @@ impl DeckSession {
         Ok(())
     }
 
+    pub fn set_transition(
+        &mut self,
+        index: usize,
+        transition: Transition,
+        all: bool,
+    ) -> Result<()> {
+        ensure!(
+            index < self.slides.len() && transition.valid(),
+            "invalid transition"
+        );
+        let range = if all {
+            0..self.slides.len()
+        } else {
+            index..index + 1
+        };
+        if !self.slides[range.clone()]
+            .iter()
+            .any(|s| s.motion.transition != transition || s.fade)
+        {
+            return Ok(());
+        }
+        self.push_undo();
+        for slide in &mut self.slides[range] {
+            slide.fade = false;
+            slide.motion.transition = transition;
+            slide.motion.changed_transition = true;
+        }
+        Ok(())
+    }
+    pub fn set_effects(&mut self, index: usize, effects: Vec<Effect>) -> Result<()> {
+        let slide = self.slides.get(index).context("missing slide")?;
+        ensure!(
+            effects.len() <= 1024
+                && effects
+                    .iter()
+                    .all(|e| e.valid() && slide.elements.iter().any(|el| el.id == e.target)),
+            "invalid animation"
+        );
+        if slide.motion.effects != effects {
+            self.push_undo();
+            self.slides[index].motion.effects = effects;
+            self.slides[index].motion.changed_effects = true;
+        }
+        Ok(())
+    }
     pub fn set_slide_hidden(&mut self, index: usize, hidden: bool) -> Result<()> {
         ensure!(index < self.slides.len(), "slide index out of range");
         if self.slides[index].hidden == hidden {
@@ -2998,6 +3054,7 @@ impl DeckSession {
             title_layout: layout == SlideLayoutKind::Title,
             layout_rtl: Some(rtl),
             skip_title: false,
+            motion: Default::default(),
             advance_ms: None,
             fade: false,
             id: slide_id,

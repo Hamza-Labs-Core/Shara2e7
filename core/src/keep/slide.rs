@@ -787,14 +787,8 @@ impl<'a> Writer<'a, '_> {
             s.push_str(&piece.xml);
         }
         s.push_str("</p:spTree></p:cSld>");
-        if let Some(ms) = slide.advance_ms {
-            let effect = if slide.fade { "<p:fade/>" } else { "" };
-            s.push_str(&format!(
-                r#"<p:transition advTm="{ms}">{effect}</p:transition>"#
-            ));
-        } else if slide.fade {
-            s.push_str("<p:transition><p:fade/></p:transition>");
-        }
+        s.push_str(&super::show::transition_xml(slide));
+        s.push_str(&super::show::effects_xml(slide, &self.numbers));
         // Paragraphs and tables already convey most slide directions.
         // A picture-only RTL slide, for example, needs the extension.
         if let Some(rtl) = slide.layout_rtl
@@ -838,34 +832,7 @@ impl<'a> Writer<'a, '_> {
         if !self.names.contains_key(&Some("p".into())) {
             patch.declare(root, Some("p"), NS_P);
         }
-        super::show::timing(&mut patch, root, slide.advance_ms);
-        if let Some(rtl) = slide.layout_rtl
-            && Some(rtl) != super::layout_direction(root)
-        {
-            let list = root.child("extLst");
-            if let Some(marker) = list
-                .children()
-                .flat_map(|ext| ext.children())
-                .find(|n| n.has_tag_name((super::DIRECTION_NS, "layoutDirection")))
-            {
-                if rtl != slide.content_rtl() {
-                    patch.attr(marker, "rtl", Some(if rtl { "1" } else { "0" }));
-                } else if list.children().filter(Node::is_element).count() == 1 {
-                    patch.remove(list);
-                } else if let Some(ext) = marker.parent() {
-                    patch.remove(ext);
-                }
-            } else if rtl != slide.content_rtl() {
-                if list.is_element() {
-                    patch.append(list, &direction_extension(rtl));
-                } else {
-                    patch.append(
-                        root,
-                        &format!("<p:extLst>{}</p:extLst>", direction_extension(rtl)),
-                    );
-                }
-            }
-        }
+
         if slide.hidden != origin.hidden {
             patch.attr(root, "show", slide.hidden.then_some("0"));
         }
@@ -926,6 +893,34 @@ impl<'a> Writer<'a, '_> {
             }
             if !self.names.contains_key(&Some("a".into())) {
                 patch.declare(root, Some("a"), NS_A);
+            }
+        }
+        super::show::patch_motion(&mut patch, root, slide, &self.numbers);
+        if let Some(rtl) = slide.layout_rtl
+            && Some(rtl) != super::layout_direction(root)
+        {
+            let list = root.child("extLst");
+            if let Some(marker) = list
+                .children()
+                .flat_map(|ext| ext.children())
+                .find(|n| n.has_tag_name((super::DIRECTION_NS, "layoutDirection")))
+            {
+                if rtl != slide.content_rtl() {
+                    patch.attr(marker, "rtl", Some(if rtl { "1" } else { "0" }));
+                } else if list.children().filter(Node::is_element).count() == 1 {
+                    patch.remove(list);
+                } else if let Some(ext) = marker.parent() {
+                    patch.remove(ext);
+                }
+            } else if rtl != slide.content_rtl() {
+                if list.is_element() {
+                    patch.append(list, &direction_extension(rtl));
+                } else {
+                    patch.append(
+                        root,
+                        &format!("<p:extLst>{}</p:extLst>", direction_extension(rtl)),
+                    );
+                }
             }
         }
         Ok(patch.finish(0..text.len()))

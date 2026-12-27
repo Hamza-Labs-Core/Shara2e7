@@ -124,6 +124,8 @@ To change only the current slide or selected slides, select their thumbnails. Pr
 
 Objects exchange sides, arrows reverse, and pictures and logos move without flipping. Text and lists change direction, centered and justified text keep their alignment, and table columns read from the new side. Repeating the same direction keeps positions in place. Press <kbd>Ctrl+Z</kbd> once to undo the conversion or <kbd>Ctrl+Y</kbd> to redo it.
 
+Turning a slide reverses horizontal push and wipe transitions. Vertical transitions and the order and timing of object animations stay the same.
+
 ## Add or edit a link
 
 Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With only a text caret or nothing selected, <kbd>Ctrl+K</kbd> opens the command field.

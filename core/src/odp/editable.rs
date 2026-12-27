@@ -388,6 +388,9 @@ impl OdpSource {
         } else {
             page
         };
+        let style = lookup.get(page, "transition-style");
+        slide.motion.transition =
+            crate::edit::Transition::from_odp(style, lookup.get(page, "transition-speed"));
         slide.background_fill = lookup.background(bg, &self.parts, Some(media));
         slide.inherits_background = slide.background_fill.is_none();
         if let Some(fill) = &slide.background_fill {

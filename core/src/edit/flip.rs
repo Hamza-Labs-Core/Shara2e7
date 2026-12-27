@@ -156,6 +156,9 @@ impl EditableSlide {
     fn turn(&mut self, width: f32, rtl: bool) {
         let mirror = self.reads_rtl() != rtl;
         self.layout_rtl = Some(rtl);
+        if mirror {
+            self.motion.mirror_horizontal();
+        }
         let paragraph = |p: &mut TextParagraph| {
             if mirror || p.rtl != rtl {
                 p.align = match p.align {

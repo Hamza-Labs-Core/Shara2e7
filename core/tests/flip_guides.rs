@@ -506,3 +506,58 @@ fn pptx_only_needs_a_direction_extension_when_content_cannot_convey_it() {
             .ends_with("</p:cSld></p:sld>")
     );
 }
+
+#[test]
+fn turning_a_slide_mirrors_only_horizontal_push_and_wipe() {
+    use shara2e7_core::edit::{Effect, Transition};
+    let mut s = blank();
+    let target = photo(&mut s);
+    let effect = Effect {
+        target,
+        kind: 1,
+        phase: 0,
+        start: 0,
+        ms: 750,
+    };
+    s.set_effects(0, vec![effect]).unwrap();
+    for (kind, direction, expected) in [(2, 0, 1), (3, 1, 0), (2, 2, 2), (3, 3, 3), (4, 0, 0)] {
+        let transition = Transition {
+            kind,
+            direction,
+            ms: 1000,
+        };
+        s.set_transition(0, transition, false).unwrap();
+        s.turn_slides(&[0], true).unwrap();
+        let motion = &s.slides()[0].motion;
+        assert_eq!(
+            motion.transition,
+            Transition {
+                direction: expected,
+                ..transition
+            }
+        );
+        assert_eq!(motion.effects, [effect]);
+        assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
+        if kind == 2 && direction == 0 {
+            let bytes = save(&s, "turned-motion.pptx");
+            let xml = part(&bytes, "ppt/slides/slide1.xml").unwrap();
+            assert!(xml.contains(r#"<p:push dir="r"/>"#));
+            assert!(xml.find("<p:timing>").unwrap() < xml.find("layoutDirection").unwrap());
+            let mut reopened = read(&bytes);
+            assert_eq!(reopened.slides()[0].motion.transition.direction, 1);
+            reopened.turn_slides(&[0], false).unwrap();
+            let bytes = write_pptx_bytes(&reopened).unwrap();
+            assert!(
+                part(&bytes, "ppt/slides/slide1.xml")
+                    .unwrap()
+                    .contains(r#"<p:push dir="l"/>"#)
+            );
+            assert_eq!(read(&bytes).slides()[0].motion.effects.len(), 1);
+        }
+        assert!(s.undo());
+        assert_eq!(s.slides()[0].motion.transition, transition);
+        assert!(s.redo());
+        s.turn_slides(&[0], false).unwrap();
+        assert_eq!(s.slides()[0].motion.transition, transition);
+    }
+}
