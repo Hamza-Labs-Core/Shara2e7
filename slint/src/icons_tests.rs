@@ -213,6 +213,26 @@ fn editor_tooltip_follows_the_pointer() {
     assert_eq!(grid.accessible_checked(), Some(true), "the grid toggles");
 }
 
+#[test]
+fn icon_commands_search_both_languages_and_capture_is_disabled_in_tests() {
+    use slint::Model;
+    let ui = editor_window();
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        for query in ["arrow", "سهم"] {
+            let found = ui.invoke_filter_commands(ui.get_palette(), query.into());
+            assert!(found.iter().any(|item| item.id == 900));
+        }
+        ui.invoke_palette_run(900);
+        assert!(ui.get_selection().library_icon);
+        ui.invoke_palette_run(910);
+        assert!(
+            ui.get_error()
+                .contains(if rtl { "الشاشة" } else { "capture" })
+        );
+    }
+}
+
 // Original command IDs and labels, before the ribbon was split into two rows.
 // Both states must expose the same ordered actions to Ctrl+K.
 #[test]
@@ -363,6 +383,23 @@ fn ribbon_preserves_quick_commands() {
         (200, "Print…"),
         (201, "Save as PDF…"),
         (49, "About Shara2e7"),
+        (900, "Insert icon: Forward arrow"),
+        (901, "Insert icon: Direction sign"),
+        (902, "Insert icon: Check mark"),
+        (903, "Insert icon: Star"),
+        (904, "Insert icon: Heart"),
+        (905, "Insert icon: Home"),
+        (906, "Insert icon: Warning"),
+        (907, "Insert icon: Speech bubble"),
+        (908, "Insert icon: Bar chart"),
+        (909, "Insert icon: Flag"),
+        (910, "Insert screenshot"),
+        (894, "Photo album: 1 per slide"),
+        (895, "Photo album: 2 per slide"),
+        (896, "Photo album: 4 per slide"),
+        (897, "Photo album: 1 per slide with captions"),
+        (898, "Photo album: 2 per slide with captions"),
+        (899, "Photo album: 4 per slide with captions"),
         (50, "Insert picture"),
         (51, "Replace picture"),
         (52, "Crop picture"),

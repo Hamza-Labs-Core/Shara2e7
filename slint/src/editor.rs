@@ -451,6 +451,10 @@ impl State {
                     s.sepia = matches!(effects.recolor, Recolor::Duotone(..));
                     s.clear_background = effects.background.is_some();
                     s.picture = true;
+                    if let Some(rgb) = el.kind.icon_color() {
+                        s.library_icon = true;
+                        s.fill = color(rgb);
+                    }
                     s.locked = *lock_ratio;
                     let flip = el.flip;
                     s.picture_key = format!(
@@ -924,6 +928,15 @@ impl State {
         let value = rgba(c);
         if kind == Paint::Background {
             return self.deck.set_slide_background(self.index, value);
+        }
+        if kind == Paint::Fill
+            && self
+                .element()
+                .is_ok_and(|el| el.kind.icon_color().is_some())
+        {
+            let id = self.element()?.id;
+            let [r, g, b, _] = value;
+            return self.deck.color_icon(self.index, id, [r, g, b]);
         }
         let next = (c.alpha() != 0).then_some(value);
         if kind == Paint::Fill {

@@ -466,6 +466,8 @@ impl OdpSource {
                     image(ImageFormat::Png, png.into())
                 };
                 slide.elements.push(SlideElement {
+                    starter: None,
+                    title: false,
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {

@@ -89,6 +89,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         }
         let mut inserted = 0;
         let ok = update(&ui, &state, true, |s| {
+            if (8..=13).contains(&mode) {
+                let start = s.deck.slide_count();
+                let count = pictures::album(&mut s.deck, &input, mode, ui.get_ui_rtl())?;
+                s.mark_slides(start, count);
+                inserted = count as i32;
+                return Ok(());
+            }
             let count = if mode == 7 {
                 let path = input.trim().trim_matches('"');
                 let bytes = read(path)?;
