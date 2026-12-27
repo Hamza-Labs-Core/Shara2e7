@@ -518,8 +518,9 @@ fn turning_a_slide_mirrors_only_horizontal_push_and_wipe() {
         phase: 0,
         start: 0,
         ms: 750,
+        ..Default::default()
     };
-    s.set_effects(0, vec![effect]).unwrap();
+    s.set_effects(0, vec![effect.clone()]).unwrap();
     for (kind, direction, expected) in [(2, 0, 1), (3, 1, 0), (2, 2, 2), (3, 3, 3), (4, 0, 0)] {
         let transition = Transition {
             kind,
@@ -536,7 +537,7 @@ fn turning_a_slide_mirrors_only_horizontal_push_and_wipe() {
                 ..transition
             }
         );
-        assert_eq!(motion.effects, [effect]);
+        assert_eq!(motion.effects, std::slice::from_ref(&effect));
         assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
         if kind == 2 && direction == 0 {
             let bytes = save(&s, "turned-motion.pptx");
