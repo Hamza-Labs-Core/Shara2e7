@@ -761,7 +761,13 @@ pub(crate) fn append_element_xml(
             let ready = shape.ready().or_else(|| Ready::find("rect"));
             let outline = ready.context("unknown shape")?.xml();
             let placeholder = el.footer.map_or_else(
-                || "<p:nvPr/>".to_owned(),
+                || {
+                    if el.title {
+                        r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#.to_owned()
+                    } else {
+                        "<p:nvPr/>".to_owned()
+                    }
+                },
                 |slot| format!(r#"<p:nvPr><p:ph type="{}"/></p:nvPr>"#, slot.xml()),
             );
             let _ = write!(

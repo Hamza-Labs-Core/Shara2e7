@@ -308,3 +308,13 @@ Select a shape or connector, open the side pane and expand **Fill and line style
 - **Gradient** runs from the first color to the second. Zero degrees goes from left to right and 90° goes down, including in Arabic. Use **Change angle only** to keep all stops in an existing linear gradient. **Pattern** uses the first color for the marks and the second for the background.
 - For **Picture fill**, set opacity, choose **Stretch** or **Tile**, apply and choose an image or enter its path. The picture is embedded. **Change opacity only** keeps the current picture and crop. Choose **Solid fill** or **No color** to replace it.
 - **Apply line color** uses the first color. Set width in points, dash style, cap, join and line kind separately. **Line start** and **Line end** set independent ends on an open line. Choose **None** to remove one. Save as PowerPoint to keep the values.
+
+## Check a deck for screen readers
+
+Open **Spelling and language → Check accessibility**, or press **Ctrl+K** and search for **Check accessibility**. Up and Down select a finding and take you to its slide and object. A screen reader announces your position and the issue. Use Tab or Shift+Tab to reach a control, Enter to apply a change and Esc to return to the slide.
+
+- Enter a short slide title or describe what a picture or shape communicates. For example, “Sales doubled in May” tells listeners more than “Chart”. Check the placement of a new title after closing the dialog.
+- For a table, confirm that the first row labels the columns before marking it as a header. For Arabic text, the fix sets the affected paragraphs to right-to-left and marks Arabic runs with the Arabic language.
+- The contrast fix switches hard-to-read text to black or white based on the fill, slide color or highlight. Check text over photos, gradients and overlapping objects yourself.
+
+Choose **Reading order** to review the current slide, or open it directly with **Ctrl+K**. Check for a title read late or a jump back up the slide. These are suggestions. Use Up and Down to select an object, then **Ctrl+Up** or **Ctrl+Down** to move it earlier or later. This also changes which overlapping object appears on top. Use **Undo** or **Redo** to check the effect. Saving as PowerPoint keeps the order and descriptions.

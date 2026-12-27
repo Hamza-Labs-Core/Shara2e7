@@ -631,6 +631,12 @@ impl Scan<'_> {
                 return;
             }
             "ph" if crate::edit::footer::Slot::read(n.a("type")).is_some() => return,
+            // Editable shapes keep their title role even when we rebuild the slide.
+            "ph" if matches!(n.a("type"), "title" | "ctrTitle")
+                && n.ancestors().nth(2).is_some_and(|nv| nv.tag() == "nvSpPr") =>
+            {
+                return;
+            }
             "ph" => {
                 self.lost(Placeholders);
                 if n.a("type") == "hdr" {

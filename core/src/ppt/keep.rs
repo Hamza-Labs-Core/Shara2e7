@@ -323,6 +323,10 @@ impl<'a> Reader<'a> {
             .into_iter()
             .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
         self.elements.push(SlideElement {
+            title: chain
+                .0
+                .iter()
+                .any(|shape| matches!(ph(*shape).a("type"), "title" | "ctrTitle")),
             info: crate::edit::ObjectInfo::for_element(n, &kind),
             group_info: crate::edit::ObjectInfo::parents(n, groups, self.elements.last()),
             footer,

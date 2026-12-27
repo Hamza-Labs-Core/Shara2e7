@@ -22,6 +22,7 @@ use std::{
     rc::Rc,
 };
 
+mod accessibility;
 mod appearance;
 mod case;
 mod cells;
@@ -108,6 +109,7 @@ struct State {
     /// What an edit that was made has to say, in Arabic and in English.
     hint: Option<(&'static str, &'static str)>,
     finder: Option<finder::Finder>,
+    findings: Vec<shara2e7_core::edit::checker::Finding>,
     spelling: spelling::Speller,
     source: Option<PathBuf>,
     /// The download mark of the file it was opened from, for its copies. It
@@ -1270,6 +1272,7 @@ fn editor_internal(
         hint: None,
         reduction: None,
         finder: None,
+        findings: vec![],
         spelling: Default::default(),
         source,
         mark,
@@ -1486,6 +1489,9 @@ fn editor_internal(
             "applying slide footers"
         );
         s.deck.set_footers(s.index, all, settings, rtl)
+    });
+    bind!(on_review, true, |s, ui, action, row, value| {
+        s.review(&ui, &action, row, &value)
     });
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())
