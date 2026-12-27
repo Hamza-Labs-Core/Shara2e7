@@ -1395,6 +1395,12 @@ fn editor_internal(
     let drawn = original
         .map(|deck| opened::import(&ui, &state, deck))
         .transpose()?;
+    let weak = ui.as_weak();
+    ui.on_text_input_focused(move || {
+        weak.upgrade()
+            .is_some_and(|ui| crate::composing::text_input_focused(ui.window()))
+    });
+
     // Numeric fields can contain incomplete numbers. Store edits at input
     // time, and let blur acknowledge only its own still-pending ticket.
     let shared = state.clone();

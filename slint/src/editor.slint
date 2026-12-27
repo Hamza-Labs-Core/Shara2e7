@@ -878,6 +878,7 @@ export component EditorWindow inherits Window {
     in property <int> completed;
     callback draft(Geometry, string) -> int;
     callback finish(int);
+    callback text-input-focused() -> bool;
     callback flush() -> bool;
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
@@ -1922,6 +1923,8 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             if ReadyShapes.mode != "" {
+                // Let the editor route history shortcuts even with a shape handle active.
+                if (e.modifiers.control || e.modifiers.meta) && (Letters.key(e.text) == "z" || Letters.key(e.text) == "y") { return reject; }
                 if e.text == Key.Escape { ReadyShapes.path-action("cancel", 0, 0); return accept; }
                 if e.text == Key.Return { ReadyShapes.path-action("done", 0, 0); return accept; }
                 if e.text == Key.Tab || e.text == Key.Backtab { ReadyShapes.path-action(e.modifiers.shift || e.text == Key.Backtab ? "prev" : "next", 0, 0); return accept; }
@@ -2201,11 +2204,13 @@ export component EditorWindow inherits Window {
                     if Letters.key(e.text) == "n" && !e.modifiers.shift && !e.modifiers.alt { root.new-window(); return accept; }
                     if Letters.key(e.text) == "o" && !e.modifiers.shift && !e.modifiers.alt { root.open-files(); return accept; }
                     if Letters.key(e.text) == "s" { if e.modifiers.shift { root.save(false); } else { root.quick-save(false); } return accept; }
-                    // The inline editor commits both typing and formatting to slide history.
-                    // Other fields keep their own undo stack while they have focus.
-                    if keys.has-focus || inline-input.has-focus {
-                        if Letters.key(e.text) == "z" { root.run-here(e.modifiers.shift ? Command.redo : Command.undo); return accept; }
-                        if Letters.key(e.text) == "y" { root.run-here(Command.redo); return accept; }
+                    let letter = Letters.key(e.text);
+                    if letter == "z" || letter == "y" {
+                        // Only standalone fields own their typing history. Inline edits
+                        // and formatting share the presentation's undo stack.
+                        if !inline-input.has-focus && root.text-input-focused() { return reject; }
+                        root.run-here(letter == "y" || e.modifiers.shift ? Command.redo : Command.undo);
+                        return accept;
                     }
                     if Letters.key(e.text) == "p" { root.request-print(false); return accept; }
                     if !e.modifiers.alt && !e.modifiers.shift {
