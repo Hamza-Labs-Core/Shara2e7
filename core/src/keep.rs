@@ -91,6 +91,7 @@ impl ThemeCell {
 
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
+    pub(crate) effects: show::Effects,
     pub(crate) comment_count: OnceLock<usize>,
     pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
@@ -130,6 +131,7 @@ pub(crate) struct ElementOrigin {
     /// Its numbers are those of a group around it, not of the slide.
     pub(crate) inside: bool,
     pub(crate) placeholder: bool,
+    pub(crate) number_slot: bool,
     /// Its number on the slide.
     pub(crate) number: String,
     /// What the start and the end of a connector hold on to: the number of the
@@ -328,7 +330,7 @@ pub(crate) fn build(session: &DeckSession, away: &Places) -> Result<(Parts, Vec<
     package.moved = moved.map(|(_, name)| name.clone()).collect();
     guides::write(&mut package, &session.guides)?;
     let follow = show::write(&mut package, &session.show)?;
-    package.close(&names, follow)
+    package.close(&names, follow, session.first_number)
 }
 
 /// The layout of `deck` that is most like the one at `path` of another

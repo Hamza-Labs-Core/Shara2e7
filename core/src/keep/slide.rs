@@ -279,7 +279,7 @@ pub(super) fn write<'a>(
 
 /// Which object or group of a slide is the one of the file: of several, the
 /// oldest, wherever it is now.
-fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<usize, u64> {
+pub(super) fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<usize, u64> {
     let mut owners = HashMap::new();
     let Some(own) = slide.origin.get() else {
         return owners;
@@ -718,7 +718,9 @@ impl<'a> Writer<'a, '_> {
         let doc = self.package.doc(&origin.deck, &origin.path)?;
         let text = doc.input_text();
         // A title or list that was put into a group is an ordinary text box.
-        let detached = origin.placeholder && !origin.inside && !el.groups.is_empty();
+        let replaced_number = origin.number_slot && el.footer.is_none();
+        let detached =
+            replaced_number || (origin.placeholder && !origin.inside && !el.groups.is_empty());
         let own = self.is_own(&origin.deck, &origin.path, &origin.range, el.id);
         let loose = origin.placeholder && (detached || !own);
         let object = content::at(doc.root(), &origin.range)?;
@@ -747,7 +749,7 @@ impl<'a> Writer<'a, '_> {
             place,
             text: loose || (!own && el.keep_look),
             paint: loose,
-            free: own && detached,
+            free: replaced_number || (own && detached),
         };
         let worn = if loose && object.child("txBody").is_element() {
             let parts = origin.deck.parts().context("no parts")?;
@@ -991,7 +993,7 @@ impl<'a> Writer<'a, '_> {
                     let to = (deck.key(), path.to_owned(), plain(n, "id").to_owned());
                     self.ties.push((to, self.adopted));
                 }
-                "ph" => patch.remove(n),
+                "ph" if crate::edit::footer::Slot::read(n.a("type")).is_none() => patch.remove(n),
                 _ => {}
             }
         }

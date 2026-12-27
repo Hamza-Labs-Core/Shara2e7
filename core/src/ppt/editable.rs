@@ -506,7 +506,7 @@ pub(super) fn paragraphs(
                         pr.extend_from_slice(&defaults);
                         TextRun {
                             origin: if r.tag() == "fld" {
-                                origin(r).as_field()
+                                origin(r).with_field(r.a("type"))
                             } else {
                                 origin(r)
                             },
@@ -560,8 +560,41 @@ pub(super) fn cell_look<'a>(
     )
 }
 
+fn table_style(pr: N) -> crate::edit::TableStyle {
+    crate::edit::TableStyle {
+        id: pr
+            .child("tableStyleId")
+            .text()
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        flags: crate::edit::FLAGS.map(|name| pr.yes(name)),
+    }
+}
+
+fn cell_format(theme: &Theme, pr: N) -> crate::edit::CellFormat {
+    crate::edit::CellFormat {
+        margins: crate::edit::SIDES.map(|side| (!pr.a(side).is_empty()).then(|| pr.px(side))),
+        anchor: ["t", "ctr", "b", "just", "dist"]
+            .into_iter()
+            .find(|v| *v == pr.a("anchor")),
+        borders: crate::edit::EDGES.map(|edge| {
+            let line = pr.child(edge);
+            line.is_element().then(|| {
+                let width = if line.child("noFill").is_element() {
+                    0
+                } else {
+                    line.num("w", 12700.) as u32
+                };
+                (width, paint_of(theme, line).unwrap_or([0, 0, 0, 255]))
+            })
+        }),
+        no_fill: pr.child("noFill").is_element(),
+    }
+}
+
 /// The text of the cells looks as the `styles` of the file say, if they are
-/// given: a table that is built again has no style.
+/// given. The style identifier stays with the table in either case.
 pub(super) fn table<'a>(
     theme: &Theme,
     tbl: N<'a>,
@@ -580,6 +613,7 @@ pub(super) fn table<'a>(
         })
     };
     ElementKind::Table {
+        style: table_style(tbl.child("tblPr")),
         rtl: tbl.child("tblPr").yes("rtl"),
         col_widths: tbl
             .child("tblGrid")
@@ -608,6 +642,7 @@ pub(super) fn table<'a>(
                         } else {
                             Merged::No
                         },
+                        format: cell_format(theme, cell.child("tcPr")),
                         fill: paint_of(theme, cell.child("tcPr")),
                         paragraphs: paragraphs(
                             theme,
@@ -832,6 +867,8 @@ impl PptxSource {
             return Ok(None);
         }
         let mut slide = EditableSlide {
+            title_layout: layout.root_element().a("type") == "title",
+            skip_title: false,
             advance_ms: crate::keep::show::advance(root),
             fade: crate::loss::plain_fade(root.child("transition")),
             id: 0,
@@ -957,6 +994,9 @@ impl PptxSource {
                 (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
+                footer: chain
+                    .into_iter()
+                    .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type"))),
                 id: 0,
                 bounds,
                 rotation_deg: if placements.is_empty() {

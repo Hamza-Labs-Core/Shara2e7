@@ -246,6 +246,7 @@ fn equal_heights_from_a_merged_cell_are_for_the_whole_table() {
         }
     };
     let kind = ElementKind::Table {
+        style: Default::default(),
         rtl: false,
         col_widths: vec![150.; 2],
         rows: vec![
@@ -263,4 +264,42 @@ fn equal_heights_from_a_merged_cell_are_for_the_whole_table() {
     click(&ui, "Equal row heights");
     let s = ui.get_selection();
     assert_eq!((s.row_height, s.h), (80., 240.));
+}
+
+#[test]
+fn table_controls_are_named_in_both_languages() {
+    for rtl in [false, true] {
+        let ui = window(rtl);
+        ui.invoke_choose_cells(1);
+        assert_eq!(ui.get_selection().cells, 3);
+        click(
+            &ui,
+            if rtl {
+                "دمج الخلايا"
+            } else {
+                "Merge cells"
+            },
+        );
+        assert_eq!(ui.get_selection().cells, 1);
+        click(
+            &ui,
+            if rtl {
+                "تقسيم الخلية"
+            } else {
+                "Split cell"
+            },
+        );
+        assert_eq!(ui.get_selection().cells, 3);
+        click(
+            &ui,
+            if rtl {
+                "العمود الأول"
+            } else {
+                "First column"
+            },
+        );
+        assert!(ui.get_selection().first_column);
+        ui.invoke_action(Command::Undo);
+        assert!(!ui.get_selection().first_column);
+    }
 }

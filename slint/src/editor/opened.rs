@@ -81,6 +81,13 @@ impl State {
         }
     }
 
+    pub fn has_effects(&self, index: usize) -> bool {
+        match &self.original {
+            Some(o) if o.slides.is_empty() => o.deck.has_effects(index),
+            _ => self.deck.has_effects(index),
+        }
+    }
+
     pub fn is_hidden(&self, index: usize) -> bool {
         match &self.original {
             Some(o) if o.slides.is_empty() => o.deck.is_hidden(index),

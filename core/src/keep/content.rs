@@ -481,7 +481,11 @@ impl<'a> Texts<'a> {
     /// Text that was a field is written as it is.
     fn fix(&self, run: &TextRun) {
         let from = run.origin.at().and_then(|at| self.nodes.get(&at));
-        if run.origin.is_field() && from.is_some_and(|n| n.tag() == "fld") && !run.text.is_empty() {
+        if run.origin.live.is_none()
+            && run.origin.is_field()
+            && from.is_some_and(|n| n.tag() == "fld")
+            && !run.text.is_empty()
+        {
             self.fixed.set(self.fixed.get() + 1);
         }
     }
@@ -504,9 +508,18 @@ impl<'a> Texts<'a> {
             return;
         }
         let style = self.style(run, n, old);
-        if field && itself && !self.copy && run.text == old.text {
-            // It goes on to show the number of the slide, or the date.
+        if field && itself && !self.copy && (run.text == old.text || run.origin.live.is_some()) {
+            // Update only the cache. Keep the field ID, format and extensions.
             let mut patch = Patch::new(self.text);
+            if run.text != old.text {
+                let t = n.child("t");
+                let xml = format!("<a:t>{}</a:t>", super::escape(&run.text));
+                if t.is_element() {
+                    patch.replace(t.range(), xml);
+                } else {
+                    patch.append(n, &xml);
+                }
+            }
             let pr = n.child("rPr");
             if pr.is_element() {
                 patch.replace(pr.range(), style);

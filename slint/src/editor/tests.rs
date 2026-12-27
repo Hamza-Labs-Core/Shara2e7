@@ -883,3 +883,23 @@ fn read_only_contents_are_listed_in_both_directions() {
     assert!(!ui.get_preserved_focused());
     assert!(preserved_notice(&[], true).is_empty());
 }
+
+#[test]
+fn slide_effect_label_follows_navigation_and_language() {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    deck.set_show(deck.show_settings().clone(), &[(0, Some(3000))])
+        .unwrap();
+    let ui = editor(deck, None).unwrap();
+    ui.set_ui_rtl(false);
+    assert_eq!(
+        ui.invoke_effect_label(0).as_str(),
+        "Transition or animation"
+    );
+    ui.set_ui_rtl(true);
+    assert_eq!(ui.invoke_effect_label(0).as_str(), "انتقال أو حركة");
+    ui.invoke_action(Command::Title);
+    assert!(ui.invoke_effect_label(1).is_empty());
+    ui.invoke_navigate(0);
+    assert!(!ui.invoke_effect_label(ui.get_current()).is_empty());
+}

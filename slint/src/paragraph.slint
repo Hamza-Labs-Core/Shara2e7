@@ -20,6 +20,7 @@ export component Value inherits Strip {
     in property <string> name;
     /// What a screen reader calls it.
     in property <string> label: name;
+    in property <string> hint;
     /// What it says of a value that is not the same for all.
     in property <string> mixed: Tokens.rtl ? "ليست واحدة لكل الفقرات" : "Not the same for all paragraphs";
     in property <length> name-width: 164px;
@@ -56,7 +57,7 @@ export component Value inherits Strip {
             color: Tokens.ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
             enabled: root.enabled;
             accessible-label: root.label;
-            accessible-description: root.value == "" ? root.mixed : "";
+            accessible-description: root.value == "" ? root.mixed : root.hint;
             // What says the same as before does not wait for anything.
             edited => { ParagraphFormat.waiting-kind = self.text == root.value ? "" : root.kind; ParagraphFormat.waiting = self.text; }
             // Escape closes the menu without what is typed.
@@ -100,9 +101,9 @@ export component ParagraphMenu inherits VerticalLayout {
             trigger => { root.message = ParagraphFormat.apply("lines", value); }
         }
     }
-    Value { kind: "lines"; name: Tokens.rtl ? "الأسطر" : "Lines"; value: root.lines + (root.exact ? (Tokens.rtl ? " نقطة" : " pt") : ""); enabled: root.enabled; message <=> root.message; }
-    Value { kind: "before"; name: Tokens.rtl ? "قبل الفقرة (نقطة)" : "Space before (pt)"; value: root.before; enabled: root.enabled; message <=> root.message; }
-    Value { kind: "after"; name: Tokens.rtl ? "بعد الفقرة (نقطة)" : "Space after (pt)"; value: root.after; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "lines"; hint: Tokens.rtl ? "اكتب عدد الأسطر أو نسبة مئوية أو ارتفاعًا ثابتًا مثل ١٨ نقطة." : "Enter a line multiple, a percentage, or a fixed height such as 18 pt."; name: Tokens.rtl ? "الأسطر" : "Lines"; value: root.lines + (root.exact ? (Tokens.rtl ? " نقطة" : " pt") : ""); enabled: root.enabled; message <=> root.message; }
+    Value { kind: "before"; hint: Tokens.rtl ? "اكتب عدد النقاط أو نسبة من ارتفاع السطر." : "Enter points or a percentage of a line."; name: Tokens.rtl ? "قبل الفقرة (نقطة)" : "Space before (pt)"; value: root.before; enabled: root.enabled; message <=> root.message; }
+    Value { kind: "after"; hint: Tokens.rtl ? "اكتب عدد النقاط أو نسبة من ارتفاع السطر." : "Enter points or a percentage of a line."; name: Tokens.rtl ? "بعد الفقرة (نقطة)" : "Space after (pt)"; value: root.after; enabled: root.enabled; message <=> root.message; }
     Caption { text: Tokens.rtl ? "المسافة البادئة" : "Indents"; }
     Value { kind: "indent"; name: Tokens.rtl ? "قبل النص (سم)" : "Before text (cm)"; value: root.indent; enabled: root.enabled; message <=> root.message; }
     Value { kind: "first-line"; name: Tokens.rtl ? "السطر الأول (سم)" : "First line (cm)"; value: root.first-line; enabled: root.enabled; message <=> root.message; }

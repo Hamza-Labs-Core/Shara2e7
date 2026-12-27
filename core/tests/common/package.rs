@@ -54,6 +54,7 @@ impl Package {
             0,
             Box2::new(60., 400., 400., 80.),
             ElementKind::Table {
+                style: Default::default(),
                 rtl: true,
                 col_widths: vec![200., 200.],
                 rows: vec![TableRow {
