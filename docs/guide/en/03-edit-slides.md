@@ -95,3 +95,21 @@ Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<
 - Choose **Apply to this slide** or **Apply to all**. Undo or redo changes for all affected slides in one step.
 
 The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for automatic dates. Local moon sightings can differ by a day. Use a fixed date if the exact wording matters.
+
+## Arrange slides in Slide Sorter
+
+Click **Slide Sorter** in the status bar or press `Ctrl+Alt+2`. Use the arrows to move across the grid or down a row. The first slide is on the right in Arabic. Home and End go to the first and last slides.
+
+- Shift-click or hold Shift with the arrows to extend or shrink a range.
+- Ctrl-click to toggle a slide. With the keyboard, use Ctrl+Arrow to move the focus and Ctrl+Space to toggle the focused slide. Ctrl+A selects all.
+- Drag a selected slide onto another slide to move the selection as a block. Moving forward puts it after the target, moving back puts it before. Alt+Arrow moves the selection one step.
+- Use Ctrl+X, Ctrl+C and Ctrl+V to cut, copy and paste after the last selected slide, including in another open presentation. Ctrl+D duplicates the selection. Delete removes it. One slide must remain.
+- Enter opens the focused slide. Esc or `Ctrl+Alt+1` returns to Normal.
+
+## Write in Outline
+
+Press `Ctrl+Alt+3`. Select a numbered title or a bullet and type in the field below the preview. Up and Down choose a line. Changes appear on the slide as you type.
+
+- Choose **New slide** or press Ctrl+M to add a title, then press Enter to add a bullet.
+- Tab demotes a bullet and Shift+Tab promotes it. There are nine bullet levels.
+- Alt+Up and Alt+Down move a bullet within its text box or move a title with its entire slide. Choose **Remove bullet** to delete a point.

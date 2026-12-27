@@ -31,6 +31,7 @@ mod layouts;
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
+pub use outline::OutlineEdit;
 mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};

@@ -663,6 +663,37 @@ impl DeckSession {
         })
     }
 
+    /// Drop an ordered selection on a slide. Moving forward places the
+    /// block after the target, moving backward places it before the target.
+    pub fn drop_slides(&mut self, indices: &[usize], target: usize) -> Result<usize> {
+        let first = *indices.first().context("nothing chosen")?;
+        ensure!(
+            target < self.slide_count()
+                && indices.last().is_some_and(|i| *i < self.slide_count())
+                && indices.windows(2).all(|pair| pair[0] < pair[1]),
+            "invalid slide selection"
+        );
+        if indices.contains(&target) {
+            return Ok(first);
+        }
+        let at = target - indices.partition_point(|i| *i < target) + usize::from(first < target);
+        self.push_undo();
+        let mut block = Vec::with_capacity(indices.len());
+        let mut rest = Vec::with_capacity(self.slides.len());
+        for (i, mut slide) in self.slides.drain(..).enumerate() {
+            if indices.get(block.len()) == Some(&i) {
+                slide.moved = true;
+                block.push(slide);
+            } else {
+                rest.push(slide);
+            }
+        }
+        rest.splice(at..at, block);
+        self.slides = rest;
+        self.refresh_fields();
+        Ok(at)
+    }
+
     /// Move slides one place earlier or later. They stop at the end of the
     /// deck and keep their order.
     pub fn shift_slides(&mut self, slides: &[usize], earlier: bool) -> Result<()> {

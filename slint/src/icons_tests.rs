@@ -444,6 +444,12 @@ fn ribbon_preserves_quick_commands() {
         (162, "Insert shape: all shapes"),
         (206, "Check accessibility"),
         (207, "Reading order"),
+        (911, "Normal"),
+        (912, "Slide Sorter"),
+        (913, "Outline"),
+        (914, "Notes Page"),
+        (915, "Greyscale"),
+        (916, "Black and White"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);

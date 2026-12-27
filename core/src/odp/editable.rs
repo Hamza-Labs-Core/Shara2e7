@@ -467,7 +467,7 @@ impl OdpSource {
                 };
                 slide.elements.push(SlideElement {
                     starter: None,
-                    title: false,
+                    title: n.a("class") == "title",
                     odp_node: Some(if layer == master {
                         Object::Master
                     } else {

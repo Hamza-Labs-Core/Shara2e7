@@ -175,6 +175,9 @@ impl Writer {
             )
             .unwrap();
         }
+        if el.title {
+            pos.push_str(r#" presentation:class="title""#);
+        }
         if let Some(name) = &el.info.name {
             write!(pos, r#" draw:name="{}""#, escape(name)).unwrap();
         }

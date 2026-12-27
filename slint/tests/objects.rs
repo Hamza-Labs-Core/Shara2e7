@@ -712,3 +712,155 @@ fn keyboard_and_inspector_describe_one_group_or_object() {
     assert_eq!(ui.get_object_name(), "A");
     assert_eq!(ui.get_description(), "١٢ سفينة");
 }
+
+fn deck_view(ui: &EditorWindow, digit: &str) {
+    press(ui, &[Key::Control.into(), Key::Alt.into(), digit.into()]);
+}
+
+#[test]
+fn sorter_keyboard_selection_and_clipboard_between_windows() {
+    let memory = Memory::default();
+    let ui = window(&memory);
+    for _ in 0..8 {
+        ui.invoke_action(Command::Blank);
+    }
+    ui.invoke_navigate(0);
+    deck_view(&ui, "2");
+    assert_eq!(ui.get_deck_view(), 1);
+    let columns = ui.get_grid_columns();
+    assert!(columns >= 2);
+    press(&ui, &[Key::DownArrow.into()]);
+    assert_eq!(ui.get_current(), columns);
+    press(&ui, &[Key::Home.into()]);
+    press(&ui, &[Key::Shift.into(), Key::RightArrow.into()]);
+    press(&ui, &[Key::Shift.into(), Key::RightArrow.into()]);
+    assert_eq!(ui.get_mark_count(), 3);
+    press(&ui, &[Key::Shift.into(), Key::LeftArrow.into()]);
+    assert_eq!(ui.get_mark_count(), 2);
+    ctrl(&ui, "c");
+    let other = window(&memory);
+    deck_view(&other, "2");
+    ctrl(&other, "v");
+    assert_eq!(other.get_count(), 3);
+    assert_eq!(other.get_mark_count(), 2);
+    ctrl(&other, "d");
+    assert_eq!(other.get_count(), 5);
+    press(&other, &[Key::Delete.into()]);
+    assert_eq!(other.get_count(), 3);
+    ctrl(&ui, "x");
+    assert_eq!(ui.get_count(), 7);
+    ctrl(&ui, "z");
+    assert_eq!(ui.get_count(), 9);
+    ctrl(&ui, "a");
+    assert_eq!(ui.get_mark_count(), 9);
+    press(&ui, &[Key::Escape.into()]);
+    assert_eq!(ui.get_deck_view(), 0);
+}
+
+#[test]
+fn arabic_sorter_moves_left_and_announces_selection() {
+    let ui = window(&Memory::default());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    ui.set_ui_rtl(true);
+    deck_view(&ui, "٢");
+    assert_eq!(ui.get_deck_view(), 1);
+    press(&ui, &[Key::LeftArrow.into()]);
+    assert_eq!(ui.get_current(), 1);
+    press(&ui, &[Key::Control.into(), Key::LeftArrow.into()]);
+    assert_eq!(ui.get_grid_cursor(), 2);
+    ctrl(&ui, " ");
+    assert_eq!(ui.get_mark_count(), 2);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "فارز الشرائح · الشريحة 3 / 3 · المحددة 2")
+            .any(|e| e.size().width > 0.)
+    );
+    ui.invoke_drop_selection(2, 0);
+    assert_eq!(ui.get_current(), 0);
+    assert_eq!(ui.get_mark_count(), 2);
+}
+
+#[test]
+fn outline_keyboard_and_notes_share_the_active_slide() {
+    let ui = window(&Memory::default());
+    deck_view(&ui, "3");
+    assert_eq!(ui.get_deck_view(), 2);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Slide title").any(|e| e.size().width > 0.)
+    );
+    press(&ui, &["A".into()]);
+    press(&ui, &[Key::Return.into()]);
+    press(&ui, &["B".into()]);
+    press(&ui, &[Key::Tab.into()]);
+    let rows = ui.get_outline_rows();
+    assert_eq!(rows.row_data(0).unwrap().words, "A");
+    let bullet = rows.row_data(1).unwrap();
+    assert_eq!(bullet.words, "B");
+    assert_eq!(bullet.level, 2);
+    press(&ui, &[Key::Shift.into(), Key::Tab.into()]);
+    assert_eq!(ui.get_outline_rows().row_data(1).unwrap().level, 1);
+    deck_view(&ui, "4");
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Notes page speaker notes")
+            .any(|e| e.size().width > 0.)
+    );
+    press(&ui, &["N".into()]);
+    assert_eq!(ui.get_notes(), "N");
+    for mode in 4..=5 {
+        deck_view(&ui, &(mode + 1).to_string());
+        assert_eq!(ui.get_deck_view(), mode);
+    }
+    deck_view(&ui, "1");
+    assert_eq!(ui.get_deck_view(), 0);
+    assert_eq!(ui.get_notes(), "N");
+    deck_view(&ui, "3");
+    assert_eq!(ui.get_line_text(), "A");
+}
+
+#[test]
+fn sorter_tiles_mirror_and_drag_moves_the_selected_slides() {
+    let ui = window(&Memory::default());
+    ui.invoke_notes_changed("A".into());
+    for note in ["B", "C", "D"] {
+        ui.invoke_action(Command::Blank);
+        ui.invoke_notes_changed(note.into());
+    }
+    ui.invoke_navigate(0);
+    deck_view(&ui, "2");
+    let center = |label: &str| {
+        let tile = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|e| e.size().width > 0.)
+            .unwrap();
+        let pos = tile.absolute_position();
+        let size = tile.size();
+        LogicalPosition::new(pos.x + size.width / 2., pos.y + size.height / 2.)
+    };
+    assert!(center("Slide 1, selected").x < center("Slide 2").x);
+    ui.set_ui_rtl(true);
+    press(&ui, &[Key::Shift.into(), Key::LeftArrow.into()]);
+    let start = center("الشريحة 1، محددة");
+    let end = center("الشريحة 4");
+    assert!(start.x > end.x);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position: start },
+        WindowEvent::PointerPressed {
+            position: start,
+            button,
+        },
+        WindowEvent::PointerMoved { position: end },
+        WindowEvent::PointerReleased {
+            position: end,
+            button,
+        },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    assert_eq!(ui.get_current(), 2);
+    assert_eq!(ui.get_mark_count(), 2);
+    for (i, note) in ["C", "D", "A", "B"].into_iter().enumerate() {
+        ui.invoke_navigate(i as i32);
+        assert_eq!(ui.get_notes(), note);
+    }
+}
