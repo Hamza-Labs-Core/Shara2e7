@@ -25,6 +25,7 @@ mod fragment;
 mod grid;
 mod guides;
 mod notes;
+mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
 mod part;
 mod picture;

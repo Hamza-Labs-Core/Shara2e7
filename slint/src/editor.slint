@@ -1157,8 +1157,36 @@ export component EditorWindow inherits Window {
     }
     // The list of losses the user has seen.
     private property <string> agreed;
+    callback load-source(string) -> int;
+    callback insert-source(string, int) -> int;
+    private property <int> source-count;
+    private property <string> import-message;
+    private property <string> import-label: root.source-count > 0
+        ? (root.ui-rtl ? "أرقام الشرائح من 1 إلى " + root.source-count + " (مثال 1، 3-5 أو * للكل)" : "Slides 1–" + root.source-count + " (e.g. 1, 3-5 or * for all)")
+        : root.picking == 7 ? (root.ui-rtl ? "مسار المخطط التفصيلي DOCX أو TXT" : "Path to DOCX or TXT outline")
+        : (root.ui-rtl ? "مسار العرض التقديمي PPTX" : "Path to PPTX presentation");
     function submit() {
         if root.update-installing { return; }
+        if picking >= 5 {
+            if root.locked { return; }
+            if picking != 7 && source-count == 0 {
+                source-count = root.load-source(target.text);
+                if source-count > 0 {
+                    target.text = "*";
+                    root.import-message = root.import-label;
+                } else { root.import-message = root.ui-rtl ? "تعذّر فتح العرض. تحقّق من المسار." : "Cannot open the presentation. Check the path."; }
+            } else {
+                let added = root.insert-source(target.text, picking);
+                if added > 0 {
+                    root.cancel-dialog();
+                    root.import-message = root.ui-rtl ? "عدد الشرائح المدرجة " + added : "Slides inserted " + added;
+                    return;
+                }
+                root.import-message = root.ui-rtl ? "تعذّر الإدراج. تحقّق من الملف والأرقام وحدود العرض." : "Cannot insert. Check the file, slide numbers and deck limits.";
+            }
+            target.focus(); target.select-all();
+            return;
+        }
         if picking == 4 {
             if fill-picture(target.text) { cancel-dialog(); }
             return;
@@ -1182,6 +1210,10 @@ export component EditorWindow inherits Window {
     // Leaving the file name, or the list of what is lost, goes back to the
     // question about the update.
     function cancel-dialog() {
+        if root.picking >= 5 {
+            root.source-count = root.load-source("");
+            root.import-message = "";
+        }
         if root.save-question { root.update-answer(false); }
         root.writing = false; root.confirm-close = false; root.closing = false; root.losing = ""; root.picking = 0; root.colouring = ""; root.resume();
     }
@@ -1190,6 +1222,9 @@ export component EditorWindow inherits Window {
     private property <[FileCommand]> file-commands: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N", enabled: true },
         { id: 103, ar: "فتح…", en: "Open…", keys: "Ctrl+O", enabled: true },
+        { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "", enabled: !root.locked },
+        { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "", enabled: !root.locked },
+        { id: 893, ar: "إدراج شرائح من مخطط تفصيلي", en: "Insert slides from outline", keys: "", enabled: !root.locked },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S", enabled: !root.locked },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S", enabled: !root.locked },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
@@ -1202,6 +1237,9 @@ export component EditorWindow inherits Window {
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
         { id: 103, ar: "فتح عرض تقديمي", en: "Open a presentation", keys: "Ctrl+O" },
+        { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "" },
+        { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "" },
+        { id: 893, ar: "إدراج شرائح من مخطط تفصيلي", en: "Insert slides from outline", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
@@ -1392,6 +1430,13 @@ export component EditorWindow inherits Window {
         if root.update-installing || root.modal { return; }
         if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
+        else if id >= 891 && id <= 893 {
+            if root.locked || !root.flush() { return; }
+            root.import-message = "";
+            root.picking = id - 886;
+            root.ask-path();
+            return;
+        }
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
@@ -3313,12 +3358,12 @@ export component EditorWindow inherits Window {
                 visible: root.writing && root.losing == ""; background: Tokens.scrim;
                 TouchArea {}
                 Field {
-                    width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
+                    width: 466px; height: root.picking >= 5 ? 210px : 172px; background: Tokens.popover; border-radius: 10px;
                     border-color: Tokens.border-strong;
                     VerticalLayout {
                         padding: 18px; spacing: 12px;
                         Text {
-                            text: root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
+                            text: root.picking >= 5 ? root.import-label : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx أو OpenDocument ‎.odp" : "Save as .pptx or OpenDocument .odp");
@@ -3330,15 +3375,21 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := Typing { accessible-label: root.ui-rtl ? "مسار الملف" : "File path"; accessible-description: root.picking == 0 && !root.exporting ? (root.ui-rtl ? "عرض PowerPoint أو OpenDocument" : "PowerPoint or OpenDocument Presentation") : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := Typing { accessible-label: root.picking >= 5 ? root.import-label : root.ui-rtl ? "مسار الملف" : "File path"; accessible-description: root.picking == 0 && !root.exporting ? (root.ui-rtl ? "عرض PowerPoint أو OpenDocument" : "PowerPoint or OpenDocument Presentation") : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
+                        }
+                        if root.picking >= 5: Text {
+                            text: root.import-message == root.import-label ? "" : root.import-message;
+                            color: Tokens.err-ink; font-size: 13px; wrap: word-wrap;
+                            horizontal-alignment: root.ui-rtl ? right : left;
+                            accessible-role: none;
                         }
                         Strip {
                             height: 30px; gap: 8px;
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.picking >= 5 && root.picking != 7 && root.source-count == 0 ? (root.ui-rtl ? "التالي" : "Next") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { root.submit(); } }
                             }
                             Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
@@ -3381,6 +3432,11 @@ export component EditorWindow inherits Window {
                     if root.colour-message == "" { root.cancel-dialog(); }
                 }
                 cancel => { root.cancel-dialog(); }
+            }
+            Text {
+                width: 1px; height: 1px; color: transparent;
+                accessible-role: text; accessible-label: root.import-message;
+                accessible-live-region: polite;
             }
             notice-scope := FocusScope {
                 visible: root.notice != "";
