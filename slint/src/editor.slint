@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { ShowView, ShowSurface } from "show.slint";
 import { AppearancePanel, EffectsPanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
 import { Palette as WidgetPalette } from "std-widgets.slint";
@@ -813,6 +814,10 @@ export component EditorWindow inherits Window {
         }
     }
 
+    in property <ShowView> show-view;
+    callback show-key(string) -> bool;
+    callback show-point(int, float, float);
+    callback show-pick(int);
     in property <bool> presenting;
     in property <image> preview;
     in property <int> following: -1;
@@ -1839,13 +1844,17 @@ export component EditorWindow inherits Window {
                         if e.text == "r" || e.text == "R" { root.rehearsal(1); return accept; }
                         if e.text == "s" || e.text == "S" { root.rehearsal(2); return accept; }
                     }
+                    if root.show-key(e.text) { return accept; }
+                    if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                        root.show-step((e.text == Key.RightArrow) != root.show-view.rtl ? 1 : -1, false); return accept;
+                    }
                     if e.text == Key.Tab { return root.show-action(e.modifiers.shift ? -1 : 1, 0, 0) ? accept : reject; }
                     if e.text == Key.Return && root.show-action(0, 0, 0) { return accept; }
                     if e.text == Key.Escape || e.text == Key.F5 { root.end-show(); }
                     if e.text == Key.Home { root.show-step(1, true); }
                     if e.text == Key.End { root.show-step(-1, true); }
-                    if e.text == Key.PageDown || e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == " " || e.text == Key.Return { root.show-step(1, false); }
-                    if e.text == Key.PageUp || e.text == Key.LeftArrow || e.text == Key.UpArrow { root.show-step(-1, false); }
+                    if e.text == Key.PageDown || e.text == Key.DownArrow || e.text == " " || e.text == Key.Return { root.show-step(1, false); }
+                    if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
                 if root.modal {
@@ -3769,10 +3778,24 @@ export component EditorWindow inherits Window {
                         height: 36px; gap: 10px; distribute: true;
                         Tool { primary: true; label: root.ui-rtl ? "إنهاء العرض" : "End show"; trigger => { root.end-show(); } }
                         Rectangle { horizontal-stretch: 1; }
-                        IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: root.ui-rtl ? "الشريحة السابقة" : "Previous slide"; clicked => { root.show-step(-1, false); } }
+                        IconButton { size: 32px; icon: NavIcons.previous; directional: true; text: root.ui-rtl ? "الشريحة السابقة" : "Previous slide"; clicked => { if root.show-view.tiles.length > 0 { root.show-key(Key.PageUp); } else { root.show-step(-1, false); } } }
                         Text { text: root.elapsed; color: Tokens.ink-body; vertical-alignment: center; accessible-label: (root.ui-rtl ? "الوقت المنقضي " : "Elapsed time ") + root.elapsed; }
                         Text { text: (root.current + 1) + " / " + root.count; color: Tokens.ink; vertical-alignment: center; }
-                        IconButton { size: 32px; icon: NavIcons.next; directional: true; enabled: root.following >= 0; text: root.ui-rtl ? "الشريحة التالية" : "Next slide"; clicked => { root.show-step(1, false); } }
+                        IconButton { size: 32px; icon: NavIcons.next; directional: true; enabled: root.show-view.tiles.length > 0 || root.following >= 0; text: root.ui-rtl ? "الشريحة التالية" : "Next slide"; clicked => { if root.show-view.tiles.length > 0 { root.show-key(Key.PageDown); } else { root.show-step(1, false); } } }
+                    }
+                    Strip {
+                        height: 32px; gap: 4px;
+                        Tool { label: root.ui-rtl ? "الشبكة" : "Grid"; active: root.show-view.tiles.length > 0; trigger => { root.show-key("g"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "أسود" : "Black"; active: root.show-view.blank == 1; trigger => { root.show-key("b"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "أبيض" : "White"; active: root.show-view.blank == 2; trigger => { root.show-key("w"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "ليزر" : "Laser"; active: root.show-view.tool == "l"; trigger => { root.show-key("l"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "قلم" : "Pen"; active: root.show-view.tool == "i"; trigger => { root.show-key("i"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "تمييز" : "Marker"; active: root.show-view.tool == "h"; trigger => { root.show-key("h"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "ممحاة" : "Eraser"; active: root.show-view.tool == "e"; trigger => { root.show-key("e"); keys.focus(); } }
+                        Tool { label: "−"; description: root.ui-rtl ? "تصغير" : "Zoom out"; trigger => { root.show-key("-"); keys.focus(); } }
+                        Tool { label: "+"; description: root.ui-rtl ? "تكبير" : "Zoom in"; trigger => { root.show-key("+"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "أسهم يمينية" : "RTL arrows"; active: root.show-view.rtl; trigger => { root.show-key("d"); keys.focus(); } }
+                        Tool { label: root.ui-rtl ? "حفظ الحبر" : "Keep ink"; active: root.show-view.keep; enabled: !root.read-only; trigger => { root.show-key("k"); keys.focus(); } }
                     }
                     if root.rehearsing: Strip {
                         height: 36px; gap: 10px;
@@ -3785,15 +3808,16 @@ export component EditorWindow inherits Window {
                         spacing: 18px;
                         Rectangle {
                             background: Tokens.canvas; horizontal-stretch: 1;
-                            shown := Image {
-                                property <float> fit: min(parent.width / root.page-width / 1px, parent.height / root.page-height / 1px);
-                                source: root.frame; image-fit: contain;
-                                width: root.page-width * self.fit * 1px; height: root.page-height * self.fit * 1px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                            ShowSurface {
+                                frame: root.frame; view: root.show-view;
+                                point(k, x, y) => { root.show-point(k, x, y); }
+                                pick(i) => { root.show-pick(i); }
+                                activate(x, y) => { root.follow(x, y); }
                             }
-                            TouchArea { clicked => { root.follow((self.mouse-x - shown.x) / shown.width, (self.mouse-y - shown.y) / shown.height); } }
                         }
                         VerticalLayout {
                             width: 300px; spacing: 12px;
+                            Text { text: root.show-view.status; color: Tokens.ink; accessible-live-region: polite; overflow: elide; }
                             if root.action-label != "": Text { text: root.action-label; color: Tokens.ink; accessible-live-region: polite; overflow: elide; }
                             Caption { text: root.following < 0 ? (root.ui-rtl ? "نهاية العرض" : "End of show")
                                 : (root.ui-rtl ? "الشريحة التالية " : "Next slide ") + (root.following + 1); }
