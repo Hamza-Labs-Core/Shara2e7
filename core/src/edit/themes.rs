@@ -321,20 +321,8 @@ impl DeckSession {
             .is_some_and(crate::keep::macro_enabled);
         let (mut parts, _) = crate::keep::build_for(self, &Default::default(), macros)?;
         theme.apply(&mut parts, change)?;
-        let source = crate::ppt::open_deck(parts)?;
-        let (new, flat) = Self::import(&source, |_| bail!("theme would flatten slide"))?;
-        ensure!(
-            !flat && new.origin.is_some() && new.slide_count() == self.slide_count(),
-            "cannot preserve presentation"
-        );
-        self.push_undo();
+        self.install_design(parts)?;
         self.theme = Some(theme);
-        self.slides = new.slides;
-        self.origin = new.origin;
-        self.sections = new.sections;
-        self.shows = new.shows;
-        self.next_id = self.next_id.max(new.next_id);
-        self.group_origins = new.group_origins;
         Ok(())
     }
     pub fn from_template(aspect: SlideAspect, index: usize, rtl: bool) -> Result<Self> {

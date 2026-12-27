@@ -122,3 +122,35 @@ fn invalid_choices_are_atomic() {
     assert!(s.set_theme_font(0, " ").is_err());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn theme_and_master_changes_share_history_and_keep_slide_identity() {
+    use shara2e7_core::edit::DesignEdit;
+    package::fonts();
+    let mut s = DeckSession::from_template(SlideAspect::Widescreen16x9, 0, false).unwrap();
+    let layout = s.designs().unwrap()[1].path.clone();
+    let original = s.theme_colors(0);
+    let ids = |deck: &DeckSession| {
+        deck.slides()
+            .iter()
+            .map(|slide| slide.id)
+            .collect::<Vec<_>>()
+    };
+    let before = ids(&s);
+    s.edit_design(&layout, DesignEdit::Mirror("العربية".into()))
+        .unwrap();
+    let count = s.designs().unwrap().len();
+    s.apply_theme(2).unwrap();
+    assert_eq!(ids(&s), before);
+    assert_eq!(s.designs().unwrap().len(), count);
+    assert_ne!(s.theme_colors(0), original);
+    assert!(s.undo());
+    assert_eq!(s.theme_colors(0), original);
+    assert_eq!(s.designs().unwrap().len(), count);
+    assert!(s.undo());
+    assert_eq!(s.designs().unwrap().len(), count - 1);
+    assert!(s.redo() && s.redo());
+    let reopened = read(&write_pptx_bytes(&s).unwrap());
+    assert_eq!(reopened.designs().unwrap().len(), count);
+    assert_eq!(reopened.theme_colors(0), s.theme_colors(0));
+}

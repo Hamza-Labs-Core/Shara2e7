@@ -349,7 +349,15 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 15);
+        let menu: Vec<_> = (0..ui.get_file_command_count())
+            .map(|i| ui.invoke_file_command_id(i))
+            .collect();
+        assert_eq!(
+            menu,
+            [
+                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 9200, 9201
+            ]
+        );
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);

@@ -222,6 +222,7 @@ impl State {
         let handles = handles.unwrap_or_default().into_iter();
         let handles: Vec<_> = handles.map(|(x, y)| ShapeHandle { x, y }).collect();
         let shapes = ui.global::<ReadyShapes>();
+        shapes.set_mode(SharedString::default());
         if !shapes.get_handles().iter().eq(handles.iter().cloned()) {
             shapes.set_handles(ModelRc::new(VecModel::from(handles)));
         }
@@ -321,6 +322,7 @@ impl State {
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
     let shapes = ui.global::<ReadyShapes>();
+    install_paths(ui, state);
     let weak = ui.as_weak();
     shapes.on_search(move |text| {
         if let Some(ui) = weak.upgrade() {
@@ -426,4 +428,242 @@ fn shapes_are_found_in_both_languages() {
             assert!(shape.lines.starts_with('M'), "{}", shape.id);
         }
     }
+}
+
+use shara2e7_core::edit::paths::{Merge, Outline};
+
+#[derive(Default)]
+struct Draft {
+    path: Outline,
+    selected: usize,
+    dragging: bool,
+    control: Option<usize>,
+}
+
+impl Draft {
+    fn input(&mut self, mode: &str, action: &str, p: [f32; 2]) {
+        if !matches!(action, "handle" | "step" | "drag" | "up") {
+            self.control = None
+        }
+        let n = self.path.anchors().count();
+        let i = self.selected;
+        let at = self.path.anchors().nth(i).unwrap_or_default();
+        let distance = |a: [f32; 2]| (a[0] - p[0]).hypot(a[1] - p[1]);
+        match action {
+            "down" if mode == "edit" => {
+                self.control = self
+                    .path
+                    .controls(i)
+                    .iter()
+                    .position(|pt| pt.is_some_and(|v| distance(v) < 8.));
+                if self.control.is_some() {
+                    self.dragging = true;
+                    return;
+                }
+                if let Some((j, _)) = self
+                    .path
+                    .anchors()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| distance(*a).total_cmp(&distance(*b)))
+                {
+                    self.selected = j;
+                    self.dragging = true;
+                }
+            }
+            "up" => self.dragging = false,
+            "drag" if mode == "edit" && self.dragging => {
+                let action = match self.control {
+                    Some(0) => "in",
+                    Some(_) => "out",
+                    None => "move",
+                };
+                self.path.edit(i, action, p);
+            }
+            "down" | "drag"
+                if mode != "edit"
+                    && (action == "down" || (mode == "scribble" && distance(at) > 3.)) =>
+            {
+                if self.path.add(p) {
+                    self.selected = n;
+                    if mode == "curve" && n > 0 {
+                        self.path.edit(n - 1, "smooth", p);
+                        self.path.edit(n, "smooth", p);
+                    }
+                }
+            }
+            "handle" => {
+                self.control = match (self.control, self.path.controls(i)) {
+                    (None, [Some(_), _]) => Some(0),
+                    (None | Some(0), [_, Some(_)]) => Some(1),
+                    _ => None,
+                };
+            }
+            "next" if n > 0 => self.selected = (i + 1) % n,
+            "prev" if n > 0 => self.selected = (i + n - 1) % n,
+            "step" => {
+                let (target, from) = match self
+                    .control
+                    .and_then(|j| self.path.controls(i)[j].map(|v| (j, v)))
+                {
+                    Some((0, v)) => ("in", v),
+                    Some((_, v)) => ("out", v),
+                    None => ("move", at),
+                };
+                self.path.edit(i, target, [from[0] + p[0], from[1] + p[1]]);
+            }
+            "insert" if n < 2 => {
+                if self.path.add([at[0] + 40., at[1] + 40.]) {
+                    self.selected = n
+                }
+            }
+            _ => {
+                if self.path.edit(i, action, p) {
+                    match action {
+                        "insert" => self.selected += 1,
+                        "delete" => self.selected = i.min(n - 2),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn show(&self, ui: &EditorWindow) {
+        let g = ui.global::<ReadyShapes>();
+        let points: Vec<_> = self
+            .path
+            .anchors()
+            .map(|[x, y]| ShapeHandle { x, y })
+            .collect();
+        let n = points.len();
+        let mut tangents = String::new();
+        let mut controls = vec![];
+        if let Some(a) = points.get(self.selected) {
+            for [x, y] in self.path.controls(self.selected).into_iter().flatten() {
+                let _ = write!(tangents, "M{} {}L{x} {y}", a.x, a.y);
+                controls.push(ShapeHandle { x, y });
+            }
+        }
+        g.set_controls(ModelRc::new(VecModel::from(controls)));
+        g.set_tangents(tangents.into());
+        let title = if ui.get_ui_rtl() {
+            "النقطة"
+        } else {
+            "Point"
+        };
+        let message = if let Some(p) = points.get(self.selected) {
+            format!(
+                "{title} {} / {n} · {:.1}, {:.1}",
+                self.selected + 1,
+                p.x,
+                p.y
+            )
+        } else if ui.get_ui_rtl() {
+            "انقر على الشريحة لإضافة نقطة".into()
+        } else {
+            "Click the slide to add a point".into()
+        };
+        let message = if let Some(j) = self.control
+            && let Some([x, y]) = self.path.controls(self.selected)[j]
+        {
+            let name = if ui.get_ui_rtl() {
+                "مقبض"
+            } else {
+                "Handle"
+            };
+            format!("{name} {} · {x:.1}, {y:.1}", j + 1)
+        } else {
+            message
+        };
+        g.set_message(message.into());
+        g.set_draft(self.path.svg(1.).into());
+        g.set_point(self.selected as i32);
+        g.set_points(ModelRc::new(VecModel::from(points)));
+    }
+}
+
+fn install_paths(ui: &EditorWindow, state: &SharedState) {
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    let draft = RefCell::new(Draft::default());
+    ui.global::<ReadyShapes>()
+        .on_path_action(move |action, x, y| {
+            let Some(ui) = weak.upgrade() else { return };
+            let g = ui.global::<ReadyShapes>();
+            let action = action.as_str();
+            let mode = g.get_mode();
+            if action == "cancel" {
+                g.set_mode(SharedString::default());
+                return;
+            }
+            if ui.get_read_only() || ui.get_update_installing() {
+                return;
+            }
+            let mut d = draft.borrow_mut();
+            if matches!(action, "curve" | "polygon" | "scribble" | "edit") {
+                if !ui.invoke_flush() {
+                    return;
+                }
+                *d = Draft::default();
+                if action == "edit" {
+                    let s = shared.borrow();
+                    let Ok(path) = s.element().and_then(SlideElement::points) else {
+                        ui.set_error(
+                            if ui.get_ui_rtl() {
+                                "اختر شكلاً واحداً"
+                            } else {
+                                "Select one shape"
+                            }
+                            .into(),
+                        );
+                        return;
+                    };
+                    d.path = path;
+                }
+                g.set_mode(action.into());
+                d.show(&ui);
+                return;
+            }
+            let op = match action {
+                "union" => Some(Merge::Union),
+                "xor" => Some(Merge::Xor),
+                "fragment" => Some(Merge::Fragment),
+                "intersect" => Some(Merge::Intersect),
+                "subtract" => Some(Merge::Subtract),
+                _ => None,
+            };
+            if let Some(op) = op {
+                if ui.invoke_flush() {
+                    update(&ui, &shared, true, |s| {
+                        let ids = s.deck.merge_paths(s.index, &s.chosen, op)?;
+                        s.choose(ids);
+                        s.hint = Some(("تم دمج الأشكال", "Shape operation complete"));
+                        Ok(())
+                    });
+                }
+                return;
+            }
+            if mode.is_empty() {
+                return;
+            }
+            if action == "done" {
+                let ok = update(&ui, &shared, true, |s| {
+                    if mode == "edit" {
+                        let id = s.element()?.id;
+                        s.deck.set_points(s.index, id, d.path.clone())?
+                    } else {
+                        let id = s.deck.draw_path(s.index, d.path.clone(), ui.get_ui_rtl())?;
+                        s.choose(vec![id])
+                    }
+                    s.hint = Some(("تم حفظ المسار", "Path saved"));
+                    Ok(())
+                });
+                if !ok {
+                    g.set_mode(mode)
+                }
+                return;
+            }
+            d.input(mode.as_str(), action, [x, y]);
+            d.show(&ui);
+        });
 }
