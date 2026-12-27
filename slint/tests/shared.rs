@@ -76,27 +76,23 @@ fn click(ui: &EditorWindow, label: &str) {
     click_at(ui, at.x + size.width / 2., at.y + size.height / 2.);
 }
 
-/// Open the File menu and choose from it. What is in the menu reports its
-/// place inside the menu, which hangs from the edge of its button.
-fn choose_in_file_menu(ui: &EditorWindow, label: &str) {
-    let rtl = ui.get_ui_rtl();
-    let name = if rtl { "ملف" } else { "File" };
+/// Navigate by command ID so the menu scrolls to entries below the visible
+/// rows. Check the translated menu button separately from the toolbar icon.
+fn choose_in_file_menu(ui: &EditorWindow, id: i32, label: &str) {
+    let name = if ui.get_ui_rtl() { "ملف" } else { "File" };
     click(ui, name);
-    let file = button(ui, name);
-    let left = if rtl {
-        file.absolute_position().x + file.size().width - 340.
-    } else {
-        file.absolute_position().x
-    };
-    let entry = ElementHandle::find_by_accessible_label(ui, label)
-        .find(|e| e.accessible_role() == Some(AccessibleRole::Button) && e.size().width > 300.)
-        .unwrap_or_else(|| panic!("no entry {label:?}"));
-    let (at, size) = (entry.absolute_position(), entry.size());
-    click_at(
-        ui,
-        left + at.x + size.width / 2.,
-        file.absolute_position().y + 30. + at.y + size.height / 2.,
+    let index = (0..ui.get_file_command_count())
+        .find(|&i| ui.invoke_file_command_id(i) == id)
+        .unwrap_or_else(|| panic!("missing File command {id}"));
+    for _ in 0..index {
+        press(ui, &[Key::DownArrow.into()]);
+    }
+    assert!(
+        ElementHandle::find_by_accessible_label(ui, label)
+            .any(|e| e.accessible_role() == Some(AccessibleRole::Button) && e.size().width > 300.),
+        "no menu entry {label:?}"
     );
+    press(ui, &[Key::Return.into()]);
 }
 
 fn run_command(ui: &EditorWindow, query: &str) {
@@ -155,7 +151,7 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
             press(&ui, &[Key::Control.into(), comma.into()]);
             assert!(shows::<SettingsWindow>(), "Ctrl+{comma}");
         }
-        choose_in_file_menu(&ui, words[0]);
+        choose_in_file_menu(&ui, 9200, words[0]);
         assert!(shows::<SettingsWindow>(), "the File menu, {language:?}");
         run_command(&ui, words[0]);
         assert!(shows::<SettingsWindow>(), "the command, {language:?}");
@@ -165,7 +161,7 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
         assert!(shows::<HelpWindow>(), "the Help button, {language:?}");
         press(&ui, &[Key::F1.into()]);
         assert!(shows::<HelpWindow>(), "F1, {language:?}");
-        choose_in_file_menu(&ui, words[1]);
+        choose_in_file_menu(&ui, 9201, words[1]);
         assert!(shows::<HelpWindow>(), "the File menu, {language:?}");
         run_command(&ui, words[1]);
         assert!(shows::<HelpWindow>(), "the Help command, {language:?}");
