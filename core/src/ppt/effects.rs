@@ -381,7 +381,7 @@ pub(super) fn draw(
             shadow,
             shadow.map_or(0., |n| n.px("blurRad").clamp(0., 64.)),
         ),
-        (Some(glow).filter(|_| radius > 0.), radius),
+        ((radius > 0.).then_some(glow), radius),
     ] {
         let Some(n) = node else { continue };
         let mut mask = if r > 0. { blur(&base, r) } else { base.clone() };
