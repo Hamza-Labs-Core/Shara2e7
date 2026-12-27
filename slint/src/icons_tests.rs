@@ -386,6 +386,8 @@ fn ribbon_preserves_quick_commands() {
         (74, "White page"),
         (200, "Print…"),
         (201, "Save as PDF…"),
+        (880, "Save slides as pictures…"),
+        (881, "Copy slide as picture"),
         (49, "About Shara2e7"),
         (900, "Insert icon: Forward arrow"),
         (901, "Insert icon: Direction sign"),

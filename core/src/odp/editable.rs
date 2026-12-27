@@ -364,7 +364,7 @@ impl OdpSource {
         );
         for layer in [master, page].into_iter().filter(Node::is_element) {
             for (i, n) in layer.children().filter(Node::is_element).enumerate() {
-                if n.tag() == "notes" || n.yes("placeholder") {
+                if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
                     continue;
                 }
                 let mut b = lookup.bounds(n, layer);
