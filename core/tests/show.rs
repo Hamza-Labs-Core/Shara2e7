@@ -765,9 +765,8 @@ fn arabic_builds_paths_and_click_triggers_round_trip_independently() {
         ]
     );
     let page = deck.slide(0).unwrap();
-    let sample = |p| motion.sample(&page, &[Some(p)]).page.items;
-    assert_eq!(sample(0.1), sample(0.45));
-    assert_ne!(sample(0.45), sample(0.85));
+    let target = page.shape_items.iter().find(|s| s.id == 2).unwrap();
+    assert_eq!(page.paragraphs[target.paragraphs.start].text, "السَّلَامُ عليكم");
     let mut again = read(&saved);
     assert_eq!(again.slides()[0].motion.effects[1].path, Effect::PATHS[1]);
     let i = again.duplicate_slide(0).unwrap();
@@ -784,6 +783,37 @@ fn arabic_builds_paths_and_click_triggers_round_trip_independently() {
             .iter()
             .any(|e| e.trigger.is_some())
     );
+}
+
+#[test]
+fn word_builds_change_only_at_whole_word_boundaries() {
+    // The runtime-only fixture has one drawable glyph, U+0049. Keep the
+    // paragraph RTL and exercise the same two word boundaries in both builds.
+    let words = if cfg!(feature = "bundled-fonts") {
+        "السَّلَامُ عليكم"
+    } else {
+        "II III"
+    };
+    let mut page = animated();
+    let paragraph = format!(
+        r#"<a:p><a:pPr rtl="1"/><a:r><a:rPr lang="ar-SA"><a:latin typeface="Carlito"/></a:rPr><a:t>{words}</a:t></a:r></a:p>"#
+    );
+    page.objects = page.objects.replace(&line("Box 2"), &paragraph);
+    let mut session = read(&file(&[page]));
+    let mut effect = session.slides()[0].motion.effects[0].clone();
+    effect.delivery = 2;
+    effect.kind = 1;
+    effect.ms = 1400;
+    session.set_effects(0, vec![effect]).unwrap();
+    let deck = session.to_deck().unwrap();
+    let motion = deck.motion(0);
+    let page = deck.slide(0).unwrap();
+    let target = page.shape_items.iter().find(|s| s.id == 2).unwrap();
+    assert!(!target.runs.is_empty(), "the test font must draw the words");
+    let sample = |p| motion.sample(&page, &[Some(p)]).page.items;
+    assert_eq!(sample(0.1), sample(0.45));
+    assert_ne!(sample(0.45), sample(0.85));
+    assert_eq!(sample(0.85), sample(1.0));
 }
 
 #[test]
