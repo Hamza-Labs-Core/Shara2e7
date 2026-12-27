@@ -5,7 +5,7 @@ use super::*;
 use shara2e7_core::{
     Slide,
     edit::{Found, Spot},
-    find::Find,
+    find::{Find, Source},
 };
 use slint::{Model, ModelRc, VecModel};
 
@@ -25,11 +25,15 @@ pub(super) struct Marking {
     /// The text around the current place, where it starts, and how many of
     /// the same follow on the slide.
     current: Option<(String, usize, usize)>,
+    region: Option<Box2>,
 }
 
 impl Marking {
     /// The boxes on a drawn slide, and whether they are the current place.
     pub fn areas(&self, slide: &Slide) -> Vec<(Box2, bool)> {
+        if let Some(b) = self.region {
+            return vec![(b, true)];
+        }
         let marks = slide.marks(&self.find);
         let current = self.current.as_ref().and_then(|(text, start, after)| {
             let same = marks.iter().enumerate().rev();
@@ -152,7 +156,7 @@ impl State {
             self.select_slide(slide);
         }
         match spot {
-            Spot::Shape(id) => self.choose(vec![id]),
+            Spot::Shape(id) | Spot::ReadOnly(id, _) => self.choose(vec![id]),
             Spot::Cell(id, row, column) => {
                 self.choose(vec![id]);
                 self.cell = (row, column);
@@ -161,7 +165,7 @@ impl State {
         }
     }
 
-    fn replace(&mut self, with: &str) -> Result<()> {
+    fn replace(&mut self, ui: &EditorWindow, with: &str) -> Result<()> {
         self.look();
         let Some(finder) = &self.finder else {
             return Ok(());
@@ -172,7 +176,14 @@ impl State {
             return Ok(());
         };
         let place = finder.found[at].clone();
+        if matches!(place.spot, Spot::ReadOnly(..)) {
+            self.seek(1);
+            ui.set_skipped(1);
+            ui.set_replaced(0);
+            return Ok(());
+        }
         self.deck.replace(&finder.find, &place, with)?;
+        ui.set_replaced(1);
         self.look();
         // Go on behind the new text, also when it has the old one in it.
         let finder = self.finder.as_ref().unwrap();
@@ -205,18 +216,28 @@ impl State {
         }
         let current = finder.at.and_then(|at| {
             let now = finder.found.get(at).filter(here)?;
+            if matches!(now.spot, Spot::ReadOnly(..)) {
+                return None;
+            }
             let text = self.deck.text_around(now)?;
             let after = finder.found[at + 1..]
                 .iter()
                 .take_while(here)
                 .filter(|f| {
-                    f.range.start == now.range.start
+                    !matches!(f.spot, Spot::ReadOnly(..))
+                        && f.range.start == now.range.start
                         && self.deck.text_around(f).is_some_and(|other| other == text)
                 })
                 .count();
             Some((text, now.range.start, after))
         });
+        let region = finder
+            .at
+            .and_then(|at| finder.found.get(at))
+            .filter(here)
+            .and_then(|f| self.deck.read_only_area(f));
         Some(Marking {
+            region,
             find: finder.find.clone(),
             current,
         })
@@ -237,6 +258,18 @@ impl State {
             }
             None => (0, 0, None),
         };
+        let source = self
+            .finder
+            .as_ref()
+            .and_then(|f| f.at.and_then(|at| f.found.get(at)))
+            .filter(|f| f.slide == index)
+            .map(|f| f.spot);
+        ui.set_found_source(match source {
+            Some(Spot::ReadOnly(_, Source::Chart)) => 1,
+            Some(Spot::ReadOnly(_, Source::SmartArt)) => 2,
+            Some(Spot::ReadOnly(_, Source::Picture)) => 3,
+            _ => 0,
+        });
         ui.set_found_count(count as i32);
         ui.set_found_at(at as i32);
         ui.set_found_in_notes(notes.is_some());
@@ -279,10 +312,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                     $ui.set_found_count(0);
                     $ui.set_found_at(0);
                     $ui.set_found_in_notes(false);
+                    $ui.set_found_source(0);
+                    $ui.set_replaced(-1);
                     show(&$ui, vec![]);
                     return;
                 }
                 $ui.set_replaced(-1);
+                $ui.set_skipped(0);
                 update(&$ui, &shared, true, |$s| $body);
             });
         }};
@@ -299,13 +335,14 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         }
         Ok(())
     });
-    bind!(on_replace_one, |s, ui, with| s.replace(&with));
+    bind!(on_replace_one, |s, ui, with| s.replace(&ui, &with));
     bind!(on_replace_all, |s, ui, with| {
         s.look();
         let Some(finder) = &s.finder else {
             return Ok(());
         };
         let count = s.deck.replace_all(&finder.find, &with)?;
+        ui.set_skipped(finder.found.len().saturating_sub(count) as i32);
         ui.set_replaced(count as i32);
         Ok(())
     });

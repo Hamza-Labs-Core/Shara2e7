@@ -324,6 +324,7 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         // shared with the command field, before any recent presentation.
         let shared_actions = [102, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881];
         let palette = ui.get_palette();
+        assert_eq!(palette.row_count(), 210);
         for id in shared_actions {
             assert_eq!(
                 palette.iter().filter(|item| item.id == id).count(),

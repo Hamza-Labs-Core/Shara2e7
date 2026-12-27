@@ -161,6 +161,15 @@ mod tests {
     }
 
     #[test]
+    fn blank_slide_has_no_transition_or_trailing_markup() -> Result<()> {
+        let deck = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+        let parts = crate::keep::assemble(&deck)?;
+        let xml = std::str::from_utf8(&parts["ppt/slides/slide1.xml"])?;
+        assert!(xml.ends_with("</p:cSld></p:sld>"));
+        Ok(())
+    }
+
+    #[test]
     fn schemes_and_misleading_addresses() {
         for invalid in [
             "javascript:alert(1)",

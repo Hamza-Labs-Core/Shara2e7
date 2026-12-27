@@ -57,13 +57,15 @@ Press <kbd>Ctrl+F</kbd>, or click **Find** in the toolbar, and type. Shara2e7 lo
 - Click **Match case** or **Whole words only** to find less.
 - Press <kbd>Esc</kbd> to close the search.
 
-To replace text, press <kbd>Ctrl+H</kbd> and type the new text. **Replace** changes the place you are at and goes to the next one. **Replace all** changes every place in the presentation. One <kbd>Ctrl+Z</kbd> brings them all back. The new text keeps the look of the text it replaces.
+To replace text, press <kbd>Ctrl+H</kbd> and type the new text. **Replace** changes the place you are at and goes to the next one. **Replace all** changes every editable match. One <kbd>Ctrl+Z</kbd> brings them all back. The new text keeps the look of the text it replaces.
+
+Find also looks in chart titles and labels, SmartArt, and text or descriptions stored with pictures. For slides that opened as pictures, it uses the original file’s text. It cannot read letters from pixels. The bar identifies read-only results, and the highlight may cover the whole object or slide. **Replace** skips a read-only result and moves on. **Replace all** reports how many matches changed and how many it skipped. Notes remain editable.
 
 ### Arabic text
 
 The search finds a word however it is written: with or without vowel marks or stretched letters, and with any hamza on the alef. So **احمد** also finds **أحمد**. To find only the same spelling, click **Match Arabic marks and letter forms**.
 
-Text on a slide that opened as a picture is not found. The notes of that slide are. A phrase that goes across a line break is not found.
+A phrase that goes across a line break is not found.
 
 ## Grid
 
