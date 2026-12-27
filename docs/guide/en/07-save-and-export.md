@@ -1,10 +1,12 @@
 # Save and export
 
-Shara2e7 saves PowerPoint (`.pptx`) and OpenDocument presentations (`.odp`). When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
+Shara2e7 saves PowerPoint (`.pptx`, `.pptm`) and OpenDocument presentations (`.odp`). When a save would lose part of the file you opened, Shara2e7 names it first. See [What a saved file loses](07-save-and-export.md#what-a-saved-file-loses).
 
 ## Save
 
 Press <kbd>Ctrl+S</kbd>, or click **Save** in the title bar. Shara2e7 writes to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
+
+Correct a word and press <kbd>Ctrl+S</kbd>. The file keeps the other objects and slides, document properties, custom XML, custom shows, embedded fonts and unfamiliar parts. Arabic text keeps its right-to-left direction. In a warning, use <kbd>Tab</kbd> to move between choices, <kbd>Enter</kbd> to choose or <kbd>Esc</kbd> to cancel.
 
 For a new presentation, choose a location with **Save as**. Ctrl+S saves an opened OpenDocument presentation in its original format.
 
@@ -84,7 +86,7 @@ Saving keeps both older and threaded PowerPoint comments, including Arabic text 
 
 These are lost:
 
-- **Macros.** The saved file is a `.pptx`, which cannot hold them.
+- **Macros in a .pptx or .odp copy.** Press <kbd>Ctrl+S</kbd> in the original `.pptm` to keep them. Shara2e7 does not run them.
 - **A digital signature.** It is only good for the file as it was.
 - **Animations of some edited paragraphs.** An animation stays with its paragraph when you add, delete or move other lines. When you join or replace paragraphs and Shara2e7 cannot tell which text the animation was for, it takes the animation away.
 - **The animation of a group you take apart, and of steps that start with a click on an object you delete.** The objects stay, without that animation.
@@ -93,7 +95,7 @@ These are lost:
 - **Comments, and some links, of slides you paste into another presentation.** Slides pasted together keep their links to each other. A link to a slide that was not pasted is taken away. A slide you cut and paste in the same presentation keeps everything, unless you paste it with the design of another slide. A slide you copy and paste with the design of another slide comes without its comments.
 - **The colors of some tables you paste from another presentation.** A table brings its style along. PowerPoint does not always write its own ready-made styles into the file, though, and such a table gets the colors of the presentation you paste it into. Colors you gave to single cells stay. A picture that belongs to the style and fills the space behind the table does not come along, and Shara2e7 tells you before it saves.
 - **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
-- **Slides that opened as pictures.** They are saved as pictures. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
+- **Slides that opened as pictures.** If a save would replace the original slide with a picture, choose **Save a copy** or **Cancel**. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
 A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design, animations and comments, for example.
 

@@ -242,7 +242,10 @@ fn question(arabic: bool, folder: Option<PathBuf>) -> Ask {
     };
     Ask {
         title: title.into(),
-        kinds: vec![(kind.into(), vec!["pptx".into(), "odp".into()])],
+        kinds: vec![(
+            kind.into(),
+            vec!["pptx".into(), "pptm".into(), "odp".into()],
+        )],
         folder,
         many: true,
     }

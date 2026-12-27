@@ -3516,7 +3516,7 @@ export component EditorWindow inherits Window {
                 root.end-warning();
                 root.closing = closing;
                 // The other question has named what a new file loses.
-                if root.copy-only { root.save(false); }
+                if root.copy-only || root.macro-source { root.save(false); }
                 else if !root.update-installing { root.exporting = false; root.ask-name(); }
             }
             replace => { root.quick-save(true); }
@@ -3559,6 +3559,7 @@ export component EditorWindow inherits Window {
     // Saving over the open file.
     in property <bool> can-replace;
     in-out property <bool> copy-only;
+    in property <bool> macro-source;
     in-out property <string> save-warning;
     private property <bool> recovery;
     callback save-current(bool);
