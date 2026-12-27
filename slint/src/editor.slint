@@ -3292,23 +3292,6 @@ export component EditorWindow inherits Window {
                                         trigger => { root.adjust-picture(item.action); }
                                     }
                                 }
-                                if root.selection.objects == 0 || (root.selection.shape && root.selection.writable && !root.selection.grouped): VerticalLayout {
-                                    padding: 14px; spacing: 7px;
-                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "تحويل القائمة إلى رسم" : "Convert list to diagram")
-                                        : (root.ui-rtl ? "إدراج رسم تخطيطي" : "Insert diagram"); }
-                                    for diagram in [
-                                        { cmd: Command.diagram-process, en: "Process", ar: "عملية" },
-                                        { cmd: Command.diagram-cycle, en: "Cycle", ar: "دورة" },
-                                        { cmd: Command.diagram-tree, en: "Hierarchy", ar: "تسلسل هرمي" },
-                                        { cmd: Command.diagram-list, en: "List", ar: "قائمة" }
-                                    ]: Tool {
-                                        label: root.ui-rtl ? diagram.ar : diagram.en;
-                                        details: root.selection.shape ? (root.ui-rtl ? "استبدال القائمة بأشكال قابلة للتحرير، من سطرين إلى ١٢ سطرًا" : "Replace 2 to 12 lines with editable shapes")
-                                            : (root.ui-rtl ? "إدراج رسم من ثلاثة أشكال" : "Insert a diagram with three shapes");
-                                        enabled: !root.locked;
-                                        trigger => { root.run(diagram.cmd); }
-                                    }
-                                }
                                 if root.selection.objects == 2 || root.selection.kept == Kept.connector: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "الموصل" : "Connector"; }
@@ -3554,6 +3537,23 @@ export component EditorWindow inherits Window {
                                     ColourCaption { title: root.ui-rtl ? "خلفية الشريحة" : "Slide background"; button: root.ui-rtl ? "لون خلفية آخر" : "More background colors"; enabled: !root.locked;
                                         colour: root.paper; listed: papers.listed; more => { root.choose-colour("background"); } }
                                     papers := Swatches { chosen: root.paper; enabled: !root.locked; picked(c) => { root.paint(Paint.background, c); } }
+                                }
+                                if root.selection.objects == 0 || (root.selection.shape && root.selection.writable && !root.selection.grouped): VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "تحويل القائمة إلى رسم" : "Convert list to diagram")
+                                        : (root.ui-rtl ? "إدراج رسم تخطيطي" : "Insert diagram"); }
+                                    for diagram in [
+                                        { cmd: Command.diagram-process, en: "Process", ar: "عملية" },
+                                        { cmd: Command.diagram-cycle, en: "Cycle", ar: "دورة" },
+                                        { cmd: Command.diagram-tree, en: "Hierarchy", ar: "تسلسل هرمي" },
+                                        { cmd: Command.diagram-list, en: "List", ar: "قائمة" }
+                                    ]: Tool {
+                                        label: root.ui-rtl ? diagram.ar : diagram.en;
+                                        details: root.selection.shape ? (root.ui-rtl ? "استبدال القائمة بأشكال قابلة للتحرير، من سطرين إلى ١٢ سطرًا" : "Replace 2 to 12 lines with editable shapes")
+                                            : (root.ui-rtl ? "إدراج رسم من ثلاثة أشكال" : "Insert a diagram with three shapes");
+                                        enabled: !root.locked;
+                                        trigger => { root.run(diagram.cmd); }
+                                    }
                                 }
                                 if root.selection.objects == 1: VerticalLayout {
                                     padding: 14px; spacing: 7px;
