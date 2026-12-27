@@ -822,6 +822,16 @@ pub(super) fn write(
             }
         }
     }
+    let binding = el
+        .binding
+        .as_ref()
+        .filter(|b| b.changed && !b.detached && el.groups.is_empty());
+    if let Some(binding) = binding {
+        let ph = object.find("ph");
+        if ph.is_element() {
+            patch.replace(ph.range(), binding.xml());
+        }
+    }
     if spell.free {
         for n in object.descendants() {
             match n.tag() {
@@ -833,12 +843,17 @@ pub(super) fn write(
     }
     let place = spell.local.unwrap_or((el.bounds, el.rotation_deg, el.flip));
     let before = (was.bounds, was.rotation_deg, was.flip);
-    if !matches!(&el.kind, ElementKind::Kept { hidden: true, .. })
-        && (spell.place || place != before)
+    if object.tag() == "sp" && binding.is_some_and(|b| b.inherits(el)) {
+        let xf = frame(object).1;
+        if xf.is_element() {
+            patch.remove(xf);
+        }
+    } else if !matches!(&el.kind, ElementKind::Kept { hidden: true, .. })
+        && (binding.is_some() || spell.place || place != before)
     {
         let mut nodes = vec![];
         placed(object, &mut nodes);
-        let old = (!spell.place).then_some(before);
+        let old = (!spell.place && binding.is_none()).then_some(before);
         for n in nodes {
             set_place(&mut patch, n, old, place);
         }

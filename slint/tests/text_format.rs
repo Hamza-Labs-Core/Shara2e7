@@ -424,6 +424,58 @@ fn palette_decorations_follow_history() {
 }
 
 #[test]
+fn exact_letter_spacing_by_keyboard_and_screen_reader() {
+    let ui = window();
+    let open = || {
+        ui.invoke_palette_run(212);
+        settle();
+    };
+    open();
+    let field = find(&ui, "Spacing in points");
+    assert!(
+        field
+            .accessible_description()
+            .unwrap()
+            .contains("joined Arabic")
+    );
+    write(&ui, "1.35 pt");
+    assert_eq!(ui.get_selection().spacing, 0);
+    press(&ui, &[Key::Return.into()]);
+    settle();
+    assert_eq!(ui.get_selection().spacing, 135);
+    open();
+    assert_eq!(
+        find(&ui, "Spacing in points").accessible_value().unwrap(),
+        "1.35"
+    );
+    write(&ui, "2.345");
+    press(&ui, &[Key::Return.into()]);
+    assert!(shown(
+        &ui,
+        "Enter −4000 to 4000 pt with up to two decimal places."
+    ));
+    press(&ui, &[Key::Escape.into()]);
+    settle();
+    assert_eq!(ui.get_selection().spacing, 135);
+    ui.set_ui_rtl(true);
+    open();
+    assert!(
+        find(&ui, "التباعد بالنقاط")
+            .accessible_description()
+            .unwrap()
+            .contains("الحروف العربية")
+    );
+    write(&ui, "-٠٫٨");
+    find(&ui, "تطبيق").invoke_accessible_default_action();
+    settle();
+    assert_eq!(ui.get_selection().spacing, -80);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_selection().spacing, 135);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_selection().spacing, -80);
+}
+
+#[test]
 fn room_between_the_letters() {
     let ui = window();
     let spacing = || ui.get_selection().spacing;

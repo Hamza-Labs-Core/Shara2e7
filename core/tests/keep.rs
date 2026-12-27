@@ -1297,6 +1297,189 @@ fn outline_has_a_body_even_when_the_file_only_offers_a_title() {
 }
 
 #[test]
+fn default_slides_end_with_the_common_slide_data() {
+    let mut deck = blank();
+    for layout in [SlideLayoutKind::Blank, SlideLayoutKind::TitleAndContent] {
+        deck.apply_layout(&[0], layout, false).unwrap();
+        let parts = save(&deck);
+        assert!(text(&parts, "ppt/slides/slide1.xml").ends_with("</p:cSld></p:sld>"));
+    }
+}
+
+#[test]
+fn apply_named_layout_rebinds_existing_text_and_undo_restores_the_source() {
+    let (mut parts, _) = only("layout");
+    let path = "ppt/slideLayouts/slideLayout1.xml";
+    let layout = text(&parts, path).replace(r#"idx="1""#, r#"type="body" idx="7""#);
+    parts.insert(path.into(), layout.into_bytes());
+    let mut deck = read(&parts);
+    let id = deck.slides()[0].elements[0].id;
+    deck.move_element(0, id, 32., 48.).unwrap();
+    let before = deck.slides().to_vec();
+    deck.apply_from_layout(&[0], 0, true).unwrap();
+    let after = deck.slides().to_vec();
+    assert_ne!(after[0].elements[0].bounds, before[0].elements[0].bounds);
+    assert_eq!(after[0].elements[1].kind, before[0].elements[1].kind);
+    assert!(deck.undo());
+    assert_eq!(deck.slides(), before);
+    assert!(deck.redo());
+    assert_eq!(deck.slides(), after);
+    let saved = save(&deck);
+    let xml = text(&saved, "ppt/slides/slide1.xml");
+    assert!(xml.contains(r#"<p:ph type="body" idx="7"/>"#));
+    assert!(!xml.contains("<a:xfrm"));
+    let again = read(&saved);
+    assert_eq!(again.slides()[0].notes, before[0].notes);
+    assert!(lines(&again, 0, 1)[0].runs[1].bold);
+    assert!(lines(&again, 0, 1)[1].rtl);
+    assert_eq!(lines(&again, 0, 1)[1].plain_text(), "الجدول");
+    deck.apply_from_layout(&[0], 1, false).unwrap();
+    let blank = save(&deck);
+    assert!(text(&blank, "ppt/slides/_rels/slide1.xml.rels").contains("slideLayout2.xml"));
+    assert!(!text(&blank, "ppt/slides/slide1.xml").contains("<p:ph"));
+    let again = read(&blank);
+    assert_eq!(lines(&again, 0, 0)[0].plain_text(), "Spring results");
+    assert_eq!(lines(&again, 0, 1)[1].plain_text(), "الجدول");
+}
+
+#[test]
+fn applying_to_several_slides_keeps_extra_content_in_both_formats() {
+    let mut deck = blank();
+    deck.add_slide(None, SlideLayoutKind::TwoContent, true)
+        .unwrap();
+    deck.add_slide(None, SlideLayoutKind::TwoContent, false)
+        .unwrap();
+    write_text(&mut deck, 1, 2, "تفاصيل");
+    write_text(&mut deck, 2, 2, "Details");
+    deck.set_slide_notes(1, "ملاحظات".into()).unwrap();
+    let before = deck.slides().to_vec();
+    assert!(
+        deck.apply_layout(&[1, 99], SlideLayoutKind::Blank, false)
+            .is_err()
+    );
+    assert_eq!(deck.slides(), before);
+    deck.apply_layout(&[1, 2], SlideLayoutKind::TitleOnly, false)
+        .unwrap();
+    let after = deck.slides().to_vec();
+    assert_eq!(before[0], after[0]);
+    assert!(deck.undo());
+    assert_eq!(deck.slides(), before);
+    assert!(deck.redo());
+    assert_eq!(deck.slides(), after);
+    for bytes in [
+        write_pptx_bytes(&deck).unwrap(),
+        shara2e7_core::write::write_odp_bytes(&deck, None).unwrap(),
+    ] {
+        let (mut reopened, flat) =
+            DeckSession::import(&open(&bytes).unwrap(), |_| panic!("unexpected raster")).unwrap();
+        assert!(!flat);
+        assert_eq!(reopened.slides()[1].notes, "ملاحظات");
+        for (i, rtl, text) in [(1, true, "تفاصيل"), (2, false, "Details")] {
+            assert!(reopened.slides()[i].elements[0].is_title());
+            assert_eq!(lines(&reopened, i, 2)[0].rtl, rtl);
+            assert_eq!(lines(&reopened, i, 2)[0].plain_text(), text);
+            let b = reopened.slides()[i].elements[2].bounds;
+            let old = before[i].elements[2].bounds;
+            assert!((b.x - old.x).abs() < 0.1 && (b.w - old.w).abs() < 0.1);
+        }
+        reopened
+            .apply_layout(&[1, 2], SlideLayoutKind::Blank, false)
+            .unwrap();
+        assert_eq!(reopened.slides()[1].elements.len(), 3);
+    }
+}
+
+#[test]
+fn picture_and_table_placeholders_keep_their_payload_when_repositioned() {
+    for name in ["recoloured picture", "merged table"] {
+        let (mut parts, _) = only(name);
+        let path = "ppt/slides/slide1.xml";
+        let xml = text(&parts, path)
+            .replace(
+                "<p:nvPr/></p:nvPicPr>",
+                r#"<p:nvPr><p:ph idx="1"/></p:nvPr></p:nvPicPr>"#,
+            )
+            .replace(
+                "<p:nvPr/></p:nvGraphicFramePr>",
+                r#"<p:nvPr><p:ph idx="1"/></p:nvPr></p:nvGraphicFramePr>"#,
+            );
+        parts.insert(path.into(), xml.into_bytes());
+        let mut deck = read(&parts);
+        let old = deck.slides()[0].elements[0].clone();
+        deck.apply_from_layout(&[0], 0, false).unwrap();
+        let moved = deck.slides()[0].element(old.id).unwrap();
+        let check_payload = |kind: &ElementKind| match (&old.kind, kind) {
+            (ElementKind::Table { rows, .. }, ElementKind::Table { rows: next, .. }) => {
+                assert_eq!(rows.len(), next.len());
+                for (a, b) in rows.iter().zip(next) {
+                    assert_eq!(a.cells, b.cells);
+                }
+            }
+            (ElementKind::Image { .. }, ElementKind::Image { .. }) => assert_eq!(kind, &old.kind),
+            _ => panic!("missing picture or table"),
+        };
+        check_payload(&moved.kind);
+        assert_ne!(moved.bounds, old.bounds);
+        let saved = save(&deck);
+        assert_eq!(text(&saved, path).matches("<p:ph").count(), 2);
+        let again = read(&saved);
+        assert_eq!(again.slides()[0].elements.len(), 2);
+        check_payload(&again.slides()[0].elements[1].kind);
+    }
+}
+
+#[test]
+fn comparison_uses_both_columns_and_leaves_free_objects_alone() {
+    let mut deck = DeckSession::new_with_layout(
+        SlideAspect::Widescreen16x9,
+        SlideLayoutKind::TwoContent,
+        true,
+    )
+    .unwrap();
+    let loose = deck.slides()[0].elements[1].clone();
+    let id = deck.add_element(0, loose.bounds, loose.kind).unwrap();
+    let original = deck.slides()[0].clone();
+    deck.apply_layout(&[0], SlideLayoutKind::Comparison, false)
+        .unwrap();
+    let slide = &deck.slides()[0];
+    assert_eq!(slide.elements.len(), 6);
+    assert_eq!(slide.element(id), original.element(id));
+    let right = slide.element(original.elements[1].id).unwrap();
+    let left = slide.element(original.elements[2].id).unwrap();
+    assert!(right.bounds.x > left.bounds.x && right.bounds.y == left.bounds.y);
+    assert_eq!(right.kind, original.elements[1].kind);
+    deck.apply_layout(&[0], SlideLayoutKind::Blank, false)
+        .unwrap();
+    assert_eq!(deck.slides()[0].elements.len(), 6);
+    assert_eq!(deck.slides()[0].element(id), original.element(id));
+}
+
+#[test]
+fn changing_layout_preserves_explicit_fills_and_follows_inherited_backgrounds() {
+    use shara2e7_core::edit::Background;
+    let (mut parts, _) = only("layout");
+    let path = "ppt/slideLayouts/slideLayout2.xml";
+    let xml=text(&parts,path).replace("<p:spTree>",r#"<p:bg><p:bgPr><a:solidFill><a:srgbClr val="123456"/></a:solidFill></p:bgPr></p:bg><p:spTree>"#);
+    parts.insert(path.into(), xml.into_bytes());
+    let mut session = read(&parts);
+    session.duplicate_slide(0).unwrap();
+    let fill = Background::Pattern {
+        preset: 0,
+        foreground: [0, 0, 0, 255],
+        background: session.slides()[0].background,
+    };
+    session.set_background(1, fill.clone(), false).unwrap();
+    session.hide_background_graphics(1, true, false).unwrap();
+    session.apply_from_layout(&[0, 1], 1, false).unwrap();
+    let saved = save(&session);
+    assert!(!text(&saved, "ppt/slides/slide1.xml").contains("<p:bg>"));
+    let again = read(&saved);
+    assert_eq!(again.slides()[0].background, [0x12, 0x34, 0x56, 255]);
+    assert_eq!(again.slides()[1].background_fill.as_ref(), Some(&fill));
+    assert!(again.slides()[1].hide_master_graphics);
+}
+
+#[test]
 fn chart_labels_survive_mixed_replace_all() {
     let (mut parts, _) = only("chart");
     let key = "ppt/charts/chart1.xml";

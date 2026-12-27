@@ -586,7 +586,7 @@ impl<'a> Styles<'a> {
                 .descendants()
                 .filter(|t| t.is_text() || matches!(t.tag(), "s" | "tab" | "line-break"))
             {
-                ensure!(para.spans.len() < 256, "span limit");
+                let rtl = para.rtl;
                 let spaces;
                 let text = match t.tag() {
                     "s" => {
@@ -605,17 +605,31 @@ impl<'a> Styles<'a> {
                 let font = style("font-name");
                 ensure!(font.len() < 256, "font name");
                 let sz = dim(style("font-size"));
-                para.push(
-                    text,
-                    crate::fonts::resolve(
-                        font,
-                        style("font-weight") == "bold",
-                        style("font-style") == "italic",
-                    ),
-                    if sz > 0. { sz.min(512.) } else { size },
-                    hex(style("color")).unwrap_or([0, 0, 0, 255]),
-                    0,
-                );
+                let spacing = crate::spacing::read(self.inherited(parent, "letter-spacing"))
+                    .unwrap_or_default();
+                let mut push = |part: &str| -> Result<()> {
+                    ensure!(para.spans.len() < 256, "span limit");
+                    para.push(
+                        part,
+                        crate::fonts::resolve(
+                            font,
+                            style("font-weight") == "bold",
+                            style("font-style") == "italic",
+                        ),
+                        if sz > 0. { sz.min(512.) } else { size },
+                        hex(style("color")).unwrap_or([0, 0, 0, 255]),
+                        0,
+                    );
+                    para.space(crate::spacing::drawn(part, spacing, 1.));
+                    Ok(())
+                };
+                if spacing == 0 {
+                    push(text)?;
+                } else {
+                    for (range, _) in crate::spacing::parts(text, rtl, spacing) {
+                        push(&text[range])?;
+                    }
+                }
             }
             paras.push(para);
         }

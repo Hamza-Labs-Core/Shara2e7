@@ -9,7 +9,7 @@ use crate::edit::{
 };
 
 impl<'a> Styles<'a> {
-    fn inherited(&self, n: N<'a>, key: &str) -> &'a str {
+    pub(super) fn inherited(&self, n: N<'a>, key: &str) -> &'a str {
         n.ancestors()
             .take(16)
             .map(|a| self.get(a, key))
@@ -113,6 +113,7 @@ impl<'a> Styles<'a> {
                 };
                 let size = dim(script("font-size", "font-size-complex"));
                 let mut run = TextRun::plain(text, if size > 0. { size.min(512.) } else { 24. });
+                run.spacing = crate::spacing::read(prop("letter-spacing")).unwrap_or_default();
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
                 run.italic = script("font-style", "font-style-complex") == "italic";
                 run.color = hex(prop("color")).unwrap_or([0, 0, 0, 255]);
@@ -372,6 +373,7 @@ impl OdpSource {
             page
         };
         slide.background_fill = lookup.background(bg, &self.parts, Some(media));
+        slide.inherits_background = slide.background_fill.is_none();
         if let Some(fill) = &slide.background_fill {
             slide.background = fill.swatch();
         }
@@ -527,8 +529,20 @@ impl OdpSource {
                     image(ImageFormat::Png, png.into())
                 };
                 slide.elements.push(SlideElement {
-                    starter: None,
-                    title: false,
+                    binding: None,
+                    starter: if layer == master {
+                        None
+                    } else {
+                        match n.a("class") {
+                            "title" => Some(crate::edit::Starter::Title),
+                            "subtitle" => Some(crate::edit::Starter::Subtitle),
+                            "outline" | "object" | "graphic" | "table" | "chart" => {
+                                Some(crate::edit::Starter::Body(1))
+                            }
+                            _ => None,
+                        }
+                    },
+                    title: layer != master && n.a("class") == "title",
                     regions: if matches!(kind, ElementKind::Chart(_) | ElementKind::Image { .. }) {
                         regions(n, bounds, search_room, &self.parts, &mut search_budget)
                     } else {

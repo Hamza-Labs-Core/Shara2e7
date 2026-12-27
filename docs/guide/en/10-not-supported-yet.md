@@ -24,7 +24,6 @@ These things do not work in this version of Shara2e7.
 ## Text
 
 - **Finding text on a slide that opened as a picture.** The search finds only its notes.
-- **An exact letter spacing.** You can choose from five. Another one in the file stays as it is.
 - **Checking the spelling of other languages, and grammar.** Only words in Arabic and English are checked.
 - **Lines under misspelled words in the speaker notes, and in a line with the slide number or date.** <kbd>F7</kbd> finds these words.
 - **Tab stops in a text box.** Those in the file stay, and you cannot change them.

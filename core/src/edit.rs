@@ -20,6 +20,7 @@ mod case;
 mod cells;
 pub mod checker;
 mod diagram;
+pub mod themes;
 pub use diagram::Diagram;
 mod comments;
 mod find;
@@ -31,6 +32,7 @@ mod guides;
 mod layouts;
 pub use crate::keep::design::{DesignEdit, DesignObject, MasterDesign};
 pub use comments::{Comment, Message};
+pub(crate) use layouts::Binding;
 mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
@@ -150,6 +152,8 @@ pub enum SlideLayoutKind {
     TitleAndContent,
     SectionHeader,
     TwoContent,
+    Comparison,
+    TitleOnly,
 }
 
 /// Horizontal paragraph alignment.
@@ -1123,11 +1127,14 @@ pub(crate) enum Starter {
     CenteredTitle,
     Subtitle,
     Body(u8),
+    Heading(u8),
 }
 
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    /// Original or reassigned layout slot, including custom placeholder indices.
+    pub(crate) binding: Option<Binding>,
     /// Placeholder role for starter shapes without an XML source.
     pub(crate) starter: Option<Starter>,
     pub(crate) title: bool,
@@ -1177,6 +1184,57 @@ impl SlideElement {
         object.into_iter().chain(effect.then_some(KeptKind::Effect))
     }
 
+    fn fitted_table(&self, bounds: Box2) -> Result<Option<Self>> {
+        let ElementKind::Table {
+            col_widths, rows, ..
+        } = &self.kind
+        else {
+            return Ok(None);
+        };
+        ensure!(
+            bounds.w >= col_widths.len() as f32 && bounds.h >= rows.len() as f32,
+            "table bounds too small for column/row count"
+        );
+        let total_w: f32 = col_widths.iter().sum();
+        let new_cols: Vec<f32> = if total_w > 0.0 {
+            let sx = bounds.w / total_w;
+            col_widths.iter().map(|cw| (*cw * sx).max(1.0)).collect()
+        } else {
+            col_widths.clone()
+        };
+        let total_h: f32 = rows.iter().map(|r| r.height).sum();
+        let new_heights: Vec<f32> = if total_h > 0.0 {
+            let sy = bounds.h / total_h;
+            rows.iter().map(|r| (r.height * sy).max(1.0)).collect()
+        } else {
+            rows.iter().map(|r| r.height).collect()
+        };
+        let final_w = if total_w > 0.0 {
+            new_cols.iter().sum()
+        } else {
+            bounds.w
+        };
+        let final_h = if total_h > 0.0 {
+            new_heights.iter().sum()
+        } else {
+            bounds.h
+        };
+        let final_bounds = Box2::new(bounds.x, bounds.y, final_w, final_h);
+        validate_bounds(final_bounds)?;
+        let mut next = self.clone();
+        next.bounds = final_bounds;
+        if let ElementKind::Table {
+            col_widths, rows, ..
+        } = &mut next.kind
+        {
+            *col_widths = new_cols;
+            for (row, height) in rows.iter_mut().zip(new_heights) {
+                row.height = height;
+            }
+        }
+        Ok(Some(next))
+    }
+
     fn glyph_count(&self) -> usize {
         self.kind.glyph_count()
     }
@@ -1215,6 +1273,9 @@ pub struct EditableSlide {
     /// Representative colour for contrast checks and the solid swatch.
     pub background: [u8; 4],
     pub background_fill: Option<Background>,
+    /// A resolved master fill must follow a new layout, even if its swatch
+    /// happens to match a solid colour explicitly chosen on another slide.
+    pub(crate) inherits_background: bool,
     pub hide_master_graphics: bool,
     pub notes: String,
     pub(crate) comments: Option<Arc<Vec<Comment>>>,
@@ -1304,6 +1365,7 @@ struct DeckSnapshot {
     designs_edited: bool,
     origin: Option<crate::Deck>,
     groups: Groups,
+    theme: Option<themes::Scheme>,
     shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
@@ -1346,6 +1408,7 @@ pub struct ShowSettings {
 #[derive(Clone)]
 pub struct DeckSession {
     pub(crate) designs_edited: bool,
+    pub(crate) theme: Option<themes::Scheme>,
     shows: Shows,
     next_show: u64,
     pub(crate) first_number: i64,
@@ -1416,6 +1479,7 @@ impl DeckSession {
         Self {
             width: self.width,
             height: self.height,
+            theme: self.theme.clone(),
             first_number: self.first_number,
             slides: self.slides.clone(),
             sections: self.sections.clone(),
@@ -1453,6 +1517,9 @@ impl DeckSession {
             slide.layout = Origin::default();
             slide.elements.retain_mut(|el| {
                 el.origin = Origin::default();
+                if let Some(binding) = &mut el.binding {
+                    binding.clear_inheritance();
+                }
                 match &el.kind {
                     ElementKind::Kept { .. } if el.connector.is_some() => true,
                     ElementKind::Kept { what, .. } => {
@@ -1558,6 +1625,7 @@ impl DeckSession {
                 new.advance_ms = opened.slide.advance_ms;
                 new.background = opened.slide.background;
                 new.background_fill = opened.slide.background_fill;
+                new.inherits_background = opened.slide.inherits_background;
                 new.hide_master_graphics = opened.slide.hide_master_graphics;
                 new.elements = opened.slide.elements;
                 new.resolve_connections();
@@ -1591,6 +1659,7 @@ impl DeckSession {
                 session.slides[i].advance_ms = source.advance_ms;
                 session.set_slide_background(i, source.background)?;
                 session.slides[i].background_fill = source.background_fill;
+                session.slides[i].inherits_background = source.inherits_background;
                 session.slides[i].hide_master_graphics = source.hide_master_graphics;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
@@ -1653,6 +1722,11 @@ impl DeckSession {
                     slides: show.slides.iter().map(|i| session.slides[*i].id).collect(),
                 });
             }
+        }
+        if let crate::DeckSource::Odp(src) = &deck.inner.source {
+            session.theme = themes::Scheme::from_odp(&src.parts);
+        } else if session.origin.is_some() {
+            session.theme = themes::Scheme::from_pptx(&session);
         }
         session.refresh_fields();
         session.importing = false;
@@ -1762,6 +1836,7 @@ impl DeckSession {
     ) -> Result<Self> {
         let (width, height) = aspect.dimensions()?;
         let mut session = Self {
+            theme: None,
             first_number: 1,
             width,
             height,
@@ -1850,6 +1925,7 @@ impl DeckSession {
             }
         }
         self.designs_edited = prev.designs_edited;
+        self.theme = prev.theme;
         self.origin = prev.origin;
         self.group_origins = prev.groups;
         self.sections = prev.sections;
@@ -1878,6 +1954,7 @@ impl DeckSession {
             }
         }
         self.designs_edited = next.designs_edited;
+        self.theme = next.theme;
         self.origin = next.origin;
         self.group_origins = next.groups;
         self.sections = next.sections;
@@ -2208,6 +2285,7 @@ impl DeckSession {
                 regions: Default::default(),
                 odp_node: None,
                 keep_look: false,
+                binding: None,
                 starter: None,
                 appearance: Default::default(),
                 connector: None,
@@ -2333,41 +2411,9 @@ impl DeckSession {
         let existing = self.slides[slide_index]
             .element(id)
             .ok_or_else(|| anyhow::anyhow!("element not found"))?;
-        let precomputed = if let ElementKind::Table {
-            col_widths, rows, ..
-        } = &existing.kind
-        {
-            ensure!(
-                bounds.w >= col_widths.len() as f32 && bounds.h >= rows.len() as f32,
-                "table bounds too small for column/row count"
-            );
-            let total_w: f32 = col_widths.iter().sum();
-            let new_cols: Vec<f32> = if total_w > 0.0 {
-                let sx = bounds.w / total_w;
-                col_widths.iter().map(|cw| (*cw * sx).max(1.0)).collect()
-            } else {
-                col_widths.clone()
-            };
-            let total_h: f32 = rows.iter().map(|r| r.height).sum();
-            let new_heights: Vec<f32> = if total_h > 0.0 {
-                let sy = bounds.h / total_h;
-                rows.iter().map(|r| (r.height * sy).max(1.0)).collect()
-            } else {
-                rows.iter().map(|r| r.height).collect()
-            };
-            let final_w = if total_w > 0.0 {
-                new_cols.iter().sum()
-            } else {
-                bounds.w
-            };
-            let final_h = if total_h > 0.0 {
-                new_heights.iter().sum()
-            } else {
-                bounds.h
-            };
-            let final_bounds = Box2::new(bounds.x, bounds.y, final_w, final_h);
-            validate_bounds(final_bounds)?;
-            Some((final_bounds, new_cols, new_heights))
+        if let Some(table) = existing.fitted_table(bounds)? {
+            self.push_undo();
+            *self.slides[slide_index].element_mut(id)? = table;
         } else {
             let slide = &mut self.slides[slide_index];
             let el = slide.element_mut(id)?;
@@ -2380,21 +2426,6 @@ impl DeckSession {
                 self.push_undo();
                 *self.slides[slide_index].element_mut(id)? = now;
                 self.follow_shape(slide_index, id);
-            }
-            return Ok(());
-        };
-        self.push_undo();
-        let el = self.slides[slide_index].element_mut(id)?;
-        if let Some((final_bounds, new_cols, new_heights)) = precomputed {
-            el.bounds = final_bounds;
-            if let ElementKind::Table {
-                col_widths, rows, ..
-            } = &mut el.kind
-            {
-                *col_widths = new_cols;
-                for (row, h) in rows.iter_mut().zip(new_heights) {
-                    row.height = h;
-                }
             }
         }
         Ok(())
@@ -2691,6 +2722,8 @@ impl DeckSession {
             SlideLayoutKind::Title => &["title"],
             SlideLayoutKind::TitleAndContent => &["obj", "tx", "titleOnly"],
             SlideLayoutKind::SectionHeader => &["secHead", "title"],
+            SlideLayoutKind::TitleOnly => &["titleOnly"],
+            SlideLayoutKind::Comparison => &["twoTxTwoObj"],
             SlideLayoutKind::TwoContent => &["twoObj", "twoColTx", "titleOnly"],
         };
         let near = slide.layout.get()?;
@@ -2740,6 +2773,7 @@ impl DeckSession {
             regions: Default::default(),
             odp_node: None,
             keep_look: false,
+            binding: None,
             starter: None,
             appearance: Default::default(),
             connector: None,
@@ -2842,7 +2876,20 @@ impl DeckSession {
                     true,
                 ));
             }
-            SlideLayoutKind::TwoContent => {
+            SlideLayoutKind::TitleOnly => {
+                elements.push(make_text(
+                    self.alloc_id(),
+                    Box2::new(pad_x, h * 0.08, content_w, h * 0.14),
+                    if rtl {
+                        "عنوان الشريحة"
+                    } else {
+                        "Slide Title"
+                    },
+                    32.,
+                    true,
+                ));
+            }
+            SlideLayoutKind::TwoContent | SlideLayoutKind::Comparison => {
                 let id1 = self.alloc_id();
                 let id2 = self.alloc_id();
                 let id3 = self.alloc_id();
@@ -2876,20 +2923,30 @@ impl DeckSession {
                     32.0,
                     true,
                 ));
-                elements.push(make_text(
-                    id2,
-                    Box2::new(first_x, h * 0.26, col_w, h * 0.62),
-                    first_text,
-                    18.0,
-                    false,
-                ));
-                elements.push(make_text(
-                    id3,
-                    Box2::new(second_x, h * 0.26, col_w, h * 0.62),
-                    second_text,
-                    18.0,
-                    false,
-                ));
+                for (id, x, text) in [(id2, first_x, first_text), (id3, second_x, second_text)] {
+                    let comparison = layout == SlideLayoutKind::Comparison;
+                    if comparison {
+                        elements.push(make_text(
+                            self.alloc_id(),
+                            Box2::new(x, h * 0.25, col_w, h * 0.1),
+                            if rtl {
+                                "عنوان المقارنة"
+                            } else {
+                                "Heading"
+                            },
+                            22.,
+                            true,
+                        ));
+                    }
+                    let top = if comparison { 0.37 } else { 0.26 };
+                    elements.push(make_text(
+                        id,
+                        Box2::new(x, h * top, col_w, h * (0.88 - top)),
+                        text,
+                        18.,
+                        false,
+                    ));
+                }
             }
         }
         for (index, el) in elements.iter_mut().enumerate() {
@@ -2897,6 +2954,7 @@ impl DeckSession {
             el.starter = Some(match (layout, index) {
                 (SlideLayoutKind::Title, 0) => Starter::CenteredTitle,
                 (SlideLayoutKind::Title, _) => Starter::Subtitle,
+                (SlideLayoutKind::Comparison, 1 | 3) => Starter::Heading(index as u8),
                 (_, 0) => Starter::Title,
                 _ => Starter::Body(index as u8),
             });
@@ -2911,6 +2969,7 @@ impl DeckSession {
             hidden: false,
             background,
             background_fill: None,
+            inherits_background: true,
             hide_master_graphics: false,
             notes: String::new(),
             comments: None,
@@ -2977,6 +3036,7 @@ impl DeckSession {
             designs_edited: self.designs_edited,
             origin: self.origin.clone(),
             groups: self.group_origins.clone(),
+            theme: self.theme.clone(),
             slides: self.slides.clone(),
             sections: self.sections.clone(),
             guides: self.guides.lines.clone(),
