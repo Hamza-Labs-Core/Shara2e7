@@ -24,7 +24,7 @@ pub(super) enum Reduction {
     Clipboard(usize, usize, Vec<u8>),
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = vec![];
     std::fs::File::open(path)?
         .take(MAX_PICTURE_FILE_BYTES as u64 + 1)

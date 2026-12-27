@@ -285,7 +285,21 @@ impl<'a> Styles<'a> {
         if table.is_element() {
             return self.table(table, b, remaining);
         }
-        let Some(shape) = Self::shape_kind(n) else {
+        let shape = if let Some(n) = super::path_node(n) {
+            let mut truncated = false;
+            let mut pictures = Default::default();
+            super::geometry(
+                n,
+                b,
+                &mut crate::Budget::for_slide(&mut pictures),
+                &mut truncated,
+            )
+            .filter(|_| !truncated)
+            .and_then(|path| ShapeKind::from_path(&path, b))
+        } else {
+            Self::shape_kind(n)
+        };
+        let Some(shape) = shape else {
             return Ok(None);
         };
         let prop = |k| self.get(n, k);

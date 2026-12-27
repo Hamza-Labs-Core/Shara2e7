@@ -89,7 +89,7 @@ pub fn patch_powerpoint(
 ) -> Option<Vec<u8>> {
     use std::io::Read;
     let pptm = format == PowerPointFormat::MacroEnabled;
-    if edited.sections.edited || baseline.len() != edited.slides().len() {
+    if edited.designs_edited || edited.sections.edited || baseline.len() != edited.slides().len() {
         return None;
     }
     let deck = crate::open(input).ok()?;
@@ -707,13 +707,13 @@ fn build_presentation_xml(width: f32, height: f32) -> String {
     )
 }
 
-fn build_master_xml() -> String {
+pub(crate) fn build_master_xml() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><p:sldMaster xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>"#
     )
 }
 
-fn build_layout_xml() -> String {
+pub(crate) fn build_layout_xml() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><p:sldLayout xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}" type="blank"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>"#
     )
@@ -817,7 +817,12 @@ pub(crate) fn append_element_xml(
         } => {
             *nodes = nodes.saturating_add(24);
             let ready = shape.ready().or_else(|| Ready::find("rect"));
-            let outline = ready.context("unknown shape")?.xml();
+            let outline = if let crate::edit::ShapeKind::Custom(path) = shape {
+                *nodes = nodes.saturating_add(path.len() * 4 + 8);
+                path.xml()
+            } else {
+                ready.context("unknown shape")?.xml()
+            };
             use crate::edit::Starter;
             // A title added by the accessibility checker has no starter template.
             let role = el.starter.or(el.title.then_some(Starter::Title));

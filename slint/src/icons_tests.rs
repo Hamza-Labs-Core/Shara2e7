@@ -241,7 +241,7 @@ fn ribbon_preserves_quick_commands() {
     let ui = editor_window();
     ui.set_ui_rtl(false);
     ui.set_dark(false);
-    let before = [
+    let expected = [
         (102, "New presentation"),
         (103, "Open a presentation"),
         (891, "Reuse slides with source formatting"),
@@ -252,6 +252,10 @@ fn ribbon_preserves_quick_commands() {
         (1, "Export a .pptx copy"),
         (2, "Present from the beginning"),
         (3, "Present from the current slide"),
+        (200, "Print…"),
+        (201, "Save as PDF…"),
+        (880, "Save slides as pictures…"),
+        (881, "Copy slide as picture"),
         (4, "Undo"),
         (5, "Redo"),
         (6, "New slide: Blank"),
@@ -355,19 +359,6 @@ fn ribbon_preserves_quick_commands() {
         (91, "Uppercase"),
         (92, "Capitalize each word"),
         (93, "Toggle case"),
-        (94, "Letter spacing: very tight"),
-        (95, "Letter spacing: tight"),
-        (96, "Letter spacing: normal"),
-        (97, "Letter spacing: loose"),
-        (98, "Letter spacing: very loose"),
-        (104, "Insert row above in the table"),
-        (105, "Insert row below in the table"),
-        (106, "Insert column left in the table"),
-        (107, "Insert column right in the table"),
-        (108, "Delete row in the table"),
-        (109, "Delete column in the table"),
-        (110, "Equal row heights in the table"),
-        (111, "Equal column widths in the table"),
         (120, "Numbered list"),
         (121, "Increase list level"),
         (122, "Decrease list level"),
@@ -383,12 +374,20 @@ fn ribbon_preserves_quick_commands() {
         (154, "Let the text overflow the box"),
         (155, "Shrink the text to fit the box"),
         (156, "Resize the box to fit the text"),
+        (94, "Letter spacing: very tight"),
+        (95, "Letter spacing: tight"),
+        (96, "Letter spacing: normal"),
+        (97, "Letter spacing: loose"),
+        (98, "Letter spacing: very loose"),
+        (104, "Insert row above in the table"),
+        (105, "Insert row below in the table"),
+        (106, "Insert column left in the table"),
+        (107, "Insert column right in the table"),
+        (108, "Delete row in the table"),
+        (109, "Delete column in the table"),
+        (110, "Equal row heights in the table"),
+        (111, "Equal column widths in the table"),
         (74, "White page"),
-        (200, "Print…"),
-        (201, "Save as PDF…"),
-        (880, "Save slides as pictures…"),
-        (881, "Copy slide as picture"),
-        (49, "About Shara2e7"),
         (900, "Insert icon: Forward arrow"),
         (901, "Insert icon: Direction sign"),
         (902, "Insert icon: Check mark"),
@@ -412,14 +411,6 @@ fn ribbon_preserves_quick_commands() {
         (53, "Bring element forward"),
         (54, "Send element backward"),
         (55, "Paste"),
-        (72, "Find"),
-        (73, "Find and replace"),
-        (140, "Check spelling"),
-        (141, "Turn the lines under misspelled words on or off"),
-        (142, "Text language: English (US)"),
-        (143, "Text language: English (UK)"),
-        (144, "Text language: Arabic"),
-        (145, "Check or skip the spelling of the selected text"),
         (56, "Copy"),
         (57, "Cut"),
         (58, "Paste in this slide's design"),
@@ -444,8 +435,18 @@ fn ribbon_preserves_quick_commands() {
         (160, "Change shape"),
         (161, "Go to the yellow handles of the shape"),
         (162, "Insert shape: all shapes"),
+        (72, "Find"),
+        (73, "Find and replace"),
         (206, "Check accessibility"),
         (207, "Reading order"),
+        (140, "Check spelling"),
+        (141, "Turn the lines under misspelled words on or off"),
+        (142, "Text language: English (US)"),
+        (143, "Text language: English (UK)"),
+        (144, "Text language: Arabic"),
+        (145, "Check or skip the spelling of the selected text"),
+        (49, "About Shara2e7"),
+        (46, "Check for updates"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);
@@ -454,14 +455,11 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        for (id, label) in before {
-            assert!(
-                after.iter().any(|(key, text)| *key == id && text == label),
-                "{label}"
-            );
-        }
-        assert_eq!(after.len(), before.len() + 1);
-        assert_eq!(after.last().unwrap().1, "Check for updates");
+        let actual: Vec<_> = after
+            .iter()
+            .map(|(id, label)| (*id, label.as_str()))
+            .collect();
+        assert_eq!(actual.as_slice(), expected.as_slice());
         // Each command has an id of its own, below those of the recent files.
         let recent = ui.global::<crate::RecentFiles>().get_first_command();
         let ids: std::collections::BTreeSet<_> = after.iter().map(|(id, _)| *id).collect();

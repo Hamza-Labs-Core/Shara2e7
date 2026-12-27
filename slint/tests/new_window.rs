@@ -320,6 +320,18 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         launch::remember_files(&ui, Some(&now), Some(data.clone()));
         assert_eq!(kept(&data), ["now.pptx", "old.pptx", "قديم.pptx"]);
 
+        // The two suite actions (Settings and Help) follow the file actions
+        // shared with the command field, before any recent presentation.
+        let shared_actions = [102, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881];
+        let palette = ui.get_palette();
+        for id in shared_actions {
+            assert_eq!(
+                palette.iter().filter(|item| item.id == id).count(),
+                1,
+                "command {id}"
+            );
+        }
+        assert_eq!(ui.get_file_command_count(), shared_actions.len() as i32 + 2);
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
