@@ -18,7 +18,13 @@ export struct SpellingState {
     x: float, y: float, w: float, h: float,
 }
 
+export struct NoteMark { start: int, end: int }
+
 export global Spelling {
+    in property <string> checked-notes;
+    in property <[NoteMark]> note-marks;
+    pure callback note-lines(length, length, length, length, length, bool) -> string;
+    callback note-at(length, length, int);
     /// The lines under words, as a path in the units of the slide.
     in property <string> wave;
     /// Words that may be wrong are marked.

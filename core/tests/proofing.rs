@@ -343,3 +343,66 @@ fn words_are_found_where_they_were_drawn() {
     let area = drawn.areas(place, &(0..8))[0];
     assert!(area.h > area.w, "{area:?}");
 }
+
+#[test]
+fn words_on_either_side_of_fields_keep_their_own_bytes() {
+    let paragraph = |rtl: bool, kind: &str| {
+        let direction = if rtl { "1" } else { "0" };
+        let field = |id| {
+            format!(
+                r#"<a:fld id="{{88C28A7B-4B86-42DB-8BA7-{id:012X}}}" type="{kind}"><a:rPr sz="1800"/><a:t>old</a:t></a:fld>"#
+            )
+        };
+        file(&format!(
+            r#"<a:p><a:pPr rtl="{direction}"/>{}{}{}{}{}</a:p>"#,
+            field(1),
+            run("", " harbuor "),
+            field(2),
+            run("", " السفيننة "),
+            field(3)
+        ))
+    };
+    for rtl in [false, true] {
+        // Force different lengths even when import has refreshed cached values.
+        let mut session = read(&paragraph(rtl, "slidenum"));
+        let drawn = open(&zip_up(&paragraph(rtl, "datetime10")))
+            .unwrap()
+            .slide(0)
+            .unwrap();
+        let passages = session.shown_passages(0);
+        let passage = &passages[0];
+        let places = drawn.proof_places(&passages);
+        let place = places[0].as_ref().unwrap();
+        let body = &drawn.paragraphs[place.paragraph].text;
+        assert_ne!(body.len(), passage.text.len());
+        assert_eq!(
+            passage
+                .sections()
+                .map(|r| &passage.text[r])
+                .collect::<Vec<_>>(),
+            ["", " harbuor ", " السفيننة ", ""]
+        );
+        assert!(place.stored(1).is_none());
+        for (word, with) in [("السفيننة", "السفينة"), ("harbuor", "harbor")] {
+            let at = passage.text.find(word).unwrap();
+            let range = at..at + word.len();
+            let visual = place.displayed(&range).unwrap();
+            assert_eq!(&body[visual.clone()], word);
+            let area = drawn.areas(place.paragraph, &visual)[0];
+            let (paragraph, hit) = drawn
+                .letter_at(area.x + area.w / 2., area.y + area.h / 2.)
+                .unwrap();
+            assert_eq!(paragraph, place.paragraph);
+            assert!(range.contains(&place.stored(hit).unwrap()));
+            let mut path = String::new();
+            drawn.wave(paragraph, &visual, &mut path);
+            assert!(path.starts_with('M'));
+            session.correct(&passage.found(range), word, with).unwrap();
+        }
+        let saved = save("corrected-fields.pptx", &session);
+        assert_eq!(text(&saved, SLIDE).matches("<a:fld ").count(), 3);
+        let corrected = read(&saved).shown_passages(0);
+        assert!(corrected[0].text.contains("harbor"));
+        assert!(corrected[0].text.contains("السفينة"));
+    }
+}
