@@ -6,7 +6,7 @@ use shara2e7_core::{
     usvg,
 };
 use shara2e7_slint::{
-    EditorWindow,
+    Command, EditorWindow,
     clipboard::{Clipboard, Pasted},
     editor_with_clipboard,
 };
@@ -160,6 +160,14 @@ fn bilingual_dialog_escape_and_clipboard_shortcuts() {
         }
         press(&ui, &[Key::Escape.into()]);
         assert!(!ui.get_modal());
+        // The same shortcut samples formatting when one object is selected.
+        ui.invoke_action(Command::TextBox);
+        press(&ui, &[Key::Control.into(), Key::Shift.into(), "C".into()]);
+        assert!(ui.get_has_format());
+        press(&ui, &[Key::Escape.into()]);
+        assert!(!ui.get_has_format());
+        ui.invoke_action(Command::Undo);
+        ui.invoke_hit(0., 0.);
         press(&ui, &[Key::Control.into(), Key::Shift.into(), "C".into()]);
         assert_eq!(ui.get_told().as_str(), notice);
         let Pasted::Picture {

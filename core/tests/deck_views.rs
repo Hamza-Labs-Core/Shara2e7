@@ -93,3 +93,17 @@ fn bilingual_outline_order_and_notes_reopen_in_both_formats() -> anyhow::Result<
     }
     Ok(())
 }
+
+#[test]
+fn default_slides_end_after_the_common_slide_data() -> anyhow::Result<()> {
+    use std::io::{Cursor, Read};
+    let mut deck = blank();
+    deck.add_slide(Some(0), SlideLayoutKind::TitleAndContent, true)?;
+    let mut pptx = zip::ZipArchive::new(Cursor::new(write_pptx_bytes(&deck)?))?;
+    for name in ["ppt/slides/slide1.xml", "ppt/slides/slide2.xml"] {
+        let mut xml = String::new();
+        pptx.by_name(name)?.read_to_string(&mut xml)?;
+        assert!(xml.ends_with("</p:cSld></p:sld>"), "{name}");
+    }
+    Ok(())
+}

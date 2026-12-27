@@ -326,16 +326,17 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         // View commands are palette entries. Only the two picture commands
         // extend the twelve original File entries before the recent files.
         assert_eq!(ui.get_file_command_count(), 14);
+        assert_eq!(ui.get_palette().row_count(), 217);
         let views: Vec<_> = ui
             .get_palette()
             .iter()
-            .filter(|item| (911..=917).contains(&item.id))
+            .filter(|item| (921..=927).contains(&item.id))
             .map(|item| (item.id, item.keys.to_string()))
             .collect();
         assert_eq!(
             views,
             (1..=7)
-                .map(|n| (910 + n, format!("Ctrl+Alt+{n}")))
+                .map(|n| (920 + n, format!("Ctrl+Alt+{n}")))
                 .collect::<Vec<_>>()
         );
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.

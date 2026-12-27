@@ -589,6 +589,7 @@ impl DeckSession {
             ..
         } = &mut el.kind
         {
+            el.regions = Default::default();
             *format = picture.format;
             *bytes = picture.bytes;
             alt.clear();

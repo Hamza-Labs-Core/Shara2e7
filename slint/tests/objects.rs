@@ -922,3 +922,19 @@ fn master_shortcut_leaves_outline_before_opening_the_popup() {
     assert!(opened.get());
     assert_eq!(ui.get_deck_view(), 0);
 }
+
+#[test]
+fn painter_and_view_palette_commands_are_independent() {
+    let ui = window(&Memory::default());
+    ui.invoke_action(Command::TextBox);
+    ui.invoke_palette_run(913);
+    assert!(ui.get_painting());
+    assert_eq!(ui.get_deck_view(), 0);
+    ui.invoke_palette_run(922);
+    assert_eq!(ui.get_deck_view(), 1);
+    assert!(!ui.get_painting());
+    ui.invoke_palette_run(923);
+    assert_eq!(ui.get_deck_view(), 2);
+    ui.invoke_palette_run(921);
+    assert_eq!(ui.get_deck_view(), 0);
+}
