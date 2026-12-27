@@ -54,8 +54,8 @@ pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
 pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureEffects, PictureError, Recolor};
 pub use proof::Passage;
-pub(crate) use table::{Looks, relook};
-pub use table::{NARROWEST_COLUMN, TableEdit};
+pub use table::{CellEdit, CellFormat, NARROWEST_COLUMN, TableEdit, TableStyle};
+pub(crate) use table::{EDGES, FLAGS, Looks, SIDES, STYLES, relook};
 
 /// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
 pub const MAX_EDIT_SLIDES: usize = 512;
@@ -207,6 +207,41 @@ impl Source {
     }
 }
 
+/// DrawingML run details. Empty names use the ordinary single underline
+/// and original case. Only names from the schema are serialized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextEffects {
+    pub double_strike: bool,
+    pub explicit_strike: bool,
+    pub underline: &'static str,
+    pub cap: &'static str,
+    pub fill: Option<[u8; 4]>,
+    pub line: Option<[u8; 4]>,
+    /// Width of uLn in English metric units.
+    pub width: Option<u32>,
+}
+
+pub const UNDERLINES: &[&str] = &[
+    "none",
+    "sng",
+    "words",
+    "dbl",
+    "heavy",
+    "dotted",
+    "dottedHeavy",
+    "dash",
+    "dashHeavy",
+    "dashLong",
+    "dashLongHeavy",
+    "dotDash",
+    "dotDashHeavy",
+    "dotDotDash",
+    "dotDotDashHeavy",
+    "wavy",
+    "wavyHeavy",
+    "wavyDbl",
+];
+
 /// A styled run of text inside a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
@@ -215,10 +250,9 @@ pub struct TextRun {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
-    /// Emitted in OOXML `<a:rPr u="sng"/>` for PowerPoint/Impress fidelity.
+    /// Whether the underline style is active.
     pub underline: bool,
-    /// One line through the letters. A double one is read as this, and stays
-    /// double while nobody changes it.
+    pub effects: TextEffects,
     pub strike: bool,
     /// How far the letters are above the line, or below it, in thousandths of
     /// a percent of their size. They are smaller then. 0 for other text.
@@ -237,6 +271,32 @@ pub struct TextRun {
 }
 
 impl TextRun {
+    pub(crate) fn underline_name(&self) -> &'static str {
+        if !self.underline {
+            "none"
+        } else if UNDERLINES[1..].contains(&self.effects.underline) {
+            self.effects.underline
+        } else {
+            "sng"
+        }
+    }
+    pub(crate) fn strike_name(&self) -> &'static str {
+        if !self.strike {
+            "noStrike"
+        } else if self.effects.double_strike {
+            "dblStrike"
+        } else {
+            "sngStrike"
+        }
+    }
+    pub(crate) fn capitals(&self) -> &'static str {
+        match self.effects.cap {
+            "small" => "small",
+            "all" => "all",
+            _ => "none",
+        }
+    }
+
     pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
         Self {
             origin: Source::default(),
@@ -246,6 +306,7 @@ impl TextRun {
             italic: false,
             underline: false,
             strike: false,
+            effects: Default::default(),
             baseline: 0,
             spacing: 0,
             highlight: None,
@@ -724,6 +785,7 @@ pub enum Merged {
 /// A single cell in a slide table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
+    pub format: CellFormat,
     pub origin: Source,
     /// For a new cell, the one of the file it looks like.
     pub like: Source,
@@ -738,6 +800,7 @@ impl TableCell {
             origin: Source::default(),
             like: Source::default(),
             merged: Merged::No,
+            format: CellFormat::default(),
             fill: None,
             paragraphs: vec![TextParagraph::plain(text, 14.0, rtl)],
         }
@@ -758,11 +821,12 @@ impl TableCell {
     }
 
     fn approx_bytes(&self) -> usize {
-        32 + self
-            .paragraphs
-            .iter()
-            .map(TextParagraph::approx_bytes)
-            .fold(0usize, usize::saturating_add)
+        std::mem::size_of::<Self>()
+            + self
+                .paragraphs
+                .iter()
+                .map(TextParagraph::approx_bytes)
+                .fold(0usize, usize::saturating_add)
     }
 }
 
@@ -897,6 +961,7 @@ pub enum ElementKind {
         paragraphs: Vec<TextParagraph>,
     },
     Table {
+        style: TableStyle,
         rtl: bool,
         col_widths: Vec<f32>,
         rows: Vec<TableRow>,
@@ -1006,9 +1071,13 @@ impl ElementKind {
                     .fold(0usize, usize::saturating_add)
             }
             Self::Table {
-                col_widths, rows, ..
+                col_widths,
+                rows,
+                style,
+                ..
             } => {
-                64 + col_widths.len() * 4
+                64 + style.id.len()
+                    + col_widths.len() * 4
                     + rows
                         .iter()
                         .map(TableRow::approx_bytes)
@@ -2246,6 +2315,7 @@ impl DeckSession {
                     origin: Source::default(),
                     like: above.looks_like(),
                     merged: Merged::No,
+                    format: above.format,
                     fill: above.fill,
                     paragraphs: TextParagraph::reconcile(&above.paragraphs[..1], &text, 14., rtl)
                         .unwrap_or_else(|_| TableCell::text(text, rtl).paragraphs),
@@ -2879,6 +2949,7 @@ mod tests {
                 0,
                 Box2::new(10., 10., 300., 100.),
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl: true,
                     col_widths: vec![300.],
                     rows: vec![TableRow {
@@ -2927,6 +2998,7 @@ mod tests {
                 0,
                 Box2::new(40.0, 180.0, 400.0, 80.0),
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl: true,
                     col_widths: vec![200.0, 200.0],
                     rows: vec![TableRow {

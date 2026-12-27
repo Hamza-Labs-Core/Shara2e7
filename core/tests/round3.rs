@@ -1198,6 +1198,7 @@ fn editor_resolves_master_pic_masks_enforces_aggregate_text_budgets_and_preserve
             italic: false,
             underline: false,
             strike: false,
+            effects: Default::default(),
             baseline: 0,
             spacing: 0,
             highlight: None,

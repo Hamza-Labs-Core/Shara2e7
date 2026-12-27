@@ -653,7 +653,11 @@ impl<'a> CellStyle<'a> {
             ),
             (
                 tp.yes("bandCol"),
-                if j % 2 == 0 { "band1V" } else { "band2V" },
+                if j % 2 == usize::from(tp.yes("firstCol")) {
+                    "band1V"
+                } else {
+                    "band2V"
+                },
             ),
             (true, "wholeTbl"),
         ]
@@ -1187,7 +1191,10 @@ impl ContextP<'_> {
                 };
                 let italic = matches!(attr(&props, "i"), "1" | "true");
                 let (letters, raised) = typography::raised(size(r), editable::baseline(&props));
+                let effects = editable::effects(self.theme, &props);
                 let marks = typography::Marks {
+                    effects,
+                    line_width: effects.width.map(|w| w as f32 / 9525. * scale),
                     raised,
                     underline: !matches!(attr(&props, "u"), "" | "none"),
                     strike: editable::struck(&props),
@@ -1209,7 +1216,7 @@ impl ContextP<'_> {
                 } else {
                     run.child("t").text().unwrap_or("")
                 };
-                let mut parts = spacing::parts(text, p.rtl, spacing);
+                let mut parts = spacing::styled_parts(text, p.rtl, spacing, effects.cap);
                 // The runs still to come need their room too.
                 if p.spans.len() + parts.len() + runs.len() - i > 256 {
                     parts = match parts.first() {
@@ -1226,9 +1233,9 @@ impl ContextP<'_> {
                     };
                     let gap = spacing::drawn(&text[range.clone()], spacing, scale);
                     p.push(
-                        &text[range],
+                        &spacing::display(&text[range.clone()], effects.cap),
                         fonts::resolve(name, bold, italic),
-                        letters,
+                        letters * spacing::cap_scale(&text[range], effects.cap),
                         self.theme.color(r.child("solidFill")).unwrap_or(color),
                         i as u32 + 1,
                     );
@@ -1338,14 +1345,32 @@ impl ContextP<'_> {
                                     if !builtin {
                                         return None;
                                     }
+                                    let id =
+                                        tp.child("tableStyleId").text().unwrap_or_default().trim();
+                                    let accent = match crate::edit::STYLES
+                                        .iter()
+                                        .position(|style| style.eq_ignore_ascii_case(id))
+                                    {
+                                        Some(1) => "accent2",
+                                        Some(2) => "accent3",
+                                        _ => "accent1",
+                                    };
                                     let mut c = self
                                         .theme
                                         .colors
-                                        .get("accent1")
+                                        .get(accent)
                                         .copied()
                                         .unwrap_or([68, 114, 196, 255]);
                                     if !builtin_header {
-                                        let factor = if tp.yes("bandRow") && i % 2 == 1 {
+                                        let factor = if (tp.yes("lastRow") && i + 1 == rows.len())
+                                            || (tp.yes("lastCol") && j + 1 == widths.len())
+                                        {
+                                            0.45
+                                        } else if (tp.yes("bandRow")
+                                            && i % 2 == usize::from(tp.yes("firstRow")))
+                                            || (tp.yes("bandCol")
+                                                && j % 2 == usize::from(tp.yes("firstCol")))
+                                        {
                                             0.26
                                         } else {
                                             0.12

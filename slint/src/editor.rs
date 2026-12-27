@@ -439,6 +439,7 @@ impl State {
                 bw,
                 bh,
                 ElementKind::Table {
+                    style: Default::default(),
                     rtl,
                     col_widths: vec![bw / 3.; 3],
                     rows,
@@ -659,7 +660,12 @@ impl State {
             }
             LockRatio | ResetCrop => self.picture_action(cmd)?,
             RowAbove | RowBelow | ColumnLeft | ColumnRight | DeleteRows | DeleteColumns
-            | EqualRows | EqualColumns => self.table_action(cmd)?,
+            | EqualRows | EqualColumns | MergeCells | SplitCell | AccentOne | AccentTwo
+            | AccentThree | HeaderRow | TotalRow | FirstColumn | LastColumn | BandRows
+            | BandColumns | CellBorders | ClearBorders | ShadeBlue | ShadeGold | ClearShade
+            | CellTop | CellMiddle | CellBottom | TightMargins | NormalMargins | WideMargins => {
+                self.table_action(cmd)?
+            }
             Front | Forward | Backward | Back | RemoveElement | DuplicateElement | Group
             | Ungroup | ObjectLeft | ObjectCenter | ObjectRight | ObjectTop | ObjectMiddle
             | ObjectBottom | SpreadAcross | SpreadDown | FlipAcross | FlipDown | SameWidth
@@ -674,6 +680,26 @@ impl State {
                 if cmd == Bullet {
                     return self.bullets(rtl);
                 }
+                let underline = match cmd {
+                    UnderlineSingle => Some("sng"),
+                    UnderlineWordsOnly => Some("words"),
+                    UnderlineDouble => Some("dbl"),
+                    UnderlineHeavy => Some("heavy"),
+                    UnderlineDotted => Some("dotted"),
+                    UnderlineHeavyDotted => Some("dottedHeavy"),
+                    UnderlineDashed => Some("dash"),
+                    UnderlineHeavyDashed => Some("dashHeavy"),
+                    UnderlineLongDashed => Some("dashLong"),
+                    UnderlineHeavyLongDashed => Some("dashLongHeavy"),
+                    UnderlineDotDash => Some("dotDash"),
+                    UnderlineHeavyDotDash => Some("dotDashHeavy"),
+                    UnderlineDotDotDash => Some("dotDotDash"),
+                    UnderlineHeavyDotDotDash => Some("dotDotDashHeavy"),
+                    UnderlineWavy => Some("wavy"),
+                    UnderlineHeavyWavy => Some("wavyHeavy"),
+                    UnderlineDoubleWavy => Some("wavyDbl"),
+                    _ => None,
+                };
                 let spacing = Self::spacing_of(cmd);
                 if spacing.is_some() && !self.can_space() {
                     return Ok(());
@@ -697,6 +723,10 @@ impl State {
                             Distribute => p.align = TextAlign::Distribute,
                             _ => {
                                 for run in &mut p.runs {
+                                    if let Some(kind) = underline {
+                                        run.underline = true;
+                                        run.effects.underline = kind;
+                                    }
                                     run.spacing = spacing.unwrap_or(run.spacing);
                                     match cmd {
                                         Alexandria => run.font.set("Alexandria"),
@@ -704,7 +734,48 @@ impl State {
                                         Bold => run.bold = !now.bold,
                                         Italic => run.italic = !now.italic,
                                         Underline => run.underline = !now.underline,
-                                        Strikethrough => run.strike = !now.strike,
+                                        Strikethrough => {
+                                            run.strike = !now.strike;
+                                            run.effects.double_strike = false;
+                                        }
+                                        DoubleStrike => {
+                                            run.strike = true;
+                                            run.effects.double_strike = true;
+                                        }
+                                        SingleStrike => {
+                                            run.strike = true;
+                                            run.effects.double_strike = false;
+                                        }
+                                        AllCaps => {
+                                            run.effects.cap = "all";
+                                        }
+                                        SmallCaps => {
+                                            run.effects.cap = "small";
+                                        }
+                                        OriginalCaps => {
+                                            run.effects.cap = "none";
+                                        }
+                                        UnderlineRed => {
+                                            run.underline = true;
+                                            run.effects.fill = Some([220, 38, 38, 255]);
+                                        }
+                                        UnderlineBlue => {
+                                            run.underline = true;
+                                            run.effects.fill = Some([29, 78, 216, 255]);
+                                        }
+                                        UnderlineAuto => {
+                                            run.underline = true;
+                                            run.effects.fill = None;
+                                            run.effects.line = None;
+                                        }
+                                        UnderlineThick => {
+                                            run.underline = true;
+                                            run.effects.width = Some(25400);
+                                        }
+                                        UnderlineNormal => {
+                                            run.underline = true;
+                                            run.effects.width = None;
+                                        }
                                         // As high and as low as PowerPoint has them.
                                         Superscript => {
                                             run.baseline = if now.raised > 0 { 0 } else { 30_000 }
@@ -726,7 +797,10 @@ impl State {
                         self.lines(rtl, change)?;
                         tracing::debug!(?cmd, "paragraph alignment or direction");
                     }
-                    _ => self.letters(rtl, change)?,
+                    _ => {
+                        tracing::debug!(?cmd, "format selected letters");
+                        self.letters(rtl, change)?;
+                    }
                 }
             }
         }
@@ -769,9 +843,10 @@ impl State {
             tracing::warn!("refusing to save presentation inside managed installation directory");
             return Err(SaveFailure::InsideInstallDir);
         }
-        if !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
+        if (export || !saving::odp(path))
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
         {
             return Err(SaveFailure::Other);
         }
@@ -790,7 +865,7 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let (bytes, retained) = self.packed(false).map_err(|_| SaveFailure::Other)?;
+        let (bytes, retained) = self.packed(path).map_err(|_| SaveFailure::Other)?;
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }
@@ -1323,6 +1398,14 @@ fn editor_internal(
     });
     bind!(on_paint, true, |s, ui, kind, c| { s.paint(kind, c) });
 
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_has_effects(move |i| {
+        let _ = weak.upgrade().map(|ui| ui.get_epoch());
+        let present = shared.borrow().has_effects(i as usize);
+        tracing::trace!(slide_index = i, present, "slide effect indicator");
+        present
+    });
     let shared = state.clone();
     let weak = ui.as_weak();
     ui.on_hidden(move |i| {

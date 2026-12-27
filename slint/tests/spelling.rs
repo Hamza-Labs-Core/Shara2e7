@@ -36,6 +36,7 @@ fn window() -> EditorWindow {
     deck.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
     let cells = ["Ships", "Beaufitul"].map(|text| TableCell::text(text, false));
     let table = ElementKind::Table {
+        style: Default::default(),
         rtl: false,
         col_widths: vec![200., 200.],
         rows: vec![TableRow {

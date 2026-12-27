@@ -6,6 +6,16 @@ use shara2e7_core::write::{
     patch_original, write_bytes_atomic, write_pptm_bytes, write_pptx_bytes,
 };
 
+pub(super) fn odp(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("odp"))
+}
+
+fn macro_enabled(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pptm"))
+}
+
 impl State {
     /// Whether Ctrl+S writes to the file as it was opened. Other formats, and
     /// a new presentation, ask for a new name. A file that is gone counts too:
@@ -16,7 +26,11 @@ impl State {
                 .source
                 .as_ref()
                 .and_then(|path| path.extension())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pptx") || e.eq_ignore_ascii_case("pptm"))
+                .is_some_and(|e| {
+                    e.eq_ignore_ascii_case("pptx")
+                        || e.eq_ignore_ascii_case("pptm")
+                        || e.eq_ignore_ascii_case("odp")
+                })
     }
 
     /// The opened file with only the edited places changed.
@@ -27,7 +41,24 @@ impl State {
 
     /// The file to write, and whether it is the opened one with only the
     /// edited places changed.
-    pub fn packed(&self, pptm: bool) -> Result<(Vec<u8>, bool)> {
+    pub fn packed(&self, path: &Path) -> Result<(Vec<u8>, bool)> {
+        if odp(path) {
+            let original = self
+                .document
+                .input()
+                .filter(|_| self.source.as_deref().is_some_and(odp))
+                .map(|bytes| (bytes, self.baseline.as_slice()));
+            tracing::debug!(
+                slides = self.deck.slide_count(),
+                preserving = original.is_some(),
+                "writing OpenDocument presentation"
+            );
+            return Ok((
+                shara2e7_core::write::write_odp_bytes(&self.deck, original)?,
+                true,
+            ));
+        }
+        let pptm = macro_enabled(path);
         Ok(match self.kept(pptm) {
             Some(bytes) => (bytes, true),
             None if pptm => (write_pptm_bytes(&self.deck)?, false),
@@ -47,6 +78,81 @@ impl State {
 
     pub fn recovery_offer(&self, rtl: bool) -> Option<String> {
         self.recovered.as_ref().map(|found| found.message(rtl))
+    }
+
+    fn odp_losses(&self, rtl: bool) -> String {
+        if self.source.as_deref().is_some_and(odp)
+            && self.document.input().is_some()
+            && self.deck.slides().iter().all(|slide| {
+                self.baseline.iter().any(|before| {
+                    before.id == slide.id
+                        && before.elements == slide.elements
+                        && before.fade == slide.fade
+                        && before.advance_ms == slide.advance_ms
+                })
+            })
+        {
+            return String::new();
+        }
+        let mut warnings = Vec::new();
+        let mut add = |en, ar| warnings.push(if rtl { ar } else { en });
+        if self
+            .deck
+            .losses()
+            .iter()
+            .any(|loss| loss.kind == shara2e7_core::loss::LossKind::Macros)
+        {
+            add("• Macros", "• وحدات الماكرو");
+        }
+        let slides = self.deck.slides();
+        let elements = || slides.iter().flat_map(|s| &s.elements);
+        if slides.iter().any(|s| s.is_kept()) || self.source.as_deref().is_some_and(|p| !odp(p)) {
+            add(
+                "• PowerPoint design, master slides, animations, links and comments",
+                "• التصميم وشرائح القالب والحركات والروابط والتعليقات في PowerPoint",
+            );
+        }
+        if slides.iter().any(|s| s.fade || s.advance_ms.is_some())
+            || self.deck.show_settings() != &Default::default()
+        {
+            add(
+                "• Transitions, timings and slide show settings",
+                "• الانتقالات والتوقيتات وإعدادات عرض الشرائح",
+            );
+        }
+        if elements().any(|e| matches!(e.kind, ElementKind::Kept { .. })) {
+            add(
+                "• Embedded objects, charts, connectors and media kept only in PowerPoint",
+                "• الكائنات المضمّنة والمخططات والموصلات والوسائط المحفوظة في PowerPoint فقط",
+            );
+        }
+        if elements().any(|e|!e.groups.is_empty() || !e.flip.is_none() || matches!(&e.kind, ElementKind::Image{crop,effects,..} if *crop!=Default::default() || *effects!=Default::default())){
+            add("• Grouping, flips, picture cropping and effects","• التجميع والانعكاس واقتصاص الصور وتأثيراتها");
+        }
+        if elements().any(|e| {
+            matches!(
+                &e.kind,
+                ElementKind::Table { .. } | ElementKind::Shape { .. }
+            )
+        }) {
+            add(
+                "• Advanced text, shape and table formatting",
+                "• التنسيق المتقدم للنصوص والأشكال والجداول",
+            );
+        }
+        if self.deck.import_flattened()
+            && slides.iter().any(|s| {
+                self.baseline
+                    .iter()
+                    .any(|b| b.id == s.id && !s.elements.starts_with(&b.elements))
+            })
+        {
+            add(
+                "• Edited slide backgrounds may become pictures",
+                "• قد تتحول خلفيات الشرائح المعدّلة إلى صور",
+            );
+        }
+        warnings.join("\n")
     }
 
     /// What the file loses when it is written again from the slides, one kind
@@ -84,9 +190,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(inside_install_dir(rtl).into());
             return;
         }
-        let pptm = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pptm"));
+        let pptm = macro_enabled(&path);
         ui.set_macro_source(pptm);
-        if !s.deck.can_rewrite_original() && s.kept(pptm).is_none() {
+        if !odp(&path) && !s.deck.can_rewrite_original() && s.kept(pptm).is_none() {
             tracing::info!(pptm, "offering a copy to protect original slide XML");
             ui.set_copy_only(true);
             ui.set_save_warning(if rtl {
@@ -96,11 +202,17 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             }.into());
             return;
         }
-        let Ok((bytes, kept)) = s.packed(pptm) else {
+        let Ok((bytes, kept)) = s.packed(&path) else {
             ui.set_error(crate::store::failure(rtl).into());
             return;
         };
-        let mut loss = if kept { String::new() } else { s.losses(rtl, pptm) };
+        let mut loss = if odp(&path) {
+            s.odp_losses(rtl)
+        } else if kept {
+            String::new()
+        } else {
+            s.losses(rtl, pptm)
+        };
         if !loss.is_empty() {
             loss.insert_str(
                 0,
@@ -147,6 +259,14 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             }
         }
         ui.set_error(Default::default());
+    });
+    let shared = state.clone();
+    ui.on_odp_losses(move |path, rtl| {
+        if odp(Path::new(path.as_str())) {
+            shared.borrow().odp_losses(rtl).into()
+        } else {
+            Default::default()
+        }
     });
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {
@@ -199,8 +319,10 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
         (true, true) => {
             "تعذّر الحفظ في هذا المكان. إذا كان الملف مفتوحًا في برنامج آخر فأغلقه أولًا، أو اختر اسمًا أو مجلدًا آخر."
         }
-        (false, false) => "Save failed. Choose an unused .pptx path and check write access.",
-        (false, true) => "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx وتحقّق من الأذونات.",
+        (false, false) => {
+            "Save failed. Choose an unused .pptx or .odp path and check write access."
+        }
+        (false, true) => "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx أو .odp وتحقّق من الأذونات.",
     }
 }
 
@@ -213,8 +335,8 @@ pub(super) fn first(
     mark: &Mark,
     replace: bool,
 ) -> std::result::Result<(), SaveFailure> {
-    write_bytes_atomic(bytes, path, source, false).map_err(|error| {
-        tracing::warn!("a new file was not written: {error:#}");
+    write_bytes_atomic(bytes, path, source, false).map_err(|_| {
+        tracing::warn!("a new file was not written");
         // For a path that was typed, the usual answer asks for an unused one.
         if replace && path.exists() {
             SaveFailure::Refused(Refused::Changed)

@@ -24,6 +24,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+mod odp;
+pub use odp::write_odp_bytes;
+
 /// Say on the slide's own element whether the show skips it.
 fn with_visibility(xml: &str, hidden: bool) -> Option<String> {
     let doc = roxmltree::Document::parse(xml).ok()?;
@@ -783,40 +786,44 @@ pub(crate) fn append_element_xml(
             out.push_str("</p:sp>");
         }
         ElementKind::Table {
+            style,
             rtl,
             col_widths,
             rows,
         } => {
             *nodes = nodes.saturating_add(16 + col_widths.len());
-            let rtl_attr = if *rtl { r#" rtl="1""# } else { "" };
+            let props = table_properties(style, *rtl);
             let _ = write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"{rtl_attr}/><a:tblGrid>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table {shape_id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{props}<a:tblGrid>"#
             );
             for &cw in col_widths {
                 let _ = write!(out, r#"<a:gridCol w="{}"/>"#, px_to_emu(cw));
             }
             out.push_str("</a:tblGrid>");
             check_xml_budget(out, *nodes)?;
-            for row in rows {
+            for (r, row) in rows.iter().enumerate() {
                 *nodes = nodes.saturating_add(1);
                 let _ = write!(out, r#"<a:tr h="{}">"#, px_to_emu(row.height));
-                for cell in &row.cells {
-                    *nodes = nodes.saturating_add(8);
-                    out.push_str("<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>");
+                for (c, cell) in row.cells.iter().enumerate() {
+                    *nodes =
+                        nodes.saturating_add(8 + 3 * cell.format.borders.iter().flatten().count());
+                    out.push_str("<a:tc");
+                    for (name, value) in el.kind.spans((r, c)) {
+                        if let Some(value) = value {
+                            let _ = write!(out, r#" {name}="{value}""#);
+                        }
+                    }
+                    out.push_str("><a:txBody><a:bodyPr/><a:lstStyle/>");
                     if cell.paragraphs.is_empty() {
                         *nodes = nodes.saturating_add(1);
                         out.push_str("<a:p/>");
                     } else {
                         append_paragraphs_xml(out, nodes, &cell.paragraphs)?;
                     }
-                    out.push_str("</a:txBody><a:tcPr>");
-                    if let Some(fill) = cell.fill {
-                        out.push_str("<a:solidFill>");
-                        append_srgb_clr(out, fill);
-                        out.push_str("</a:solidFill>");
-                    }
-                    out.push_str("</a:tcPr></a:tc>");
+                    out.push_str("</a:txBody>");
+                    out.push_str(&cell_properties(cell));
+                    out.push_str("</a:tc>");
                     check_xml_budget(out, *nodes)?;
                 }
                 out.push_str("</a:tr>");
@@ -981,19 +988,46 @@ pub(crate) fn highlight(color: [u8; 4]) -> String {
     out
 }
 
+pub(crate) fn underline_xml(e: crate::edit::TextEffects) -> String {
+    let mut out = String::new();
+    if e.line.is_some() || e.width.is_some() {
+        out.push_str("<a:uLn");
+        if let Some(w) = e.width {
+            let _ = write!(out, r#" w="{w}""#);
+        }
+        out.push('>');
+        if let Some(c) = e.line {
+            out.push_str("<a:solidFill>");
+            append_srgb_clr(&mut out, c);
+            out.push_str("</a:solidFill>");
+        }
+        out.push_str("</a:uLn>");
+    }
+    if let Some(c) = e.fill {
+        out.push_str("<a:uFill><a:solidFill>");
+        append_srgb_clr(&mut out, c);
+        out.push_str("</a:solidFill></a:uFill>");
+    }
+    out
+}
+
 /// The look of a run, as an element with this name.
 pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     let sz = (run.font_size.clamp(4.0, 400.0) * 100.0).round() as u32;
     let mut out = format!(r#"<a:{tag} sz="{sz}""#);
-    for (on, mark) in [
-        (run.bold, r#" b="1""#),
-        (run.italic, r#" i="1""#),
-        (run.underline, r#" u="sng""#),
-        (run.strike, r#" strike="sngStrike""#),
-    ] {
+    for (on, mark) in [(run.bold, r#" b="1""#), (run.italic, r#" i="1""#)] {
         if on {
             out.push_str(mark);
         }
+    }
+    if run.underline || !run.effects.underline.is_empty() {
+        let _ = write!(out, r#" u="{}""#, run.underline_name());
+    }
+    if run.strike || run.effects.explicit_strike {
+        let _ = write!(out, r#" strike="{}""#, run.strike_name());
+    }
+    if !run.effects.cap.is_empty() {
+        let _ = write!(out, r#" cap="{}""#, run.capitals());
     }
     if run.baseline != 0 {
         let _ = write!(out, r#" baseline="{}""#, run.baseline);
@@ -1008,6 +1042,7 @@ pub(crate) fn run_style(run: &TextRun, tag: &str) -> String {
     if let Some(color) = run.highlight {
         out.push_str(&highlight(color));
     }
+    out.push_str(&underline_xml(run.effects));
     for (tag, name) in run.font.elements() {
         if let Some(name) = name {
             out.push_str(&crate::fonts::element(tag, name));
@@ -1101,6 +1136,68 @@ pub(crate) fn append_paragraphs_xml(
 #[path = "../tests/common/mod.rs"]
 pub(crate) mod common;
 
+pub(crate) fn table_properties(style: &crate::edit::TableStyle, rtl: bool) -> String {
+    let mut out = String::from("<a:tblPr");
+    for (flag, on) in crate::edit::FLAGS.into_iter().zip(style.flags) {
+        if on {
+            let _ = write!(out, r#" {flag}="1""#);
+        }
+    }
+    if rtl {
+        out.push_str(r#" rtl="1""#);
+    }
+    if style.id.is_empty() {
+        out.push_str("/>");
+    } else {
+        let _ = write!(
+            out,
+            "><a:tableStyleId>{}</a:tableStyleId></a:tblPr>",
+            escape(&style.id)
+        );
+    }
+    out
+}
+
+pub(crate) fn border_xml(edge: &str, (width, color): (u32, [u8; 4])) -> String {
+    let mut out = format!(r#"<a:{edge} w="{width}">"#);
+    if width == 0 {
+        out.push_str("<a:noFill/>");
+    } else {
+        out.push_str("<a:solidFill>");
+        append_srgb_clr(&mut out, color);
+        out.push_str("</a:solidFill>");
+    }
+    let _ = write!(out, "</a:{edge}>");
+    out
+}
+
+pub(crate) fn cell_properties(cell: &crate::edit::TableCell) -> String {
+    let mut out = String::from("<a:tcPr");
+    for (name, value) in crate::edit::SIDES.into_iter().zip(cell.format.margins) {
+        if let Some(px) = value {
+            let _ = write!(out, r#" {name}="{}""#, px_to_emu(px));
+        }
+    }
+    if let Some(anchor) = cell.format.anchor {
+        let _ = write!(out, r#" anchor="{}""#, escape(anchor));
+    }
+    out.push('>');
+    for (edge, line) in crate::edit::EDGES.into_iter().zip(cell.format.borders) {
+        if let Some(line) = line {
+            out.push_str(&border_xml(edge, line));
+        }
+    }
+    if let Some(fill) = cell.fill {
+        out.push_str("<a:solidFill>");
+        append_srgb_clr(&mut out, fill);
+        out.push_str("</a:solidFill>");
+    } else if cell.format.no_fill {
+        out.push_str("<a:noFill/>");
+    }
+    out.push_str("</a:tcPr>");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1140,7 +1237,7 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    fn tiny_png() -> Vec<u8> {
+    pub(super) fn tiny_png() -> Vec<u8> {
         let mut buf = Vec::new();
         {
             let mut enc = png::Encoder::new(&mut buf, 2, 2);
@@ -1178,6 +1275,7 @@ mod tests {
             s2,
             Box2::new(60.0, 320.0, 420.0, 140.0),
             ElementKind::Table {
+                style: Default::default(),
                 rtl: true,
                 col_widths: vec![210.0, 210.0],
                 rows: vec![TableRow {
@@ -1401,6 +1499,7 @@ mod tests {
                     italic: false,
                     underline: false,
                     strike: false,
+                    effects: Default::default(),
                     baseline: 0,
                     spacing: 0,
                     highlight: None,
@@ -1517,5 +1616,108 @@ fn preserve_slide_package_when_changing_background() {
         } else {
             assert_eq!(a, b, "{name}");
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "bundled-fonts", not(target_arch = "wasm32"))))]
+mod odp_tests {
+    use super::*;
+    use crate::edit::{ShapeKind, SlideAspect};
+    use std::io::Read;
+
+    #[test]
+    fn odp_round_trip_and_preservation() {
+        #[cfg(not(feature = "bundled-fonts"))]
+        common::register_test_font();
+        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        deck.add_element(
+            0,
+            crate::Box2::new(20., 30., 400., 100.),
+            ElementKind::Shape {
+                shape: ShapeKind::Rect,
+                fill: Some([20, 40, 80, 255]),
+                stroke: None,
+                paragraphs: vec![TextParagraph::plain("مرحبا & أهلا", 32., true)],
+            },
+        )
+        .unwrap();
+        use crate::edit::{ImageFormat, TableCell, TableRow};
+        deck.add_element(
+            0,
+            crate::Box2::new(40., 180., 400., 50.),
+            ElementKind::Table {
+                rtl: true,
+                col_widths: vec![200., 200.],
+                rows: vec![TableRow {
+                    origin: Default::default(),
+                    height: 50.,
+                    cells: vec![
+                        TableCell::text("القيمة", true),
+                        TableCell::text("10", false),
+                    ],
+                }],
+            },
+        )
+        .unwrap();
+        deck.add_element(
+            0,
+            crate::Box2::new(520., 320., 80., 80.),
+            ElementKind::Image {
+                format: ImageFormat::Png,
+                bytes: tests::tiny_png().into(),
+                alt: "sample".into(),
+                crop: Default::default(),
+                effects: Default::default(),
+                lock_ratio: true,
+            },
+        )
+        .unwrap();
+        deck.set_slide_notes(0, "one & two".into()).unwrap();
+        let bytes = write_odp_bytes(&deck, None).unwrap();
+        let mut z = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut first = z.by_index(0).unwrap();
+        assert_eq!(first.name().unwrap().as_ref(), "mimetype");
+        assert_eq!(first.compression(), CompressionMethod::Stored);
+        let mut mime = String::new();
+        first.read_to_string(&mut mime).unwrap();
+        assert_eq!(mime, "application/vnd.oasis.opendocument.presentation");
+        drop(first);
+        for part in [
+            "content.xml",
+            "styles.xml",
+            "meta.xml",
+            "META-INF/manifest.xml",
+        ] {
+            let mut xml = String::new();
+            z.by_name(part).unwrap().read_to_string(&mut xml).unwrap();
+            roxmltree::Document::parse(&xml).unwrap();
+            if part == "content.xml" {
+                assert!(xml.contains("مرحبا &amp; أهلا") && xml.contains("القيمة"));
+                assert!(xml.contains("<draw:image") && xml.contains("<table:table "));
+                assert!(xml.matches("style:writing-mode=\"rl-tb\"").count() >= 2);
+            }
+        }
+        let slide = crate::open(&bytes).unwrap().slide(0).unwrap();
+        assert_eq!(slide.notes, "one & two");
+        assert!(!slide.truncated && !slide.page.items.is_empty());
+        let mut z = ZipWriter::new_append(Cursor::new(bytes)).unwrap();
+        z.start_file("custom/opaque", SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"opaque").unwrap();
+        let input = z.finish().unwrap().into_inner();
+        let old = deck.slides().to_vec();
+        deck.set_slide_notes(0, "changed".into()).unwrap();
+        let saved = write_odp_bytes(&deck, Some((&input, &old))).unwrap();
+        assert_eq!(
+            crate::open(&saved).unwrap().slide(0).unwrap().notes,
+            "changed"
+        );
+        let mut z = ZipArchive::new(Cursor::new(saved)).unwrap();
+        let mut data = Vec::new();
+        z.by_name("custom/opaque")
+            .unwrap()
+            .read_to_end(&mut data)
+            .unwrap();
+        assert_eq!(data, b"opaque");
     }
 }

@@ -442,3 +442,61 @@ fn a_table_that_comes_back_finds_its_style() {
 fn written(s: &DeckSession) -> Parts {
     unzip(&write_pptx_bytes(s).unwrap())
 }
+
+#[test]
+fn edited_cell_properties_and_style_survive_reopening() {
+    use shara2e7_core::edit::CellEdit;
+    let mut s = read(&file(OWN, Some(list(OWN, ACCENT)), false));
+    let id = s.slides()[0].elements[0].id;
+    for change in [
+        CellEdit::Margins([1., 2., 3., 4.]),
+        CellEdit::Borders(true),
+        CellEdit::Anchor("ctr"),
+        CellEdit::Shade(Some([17, 34, 51, 255])),
+    ] {
+        s.edit_table(0, id, TableEdit::Format((0, 0), (0, 1), change))
+            .unwrap();
+    }
+    let saved = written(&s);
+    let xml = text(&saved, SLIDE);
+    for part in [
+        r#"marL="9525""#,
+        r#"marB="38100""#,
+        r#"anchor="ctr""#,
+        r#"<a:lnR w="12700""#,
+        "112233",
+        OWN,
+    ] {
+        assert!(xml.contains(part), "{part}");
+    }
+    let reopened = read(&saved);
+    assert_eq!(text(&written(&reopened), SLIDE), xml);
+}
+
+#[test]
+fn merge_and_split_preserve_words_and_history() {
+    let mut s = read(&file(OWN, None, false));
+    let id = s.slides()[0].elements[0].id;
+    s.edit_table(0, id, TableEdit::Merge((0, 0), (0, 2)))
+        .unwrap();
+    assert!(text(&written(&s), SLIDE).contains(r#"gridSpan="3""#));
+    s.edit_table(0, id, TableEdit::Split((0, 1))).unwrap();
+    assert!(s.undo());
+    assert_eq!(s.slides()[0].elements[0].kind.cell(0, 2), (0, 0));
+    assert!(s.redo());
+    let saved = written(&s);
+    assert!(text(&saved, SLIDE).contains("Riders"));
+    assert_eq!(read(&saved).slides()[0].elements[0].kind.cell(0, 2), (0, 2));
+}
+
+#[test]
+fn first_column_is_on_the_right_in_arabic() {
+    let mut s = read(&file(OWN, None, true));
+    let el = &s.slides()[0].elements[0];
+    let id = el.id;
+    assert!(el.kind.cell_box((0, 0)).unwrap().x > el.kind.cell_box((0, 2)).unwrap().x);
+    s.edit_table(0, id, TableEdit::Toggle("firstCol")).unwrap();
+    assert!(text(&written(&s), SLIDE).contains(r#"firstCol="0""#));
+    assert!(s.undo());
+    assert!(text(&written(&s), SLIDE).contains(r#"firstCol="1""#));
+}
