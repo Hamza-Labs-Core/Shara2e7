@@ -396,6 +396,8 @@ fn ribbon_preserves_quick_commands() {
         (160, "Change shape"),
         (161, "Go to the yellow handles of the shape"),
         (162, "Insert shape: all shapes"),
+        (206, "Check accessibility"),
+        (207, "Reading order"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);
