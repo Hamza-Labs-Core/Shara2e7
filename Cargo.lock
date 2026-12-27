@@ -4680,6 +4680,7 @@ version = "0.1.68"
 dependencies = [
  "anyhow",
  "arboard",
+ "base64 0.22.1",
  "block2 0.6.2",
  "chrono",
  "i-slint-backend-testing",
