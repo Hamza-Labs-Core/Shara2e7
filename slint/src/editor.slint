@@ -346,6 +346,7 @@ export component EditorWindow inherits Window {
     in property <float> page-height: 540;
     in property <Selection> selection;
     in-out property <string> notes;
+    out property <string> notes-wave: notes-memo.waves;
     in property <[NoteRow]> note-rows;
     callback format-notes(string, int, int);
     private property <int> note-anchor;
@@ -2375,8 +2376,9 @@ export component EditorWindow inherits Window {
                     if Letters.key(e.text) == "s" { if !e.repeat { root.run(Command.split-cell); } return accept; }
                 }
                 if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { if !e.repeat { root.check-spelling(); } return accept; }
-                if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && inline-input.has-focus && !root.locked {
-                    inline-input.tell(); Spelling.run("here", ""); return accept;
+                if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && !root.locked {
+                    if notes-memo.has-focus { Spelling.note-at(0px, 0px, notes-memo.caret); return accept; }
+                    if inline-input.has-focus { inline-input.tell(); Spelling.run("here", ""); return accept; }
                 }
                 if e.text == Key.F8 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta
                     && !root.locked && (e.modifiers.shift || root.selection.objects == 0) {
@@ -3316,6 +3318,7 @@ export component EditorWindow inherits Window {
                                 value <=> root.notes; enabled: !root.locked; reading: root.read-only && !root.update-installing;
                                 edited(t) => { root.notes-changed(t); }
                                 note-keys: true;
+                                mark-notes: root.deck-view == 0 && !root.presenting && !root.locked;
                                 placed(start, end) => { root.note-anchor = start; root.note-caret = end; }
                                 note-format(key, start, end) => { root.format-notes(key, start, end); }
                             }

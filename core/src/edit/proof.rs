@@ -24,6 +24,7 @@ pub struct Passage {
     pub text: String,
     /// The languages, each with where it ends.
     languages: Languages,
+    fields: Vec<Range<usize>>,
     usual: Usual,
 }
 
@@ -31,7 +32,14 @@ impl Passage {
     fn of(slide: usize, spot: Spot, paragraph: usize, p: &TextParagraph, usual: Usual) -> Self {
         let mut end = 0;
         let mut own_languages = vec![];
-        for run in p.runs.iter().filter(|run| !run.text.is_empty()) {
+        let mut fields = vec![];
+        for run in &p.runs {
+            if run.origin.is_field() {
+                fields.push(end..end + run.text.len());
+            }
+            if run.text.is_empty() {
+                continue;
+            }
             end += run.text.len();
             let mut own = run.proofing.clone();
             // The file fills it in by itself.
@@ -44,8 +52,14 @@ impl Passage {
             paragraph,
             text: p.plain_text(),
             languages: own_languages,
+            fields,
             usual,
         }
+    }
+
+    /// Ordinary text between fields. Even an empty field separates words.
+    pub fn sections(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        crate::proofing::sections(&self.fields, self.text.len())
     }
 
     /// The language of a word: that of its first letter. One that is not to be
@@ -215,6 +229,7 @@ impl DeckSession {
                     paragraph: 0,
                     text: slide.notes.clone(),
                     languages: of_notes(slide),
+                    fields: vec![],
                     usual: own,
                 });
             }

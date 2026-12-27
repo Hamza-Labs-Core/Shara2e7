@@ -130,7 +130,73 @@ impl Proofing {
     }
 }
 
+pub(crate) fn sections(fields: &[Range<usize>], len: usize) -> impl Iterator<Item = Range<usize>> {
+    std::iter::once(0)
+        .chain(fields.iter().map(|r| r.end))
+        .zip(fields.iter().map(|r| r.start).chain(std::iter::once(len)))
+        .map(|(start, end)| start..end)
+}
+
+/// Matching body sections on either side of dynamic fields. Word boundaries
+/// are in UTF-8 bytes, just like the renderer's selection and hit testing.
+pub struct ProofPlace {
+    pub paragraph: usize,
+    sections: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl ProofPlace {
+    pub fn displayed(&self, word: &Range<usize>) -> Option<Range<usize>> {
+        let (stored, drawn) = self
+            .sections
+            .iter()
+            .find(|(r, _)| r.start <= word.start && word.end <= r.end)?;
+        let start = drawn.start + (word.start - stored.start);
+        Some(start..start + word.len())
+    }
+
+    pub fn stored(&self, at: usize) -> Option<usize> {
+        let (stored, drawn) = self
+            .sections
+            .iter()
+            .find(|(_, r)| !r.is_empty() && (r.start..=r.end).contains(&at))?;
+        Some(stored.start + (at - drawn.start))
+    }
+}
+
 impl Slide {
+    /// Match from the back so identical text on the master stays out.
+    pub fn proof_places(&self, passages: &[crate::edit::Passage]) -> Vec<Option<ProofPlace>> {
+        let mut end = self.paragraphs.len();
+        let mut places: Vec<_> = passages
+            .iter()
+            .rev()
+            .map(|passage| {
+                if passage.spot == crate::edit::Spot::Notes {
+                    return None;
+                }
+                let paragraph = (0..end).rev().find(|&i| {
+                    let p = &self.paragraphs[i];
+                    let body = &p.text[p.bullet_end..];
+                    sections(&p.fields, body.len())
+                        .map(|r| &body[r])
+                        .eq(passage.sections().map(|r| &passage.text[r]))
+                })?;
+                end = paragraph;
+                let p = &self.paragraphs[paragraph];
+                let sections = passage
+                    .sections()
+                    .zip(sections(&p.fields, p.text.len() - p.bullet_end))
+                    .collect();
+                Some(ProofPlace {
+                    paragraph,
+                    sections,
+                })
+            })
+            .collect();
+        places.reverse();
+        places
+    }
+
     /// Where each of these texts was drawn: its paragraph on this slide. They
     /// come in the order of the slide, and what a master shows was drawn
     /// before them. None for one that is not shown as it is.
@@ -189,7 +255,7 @@ impl Slide {
 }
 
 /// A wavy line from one point to another under letters of a size.
-fn wave((ax, ay): (f32, f32), (bx, by): (f32, f32), size: f32, path: &mut String) {
+pub fn wave((ax, ay): (f32, f32), (bx, by): (f32, f32), size: f32, path: &mut String) {
     let (dx, dy) = (bx - ax, by - ay);
     let length = dx.hypot(dy);
     if !(0.5..100_000.).contains(&length) || !size.is_finite() {
