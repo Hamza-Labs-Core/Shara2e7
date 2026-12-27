@@ -362,11 +362,6 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         assert_eq!(kept(&data), ["now.pptx", "old.pptx", "قديم.pptx"]);
 
         let file = if rtl { "ملف" } else { "File" };
-        let palette = ui.get_palette();
-        assert_eq!(palette.row_count(), 242);
-        let ids: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
-        assert_eq!(ids.len(), palette.row_count());
-        assert!((213..=216).all(|id| ids.contains(&id)));
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
         assert_eq!(ui.get_file_command_count(), 18);
@@ -381,11 +376,15 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
             ]
         );
         // All file actions except Settings and Help are shared with the palette.
+        let palette = ui.get_palette();
+        assert_eq!(palette.row_count(), 242);
+        let unique: std::collections::BTreeSet<_> = palette.iter().map(|item| item.id).collect();
+        assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
+        assert!((213..=216).all(|id| unique.contains(&id)));
         for id in menu {
-            let count = palette.iter().filter(|item| item.id == id).count();
             assert_eq!(
-                count,
-                usize::from(!matches!(id, 9200 | 9201)),
+                unique.contains(&id),
+                !matches!(id, 9200 | 9201),
                 "command {id}"
             );
         }
