@@ -1008,11 +1008,14 @@ impl State {
             tracing::warn!("refusing to save presentation inside managed installation directory");
             return Err(SaveFailure::InsideInstallDir);
         }
-        if (export || !saving::odp(path))
-            && !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
-        {
+        use shara2e7_core::write::PowerPointFormat;
+        let allowed = match saving::powerpoint(path) {
+            Some(PowerPointFormat::Presentation) => true,
+            Some(PowerPointFormat::Show | PowerPointFormat::Template) => !export,
+            Some(PowerPointFormat::MacroEnabled) => false,
+            None => !export && saving::odp(path),
+        };
+        if !allowed {
             return Err(SaveFailure::Other);
         }
 
@@ -1269,8 +1272,26 @@ fn editor_internal(
     original: Option<Deck>,
     clipboard: Option<Box<dyn crate::clipboard::Clipboard>>,
 ) -> Result<EditorWindow> {
+    use shara2e7_core::write::PowerPointFormat;
+    let mark = source.as_deref().map(Mark::of).unwrap_or_default();
+    let format = source.as_deref().and_then(saving::powerpoint);
+    let template = format == Some(PowerPointFormat::Template)
+        || source
+            .as_deref()
+            .and_then(Path::extension)
+            .is_some_and(|e| e.eq_ignore_ascii_case("otp"));
+    let auto_show = original.is_some() && format == Some(PowerPointFormat::Show);
+    tracing::info!(?format, template, auto_show, "opening presentation");
+    // A new document must have neither a save target nor the template's recovery identity.
+    let (source, document) = if template {
+        (None, Default::default())
+    } else {
+        (source, document)
+    };
     crate::document_fonts()?;
     let ui = EditorWindow::new()?;
+    ui.set_from_template(template);
+    ui.set_from_show(auto_show);
     // First: the messages below are in the language of the window.
     crate::shared::install(&ui);
     ui.set_flattened(deck.import_flattened());
@@ -1296,7 +1317,6 @@ fn editor_internal(
             .as_ref()
             .into()
     });
-    let mark = source.as_deref().map(Mark::of).unwrap_or_default();
     let recovered = document.take_recovery(ui.get_ui_rtl());
     if let Some(found) = &recovered {
         mark.add_to(found.path());
@@ -1721,6 +1741,7 @@ fn editor_internal(
             Ok(kept) => kept,
         };
         if !export {
+            ui.set_from_show(false);
             ui.set_can_replace(true);
             ui.set_flattened(s.document.imported() && ui.get_flattened());
             ui.set_document_name(label(path));
@@ -1839,5 +1860,13 @@ fn editor_internal(
     saving::offer(&ui, offer);
     // Last: what an interrupted save left is asked about first.
     unsaved_copy::install(&ui, &state);
+    if auto_show {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_present(false);
+            }
+        });
+    }
     Ok(ui)
 }

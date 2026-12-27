@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::{Stop, replace};
 use shara2e7_core::write::{
-    patch_original, write_bytes_atomic, write_pptm_bytes, write_pptx_bytes,
+    PowerPointFormat, patch_powerpoint, write_bytes_atomic, write_powerpoint_bytes,
 };
 
 pub(super) fn odp(path: &Path) -> bool {
@@ -11,32 +11,31 @@ pub(super) fn odp(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("odp"))
 }
 
-fn macro_enabled(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("pptm"))
+pub(super) fn powerpoint(path: &Path) -> Option<PowerPointFormat> {
+    let ext = path.extension()?;
+    [
+        ("pptx", PowerPointFormat::Presentation),
+        ("ppsx", PowerPointFormat::Show),
+        ("potx", PowerPointFormat::Template),
+        ("pptm", PowerPointFormat::MacroEnabled),
+    ]
+    .into_iter()
+    .find_map(|(suffix, format)| ext.eq_ignore_ascii_case(suffix).then_some(format))
 }
 
 impl State {
-    /// Whether Ctrl+S writes to the file as it was opened. Other formats, and
-    /// a new presentation, ask for a new name. A file that is gone counts too:
-    /// the save says so, and offers a copy.
     pub fn replaceable(&self) -> bool {
         self.document.imported()
             && self
                 .source
-                .as_ref()
-                .and_then(|path| path.extension())
-                .is_some_and(|e| {
-                    e.eq_ignore_ascii_case("pptx")
-                        || e.eq_ignore_ascii_case("pptm")
-                        || e.eq_ignore_ascii_case("odp")
-                })
+                .as_deref()
+                .is_some_and(|path| odp(path) || powerpoint(path).is_some())
     }
 
     /// The opened file with only the edited places changed.
-    fn kept(&self, pptm: bool) -> Option<Vec<u8>> {
+    fn kept(&self, format: PowerPointFormat) -> Option<Vec<u8>> {
         let input = self.document.input()?;
-        patch_original(input, &self.baseline, &self.deck, pptm)
+        patch_powerpoint(input, &self.baseline, &self.deck, format)
     }
 
     /// The file to write, and whether it is the opened one with only the
@@ -58,11 +57,13 @@ impl State {
                 true,
             ));
         }
-        let pptm = macro_enabled(path);
-        Ok(match self.kept(pptm) {
+        let format = powerpoint(path).context("unknown PowerPoint format")?;
+        let _span =
+            tracing::info_span!("save_powerpoint", ?format, slides = self.deck.slide_count())
+                .entered();
+        Ok(match self.kept(format) {
             Some(bytes) => (bytes, true),
-            None if pptm => (write_pptm_bytes(&self.deck)?, false),
-            None => (write_pptx_bytes(&self.deck)?, false),
+            None => (write_powerpoint_bytes(&self.deck, format)?, false),
         })
     }
 
@@ -190,9 +191,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(inside_install_dir(rtl).into());
             return;
         }
-        let pptm = macro_enabled(&path);
+        let format = powerpoint(&path);
+        let pptm = format == Some(PowerPointFormat::MacroEnabled);
         ui.set_macro_source(pptm);
-        if !odp(&path) && !s.deck.can_rewrite_original() && s.kept(pptm).is_none() {
+        if !odp(&path) && !s.deck.can_rewrite_original() && format.and_then(|kind| s.kept(kind)).is_none() {
             tracing::info!(pptm, "offering a copy to protect original slide XML");
             ui.set_copy_only(true);
             ui.set_save_warning(if rtl {
@@ -272,7 +274,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
     ui.on_save_losses(move |rtl| {
         let s = shared.borrow();
         let losses = s.losses(rtl, false);
-        if losses.is_empty() || s.kept(false).is_some() {
+        if losses.is_empty() || s.kept(PowerPointFormat::Presentation).is_some() {
             return Default::default();
         }
         losses.into()
@@ -320,9 +322,11 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
             "تعذّر الحفظ في هذا المكان. إذا كان الملف مفتوحًا في برنامج آخر فأغلقه أولًا، أو اختر اسمًا أو مجلدًا آخر."
         }
         (false, false) => {
-            "Save failed. Choose an unused .pptx or .odp path and check write access."
+            "Save failed. Choose an unused .pptx, .ppsx, .potx or .odp path and check write access."
         }
-        (false, true) => "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx أو .odp وتحقّق من الأذونات.",
+        (false, true) => {
+            "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx أو .ppsx أو .potx أو .odp وتحقّق من الأذونات."
+        }
     }
 }
 
@@ -498,7 +502,7 @@ mod tests {
         use crate::download_mark::tests::{marked, put};
         i_slint_backend_testing::init_no_event_loop();
         let deck = DeckSession::new_blank(shara2e7_core::edit::SlideAspect::Widescreen16x9);
-        let bytes = write_pptx_bytes(&deck.unwrap()).unwrap();
+        let bytes = shara2e7_core::write::write_pptx_bytes(&deck.unwrap()).unwrap();
         for downloaded in [true, false] {
             let folder = tempfile::tempdir().unwrap();
             let path = folder.path().join("deck.pptx");

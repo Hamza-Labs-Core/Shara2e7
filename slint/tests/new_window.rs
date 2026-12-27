@@ -218,7 +218,10 @@ fn open_asks_the_system_or_takes_a_typed_path() {
         press(&ui, &[Key::Control], letter);
         let ask = asked.borrow_mut().pop().expect("asked");
         assert_eq!(ask.title, title);
-        assert_eq!(ask.kinds[0].1, ["pptx", "pptm", "odp"]);
+        assert_eq!(
+            ask.kinds[0].1,
+            ["pptx", "pptm", "ppsx", "potx", "odp", "otp"]
+        );
         assert_eq!(ask.folder.as_deref(), Some(dir.path()));
         assert!(ask.many && !ui.get_writing() && ui.get_error().is_empty());
     }

@@ -225,7 +225,13 @@ export component EditorWindow inherits Window {
     in-out property <bool> lost-windows;
     in-out property <string> preserved-en;
     in-out property <string> preserved-ar;
-    out property <string> preserved-notice: root.ui-rtl ? root.preserved-ar : root.preserved-en;
+    in property <bool> from-template;
+    in property <bool> from-show;
+    private property <string> format-notice: root.from-template && root.document-name == ""
+        ? (root.ui-rtl ? "عرض جديد من قالب. اضغط Ctrl+S لحفظه باسم جديد." : "New presentation from a template. Press Ctrl+S to save it under a new name.")
+        : root.from-show ? (root.ui-rtl ? "عرض شرائح PowerPoint. اضغط F5 لبدء العرض وEsc للعودة إلى التحرير." : "PowerPoint Show. Press F5 to present and Esc to return to editing.") : "";
+    private property <string> kept-notice: root.ui-rtl ? root.preserved-ar : root.preserved-en;
+    out property <string> preserved-notice: root.format-notice + (root.format-notice != "" && root.kept-notice != "" ? " " : "") + root.kept-notice;
     private property <bool> preserved-dismissed;
     out property <bool> preserved-focused: notice-scope.has-focus && root.notice == root.preserved-notice;
     changed preserved-notice => { root.preserved-dismissed = false; }
@@ -3637,7 +3643,7 @@ export component EditorWindow inherits Window {
                             text: root.picking >= 5 ? root.import-label : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
-                                : (root.ui-rtl ? "حفظ باسم ‎.pptx أو OpenDocument ‎.odp" : "Save as .pptx or OpenDocument .odp");
+                                : (root.ui-rtl ? "حفظ باسم ‎.pptx أو ‎.ppsx أو ‎.potx أو ‎.odp" : "Save as .pptx, .ppsx, .potx or .odp");
                             color: Tokens.ink; font-size: 13.5px; font-weight: 600;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }
