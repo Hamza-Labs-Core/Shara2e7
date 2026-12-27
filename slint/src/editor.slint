@@ -107,6 +107,12 @@ export struct Span { from: int, to: int }
 export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
 export enum Kept { none, chart, diagram, ole, model, media, connector, picture, group, ink, object }
+export struct MasterFields {
+    label: string, object-name: string, x-pos: string, y-pos: string,
+    box-w: string, box-h: string, hex: string, points: string, rtl: bool,
+    logo: string, master: bool, design: int, item: int,
+}
+
 export struct Selection {
     group-depth: int,
     active: bool, shape: bool, writable: bool, flat-preview: bool, wordart-ready: bool,
@@ -449,17 +455,26 @@ export component EditorWindow inherits Window {
         if mode == 3 { return root.ui-rtl ? "صفحة الملاحظات" : "Notes Page"; }
         if mode == 4 { return root.ui-rtl ? "تدرج الرمادي" : "Greyscale"; }
         if mode == 5 { return root.ui-rtl ? "أبيض وأسود" : "Black and White"; }
+        if mode == 6 { return root.ui-rtl ? "الشريحة الرئيسية" : "Slide Master"; }
         return root.ui-rtl ? "عادي" : "Normal";
     }
     public pure function view-digit(digit: string) -> int {
         return digit == "1" || digit == "١" ? 0 : digit == "2" || digit == "٢" ? 1
             : digit == "3" || digit == "٣" ? 2 : digit == "4" || digit == "٤" ? 3
-            : digit == "5" || digit == "٥" ? 4 : digit == "6" || digit == "٦" ? 5 : -1;
+            : digit == "5" || digit == "٥" ? 4 : digit == "6" || digit == "٦" ? 5 : digit == "7" || digit == "٧" ? 6 : -1;
     }
     function change-view(mode: int) {
-        if root.locked || root.modal || root.presenting || !root.flush() { return; }
+        if root.locked || root.modal || root.presenting || ReadyShapes.mode != "" || !root.flush() { return; }
         root.leave-text();
         if root.finding { root.end-finding(); }
+        // The master editor is a popup anchored to the Normal ribbon.
+        // Keep its command out of the deck and raster preview modes.
+        if mode == 6 {
+            if root.deck-view != 0 { root.switch-view(0); }
+            root.design-action("open", 0);
+            master-view.show();
+            return;
+        }
         root.switch-view(mode);
         keys.focus();
         if mode == 2 { line-editor.focus-input(); }
@@ -971,6 +986,11 @@ export component EditorWindow inherits Window {
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
     in property <[string]> file-layouts;
+    in-out property <MasterFields> design-fields;
+    in property <[string]> designs;
+    in property <[string]> design-items;
+    in property <string> design-status;
+    callback design-action(string, int);
     callback load-layouts();
     callback insert-layout(int);
     function choose-layout(index: int) {
@@ -1699,6 +1719,7 @@ export component EditorWindow inherits Window {
         { id: 914, ar: "صفحة الملاحظات", en: "Notes Page", keys: "Ctrl+Alt+4" },
         { id: 915, ar: "تدرج الرمادي", en: "Greyscale", keys: "Ctrl+Alt+5" },
         { id: 916, ar: "أبيض وأسود", en: "Black and White", keys: "Ctrl+Alt+6" },
+        { id: 917, ar: "الشريحة الرئيسية", en: "Slide Master", keys: "Ctrl+Alt+7" },
         { id: 46, ar: Tokens.rtl ? KitText.check-for-updates : "التحقق من وجود تحديثات", en: Tokens.rtl ? "Check for updates" : KitText.check-for-updates, keys: "" },
     ];
     public function open-palette() { if !root.presenting && !root.modal { titlebar.open-palette(); } }
@@ -1713,7 +1734,7 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing || root.modal { return; }
-        if id >= 911 && id <= 916 { root.change-view(id - 911); return; }
+        if id >= 911 && id <= 917 { root.change-view(id - 911); return; }
         if root.deck-view != 0 { root.change-view(0); }
         if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
@@ -1887,6 +1908,24 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if ReadyShapes.mode != "" {
+                if e.text == Key.Escape { ReadyShapes.path-action("cancel", 0, 0); return accept; }
+                if e.text == Key.Return { ReadyShapes.path-action("done", 0, 0); return accept; }
+                if e.text == Key.Tab || e.text == Key.Backtab { ReadyShapes.path-action(e.modifiers.shift || e.text == Key.Backtab ? "prev" : "next", 0, 0); return accept; }
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    let step = e.modifiers.shift ? 10 : 1;
+                    ReadyShapes.path-action("step", e.text == Key.LeftArrow ? -step : e.text == Key.RightArrow ? step : 0, e.text == Key.UpArrow ? -step : e.text == Key.DownArrow ? step : 0);
+                    return accept;
+                }
+                if e.text == Key.Delete || e.text == Key.Backspace { ReadyShapes.path-action("delete", 0, 0); return accept; }
+                if e.text == Key.Insert || e.text == "+" { ReadyShapes.path-action("insert", 0, 0); return accept; }
+                if e.text == "h" { ReadyShapes.path-action("handle", 0, 0); return accept; }
+                if e.text == "o" { ReadyShapes.path-action("close", 0, 0); return accept; }
+                if e.text == "s" { ReadyShapes.path-action("smooth", 0, 0); return accept; }
+                if e.text == "c" { ReadyShapes.path-action("corner", 0, 0); return accept; }
+                if e.text == "l" { ReadyShapes.path-action("straight", 0, 0); return accept; }
+                return accept;
+            }
             if root.reviewing && !root.update-installing {
                 if e.text == Key.Escape { root.close-review(); return accept; }
                 if e.text == Key.UpArrow || e.text == Key.DownArrow {
@@ -2384,8 +2423,77 @@ export component EditorWindow inherits Window {
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
+                    master-view := PopupWindow {
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x;
+                        y: 42px; width: 560px; height: 510px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { master-view.close(); }
+                            VerticalLayout {
+                                padding: 12px; spacing: 5px;
+                                Caption { text: root.ui-rtl ? "الشريحة الرئيسية · اختر شريحة رئيسية أو تخطيطًا" : "Slide Master · Select a master or layout"; }
+                                ComboBox { model: root.designs; current-index: root.design-fields.design;
+                                    accessible-label: root.ui-rtl ? "الرئيسيات والتخطيطات" : "Masters and layouts";
+                                    selected(value) => { root.design-action("select", self.current-index); }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "اسم التصميم" : "Design name"; placeholder-text: root.ui-rtl ? "اسم التصميم" : "Design name"; text: root.design-fields.label; edited(v) => { root.design-fields.label = v; } }
+                                    Tool { label: root.ui-rtl ? "إعادة التسمية" : "Rename"; enabled: true; trigger => { root.design-action("rename", 0); } }
+                                    Tool { label: root.ui-rtl ? "تكرار" : "Duplicate"; enabled: true; trigger => { root.design-action("copy", 0); } }
+                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: true; trigger => { root.design-action("delete", 0); } }
+                                }
+                                Strip { height: 31px; gap: 6px;
+                                    Tool { label: root.ui-rtl ? "رئيسية جديدة" : "New master"; enabled: true; trigger => { root.design-action("master", 0); } }
+                                    Tool { label: root.ui-rtl ? "تخطيط جديد" : "New layout"; enabled: true; trigger => { root.design-action("layout", 0); } }
+                                    Tool { label: root.ui-rtl ? "نسخة معكوسة للعربية" : "Mirror for RTL"; enabled: !root.design-fields.master; trigger => { root.design-action("mirror", 0); } }
+                                    Tool { label: root.ui-rtl ? "تطبيق على الشريحة" : "Apply to slide"; enabled: !root.design-fields.master; trigger => { root.design-action("apply", 0); } }
+                                }
+                                Caption { text: root.ui-rtl ? "عنصر نائب أو رسم · اختر عنصرًا لتعديل خصائصه" : "Placeholder or artwork · Select an object to edit its properties"; }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; model: root.design-items; current-index: root.design-fields.item;
+                                    accessible-label: root.ui-rtl ? "العناصر" : "Objects";
+                                    selected(value) => { root.design-action("item", self.current-index); }
+                                }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "اسم العنصر" : "Object name"; placeholder-text: root.ui-rtl ? "اسم العنصر" : "Object name"; text: root.design-fields.object-name; edited(v) => { root.design-fields.object-name = v; } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    design-kind := ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "نوع العنصر الجديد" : "New object type";
+                                    model: root.ui-rtl ? ["عنوان", "نص", "محتوى", "عنوان فرعي", "صورة", "محتويان", "مقارنة", "تذييل", "تاريخ", "رقم الشريحة", "مستطيل", "شكل بيضاوي", "مستطيل مستدير", "مثلث"]
+                                        : ["Title", "Body", "Content", "Subtitle", "Picture", "Two content", "Comparison", "Footer", "Date", "Slide number", "Rectangle", "Ellipse", "Rounded rectangle", "Triangle"];
+                                }
+                                    Tool { label: root.ui-rtl ? "إضافة عنصر" : "Add object"; enabled: true; trigger => { root.design-action("put", design-kind.current-index); } }
+                                    Tool { label: root.ui-rtl ? "تحديث" : "Update"; enabled: root.design-fields.item > 0; trigger => { root.design-action("update", 0); } }
+                                    Tool { label: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.design-fields.item > 0; trigger => { root.design-action("remove", 0); } }
+                                }
+                                Caption { text: root.ui-rtl ? "من اليسار · من الأعلى · العرض · الارتفاع بالبكسل" : "Left · Top · Width · Height (pixels)"; }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "من اليسار" : "Left"; placeholder-text: root.ui-rtl ? "من اليسار" : "Left"; text: root.design-fields.x-pos; edited(v) => { root.design-fields.x-pos = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "من الأعلى" : "Top"; placeholder-text: root.ui-rtl ? "من الأعلى" : "Top"; text: root.design-fields.y-pos; edited(v) => { root.design-fields.y-pos = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "العرض" : "Width"; placeholder-text: root.ui-rtl ? "العرض" : "Width"; text: root.design-fields.box-w; edited(v) => { root.design-fields.box-w = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "الارتفاع" : "Height"; placeholder-text: root.ui-rtl ? "الارتفاع" : "Height"; text: root.design-fields.box-h; edited(v) => { root.design-fields.box-h = v; } }
+                                }
+                                Caption { text: root.ui-rtl ? "لون النص أو التعبئة (RRGGBB) · حجم الخط بالنقاط" : "Text or fill colour (RRGGBB) · Font size (pt)"; }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "اللون" : "Colour"; placeholder-text: root.ui-rtl ? "اللون" : "Colour"; text: root.design-fields.hex; edited(v) => { root.design-fields.hex = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "النقاط" : "Points"; placeholder-text: root.ui-rtl ? "النقاط" : "Points"; text: root.design-fields.points; edited(v) => { root.design-fields.points = v; } }
+                                    CheckBox { text: root.ui-rtl ? "من اليمين" : "RTL"; checked: root.design-fields.rtl; toggled => { root.design-fields.rtl = self.checked; } }
+                                    Tool { label: root.ui-rtl ? "تعيين الخلفية" : "Set background"; enabled: true; trigger => { root.design-action("background", 0); } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "المسار الكامل لملف الشعار" : "Full path to logo image"; placeholder-text: root.ui-rtl ? "المسار الكامل لملف الشعار" : "Full path to logo image"; text: root.design-fields.logo; edited(v) => { root.design-fields.logo = v; } }
+                                    Tool { label: root.ui-rtl ? "إضافة شعار" : "Add logo"; enabled: true; trigger => { root.design-action("logo", 0); } }
+                                }
+                                Text { text: root.design-status; color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; overflow: elide; }
+                                Strip { height: 31px; gap: 6px;
+                                    Tool { label: root.ui-rtl ? "تراجع" : "Undo"; enabled: root.can-undo; trigger => { root.design-action("undo", 0); } }
+                                    Tool { label: root.ui-rtl ? "إعادة" : "Redo"; enabled: root.can-redo; trigger => { root.design-action("redo", 0); } }
+                                    Tool { primary: true; label: root.ui-rtl ? "إغلاق العرض الرئيسي" : "Close Master View"; trigger => { master-view.close(); root.focus-canvas(); } }
+                                }
+                            }
+                        }
+                    }
                     layouts := PopupWindow {
-                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 198px : 132px;
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 231px : 165px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { layouts.close(); }
@@ -2405,6 +2513,9 @@ export component EditorWindow inherits Window {
                                         enabled: !root.locked && file-layout.current-index >= 0;
                                         trigger => { root.choose-layout(file-layout.current-index); }
                                     }
+                                }
+                                Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "الشريحة الرئيسية" : "Slide Master";
+                                    trigger => { layouts.close(); root.change-view(6); }
                                 }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }
@@ -2547,7 +2658,24 @@ export component EditorWindow inherits Window {
                         PopupKeys {
                             takes-focus: false;
                             close => { shapes.close(); }
-                            ShapeGallery { picked(id) => { root.insert-shape(id); } }
+                            VerticalLayout {
+                                ShapeGallery { picked(id) => { root.insert-shape(id); } }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "منحنى" : "Curve"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("curve", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "شكل حر" : "Freeform"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("polygon", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "خربشة" : "Scribble"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("scribble", 0, 0); } }
+                                }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "تحرير النقاط" : "Edit Points"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("edit", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "اتحاد" : "Union"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("union", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "دمج" : "Combine"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("xor", 0, 0); } }
+                                }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "تجزئة" : "Fragment"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("fragment", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "تقاطع" : "Intersect"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("intersect", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "طرح" : "Subtract"; quiet: true; trigger => { shapes.close(); root.leave-text(); ReadyShapes.path-action("subtract", 0, 0); } }
+                                }
+                            }
                         }
                     }
                 }
@@ -3333,8 +3461,67 @@ export component EditorWindow inherits Window {
                             x: 0px; y: 0px; width: 28px; height: 22px; background: Tokens.panel;
                             TouchArea {}
                         }
+                        if ReadyShapes.mode != "": Rectangle {
+                            width: parent.width; height: parent.height;
+                            Path {
+                                x: slide.x; y: slide.y; width: slide.width; height: slide.height;
+                                viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                commands: ReadyShapes.draft; stroke: Tokens.accent; stroke-width: 2px;
+                            }
+                            Path {
+                                x: slide.x; y: slide.y; width: slide.width; height: slide.height;
+                                viewbox-width: root.page-width; viewbox-height: root.page-height;
+                                commands: ReadyShapes.tangents; stroke: Tokens.ink; stroke-width: 1px;
+                            }
+                            for handle in ReadyShapes.controls: Rectangle {
+                                x: slide.x + handle.x * stage.unit - self.width / 2;
+                                y: slide.y + handle.y * stage.unit - self.height / 2;
+                                width: 9px; height: self.width; border-radius: 5px;
+                                border-width: 1px; border-color: Tokens.panel; background: Tokens.ink;
+                            }
+                            for pt[i] in ReadyShapes.points: Rectangle {
+                                x: slide.x + pt.x * stage.unit - self.width / 2;
+                                y: slide.y + pt.y * stage.unit - self.height / 2;
+                                width: i == ReadyShapes.point ? 12px : 8px; height: self.width;
+                                border-width: 2px; border-color: Tokens.accent;
+                                background: i == ReadyShapes.point ? Tokens.ink : Tokens.panel;
+                            }
+                            TouchArea {
+                                property <float> px-slide: (self.mouse-x - slide.x) / stage.unit;
+                                property <float> py-slide: (self.mouse-y - slide.y) / stage.unit;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { ReadyShapes.path-action("down", self.px-slide, self.py-slide); }
+                                    if e.kind == PointerEventKind.up { ReadyShapes.path-action("up", self.px-slide, self.py-slide); }
+                                }
+                                moved => { if self.pressed { ReadyShapes.path-action("drag", self.px-slide, self.py-slide); } }
+                            }
+                            Rectangle {
+                                x: (parent.width - self.width) / 2; y: 2px;
+                                width: min(parent.width, 420px); height: 66px; background: Tokens.panel;
+                                border-radius: 6px;
+                                VerticalLayout {
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "إضافة" : "Add"; quiet: true; trigger => { ReadyShapes.path-action("insert", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; quiet: true; trigger => { ReadyShapes.path-action("delete", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "فتح أو إغلاق" : "Open/close"; quiet: true; trigger => { ReadyShapes.path-action("close", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "ناعمة" : "Smooth"; quiet: true; trigger => { ReadyShapes.path-action("smooth", 0, 0); } }
+                                }
+                                HorizontalLayout { spacing: 2px;
+                                    Tool { label: root.ui-rtl ? "زاوية" : "Corner"; quiet: true; trigger => { ReadyShapes.path-action("corner", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "مستقيمة" : "Straight"; quiet: true; trigger => { ReadyShapes.path-action("straight", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "تم" : "Done"; quiet: true; trigger => { ReadyShapes.path-action("done", 0, 0); } }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; quiet: true; trigger => { ReadyShapes.path-action("cancel", 0, 0); } }
+                                }
+                                }
+                            }
+                            Text {
+                                y: parent.height - self.height - 3px; height: 24px; width: parent.width;
+                                text: ReadyShapes.message; color: Tokens.ink; horizontal-alignment: center;
+                                accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                            }
+                        }
                         for pin[i] in root.comment-pins: Tool {
-                            visible: !root.presenting && !root.locked;
+                            visible: !root.presenting && !root.locked && ReadyShapes.mode == "";
                             width: 28px; height: 28px;
                             x: slide.x + clamp(pin.x * stage.unit - self.width / 2, 0px, max(0px, slide.width - self.width));
                             y: slide.y + clamp(pin.y * stage.unit - self.height / 2, 0px, max(0px, slide.height - self.height));
@@ -3994,7 +4181,7 @@ export component EditorWindow inherits Window {
                 Rectangle { height: 48px; background: Tokens.surface; }
                 Strip {
                     height: 48px; inset: 12px; gap: 6px;
-                    for n in 6: Tool {
+                    for n in 7: Tool {
                         label: root.view-label(n); active: root.deck-view == n;
                         tip: self.label + "  Ctrl+Alt+" + (n + 1);
                         trigger => { root.change-view(n); }

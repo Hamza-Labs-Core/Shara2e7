@@ -767,7 +767,7 @@ fn arabic_sorter_moves_left_and_announces_selection() {
     // Synthetic Windows events lack text_without_modifiers. Slint interprets
     // Ctrl+Alt with non-ASCII text as AltGr and strips the modifiers there.
     // Exercise the digit mapping independently of that backend heuristic.
-    for (mode, digit) in "١٢٣٤٥٦".chars().enumerate() {
+    for (mode, digit) in "١٢٣٤٥٦٧".chars().enumerate() {
         assert_eq!(ui.invoke_view_digit(digit.to_string().into()), mode as i32);
     }
     press(&ui, &["٢".into()]);
@@ -902,4 +902,23 @@ fn shifted_commands_take_precedence_in_sorter() {
     assert_eq!(ui.get_count(), 1);
     assert_eq!(ui.get_deck_view(), 0);
     assert!(ui.get_comments_open());
+}
+
+#[test]
+fn master_shortcut_leaves_outline_before_opening_the_popup() {
+    let ui = window(&Memory::default());
+    let opened = Rc::new(std::cell::Cell::new(false));
+    let signal = opened.clone();
+    let weak = ui.as_weak();
+    ui.on_design_action(move |command, _| {
+        if command == "open" {
+            assert_eq!(weak.upgrade().unwrap().get_deck_view(), 0);
+            signal.set(true);
+        }
+    });
+    deck_view(&ui, "3");
+    assert_eq!(ui.get_deck_view(), 2);
+    deck_view(&ui, "7");
+    assert!(opened.get());
+    assert_eq!(ui.get_deck_view(), 0);
 }

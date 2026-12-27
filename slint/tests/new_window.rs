@@ -323,6 +323,21 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
+        // View commands are palette entries. Only the two picture commands
+        // extend the twelve original File entries before the recent files.
+        assert_eq!(ui.get_file_command_count(), 14);
+        let views: Vec<_> = ui
+            .get_palette()
+            .iter()
+            .filter(|item| (911..=917).contains(&item.id))
+            .map(|item| (item.id, item.keys.to_string()))
+            .collect();
+        assert_eq!(
+            views,
+            (1..=7)
+                .map(|n| (910 + n, format!("Ctrl+Alt+{n}")))
+                .collect::<Vec<_>>()
+        );
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);

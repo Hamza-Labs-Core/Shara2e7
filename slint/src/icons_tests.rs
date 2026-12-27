@@ -452,6 +452,7 @@ fn ribbon_preserves_quick_commands() {
         (914, "Notes Page"),
         (915, "Greyscale"),
         (916, "Black and White"),
+        (917, "Slide Master"),
     ];
     for expanded in [false, true] {
         ui.set_more_open(expanded);
