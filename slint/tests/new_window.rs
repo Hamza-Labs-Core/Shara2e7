@@ -377,14 +377,11 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         // All file actions except Settings and Help are shared with the palette.
         let palette = ui.get_palette();
         assert_eq!(palette.row_count(), 228);
-        for id in menu {
-            let count = palette.iter().filter(|item| item.id == id).count();
-            assert_eq!(
-                count,
-                usize::from(!matches!(id, 9200 | 9201)),
-                "command {id}"
-            );
-        }
+        let ids: Vec<_> = palette.iter().map(|item| item.id).collect();
+        let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), palette.row_count(), "duplicate quick command");
+        let shared: Vec<_> = ids.into_iter().filter(|id| menu.contains(id)).collect();
+        assert_eq!(shared, &menu[..13]);
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);

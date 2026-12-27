@@ -148,6 +148,11 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
         settings::change(choose(language, Theme::Dark));
         wait(1);
         assert!(!shows::<SettingsWindow>() && !shows::<HelpWindow>());
+        // The suite supplies Settings and Help separately from editor commands.
+        assert_eq!(slint::Model::row_count(&ui.get_palette()), 228);
+        assert_eq!(ui.get_file_command_count(), 15);
+        assert_eq!(ui.invoke_file_command_id(13), 9200);
+        assert_eq!(ui.invoke_file_command_id(14), 9201);
 
         click(&ui, words[0]);
         assert!(shows::<SettingsWindow>(), "the gear, {language:?}");
