@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::MasterFields;
-use shara2e7_core::edit::{Design, DesignEdit, DesignObject};
+use shara2e7_core::edit::{DesignEdit, DesignObject, MasterDesign};
 
 const KINDS: [&str; 14] = [
     "title",
@@ -20,7 +20,7 @@ const KINDS: [&str; 14] = [
     "triangle",
 ];
 
-fn display(ui: &EditorWindow, designs: &[Design], index: usize, item: usize) -> Result<()> {
+fn display(ui: &EditorWindow, designs: &[MasterDesign], index: usize, item: usize) -> Result<()> {
     let rtl = ui.get_ui_rtl();
     let design = designs.get(index).context("missing design")?;
     let labels = designs.iter().enumerate().map(|(i, d)| {

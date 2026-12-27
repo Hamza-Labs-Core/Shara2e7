@@ -29,7 +29,7 @@ mod fragment;
 mod grid;
 mod guides;
 mod layouts;
-pub use crate::keep::design::{Design, DesignEdit, DesignObject};
+pub use crate::keep::design::{DesignEdit, DesignObject, MasterDesign};
 pub use comments::{Comment, Message};
 mod notes;
 mod outline;

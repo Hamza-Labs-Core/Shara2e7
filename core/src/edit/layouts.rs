@@ -176,7 +176,7 @@ fn placeholders(design: &Layout, rtl: bool) -> Result<String> {
 
 impl DeckSession {
     /// The same graph that would be saved, including imported and unused designs.
-    pub fn designs(&self) -> Result<Vec<Design>> {
+    pub fn designs(&self) -> Result<Vec<MasterDesign>> {
         keep::design::list(&keep::assemble(self)?)
     }
 

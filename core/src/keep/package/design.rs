@@ -4,7 +4,7 @@ use super::*;
 use crate::write::{build_layout_xml, build_master_xml, px_to_emu};
 
 #[derive(Clone, Debug)]
-pub struct Design {
+pub struct MasterDesign {
     pub path: String,
     pub name: String,
     pub master: bool,
@@ -88,7 +88,7 @@ fn inherited(parts: &Parts, path: &str, n: N) -> Result<[f32; 4]> {
     }
     Ok(rect)
 }
-pub(crate) fn list(parts: &Parts) -> Result<Vec<Design>> {
+pub(crate) fn list(parts: &Parts) -> Result<Vec<MasterDesign>> {
     let mut out = vec![];
     for master in targets(parts, PRESENTATION, "slideMaster")? {
         let layouts = targets(parts, &master, "slideLayout")?;
@@ -130,7 +130,7 @@ pub(crate) fn list(parts: &Parts) -> Result<Vec<Design>> {
             } else {
                 c.a("name")
             };
-            out.push(Design {
+            out.push(MasterDesign {
                 master: path == master,
                 path,
                 name: name.into(),
