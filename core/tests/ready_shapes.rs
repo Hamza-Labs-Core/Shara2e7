@@ -990,7 +990,13 @@ fn check_wordart_outlines(title: &str) {
         let xml = slide(&bytes);
         assert!(xml.contains(*kind) && xml.contains(if i == 1 { "FFCA45" } else { "38BDF8" }));
         let page = open(&bytes).unwrap().slide(0).unwrap();
-        assert!(page.page.items.iter().any(|item|matches!(item,Item::Shape(sh) if matches!(&sh.fill,Some(Fill::Image{rgba,..}) if rgba.chunks_exact(4).any(|p|p[3]>0)))));
+        assert!(page.page.items.iter().any(|item| {
+            let Item::Shape(sh) = item else { return false };
+            let Some(Fill::Image { rgba, .. }) = &sh.fill else {
+                return false;
+            };
+            rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0)
+        }));
         assert!(page.page.items.iter().any(|item|matches!(item,Item::Shape(sh) if sh.stroke.is_some() && matches!(&sh.fill,Some(Fill::Solid(_))))));
         let reopened = read(&bytes);
         assert!(
