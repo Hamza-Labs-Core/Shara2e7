@@ -323,6 +323,7 @@ impl<'a> Reader<'a> {
             .into_iter()
             .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
         self.elements.push(SlideElement {
+            hyperlink: None,
             title: chain
                 .0
                 .iter()

@@ -358,6 +358,7 @@ impl DeckSession {
             ends: [Some((a.id, i)), Some((b.id, j))],
         };
         let mut el = SlideElement {
+            hyperlink: None,
             title: false,
             footer: None,
             id: 0,

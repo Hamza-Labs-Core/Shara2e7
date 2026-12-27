@@ -24,6 +24,8 @@ pub use diagram::Diagram;
 mod find;
 mod flip;
 pub mod footer;
+mod layout_size;
+pub use layout_size::{Hyperlink, ResizeMode};
 mod fragment;
 mod grid;
 mod guides;
@@ -255,6 +257,7 @@ pub const UNDERLINES: &[&str] = &[
 /// A styled run of text inside a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
+    pub hyperlink: Option<Hyperlink>,
     pub origin: Source,
     pub font: TextFont,
     pub text: String,
@@ -310,6 +313,7 @@ impl TextRun {
     pub fn plain(text: impl Into<String>, font_size: f32) -> Self {
         Self {
             origin: Source::default(),
+            hyperlink: None,
             font: TextFont::default(),
             text: text.into(),
             bold: false,
@@ -1114,6 +1118,7 @@ pub(crate) enum Starter {
 /// A positioned element on an editable slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlideElement {
+    pub hyperlink: Option<Hyperlink>,
     /// Placeholder role for starter shapes without an XML source.
     pub(crate) starter: Option<Starter>,
     pub(crate) title: bool,
@@ -1280,6 +1285,7 @@ fn missed(number: u64) -> (Option<u64>, String) {
 
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
+    dimensions: (f32, f32),
     shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
@@ -1592,6 +1598,7 @@ impl DeckSession {
             }
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
+            crate::keep::read_links(parts, &mut session.slides)?;
             session.sections = Arc::new(Sections::read(parts, &session.slides));
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
@@ -1602,6 +1609,28 @@ impl DeckSession {
                     name: show.name,
                     slides: show.slides.iter().map(|i| session.slides[*i].id).collect(),
                 });
+            }
+        }
+        if matches!(&deck.inner.source, crate::DeckSource::Odp(_)) {
+            let ids: Vec<_> = session.slides.iter().map(|s| s.id).collect();
+            let resolve = |link: &mut Option<Hyperlink>| {
+                if let Some(Hyperlink::Slide(i)) = link {
+                    *link = ids.get(*i as usize).copied().map(Hyperlink::Slide);
+                }
+            };
+            for el in session.slides.iter_mut().flat_map(|s| &mut s.elements) {
+                resolve(&mut el.hyperlink);
+                if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
+                    for r in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+                        resolve(&mut r.hyperlink);
+                        if r.origin.live == Some(footer::Field::Number) {
+                            el.footer = Some(footer::Slot::Number);
+                        }
+                        if matches!(r.origin.live, Some(footer::Field::Date(_))) {
+                            el.footer = Some(footer::Slot::Date);
+                        }
+                    }
+                }
             }
         }
         session.refresh_fields();
@@ -1798,6 +1827,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
             }
         }
+        (self.width, self.height) = prev.dimensions;
         self.sections = prev.sections;
         self.slides = prev.slides;
         self.show = prev.show;
@@ -1823,6 +1853,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
             }
         }
+        (self.width, self.height) = next.dimensions;
         self.sections = next.sections;
         self.slides = next.slides;
         self.show = next.show;
@@ -2136,6 +2167,7 @@ impl DeckSession {
         self.add(
             slide_index,
             SlideElement {
+                hyperlink: None,
                 title: false,
                 footer: None,
                 id: 0,
@@ -2659,6 +2691,7 @@ impl DeckSession {
         let content_w = (w - 2.0 * pad_x).max(64.0);
         let mut elements = Vec::new();
         let make_text = |id: u64, bounds: Box2, text: &str, size: f32, bold: bool| SlideElement {
+            hyperlink: None,
             title: false,
             footer: None,
             id,
@@ -2905,6 +2938,7 @@ impl DeckSession {
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
+            dimensions: (self.width, self.height),
             slides: self.slides.clone(),
             sections: self.sections.clone(),
             guides: self.guides.lines.clone(),

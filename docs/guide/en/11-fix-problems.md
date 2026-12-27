@@ -81,5 +81,5 @@ See [Save and export](07-save-and-export.md).
 
 ## A link does not open
 
-- While you edit, hold <kbd>Ctrl</kbd> and click the link. It works only on a slide you have not changed.
-- Shara2e7 opens only web and mail links, and only after you click **Open in browser**. For other links it says **Shara2e7 opens only web and mail links.**
+- While you edit, hold <kbd>Ctrl</kbd> and click the link.
+- Check the address before confirming. For a relative link, save the presentation first and check that the document or image is still in its folder. Scripts and executable files cannot open.

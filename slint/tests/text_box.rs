@@ -189,3 +189,30 @@ fn the_settings_stay_while_people_write() {
     assert_eq!(ui.get_selection().text_anchor, 2);
     assert!(ui.get_inline_open());
 }
+
+#[test]
+fn link_and_size_keyboard_commands_have_accessible_names() {
+    let ui = window();
+    press(&ui, &[Key::Control.into(), "k".into()]);
+    assert!(find(&ui, "Address or slide number").is_some());
+    ui.set_destination("https://example.test/".into());
+    click(&ui, "Apply link");
+    assert!(ui.get_dirty() && ui.get_link().is_empty());
+    ui.invoke_follow(0.1, 0.15);
+    assert_eq!(ui.get_link(), "https://example.test/");
+    press(&ui, &[Key::Escape.into()]);
+    ui.set_ui_rtl(true);
+    press(&ui, &[Key::Control.into(), "ن".into()]);
+    assert_eq!(ui.get_destination(), "https://example.test/");
+    click(&ui, "إزالة الارتباط");
+    ui.invoke_follow(0.1, 0.15);
+    assert!(ui.get_link().is_empty());
+    press(&ui, &[Key::Control.into(), Key::Shift.into(), "k".into()]);
+    assert!(find(&ui, "عرض الشريحة").is_some());
+    ui.set_page_w("٧٢٠".into());
+    ui.set_page_h("٥٤٠".into());
+    click(&ui, "تطبيق الحجم");
+    assert_eq!(ui.get_page_width(), 720.);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_page_width(), 960.);
+}

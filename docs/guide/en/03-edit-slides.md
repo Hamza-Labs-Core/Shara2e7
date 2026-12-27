@@ -10,13 +10,13 @@
 
 ## Reuse slides from another presentation
 
-Select the slide to insert after. In **File**, choose **Reuse slides with source formatting** to keep the original look or **Reuse slides with current theme** to use the selected slide’s design. You can also press **Ctrl+K**, search for the command and press **Enter**.
+Select the slide to insert after. In **File**, choose **Reuse slides with source formatting** to keep the original look or **Reuse slides with current theme** to use the selected slide’s design. You can also press <kbd>Ctrl+K</kbd>, search for the command and press <kbd>Enter</kbd>.
 
-Enter the path to a PPTX file and press **Enter**. The next field gives the slide count. Leave `*` for all slides or type numbers and ranges such as `1, 3-5`. Press **Enter** to insert in source order or **Esc** to cancel. Pictures, speaker notes and text direction travel with the slides. Undo removes the entire import in one step.
+Enter the path to a PPTX file and press <kbd>Enter</kbd>. The next field gives the slide count. Leave `*` for all slides or type numbers and ranges such as `1, 3-5`. Press <kbd>Enter</kbd> to insert in source order or <kbd>Esc</kbd> to cancel. Pictures, speaker notes and text direction travel with the slides. Undo removes the entire import in one step.
 
 ## Insert slides from an outline
 
-Choose **File → Insert slides from outline**, enter the DOCX or UTF-8 TXT path and press **Enter**. In Word, use **Heading 1** for each slide title, **Heading 2** for bullets and **Heading 3** for nested bullets. Ordinary paragraphs become bullets. Explicit paragraph direction takes precedence.
+Choose **File → Insert slides from outline**, enter the DOCX or UTF-8 TXT path and press <kbd>Enter</kbd>. In Word, use **Heading 1** for each slide title, **Heading 2** for bullets and **Heading 3** for nested bullets. Ordinary paragraphs become bullets. Explicit paragraph direction takes precedence.
 
 In text files, start each title at the left margin. Indent bullets with one tab or four spaces per level. You can also use `# Title`, `## Point` and `### Detail`. The first nonblank line starts a slide. Arabic and English lines can appear together.
 
@@ -78,11 +78,11 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 
 ## Cross out a price or format a unit
 
-- Select the old price. Press **Ctrl+K**, type **Double strikethrough** and press **Enter**. Use **Strikethrough** to remove it.
-- For m², type m2, select the 2 and press **Ctrl+Shift+=**. For H₂O, select the 2 and choose **Subscript** in the command field.
+- Select the old price. Click the command field, type **Double strikethrough** and press <kbd>Enter</kbd>. Use **Strikethrough** to remove it.
+- For m², type m2, select the 2 and press <kbd>Ctrl+Shift+=</kbd>. For H₂O, select the 2 and choose **Subscript** in the command field.
 - Search for **underline** to choose a pattern, colour or width. **Words only underline** skips spaces. **Underline in text colour** restores the text colour.
 - **Display all caps** and **Display small caps** change how letters look. **Display original case** shows the spelling you typed.
-- Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use **Ctrl+Z** to undo and **Ctrl+Y** to redo.
+- Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use <kbd>Ctrl+Z</kbd> to undo and <kbd>Ctrl+Y</kbd> to redo.
 
 ## Slide numbers, dates and footers
 
@@ -107,3 +107,25 @@ Click an empty area of the slide to clear the selection. In the inspector, go to
 - Toggle **Hide background graphics** to hide or show inherited artwork on this slide while keeping the fill.
 
 For the closest match, save as PowerPoint. OpenDocument uses the first and last gradient colours and supports basic hatches. Other patterns become a crosshatch. Fill and crop embeds a cropped picture in OpenDocument.
+
+## Add or edit a link
+
+Select words or one object and press <kbd>Ctrl+K</kbd> or choose **Link**. With nothing selected, <kbd>Ctrl+K</kbd> opens the command field.
+
+- Choose **Web, email or file** for an address such as https://example.org, mailto:team@example.org or ./notes.pdf. A relative path starts in the folder of the saved presentation.
+- Choose **Slide number** and enter the destination, or choose the first, last, next or previous slide. A numbered link follows its slide when you reorder the deck.
+- Choose **Apply link**. Reopen the dialog to edit it, choose **Follow link** or choose **Remove link**. You can also hold <kbd>Ctrl</kbd> and click the link. Check the address before opening it. Hovering never opens a link.
+
+## Change slide size
+
+Choose **Slide size** or press <kbd>Ctrl+Shift+K</kbd>. Choose Widescreen (16:9), Standard (4:3), 16:10, A4, Letter or Custom. Enter the width and height in pixels from 96 to 5376. **Swap orientation** switches between portrait and landscape.
+
+- **Ensure Fit** keeps the whole slide in view and can leave space along two edges.
+- **Maximize** fills the slide and can move content beyond its edges.
+- **Keep size** centers the content without scaling it.
+
+Choose **Apply size**. Press <kbd>Ctrl+Z</kbd> once to undo the change across all slides.
+
+## Show the time
+
+Press <kbd>Ctrl+Shift+H</kbd> and select **Date**, **Update date automatically** and **Include time**. Choose **Apply to this slide** or **Apply to all**. In Arabic, automatic dates and slide numbers use Arabic-Indic digits.

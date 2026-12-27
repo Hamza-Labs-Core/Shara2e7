@@ -1724,6 +1724,7 @@ mod tests {
             origin: Default::default(),
             runs: (0..count)
                 .map(|_| crate::edit::TextRun {
+                    hyperlink: None,
                     origin: Default::default(),
                     font: Default::default(),
                     text: "a".into(),

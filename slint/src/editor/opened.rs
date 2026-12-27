@@ -101,6 +101,10 @@ impl State {
         if original.slides.is_empty() {
             return (index < original.deck.len()).then_some(index);
         }
+        let page = original.deck.slide(0)?;
+        if (page.page.width, page.page.height) != (self.deck.width(), self.deck.height()) {
+            return None;
+        }
         let now = self.deck.slide(index)?;
         original.slides.iter().position(|was| {
             was.id == now.id && was.background == now.background && was.elements == now.elements
@@ -135,6 +139,69 @@ impl State {
 
     /// The link under a point of the current slide, in fractions of its size.
     pub fn target(&self, x: f32, y: f32) -> Option<Target> {
+        use shara2e7_core::edit::Hyperlink;
+        if !self.reading() {
+            let (px, py) = (x * self.deck.width(), y * self.deck.height());
+            for el in self
+                .current()
+                .elements
+                .iter()
+                .rev()
+                .filter(|el| !el.kind.is_hidden() && el.bounds.contains(px, py))
+            {
+                let mut link = el.hyperlink.as_ref();
+                if let ElementKind::Shape { paragraphs, .. } = &el.kind
+                    && paragraphs
+                        .iter()
+                        .flat_map(|p| &p.runs)
+                        .any(|r| r.hyperlink.is_some())
+                {
+                    let mut runs = paragraphs
+                        .iter()
+                        .flat_map(|p| &p.runs)
+                        .filter(|r| !r.text.is_empty());
+                    if link.is_none()
+                        && let Some(first) = runs.next().and_then(|r| r.hyperlink.as_ref())
+                        && runs.all(|r| r.hyperlink.as_ref() == Some(first))
+                    {
+                        // A text box entirely covered by one link is a single click target.
+                        link = Some(first);
+                    } else {
+                        let lines: Vec<_> =
+                            paragraphs.iter().map(TextParagraph::plain_text).collect();
+                        let slide = self
+                            .deck
+                            .only(self.index, el.id)
+                            .ok()?
+                            .to_deck()
+                            .ok()?
+                            .slide(0)?;
+                        let written = slide.written(&lines)?;
+                        let mut at = 0;
+                        for p in paragraphs {
+                            for run in &p.runs {
+                                let end = at + run.text.len();
+                                if let Some(target) = &run.hyperlink
+                                    && !matches!(target, Hyperlink::Removed)
+                                    && written.areas(&(at..end)).iter().any(|b| b.contains(px, py))
+                                {
+                                    link = Some(target);
+                                }
+                                at = end;
+                            }
+                            at += 1;
+                        }
+                        link?;
+                    }
+                }
+                if let Some(target) = link {
+                    return match target {
+                        Hyperlink::External(url) => Some(Target::Link(url.to_string())),
+                        other => other.destination(&self.deck, self.index).map(Target::Slide),
+                    };
+                }
+            }
+        }
         let original = self.original.as_ref()?;
         // Not only from the cache: drawing thumbnails pushes this slide out.
         let slide = original.deck.slide(self.unchanged(self.index)?)?;
@@ -324,9 +391,57 @@ fn a_mail_address_is_one_plain_argument() {
     assert_eq!(address("file:///secret"), None);
 }
 
-/// Hand a confirmed address to the default browser or mail program.
+pub(super) fn digits(value: &str) -> String {
+    value
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+            '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
+            '٫' => '.',
+            other => other,
+        })
+        .collect()
+}
+
+fn document_url(path: &Path) -> Option<String> {
+    let path = path.canonicalize().ok()?;
+    let url = url::Url::from_file_path(&path).ok()?;
+    if url.has_host() || !path.is_file() {
+        return None;
+    }
+    // Never dispatch executable files, shortcuts, scripts or shell handlers.
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "pdf" | "txt" | "png" | "jpg" | "jpeg" | "webp" | "pptx" | "odp" | "docx" | "odt"
+        | "xlsx" | "ods" => Some(url.into()),
+        _ => None,
+    }
+}
+
+pub(super) fn preview_address(link: &str, source: Option<&Path>) -> Option<String> {
+    if let Some(url) = address(link) {
+        return Some(url);
+    }
+    shara2e7_core::edit::Hyperlink::external(link).ok()?;
+    let path = Path::new(link);
+    if path.is_absolute() {
+        document_url(path)
+    } else {
+        document_url(&source?.parent()?.join(path))
+    }
+}
+
+/// Hand a confirmed address to the default application.
 pub(super) fn open_link(link: &str) {
-    let Some(address) = address(link) else { return };
+    let Some(address) = address(link).or_else(|| {
+        let file = url::Url::parse(link).ok()?;
+        if file.scheme() != "file" || file.has_host() {
+            return None;
+        }
+        document_url(&file.to_file_path().ok()?).filter(|url| url == link)
+    }) else {
+        return;
+    };
     let (program, args): (&str, &[&str]) = if cfg!(windows) {
         ("rundll32", &["url.dll,FileProtocolHandler"])
     } else if cfg!(target_os = "macos") {
@@ -341,4 +456,24 @@ pub(super) fn open_link(link: &str) {
     {
         tracing::warn!(%error, "could not open the link");
     }
+}
+
+#[test]
+fn local_links_confirm_only_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("show.pptx");
+    std::fs::write(dir.path().join("notes 1.pdf"), []).unwrap();
+    std::fs::write(dir.path().join("start.cmd"), []).unwrap();
+    let preview = preview_address("notes 1.pdf", Some(&source)).unwrap();
+    assert!(preview.starts_with("file:") && preview.ends_with("notes%201.pdf"));
+    for url in [
+        "start.cmd",
+        "javascript:alert(1)",
+        "vbscript:alert(1)",
+        "data:text/html,x",
+        "missing.pdf",
+    ] {
+        assert!(preview_address(url, Some(&source)).is_none());
+    }
+    assert!(preview_address("notes 1.pdf", None).is_none());
 }
