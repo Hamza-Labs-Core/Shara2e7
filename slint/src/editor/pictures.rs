@@ -224,7 +224,207 @@ fn use_files(ui: &EditorWindow, state: &SharedState, files: &[PathBuf], replace:
     placed
 }
 
+#[test]
+fn album_sorts_folders_and_respects_explicit_order() -> Result<()> {
+    use shara2e7_core::edit::SlideAspect;
+    let folder = tempfile::tempdir()?;
+    let photo = Picture::from_rgba(2, 2, vec![255; 16])?;
+    let a = folder.path().join("a.png");
+    let b = folder.path().join("b.PNG");
+    std::fs::write(&b, &photo.bytes)?;
+    std::fs::write(&a, &photo.bytes)?;
+    std::fs::write(folder.path().join("skip.txt"), "ignored")?;
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+    let list = format!("{}|{}", b.display(), a.display());
+    for (input, first) in [
+        (folder.path().to_string_lossy().into_owned(), "a"),
+        (list, "b"),
+    ] {
+        assert_eq!(album(&mut deck, &input, 9, false)?, 1);
+        let slide = &deck.slides()[1];
+        assert_eq!(slide.elements.len(), 2);
+        assert_eq!(
+            slide
+                .object_info(&[slide.elements[0].id])
+                .unwrap()
+                .description,
+            first
+        );
+        assert!(deck.undo());
+    }
+    Ok(())
+}
+
+pub(super) fn album(deck: &mut DeckSession, input: &str, mode: i32, rtl: bool) -> Result<usize> {
+    let per = [1, 2, 4][(mode as usize - 8) % 3];
+    let limit = (shara2e7_core::edit::MAX_EDIT_SLIDES - deck.slide_count()) * per;
+    let mut files = Vec::new();
+    let folder = Path::new(input.trim().trim_matches('"'));
+    if folder.is_dir() {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_file()
+                && matches!(
+                    path.extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tif" | "tiff"
+                )
+            {
+                ensure!(files.len() < limit, "album too large");
+                files.push(path);
+            }
+        }
+        files.sort();
+    } else {
+        for path in input.split('|') {
+            ensure!(files.len() < limit, "album too large");
+            files.push(PathBuf::from(path.trim().trim_matches('"')));
+        }
+    }
+    deck.append_album(
+        files.into_iter().map(|path| {
+            ensure!(path.is_file(), "expected a photo");
+            let name = path
+                .file_stem()
+                .context("missing photo name")?
+                .to_string_lossy()
+                .into_owned();
+            Ok((Picture::read(&read(&path)?)?, name))
+        }),
+        per,
+        mode >= 11,
+        rtl,
+    )
+}
+
+#[cfg(any(
+    test,
+    feature = "test-settings",
+    target_arch = "wasm32",
+    not(any(windows, target_os = "linux", target_os = "macos"))
+))]
+fn capture() -> Result<Picture> {
+    bail!("screen capture unavailable")
+}
+
+#[cfg(all(
+    not(any(test, feature = "test-settings", target_arch = "wasm32")),
+    any(windows, target_os = "linux", target_os = "macos")
+))]
+fn capture() -> Result<Picture> {
+    use std::process::Command;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("capture.png");
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::CommandExt;
+        Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .env("SHARA_CAPTURE", &path)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+ $ErrorActionPreference='Stop'
+ Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+ $bounds=[Windows.Forms.SystemInformation]::VirtualScreen
+ $bitmap=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+ $graphics=[Drawing.Graphics]::FromImage($bitmap)
+ $graphics.CopyFromScreen($bounds.Location,[Drawing.Point]::Empty,$bounds.Size)
+ $bitmap.Save($env:SHARA_CAPTURE,[Drawing.Imaging.ImageFormat]::Png)
+ "#,
+            ])
+            .status()?
+    };
+    #[cfg(target_os = "macos")]
+    let status = Command::new("/usr/sbin/screencapture")
+        .args(["-i", "-t", "png"])
+        .arg(&path)
+        .status()?;
+    #[cfg(target_os = "linux")]
+    let status = {
+        ensure!(
+            std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some(),
+            "no display"
+        );
+        Command::new("gnome-screenshot")
+            .args(["-a", "-f"])
+            .arg(&path)
+            .status()
+            .or_else(|_| {
+                Command::new("spectacle")
+                    .args(["-b", "-r", "-o"])
+                    .arg(&path)
+                    .status()
+            })?
+    };
+    ensure!(status.success(), "capture cancelled");
+    Ok(Picture::read(&read(&path)?)?)
+}
+
 pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
+    use slint::Model;
+    let shared = state.clone();
+    let weak = ui.as_weak();
+    ui.on_insert_media(move |id| {
+        let Some(ui) = weak.upgrade() else {
+            return SharedString::default();
+        };
+        let rtl = ui.get_ui_rtl();
+        let Some(item) = ui.get_palette().iter().find(|item| item.id == id) else {
+            return SharedString::default();
+        };
+        let label = if rtl { item.ar } else { item.en };
+        let alt = label.split_once(':').map_or(
+            if rtl {
+                "لقطة شاشة"
+            } else {
+                "Screenshot"
+            },
+            |(_, s)| s.trim(),
+        );
+        let picture = if id == 910 {
+            capture()
+        } else {
+            Picture::icon((id - 900) as usize, rtl, [29, 78, 216])
+        };
+        let Ok(picture) = picture else {
+            let message: SharedString = if rtl {
+                "تعذّر التقاط الشاشة أو أُلغي الالتقاط. تحقّق من الأذونات أو الصق صورة."
+            } else {
+                "Screen capture unavailable or cancelled. Check permissions or paste a picture."
+            }
+            .into();
+            ui.set_error(message.clone());
+            return message;
+        };
+        let ok = change(&ui, &shared, |s| {
+            let index = s.index;
+            let id = s.deck.together(|deck| {
+                let id = deck.insert_picture(index, picture)?;
+                deck.set_picture_alt(index, id, alt.to_owned())?;
+                Ok(id)
+            })?;
+            s.choose(vec![id]);
+            Ok(())
+        });
+        if ok {
+            if rtl {
+                format!("تم إدراج {alt}")
+            } else {
+                format!("Inserted {alt}")
+            }
+            .into()
+        } else {
+            ui.get_error()
+        }
+    });
+
     macro_rules! bind {
         ($cb:ident, |$s:ident $(,$arg:ident)*| $body:expr) => {{
             let shared = state.clone();

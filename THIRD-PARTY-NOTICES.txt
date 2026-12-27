@@ -4,6 +4,10 @@ The licenses of the Rust libraries are in LIBRARY-LICENSES.txt.
 
 ========================================================================
 Icons
+The insertable SVG icon drawings in core/src/edit/picture.rs are original
+to Shara2e7. Copyright (c) 2026 Shara2e7 contributors. They are available
+under the MIT License printed below, with this copyright notice.
+
 Some icons are adapted from Tabler Icons, https://tabler.io/icons
 
 MIT License
