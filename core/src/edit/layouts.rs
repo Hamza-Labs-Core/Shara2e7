@@ -389,7 +389,8 @@ impl DeckSession {
 
 impl EditableSlide {
     fn apply_template(&mut self, template: Self) -> Result<()> {
-        if self.layout.get().map_or([255; 4], |l| l.background) == self.background {
+        if self.inherits_background {
+            self.background_fill = template.background_fill;
             self.background = template.background;
         }
         self.layout = template.layout;

@@ -1238,6 +1238,9 @@ impl SlideElement {
     }
 }
 
+mod background;
+pub use background::{Background, PictureMode};
+
 /// An editable presentation slide.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSlide {
@@ -1250,7 +1253,13 @@ pub struct EditableSlide {
     /// The slide of the opened file this one came from, also as a copy.
     pub opened: Option<usize>,
     pub hidden: bool,
+    /// Representative colour for contrast checks and the solid swatch.
     pub background: [u8; 4],
+    pub background_fill: Option<Background>,
+    /// A resolved master fill must follow a new layout, even if its swatch
+    /// happens to match a solid colour explicitly chosen on another slide.
+    pub(crate) inherits_background: bool,
+    pub hide_master_graphics: bool,
     pub notes: String,
     pub(crate) formatted_notes: Option<Arc<notes::Page>>,
     pub elements: Vec<SlideElement>,
@@ -1285,6 +1294,10 @@ impl EditableSlide {
 
     fn approx_snapshot_bytes(&self) -> usize {
         64 + self.notes.len()
+            + match &self.background_fill {
+                Some(Background::Linear { stops, .. }) => std::mem::size_of_val(stops.as_slice()),
+                _ => 0,
+            }
             + self
                 .formatted_notes
                 .as_ref()
@@ -1570,6 +1583,9 @@ impl DeckSession {
                 new.fade = opened.slide.fade;
                 new.advance_ms = opened.slide.advance_ms;
                 new.background = opened.slide.background;
+                new.background_fill = opened.slide.background_fill;
+                new.inherits_background = opened.slide.inherits_background;
+                new.hide_master_graphics = opened.slide.hide_master_graphics;
                 new.elements = opened.slide.elements;
                 new.resolve_connections();
                 new.origin = opened.slide.origin;
@@ -1598,6 +1614,9 @@ impl DeckSession {
                 session.slides[i].fade = source.fade;
                 session.slides[i].advance_ms = source.advance_ms;
                 session.set_slide_background(i, source.background)?;
+                session.slides[i].background_fill = source.background_fill;
+                session.slides[i].inherits_background = source.inherits_background;
+                session.slides[i].hide_master_graphics = source.hide_master_graphics;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
                 for el in elements {
@@ -1612,6 +1631,8 @@ impl DeckSession {
             if !placed {
                 session.slides[i].elements.clear();
                 session.slides[i].background = paper;
+                session.slides[i].background_fill = None;
+                session.slides[i].hide_master_graphics = false;
                 session.slides[i].fade = false;
                 session.slides[i].advance_ms = deck.advance_ms(i);
                 // Discard unused media, but keep the text charged by editable().
@@ -2141,13 +2162,7 @@ impl DeckSession {
     }
 
     pub fn set_slide_background(&mut self, index: usize, background: [u8; 4]) -> Result<()> {
-        ensure!(index < self.slides.len(), "slide index out of range");
-        if self.slides[index].background == background {
-            return Ok(());
-        }
-        self.push_undo();
-        self.slides[index].background = background;
-        Ok(())
+        self.set_background(index, Background::Solid(background), false)
     }
 
     pub fn set_slide_notes(&mut self, index: usize, notes: String) -> Result<()> {
@@ -2873,6 +2888,9 @@ impl DeckSession {
             opened: None,
             hidden: false,
             background,
+            background_fill: None,
+            inherits_background: true,
+            hide_master_graphics: false,
             notes: String::new(),
             formatted_notes: None,
             elements,
@@ -2992,10 +3010,16 @@ impl DeckSession {
 }
 
 fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
-    slide.elements.iter().filter_map(|el| match &el.kind {
-        ElementKind::Image { bytes, .. } => Some(bytes),
-        _ => el.appearance.picture().map(|(bytes, _)| bytes),
-    })
+    let picture = match &slide.background_fill {
+        Some(Background::Picture { bytes, .. }) => Some(bytes),
+        _ => None,
+    };
+    picture
+        .into_iter()
+        .chain(slide.elements.iter().filter_map(|el| match &el.kind {
+            ElementKind::Image { bytes, .. } => Some(bytes),
+            _ => el.appearance.picture().map(|(bytes, _)| bytes),
+        }))
 }
 
 fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {

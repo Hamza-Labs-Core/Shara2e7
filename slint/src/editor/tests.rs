@@ -44,6 +44,36 @@ fn notes_format_keyboard_preview_and_undo() {
 }
 
 #[test]
+fn arabic_background_controls_and_history() {
+    let ui = window();
+    ui.invoke_action(Command::Duplicate);
+    ui.set_ui_rtl(true);
+    let edit = |key: &str| {
+        ui.invoke_edit_background(
+            key.into(),
+            0,
+            "#123456".into(),
+            "#FFFFFF".into(),
+            "٩٠".into(),
+        )
+    };
+    edit("gradient");
+    assert_eq!(ui.get_paper(), color([18, 52, 86, 255]));
+    edit("all");
+    assert!(ui.get_error().contains("كل الشرائح"));
+    ui.invoke_navigate(0);
+    assert_eq!(ui.get_paper(), color([18, 52, 86, 255]));
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_paper(), color([255; 4]));
+    ui.set_ui_rtl(false);
+    edit("master");
+    assert!(ui.get_master_hidden());
+    assert_eq!(ui.get_error(), "Background graphics hidden");
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.get_master_hidden());
+}
+
+#[test]
 fn organize_and_restore() {
     let ui = window();
     assert!(!ui.get_dirty());

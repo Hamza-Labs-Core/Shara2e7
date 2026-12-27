@@ -458,18 +458,77 @@ impl<'a> Writer<'a, '_> {
         id
     }
 
+    fn background(&mut self, slide: &EditableSlide) -> Result<String> {
+        use crate::edit::{Background, Ink, PATTERNS, PictureMode};
+        let fill = match &slide.background_fill {
+            None | Some(Background::Solid(_)) => return Ok(background(slide.background)),
+            Some(Background::Linear { angle, stops }) => {
+                let list = stops
+                    .iter()
+                    .map(|(pos, c)| format!(r#"<a:gs pos="{pos}">{}</a:gs>"#, Ink::Rgb(*c).xml()))
+                    .collect::<String>();
+                format!(
+                    r#"<a:gradFill><a:gsLst>{list}</a:gsLst><a:lin ang="{angle}" scaled="0"/></a:gradFill>"#
+                )
+            }
+            Some(Background::Pattern {
+                preset,
+                foreground,
+                background,
+            }) => format!(
+                r#"<a:pattFill prst="{}"><a:fgClr>{}</a:fgClr><a:bgClr>{}</a:bgClr></a:pattFill>"#,
+                PATTERNS[*preset],
+                Ink::Rgb(*foreground).xml(),
+                Ink::Rgb(*background).xml()
+            ),
+            Some(Background::Picture {
+                format,
+                bytes,
+                opacity,
+                mode,
+            }) => {
+                let alpha = (u32::from(*opacity) * 100000 + 127) / 255;
+                let blip = self.embedded_blip(
+                    bytes,
+                    *format,
+                    format!(r#"<a:alphaModFix amt="{alpha}"/>"#),
+                )?;
+                let crop = match mode {
+                    PictureMode::Fill([l, t, r, b]) => {
+                        format!(r#"<a:srcRect l="{l}" t="{t}" r="{r}" b="{b}"/>"#)
+                    }
+                    _ => String::new(),
+                };
+                let fit = if *mode == PictureMode::Tile {
+                    "<a:tile/>"
+                } else {
+                    "<a:stretch><a:fillRect/></a:stretch>"
+                };
+                format!("<a:blipFill>{blip}{crop}{fit}</a:blipFill>")
+            }
+        };
+        Ok(format!(
+            r#"<p:bg xmlns:a="{NS_A}" xmlns:r="{NS_R}"><p:bgPr>{fill}<a:effectLst/></p:bgPr></p:bg>"#
+        ))
+    }
+
     fn new_slide(&mut self, slide: &'a EditableSlide) -> Result<String> {
         self.names = [("a", NS_A), ("r", NS_R), ("p", NS_P)]
             .map(|(prefix, uri)| (Some(prefix.to_owned()), uri.to_owned()))
             .into();
+        let master = if slide.hide_master_graphics {
+            r#" showMasterSp="0""#
+        } else {
+            ""
+        };
         let show = if slide.hidden { r#" show="0""# } else { "" };
         let mut s = format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show}><p:cSld>"#
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"{show}{master}><p:cSld>"#
         );
         // A slide with the background of its layout follows the layout.
         let layout = slide.layout.get();
-        if layout.is_none_or(|layout| layout.background != slide.background) {
-            s.push_str(&background(slide.background));
+        if layout.is_none() || !slide.inherits_background {
+            s.push_str(&self.background(slide)?);
         }
         s.push_str(
             r#"<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
@@ -523,18 +582,25 @@ impl<'a> Writer<'a, '_> {
         if slide.hidden != origin.hidden {
             patch.attr(root, "show", slide.hidden.then_some("0"));
         }
-        if slide.background != origin.background {
+        if slide.hide_master_graphics != origin.hide_master_graphics {
+            patch.attr(
+                root,
+                "showMasterSp",
+                slide.hide_master_graphics.then_some("0"),
+            );
+            if content.attribute("showMasterSp").is_some() {
+                patch.attr(content, "showMasterSp", None);
+            }
+        }
+        if !slide.inherits_background
+            && (slide.background != origin.background
+                || slide.background_fill != origin.background_fill)
+        {
+            if !self.names.contains_key(&Some("a".into())) {
+                patch.declare(root, Some("a"), NS_A);
+            }
+            let xml = self.background(slide)?;
             let old = content.child("bg");
-            let xml = if !old.is_element()
-                && slide
-                    .layout
-                    .get()
-                    .is_some_and(|l| l.background == slide.background)
-            {
-                String::new()
-            } else {
-                background(slide.background)
-            };
             if old.is_element() {
                 patch.replace(old.range(), xml);
             } else {
@@ -588,6 +654,12 @@ impl<'a> Writer<'a, '_> {
         let mut pieces = vec![];
         let mut i = 0;
         while i < elements.len() {
+            if self.slide.hide_master_graphics
+                && elements[i].odp_node == Some(crate::odp::Object::Master)
+            {
+                i += 1;
+                continue;
+            }
             let Some(group) = elements[i].groups.get(depth) else {
                 pieces.push(self.element(&elements[i], parents)?);
                 i += 1;

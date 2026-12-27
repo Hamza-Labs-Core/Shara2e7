@@ -4,15 +4,15 @@
 
 - Click **New slide** for a blank slide. It is added after the current slide.
 - Click **Slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
-- To use a layout from an opened PowerPoint file, open **Slide layout** and select its name under **Presentation layouts**. Press Tab to reach the list, use the arrow keys to choose a layout, then Tab to **Add slide with this layout** and press Enter. Numbers distinguish layouts with the same name.
+- To use a layout from an opened PowerPoint file, open **Slide layout** and select its name under **Presentation layouts**. Press <kbd>Tab</kbd> to reach the list, use the arrow keys to choose a layout, then <kbd>Tab</kbd> to **Add slide with this layout** and press <kbd>Enter</kbd>. Numbers distinguish layouts with the same name.
 - Replace the title and other prompts in place. PowerPoint can still identify the title in Outline View and restore placeholder positions with **Reset Slide**.
 - Saving keeps the slide, notes and handout masters, layouts and theme, including right-to-left formatting and Arabic fonts. Changing the theme later in PowerPoint updates linked colours and fonts. A colour or font you set explicitly stays fixed.
 
 ## Change the layout of existing slides
 
-Select a slide or several slide thumbnails and open **Slide layout**. Use Tab to reach **Built-in layouts**, choose a layout with the arrow keys and press Enter on **Apply layout to selected slides**. To use a layout from the file, choose it under **Presentation layouts** and activate **Apply presentation layout to selection**.
+Select a slide or several slide thumbnails and open **Slide layout**. Use <kbd>Tab</kbd> to reach **Built-in layouts**, choose a layout with the arrow keys and press <kbd>Enter</kbd> on **Apply layout to selected slides**. To use a layout from the file, choose it under **Presentation layouts** and activate **Apply presentation layout to selection**.
 
-Titles and content move to matching positions. Extra text, pictures, tables and other objects stay on the slide, even with **Blank**. If objects overlap, use Tab on the canvas to select and move them. Notes and text direction stay with each slide. **Undo** restores all selected slides in one step. **Redo** reapplies the layout.
+Titles and content move to matching positions. Extra text, pictures, tables and other objects stay on the slide, even with **Blank**. If objects overlap, use <kbd>Tab</kbd> on the canvas to select and move them. Notes and text direction stay with each slide. **Undo** restores all selected slides in one step. **Redo** reapplies the layout.
 
 ## Reuse slides from another presentation
 
@@ -101,3 +101,15 @@ Open **Slide number, date and footer** on the toolbar or press <kbd>Ctrl</kbd>+<
 - Choose **Apply to this slide** or **Apply to all**. Undo or redo changes for all affected slides in one step.
 
 The Arabic interface uses Arabic-Indic digits and the civil Hijri calendar for automatic dates. Local moon sightings can differ by a day. Use a fixed date if the exact wording matters.
+
+## Change the slide background
+
+Click an empty area of the slide to clear the selection. In the inspector, go to **Slide background**. Use <kbd>Tab</kbd> to move between controls and <kbd>Enter</kbd> or <kbd>Space</kbd> to activate a button.
+
+- Choose a solid colour or open **Background styles**. Enter two colours such as `#173B66` and `#FFFFFF`. For a gradient, enter the clockwise angle in degrees and choose **Gradient**. For a pattern, select a preset with the arrow keys and activate the check mark.
+- Set **Picture opacity** from 0% (transparent) to 100% (opaque). Choose **Stretch** to fit the slide, **Fill and crop** to preserve proportions and crop the edges, or **Tile** to repeat. Activate the check mark and choose a picture. Changing the writing direction never flips it.
+- **Fit current picture** changes the layout without reopening the image. **Change opacity only** updates its opacity. **Change angle only** keeps the gradient colours.
+- Changes affect this slide. **Apply background to all slides** copies the fill in one step. Undo restores each previous fill.
+- Toggle **Hide background graphics** to hide or show inherited artwork on this slide while keeping the fill.
+
+For the closest match, save as PowerPoint. OpenDocument uses the first and last gradient colours and supports basic hatches. Other patterns become a crosshatch. Fill and crop embeds a cropped picture in OpenDocument.

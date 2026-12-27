@@ -1418,3 +1418,28 @@ fn comparison_uses_both_columns_and_leaves_free_objects_alone() {
     assert_eq!(deck.slides()[0].elements.len(), 6);
     assert_eq!(deck.slides()[0].element(id), original.element(id));
 }
+
+#[test]
+fn changing_layout_preserves_explicit_fills_and_follows_inherited_backgrounds() {
+    use shara2e7_core::edit::Background;
+    let (mut parts, _) = only("layout");
+    let path = "ppt/slideLayouts/slideLayout2.xml";
+    let xml=text(&parts,path).replace("<p:spTree>",r#"<p:bg><p:bgPr><a:solidFill><a:srgbClr val="123456"/></a:solidFill></p:bgPr></p:bg><p:spTree>"#);
+    parts.insert(path.into(), xml.into_bytes());
+    let mut session = read(&parts);
+    session.duplicate_slide(0).unwrap();
+    let fill = Background::Pattern {
+        preset: 0,
+        foreground: [0, 0, 0, 255],
+        background: session.slides()[0].background,
+    };
+    session.set_background(1, fill.clone(), false).unwrap();
+    session.hide_background_graphics(1, true, false).unwrap();
+    session.apply_from_layout(&[0, 1], 1, false).unwrap();
+    let saved = save(&session);
+    assert!(!text(&saved, "ppt/slides/slide1.xml").contains("<p:bg>"));
+    let again = read(&saved);
+    assert_eq!(again.slides()[0].background, [0x12, 0x34, 0x56, 255]);
+    assert_eq!(again.slides()[1].background_fill.as_ref(), Some(&fill));
+    assert!(again.slides()[1].hide_master_graphics);
+}

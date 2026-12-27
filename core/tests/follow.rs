@@ -3,6 +3,7 @@
 //! What belongs to the opened file follows the edits, and what can't is named
 //! before it is saved.
 use samples::{Page, Parts, deck, line, pages, shape, text, unzip, zip_up};
+use shara2e7_core::write::{PowerPointFormat, patch_powerpoint, write_powerpoint_bytes};
 use shara2e7_core::{
     edit::{DeckSession, ElementKind, SlideAspect, SlideLayoutKind, TextParagraph},
     loss::{Loss, LossKind, message},
@@ -38,6 +39,43 @@ fn kept(parts: &Parts) -> DeckSession {
     let (kept, session) = read(parts);
     assert!(kept);
     session
+}
+
+#[test]
+fn show_and_template_round_trip_through_both_writers() {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let mut bytes = write_pptx_bytes(&blank).unwrap();
+    for (format, kind) in [
+        (PowerPointFormat::Show, "slideshow"),
+        (PowerPointFormat::Template, "template"),
+        (PowerPointFormat::Presentation, "presentation"),
+    ] {
+        let mut session = kept(&unzip(&bytes));
+        let expected =
+            format!("application/vnd.openxmlformats-officedocument.presentationml.{kind}.main+xml");
+        let baseline = session.slides().to_vec();
+        let patched = patch_powerpoint(&bytes, &baseline, &session, format).unwrap();
+        session.set_slide_hidden(0, !baseline[0].hidden).unwrap();
+        let edited = patch_powerpoint(&bytes, &baseline, &session, format).unwrap();
+        bytes = write_powerpoint_bytes(&session, format).unwrap();
+        for output in [&patched, &edited, &bytes] {
+            let parts = unzip(output);
+            let xml = std::str::from_utf8(&parts[TYPES]).unwrap();
+            let doc = roxmltree::Document::parse(xml).unwrap();
+            let main = doc
+                .descendants()
+                .find(|n| n.attribute("PartName") == Some("/ppt/presentation.xml"))
+                .unwrap();
+            assert_eq!(main.attribute("ContentType"), Some(expected.as_str()));
+            assert_eq!(open(output).unwrap().len(), 1);
+        }
+        assert_eq!(
+            kept(&unzip(&edited)).slides()[0].hidden,
+            session.slides()[0].hidden
+        );
+    }
 }
 
 fn save(name: &str, s: &DeckSession) -> Parts {
@@ -490,6 +528,19 @@ fn macros_and_signatures_are_named_and_the_rest_stays() {
         if path != SLIDE {
             assert_eq!(&edited[path], bytes, "{path}");
         }
+    }
+    for format in [
+        PowerPointFormat::Presentation,
+        PowerPointFormat::Show,
+        PowerPointFormat::Template,
+    ] {
+        let copy = unzip(&write_powerpoint_bytes(&session, format).unwrap());
+        assert!(!copy.contains_key("ppt/vbaProject.bin"));
+        assert!(!String::from_utf8_lossy(&copy[TYPES]).contains("macroEnabled"));
+        assert!(
+            !String::from_utf8_lossy(&copy["ppt/_rels/presentation.xml.rels"])
+                .contains("vbaProject")
+        );
     }
     session.accept_pptm_losses();
     assert_eq!(session.losses(), [whole(LossKind::Macros)]);

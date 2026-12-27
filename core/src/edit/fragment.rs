@@ -372,6 +372,9 @@ impl DeckSession {
             opened: None,
             hidden: false,
             background: slide.background,
+            background_fill: None,
+            inherits_background: false,
+            hide_master_graphics: false,
             notes: String::new(),
             formatted_notes: None,
             elements: slide.lift(ids),
@@ -551,7 +554,16 @@ impl DeckSession {
                         if same_deck && !s.slides.iter().any(|live| live.id == slide.id) {
                             s.slides[at].id = slide.id;
                         }
-                        s.set_slide_background(at, slide.background)?;
+                        if let Some(Background::Picture { bytes, .. }) = &slide.background_fill {
+                            ensure!(
+                                s.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES,
+                                "media limit"
+                            );
+                        }
+                        s.slides[at].background = slide.background;
+                        s.slides[at].background_fill = slide.background_fill;
+                        s.slides[at].inherits_background = slide.inherits_background;
+                        s.slides[at].hide_master_graphics = slide.hide_master_graphics;
                         s.set_slide_notes(at, slide.notes)?;
                         s.slides[at].formatted_notes = slide.formatted_notes;
                         s.set_slide_hidden(at, slide.hidden)?;
@@ -667,6 +679,8 @@ impl DeckSession {
             for slide in &mut source.slides {
                 look.dress(&mut slide.elements);
                 slide.background = look.background;
+                slide.inherits_background = false;
+                slide.background_fill = None;
             }
         }
         self.share_layouts(&mut source.slides)?;
@@ -675,16 +689,19 @@ impl DeckSession {
 
     /// Pictures the deck already has are not stored twice.
     fn share_pictures(&self, slides: &mut [EditableSlide]) {
-        let pictures = |slides: &[EditableSlide]| {
-            let kinds = slides.iter().flat_map(|slide| &slide.elements);
-            kinds
-                .filter_map(|el| match &el.kind {
-                    ElementKind::Image { bytes, .. } => Some(bytes.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        let known = pictures(&self.slides);
+        let known = self
+            .slides
+            .iter()
+            .flat_map(slide_media)
+            .cloned()
+            .collect::<Vec<_>>();
+        for slide in &mut *slides {
+            if let Some(Background::Picture { bytes, .. }) = &mut slide.background_fill
+                && let Some(same) = known.iter().find(|old| **old == *bytes)
+            {
+                *bytes = same.clone();
+            }
+        }
         for el in slides.iter_mut().flat_map(|slide| &mut slide.elements) {
             if let ElementKind::Image { bytes, .. } = &mut el.kind
                 && let Some(same) = known.iter().find(|old| **old == *bytes)

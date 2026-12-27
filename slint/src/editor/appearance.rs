@@ -2,6 +2,125 @@
 use super::*;
 use shara2e7_core::edit::{Brush, Decoration, Ink, SCHEME};
 
+pub(super) fn background(
+    s: &mut State,
+    key: &str,
+    choice: i32,
+    a: &str,
+    b: &str,
+    value: &str,
+) -> Result<()> {
+    use shara2e7_core::edit::Background;
+    let index = s.index;
+    let slide = s.current();
+    tracing::info!(index, action = key, all = key == "all", "slide background");
+    if key == "master" {
+        let hide = !slide.hide_master_graphics;
+        s.deck.hide_background_graphics(index, hide, false)?;
+        s.hint = Some(if hide {
+            ("أُخفيت رسومات الخلفية", "Background graphics hidden")
+        } else {
+            ("ظهرت رسومات الخلفية", "Background graphics shown")
+        });
+        return Ok(());
+    }
+    let current = slide
+        .background_fill
+        .clone()
+        .unwrap_or(Background::Solid(slide.background));
+    let palette = s.deck.theme_colors(index);
+    let color = |c: Ink| match c {
+        Ink::Rgb(c) => c,
+        Ink::Theme(i, alpha) => {
+            let mut c = palette[i];
+            c[3] = alpha;
+            c
+        }
+    };
+    let fill = if key == "all" {
+        current
+    } else if key == "fit" {
+        use shara2e7_core::edit::PictureMode;
+        let Background::Picture {
+            format,
+            bytes,
+            opacity,
+            ..
+        } = current
+        else {
+            anyhow::bail!("choose a picture")
+        };
+        let mode = match choice {
+            0 => PictureMode::Stretch,
+            1 => PictureMode::Tile,
+            2 => {
+                let image = format.decode(&bytes)?;
+                PictureMode::cover(
+                    (image.width(), image.height()),
+                    (s.deck.width(), s.deck.height()),
+                )
+            }
+            _ => anyhow::bail!("unknown fit"),
+        };
+        Background::Picture {
+            format,
+            bytes,
+            mode,
+            opacity,
+        }
+    } else {
+        match read(key, choice, a, b, value).context("invalid background")? {
+            Decoration::Fill(Brush::Solid(Some(c))) => Background::Solid(color(c)),
+            Decoration::Fill(Brush::Linear(angle, stops)) => Background::Linear {
+                angle: u32::from(angle) * 60000,
+                stops: stops.into_iter().map(|(at, c)| (at, color(c))).collect(),
+            },
+            Decoration::Fill(Brush::Pattern(preset, fg, bg)) => Background::Pattern {
+                preset,
+                foreground: color(fg),
+                background: color(bg),
+            },
+            Decoration::Angle(angle) => {
+                let Background::Linear { stops, .. } = current else {
+                    anyhow::bail!("choose a gradient")
+                };
+                Background::Linear {
+                    angle: u32::from(angle) * 60000,
+                    stops,
+                }
+            }
+            Decoration::PictureOpacity(opacity) => {
+                let Background::Picture {
+                    format,
+                    bytes,
+                    mode,
+                    ..
+                } = current
+                else {
+                    anyhow::bail!("choose a picture")
+                };
+                Background::Picture {
+                    format,
+                    bytes,
+                    mode,
+                    opacity,
+                }
+            }
+            _ => anyhow::bail!("unknown background"),
+        }
+    };
+    s.deck.set_background(index, fill, key == "all")?;
+    s.hint = Some(if key == "all" {
+        (
+            "طُبّقت الخلفية على كل الشرائح",
+            "Background applied to all slides",
+        )
+    } else {
+        ("تغيّرت خلفية الشريحة", "Slide background changed")
+    });
+    Ok(())
+}
+
 fn number(s: &str) -> Option<f32> {
     let s: String = s
         .trim()
