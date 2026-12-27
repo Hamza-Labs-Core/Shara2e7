@@ -733,7 +733,7 @@ impl DeckSession {
         let known = self
             .slides
             .iter()
-            .flat_map(slide_media)
+            .flat_map(slide_pictures)
             .cloned()
             .collect::<Vec<_>>();
         for slide in &mut *slides {

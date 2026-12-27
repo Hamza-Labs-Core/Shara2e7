@@ -396,6 +396,25 @@ mod tests {
     }
 
     #[test]
+    fn captioned_clip_counts_only_its_poster_toward_image_pixels() -> Result<()> {
+        let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+        let clip = sample("wav")?;
+        let poster = clip.icon()?;
+        let pixels = u64::from(poster.width) * u64::from(poster.height);
+        let bytes =
+            poster.bytes.len() + clip.bytes.len() + clip.captions.as_ref().unwrap().vtt.len();
+        session.insert_clip(0, clip, poster.clone(), "sound".into())?;
+        assert_eq!(slide_image_pixels(&session.slides()[0])?, pixels);
+        assert_eq!(session.total_media_bytes(), bytes);
+
+        // Reusing the same picture draws it twice but keeps one copy of its bytes.
+        session.insert_picture(0, poster)?;
+        assert_eq!(slide_image_pixels(&session.slides()[0])?, 2 * pixels);
+        assert_eq!(session.retained_media_bytes(), bytes);
+        Ok(())
+    }
+
+    #[test]
     fn embedded_media_survives_powerpoint_and_opendocument() -> Result<()> {
         let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
         let clips = ["mp4", "webm", "gif", "mp3", "wav", "m4a", "flac", "ogg"]

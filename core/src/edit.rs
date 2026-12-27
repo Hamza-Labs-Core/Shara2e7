@@ -3071,7 +3071,7 @@ impl DeckSession {
         )
     }
 
-    /// Total unique `Arc<[u8]>` image bytes retained across current slides plus undo & redo history.
+    /// Unique picture, clip and caption bytes across current slides and undo/redo history.
     pub fn retained_media_bytes(&self) -> usize {
         let history = self.undo.iter().chain(&self.redo);
         unique_media_bytes(
@@ -3192,24 +3192,28 @@ impl DeckSession {
     }
 }
 
-fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
-    let picture = match &slide.background_fill {
+/// The renderer draws the poster of a clip as an ordinary picture.
+fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    let background = match &slide.background_fill {
         Some(Background::Picture { bytes, .. }) => Some(bytes),
         _ => None,
     };
-    picture
+    background
         .into_iter()
-        .chain(
-            slide
-                .elements
-                .iter()
-                .filter_map(|el| el.clip.as_ref())
-                .flat_map(|c| c.payloads()),
-        )
         .chain(slide.elements.iter().filter_map(|el| match &el.kind {
             ElementKind::Image { bytes, .. } => Some(bytes),
             _ => el.appearance.picture().map(|(bytes, _)| bytes),
         }))
+}
+
+fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide_pictures(slide).chain(
+        slide
+            .elements
+            .iter()
+            .filter_map(SlideElement::clip)
+            .flat_map(|clip| clip.payloads()),
+    )
 }
 
 fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
@@ -3288,7 +3292,7 @@ fn validate_bounds(b: Box2) -> Result<()> {
 
 fn slide_image_pixels(slide: &EditableSlide) -> Result<u64> {
     let mut total = 0u64;
-    for bytes in slide_media(slide) {
+    for bytes in slide_pictures(slide) {
         total = total.saturating_add(picture::image_pixels(bytes)?);
     }
     Ok(total)
