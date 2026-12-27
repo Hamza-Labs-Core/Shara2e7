@@ -582,7 +582,12 @@ impl<'a> Reader<'a> {
                 let bare = fill.is_none() && stroke.is_none();
                 let ready = first(&props, "prstGeom");
                 let shape = if first(&props, "custGeom").is_element() {
-                    ShapeKind::Other
+                    ShapeKind::custom(
+                        first(&props, "custGeom"),
+                        props[0].child("xfrm").child("ext").px("cx"),
+                        props[0].child("xfrm").child("ext").px("cy"),
+                    )
+                    .unwrap_or(ShapeKind::Other)
                 } else if ready.a("prst").is_empty() {
                     if bare {
                         ShapeKind::TextBox

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! ODF presentation package and automatic styles.
 use super::*;
+mod designs;
 use crate::edit::{Mark, Merged, ShapeKind};
 use crate::odp::Object;
 use roxmltree::{Document, Node};
@@ -389,6 +390,7 @@ impl Writer {
                 let stroke = self.graphic(el, *stroke);
                 let style=self.style("graphic",format!(r#"<style:graphic-properties {fill} {stroke} draw:auto-grow-height="false"/>"#));
                 let tag = match shape {
+                    ShapeKind::Custom(_) => "path",
                     ShapeKind::TextBox => "frame",
                     ShapeKind::Rect => "rect",
                     ShapeKind::Ellipse => "ellipse",
@@ -398,7 +400,19 @@ impl Writer {
                     }
                     _ => "custom-shape",
                 };
-                write!(out, r#"<draw:{tag} draw:style-name="{style}" {pos}>"#).unwrap();
+                let geometry = if let ShapeKind::Custom(path) = shape {
+                    format!(
+                        r#" svg:viewBox="0 0 100000 100000" svg:d="{}""#,
+                        path.svg(100000.)
+                    )
+                } else {
+                    String::new()
+                };
+                write!(
+                    out,
+                    r#"<draw:{tag} draw:style-name="{style}" {pos}{geometry}>"#
+                )
+                .unwrap();
                 if tag == "frame" {
                     out.push_str("<draw:text-box>");
                 }
@@ -625,11 +639,12 @@ pub fn write_odp_bytes(
             break;
         }
     }
+    let designs = designs::export(deck, &mut writer)?;
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
         let old = baseline
             .iter()
-            .position(|s| s.id == slide.id)
+            .position(|s| !deck.designs_edited && s.id == slide.id)
             .and_then(|i| pages.get(i).map(|n| (&baseline[i], *n)));
         let keep = old.filter(|(before, _)| slide.elements.starts_with(&before.elements));
         if let Some((before, page)) = keep
@@ -677,11 +692,17 @@ pub fn write_odp_bytes(
             .and_then(|(_, p)| attr(p, "master-page-name"))
             .or_else(|| pages.first().and_then(|p| attr(*p, "master-page-name")))
             .unwrap_or("Default");
+        let master = designs.pages.get(index).map_or(master, String::as_str);
+        let layout_ref = if designs.pages.is_empty() {
+            String::new()
+        } else {
+            format!(r#" presentation:presentation-page-layout-name="L{master}""#)
+        };
         let name = old
             .and_then(|(_, p)| attr(p, "name"))
             .map_or_else(|| format!("Slide {}", index + 1), escape);
         let visible = if slide.hidden { "hidden" } else { "visible" };
-        write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}" draw:style-name="{style}" presentation:visibility="{visible}">"#,escape(master)).unwrap();
+        write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}"{layout_ref} draw:style-name="{style}" presentation:visibility="{visible}">"#,escape(master)).unwrap();
         let mut skip = 0;
         let mut kept_notes = None;
         if let Some((before, page)) = keep {
@@ -828,6 +849,9 @@ pub fn write_odp_bytes(
     parts
         .entry("styles.xml".into())
         .or_insert_with(|| layout(deck).into_bytes().into());
+    if let Some(styles) = designs.styles {
+        parts.insert("styles.xml".into(), styles.into_bytes().into());
+    }
     // Backgrounds, stroke dashes and markers share the ODF styles section.
     writer.resources.extend(writer.line_resources.into_values());
     if !writer.resources.is_empty() {

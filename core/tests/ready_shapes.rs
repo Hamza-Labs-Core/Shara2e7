@@ -58,7 +58,7 @@ fn slide(bytes: &[u8]) -> String {
 
 fn kind(s: &DeckSession, slide: usize, at: usize) -> ShapeKind {
     match &s.slides()[slide].elements[at].kind {
-        ElementKind::Shape { shape, .. } => *shape,
+        ElementKind::Shape { shape, .. } => shape.clone(),
         other => panic!("no shape: {other:?}"),
     }
 }
@@ -167,7 +167,7 @@ fn a_drawn_outline_becomes_a_ready_shape() {
     );
     let bytes = zip_up(&file(shape(2, [100, 100, 200, 100], &own, "")));
     let mut s = read(&bytes);
-    assert_eq!(kind(&s, 0, 0), ShapeKind::Other);
+    assert!(matches!(kind(&s, 0, 0), ShapeKind::Custom(_)));
     let el = &s.slides()[0].elements[0];
     assert!(el.can_change_shape() && el.handles().is_empty());
     let id = el.id;
@@ -1007,4 +1007,105 @@ fn check_wordart_outlines(title: &str) {
         );
         assert_eq!(glyphs(&reopened), before);
     }
+}
+
+#[test]
+fn edited_beziers_survive_both_writers_and_history() {
+    let geometry = r#"<a:custGeom><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="10"/></a:moveTo><a:quadBezTo><a:pt x="10" y="80"/><a:pt x="40" y="50"/></a:quadBezTo><a:cubicBezTo><a:pt x="50" y="0"/><a:pt x="80" y="100"/><a:pt x="100" y="80"/></a:cubicBezTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
+    let mut s = read(&zip_up(&file(shape(
+        2,
+        [100, 100, 200, 100],
+        &format!("{geometry}{FILL}"),
+        "",
+    ))));
+    let el = &s.slides()[0].elements[0];
+    let id = el.id;
+    let mut path = el.points().unwrap();
+    assert_eq!(path.anchors().count(), 4);
+    assert!(path.edit(1, "insert", [0.; 2]));
+    assert!(path.edit(2, "move", [185., 145.]));
+    assert!(path.edit(0, "close", [0.; 2]));
+    s.set_points(0, id, path.clone()).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let xml = slide(&bytes);
+    assert!(xml.contains("quadBezTo") && xml.contains("cubicBezTo") && !xml.contains("<a:close"));
+    let reopened = read(&bytes);
+    let points = reopened.slides()[0].elements[0].points().unwrap();
+    assert_eq!(points.anchors().count(), 5);
+    assert!((points.anchors().nth(2).unwrap()[0] - 185.).abs() < 0.01);
+    assert!(s.undo());
+    assert_eq!(
+        s.slides()[0].elements[0]
+            .points()
+            .unwrap()
+            .anchors()
+            .count(),
+        4
+    );
+    assert!(s.redo());
+    let mut fresh = blank();
+    fresh.draw_path(0, path, true).unwrap();
+    for bytes in [
+        write_pptx_bytes(&fresh).unwrap(),
+        shara2e7_core::write::write_odp_bytes(&fresh, None).unwrap(),
+    ] {
+        let again = read(&bytes);
+        assert_eq!(
+            again.slides()[0].elements[0]
+                .points()
+                .unwrap()
+                .anchors()
+                .count(),
+            5
+        );
+    }
+}
+
+#[test]
+fn presets_convert_and_edit_without_changing_the_original_until_committed() {
+    let mut s = blank();
+    let id = add(&mut s, 0, Box2::new(50., 70., 100., 80.), find("rect"));
+    let mut p = s.slides()[0].elements[0].points().unwrap();
+    for action in ["smooth", "corner", "straight", "insert", "delete"] {
+        assert!(p.edit(1, action, [0.; 2]));
+    }
+    assert!(!p.edit(999, "move", [1., 2.]));
+    s.set_points(0, id, p).unwrap();
+    assert!(matches!(kind(&s, 0, 0), ShapeKind::Custom(_)));
+    assert!(s.undo());
+    assert!(kind(&s, 0, 0).ready().is_some());
+    assert!(s.redo());
+    assert!(slide(&write_pptx_bytes(&s).unwrap()).contains("custGeom"));
+}
+
+#[test]
+fn boolean_operations_are_atomic_and_leave_editable_contours() {
+    use shara2e7_core::edit::paths::Merge::*;
+    for (op, count, width) in [
+        (Union, 1, 150.),
+        (Intersect, 1, 50.),
+        (Subtract, 1, 50.),
+        (Xor, 1, 150.),
+        (Fragment, 3, 50.),
+    ] {
+        let mut s = blank();
+        let ids = [10., 60.].map(|x| add(&mut s, 0, Box2::new(x, 10., 100., 100.), find("rect")));
+        let output = s.merge_paths(0, &ids, op).unwrap();
+        assert_eq!(output.len(), count);
+        for el in &s.slides()[0].elements {
+            assert!((el.bounds.w - width).abs() < 0.01);
+            assert!(el.points().is_ok());
+        }
+        let reopened = read(&write_pptx_bytes(&s).unwrap());
+        assert_eq!(reopened.slides()[0].elements.len(), count);
+        assert!(s.undo());
+        assert!(ids.iter().all(|&id| s.slides()[0].element(id).is_some()));
+        assert!(s.redo());
+        assert_eq!(s.slides()[0].elements.len(), count);
+    }
+    let mut s = blank();
+    let ids = [10., 200.].map(|x| add(&mut s, 0, Box2::new(x, 10., 50., 50.), find("ellipse")));
+    let before = s.revision();
+    assert!(s.merge_paths(0, &ids, Intersect).is_err());
+    assert_eq!(s.revision(), before);
 }

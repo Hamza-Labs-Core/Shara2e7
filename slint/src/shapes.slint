@@ -16,6 +16,15 @@ export struct ShapeHandle { x: float, y: float }
 export struct PulledShape { lines: string, x: float, y: float }
 
 export global ReadyShapes {
+    callback path-action(string, float, float);
+    in property <string> mode;
+    in property <string> draft;
+    in property <[ShapeHandle]> controls;
+    in property <string> tangents;
+    in property <[ShapeHandle]> points;
+    in property <int> point;
+    in property <string> message;
+
     in property <[ReadyRow]> rows;
     /// Fill the rows with the shapes that have this in their names.
     callback search(string);

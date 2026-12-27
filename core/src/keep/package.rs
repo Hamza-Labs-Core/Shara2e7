@@ -2,6 +2,7 @@
 //! The parts of a presentation while it is put together: those of the file it
 //! was opened from, new ones, and those that come with slides and objects of
 //! other presentations.
+pub(crate) mod design;
 use super::{
     Lost,
     patch::{Patch, escape},

@@ -13,7 +13,7 @@ fn far(a: Point, b: Point) -> f32 {
 
 impl SlideElement {
     /// From a place in the box of the object to the slide, or back.
-    fn turned(&self, (x, y): Point, back: bool) -> Point {
+    pub(super) fn turned(&self, (x, y): Point, back: bool) -> Point {
         let (cx, cy) = self.bounds.center();
         let mirror = |x: f32, y: f32| {
             (

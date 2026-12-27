@@ -409,6 +409,43 @@ mod tests {
         assert!(d.redo());
     }
     #[test]
+    fn custom_path_keeps_its_points_when_painted_and_cleared() {
+        let mut d = deck();
+        let source = shape(&mut d, 20., true);
+        let mut outline = paths::Outline::default();
+        for point in [[300., 150.], [375., 50.], [460., 150.]] {
+            assert!(outline.add(point));
+        }
+        assert!(outline.edit(0, "close", [0.; 2]));
+        let target = d.draw_path(0, outline, false).unwrap();
+        d.set_shape_paragraphs(0, target, vec![TextParagraph::plain("Path", 22., false)])
+            .unwrap();
+        let before = get(&d, target).clone();
+        let points = before.points().unwrap();
+        let sample = Formatting::copy(get(&d, source), (0, 0), None).unwrap();
+        d.apply_formatting(0, target, &[], None, &sample).unwrap();
+        let painted = get(&d, target);
+        assert_eq!(painted.points().unwrap(), points);
+        assert!(line(painted).runs[0].bold);
+        assert_eq!(painted.kind.outline(), get(&d, source).kind.outline());
+        assert!(matches!(
+            painted.kind,
+            ElementKind::Shape {
+                shape: ShapeKind::Custom(_),
+                fill: Some([10, 20, 30, 255]),
+                ..
+            }
+        ));
+        d.apply_formatting(0, target, &[], None, &Formatting::clear())
+            .unwrap();
+        assert_eq!(get(&d, target).points().unwrap(), points);
+        assert!(!line(get(&d, target)).runs[0].bold);
+        assert!(d.undo());
+        assert!(d.undo());
+        assert_eq!(get(&d, target), &before);
+    }
+
+    #[test]
     fn picture_style_does_not_replace_media() {
         let mut d = deck();
         let mut image = |v| {
