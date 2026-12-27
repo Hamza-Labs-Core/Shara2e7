@@ -27,6 +27,9 @@ import { UpdateBar } from "update-banner.slint";
 import { LossDialog } from "loss.slint";
 import { TextFormat, LetterButton, SizeField, FontPicker, ColourCaption, ColourDialog } from "text-format.slint";
 
+export enum SectionAction { add, rename, remove, earlier, later, fold }
+export struct SectionHeader { name: string, count: int, folded: bool }
+
 // A miniature header and two alternating rows in the slide theme.
 component TableAccent inherits Tool {
     in property <color> accent;
@@ -260,6 +263,26 @@ export component EditorWindow inherits Window {
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <int> count;
+    in property <[int]> film-rows;
+    in property <[SectionHeader]> section-headers;
+    in property <int> active-section: -1;
+    in property <int> active-row;
+    in property <int> header-count-before;
+    callback section-action(SectionAction, int, string);
+    private property <int> section-index: -1;
+    private property <string> section-name;
+    function sections-menu(index: int) {
+        if root.locked || !root.flush() { return; }
+        root.leave-text();
+        root.section-index = index;
+        root.section-name = index < 0 ? "" : root.section-headers[index].name;
+        section-popup.show();
+    }
+    function edit-section(operation: SectionAction) {
+        section-popup.close();
+        keys.focus();
+        root.section-action(operation, root.section-index, root.section-name);
+    }
     in property <int> comment-count;
     in property <int> current;
     in property <bool> slide-hidden;
@@ -1167,8 +1190,36 @@ export component EditorWindow inherits Window {
     }
     // The list of losses the user has seen.
     private property <string> agreed;
+    callback load-source(string) -> int;
+    callback insert-source(string, int) -> int;
+    private property <int> source-count;
+    private property <string> import-message;
+    private property <string> import-label: root.source-count > 0
+        ? (root.ui-rtl ? "أرقام الشرائح من 1 إلى " + root.source-count + " (مثال 1، 3-5 أو * للكل)" : "Slides 1–" + root.source-count + " (e.g. 1, 3-5 or * for all)")
+        : root.picking == 7 ? (root.ui-rtl ? "مسار المخطط التفصيلي DOCX أو TXT" : "Path to DOCX or TXT outline")
+        : (root.ui-rtl ? "مسار العرض التقديمي PPTX" : "Path to PPTX presentation");
     function submit() {
         if root.update-installing { return; }
+        if picking >= 5 {
+            if root.locked { return; }
+            if picking != 7 && source-count == 0 {
+                source-count = root.load-source(target.text);
+                if source-count > 0 {
+                    target.text = "*";
+                    root.import-message = root.import-label;
+                } else { root.import-message = root.ui-rtl ? "تعذّر فتح العرض. تحقّق من المسار." : "Cannot open the presentation. Check the path."; }
+            } else {
+                let added = root.insert-source(target.text, picking);
+                if added > 0 {
+                    root.cancel-dialog();
+                    root.import-message = root.ui-rtl ? "عدد الشرائح المدرجة " + added : "Slides inserted " + added;
+                    return;
+                }
+                root.import-message = root.ui-rtl ? "تعذّر الإدراج. تحقّق من الملف والأرقام وحدود العرض." : "Cannot insert. Check the file, slide numbers and deck limits.";
+            }
+            target.focus(); target.select-all();
+            return;
+        }
         if picking == 4 {
             if fill-picture(target.text) { cancel-dialog(); }
             return;
@@ -1192,6 +1243,10 @@ export component EditorWindow inherits Window {
     // Leaving the file name, or the list of what is lost, goes back to the
     // question about the update.
     function cancel-dialog() {
+        if root.picking >= 5 {
+            root.source-count = root.load-source("");
+            root.import-message = "";
+        }
         if root.save-question { root.update-answer(false); }
         root.writing = false; root.confirm-close = false; root.closing = false; root.losing = ""; root.picking = 0; root.colouring = ""; root.resume();
     }
@@ -1200,6 +1255,9 @@ export component EditorWindow inherits Window {
     private property <[FileCommand]> file-commands: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N", enabled: true },
         { id: 103, ar: "فتح…", en: "Open…", keys: "Ctrl+O", enabled: true },
+        { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "", enabled: !root.locked },
+        { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "", enabled: !root.locked },
+        { id: 893, ar: "إدراج شرائح من مخطط تفصيلي", en: "Insert slides from outline", keys: "", enabled: !root.locked },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S", enabled: !root.locked },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S", enabled: !root.locked },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "", enabled: !root.locked },
@@ -1212,6 +1270,9 @@ export component EditorWindow inherits Window {
     out property <[PaletteItem]> palette: [
         { id: 102, ar: "عرض تقديمي جديد", en: "New presentation", keys: "Ctrl+N" },
         { id: 103, ar: "فتح عرض تقديمي", en: "Open a presentation", keys: "Ctrl+O" },
+        { id: 891, ar: "إعادة استخدام الشرائح بتنسيق المصدر", en: "Reuse slides with source formatting", keys: "" },
+        { id: 892, ar: "إعادة استخدام الشرائح بنسق العرض الحالي", en: "Reuse slides with current theme", keys: "" },
+        { id: 893, ar: "إدراج شرائح من مخطط تفصيلي", en: "Insert slides from outline", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة ‎.pptx", en: "Export a .pptx copy", keys: "" },
@@ -1402,6 +1463,13 @@ export component EditorWindow inherits Window {
         if root.update-installing || root.modal { return; }
         if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
+        else if id >= 891 && id <= 893 {
+            if root.locked || !root.flush() { return; }
+            root.import-message = "";
+            root.picking = id - 886;
+            root.ask-path();
+            return;
+        }
         else if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save(false); }
         else if id == 1 { save(true); }
@@ -1537,9 +1605,14 @@ export component EditorWindow inherits Window {
         root.geo-w-focused = false;
         root.geo-h-focused = false;
         root.geo-angle-focused = false;
-        if current * root.thumbnail-step + film.content-y < 0px { film.content-y = -current * root.thumbnail-step; }
-        if (current + 1) * root.thumbnail-step + film.content-y > film.height {
-            film.content-y = min(0px, film.height - (current + 1) * root.thumbnail-step);
+        root.reveal-row();
+    }
+    changed active-row => { root.reveal-row(); }
+    function reveal-row() {
+        let top = (root.active-row - root.header-count-before) * root.thumbnail-step + root.header-count-before * 36px;
+        if top + film.content-y < 0px { film.content-y = -top; }
+        if top + root.thumbnail-step + film.content-y > film.height {
+            film.content-y = min(0px, film.height - top - root.thumbnail-step);
         }
     }
 
@@ -1705,6 +1778,11 @@ export component EditorWindow inherits Window {
                 if e.text == Key.F7 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift { if !e.repeat { root.check-spelling(); } return accept; }
                 if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) && inline-input.has-focus && !root.locked {
                     inline-input.tell(); Spelling.run("here", ""); return accept;
+                }
+                if e.text == Key.F8 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta
+                    && !root.locked && (e.modifiers.shift || root.selection.objects == 0) {
+                    if !e.repeat { root.sections-menu(root.active-section); }
+                    return accept;
                 }
                 if e.text == Key.F6 && !e.modifiers.shift && root.preserved-notice != "" && !root.read-only && !e.repeat {
                     root.preserved-dismissed = false;
@@ -2098,13 +2176,76 @@ export component EditorWindow inherits Window {
                             text: (root.ui-rtl ? "الشرائح" : "Slides") + " (" + root.count + ")";
                         }
                         Rectangle { y: 50px; height: 1px; background: Tokens.border-card; }
+                        Tool {
+                            x: root.ui-rtl ? 8px : parent.width - self.width - 8px; y: 10px;
+                            label: root.ui-rtl ? "الأقسام" : "Sections"; ghost: true;
+                            details: root.ui-rtl ? "إدارة الأقسام، Shift+F8" : "Manage sections, Shift+F8";
+                            enabled: !root.locked;
+                            trigger => { root.sections-menu(root.active-section); }
+                        }
+                        section-popup := PopupWindow {
+                            x: root.ui-rtl ? 224px - self.width : 0px; y: 48px; width: 320px; height: 238px;
+                            Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                            PopupKeys {
+                                close => { section-popup.close(); }
+                                takes-focus: false;
+                                VerticalLayout {
+                                    padding: 12px; spacing: 6px;
+                                    Caption { text: root.ui-rtl ? "اسم القسم" : "Section name"; }
+                                    LineEdit {
+                                        init => { self.focus(); }
+                                        accessible-label: root.ui-rtl ? "اسم القسم" : "Section name";
+                                        text: root.section-name;
+                                        edited(value) => { root.section-name = value; }
+                                    }
+                                    Strip { height: 32px; gap: 6px;
+                                        Tool { label: root.ui-rtl ? "إضافة عند الشريحة الحالية" : "Add at current slide"; enabled: root.section-name != ""; trigger => { root.edit-section(SectionAction.add); } }
+                                        Tool { label: root.ui-rtl ? "إعادة تسمية" : "Rename"; enabled: root.section-index >= 0 && root.section-name != ""; trigger => { root.edit-section(SectionAction.rename); } }
+                                    }
+                                    Strip { height: 32px; gap: 6px;
+                                        Tool { label: root.ui-rtl ? "نقل القسم لأعلى" : "Move section up"; enabled: root.section-index > 0; trigger => { root.edit-section(SectionAction.earlier); } }
+                                        Tool { label: root.ui-rtl ? "نقل القسم لأسفل" : "Move section down"; enabled: root.section-index >= 0 && root.section-index + 1 < root.section-headers.length; trigger => { root.edit-section(SectionAction.later); } }
+                                    }
+                                    Strip { height: 32px; gap: 6px;
+                                        Tool { label: root.section-index >= 0 && root.section-headers[root.section-index].folded ? (root.ui-rtl ? "توسيع" : "Expand") : (root.ui-rtl ? "طي" : "Collapse"); enabled: root.section-index >= 0; trigger => { root.edit-section(SectionAction.fold); } }
+                                        Tool { label: root.ui-rtl ? "إزالة القسم" : "Remove section"; details: root.ui-rtl ? "تبقى الشرائح" : "Keeps all slides"; enabled: root.section-index >= 0; trigger => { root.edit-section(SectionAction.remove); } }
+                                    }
+                                    Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { section-popup.close(); keys.focus(); } }
+                                }
+                            }
+                        }
                         film := ListView {
                             x: 5px; y: 51px; width: 214px; height: parent.height - 99px;
-                            for i in root.count: Rectangle {
-                                height: root.thumbnail-step;
-                                property <bool> skipped: root.hidden(i);
-                                property <bool> picked: root.marked(i);
-                                Rectangle {
+                            for row in root.film-rows: Rectangle {
+                                height: row < 0 ? 36px : root.thumbnail-step;
+                                property <int> i: max(0, row);
+                                property <bool> skipped: row >= 0 && root.hidden(i);
+                                property <bool> picked: row >= 0 && root.marked(i);
+                                if row < 0: Rectangle {
+                                    property <int> index: -1 - row;
+                                    property <SectionHeader> group: root.section-headers[index];
+                                    background: root.active-section == index ? Tokens.accent-soft : Tokens.panel;
+                                    Tool {
+                                        x: root.ui-rtl ? parent.width - self.width : 0px; y: 3px;
+                                        label: group.folded ? "+" : "−";
+                                        description: (group.folded ? (root.ui-rtl ? "توسيع " : "Expand ") : (root.ui-rtl ? "طي " : "Collapse ")) + group.name;
+                                        details: (root.ui-rtl ? "عدد الشرائح " : "Slides ") + group.count;
+                                        enabled: !root.locked;
+                                        trigger => { root.section-action(SectionAction.fold, index, ""); }
+                                    }
+                                    Text {
+                                        x: 32px; width: parent.width - 66px; height: parent.height;
+                                        text: group.name; overflow: elide; font-weight: 600; color: Tokens.ink-body;
+                                        horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: center;
+                                    }
+                                    Tool {
+                                        x: root.ui-rtl ? 0px : parent.width - self.width; y: 3px;
+                                        label: "…"; description: (root.ui-rtl ? "خيارات القسم " : "Section options ") + group.name;
+                                        tip: group.name; enabled: !root.locked;
+                                        trigger => { root.sections-menu(index); }
+                                    }
+                                }
+                                if row >= 0: Rectangle {
                                     x: root.ui-rtl ? 6px : parent.width - self.width - 6px; y: 4px;
                                     height: parent.height - 8px; width: self.height * 16 / 9;
                                     border-width: root.current == i ? 2.5px : picked ? 2px : 1px; border-radius: 8px;
@@ -3338,12 +3479,12 @@ export component EditorWindow inherits Window {
                 visible: root.writing && root.losing == ""; background: Tokens.scrim;
                 TouchArea {}
                 Field {
-                    width: 466px; height: 172px; background: Tokens.popover; border-radius: 10px;
+                    width: 466px; height: root.picking >= 5 ? 210px : 172px; background: Tokens.popover; border-radius: 10px;
                     border-color: Tokens.border-strong;
                     VerticalLayout {
                         padding: 18px; spacing: 12px;
                         Text {
-                            text: root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
+                            text: root.picking >= 5 ? root.import-label : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
                                 : (root.ui-rtl ? "حفظ باسم ‎.pptx أو OpenDocument ‎.odp" : "Save as .pptx or OpenDocument .odp");
@@ -3355,15 +3496,21 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := Typing { accessible-label: root.ui-rtl ? "مسار الملف" : "File path"; accessible-description: root.picking == 0 && !root.exporting ? (root.ui-rtl ? "عرض PowerPoint أو OpenDocument" : "PowerPoint or OpenDocument Presentation") : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := Typing { accessible-label: root.picking >= 5 ? root.import-label : root.ui-rtl ? "مسار الملف" : "File path"; accessible-description: root.picking == 0 && !root.exporting ? (root.ui-rtl ? "عرض PowerPoint أو OpenDocument" : "PowerPoint or OpenDocument Presentation") : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
+                        }
+                        if root.picking >= 5: Text {
+                            text: root.import-message == root.import-label ? "" : root.import-message;
+                            color: Tokens.err-ink; font-size: 13px; wrap: word-wrap;
+                            horizontal-alignment: root.ui-rtl ? right : left;
+                            accessible-role: none;
                         }
                         Strip {
                             height: 30px; gap: 8px;
                             Tool {
                                 primary: true;
                                 enabled: !root.update-installing;
-                                label: root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
+                                label: root.picking >= 5 && root.picking != 7 && root.source-count == 0 ? (root.ui-rtl ? "التالي" : "Next") : root.picking == 3 ? (root.ui-rtl ? "فتح" : "Open") : root.picking != 0 ? (root.ui-rtl ? "إدراج" : "Insert") : root.exporting ? (root.ui-rtl ? "تصدير" : "Export") : (root.ui-rtl ? "حفظ" : "Save");
                                 trigger => { if !root.update-installing { root.submit(); } }
                             }
                             Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.cancel-dialog(); } }
@@ -3406,6 +3553,11 @@ export component EditorWindow inherits Window {
                     if root.colour-message == "" { root.cancel-dialog(); }
                 }
                 cancel => { root.cancel-dialog(); }
+            }
+            Text {
+                width: 1px; height: 1px; color: transparent;
+                accessible-role: text; accessible-label: root.import-message;
+                accessible-live-region: polite;
             }
             notice-scope := FocusScope {
                 visible: root.notice != "";
@@ -3541,7 +3693,7 @@ export component EditorWindow inherits Window {
                 root.end-warning();
                 root.closing = closing;
                 // The other question has named what a new file loses.
-                if root.copy-only { root.save(false); }
+                if root.copy-only || root.macro-source { root.save(false); }
                 else if !root.update-installing { root.exporting = false; root.ask-name(); }
             }
             replace => { root.quick-save(true); }
@@ -3584,6 +3736,7 @@ export component EditorWindow inherits Window {
     // Saving over the open file.
     in property <bool> can-replace;
     in-out property <bool> copy-only;
+    in property <bool> macro-source;
     in-out property <string> save-warning;
     private property <bool> recovery;
     callback save-current(bool);

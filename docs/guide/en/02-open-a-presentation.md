@@ -3,7 +3,7 @@
 ## Open a file
 
 - Press <kbd>Ctrl+O</kbd>, or click **File** and then **Open…**. The window of your system for opening files appears, in the folder you used last. Choose one file, or several.
-- Double-click a `.pptx` or `.odp` file that opens with Shara2e7.
+- Double-click a `.pptx`, `.pptm` or `.odp` file that opens with Shara2e7.
 - From a terminal: `shara2e7 deck.pptx`.
 
 Every presentation opens in a window of its own. The one you had open stays as it is.
@@ -53,7 +53,7 @@ Every OpenDocument slide opens as one picture. So does a slide of a PowerPoint f
 
 You can still write the speaker notes of such a slide, and place new objects on top of its picture.
 
-**When the slides are written again, such a slide becomes a picture in the file.** Shara2e7 asks first. Its text and objects cannot be edited in any program, and its links do not work. Keep the original file.
+If saving would replace an original PowerPoint slide with its picture, Shara2e7 offers **Save a copy**. The original stays intact. In a flattened copy, you cannot edit the pictured objects or follow their links.
 
 ## Follow a link
 
@@ -64,7 +64,7 @@ A web or mail link opens only after you check the address and click **Open in br
 
 ## If the file does not open
 
-An empty window opens and a line names the file. Check that the file is a `.pptx` or `.odp` presentation, that it has no password and that it is not damaged. See [A file does not open](11-fix-problems.md#a-file-does-not-open).
+An empty window opens and a line names the file. Check that the file is a `.pptx`, `.pptm` or `.odp` presentation, that it has no password and that it is not damaged. See [A file does not open](11-fix-problems.md#a-file-does-not-open).
 
 ## Close a presentation
 

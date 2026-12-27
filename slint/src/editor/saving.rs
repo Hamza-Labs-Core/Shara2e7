@@ -2,11 +2,18 @@
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
 use crate::store::{Stop, replace};
-use shara2e7_core::write::{with_original_slides, write_bytes_atomic, write_pptx_bytes};
+use shara2e7_core::write::{
+    patch_original, write_bytes_atomic, write_pptm_bytes, write_pptx_bytes,
+};
 
 pub(super) fn odp(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("odp"))
+}
+
+fn macro_enabled(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pptm"))
 }
 
 impl State {
@@ -19,13 +26,17 @@ impl State {
                 .source
                 .as_ref()
                 .and_then(|path| path.extension())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pptx") || e.eq_ignore_ascii_case("odp"))
+                .is_some_and(|e| {
+                    e.eq_ignore_ascii_case("pptx")
+                        || e.eq_ignore_ascii_case("pptm")
+                        || e.eq_ignore_ascii_case("odp")
+                })
     }
 
     /// The opened file with only the edited places changed.
-    fn kept(&self) -> Option<Vec<u8>> {
+    fn kept(&self, pptm: bool) -> Option<Vec<u8>> {
         let input = self.document.input()?;
-        with_original_slides(input, &self.baseline, &self.deck)
+        patch_original(input, &self.baseline, &self.deck, pptm)
     }
 
     /// The file to write, and whether it is the opened one with only the
@@ -47,8 +58,10 @@ impl State {
                 true,
             ));
         }
-        Ok(match self.kept() {
+        let pptm = macro_enabled(path);
+        Ok(match self.kept(pptm) {
             Some(bytes) => (bytes, true),
+            None if pptm => (write_pptm_bytes(&self.deck)?, false),
             None => (write_pptx_bytes(&self.deck)?, false),
         })
     }
@@ -83,6 +96,14 @@ impl State {
         }
         let mut warnings = Vec::new();
         let mut add = |en, ar| warnings.push(if rtl { ar } else { en });
+        if self
+            .deck
+            .losses()
+            .iter()
+            .any(|loss| loss.kind == shara2e7_core::loss::LossKind::Macros)
+        {
+            add("• Macros", "• وحدات الماكرو");
+        }
         let slides = self.deck.slides();
         let elements = || slides.iter().flat_map(|s| &s.elements);
         if slides.iter().any(|s| s.is_kept()) || self.source.as_deref().is_some_and(|p| !odp(p)) {
@@ -136,8 +157,11 @@ impl State {
 
     /// What the file loses when it is written again from the slides, one kind
     /// a line.
-    fn losses(&self, rtl: bool) -> String {
+    fn losses(&self, rtl: bool, pptm: bool) -> String {
         let mut losses = self.deck.losses();
+        if pptm {
+            losses.retain(|loss| loss.kind != shara2e7_core::loss::LossKind::Macros);
+        }
         for &kind in self.missing() {
             if losses.iter().all(|loss| loss.kind != kind) {
                 let slides = vec![];
@@ -166,6 +190,18 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(inside_install_dir(rtl).into());
             return;
         }
+        let pptm = macro_enabled(&path);
+        ui.set_macro_source(pptm);
+        if !odp(&path) && !s.deck.can_rewrite_original() && s.kept(pptm).is_none() {
+            tracing::info!(pptm, "offering a copy to protect original slide XML");
+            ui.set_copy_only(true);
+            ui.set_save_warning(if rtl {
+                "سيؤدي استبدال الملف إلى تحويل شرائح إلى صور وفقدان النصوص والعناصر القابلة للتحرير. احفظ نسخة للاحتفاظ بالأصل."
+            } else {
+                "Replacing this file would turn slides into pictures and lose editable text and objects. Save a copy to keep the original."
+            }.into());
+            return;
+        }
         let Ok((bytes, kept)) = s.packed(&path) else {
             ui.set_error(crate::store::failure(rtl).into());
             return;
@@ -175,7 +211,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
         } else if kept {
             String::new()
         } else {
-            s.losses(rtl)
+            s.losses(rtl, pptm)
         };
         if !loss.is_empty() {
             loss.insert_str(
@@ -201,7 +237,11 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
                 if kept {
                     s.update_source();
                 } else {
-                    s.deck.accept_losses();
+                    if pptm {
+                        s.deck.accept_pptm_losses();
+                    } else {
+                        s.deck.accept_losses();
+                    }
                     ui.set_flattened(false);
                 }
                 s.deck.mark_clean();
@@ -231,8 +271,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {
         let s = shared.borrow();
-        let losses = s.losses(rtl);
-        if losses.is_empty() || s.kept().is_some() {
+        let losses = s.losses(rtl, false);
+        if losses.is_empty() || s.kept(false).is_some() {
             return Default::default();
         }
         losses.into()

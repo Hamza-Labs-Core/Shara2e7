@@ -1120,3 +1120,20 @@ fn check_mixed_slide(master: bool) {
     }
     assert_eq!(read(&saved).slides()[0].elements.len(), 5);
 }
+
+#[test]
+fn outline_has_a_body_even_when_the_file_only_offers_a_title() {
+    let (mut parts, _) = only("gradient");
+    let path = "ppt/slideLayouts/slideLayout1.xml";
+    let layout = text(&parts, path)
+        .replace(r#"type="obj""#, r#"type="titleOnly""#)
+        .replace(r#"<p:ph idx="1"/>"#, r#"<p:ph type="ftr" idx="12"/>"#);
+    parts.insert(path.into(), layout.into_bytes());
+    let mut deck = read(&parts);
+    deck.insert_outline(0, b"Heading\n\tPoint", false).unwrap();
+    let again = read(&save(&deck));
+    assert_eq!(lines(&again, 1, 0)[0].plain_text(), "Heading");
+    assert_eq!(lines(&again, 1, 1)[0].plain_text(), "Point");
+    let at = deck.add_from_layout(1, 0, false).unwrap();
+    assert_eq!(deck.slides()[at].elements.len(), 1);
+}

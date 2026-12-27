@@ -558,7 +558,7 @@ fn inspector_flushes_before_selection_navigation_and_history() {
 }
 
 #[test]
-fn save_as_shortcuts() {
+fn import_and_save_as_shortcuts() {
     use slint::platform::{Key, WindowEvent};
     let ui = window();
     let chord = |keys: &[SharedString]| {
@@ -571,6 +571,14 @@ fn save_as_shortcuts() {
                 .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
         }
     };
+    for (id, rtl) in [(891, false), (892, true), (893, true)] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_palette_run(id);
+        assert!(ui.get_writing());
+        chord(&[Key::Escape.into()]);
+        assert!(!ui.get_modal() && !ui.get_dirty());
+    }
+    ui.set_ui_rtl(false);
     chord(&[Key::F12.into()]);
     assert!(ui.get_writing());
     chord(&[Key::Escape.into()]);
@@ -902,4 +910,22 @@ fn slide_effect_label_follows_navigation_and_language() {
     assert!(ui.invoke_effect_label(1).is_empty());
     ui.invoke_navigate(0);
     assert!(!ui.invoke_effect_label(ui.get_current()).is_empty());
+}
+
+#[test]
+fn section_rows_follow_history_and_folding() {
+    use slint::Model;
+    let ui = window();
+    ui.set_ui_rtl(true);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_section_action(crate::SectionAction::Add, -1, "البحر".into());
+    assert_eq!(ui.get_film_rows().row_count(), 4);
+    ui.invoke_section_action(crate::SectionAction::Fold, 1, "".into());
+    assert_eq!(ui.get_film_rows().row_count(), 3);
+    ui.invoke_section_action(crate::SectionAction::Earlier, 1, "".into());
+    assert_eq!(ui.get_current(), 0);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(ui.get_current(), 1);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(ui.get_current(), 0);
 }

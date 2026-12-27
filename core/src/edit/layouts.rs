@@ -107,6 +107,22 @@ impl DeckSession {
             .kept(&deck, 0, &mut crate::ppt::Media::new(0), &mut remaining)?
             .context("invalid layout")?
             .slide;
+        // Outline import fills the first two text boxes of this preset.
+        // A title-only layout can be its nearest match in the file.
+        if fallback == Some(SlideLayoutKind::TitleAndContent)
+            && !slide.elements.get(..2).is_some_and(|pair| {
+                pair.iter().all(|el| {
+                    matches!(&el.kind, ElementKind::Shape { paragraphs, .. }
+                    if paragraphs.first().is_some_and(|p| !p.runs.is_empty()))
+                })
+            })
+        {
+            return Ok(self.build_layout_slide(
+                Some(design),
+                SlideLayoutKind::TitleAndContent,
+                rtl,
+            ));
+        }
         // The writer resolves this relationship against the real package.
         slide.layout = Origin::of(design);
         slide.id = self.alloc_id();
