@@ -377,6 +377,7 @@ impl DeckSession {
             hidden: false,
             background: slide.background,
             background_fill: None,
+            inherits_background: false,
             hide_master_graphics: false,
             notes: String::new(),
             comments: None,
@@ -566,6 +567,7 @@ impl DeckSession {
                         }
                         s.slides[at].background = slide.background;
                         s.slides[at].background_fill = slide.background_fill;
+                        s.slides[at].inherits_background = slide.inherits_background;
                         s.slides[at].hide_master_graphics = slide.hide_master_graphics;
                         s.set_slide_notes(at, slide.notes)?;
                         s.slides[at].formatted_notes = slide.formatted_notes;
@@ -685,6 +687,7 @@ impl DeckSession {
             for slide in &mut source.slides {
                 look.dress(&mut slide.elements);
                 slide.background = look.background;
+                slide.inherits_background = false;
                 slide.background_fill = None;
             }
         }
@@ -726,6 +729,7 @@ impl DeckSession {
         // Only an entire slide carries its placeholder roles. A copied
         // object must not introduce a second title on the destination.
         for el in &mut elements {
+            el.binding = None;
             el.starter = None;
             el.title = false;
         }

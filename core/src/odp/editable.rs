@@ -372,6 +372,7 @@ impl OdpSource {
             page
         };
         slide.background_fill = lookup.background(bg, &self.parts, Some(media));
+        slide.inherits_background = slide.background_fill.is_none();
         if let Some(fill) = &slide.background_fill {
             slide.background = fill.swatch();
         }
@@ -525,8 +526,20 @@ impl OdpSource {
                     image(ImageFormat::Png, png.into())
                 };
                 slide.elements.push(SlideElement {
-                    starter: None,
-                    title: false,
+                    binding: None,
+                    starter: if layer == master {
+                        None
+                    } else {
+                        match n.a("class") {
+                            "title" => Some(crate::edit::Starter::Title),
+                            "subtitle" => Some(crate::edit::Starter::Subtitle),
+                            "outline" | "object" | "graphic" | "table" => {
+                                Some(crate::edit::Starter::Body(1))
+                            }
+                            _ => None,
+                        }
+                    },
+                    title: layer != master && n.a("class") == "title",
                     regions: if matches!(kind, ElementKind::Image { .. }) {
                         regions(n, bounds, search_room, &self.parts, &mut search_budget)
                     } else {

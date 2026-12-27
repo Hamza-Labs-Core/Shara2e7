@@ -372,6 +372,7 @@ impl DeckSession {
             regions: Default::default(),
             odp_node: None,
             keep_look: false,
+            binding: None,
             starter: None,
             appearance: Default::default(),
             connector: Some(connector),
