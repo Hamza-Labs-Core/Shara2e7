@@ -49,6 +49,7 @@ mod reuse;
 mod saving;
 mod shapes;
 mod slide_pictures;
+mod special;
 mod spelling;
 mod text_box;
 mod unsaved_copy;
@@ -1553,6 +1554,7 @@ fn editor_internal(
         }};
     }
     charts::install(&ui, &state);
+    special::install(&ui, &state);
     masters::install(&ui, &state);
     let layouts = state.clone();
     let weak = ui.as_weak();

@@ -181,7 +181,7 @@ impl EditableSlide {
     }
 
     /// Drop groups with a single object left in them.
-    fn tidy_groups(&mut self) {
+    pub(super) fn tidy_groups(&mut self) {
         let alone = |elements: &[SlideElement]| {
             elements.iter().find_map(|el| {
                 (0..el.groups.len()).find_map(|depth| {

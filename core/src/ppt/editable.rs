@@ -566,8 +566,21 @@ pub(super) fn paragraphs(
                 tabs: paragraph::tabs(&props),
                 runs: p
                     .children()
-                    .filter(|r| matches!(r.tag(), "r" | "fld" | "br"))
+                    .filter(|r| {
+                        matches!(r.tag(), "r" | "fld" | "br") || crate::equation::math(*r).is_some()
+                    })
                     .map(|r| {
+                        if let Some(math) = crate::equation::math(r) {
+                            let mut run = empty.clone();
+                            run.origin = origin(r);
+                            run.origin.math = Some(crate::equation::rtl(math, rtl));
+                            run.text = crate::equation::linear(math);
+                            let props = math.find("rPr");
+                            run.font_size =
+                                (props.num("sz", run.font_size * 100.) / 100.).clamp(4., 400.);
+                            run.color = paint_of(theme, props).unwrap_or(run.color);
+                            return run;
+                        }
                         let mut pr = Vec::with_capacity(1 + defaults.len());
                         pr.push(r.child("rPr"));
                         pr.extend_from_slice(&defaults);
@@ -1141,6 +1154,7 @@ impl PptxSource {
                 (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
+                ink: None,
                 hyperlink: None,
                 title: chain
                     .iter()

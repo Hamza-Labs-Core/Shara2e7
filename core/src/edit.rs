@@ -31,6 +31,8 @@ pub use layout_size::{Hyperlink, ResizeMode};
 mod fragment;
 mod grid;
 mod guides;
+pub(crate) mod ink;
+pub use ink::InkStroke;
 mod layouts;
 pub use crate::keep::design::{DesignEdit, DesignObject, MasterDesign};
 pub use comments::{Comment, Message};
@@ -185,18 +187,19 @@ pub struct TextFont {
 
 /// Where text was in the file it was opened from, so that what the editor has
 /// no tools for stays with it. New text has none. It is no part of what a
-/// person sees. Only the live field kind matters when comparing text.
+/// person sees. Field kinds and math direction matter when comparing text.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Source {
     at: Option<u32>,
     /// It was a field, as the number of the slide, that fills itself in.
     field: bool,
+    pub(crate) math: Option<bool>,
     pub(crate) live: Option<footer::Field>,
 }
 
 impl PartialEq for Source {
     fn eq(&self, other: &Self) -> bool {
-        self.live == other.live
+        self.live == other.live && self.math == other.math
     }
 }
 
@@ -205,6 +208,7 @@ impl Source {
         Self {
             at: u32::try_from(at).ok(),
             field: false,
+            math: None,
             live: None,
         }
     }
@@ -220,6 +224,7 @@ impl Source {
     pub(crate) fn as_text(self) -> Self {
         Self {
             field: false,
+            math: None,
             live: None,
             ..self
         }
@@ -1133,6 +1138,7 @@ pub struct SlideElement {
     // Same order as groups. Members share each group's immutable information.
     pub(crate) group_info: Vec<Arc<ObjectInfo>>,
     pub kind: ElementKind,
+    pub(crate) ink: Option<Arc<[InkStroke]>>,
     pub(crate) origin: Origin<ElementOrigin>,
     /// Colours and fonts by name are those of the presentation it comes from.
     pub(crate) keep_look: bool,
@@ -1143,10 +1149,41 @@ pub struct SlideElement {
 }
 
 impl SlideElement {
+    fn fresh(bounds: Box2, kind: ElementKind) -> Self {
+        SlideElement {
+            hyperlink: None,
+            title: false,
+            footer: None,
+            id: 0,
+            bounds,
+            rotation_deg: 0.,
+            flip: Flip::default(),
+            text_frame: TextFrame::default(),
+            groups: vec![],
+            info: Default::default(),
+            group_info: vec![],
+            kind,
+            origin: Origin::default(),
+            regions: Default::default(),
+            ink: None,
+            clip: None,
+            odp_node: None,
+            keep_look: false,
+            binding: None,
+            starter: None,
+            appearance: Default::default(),
+            connector: None,
+        }
+    }
+
     /// Preserved details without editing tools. Position and supported text
     /// remain independent of the original outline or effects.
     pub fn read_only_content(&self) -> impl Iterator<Item = KeptKind> {
         let object = match self.kind {
+            ElementKind::Kept {
+                what: KeptKind::Ink,
+                ..
+            } if self.ink.is_some() => None,
             ElementKind::Kept {
                 what: KeptKind::Connector,
                 ..
@@ -1319,6 +1356,11 @@ impl EditableSlide {
                 .map(|(i, el)| {
                     64 + el.groups.len() * 16
                         + el.kind.approx_snapshot_bytes()
+                        + el.ink
+                            .iter()
+                            .flat_map(|strokes| strokes.iter())
+                            .map(|s| 32 + s.points.len() * 8)
+                            .sum::<usize>()
                         + el.appearance.snapshot_bytes()
                         + el.metadata_bytes(self.elements[..i].last())
                 })
@@ -2366,32 +2408,7 @@ impl DeckSession {
         bounds: Box2,
         kind: ElementKind,
     ) -> Result<u64> {
-        self.add(
-            slide_index,
-            SlideElement {
-                hyperlink: None,
-                title: false,
-                footer: None,
-                id: 0,
-                bounds,
-                rotation_deg: 0.,
-                flip: Flip::default(),
-                text_frame: TextFrame::default(),
-                groups: vec![],
-                info: Default::default(),
-                group_info: vec![],
-                kind,
-                origin: Origin::default(),
-                regions: Default::default(),
-                clip: None,
-                odp_node: None,
-                keep_look: false,
-                binding: None,
-                starter: None,
-                appearance: Default::default(),
-                connector: None,
-            },
-        )
+        self.add(slide_index, SlideElement::fresh(bounds, kind))
     }
 
     fn add(&mut self, slide_index: usize, mut el: SlideElement) -> Result<u64> {
@@ -2410,7 +2427,7 @@ impl DeckSession {
                 }
             }
             ElementKind::Kept { .. } => ensure!(
-                known || el.connector.is_some(),
+                known || el.connector.is_some() || el.ink.is_some(),
                 "not an object of a presentation"
             ),
             ElementKind::Shape {
@@ -2885,6 +2902,7 @@ impl DeckSession {
             group_info: vec![],
             origin: Origin::default(),
             regions: Default::default(),
+            ink: None,
             clip: None,
             odp_node: None,
             keep_look: false,

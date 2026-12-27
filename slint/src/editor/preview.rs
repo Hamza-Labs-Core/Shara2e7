@@ -867,9 +867,14 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
             return false;
         };
-        if !active.borrow().as_ref().is_some_and(|s| s.tools.browsing())
-            && ui.invoke_media_event(key.clone(), 0., 0.)
-        {
+        let (browsing, drawing) = active.borrow().as_ref().map_or_else(Default::default, |s| {
+            (s.tools.browsing(), s.tools.drawing())
+        });
+        // T picks the next clip, but belongs to the ink with a pen in hand.
+        // The button always means the ink.
+        let ink = key == "ink-shape" || (drawing && key.eq_ignore_ascii_case("t"));
+        let key = if ink { "t".into() } else { key };
+        if !browsing && !ink && ui.invoke_media_event(key.clone(), 0., 0.) {
             return true;
         }
         active

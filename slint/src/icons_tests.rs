@@ -482,6 +482,14 @@ fn ribbon_preserves_quick_commands() {
         (143, "Text language: English (UK)"),
         (144, "Text language: Arabic"),
         (145, "Check or skip the spelling of the selected text"),
+        (970, "Save embedded file…"),
+        (971, "Insert symbol…"),
+        (972, "Insert or edit equation…"),
+        (973, "Pen"),
+        (974, "Highlighter"),
+        (975, "Stroke eraser"),
+        (976, "Point eraser"),
+        (977, "Ink to shape"),
         (49, "About Shara2e7"),
         (921, "Normal"),
         (922, "Slide Sorter"),
@@ -503,7 +511,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 243);
+        assert_eq!(after.len(), 251);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

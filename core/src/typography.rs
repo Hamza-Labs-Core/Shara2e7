@@ -91,6 +91,7 @@ pub struct Paragraph {
     /// The lines and the colour behind each of the spans.
     #[doc(hidden)]
     pub marks: Vec<Marks>,
+    pub(crate) equations: HashMap<usize, Arc<crate::equation::Equation>>,
 }
 /// What is drawn with the letters of a text besides them.
 #[doc(hidden)]
@@ -136,8 +137,15 @@ impl Paragraph {
             spans: vec![],
             colors: vec![],
             marks: vec![],
+            equations: Default::default(),
         }
     }
+    /// Screen-reader descriptions of inline math in logical reading order.
+    pub fn equation_descriptions(&self, arabic: bool) -> impl Iterator<Item = &str> {
+        (0..self.spans.len())
+            .filter_map(move |i| self.equations.get(&i).map(|eq| eq.speech(arabic)))
+    }
+
     /// Add text. The parts of one run of the file have its number in `run`, so
     /// that marks for the direction work across them; 0 is a run by itself.
     pub fn push(&mut self, s: &str, font: Font, size: f32, color: Color, run: u32) {
@@ -173,7 +181,12 @@ impl Paragraph {
         }
     }
 }
-struct Pen<'a>(&'a mut PathBuilder, f32, f32, f32);
+pub(crate) struct Pen<'a>(
+    pub(crate) &'a mut PathBuilder,
+    pub(crate) f32,
+    pub(crate) f32,
+    pub(crate) f32,
+);
 impl OutlineBuilder for Pen<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.0.move_to(self.1 + x * self.3, self.2 - y * self.3)
@@ -992,6 +1005,20 @@ pub(crate) fn lay_out(
                 line.metrics.descent,
                 line.metrics.line_gap,
             );
+            // Nosos caps inline objects at 4096 px. Account for any wider formula here.
+            let mut shift = 0.;
+            for g in &mut line.glyphs {
+                g.x += shift;
+                let span = body_span_offset + g.span.unwrap_or(0);
+                if let Some(eq) = p.equations.get(&span) {
+                    let up = eq.axis + g.size * 0.25;
+                    ascent = ascent.max(up);
+                    descent = descent.max(eq.height - up);
+                    shift += eq.width - g.advance;
+                    g.advance = eq.width;
+                }
+            }
+            line.width += shift;
             if first && let Some((bl, _, _)) = &bullet_shaped {
                 ascent = ascent.max(bl.metrics.ascent);
                 descent = descent.max(bl.metrics.descent);
@@ -1150,6 +1177,16 @@ pub(crate) fn lay_out(
             end += run.len();
             let span = run[0].span;
             let color_idx = placed.span_offset + span.unwrap_or(0);
+            if let Some(eq) = paragraph.equations.get(&color_idx) {
+                eq.draw(
+                    &mut s.page.items,
+                    placed.x + run[0].x,
+                    b.y + dy + placed.y,
+                    run[0].size,
+                    paragraph.colors[color_idx],
+                );
+                continue;
+            }
             let marks = paras[placed.para].marks.get(color_idx);
             let raised = marks.map_or(0., |marks| marks.raised);
             let mut pb = PathBuilder::new();

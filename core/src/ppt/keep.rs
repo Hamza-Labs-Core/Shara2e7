@@ -435,7 +435,19 @@ impl<'a> Reader<'a, '_> {
             .0
             .into_iter()
             .find_map(|shape| crate::edit::footer::Slot::read(ph(shape).a("type")));
+        let ink = if matches!(
+            kind,
+            ElementKind::Kept {
+                what: KeptKind::Ink,
+                ..
+            }
+        ) {
+            read_ink(n.find("contentPart"), self.rels, self.parts, self.search)
+        } else {
+            None
+        };
         self.elements.push(SlideElement {
+            ink,
             hyperlink: None,
             title: chain
                 .0
@@ -577,11 +589,18 @@ impl<'a> Reader<'a, '_> {
     fn kind(
         &self,
         n: N<'a>,
-        (chain, style): ([N<'a>; 3], N<'a>),
+        (mut chain, style): ([N<'a>; 3], N<'a>),
         media: &mut Media,
         clip: Option<&crate::edit::media::Clip>,
     ) -> Option<ElementKind> {
         let from = Some(n.range().start);
+        let n = if n.tag() == "AlternateContent" && crate::equation::math(n).is_some() {
+            let shape = n.child("Choice").child("sp");
+            chain[0] = shape;
+            shape
+        } else {
+            n
+        };
         match n.tag() {
             "sp" => {
                 let props = chain.map(|n| n.child("spPr"));

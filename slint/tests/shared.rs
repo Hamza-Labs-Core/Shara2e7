@@ -149,13 +149,14 @@ fn settings_and_help_open_from_buttons_keys_menu_and_commands() {
         wait(1);
         assert!(!shows::<SettingsWindow>() && !shows::<HelpWindow>());
         // The suite supplies Settings and Help separately from editor commands.
-        assert_eq!(slint::Model::row_count(&ui.get_palette()), 243);
-        assert_eq!(ui.get_file_command_count(), 18);
+        assert_eq!(slint::Model::row_count(&ui.get_palette()), 251);
+        assert_eq!(ui.get_file_command_count(), 19);
         assert_eq!(ui.invoke_file_command_id(13), 916);
         assert_eq!(ui.invoke_file_command_id(14), 917);
         assert_eq!(ui.invoke_file_command_id(15), 918);
-        assert_eq!(ui.invoke_file_command_id(16), 9200);
-        assert_eq!(ui.invoke_file_command_id(17), 9201);
+        assert_eq!(ui.invoke_file_command_id(16), 970);
+        assert_eq!(ui.invoke_file_command_id(17), 9200);
+        assert_eq!(ui.invoke_file_command_id(18), 9201);
 
         click(&ui, words[0]);
         assert!(shows::<SettingsWindow>(), "the gear, {language:?}");
