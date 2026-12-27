@@ -25,6 +25,10 @@ pub(super) struct PptxSource {
 }
 
 impl PptxSource {
+    pub(super) fn dimensions(&self) -> (f32, f32) {
+        (self.width, self.height)
+    }
+
     pub(super) fn parts(&self) -> &Parts {
         &self.parts
     }
@@ -188,6 +192,8 @@ impl PptxSource {
                     continue;
                 }
                 let ctx = ContextP {
+                    position,
+                    count: self.slides.len(),
                     number: self.first_number + position as i64,
                     targets: &self.targets,
                     table_styles: &table_styles,
@@ -597,6 +603,8 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget, theme: &Theme) 
 }
 
 struct ContextP<'a> {
+    position: usize,
+    count: usize,
     number: i64,
     targets: &'a HashMap<String, usize>,
     table_styles: &'a HashMap<&'a str, N<'a>>,
@@ -729,6 +737,19 @@ impl ContextP<'_> {
         for link in n.descendants().filter(|v| v.tag() == "hlinkClick") {
             budget.spend(256)?;
             let action = link.a("action");
+            if let Some(jump) = action.strip_prefix("ppaction://hlinkshowjump?jump=") {
+                let index = match jump {
+                    "firstslide" => Some(0),
+                    "lastslide" => self.count.checked_sub(1),
+                    "nextslide" => self.position.checked_add(1),
+                    "previousslide" => self.position.checked_sub(1),
+                    _ => None,
+                };
+                if let Some(to) = index.filter(|i| *i < self.count) {
+                    s.jumps.push((b, to));
+                }
+                continue;
+            }
             if crate::custom_show_id(action).is_some() {
                 budget.spend(action.len())?;
                 s.page.links.push((b, action.to_owned()));

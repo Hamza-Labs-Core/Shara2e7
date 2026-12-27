@@ -63,7 +63,7 @@ If saving would replace an original PowerPoint slide with its picture, Shara2e7 
 
 ## Follow a link
 
-- While you edit, hold <kbd>Ctrl</kbd> and click the link. This works on a slide you have not changed since you opened the file.
+- While you edit, hold <kbd>Ctrl</kbd> and click the link.
 - In a presentation that is open for reading only, click the link.
 
 A web or mail link opens only after you check the address and click **Open in browser**. A link to another slide goes to that slide.

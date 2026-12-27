@@ -20,6 +20,9 @@ fn direction(rtl: bool) -> &'static str {
 
 #[derive(Default)]
 struct Writer {
+    destinations: std::collections::HashMap<u64, String>,
+    pages: Vec<String>,
+    index: usize,
     styles: String,
     resources: String,
     // All slides in a session keep their image Arcs alive throughout export.
@@ -33,6 +36,19 @@ struct Writer {
 }
 
 impl Writer {
+    fn href(&self, link: Option<&crate::edit::Hyperlink>) -> Option<String> {
+        use crate::edit::Hyperlink::*;
+        let name = match link? {
+            External(value) => return Some(escape(value)),
+            Slide(id) => self.destinations.get(id)?,
+            First => self.pages.first()?,
+            Last => self.pages.last()?,
+            Next => self.pages.get(self.index + 1)?,
+            Previous => self.pages.get(self.index.checked_sub(1)?)?,
+            Removed => return None,
+        };
+        Some(format!("#{}", escape(name)))
+    }
     fn background(&mut self, slide: &EditableSlide) -> Result<String> {
         use crate::edit::{Background, PictureMode};
         let name = format!("{}bg{}", self.prefix, slide.id);
@@ -259,11 +275,25 @@ impl Writer {
                     .replace('\t', "<text:tab/>")
                     .replace('\n', "<text:line-break/>")
                     .replace("  ", "<text:s text:c=\"2\"/>");
-                write!(
-                    out,
-                    r#"<text:span text:style-name="{style}">{text}</text:span>"#
-                )
-                .unwrap();
+                let text = match r.origin.live {
+                    Some(crate::edit::footer::Field::Number) => {
+                        format!("<text:page-number>{text}</text:page-number>")
+                    }
+                    Some(crate::edit::footer::Field::Date(_)) => {
+                        format!("<text:date>{text}</text:date>")
+                    }
+                    None => text,
+                };
+                let span = format!(r#"<text:span text:style-name="{style}">{text}</text:span>"#);
+                if let Some(href) = self.href(r.hyperlink.as_ref()) {
+                    write!(
+                        out,
+                        r#"<text:a xlink:type="simple" xlink:href="{href}">{span}</text:a>"#
+                    )
+                    .unwrap();
+                } else {
+                    out.push_str(&span);
+                }
             }
             out.push_str("</text:p>");
         }
@@ -653,6 +683,16 @@ pub fn write_odp_bytes(
     let designs = designs::export(deck, &mut writer)?;
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
+        let name = baseline
+            .iter()
+            .position(|old| !deck.designs_edited && old.id == slide.id)
+            .and_then(|i| pages.get(i))
+            .and_then(|p| attr(*p, "name"))
+            .map_or_else(|| format!("Slide {}", index + 1), str::to_owned);
+        writer.destinations.insert(slide.id, name.clone());
+        writer.pages.push(name);
+    }
+    for (index, slide) in deck.slides().iter().enumerate() {
         let old = baseline
             .iter()
             .position(|s| !deck.designs_edited && s.id == slide.id)
@@ -731,6 +771,7 @@ pub fn write_odp_bytes(
             .map_or_else(|| format!("Slide {}", index + 1), escape);
         let visible = if slide.hidden { "hidden" } else { "visible" };
         write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}"{layout_ref} draw:style-name="{style}" presentation:visibility="{visible}">"#,escape(master)).unwrap();
+        writer.index = index;
         let mut skip = 0;
         let mut kept_notes = None;
         if let Some((before, page)) = keep {
@@ -803,7 +844,14 @@ pub fn write_odp_bytes(
             {
                 body.push_str(xml);
             } else if master_changed || old.is_none() || el.odp_node != Some(Object::Master) {
+                let href = writer.href(el.hyperlink.as_ref());
+                if let Some(href) = &href {
+                    write!(body, r#"<draw:a xlink:type="simple" xlink:href="{href}">"#).unwrap();
+                }
                 writer.element(&mut body, el);
+                if href.is_some() {
+                    body.push_str("</draw:a>");
+                }
             }
         }
         if old.is_none_or(|(before, _)| before.comments != slide.comments) {
@@ -882,20 +930,41 @@ pub fn write_odp_bytes(
     }
     // Backgrounds, stroke dashes and markers share the ODF styles section.
     writer.resources.extend(writer.line_resources.into_values());
-    if !writer.resources.is_empty() {
+    if original.is_some() || !writer.resources.is_empty() {
         let source = source_part(&parts, "styles.xml")?;
         let doc = Document::parse(source)?;
         let root = doc.root_element();
         let mut patch = crate::keep::Patch::new(source);
         let resources = writer.resources;
-        if let Some(node) = root.children().find(|n| n.has_tag_name("styles")) {
-            patch.append(node, &resources);
-        } else {
-            patch.insert(
-                root,
-                &["automatic-styles", "master-styles"],
-                &format!("<office:styles {NS}>{resources}</office:styles>"),
-            );
+        for layout in root
+            .descendants()
+            .filter(|n| n.has_tag_name("page-layout-properties"))
+        {
+            for a in layout.attributes() {
+                let value = match a.name() {
+                    "page-width" => length(deck.width()),
+                    "page-height" => length(deck.height()),
+                    "print-orientation" => if deck.width() >= deck.height() {
+                        "landscape"
+                    } else {
+                        "portrait"
+                    }
+                    .to_owned(),
+                    _ => continue,
+                };
+                patch.replace(a.range_value(), value);
+            }
+        }
+        if !resources.is_empty() {
+            if let Some(node) = root.children().find(|n| n.has_tag_name("styles")) {
+                patch.append(node, &resources);
+            } else {
+                patch.insert(
+                    root,
+                    &["automatic-styles", "master-styles"],
+                    &format!("<office:styles {NS}>{resources}</office:styles>"),
+                );
+            }
         }
         let styles = patch.finish(0..source.len());
         Document::parse(&styles)?;

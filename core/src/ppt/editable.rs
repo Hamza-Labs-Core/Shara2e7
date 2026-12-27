@@ -496,6 +496,7 @@ pub(super) fn paragraphs(
             let mut end = vec![p.child("endParaRPr")];
             end.extend_from_slice(&defaults);
             let empty = TextRun {
+                hyperlink: None,
                 origin: origin(p),
                 font: fonts::names(theme, &end),
                 text: String::new(),
@@ -543,6 +544,7 @@ pub(super) fn paragraphs(
                         pr.push(r.child("rPr"));
                         pr.extend_from_slice(&defaults);
                         TextRun {
+                            hyperlink: None,
                             origin: if r.tag() == "fld" {
                                 origin(r).with_field(r.a("type"))
                             } else {
@@ -1111,6 +1113,7 @@ impl PptxSource {
                 (bounds, rotation_deg) = placement.apply(bounds, rotation_deg, &mut flip);
             }
             slide.elements.push(SlideElement {
+                hyperlink: None,
                 title: chain
                     .iter()
                     .any(|shape| matches!(ph(*shape).a("type"), "title" | "ctrTitle")),

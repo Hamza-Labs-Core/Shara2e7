@@ -15,7 +15,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>←</kbd>, <kbd>↑</kbd>, <kbd>P</kbd> | Previous slide, with nothing selected |
 | <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Next slide, previous slide |
 | <kbd>Home</kbd>, <kbd>End</kbd> | First slide, last slide, with nothing selected |
-| <kbd>Ctrl</kbd> + click | Follow a link on a slide you have not changed |
+| <kbd>Ctrl</kbd> + click | Follow a link |
 | <kbd>F8</kbd> | Open Object name and Alt text in the inspector for the selected object or group |
 | <kbd>Shift</kbd>+<kbd>F8</kbd> | Open Sections for the current slide |
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Select the next object, the previous object |
@@ -86,7 +86,8 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 
 | Keys | Action |
 |---|---|
-| <kbd>Ctrl+K</kbd> | Open the command field |
+| <kbd>Ctrl+K</kbd> | Edit a link on selected words or an object, or open the command field with just a caret or no selection |
+| <kbd>Ctrl+Shift+K</kbd> | Change slide size |
 | <kbd>↑</kbd>, <kbd>↓</kbd> then <kbd>Enter</kbd> | Choose and run a command |
 | <kbd>Esc</kbd> | Close the command field |
 | <kbd>F1</kbd> | Open help |

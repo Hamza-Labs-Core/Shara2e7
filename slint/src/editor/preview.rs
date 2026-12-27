@@ -846,16 +846,36 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
         let Ok(page) = show.slide(show.index) else {
             return false;
         };
-        let links: Vec<_> = page
-            .page
-            .links
-            .iter()
-            .filter_map(|(bounds, url)| Some((bounds, shara2e7_core::custom_show_id(url)?)))
-            .collect();
+        #[derive(Clone, Copy)]
+        enum Action<'a> {
+            Show(u32),
+            Slide(usize),
+            Address(&'a str),
+        }
+        // Pointer hits on ordinary links use the editor's text hit testing.
+        // Keyboard traversal includes them alongside custom shows.
+        let mut links = Vec::new();
+        for (bounds, url) in &page.page.links {
+            if let Some(id) = shara2e7_core::custom_show_id(url) {
+                links.push((bounds, Action::Show(id)));
+            } else if key != 2
+                && !show.settings.kiosk
+                && shara2e7_core::edit::Hyperlink::external(url).is_ok()
+            {
+                links.push((bounds, Action::Address(url)));
+            }
+        }
+        if key != 2 && !show.settings.kiosk {
+            links.extend(
+                page.jumps
+                    .iter()
+                    .map(|(bounds, i)| (bounds, Action::Slide(*i))),
+            );
+        }
         if links.is_empty() {
             return false;
         }
-        let id = match key {
+        let action = match key {
             2 => links
                 .iter()
                 .rev()
@@ -870,24 +890,68 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                     show.selected_action.map_or(0, |i| (i + 1) % n)
                 };
                 show.selected_action = Some(i);
-                let id = links[i].1;
-                let name = show
-                    .deck
-                    .custom_shows()
-                    .into_iter()
-                    .find(|s| s.id == id)
-                    .map_or_else(|| format!("#{id}"), |s| s.name);
-                let label = if ui.get_ui_rtl() {
-                    format!("عرض مخصص · {name} · Enter")
-                } else {
-                    format!("Custom show · {name} · Enter")
+                let rtl = ui.get_ui_rtl();
+                let label = match links[i].1 {
+                    Action::Show(id) => {
+                        let name = show
+                            .deck
+                            .custom_shows()
+                            .into_iter()
+                            .find(|s| s.id == id)
+                            .map_or_else(|| format!("#{id}"), |s| s.name);
+                        if rtl {
+                            format!("عرض مخصص · {name} · Enter")
+                        } else {
+                            format!("Custom show · {name} · Enter")
+                        }
+                    }
+                    Action::Slide(to) => {
+                        if rtl {
+                            format!("الشريحة {} · Enter", to + 1)
+                        } else {
+                            format!("Slide {} · Enter", to + 1)
+                        }
+                    }
+                    Action::Address(url) => format!(
+                        "\u{2066}{}\u{2069} · Enter",
+                        opened::address(url).unwrap_or_else(|| url.to_owned())
+                    ),
                 };
                 win.set_action_label(label.clone().into());
                 ui.set_action_label(label.into());
                 return true;
             }
         };
-        let Some(id) = id else { return false };
+        let id = match action {
+            None => return false,
+            Some(Action::Show(id)) => id,
+            Some(Action::Address(url)) => {
+                let address = opened::preview_address(url, shared.borrow().source.as_deref());
+                if let Some(address) = address {
+                    ui.set_link(address.into());
+                } else {
+                    ui.set_error(
+                        if ui.get_ui_rtl() {
+                            "الملف غير متاح"
+                        } else {
+                            "File unavailable"
+                        }
+                        .into(),
+                    );
+                }
+                return true;
+            }
+            Some(Action::Slide(i)) => {
+                if let Some(pos) = show.order.iter().position(|v| *v == i) {
+                    show.position = pos;
+                    if show.display(&win, &ui, &shared, i as i32).is_err() {
+                        drop(guard);
+                        ui.invoke_end_show();
+                    }
+                }
+                return true;
+            }
+        };
         if let Some(order) = show.deck.custom_order(id).filter(|v| !v.is_empty()) {
             let first = order[0];
             show.order = order;
@@ -996,17 +1060,19 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
                 }
             }
             Some(Target::Slide(i)) => ui.invoke_navigate(i as i32),
-            Some(Target::Link(link)) => match opened::address(&link) {
-                Some(address) => ui.set_link(address.into()),
-                None => ui.set_error(
-                    if ui.get_ui_rtl() {
-                        "لا تفتح شرائح إلا روابط الويب والبريد."
-                    } else {
-                        "Shara2e7 opens only web and mail links."
-                    }
-                    .into(),
-                ),
-            },
+            Some(Target::Link(link)) => {
+                match opened::preview_address(&link, shared.borrow().source.as_deref()) {
+                    Some(address) => ui.set_link(address.into()),
+                    None => ui.set_error(
+                        if ui.get_ui_rtl() {
+                            "الارتباط غير مدعوم أو الملف غير متاح."
+                        } else {
+                            "This link is unsupported or the file is unavailable."
+                        }
+                        .into(),
+                    ),
+                }
+            }
             None => {}
         }
     });

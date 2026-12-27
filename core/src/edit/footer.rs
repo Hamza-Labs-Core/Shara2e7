@@ -6,6 +6,7 @@ use chrono::{Datelike, Local, NaiveDate};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Footers {
     pub number: bool,
+    pub include_time: bool,
     /// None hides the date. An empty string selects automatic updates.
     pub date: Option<String>,
     pub footer: Option<String>,
@@ -228,6 +229,10 @@ impl DeckSession {
             match slot {
                 Slot::Number => result.number = true,
                 Slot::Date => {
+                    result.include_time = paragraphs
+                        .iter()
+                        .flat_map(|p| &p.runs)
+                        .any(|r| matches!(r.origin.live, Some(Field::Date(8..=13))));
                     result.date = Some(
                         if paragraphs
                             .iter()
@@ -295,7 +300,9 @@ impl DeckSession {
                     };
                     let field = match slot {
                         Slot::Number => Some(Field::Number),
-                        Slot::Date if value.is_empty() => Some(Field::Date(1)),
+                        Slot::Date if value.is_empty() => {
+                            Some(Field::Date(if settings.include_time { 8 } else { 1 }))
+                        }
                         _ => None,
                     };
                     let mut p = TextParagraph::plain(
@@ -319,7 +326,10 @@ impl DeckSession {
                     if let Some(el) = elements.iter_mut().find(|el| el.footer == Some(slot))
                         && let ElementKind::Shape { paragraphs, .. } = &mut el.kind
                     {
-                        if old == show && paragraphs.first().is_some_and(|p| p.rtl == rtl) {
+                        if old == show
+                            && (slot != Slot::Date || current.include_time == settings.include_time)
+                            && paragraphs.first().is_some_and(|p| p.rtl == rtl)
+                        {
                             continue;
                         }
                         if let Some(run) = paragraphs.first().and_then(|p| p.runs.first()) {

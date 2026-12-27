@@ -121,6 +121,7 @@ pub(super) fn write<'a>(
     in_place: bool,
     default_layout: &str,
     package: &mut Package<'a>,
+    names: &[(String, bool)],
 ) -> Result<()> {
     ensure!(
         slide.body_text_bytes() <= crate::edit::MAX_SLIDE_BODY_TEXT_BYTES,
@@ -245,6 +246,7 @@ pub(super) fn write<'a>(
         comments::renew(doc.root_element(), path, &mut patch);
         patch.finish(0..xml.len())
     };
+    let xml = writer.hyperlinks(xml, names)?;
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
@@ -356,7 +358,246 @@ fn clean(
     Ok((patch.finish(0..xml.len()), lost))
 }
 
+use crate::edit::Hyperlink;
+
+pub(crate) fn read_links(parts: &Parts, slides: &mut [EditableSlide]) -> Result<()> {
+    let pres = super::parse(parts, super::PRESENTATION)?;
+    let skip = matches!(
+        pres.root_element().a("showSpecialPlsOnTitleSld"),
+        "0" | "false"
+    );
+    let targets: HashMap<_, _> = slides
+        .iter()
+        .filter_map(|s| Some((s.origin.get()?.path.clone(), s.id)))
+        .collect();
+    for slide in slides {
+        slide.skip_title = skip;
+        let Some(o) = slide.origin.get() else {
+            continue;
+        };
+        let doc = super::parse(parts, &o.path)?;
+        let rels: HashMap<_, _> = relations(parts, &o.path)?
+            .into_iter()
+            .map(|r| (r.id.clone(), r))
+            .collect();
+        let read = |n: N| -> Option<Hyperlink> {
+            let click = n.child("hlinkClick");
+            if !click.is_element() {
+                return None;
+            }
+            if let Some(jump) = click
+                .a("action")
+                .strip_prefix("ppaction://hlinkshowjump?jump=")
+            {
+                return match jump {
+                    "firstslide" => Some(Hyperlink::First),
+                    "lastslide" => Some(Hyperlink::Last),
+                    "nextslide" => Some(Hyperlink::Next),
+                    "previousslide" => Some(Hyperlink::Previous),
+                    _ => None,
+                };
+            }
+            let r = rels.get(click.a("id"))?;
+            if r.external {
+                Hyperlink::external(&r.target).ok()
+            } else {
+                targets.get(r.part.as_ref()?).copied().map(Hyperlink::Slide)
+            }
+        };
+        let nodes: HashMap<_, _> = doc
+            .descendants()
+            .filter(Node::is_element)
+            .map(|n| (n.range().start, n))
+            .collect();
+        for el in &mut slide.elements {
+            let Some(origin) = el.origin.get() else {
+                continue;
+            };
+            let Some(n) = nodes.get(&origin.range.start) else {
+                continue;
+            };
+            el.hyperlink = read(n.find("cNvPr"));
+            if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
+                for r in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+                    if let Some(at) = r.origin.at()
+                        && let Some(node) = nodes.get(&(origin.range.start + at as usize))
+                    {
+                        r.hyperlink = read(node.child("rPr"));
+                    }
+                }
+                // Preserve the unedited XML fast path, including unsupported styles.
+                if let Some(original) = el.origin.0.as_mut().and_then(std::sync::Arc::get_mut)
+                    && let ElementKind::Shape {
+                        paragraphs: old, ..
+                    } = &mut original.kind
+                {
+                    for (was, now) in old
+                        .iter_mut()
+                        .flat_map(|p| &mut p.runs)
+                        .zip(paragraphs.iter().flat_map(|p| &p.runs))
+                    {
+                        was.hyperlink.clone_from(&now.hyperlink);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<'a> Writer<'a, '_> {
+    fn hyperlinks(&mut self, xml: String, names: &[(String, bool)]) -> Result<String> {
+        let mut objects = HashMap::new();
+        for el in &self.slide.elements {
+            let runs = match &el.kind {
+                ElementKind::Shape { paragraphs, .. } => paragraphs
+                    .iter()
+                    .flat_map(|p| {
+                        let breaks = crate::write::breaks_fit(p);
+                        p.runs.iter().flat_map(move |r| {
+                            let count = if breaks && r.origin.live.is_none() {
+                                r.text.split('\n').filter(|line| !line.is_empty()).count()
+                            } else {
+                                usize::from(!r.text.is_empty())
+                            };
+                            std::iter::repeat_n(r, count)
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+                _ => vec![],
+            };
+            if el.hyperlink.is_none() && runs.iter().all(|r| r.hyperlink.is_none()) {
+                continue;
+            }
+            if let Some(id) = self
+                .numbers
+                .get(&el.id)
+                .cloned()
+                .or_else(|| el.origin.get().map(|o| o.number.clone()))
+            {
+                objects.insert(
+                    id,
+                    (
+                        el.hyperlink.clone(),
+                        runs.into_iter()
+                            .map(|r| r.hyperlink.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                );
+            }
+        }
+        if objects.is_empty() {
+            return Ok(xml);
+        }
+        let doc = parse_text(&xml)?;
+        let mut patch = Patch::new(&xml);
+        let mut apply = |node: N, target: &Hyperlink, run: bool| {
+            let pr = if run { node.child("rPr") } else { node };
+            let old = pr.child("hlinkClick");
+            let (id, action) = match target {
+                Hyperlink::External(url) => {
+                    if Hyperlink::external(url).is_err() {
+                        return;
+                    }
+                    let id = if let Some(rel) = self.rels.iter().find(|r| {
+                        r.external && r.target == url.as_ref() && role(&r.kind) == "hyperlink"
+                    }) {
+                        rel.id.clone()
+                    } else {
+                        let id = format!("rId{}", self.next_rel);
+                        self.next_rel += 1;
+                        self.rels.push(Rel {
+                            id: id.clone(),
+                            kind: super::package::office("hyperlink"),
+                            target: url.to_string(),
+                            external: true,
+                            part: None,
+                        });
+                        id
+                    };
+                    (id, String::new())
+                }
+                Hyperlink::Slide(id) => {
+                    let Some(index) = self.session.slides().iter().position(|s| s.id == *id) else {
+                        if old.is_element() {
+                            patch.remove(old)
+                        }
+                        return;
+                    };
+                    (
+                        self.relate("slide", names[index].0.clone()),
+                        "ppaction://hlinksldjump".into(),
+                    )
+                }
+                Hyperlink::Removed => {
+                    if old.is_element() {
+                        patch.remove(old)
+                    }
+                    return;
+                }
+                jump => {
+                    let what = match jump {
+                        Hyperlink::Next => "nextslide",
+                        Hyperlink::Previous => "previousslide",
+                        Hyperlink::First => "firstslide",
+                        _ => "lastslide",
+                    };
+                    (
+                        String::new(),
+                        format!("ppaction://hlinkshowjump?jump={what}"),
+                    )
+                }
+            };
+            if old.is_element() && old.a("id") == id && old.a("action") == action {
+                return;
+            }
+            let action = if action.is_empty() {
+                String::new()
+            } else {
+                format!(r#" action="{action}""#)
+            };
+            let tag = format!(
+                r#"<a:hlinkClick xmlns:a="{NS_A}" xmlns:r="{NS_R}" r:id="{}"{action}/>"#,
+                escape(&id)
+            );
+            if old.is_element() {
+                patch.replace(old.range(), tag)
+            } else if pr.is_element() {
+                patch.insert(pr, &["hlinkMouseOver", "hlinkHover", "rtl", "extLst"], &tag)
+            } else {
+                patch.insert(
+                    node,
+                    &["t"],
+                    &format!(r#"<a:rPr xmlns:a="{NS_A}">{tag}</a:rPr>"#),
+                )
+            }
+        };
+        for nv in doc.descendants().filter(|n| n.tag() == "cNvPr") {
+            let Some((shape, runs)) = objects.get(plain(nv, "id")) else {
+                continue;
+            };
+            if let Some(target) = shape {
+                apply(nv, target, false)
+            }
+            if let Some(obj) = nv.parent().and_then(|n| n.parent()) {
+                for (node, target) in obj
+                    .child("txBody")
+                    .descendants()
+                    .filter(|n| {
+                        matches!(n.tag(), "r" | "fld")
+                            && !n.child("t").text().unwrap_or_default().is_empty()
+                    })
+                    .zip(runs)
+                {
+                    if let Some(target) = target {
+                        apply(node, target, true)
+                    }
+                }
+            }
+        }
+        Ok(patch.finish(0..xml.len()))
+    }
+
     /// Tie connectors to the copies that came with them: of several copies of
     /// an object, the one that came nearest to the connector.
     fn tie(&self, mut xml: String) -> String {
