@@ -262,6 +262,16 @@ fn the_picture_controls_have_names_in_both_languages() {
     let ui = window(Memory::default());
     ui.set_more_open(true);
     assert!(ui.invoke_use_picture(text(&dir.picture("a.png", 200, 100)), false));
+    let check = |rtl: bool, names: &[&str]| {
+        ui.set_ui_rtl(rtl);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        for &name in names {
+            assert!(
+                ElementHandle::find_by_accessible_label(&ui, name).any(|e| e.size().width > 0.),
+                "nothing is named {name:?}"
+            );
+        }
+    };
     for (rtl, names) in [
         (
             false,
@@ -274,7 +284,6 @@ fn the_picture_controls_have_names_in_both_languages() {
                 "Bring forward",
                 "Send backward",
                 "Crop left",
-                "Picture description",
             ],
         ),
         (
@@ -288,19 +297,16 @@ fn the_picture_controls_have_names_in_both_languages() {
                 "تقديم خطوة",
                 "تأخير خطوة",
                 "اقتصاص اليسار",
-                "وصف الصورة",
             ],
         ),
     ] {
-        ui.set_ui_rtl(rtl);
-        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
-        for name in names {
-            assert!(
-                ElementHandle::find_by_accessible_label(&ui, name).any(|e| e.size().width > 0.),
-                "nothing is named {name:?}"
-            );
-        }
+        check(rtl, &names);
     }
+    // F8 scrolls the accessibility fields into view below the picture controls.
+    ui.invoke_focus_canvas();
+    press(&ui, &[Key::F8.into()]);
+    check(false, &["Object name", "Alt text", "Mark as decorative"]);
+    check(true, &["اسم العنصر", "النص البديل", "وضع علامة كزخرفة"]);
 }
 
 #[test]
