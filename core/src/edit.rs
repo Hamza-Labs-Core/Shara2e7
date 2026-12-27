@@ -40,6 +40,8 @@ mod notes;
 mod outline;
 pub use notes::{NoteFormat, NoteLine, NoteRun};
 pub use outline::OutlineEdit;
+mod zoom;
+pub use zoom::{Zoom, ZoomKind};
 mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
@@ -1294,6 +1296,13 @@ impl EditableSlide {
     fn approx_snapshot_bytes(&self) -> usize {
         64 + self.notes.len()
             + std::mem::size_of_val(self.motion.effects.as_slice())
+            + self
+                .motion
+                .effects
+                .iter()
+                .map(|e| e.path.len())
+                .sum::<usize>()
+            + std::mem::size_of_val(self.motion.zooms.as_slice())
             + match &self.background_fill {
                 Some(Background::Linear { stops, .. }) => std::mem::size_of_val(stops.as_slice()),
                 _ => 0,
@@ -1695,6 +1704,16 @@ impl DeckSession {
         }
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
             crate::keep::read_links(parts, &mut session.slides)?;
+            let ids: Vec<_> = session.slides.iter().map(|s| s.id).collect();
+            for slide in &mut session.slides {
+                slide.motion.zooms.retain_mut(|zoom| {
+                    let Some(id) = ids.get(zoom.destination as usize) else {
+                        return false;
+                    };
+                    zoom.destination = *id;
+                    true
+                });
+            }
             session.sections = Arc::new(Sections::read(parts, &session.slides));
             session.guides = crate::keep::guides(parts);
             session.show = crate::keep::show::read(parts);
@@ -2041,11 +2060,7 @@ impl DeckSession {
             el.id = new;
         }
         ready::remap(&mut copy.elements, &ids);
-        for effect in &mut copy.motion.effects {
-            if let Some(id) = ids.get(&effect.target) {
-                effect.target = *id;
-            }
-        }
+        copy.motion.remap(&ids);
         self.renew_groups(&mut copy.elements);
         let insert_at = index + 1;
         self.slides.insert(insert_at, copy);
@@ -2260,13 +2275,41 @@ impl DeckSession {
         }
         Ok(())
     }
+    /// Copy the source sequence as a single undoable edit. A self-trigger
+    /// follows its copy, while a separate button remains the same button.
+    pub fn paint_animations(&mut self, index: usize, from: u64, to: u64) -> Result<()> {
+        let slide = self.slide(index).context("missing slide")?;
+        ensure!(
+            from != to && slide.element(to).is_some(),
+            "select another object"
+        );
+        let mut effects: Vec<_> = slide
+            .motion
+            .effects
+            .iter()
+            .filter(|e| e.on_slide(slide) && e.target != to)
+            .cloned()
+            .collect();
+        let copies: Vec<_> = effects
+            .iter()
+            .filter(|e| e.target == from)
+            .cloned()
+            .map(|mut e| {
+                e.target = to;
+                if e.trigger == Some(from) {
+                    e.trigger = Some(to);
+                }
+                e
+            })
+            .collect();
+        ensure!(!copies.is_empty(), "missing animations");
+        effects.extend(copies);
+        self.set_effects(index, effects)
+    }
     pub fn set_effects(&mut self, index: usize, effects: Vec<Effect>) -> Result<()> {
         let slide = self.slides.get(index).context("missing slide")?;
         ensure!(
-            effects.len() <= 1024
-                && effects
-                    .iter()
-                    .all(|e| e.valid() && slide.elements.iter().any(|el| el.id == e.target)),
+            effects.len() <= 1024 && effects.iter().all(|e| e.valid() && e.on_slide(slide)),
             "invalid animation"
         );
         if slide.motion.effects != effects {

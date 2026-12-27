@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::Buffer;
-use shara2e7_core::edit::{Effect, Motion, Transition};
+use shara2e7_core::edit::{Effect, Motion, Picture, Transition, ZoomKind};
 
 const TIMES: [u32; 5] = [250, 500, 1000, 2000, 3000];
 fn speed(ms: u32) -> i32 {
@@ -11,288 +11,523 @@ fn duration(index: i32) -> u32 {
     TIMES.get(index as usize).copied().unwrap_or(500)
 }
 
+fn strings(values: impl IntoIterator<Item = String>) -> slint::ModelRc<SharedString> {
+    let values: Vec<SharedString> = values.into_iter().map(Into::into).collect();
+    Rc::new(slint::VecModel::from(values)).into()
+}
+fn millis(text: SharedString) -> Result<u32> {
+    let value = text
+        .trim()
+        .chars()
+        .map(western_digit)
+        .collect::<String>()
+        .parse::<u32>()?;
+    ensure!(value <= 60000, "invalid time");
+    Ok(value)
+}
+
+fn load(ui: &EditorWindow, s: &State) {
+    let rtl = ui.get_ui_rtl();
+    let slide = s.current();
+    let t = slide.motion.transition;
+    ui.set_transition_kind(t.kind.into());
+    ui.set_transition_direction(if t.kind == 0 && rtl {
+        1
+    } else {
+        t.direction.into()
+    });
+    ui.set_transition_speed(speed(t.ms));
+    ui.set_effect_length("500".into());
+    ui.set_effect_delay("0".into());
+    ui.set_effect_trigger(0);
+    ui.set_effect_delivery(0);
+    ui.set_effect_kind(0);
+    ui.set_effect_phase(0);
+    ui.set_effect_start(0);
+    ui.set_effect_path("M 0 0".into());
+    let objects: Vec<_> = slide
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, el)| {
+            let name = el.object_name();
+            if rtl {
+                format!("العنصر {} · {name}", i + 1)
+            } else {
+                format!("Object {} · {name}", i + 1)
+            }
+        })
+        .collect();
+    ui.set_motion_objects(strings(objects.clone()));
+    let none = if rtl {
+        "بدون مشغّل"
+    } else {
+        "No trigger"
+    };
+    ui.set_trigger_objects(strings(std::iter::once(none.into()).chain(objects)));
+    ui.set_paint_target(
+        slide
+            .elements
+            .iter()
+            .position(|el| Some(el.id) == s.selected)
+            .unwrap_or(0) as i32,
+    );
+    ui.set_zoom_member(0);
+    let members = slide
+        .motion
+        .zooms
+        .iter()
+        .filter(|z| Some(z.object) == s.selected)
+        .filter_map(|z| z.member);
+    ui.set_zoom_members(strings(members.map(|member| {
+        let n = member + 1;
+        if rtl {
+            format!("صورة الملخص {n}")
+        } else {
+            format!("Summary tile {n}")
+        }
+    })));
+    load_zoom(ui, s);
+}
+
+fn load_zoom(ui: &EditorWindow, s: &State) {
+    let rtl = ui.get_ui_rtl();
+    let zoom = s
+        .current()
+        .motion
+        .zooms
+        .iter()
+        .filter(|z| Some(z.object) == s.selected)
+        .nth(ui.get_zoom_member().max(0) as usize);
+    ui.set_has_zoom(zoom.is_some());
+    ui.set_zoom_kind(match zoom.map(|z| z.kind) {
+        Some(ZoomKind::Section) => 1,
+        Some(ZoomKind::Summary) => 2,
+        _ => 0,
+    });
+    ui.set_zoom_return(zoom.is_none_or(|z| z.return_to_parent));
+    let destination = zoom
+        .and_then(|z| {
+            s.deck
+                .slides()
+                .iter()
+                .position(|slide| slide.id == z.destination)
+        })
+        .unwrap_or((s.index + 1) % s.deck.slide_count());
+    ui.set_zoom_slide(destination as i32);
+    ui.set_zoom_slides(strings((1..=s.deck.slide_count()).map(|i| {
+        if rtl {
+            format!("الشريحة {i}")
+        } else {
+            format!("Slide {i}")
+        }
+    })));
+    let sections = s.deck.zoom_sections();
+    ui.set_zoom_section(
+        sections
+            .iter()
+            .position(|(i, _)| *i == destination)
+            .or_else(|| sections.iter().position(|(i, _)| *i != s.index))
+            .unwrap_or(0) as i32,
+    );
+    ui.set_zoom_sections(strings(
+        sections
+            .into_iter()
+            .map(|(i, g)| format!("{} · {}", i + 1, g.name)),
+    ));
+}
+
+fn zoom_edit(ui: &EditorWindow, s: &mut State, cmd: &str) -> Result<()> {
+    let kind = match ui.get_zoom_kind() {
+        1 => ZoomKind::Section,
+        2 => ZoomKind::Summary,
+        _ => ZoomKind::Slide,
+    };
+    let sections = s.deck.zoom_sections();
+    let targets = if cmd == "summary" {
+        sections
+            .into_iter()
+            .map(|(i, _)| i)
+            .filter(|i| *i != s.index)
+            .collect::<Vec<_>>()
+    } else if kind == ZoomKind::Slide {
+        vec![ui.get_zoom_slide() as usize]
+    } else {
+        vec![
+            sections
+                .get(ui.get_zoom_section() as usize)
+                .context("select a section")?
+                .0,
+        ]
+    };
+    ensure!(!targets.is_empty(), "select sections");
+    let object = if cmd == "zoom-edit" {
+        Some(s.selected.context("select zoom")?)
+    } else {
+        None
+    };
+    let index = s.index;
+    let returns = ui.get_zoom_return();
+    if let Some(object) = object
+        && let Some(member) = s
+            .current()
+            .motion
+            .zooms
+            .iter()
+            .filter(|z| z.object == object)
+            .nth(ui.get_zoom_member().max(0) as usize)
+            .and_then(|z| z.member)
+    {
+        ensure!(kind == ZoomKind::Summary, "select a summary section");
+        return s
+            .deck
+            .edit_summary_tile(index, object, member, targets[0], returns);
+    }
+    let count = targets.len();
+    let deck = s.deck.to_deck()?;
+    let rtl = ui.get_ui_rtl();
+    let ids = s.deck.together(|s| {
+        let mut ids = vec![];
+        let columns = (count as f32).sqrt().ceil() as usize;
+        let rows = count.div_ceil(columns);
+        for (slot, to) in targets.into_iter().enumerate() {
+            let page = deck.slide(to).context("missing zoom destination")?;
+            let preview = shara2e7_render::render(&page, 480)?.encode_png()?;
+            let id = s.set_zoom(index, object, kind, to, returns, Picture::read(&preview)?)?;
+            if cmd == "summary" {
+                let size = 0.88 / columns.max(rows) as f32;
+                let x = if rtl {
+                    columns - 1 - slot % columns
+                } else {
+                    slot % columns
+                };
+                let b = Box2::new(
+                    s.width() * (0.06 + x as f32 * size),
+                    s.height() * (0.06 + (slot / columns) as f32 * size),
+                    s.width() * size * 0.94,
+                    s.height() * size * 0.94,
+                );
+                s.resize_element(index, id, b)?;
+            }
+            ids.push(id);
+        }
+        Ok(ids)
+    })?;
+    s.choose(ids);
+    Ok(())
+}
+
+fn timeline(ui: &EditorWindow, s: &State, pos: usize) {
+    let rtl = ui.get_ui_rtl();
+    let slide = s.current();
+    let effects: Vec<_> = slide
+        .motion
+        .effects
+        .iter()
+        .filter(|e| e.on_slide(slide))
+        .collect();
+    let count = effects.len();
+    let pos = pos.min(count.saturating_sub(1));
+    ui.set_effect_index(pos as i32);
+    ui.set_effect_count(count as i32);
+    let ordinal = |id| {
+        slide
+            .elements
+            .iter()
+            .position(|el| el.id == id)
+            .map_or(0, |n| n + 1)
+    };
+    let starts = if rtl {
+        ["عند النقر", "مع السابق", "بعد السابق"]
+    } else {
+        ["On click", "With previous", "After previous"]
+    };
+    let labels: Vec<_> = effects
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let object = ordinal(e.target);
+            let kind = if rtl {
+                ["ظهور", "تلاشي", "طيران", "مسح", "تكبير", "مسار"]
+            } else {
+                ["Appear", "Fade", "Fly", "Wipe", "Zoom", "Path"]
+            };
+            let kind = kind[e.kind as usize];
+            let start = starts[e.start as usize];
+            let trigger = e.trigger.map_or_else(String::new, |id| {
+                if rtl {
+                    format!(" · مشغّل {}", ordinal(id))
+                } else {
+                    format!(" · Trigger {}", ordinal(id))
+                }
+            });
+            if rtl {
+                format!(
+                    "{} · العنصر {object} · {kind} · {start} · {} مللي ث · تأخير {}{trigger}",
+                    i + 1,
+                    e.ms,
+                    e.delay
+                )
+            } else {
+                format!(
+                    "{} · Object {object} · {kind} · {start} · {} ms · Delay {} ms{trigger}",
+                    i + 1,
+                    e.ms,
+                    e.delay
+                )
+            }
+        })
+        .collect();
+    if let Some(e) = effects.get(pos) {
+        ui.set_effect_kind(if e.kind == 5 {
+            5 + Effect::PATHS.iter().position(|p| *p == e.path).unwrap_or(4) as i32
+        } else {
+            e.kind.into()
+        });
+        ui.set_effect_phase(e.phase.into());
+        ui.set_effect_start(e.start.into());
+        ui.set_effect_delivery(e.delivery.into());
+        ui.set_effect_length(e.ms.to_string().into());
+        ui.set_effect_delay(e.delay.to_string().into());
+        ui.set_effect_trigger(e.trigger.map_or(0, ordinal) as i32);
+        if e.kind == 5 {
+            ui.set_effect_path(e.path.as_str().into());
+        }
+    }
+    let status = labels.get(pos).cloned().unwrap_or_else(|| {
+        if rtl {
+            "لا توجد حركات".into()
+        } else {
+            "No animations".into()
+        }
+    });
+    ui.set_motion_status(status.into());
+    ui.set_effect_rows(strings(labels));
+}
+
+fn path_preview(ui: &EditorWindow, s: &State) {
+    let slide = s.current();
+    let el = s.element().ok().or_else(|| {
+        slide
+            .motion
+            .effects
+            .get(ui.get_effect_index() as usize)
+            .and_then(|e| slide.element(e.target))
+    });
+    let (w, h) = (s.deck.width(), s.deck.height());
+    let (x, y) = el.map_or((w / 2., h / 2.), |el| el.bounds.center());
+    ui.set_path_x(x / w);
+    ui.set_path_y(y / h);
+    let path = ui.get_effect_path();
+    let effect = Effect {
+        path: path.to_string(),
+        ..Default::default()
+    };
+    let commands: String = effect
+        .points()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (a, b))| {
+            let cmd = if i == 0 { "M" } else { "L" };
+            format!("{cmd} {} {} ", x + a * w, y + b * h)
+        })
+        .collect();
+    ui.set_path_preview(commands.into());
+}
 pub(super) fn install(ui: &EditorWindow, state: SharedState) {
     if maktab_kit::motion::reduced() {
         ui.set_reduce_motion(true);
     }
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    ui.on_path_point(move |x, y| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_read_only() || ui.get_presenting() || ui.get_update_installing() {
+            return;
+        }
+        let path = ui.get_effect_path();
+        if path.len() < 4050 {
+            ui.set_effect_path(
+                format!(
+                    "{} L {:.5} {:.5} E",
+                    path.trim().trim_end_matches('E').trim(),
+                    x - ui.get_path_x(),
+                    y - ui.get_path_y()
+                )
+                .into(),
+            );
+            path_preview(&ui, &shared.borrow());
+        }
+    });
     let weak = ui.as_weak();
     ui.on_motion_action(move |cmd| {
         let Some(ui) = weak.upgrade() else { return };
         if ui.get_read_only() || ui.get_presenting() || ui.get_update_installing() {
             return;
         }
-        let rtl = ui.get_ui_rtl();
         let mut pos = ui.get_effect_index().max(0) as usize;
         let action = cmd.as_str();
-        if action == "load" {
-            let s = state.borrow();
-            let t = s.current().motion.transition;
-            ui.set_transition_kind(t.kind.into());
-            ui.set_transition_direction(if t.kind == 0 && rtl {
-                1
-            } else {
-                t.direction.into()
-            });
-            ui.set_transition_speed(speed(t.ms));
-            ui.set_effect_speed(1);
-            pos = 0;
-        } else if action == "prev" {
-            pos = pos.saturating_sub(1);
-        } else if action == "next" {
-            pos += 1;
-        } else if !update(&ui, &state, false, |s| {
-            let i = s.index;
-            if matches!(action, "apply" | "all") {
-                return s.deck.set_transition(
-                    i,
-                    Transition {
-                        kind: ui.get_transition_kind() as u8,
-                        direction: ui.get_transition_direction() as u8,
-                        ms: duration(ui.get_transition_speed()),
-                    },
-                    action == "all",
-                );
+        match action {
+            "load" => {
+                load(&ui, &state.borrow());
+                pos = 0;
             }
-            let mut effects = s.current().motion.effects.clone();
-            effects.retain(|e| s.current().elements.iter().any(|el| el.id == e.target));
-            if action != "add" {
-                ensure!(pos < effects.len(), "missing animation");
+            "prev" => pos = pos.saturating_sub(1),
+            "next" => pos += 1,
+            "select" => {}
+            "path" => {
+                path_preview(&ui, &state.borrow());
+                return;
             }
-            match action {
-                "up" if pos > 0 => {
-                    effects.swap(pos, pos - 1);
-                    pos -= 1;
-                }
-                "down" if pos + 1 < effects.len() => {
-                    effects.swap(pos, pos + 1);
-                    pos += 1;
-                }
-                "remove" => {
-                    effects.remove(pos);
-                }
-                "edit" | "add" => {
-                    let target = if action == "add" {
-                        s.selected.context("select an object")?
-                    } else {
-                        effects[pos].target
-                    };
-                    let effect = Effect {
-                        target,
-                        kind: ui.get_effect_kind() as u8,
-                        phase: ui.get_effect_phase() as u8,
-                        start: ui.get_effect_start() as u8,
-                        ms: duration(ui.get_effect_speed()),
-                    };
-                    if action == "add" {
-                        pos = effects.len();
-                        effects.push(effect);
-                    } else {
-                        effects[pos] = effect;
-                    }
-                }
-                _ => return Ok(()),
+            "member" => {
+                load_zoom(&ui, &state.borrow());
+                return;
             }
-            s.deck.set_effects(i, effects)
-        }) {
-            ui.set_motion_status(
-                if rtl {
-                    "حدد عنصراً أولاً"
+            "zoom-add" | "zoom-edit" | "summary" => {
+                if update(&ui, &state, true, |s| zoom_edit(&ui, s, action)) {
+                    load(&ui, &state.borrow());
+                    ui.set_motion_status(
+                        if ui.get_ui_rtl() {
+                            "تم تحديث التكبير"
+                        } else {
+                            "Zoom saved"
+                        }
+                        .into(),
+                    );
                 } else {
-                    "Select an object first"
+                    ui.set_motion_status(
+                        if ui.get_ui_rtl() {
+                            "اختر شريحة أخرى أو أضف قسماً أولاً"
+                        } else {
+                            "Choose a different slide or add a section first"
+                        }
+                        .into(),
+                    );
                 }
-                .into(),
-            );
-            return;
+                return;
+            }
+            _ => {
+                if !update(&ui, &state, false, |s| {
+                    let i = s.index;
+                    if matches!(action, "apply" | "all") {
+                        return s.deck.set_transition(
+                            i,
+                            Transition {
+                                kind: ui.get_transition_kind() as u8,
+                                direction: ui.get_transition_direction() as u8,
+                                ms: duration(ui.get_transition_speed()),
+                            },
+                            action == "all",
+                        );
+                    }
+                    let mut effects = s.current().motion.effects.clone();
+                    effects.retain(|e| e.on_slide(s.current()));
+                    if action != "add" {
+                        ensure!(pos < effects.len(), "missing animation");
+                    }
+                    match action {
+                        "up" | "down" | "drop" => {
+                            let to = match action {
+                                "up" => pos.saturating_sub(1),
+                                "down" => pos + 1,
+                                _ => ui.get_effect_drop().max(0) as usize,
+                            }
+                            .min(effects.len() - 1);
+                            let e = effects.remove(pos);
+                            effects.insert(to, e);
+                            pos = to;
+                        }
+                        "remove" => {
+                            effects.remove(pos);
+                        }
+                        "paint" => {
+                            let from = effects[pos].target;
+                            let to = s
+                                .current()
+                                .elements
+                                .get(ui.get_paint_target() as usize)
+                                .context("target")?
+                                .id;
+                            return s.deck.paint_animations(i, from, to);
+                        }
+                        "edit" | "add" => {
+                            let target = if action == "add" {
+                                s.selected.context("select an object")?
+                            } else {
+                                effects[pos].target
+                            };
+                            let choice = ui.get_effect_kind() as usize;
+                            let path = if choice == 9 {
+                                ui.get_effect_path().to_string()
+                            } else if choice >= 5 {
+                                Effect::PATHS
+                                    .get(choice - 5)
+                                    .context("path preset")?
+                                    .to_string()
+                            } else {
+                                String::new()
+                            };
+                            let trigger = match ui.get_effect_trigger() {
+                                n if n > 0 => Some(
+                                    s.current()
+                                        .elements
+                                        .get(n as usize - 1)
+                                        .context("trigger")?
+                                        .id,
+                                ),
+                                _ => None,
+                            };
+                            let effect = Effect {
+                                target,
+                                kind: choice.min(5) as u8,
+                                phase: if choice >= 5 {
+                                    1
+                                } else {
+                                    ui.get_effect_phase() as u8
+                                },
+                                start: ui.get_effect_start() as u8,
+                                ms: millis(ui.get_effect_length())?,
+                                delay: millis(ui.get_effect_delay())?,
+                                delivery: if choice >= 5 {
+                                    0
+                                } else {
+                                    ui.get_effect_delivery() as u8
+                                },
+                                path,
+                                trigger,
+                            };
+                            if action == "add" {
+                                pos = effects.len();
+                                effects.push(effect);
+                            } else {
+                                effects[pos] = effect;
+                            }
+                        }
+                        _ => return Ok(()),
+                    }
+                    s.deck.set_effects(i, effects)
+                }) {
+                    ui.set_motion_status(
+                        if ui.get_ui_rtl() {
+                            "تحقق من العنصر والوقت والمسار"
+                        } else {
+                            "Check the object, time and path"
+                        }
+                        .into(),
+                    );
+                    return;
+                }
+            }
         }
         let s = state.borrow();
-        let slide = s.current();
-        let effects: Vec<_> = slide
-            .motion
-            .effects
-            .iter()
-            .filter(|e| slide.elements.iter().any(|el| el.id == e.target))
-            .collect();
-        let count = effects.len();
-        pos = pos.min(count.saturating_sub(1));
-        ui.set_effect_index(pos as i32);
-        ui.set_effect_count(count as i32);
-        let label = if let Some(e) = effects.get(pos) {
-            ui.set_effect_kind(e.kind.into());
-            ui.set_effect_phase(e.phase.into());
-            ui.set_effect_start(e.start.into());
-            ui.set_effect_speed(speed(e.ms));
-            let object = slide
-                .elements
-                .iter()
-                .position(|el| el.id == e.target)
-                .unwrap_or(0)
-                + 1;
-            let n = pos + 1;
-            if rtl {
-                format!("الحركة {n} من {count} · العنصر {object}")
-            } else {
-                format!("Animation {n} of {count} · Object {object}")
-            }
-        } else if rtl {
-            "لا توجد حركات".into()
-        } else {
-            "No animations".into()
-        };
-        ui.set_motion_status(label.into());
+        timeline(&ui, &s, pos);
+        path_preview(&ui, &s);
     });
 }
 
-#[derive(Default)]
-pub(super) struct Playback {
-    timeline: Motion,
-    cursor: usize,
-    frame: Option<Buffer>,
-    tween: Option<(Buffer, Transition, Instant)>,
-}
-fn publish(frame: Buffer, ui: &EditorWindow, win: &Audience) {
-    let image = Image::from_rgba8_premultiplied(frame);
-    ui.set_frame(image.clone());
-    win.set_frame(image);
-}
-impl Playback {
-    pub(super) fn begin(
-        &mut self,
-        timeline: Motion,
-        page: &Slide,
-        ui: &EditorWindow,
-    ) -> Result<Image> {
-        self.cursor = 0;
-        self.timeline = timeline;
-        let next = if self.timeline.effects.is_empty() && !self.timeline.hides_posters() {
-            crate::buffer(page, 2048)?
-        } else {
-            crate::buffer(&self.timeline.frame(page, 0), 2048)?
-        };
-        let t = self.timeline.transition;
-        self.tween = None;
-        if !ui.get_reduce_motion() && (1..=4).contains(&t.kind) {
-            let old = self
-                .frame
-                .take()
-                .filter(|b| b.width() == next.width() && b.height() == next.height())
-                .unwrap_or_else(|| Buffer::new(next.width(), next.height()));
-            self.tween = Some((old, t, Instant::now()));
-        }
-        let first = self.tween.as_ref().map_or(&next, |v| &v.0).clone();
-        self.frame = Some(next);
-        Ok(Image::from_rgba8_premultiplied(first))
-    }
-    pub(super) fn step(
-        &mut self,
-        page: &Slide,
-        forward: bool,
-        ui: &EditorWindow,
-        win: &Audience,
-    ) -> bool {
-        let effects = &self.timeline.effects;
-        let from = self.cursor;
-        if forward {
-            if from == effects.len() {
-                return false;
-            }
-            self.cursor += 1;
-            while self.cursor < effects.len() && effects[self.cursor].start == 1 {
-                self.cursor += 1;
-            }
-        } else {
-            if from == 0 {
-                return false;
-            }
-            self.cursor -= 1;
-            while self.cursor > 0 && effects[self.cursor].start != 0 {
-                self.cursor -= 1;
-            }
-        }
-        let Ok(next) = crate::buffer(&self.timeline.frame(page, self.cursor), 2048) else {
-            self.cursor = from;
-            return true;
-        };
-        let e = effects[from.min(self.cursor)];
-        self.tween = None;
-        if forward
-            && !ui.get_reduce_motion()
-            && (e.kind != 0 || e.phase == 1)
-            && let Some(old) = self.frame.take()
-        {
-            let (old, kind) = if e.phase == 1 {
-                let mut timeline = self.timeline.clone();
-                timeline
-                    .effects
-                    .insert(self.cursor, Effect { phase: 2, ..e });
-                let hidden = timeline.frame(page, self.cursor + 1);
-                (crate::buffer(&hidden, 2048).unwrap_or(old), 6)
-            } else {
-                (
-                    old,
-                    match e.kind {
-                        2 => 7,
-                        3 => 3,
-                        4 => 8,
-                        _ => 1,
-                    },
-                )
-            };
-            self.tween = Some((
-                old,
-                Transition {
-                    kind,
-                    direction: u8::from(ui.get_ui_rtl()) + 2 * u8::from(e.phase == 2),
-                    ms: e.ms,
-                },
-                Instant::now(),
-            ));
-        } else {
-            publish(next.clone(), ui, win);
-        }
-        self.frame = Some(next);
-        let mut view = ui.get_show_view();
-        let at = self.cursor;
-        let count = effects.len();
-        view.status = if ui.get_ui_rtl() {
-            format!("الحركة {at} من {count}")
-        } else {
-            format!("Animation {at} of {count}")
-        }
-        .into();
-        ui.set_show_view(view.clone());
-        win.set_show_view(view);
-        true
-    }
-    pub(super) fn pending(&self) -> bool {
-        self.tween.is_some()
-            || self
-                .timeline
-                .effects
-                .get(self.cursor)
-                .is_some_and(|e| e.start != 0)
-    }
-    pub(super) fn tick(&mut self, page: &Slide, ui: &EditorWindow, win: &Audience) {
-        if let Some((old, t, time)) = &self.tween
-            && let Some(next) = &self.frame
-        {
-            let p = time.elapsed().as_secs_f32() * 1000. / t.ms as f32;
-            if p < 1. && !ui.get_reduce_motion() {
-                publish(blend(old, next, *t, p), ui, win);
-                return;
-            }
-            publish(next.clone(), ui, win);
-            self.tween = None;
-        }
-        if self
-            .timeline
-            .effects
-            .get(self.cursor)
-            .is_some_and(|e| e.start != 0)
-        {
-            self.step(page, true, ui, win);
-        }
-    }
-}
+mod playback;
+pub(super) use playback::Playback;
 
 fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
     let mut result = next.clone();
@@ -300,33 +535,45 @@ fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
     let h = next.height() as usize;
     let a = old.as_slice();
     let b = next.as_slice();
-    let exiting = t.kind >= 7 && t.direction >= 2;
-    let (base, object, fraction) = if exiting { (b, a, 1. - p) } else { (a, b, p) };
-    let vertical = t.direction >= 2 && t.kind < 7;
+    let vertical = t.direction >= 2;
     let size = if vertical { h } else { w };
     let offset = (size as f32 * p) as usize;
     for (i, pixel) in result.make_mut_slice().iter_mut().enumerate() {
         let coord = if vertical { i / w } else { i % w };
-        let reversed = t.direction % 2 == 1;
+        let reversed = !t.direction.is_multiple_of(2);
         let x = if reversed { size - 1 - coord } else { coord };
         match t.kind {
-            7 | 8 => {
-                *pixel = base[i];
-                let (x, y) = ((i % w) as f32, (i / w) as f32);
-                let (sx, sy) = if t.kind == 7 {
-                    let delta = w as f32 * (1. - fraction);
-                    (if reversed { x - delta } else { x + delta }, y)
+            7 => {
+                // Shallow spiral, outer corners following the centre.
+                let (dx, dy) = (
+                    (i % w) as f32 / w as f32 - 0.5,
+                    (i / w) as f32 / h as f32 - 0.5,
+                );
+                let turn = if reversed { -1. } else { 1. };
+                let angle = turn * (p * std::f32::consts::PI).sin() * (1. - dx.hypot(dy)) * 1.5;
+                let (sin, cos) = angle.sin_cos();
+                let u = ((dx * cos - dy * sin + 0.5) * w as f32).clamp(0., (w - 1) as f32) as usize;
+                let v = ((dx * sin + dy * cos + 0.5) * h as f32).clamp(0., (h - 1) as f32) as usize;
+                let j = v * w + u;
+                let mix = |a: u8, b: u8| (a as f32 * (1. - p) + b as f32 * p) as u8;
+                pixel.r = mix(a[j].r, b[j].r);
+                pixel.g = mix(a[j].g, b[j].g);
+                pixel.b = mix(a[j].b, b[j].b);
+                pixel.a = mix(a[j].a, b[j].a);
+            }
+            8 => {
+                let split = ((1. - p) * size as f32) as usize;
+                let (source, at) = if x < split {
+                    (a, x * size / split.max(1))
                 } else {
-                    let scale = 0.25 + 0.75 * fraction;
-                    let (cx, cy) = (w as f32 / 2., h as f32 / 2.);
-                    ((x - cx) / scale + cx, (y - cy) / scale + cy)
+                    (b, (x - split) * size / (size - split).max(1))
                 };
-                if sx >= 0. && sy >= 0. && sx < w as f32 && sy < h as f32 {
-                    let j = sy as usize * w + sx as usize;
-                    if object[j] != base[j] {
-                        *pixel = object[j];
-                    }
-                }
+                let v = if reversed { size - 1 - at } else { at };
+                *pixel = source[if vertical {
+                    v * w + i % w
+                } else {
+                    i / w * w + v
+                }];
             }
             2 => {
                 let source = (x + offset) % size;
@@ -352,11 +599,6 @@ fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffer {
                 }
             }
             _ => {
-                let p = if t.kind == 6 {
-                    1. - 0.55 * (p * std::f32::consts::PI).sin()
-                } else {
-                    p
-                };
                 let mix = |v: u8, z: u8| (v as f32 * (1. - p) + z as f32 * p) as u8;
                 pixel.r = mix(a[i].r, b[i].r);
                 pixel.g = mix(a[i].g, b[i].g);

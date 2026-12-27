@@ -460,6 +460,87 @@ mod tests {
     }
 
     #[test]
+    fn authored_animations_and_clip_playback_share_one_timeline() -> Result<()> {
+        let effect = |target, trigger| crate::edit::Effect {
+            target,
+            trigger,
+            kind: 1,
+            ms: 400,
+            ..Default::default()
+        };
+        for main in [false, true] {
+            let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+            let clip = sample("wav")?;
+            for _ in 0..2 {
+                session.insert_clip(0, clip.clone(), clip.icon()?, "clip".into())?;
+            }
+            let ids: Vec<_> = session.slides()[0]
+                .elements
+                .iter()
+                .filter(|e| e.clip.is_some())
+                .map(|e| e.id)
+                .collect();
+            // The first clip is also the button that shows the second.
+            let mut effects = vec![effect(ids[1], Some(ids[0]))];
+            if main {
+                effects.push(effect(ids[0], None));
+            }
+            session.set_effects(0, effects.clone())?;
+            let bytes = write_pptx_bytes(&session)?;
+            let deck = crate::open(&bytes)?;
+            let xml = part(&deck, "ppt/slides/slide1.xml");
+            for (mark, count) in [
+                ("<p:timing>", 1),
+                (r#"nodeType="mainSeq""#, 1),
+                (r#"nodeType="interactiveSeq""#, 3),
+                ("<p:cMediaNode ", 2),
+                (r#"cmd="playFrom(0.0)""#, 2),
+                (r#"cmd="togglePause""#, 2),
+            ] {
+                assert_eq!(xml.matches(mark).count(), count, "{mark}");
+            }
+            let doc = roxmltree::Document::parse(xml)?;
+            let numbers: Vec<_> = doc
+                .descendants()
+                .filter(|n| n.tag_name().name() == "cTn")
+                .map(|n| n.attribute("id").unwrap())
+                .collect();
+            let unique: std::collections::HashSet<_> = numbers.iter().collect();
+            assert_eq!(unique.len(), numbers.len());
+            let motion = deck.motion(0);
+            assert_eq!(motion.effects.len(), effects.len());
+            assert!(motion.effects[0].trigger.is_some());
+            // Hidden icons stay hidden, also once their entrance has run.
+            let page = deck.slide(0)?;
+            let last = vec![Some(1.); effects.len()];
+            for frame in [motion.frame(&page, 0), motion.sample(&page, &last)] {
+                let icons: Vec<_> = frame
+                    .shape_items
+                    .iter()
+                    .filter(|s| motion.hidden_posters.contains(&s.id))
+                    .collect();
+                assert_eq!(icons.len(), 2);
+                assert!(icons.iter().all(|s| s.items.is_empty()));
+            }
+            let mut again = reopen(&bytes)?;
+            let id = again.slides()[0]
+                .elements
+                .iter()
+                .find(|e| e.clip.is_some())
+                .unwrap()
+                .id;
+            let quiet = Play {
+                volume: 0,
+                ..clip.play.clone()
+            };
+            again.set_playback(0, id, quiet, None)?;
+            let edited = crate::open(&write_pptx_bytes(&again)?)?;
+            assert_eq!(edited.motion(0).effects, motion.effects);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn edit_reopened_media_undo_and_keep_the_other_slide() -> Result<()> {
         let mut session = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
         let clip = sample("wav")?;
