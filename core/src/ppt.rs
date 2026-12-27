@@ -25,6 +25,10 @@ pub(super) struct PptxSource {
 }
 
 impl PptxSource {
+    pub(super) fn dimensions(&self) -> (f32, f32) {
+        (self.width, self.height)
+    }
+
     pub(super) fn parts(&self) -> &Parts {
         &self.parts
     }

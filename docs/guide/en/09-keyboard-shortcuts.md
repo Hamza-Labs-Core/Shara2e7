@@ -5,7 +5,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 ## Slides
 
 | Keys | Action |
-| --- | --- |
+|---|---|
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | Start a new slide comment |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Post a comment or reply, or save an edit |
 | <kbd>Alt</kbd>+<kbd>Page Down</kbd>, <kbd>Alt</kbd>+<kbd>Page Up</kbd> | Next or previous discussion in the comments drawer |
@@ -32,7 +32,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 ## Text
 
 | Keys | Action |
-| --- | --- |
+|---|---|
 | <kbd>Enter</kbd> | New paragraph in the text, or the next line of a list |
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | At the start of a line of a list: one level in, out |
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | While you type in a cell of a table: next cell, previous cell. In the last cell: a new row |
@@ -44,7 +44,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 ## Edit
 
 | Keys | Action |
-| --- | --- |
+|---|---|
 | <kbd>Ctrl+Z</kbd> | Undo |
 | <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+Shift+Z</kbd> | Redo |
 | <kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd>, <kbd>Ctrl+V</kbd> | Copy, cut, paste the selected objects or slides. Also paste cells from a spreadsheet |
@@ -72,7 +72,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 ## Present
 
 | Keys | Action |
-| --- | --- |
+|---|---|
 | <kbd>F5</kbd> | Present from the beginning |
 | <kbd>Shift+F5</kbd> | Present from the current slide |
 | <kbd>→</kbd>, <kbd>↓</kbd>, <kbd>Page Down</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd> | Next slide |
@@ -84,7 +84,7 @@ On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 ## Window and commands
 
 | Keys | Action |
-| --- | --- |
+|---|---|
 | <kbd>Ctrl+K</kbd> | Edit a link on selected words or an object, or open the command field with just a caret or no selection |
 | <kbd>Ctrl+Shift+K</kbd> | Change slide size |
 | <kbd>↑</kbd>, <kbd>↓</kbd> then <kbd>Enter</kbd> | Choose and run a command |

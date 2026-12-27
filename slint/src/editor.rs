@@ -373,6 +373,9 @@ impl State {
         if self.reading() {
             return self.sync_reading(ui);
         }
+        ui.set_scheme_fonts(slint::ModelRc::new(slint::VecModel::from(
+            self.deck.theme_fonts().map(SharedString::from).to_vec(),
+        )));
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
         self.prune_cells();
@@ -1920,6 +1923,30 @@ fn editor_internal(
     ui.on_save_over(move |path, export| save_to(path, export, true));
     finder::install(&ui, &state);
     format::install(&ui, &state);
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    ui.on_design(move |index, font| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_read_only()
+            || ui.get_presenting()
+            || ui.get_update_installing()
+            || !ui.invoke_flush()
+        {
+            return;
+        }
+        update(&ui, &shared, true, |s| {
+            if font.is_empty() {
+                s.deck.apply_theme(index as usize)?;
+                s.hint = Some(("تم تطبيق النسق", "Theme applied"));
+            } else {
+                s.deck.set_theme_font(index as usize, &font)?;
+                s.hint = Some(("تم تغيير خط العرض", "Presentation font changed"));
+            }
+            s.select_slide(s.index);
+            fonts::look(&ui, &s.deck);
+            Ok(())
+        });
+    });
     part::install(&ui, &state);
     on_slide::install(&ui, &state);
     pictures::install(&ui, &state);

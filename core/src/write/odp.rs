@@ -637,13 +637,13 @@ pub fn write_odp_bytes(
     let doc = (!source.is_empty())
         .then(|| Document::parse(source))
         .transpose()?;
-    let mut namespaces = String::new();
+    let mut namespaces = deck.theme.as_ref().map_or_else(String::new, |t| t.odp());
     let mut automatic = String::new();
     let mut pages = vec![];
     if let Some(doc) = &doc {
         let root = doc.root_element();
         for ns in root.namespaces() {
-            if let Some(name) = ns.name()
+            if let Some(name) = ns.name().filter(|s| *s != "shrtheme")
                 && !NS.contains(&format!("xmlns:{name}="))
             {
                 write!(namespaces, r#" xmlns:{name}="{}""#, escape(ns.uri())).unwrap();

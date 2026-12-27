@@ -243,6 +243,29 @@ fn ribbon_preserves_quick_commands() {
     ui.set_dark(false);
     let expected = [
         (102, "New presentation"),
+        (930, "Templates and themes"),
+        (931, "New template: Classic pitch · problem and solution"),
+        (
+            932,
+            "New template: Executive report · results and decisions",
+        ),
+        (933, "New template: Project roadmap · phases and dates"),
+        (934, "New template: Workshop · activity and discussion"),
+        (
+            935,
+            "New template: Product showcase · features and benefits",
+        ),
+        (936, "New template: Quarterly review · revenue and expenses"),
+        (937, "Apply theme: Harbour"),
+        (938, "Apply theme: Slate"),
+        (939, "Apply theme: Grove"),
+        (940, "Apply theme: Saffron"),
+        (941, "Apply theme: Iris"),
+        (942, "Apply theme: Lagoon"),
+        (943, "Heading Latin font"),
+        (944, "Heading Arabic font"),
+        (945, "Body Latin font"),
+        (946, "Body Arabic font"),
         (103, "Open a presentation"),
         (891, "Reuse slides with source formatting"),
         (892, "Reuse slides with current theme"),
@@ -460,6 +483,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
+        assert_eq!(after.len(), 227);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

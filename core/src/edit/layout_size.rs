@@ -170,6 +170,17 @@ mod tests {
     }
 
     #[test]
+    fn resizing_blank_slides_requires_rewriting_presentation_properties() -> Result<()> {
+        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9)?;
+        let baseline = deck.slides().to_vec();
+        let bytes = crate::write::write_pptx_bytes(&deck)?;
+        deck.resize_slides(SlideAspect::Standard4x3, ResizeMode::Keep)?;
+        assert_eq!(deck.slides(), baseline);
+        assert!(crate::write::with_original_slides(&bytes, &baseline, &deck).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn schemes_and_misleading_addresses() {
         for invalid in [
             "javascript:alert(1)",
