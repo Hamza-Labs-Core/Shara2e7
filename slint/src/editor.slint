@@ -434,6 +434,12 @@ export component EditorWindow inherits Window {
     callback describe(string);
     callback group-level(bool);
     callback mirror-layout();
+    callback turn-slides(bool, bool);
+    function turn-layout(rtl: bool, all: bool) {
+        if root.locked { return; }
+        root.leave-text();
+        root.turn-slides(rtl, all);
+    }
     callback select-next(bool) -> bool;
     pure callback whole-picture(string) -> image;
     public function ask-path() {
@@ -1227,6 +1233,7 @@ export component EditorWindow inherits Window {
     callback print(bool);
     /// What the last print or save as PDF did, until the presentation changes.
     in-out property <string> told;
+    in-out property <string> direction-notice;
     changed dirty => { root.told = ""; }
     changed document-name => { root.told = ""; }
     out property <bool> pictures-open;
@@ -1377,6 +1384,8 @@ export component EditorWindow inherits Window {
         { id: 201, ar: "حفظ بصيغة PDF…", en: "Save as PDF…", keys: "", enabled: true },
         { id: 880, ar: "حفظ الشرائح كصور…", en: "Save slides as pictures…", keys: "Ctrl+Shift+E", enabled: true },
         { id: 881, ar: "نسخ الشريحة كصورة", en: "Copy slide as picture", keys: "Ctrl+Shift+C", enabled: true },
+        { id: 212, ar: "تحويل العرض من اليمين إلى اليسار", en: "Turn presentation right to left (RTL)", keys: "", enabled: !root.locked },
+        { id: 213, ar: "تحويل العرض من اليسار إلى اليمين", en: "Turn presentation left to right (LTR)", keys: "", enabled: !root.locked },
         { id: 9200, ar: "الإعدادات", en: "Settings", keys: MaktabSettings.shortcut, enabled: true },
         { id: 9201, ar: "المساعدة", en: "Help", keys: "F1", enabled: true },
     ];
@@ -1568,6 +1577,10 @@ export component EditorWindow inherits Window {
         { id: 69, ar: "مسافات أفقية متساوية", en: "Equal gaps across", keys: "" },
         { id: 70, ar: "مسافات رأسية متساوية", en: "Equal gaps down", keys: "" },
         { id: 71, ar: "المحاذاة إلى الشريحة أو إلى العناصر", en: "Align to the slide or to each other", keys: "" },
+        { id: 212, ar: "تحويل العرض من اليمين إلى اليسار", en: "Turn presentation right to left (RTL)", keys: "" },
+        { id: 213, ar: "تحويل العرض من اليسار إلى اليمين", en: "Turn presentation left to right (LTR)", keys: "" },
+        { id: 214, ar: "تحويل الشرائح المحددة من اليمين إلى اليسار", en: "Turn selected slides right to left (RTL)", keys: "" },
+        { id: 215, ar: "تحويل الشرائح المحددة من اليسار إلى اليمين", en: "Turn selected slides left to right (LTR)", keys: "" },
         { id: 130, ar: "قلب أفقي", en: "Flip horizontally", keys: "" },
         { id: 131, ar: "قلب عمودي", en: "Flip vertically", keys: "" },
         { id: 132, ar: "العرض نفسه", en: "Same width", keys: "" },
@@ -1737,6 +1750,10 @@ export component EditorWindow inherits Window {
         else if id == 109 { run(Command.delete-columns); }
         else if id == 110 { run(Command.equal-rows); }
         else if id == 111 { run(Command.equal-columns); }
+        else if id == 212 { root.turn-layout(true, true); }
+        else if id == 213 { root.turn-layout(false, true); }
+        else if id == 214 { root.turn-layout(true, false); }
+        else if id == 215 { root.turn-layout(false, false); }
         else if id == 130 { run(Command.flip-across); } else if id == 131 { run(Command.flip-down); }
         else if id == 132 { run(Command.same-width); } else if id == 133 { run(Command.same-height); }
         else if id == 134 { run(Command.same-size); }
@@ -2281,6 +2298,8 @@ export component EditorWindow inherits Window {
                             }
                         }
                     }
+                    IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "تحويل العرض من اليمين إلى اليسار" : "Turn presentation right to left (RTL)"; enabled: !root.locked; clicked => { root.turn-layout(true, true); } }
+                    IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "تحويل العرض من اليسار إلى اليمين" : "Turn presentation left to right (LTR)"; enabled: !root.locked; clicked => { root.turn-layout(false, true); } }
                     IconButton { size: 32px; icon: AppIcons.export; text: root.ui-rtl ? "تصدير" : "Export"; enabled: !root.locked; clicked => { root.save(true); } }
                 }
                 Strip {
@@ -3324,6 +3343,8 @@ export component EditorWindow inherits Window {
                                         IconButton { icon: SlideIcons.to-slide; text: root.ui-rtl ? "المحاذاة إلى الشريحة" : "Align to the slide"; checked: root.align-to-slide; enabled: !root.locked; clicked => { root.align-to-slide = !root.align-to-slide; } }
                                         IconButton { icon: SlideIcons.group; text: root.ui-rtl ? "تجميع" : "Group"; shortcut: "Ctrl+G"; enabled: !root.locked && root.selection.groupable; clicked => { root.run(Command.group); } }
                                         IconButton { icon: SlideIcons.ungroup; text: root.ui-rtl ? "فك التجميع" : "Ungroup"; shortcut: "Ctrl+Shift+G"; enabled: !root.locked && root.selection.grouped; clicked => { root.run(Command.ungroup); } }
+                                        IconButton { icon: FormatIcons.paragraph-rtl; text: root.ui-rtl ? "تحويل الشرائح المحددة من اليمين إلى اليسار" : "Turn selected slides right to left (RTL)"; enabled: !root.locked; clicked => { root.turn-layout(true, false); } }
+                                        IconButton { icon: FormatIcons.paragraph-ltr; text: root.ui-rtl ? "تحويل الشرائح المحددة من اليسار إلى اليمين" : "Turn selected slides left to right (LTR)"; enabled: !root.locked; clicked => { root.turn-layout(false, false); } }
                                         IconButton { icon: SlideIcons.flip-across; text: root.ui-rtl ? "عكس مواضع العناصر في كل الشرائح" : "Mirror positions on all slides"; enabled: !root.locked; clicked => { root.mirror-layout(); } }
                                     }
                                     if root.selection.objects > 1: Strip {
@@ -3812,7 +3833,7 @@ export component EditorWindow inherits Window {
                     IconButton { size: 27px; icon: SlideIcons.grid; text: root.ui-rtl ? "شبكة" : "Grid"; shortcut: "Shift+F9"; checked: root.grid; enabled: !root.update-installing; clicked => { if !root.update-installing { root.grid = !root.grid; } } }
                     IconButton { size: 27px; icon: SlideIcons.guides; text: root.ui-rtl ? "خطوط الإرشاد" : "Guides"; shortcut: "Alt+F9"; checked: root.guides-shown; enabled: !root.locked; clicked => { root.switch-guides(); } }
                     IconButton { size: 27px; icon: SlideIcons.ruler; text: root.ui-rtl ? "المسطرة" : "Ruler"; shortcut: "Alt+Shift+F9"; checked: root.ruler; enabled: !root.update-installing; clicked => { if !root.update-installing { root.ruler = !root.ruler; } } }
-                    Text { accessible-role: text; accessible-label: self.text; accessible-live-region: polite; text: root.told != "" ? root.told : root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
+                    Text { accessible-role: text; accessible-label: self.text; accessible-live-region: polite; text: root.told != "" ? root.told : root.direction-notice != "" ? root.direction-notice : root.dirty ? KitText.unsaved : root.document-name == "" ? "" : KitText.saved; color: Tokens.ink-body; font-size: 13px; }
                     IconButton { icon: AppIcons.zoom-out; text: root.ui-rtl ? "تصغير العرض" : "Zoom out"; enabled: !root.update-installing; clicked => { if !root.update-installing { root.zoom = max(25, root.zoom - 25); root.pan-x = 0; root.pan-y = 0; } } }
                     Tool { label: root.zoom + "%"; size: 11.5px; description: root.ui-rtl ? "إعادة التكبير إلى 100%" : "Reset zoom to 100%"; tip: self.description; enabled: !root.update-installing;
                         trigger => { if !root.update-installing { root.zoom = 100; root.pan-x = 0; root.pan-y = 0; } } }

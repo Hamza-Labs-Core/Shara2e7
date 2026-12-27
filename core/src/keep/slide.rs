@@ -25,6 +25,15 @@ use std::{
     rc::Rc,
 };
 
+// PPTX has direction on paragraphs and tables but no per-slide flag.
+fn direction_extension(rtl: bool) -> String {
+    format!(
+        r#"<p:ext uri="{{BF7578D9-BA6E-49CB-B277-1A6DB46B793B}}"><s:layoutDirection xmlns:s="{}" rtl="{}"/></p:ext>"#,
+        super::DIRECTION_NS,
+        u8::from(rtl)
+    )
+}
+
 const SLIDE_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const NOTES_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
@@ -547,6 +556,12 @@ impl<'a> Writer<'a, '_> {
         } else if slide.fade {
             s.push_str("<p:transition><p:fade/></p:transition>");
         }
+        if let Some(rtl) = slide.layout_rtl {
+            s.push_str(&format!(
+                "<p:extLst>{}</p:extLst>",
+                direction_extension(rtl)
+            ));
+        }
         s.push_str("</p:sld>");
         Ok(s)
     }
@@ -581,6 +596,25 @@ impl<'a> Writer<'a, '_> {
             patch.declare(root, Some("p"), NS_P);
         }
         super::show::timing(&mut patch, root, slide.advance_ms);
+        if let Some(rtl) = slide.layout_rtl
+            && Some(rtl) != super::layout_direction(root)
+        {
+            let list = root.child("extLst");
+            if let Some(marker) = list
+                .children()
+                .flat_map(|ext| ext.children())
+                .find(|n| n.has_tag_name((super::DIRECTION_NS, "layoutDirection")))
+            {
+                patch.attr(marker, "rtl", Some(if rtl { "1" } else { "0" }));
+            } else if list.is_element() {
+                patch.append(list, &direction_extension(rtl));
+            } else {
+                patch.append(
+                    root,
+                    &format!("<p:extLst>{}</p:extLst>", direction_extension(rtl)),
+                );
+            }
+        }
         if slide.hidden != origin.hidden {
             patch.attr(root, "show", slide.hidden.then_some("0"));
         }

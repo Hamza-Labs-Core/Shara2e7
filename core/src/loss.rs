@@ -803,6 +803,8 @@ impl Scan<'_> {
                     "decorative"
                         if n.tag_name().namespace()
                             == Some(crate::edit::ObjectInfo::DECORATIVE) => {}
+                    "layoutDirection"
+                        if n.tag_name().namespace() == Some(crate::keep::DIRECTION_NS) => {}
                     "sectionLst" => self.lost(LossKind::Sections),
                     "sldGuideLst" | "notesGuideLst" => self.lost(LossKind::Guides),
                     "commentRel" => self.lost(LossKind::Comments),

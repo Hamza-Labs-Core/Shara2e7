@@ -30,6 +30,16 @@ use std::{
 };
 
 pub(crate) use content::{frame, placed};
+
+pub(crate) const DIRECTION_NS: &str = "urn:shara2e7:slide-direction";
+
+pub(crate) fn layout_direction(root: crate::N) -> Option<bool> {
+    root.child("extLst")
+        .children()
+        .flat_map(|ext| ext.children())
+        .find(|n| n.has_tag_name((DIRECTION_NS, "layoutDirection")))
+        .map(|n| n.yes("rtl"))
+}
 pub(crate) use guides::guides;
 pub(crate) use notes::{
     direction,

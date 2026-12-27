@@ -659,6 +659,7 @@ impl PptxSource {
             hide_master_graphics,
             background_fill: background_fill.clone(),
             title_layout: layout_doc.root_element().a("type") == "title",
+            layout_rtl: crate::keep::layout_direction(slide),
             skip_title: false,
             id: 0,
             opened: None,

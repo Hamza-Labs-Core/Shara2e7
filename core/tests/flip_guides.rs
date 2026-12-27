@@ -343,3 +343,111 @@ fn guides_can_be_undone_and_leave_the_file_alone() {
     assert_eq!(part(&saved, "ppt/presentation.xml").unwrap(), before);
     assert!(part(&saved, "ppt/viewProps.xml").is_none());
 }
+
+#[test]
+fn turn_group_and_connector_once_and_keep_picture_pixels() {
+    use shara2e7_core::edit::Route;
+    let mut s = blank();
+    let a = shape(&mut s, ShapeKind::Arrow, [30., 80., 100., 60.]);
+    let b = shape(&mut s, ShapeKind::Rect, [370., 190., 80., 80.]);
+    let link = s.connect(0, a, b, Route::Straight, false).unwrap();
+    let logo = photo(&mut s);
+    s.move_elements(0, &[logo], -35., 0.).unwrap();
+    s.group_elements(0, &[a, logo]).unwrap();
+    s.turn_slides(&[0], false).unwrap();
+    s.duplicate_slide(0).unwrap();
+    let before = places(&s);
+    let second = s.slides()[1].clone();
+    assert_eq!(s.turn_slides(&[0, 0], true).unwrap(), 1);
+    assert_eq!(second, s.slides()[1]);
+    let after = places(&s);
+    for ((old, _), (new, _)) in before.iter().zip(&after) {
+        assert!((new[0] - (s.width() - old[0] - old[2])).abs() < 0.001);
+    }
+    assert!(place(&s, a).1[0]);
+    assert!(place(&s, link).1[0]);
+    assert_eq!(place(&s, logo).1, [false, false]);
+    let odp = read(&shara2e7_core::write::write_odp_bytes(&s, None).unwrap());
+    assert!(odp.slides()[0].elements.iter().any(|el| matches!(
+        el.kind,
+        ElementKind::Kept {
+            what: shara2e7_core::edit::KeptKind::Connector,
+            ..
+        }
+    ) && el.flip.across));
+    assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
+    assert!(s.undo());
+    same(&before, &places(&s));
+    assert!(s.redo());
+    same(&after, &places(&s));
+    assert_eq!(s.turn_slides(&[0, 1], false).unwrap(), 1);
+    same(&before, &places(&s));
+}
+
+#[test]
+fn deck_direction_survives_both_formats_and_imported_table_edits() {
+    use shara2e7_core::edit::{ListItem, TextAlign};
+    let mut s = blank();
+    let a = shape(&mut s, ShapeKind::Arrow, [30., 80., 100., 60.]);
+    let mut lines = vec![TextParagraph::plain("item", 18., false); 4];
+    lines[0].list = ListItem::bullet(18.);
+    lines[1].align = TextAlign::Center;
+    lines[2].align = TextAlign::Justify;
+    lines[3].align = TextAlign::Right;
+    s.set_shape_paragraphs(0, a, lines).unwrap();
+    s.add_element(
+        0,
+        Box2::new(140., 100., 200., 40.),
+        ElementKind::Table {
+            style: Default::default(),
+            rtl: false,
+            col_widths: vec![80., 120.],
+            rows: vec![TableRow {
+                origin: Default::default(),
+                height: 40.,
+                cells: vec![
+                    TableCell::text("first", false),
+                    TableCell::text("last", false),
+                ],
+            }],
+        },
+    )
+    .unwrap();
+    let mut s = read(&write_pptx_bytes(&s).unwrap());
+    s.turn_slides(&[0], true).unwrap();
+    let ppt = save(&s, "turn-deck.pptx");
+    assert!(
+        part(&ppt, "ppt/slides/slide1.xml")
+            .unwrap()
+            .contains("rtl=\"1\"")
+    );
+    for bytes in [
+        ppt,
+        shara2e7_core::write::write_odp_bytes(&s, None).unwrap(),
+    ] {
+        let mut copy = read(&bytes);
+        assert_eq!(copy.turn_slides(&[0], true).unwrap(), 0);
+        let els = &copy.slides()[0].elements;
+        assert!(els[0].flip.across);
+        let ElementKind::Shape { paragraphs, .. } = &els[0].kind else {
+            panic!()
+        };
+        assert!(paragraphs.iter().all(|p| p.rtl));
+        assert!(paragraphs[0].list.shows());
+        assert_eq!(
+            paragraphs.iter().map(|p| p.align).collect::<Vec<_>>(),
+            [
+                TextAlign::Right,
+                TextAlign::Center,
+                TextAlign::Justify,
+                TextAlign::Left
+            ]
+        );
+        let ElementKind::Table { rtl, rows, .. } = &els[1].kind else {
+            panic!()
+        };
+        assert!(*rtl && rows[0].cells[0].paragraphs[0].rtl);
+        copy.turn_slides(&[0], false).unwrap();
+        assert!((copy.slides()[0].elements[0].bounds.x - 30.).abs() < 0.1);
+    }
+}

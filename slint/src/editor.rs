@@ -1101,6 +1101,7 @@ fn update(
     change: impl FnOnce(&mut State) -> Result<()>,
 ) -> bool {
     let mut s = state.borrow_mut();
+    ui.set_direction_notice(Default::default());
     s.hint = None;
     let result = change(&mut s);
     let hint = s.hint.take();
@@ -1607,6 +1608,23 @@ fn editor_internal(
     });
     bind!(on_review, true, |s, ui, action, row, value| {
         s.review(&ui, &action, row, &value)
+    });
+    bind!(on_turn_slides, true, |s, ui, rtl, all| {
+        let indices = if all {
+            (0..s.deck.slide_count()).collect()
+        } else {
+            s.marked()
+        };
+        let count = s.deck.turn_slides(&indices, rtl)?;
+        let notice = match (ui.get_ui_rtl(), rtl) {
+            (true, true) => format!("عدد الشرائح التي حُوّلت من اليمين إلى اليسار: {count}"),
+            (true, false) => format!("عدد الشرائح التي حُوّلت من اليسار إلى اليمين: {count}"),
+            (false, true) => format!("Slides turned right to left: {count}"),
+            (false, false) => format!("Slides turned left to right: {count}"),
+        };
+        ui.set_told(Default::default());
+        ui.set_direction_notice(notice.into());
+        Ok(())
     });
     bind!(on_action, true, |s, ui, cmd| {
         s.action(cmd, ui.get_ui_rtl(), ui.get_align_to_slide())

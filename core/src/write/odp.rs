@@ -332,7 +332,8 @@ impl Writer {
                     ShapeKind::Rect => "rect",
                     ShapeKind::Ellipse => "ellipse",
                     ShapeKind::Line => {
-                        write!(out,r#"<draw:line draw:style-name="{style}" svg:x1="{}" svg:y1="{}" svg:x2="{}" svg:y2="{}"/>"#,length(b.x),length(b.y),length(b.x+b.w),length(b.y+b.h)).unwrap();
+                        let [(x, y), (u, v)] = [el.end(0), el.end(1)];
+                        write!(out,r#"<draw:line draw:style-name="{style}" svg:x1="{}" svg:y1="{}" svg:x2="{}" svg:y2="{}"/>"#,length(x),length(y),length(u),length(v)).unwrap();
                         return;
                     }
                     _ => "custom-shape",
@@ -352,7 +353,7 @@ impl Writer {
                         ShapeKind::Arrow => "right-arrow".into(),
                         _ => format!("ooxml-{}", shape.ready().map_or("rect", |r| r.id())),
                     };
-                    write!(out, r#"<draw:enhanced-geometry draw:type="{kind}"/>"#).unwrap();
+                    write!(out, r#"<draw:enhanced-geometry draw:type="{kind}" draw:mirror-horizontal="{}" draw:mirror-vertical="{}"/>"#,el.flip.across,el.flip.down).unwrap();
                 }
                 write!(out, "{description}</draw:{tag}>").unwrap();
             }
@@ -419,6 +420,22 @@ impl Writer {
                     out.push_str("</table:table-row>");
                 }
                 write!(out, "</table:table>{description}</draw:frame>").unwrap();
+            }
+            ElementKind::Kept {
+                what: crate::edit::KeptKind::Connector,
+                stroke,
+                hidden: false,
+                ..
+            } => {
+                let (color, width) = stroke.unwrap_or(([0, 0, 0, 255], 1.));
+                let style=self.style("graphic",format!(r#"<style:graphic-properties draw:stroke="solid" svg:stroke-color="{}" svg:stroke-width="{}"/>"#,rgb(color),length(width)));
+                let route = match el.connector.as_ref().map(|link| link.preset.id()) {
+                    Some(name) if name.starts_with("bent") => "standard",
+                    Some(name) if name.starts_with("curved") => "curve",
+                    _ => "line",
+                };
+                let [(x, y), (u, v)] = [el.end(0), el.end(1)];
+                write!(out,r#"<draw:connector draw:style-name="{style}" draw:type="{route}" svg:x1="{}" svg:y1="{}" svg:x2="{}" svg:y2="{}"/>"#,length(x),length(y),length(u),length(v)).unwrap();
             }
             ElementKind::Kept { .. } => {}
         }
@@ -528,11 +545,7 @@ pub fn write_odp_bytes(
             body.push_str(&source[page.range()]);
             continue;
         }
-        let rtl = slide.elements.iter().any(|el| match &el.kind {
-            ElementKind::Shape { paragraphs, .. } => paragraphs.iter().any(|p| p.rtl),
-            ElementKind::Table { rtl, .. } => *rtl,
-            _ => false,
-        });
+        let rtl = slide.reads_rtl();
         let master_changed = old.is_some_and(|(before, _)| {
             let is_master = |e: &&SlideElement| e.odp_node == Some(Object::Master);
             before
@@ -542,6 +555,7 @@ pub fn write_odp_bytes(
                 .ne(slide.elements.iter().filter(is_master))
         });
         let style = if let Some((before, page)) = old
+            && before.layout_rtl == slide.layout_rtl
             && !master_changed
             && before.background == slide.background
             && before.background_fill == slide.background_fill

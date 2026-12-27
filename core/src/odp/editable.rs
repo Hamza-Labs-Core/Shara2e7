@@ -319,6 +319,11 @@ impl OdpSource {
             .filter(|n| n.tag() == "page")
             .nth(index)
             .context("missing ODP slide")?;
+        slide.layout_rtl = match lookup.get(page, "writing-mode") {
+            "rl-tb" | "rl" => Some(true),
+            "lr-tb" | "lr" => Some(false),
+            _ => None,
+        };
         let master = lookup
             .lookup(styles.root(), "master-page", page.a("master-page-name"))
             .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
@@ -343,8 +348,12 @@ impl OdpSource {
                     continue;
                 }
                 let mut b = lookup.bounds(n, layer);
-                let mut flip = crate::edit::Flip::default();
-                if n.tag() == "line" {
+                let geometry = n.child("enhanced-geometry");
+                let mut flip = crate::edit::Flip {
+                    across: geometry.yes("mirror-horizontal"),
+                    down: geometry.yes("mirror-vertical"),
+                };
+                if matches!(n.tag(), "line" | "connector") {
                     let [x, y, u, v] = ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)));
                     b = Box2::new(
                         x.min(u),
@@ -352,7 +361,8 @@ impl OdpSource {
                         (u - x).abs().max(1.),
                         (v - y).abs().max(1.),
                     );
-                    flip.down = (x > u) != (y > v);
+                    flip.across = x > u;
+                    flip.down = y > v;
                 }
                 if matches!(n.tag(), "g" | "a") {
                     let mut union: Option<Box2> = None;
@@ -411,7 +421,28 @@ impl OdpSource {
                     lock_ratio: true,
                 };
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
-                let kind = if let Some((format, bytes)) = n
+                let mut connector = None;
+                let kind = if n.tag() == "connector" {
+                    let route = match n.a("type") {
+                        "curve" => "curvedConnector3",
+                        "standard" | "lines" => "bentConnector3",
+                        _ => "straightConnector1",
+                    };
+                    connector = Some(crate::edit::Connector {
+                        preset: Ready::find(route).context("unknown connector route")?,
+                        original: None,
+                        ends: [None, None],
+                    });
+                    ElementKind::Kept {
+                        what: crate::edit::KeptKind::Connector,
+                        name: n.a("name").into(),
+                        hidden: false,
+                        stroke: Some((
+                            hex(lookup.get(n, "stroke-color")).unwrap_or(INK),
+                            dim(lookup.get(n, "stroke-width")).clamp(1., 256.),
+                        )),
+                    }
+                } else if let Some((format, bytes)) = n
                     .children()
                     .filter(|c| c.tag() == "image")
                     .filter_map(|c| resolve("content.xml", c.a("href")))
@@ -475,7 +506,7 @@ impl OdpSource {
                     kind,
                     info,
                     footer: None,
-                    connector: None,
+                    connector,
                     appearance: Default::default(),
                     text_frame: Default::default(),
                     groups: vec![],

@@ -321,6 +321,8 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         assert_eq!(kept(&data), ["now.pptx", "old.pptx", "قديم.pptx"]);
 
         let file = if rtl { "ملف" } else { "File" };
+        assert_eq!(ui.get_file_command_count(), 16);
+        assert_eq!(ui.get_palette().row_count(), 209);
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
@@ -522,4 +524,47 @@ fn save_before_closing_waits_for_the_place_and_the_file() {
     press(&ui, &[], Key::Return);
     assert!(!ui.window().is_visible(), "{}", ui.get_error());
     assert!(dir.path().join("typed.pptx").is_file());
+}
+
+#[test]
+fn turn_presentation_by_keyboard_in_both_languages() {
+    i_slint_backend_testing::init_no_event_loop();
+    for ar in [false, true] {
+        let (ui, _) = shown(editor(blank(), None).unwrap(), true);
+        ui.set_ui_rtl(ar);
+        let label = if ar {
+            "تحويل العرض من اليمين إلى اليسار"
+        } else {
+            "Turn presentation right to left (RTL)"
+        };
+        click(&ui, if ar { "ملف" } else { "File" });
+        let _ = entry(&ui, label);
+        press(&ui, &[], Key::Escape);
+        ui.invoke_focus_canvas();
+        press(&ui, &[Key::Control], "k");
+        press(&ui, &[], label);
+        press(&ui, &[], Key::Return);
+        let notice = if ar {
+            "عدد الشرائح التي حُوّلت من اليمين إلى اليسار: 1"
+        } else {
+            "Slides turned right to left: 1"
+        };
+        assert_eq!(ui.get_direction_notice(), notice);
+        assert!(
+            ElementHandle::find_by_accessible_label(&ui, notice)
+                .any(|e| e.accessible_role() == Some(AccessibleRole::Text))
+        );
+        assert!(ui.get_dirty());
+        ui.invoke_action(Command::Undo);
+        assert!(!ui.get_dirty());
+        ui.invoke_action(Command::Redo);
+        assert!(ui.get_dirty());
+        ui.invoke_palette_run(215);
+        assert!(ui.get_direction_notice().contains(if ar {
+            "من اليسار إلى اليمين"
+        } else {
+            "left to right"
+        }));
+        ui.hide().unwrap();
+    }
 }

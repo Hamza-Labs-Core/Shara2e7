@@ -365,6 +365,7 @@ impl DeckSession {
         ensure!(!ids.is_empty(), "nothing chosen");
         let copy = EditableSlide {
             title_layout: false,
+            layout_rtl: None,
             skip_title: false,
             advance_ms: None,
             fade: false,
@@ -569,6 +570,7 @@ impl DeckSession {
                             s.slides[at].comments = slide.comments;
                         }
                         s.set_slide_hidden(at, slide.hidden)?;
+                        s.slides[at].layout_rtl = slide.layout_rtl;
                         s.slides[at].title_layout = slide.title_layout;
                         s.slides[at].skip_title = slide.skip_title;
                         s.slides[at].fade = slide.fade;

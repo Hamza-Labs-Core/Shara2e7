@@ -116,7 +116,7 @@ impl SlideElement {
     }
 
     /// Where a connector starts, or ends.
-    fn end(&self, end: usize) -> Point {
+    pub(crate) fn end(&self, end: usize) -> Point {
         let at = [(0., 0.), (self.bounds.w, self.bounds.h)][end];
         self.turned(at, false)
     }

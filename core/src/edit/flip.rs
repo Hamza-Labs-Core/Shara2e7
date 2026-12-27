@@ -136,7 +136,100 @@ impl EditableSlide {
     }
 }
 
+impl EditableSlide {
+    pub(crate) fn reads_rtl(&self) -> bool {
+        self.layout_rtl.unwrap_or_else(|| {
+            self.elements
+                .iter()
+                .find_map(|el| match &el.kind {
+                    ElementKind::Shape { paragraphs, .. } => paragraphs.first().map(|p| p.rtl),
+                    ElementKind::Table { rtl, .. } => Some(*rtl),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        })
+    }
+
+    fn turn(&mut self, width: f32, rtl: bool) {
+        let mirror = self.reads_rtl() != rtl;
+        self.layout_rtl = Some(rtl);
+        let paragraph = |p: &mut TextParagraph| {
+            if mirror || p.rtl != rtl {
+                p.align = match p.align {
+                    TextAlign::Left => TextAlign::Right,
+                    TextAlign::Right => TextAlign::Left,
+                    other => other,
+                };
+            }
+            p.rtl = rtl;
+        };
+        for el in &mut self.elements {
+            if mirror {
+                el.bounds.x = (width - el.bounds.w) - el.bounds.x;
+                // Groups store their members in slide coordinates. Reflect each
+                // member once, including the joint sites of connected shapes.
+                if matches!(
+                    el.kind,
+                    ElementKind::Shape { .. }
+                        | ElementKind::Kept {
+                            what: KeptKind::Connector,
+                            ..
+                        }
+                ) {
+                    el.rotation_deg = (-el.rotation_deg).rem_euclid(360.);
+                    el.flip.across = !el.flip.across;
+                }
+            }
+            match &mut el.kind {
+                ElementKind::Shape { paragraphs, .. } => paragraphs.iter_mut().for_each(paragraph),
+                ElementKind::Table {
+                    rtl: direction,
+                    rows,
+                    ..
+                } => {
+                    // Column widths and merged cells remain in logical order.
+                    *direction = rtl;
+                    for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
+                        cell.paragraphs.iter_mut().for_each(paragraph);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 impl DeckSession {
+    /// Convert the requested slides in one undo step. Repeating a direction
+    /// leaves already converted slides and the redo stack alone.
+    pub fn turn_slides(&mut self, indices: &[usize], rtl: bool) -> Result<usize> {
+        let mut changes = Vec::new();
+        for index in indices
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let old = self.slide(index).context("slide index out of range")?;
+            let mut slide = old.clone();
+            slide.turn(self.width(), rtl);
+            if old.reads_rtl() == rtl && slide.elements == old.elements {
+                continue;
+            }
+            for el in &slide.elements {
+                validate_bounds(el.bounds)?;
+            }
+            changes.push((index, slide));
+        }
+        let count = changes.len();
+        if count > 0 {
+            self.push_undo();
+            for (index, slide) in changes {
+                self.slides[index] = slide;
+            }
+        }
+        Ok(count)
+    }
+
     /// Mirror each of the chosen objects about its own middle: left and right
     /// change places, or top and bottom. A group goes with all that is in it.
     pub fn flip_elements(&mut self, index: usize, ids: &[u64], across: bool) -> Result<()> {

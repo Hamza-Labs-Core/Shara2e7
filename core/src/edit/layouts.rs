@@ -124,6 +124,7 @@ impl DeckSession {
             ));
         }
         // The writer resolves this relationship against the real package.
+        slide.layout_rtl = Some(rtl);
         slide.layout = Origin::of(design);
         slide.id = self.alloc_id();
         for el in &mut slide.elements {
