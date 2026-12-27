@@ -478,3 +478,31 @@ fn turning_custom_paths_preserves_mirrored_anchors_in_both_formats() {
         }
     }
 }
+
+#[test]
+fn pptx_only_needs_a_direction_extension_when_content_cannot_convey_it() {
+    use shara2e7_core::edit::SlideLayoutKind;
+    let mut s = blank();
+    s.add_slide(None, SlideLayoutKind::Title, true).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    for n in [1, 2] {
+        let xml = part(&bytes, &format!("ppt/slides/slide{n}.xml")).unwrap();
+        assert!(xml.ends_with("</p:cSld></p:sld>"));
+    }
+    let mut s = read(&bytes);
+    assert_eq!(s.turn_slides(&[1], true).unwrap(), 0);
+    photo(&mut s);
+    s.turn_slides(&[0], true).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    let xml = part(&bytes, "ppt/slides/slide1.xml").unwrap();
+    assert!(xml.contains("layoutDirection"));
+    let mut s = read(&bytes);
+    assert_eq!(s.turn_slides(&[0], true).unwrap(), 0);
+    s.turn_slides(&[0], false).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    assert!(
+        part(&bytes, "ppt/slides/slide1.xml")
+            .unwrap()
+            .ends_with("</p:cSld></p:sld>")
+    );
+}

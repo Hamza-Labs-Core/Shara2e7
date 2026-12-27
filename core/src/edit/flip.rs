@@ -138,16 +138,18 @@ impl EditableSlide {
 
 impl EditableSlide {
     pub(crate) fn reads_rtl(&self) -> bool {
-        self.layout_rtl.unwrap_or_else(|| {
-            self.elements
-                .iter()
-                .find_map(|el| match &el.kind {
-                    ElementKind::Shape { paragraphs, .. } => paragraphs.first().map(|p| p.rtl),
-                    ElementKind::Table { rtl, .. } => Some(*rtl),
-                    _ => None,
-                })
-                .unwrap_or(false)
-        })
+        self.layout_rtl.unwrap_or_else(|| self.content_rtl())
+    }
+
+    pub(crate) fn content_rtl(&self) -> bool {
+        self.elements
+            .iter()
+            .find_map(|el| match &el.kind {
+                ElementKind::Shape { paragraphs, .. } => paragraphs.first().map(|p| p.rtl),
+                ElementKind::Table { rtl, .. } => Some(*rtl),
+                _ => None,
+            })
+            .unwrap_or(false)
     }
 
     fn turn(&mut self, width: f32, rtl: bool) {
