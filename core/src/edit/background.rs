@@ -110,6 +110,7 @@ impl DeckSession {
         }
         self.push_undo();
         for slide in &mut self.slides[range] {
+            slide.inherits_background = false;
             slide.background = color;
             slide.background_fill = Some(fill.clone());
         }

@@ -938,3 +938,24 @@ fn painter_and_view_palette_commands_are_independent() {
     ui.invoke_palette_run(921);
     assert_eq!(ui.get_deck_view(), 0);
 }
+
+#[test]
+fn sorter_selection_reaches_the_layout_command_in_normal_view() {
+    let ui = window(&Memory::default());
+    ui.invoke_action(Command::Blank);
+    ui.invoke_action(Command::Blank);
+    ui.invoke_navigate(0);
+    deck_view(&ui, "2");
+    press(&ui, &[Key::Shift.into(), Key::RightArrow.into()]);
+    deck_view(&ui, "1");
+    assert!(ui.invoke_marked(0) && ui.invoke_marked(1) && !ui.invoke_marked(2));
+    ui.invoke_apply_layout(false, 1);
+    assert_eq!(
+        ui.get_error().as_str(),
+        "Layout applied to the selected slides."
+    );
+    deck_view(&ui, "2");
+    assert_eq!(ui.get_mark_count(), 2);
+    press(&ui, &[Key::Return.into()]);
+    assert!(!ui.invoke_marked(0));
+}

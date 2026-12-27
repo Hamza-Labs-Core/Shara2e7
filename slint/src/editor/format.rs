@@ -59,6 +59,7 @@ enum Change {
     Latin(String),
     Arabic(String),
     Size(f32),
+    Spacing(i32),
     Colour(Paint, Color),
 }
 
@@ -66,6 +67,7 @@ enum Change {
 enum Wrong {
     Name,
     Size,
+    Spacing,
     Colour,
 }
 
@@ -74,6 +76,10 @@ impl Wrong {
         match (self, rtl) {
             (Self::Name, false) => "Type a font name of 1 to 100 characters.",
             (Self::Name, true) => "اكتب اسم خط من 1 إلى 100 حرف.",
+            (Self::Spacing, false) => "Enter −4000 to 4000 pt with up to two decimal places.",
+            (Self::Spacing, true) => {
+                "أدخل قيمة بين سالب ٤٠٠٠ وموجب ٤٠٠٠ نقطة بمنزلتين عشريتين على الأكثر."
+            }
             (Self::Size, false) => "Type a size from 4 to 400.",
             (Self::Size, true) => "اكتب حجمًا من 4 إلى 400.",
             (Self::Colour, false) => "Type a color such as #1D4ED8.",
@@ -93,6 +99,7 @@ impl Change {
         };
         let paint = |kind| Ok(Self::Colour(kind, colour(value).ok_or(Wrong::Colour)?));
         match kind {
+            "spacing" => spacing(value).map(Self::Spacing).ok_or(Wrong::Spacing),
             "latin" => Ok(Self::Latin(name()?)),
             "arabic" => Ok(Self::Arabic(name()?)),
             "ink" => paint(Paint::Ink),
@@ -110,11 +117,22 @@ impl State {
         if let Change::Colour(kind, colour) = change {
             return self.recolour(kind, colour);
         }
+        if let Change::Spacing(points) = &change {
+            if !self.can_space() {
+                return Ok(());
+            }
+            tracing::debug!(
+                hundredths = *points,
+                partial = self.part.is_some(),
+                "apply letter spacing"
+            );
+        }
         self.letters(false, |lines| {
             for run in lines.iter_mut().flat_map(|p| &mut p.runs) {
                 match &change {
                     Change::Latin(name) => run.font.latin = Some(name.as_str().into()),
                     Change::Arabic(name) => run.font.arabic = Some(name.as_str().into()),
+                    Change::Spacing(points) => run.spacing = *points,
                     Change::Size(size) => run.font_size = *size,
                     Change::Colour(..) => {}
                 }
@@ -183,18 +201,45 @@ impl State {
     }
 }
 
-/// A size as people type it, to a tenth of a point: 10.5, ١٠٫٥, "18 pt".
-fn size(text: &str) -> Option<f32> {
-    let plain: String = text
-        .trim()
+fn decimal(text: &str) -> String {
+    text.trim()
         .chars()
         .map(|c| match c {
             '٠'..='٩' => char::from(b'0' + (u32::from(c) - 0x660) as u8),
             '۰'..='۹' => char::from(b'0' + (u32::from(c) - 0x6f0) as u8),
             '٫' | ',' => '.',
+            '−' => '-',
             c => c.to_ascii_lowercase(),
         })
-        .collect();
+        .collect()
+}
+
+/// Signed hundredths, without rounding a third decimal or accepting exponents.
+fn spacing(text: &str) -> Option<i32> {
+    let plain = decimal(text);
+    let number = plain.strip_suffix("pt").unwrap_or(&plain).trim_end();
+    let digits = number.strip_prefix(['+', '-']).unwrap_or(number);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if (whole.is_empty() && fraction.is_empty())
+        || fraction.len() > 2
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let value: i32 = format!("{whole}{fraction:0<2}").parse().ok()?;
+    (value <= 400_000).then_some(if number.starts_with('-') {
+        -value
+    } else {
+        value
+    })
+}
+
+/// A size as people type it, to a tenth of a point: 10.5, ١٠٫٥, "18 pt".
+fn size(text: &str) -> Option<f32> {
+    let plain = decimal(text);
     // The field shows a plus after the size when some letters are larger.
     let plain = plain.trim_end_matches('+').trim_end_matches("pt");
     let size: f32 = plain.trim_end().parse().ok()?;
@@ -245,6 +290,37 @@ fn closest(names: Vec<String>, query: &str) -> Vec<String> {
         .collect();
     found.sort_by_key(|(rank, _)| *rank);
     found.into_iter().map(|(_, name)| name).collect()
+}
+
+#[test]
+fn exact_spacing_in_hundredths() {
+    for (text, expected) in [
+        ("1.35", 135),
+        ("-٠٫٨", -80),
+        ("+۲,۲۵ PT", 225),
+        ("−.01", -1),
+        ("4000", 400_000),
+        ("-4000.00", -400_000),
+        ("0", 0),
+    ] {
+        assert_eq!(spacing(text), Some(expected), "{text}");
+    }
+    for text in [
+        "",
+        "—",
+        ".",
+        "-",
+        "NaN",
+        "1e2",
+        "1.234",
+        "1..2",
+        "2ptpt",
+        "4000.01",
+        "-4001",
+        "999999999999",
+    ] {
+        assert_eq!(spacing(text), None, "{text}");
+    }
 }
 
 #[test]

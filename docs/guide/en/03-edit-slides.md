@@ -3,10 +3,16 @@
 ## Add a slide
 
 - Click **New slide** for a blank slide. It is added after the current slide.
-- Click **New slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
-- To use a layout from an opened PowerPoint file, open **New slide layout** and select its name under **Presentation layouts**. Press Tab to reach the list, use the arrow keys to choose a layout, then Tab to **Add slide with this layout** and press Enter. Numbers distinguish layouts with the same name.
+- Click **Slide layout** and choose **Blank**, **Title**, **Title + content** or **Two columns**.
+- To use a layout from an opened PowerPoint file, open **Slide layout** and select its name under **Presentation layouts**. Press <kbd>Tab</kbd> to reach the list, use the arrow keys to choose a layout, then <kbd>Tab</kbd> to **Add slide with this layout** and press <kbd>Enter</kbd>. Numbers distinguish layouts with the same name.
 - Replace the title and other prompts in place. PowerPoint can still identify the title in Outline View and restore placeholder positions with **Reset Slide**.
 - Saving keeps the slide, notes and handout masters, layouts and theme, including right-to-left formatting and Arabic fonts. Changing the theme later in PowerPoint updates linked colours and fonts. A colour or font you set explicitly stays fixed.
+
+## Change the layout of existing slides
+
+Select a slide or several slide thumbnails and open **Slide layout**. Use <kbd>Tab</kbd> to reach **Built-in layouts**, choose a layout with the arrow keys and press <kbd>Enter</kbd> on **Apply layout to selected slides**. To use a layout from the file, choose it under **Presentation layouts** and activate **Apply presentation layout to selection**.
+
+Titles and content move to matching positions. Extra text, pictures, tables and other objects stay on the slide, even with **Blank**. If objects overlap, use <kbd>Tab</kbd> on the canvas to select and move them. Notes and text direction stay with each slide. **Undo** restores all selected slides in one step. **Redo** reapplies the layout.
 
 ## Reuse slides from another presentation
 
@@ -81,7 +87,7 @@ Click **Grid** in the status bar to show a grid over the slide. It helps you lin
 ## Cross out a price or format a unit
 
 - Select the old price. Press <kbd>Ctrl+K</kbd>, type **Double strikethrough** and press <kbd>Enter</kbd>. Use **Strikethrough** to remove it.
-- For m², type m2, select the 2 and press **Ctrl+Shift+=**. For H₂O, select the 2 and choose **Subscript** in the command field.
+- For m², type m2, select the 2 and press <kbd>Ctrl+Shift+=</kbd>. For H₂O, select the 2 and choose **Subscript** in the command field.
 - Search for **underline** to choose a pattern, colour or width. **Words only underline** skips spaces. **Underline in text colour** restores the text colour.
 - **Display all caps** and **Display small caps** change how letters look. **Display original case** shows the spelling you typed.
 - Letter spacing changes the distance between Latin letters and digits. Joined Arabic letters stay connected. Use <kbd>Ctrl+Z</kbd> to undo and <kbd>Ctrl+Y</kbd> to redo.
@@ -112,12 +118,12 @@ For the closest match, save as PowerPoint. OpenDocument uses the first and last 
 
 ## Edit a slide master and its layouts
 
-Open **New slide layout** and choose **Slide Master**, or press <kbd>Ctrl+Alt+7</kbd> from any editor view. Closing Master View returns you to Normal. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
+Open **Slide layout** and choose **Slide Master**, or press <kbd>Ctrl+Alt+7</kbd> from any editor view. Closing Master View returns you to Normal. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
 
 - Select a master to change shared artwork or a layout to change only slides using that layout. Enter a name and choose **New master**, **New layout**, **Rename** or **Duplicate**. A master copy includes its layouts.
 - Choose **New object**, select a placeholder or shape, and enter its left edge, top edge, width and height in pixels. Set the six-digit colour and font size, then choose **Add object**. **Two content** divides the box into columns. **Comparison** adds headings too. Select an existing object and choose **Update** or **Remove** to change it.
 - Enter a full picture path and choose **Add logo** to repeat an image. **Set background** uses the colour field. Individual slide formatting can override a design.
-- Choose **Mirror for RTL** on a layout to create a copy with reflected placeholders and right-to-left paragraphs. **Apply to slide** links the current slide to the layout. To start with its placeholders, close Master View and choose **Add slide with this layout** in **New slide layout**.
+- Choose **Mirror for RTL** on a layout to create a copy with reflected placeholders and right-to-left paragraphs. **Apply to slide** links the current slide to the layout. To start with its placeholders, close Master View and choose **Add slide with this layout** in **Slide layout**.
 - Reassign slides before deleting their layout or master. Each master needs at least one layout. Use **Undo** or **Redo** to reverse or repeat a change, then **Close Master View** to return to the slide.
 
 PowerPoint saves masters and layouts separately. OpenDocument uses a master page for each layout. Other editors may discard the extra information that groups those pages under one master.
@@ -130,7 +136,7 @@ Click **Slide Sorter** in the status bar or press <kbd>Ctrl+Alt+2</kbd>. Use the
 - <kbd>Ctrl</kbd>-click to toggle a slide. With the keyboard, use <kbd>Ctrl+Arrow</kbd> to move the focus and <kbd>Ctrl+Space</kbd> to toggle the focused slide. <kbd>Ctrl+A</kbd> selects all.
 - Drag a selected slide onto another slide to move the selection as a block. Moving forward puts it after the target, moving back puts it before. <kbd>Alt+Arrow</kbd> moves the selection one step.
 - Use <kbd>Ctrl+X</kbd>, <kbd>Ctrl+C</kbd> and <kbd>Ctrl+V</kbd> to cut, copy and paste after the last selected slide, including in another open presentation. <kbd>Ctrl+D</kbd> duplicates the selection. <kbd>Delete</kbd> removes it. One slide must remain.
-- <kbd>Enter</kbd> opens the focused slide. <kbd>Esc</kbd> or <kbd>Ctrl+Alt+1</kbd> returns to Normal.
+- <kbd>Enter</kbd> opens the focused slide. <kbd>Esc</kbd> or <kbd>Ctrl+Alt+1</kbd> returns to Normal and keeps the selection so you can apply a layout to all selected slides.
 
 ## Write in Outline
 

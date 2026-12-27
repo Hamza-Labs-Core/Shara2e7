@@ -370,6 +370,9 @@ impl State {
         if self.reading() {
             return self.sync_reading(ui);
         }
+        ui.set_scheme_fonts(slint::ModelRc::new(slint::VecModel::from(
+            self.deck.theme_fonts().map(SharedString::from).to_vec(),
+        )));
         self.index = self.index.min(self.deck.slide_count() - 1);
         self.prune();
         self.prune_cells();
@@ -1549,6 +1552,37 @@ fn editor_internal(
             }
         }
     });
+    bind!(on_apply_layout, true, |s, ui, from_file, index| {
+        let slides = s.marked();
+        let rtl = ui.get_ui_rtl();
+        if from_file {
+            s.deck.apply_from_layout(&slides, index as usize, rtl)?;
+        } else {
+            use SlideLayoutKind::*;
+            let kinds = [
+                Title,
+                TitleAndContent,
+                SectionHeader,
+                TwoContent,
+                Comparison,
+                TitleOnly,
+                Blank,
+            ];
+            let kind = *kinds.get(index as usize).context("invalid layout")?;
+            s.deck.apply_layout(&slides, kind, rtl)?;
+        }
+        s.choose(vec![]);
+        s.connector_start = None;
+        s.hint = Some(if slides.len() == 1 {
+            ("طُبّق التخطيط على الشريحة.", "Layout applied to the slide.")
+        } else {
+            (
+                "طُبّق التخطيط على الشرائح المحددة.",
+                "Layout applied to the selected slides.",
+            )
+        });
+        Ok(())
+    });
     bind!(on_insert_layout, true, |s, ui, index| {
         let rtl = ui.get_ui_rtl();
         let at = s.deck.add_from_layout(s.index, index as usize, rtl)?;
@@ -1649,7 +1683,11 @@ fn editor_internal(
     bind!(view on_switch_view, true, |s, ui, mode| {
         ensure!((0..=5).contains(&mode) && (!s.reading() || mode != 2), "view unavailable");
         s.choose(vec![]);
-        if mode != 1 { s.marks.clear(); }
+        // Keep the selection when returning to the ribbon to apply a layout.
+        // Enter in the sorter already navigates to a single focused slide.
+        if mode > 1 {
+            s.marks.clear();
+        }
         if mode != 2 && ui.get_deck_view() == 2 {
             ui.set_outline_rows(Default::default());
             ui.set_line_text(Default::default());
@@ -1883,6 +1921,30 @@ fn editor_internal(
     ui.on_save_over(move |path, export| save_to(path, export, true));
     finder::install(&ui, &state);
     format::install(&ui, &state);
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    ui.on_design(move |index, font| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_read_only()
+            || ui.get_presenting()
+            || ui.get_update_installing()
+            || !ui.invoke_flush()
+        {
+            return;
+        }
+        update(&ui, &shared, true, |s| {
+            if font.is_empty() {
+                s.deck.apply_theme(index as usize)?;
+                s.hint = Some(("تم تطبيق النسق", "Theme applied"));
+            } else {
+                s.deck.set_theme_font(index as usize, &font)?;
+                s.hint = Some(("تم تغيير خط العرض", "Presentation font changed"));
+            }
+            s.select_slide(s.index);
+            fonts::look(&ui, &s.deck);
+            Ok(())
+        });
+    });
     part::install(&ui, &state);
     on_slide::install(&ui, &state);
     pictures::install(&ui, &state);
