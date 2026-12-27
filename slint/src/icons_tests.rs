@@ -277,6 +277,8 @@ fn ribbon_preserves_quick_commands() {
         (210, "Hierarchy diagram"),
         (211, "List diagram"),
         (20, "Insert arrow"),
+        (240, "Insert Chart"),
+        (241, "Edit Chart Data"),
         (21, "Insert table"),
         (22, "Bring element to front"),
         (23, "Send element to back"),
