@@ -45,6 +45,7 @@ pub mod print;
 mod reuse;
 mod saving;
 mod shapes;
+mod slide_pictures;
 mod spelling;
 mod text_box;
 mod unsaved_copy;
@@ -1735,7 +1736,7 @@ fn editor_internal(
     wire_print(&ui, &state, install_dir.clone());
     let weak = ui.as_weak();
     let shared = state.clone();
-    let save_install_dir = install_dir;
+    let save_install_dir = install_dir.clone();
     let save_to = Rc::new(move |path: SharedString, export: bool, replace: bool| {
         let Some(ui) = weak.upgrade() else {
             return false;
@@ -1792,6 +1793,7 @@ fn editor_internal(
     pictures::install(&ui, &state);
     let clipboard = clipboard.unwrap_or_else(|| Box::<crate::clipboard::System>::default());
     let clipboard = Rc::new(RefCell::new(clipboard));
+    slide_pictures::install(&ui, &state, clipboard.clone(), install_dir);
     lists::install(&ui, &state, &clipboard);
     paragraph::install(&ui, &state);
     spelling::install(&ui, &state);
