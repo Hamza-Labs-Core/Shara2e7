@@ -681,6 +681,26 @@ impl State {
                 if cmd == Bullet {
                     return self.bullets(rtl);
                 }
+                let underline = match cmd {
+                    UnderlineSingle => Some("sng"),
+                    UnderlineWordsOnly => Some("words"),
+                    UnderlineDouble => Some("dbl"),
+                    UnderlineHeavy => Some("heavy"),
+                    UnderlineDotted => Some("dotted"),
+                    UnderlineHeavyDotted => Some("dottedHeavy"),
+                    UnderlineDashed => Some("dash"),
+                    UnderlineHeavyDashed => Some("dashHeavy"),
+                    UnderlineLongDashed => Some("dashLong"),
+                    UnderlineHeavyLongDashed => Some("dashLongHeavy"),
+                    UnderlineDotDash => Some("dotDash"),
+                    UnderlineHeavyDotDash => Some("dotDashHeavy"),
+                    UnderlineDotDotDash => Some("dotDotDash"),
+                    UnderlineHeavyDotDotDash => Some("dotDotDashHeavy"),
+                    UnderlineWavy => Some("wavy"),
+                    UnderlineHeavyWavy => Some("wavyHeavy"),
+                    UnderlineDoubleWavy => Some("wavyDbl"),
+                    _ => None,
+                };
                 let spacing = Self::spacing_of(cmd);
                 if spacing.is_some() && !self.can_space() {
                     return Ok(());
@@ -704,6 +724,10 @@ impl State {
                             Distribute => p.align = TextAlign::Distribute,
                             _ => {
                                 for run in &mut p.runs {
+                                    if let Some(kind) = underline {
+                                        run.underline = true;
+                                        run.effects.underline = kind;
+                                    }
                                     run.spacing = spacing.unwrap_or(run.spacing);
                                     match cmd {
                                         Alexandria => run.font.set("Alexandria"),
@@ -711,7 +735,48 @@ impl State {
                                         Bold => run.bold = !now.bold,
                                         Italic => run.italic = !now.italic,
                                         Underline => run.underline = !now.underline,
-                                        Strikethrough => run.strike = !now.strike,
+                                        Strikethrough => {
+                                            run.strike = !now.strike;
+                                            run.effects.double_strike = false;
+                                        }
+                                        DoubleStrike => {
+                                            run.strike = true;
+                                            run.effects.double_strike = true;
+                                        }
+                                        SingleStrike => {
+                                            run.strike = true;
+                                            run.effects.double_strike = false;
+                                        }
+                                        AllCaps => {
+                                            run.effects.cap = "all";
+                                        }
+                                        SmallCaps => {
+                                            run.effects.cap = "small";
+                                        }
+                                        OriginalCaps => {
+                                            run.effects.cap = "none";
+                                        }
+                                        UnderlineRed => {
+                                            run.underline = true;
+                                            run.effects.fill = Some([220, 38, 38, 255]);
+                                        }
+                                        UnderlineBlue => {
+                                            run.underline = true;
+                                            run.effects.fill = Some([29, 78, 216, 255]);
+                                        }
+                                        UnderlineAuto => {
+                                            run.underline = true;
+                                            run.effects.fill = None;
+                                            run.effects.line = None;
+                                        }
+                                        UnderlineThick => {
+                                            run.underline = true;
+                                            run.effects.width = Some(25400);
+                                        }
+                                        UnderlineNormal => {
+                                            run.underline = true;
+                                            run.effects.width = None;
+                                        }
                                         // As high and as low as PowerPoint has them.
                                         Superscript => {
                                             run.baseline = if now.raised > 0 { 0 } else { 30_000 }
@@ -733,7 +798,10 @@ impl State {
                         self.lines(rtl, change)?;
                         tracing::debug!(?cmd, "paragraph alignment or direction");
                     }
-                    _ => self.letters(rtl, change)?,
+                    _ => {
+                        tracing::debug!(?cmd, "format selected letters");
+                        self.letters(rtl, change)?;
+                    }
                 }
             }
         }
@@ -773,15 +841,13 @@ impl State {
         rtl: bool,
     ) -> std::result::Result<Option<Refused>, SaveFailure> {
         if install_dir.is_some_and(|dir| crate::update::is_inside_install_dir(path, dir)) {
-            tracing::warn!(
-                path = %path.display(),
-                "refusing to save presentation inside managed installation directory"
-            );
+            tracing::warn!("refusing to save presentation inside managed installation directory");
             return Err(SaveFailure::InsideInstallDir);
         }
-        if !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
+        if (export || !saving::odp(path))
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pptx"))
         {
             return Err(SaveFailure::Other);
         }
@@ -800,7 +866,7 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let (bytes, retained) = self.packed().map_err(|_| SaveFailure::Other)?;
+        let (bytes, retained) = self.packed(path).map_err(|_| SaveFailure::Other)?;
         if !self.reads_back(&bytes) {
             return Err(SaveFailure::Other);
         }

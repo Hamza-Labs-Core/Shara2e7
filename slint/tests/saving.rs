@@ -515,6 +515,33 @@ fn pictures_survive_a_save_to_the_open_file() {
     ui.hide().unwrap();
 }
 
+fn odp_save_as_warns_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.pptx");
+    std::fs::write(&path, DECK).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    for rtl in [false, true] {
+        let warning = ui.invoke_odp_losses("copy.ODP".into(), rtl);
+        assert!(warning.contains(if rtl { "التصميم" } else { "design" }));
+        assert!(ui.invoke_odp_losses("copy.pptx".into(), rtl).is_empty());
+    }
+    let output = dir.path().join("copy.odp");
+    ui.invoke_place_chosen(output.to_str().unwrap().into(), false);
+    assert!(!ui.get_losing().is_empty() && !output.exists());
+    press(&ui, Key::Return);
+    assert!(output.exists(), "{}", ui.get_error());
+    ui.hide().unwrap();
+    let ui = open(&output);
+    settled(&ui);
+    ui.invoke_notes_changed("Updated notes".into());
+    ctrl_s(&ui);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    let saved = shara2e7_core::open(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(saved.slide(0).unwrap().notes, "Updated notes");
+    ui.hide().unwrap();
+}
+
 // The event loop of the testing backend belongs to the process: one test.
 #[test]
 fn ctrl_s_writes_the_open_file() {
@@ -528,4 +555,5 @@ fn ctrl_s_writes_the_open_file() {
     saving_for_an_update_writes_the_open_file();
     an_update_asks_after_save_as_over_the_open_file();
     pictures_survive_a_save_to_the_open_file();
+    odp_save_as_warns_before_writing();
 }

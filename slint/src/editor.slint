@@ -74,6 +74,13 @@ export enum Command {
     duplicate-element, group, ungroup, object-left, object-center, object-right,
     object-top, object-middle, object-bottom, spread-across, spread-down,
     justify, distribute, strikethrough, superscript, subscript,
+    double-strike, single-strike, all-caps, small-caps, original-caps, underline-red,
+    underline-blue, underline-auto, underline-thick, underline-normal, underline-single,
+    underline-words-only, underline-double, underline-heavy, underline-dotted,
+    underline-heavy-dotted, underline-dashed, underline-heavy-dashed, underline-long-dashed,
+    underline-heavy-long-dashed, underline-dot-dash, underline-heavy-dot-dash,
+    underline-dot-dot-dash, underline-heavy-dot-dot-dash, underline-wavy, underline-heavy-wavy,
+    underline-double-wavy,
     sentence-case, lower-case, upper-case, word-case, toggle-case, next-case,
     very-tight, tight, normal-spacing, loose, very-loose,
     merge-cells, split-cell, accent-one, accent-two, accent-three, header-row, total-row, first-column, last-column, band-rows, band-columns, cell-borders, clear-borders, shade-blue, shade-gold, clear-shade, cell-top, cell-middle, cell-bottom, tight-margins, normal-margins, wide-margins,
@@ -851,6 +858,16 @@ export component EditorWindow inherits Window {
     private property <bool> asking: reducing || about-open || link != "";
     /// What a save leaves out of the opened file, one kind a line.
     pure callback save-losses(bool) -> string;
+    pure callback odp-losses(string, bool) -> string;
+    private property <string> pending-odp;
+    function check-odp(path: string) -> bool {
+        if exporting { return false; }
+        let warning = root.odp-losses(path, root.ui-rtl);
+        if warning == "" || warning == root.agreed { return false; }
+        root.pending-odp = path;
+        root.losing = warning;
+        return true;
+    }
     /// Shown before the file name is asked for. Empty when nothing is lost.
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
@@ -1070,6 +1087,7 @@ export component EditorWindow inherits Window {
         if root.read-only { root.closing = false; root.read-only-notice = true; return; }
         if !flush() { root.closing = false; return; }
         exporting = export-copy;
+        root.pending-odp = "";
         picking = 0;
         root.losing = root.save-losses(root.ui-rtl);
         if root.losing == "" { root.ask-name(); }
@@ -1111,8 +1129,9 @@ export component EditorWindow inherits Window {
             root.ask-again("");
             return;
         }
+        if root.check-odp(path) { return; }
         // The presentation can change while that window is open.
-        root.losing = root.save-losses(root.ui-rtl);
+        root.losing = root.odp-losses(path, root.ui-rtl) != "" ? "" : root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
         root.losing = "";
         if root.save-over(path, export-copy) && !export-copy {
@@ -1166,6 +1185,7 @@ export component EditorWindow inherits Window {
             if use-picture(target.text, picking == 2) { cancel-dialog(); }
             return;
         }
+        if root.check-odp(target.text) { return; }
         if save-to(target.text, exporting) {
             if !exporting { root.saved-as(target.text); }
             writing = false; keys.focus();
@@ -1267,6 +1287,33 @@ export component EditorWindow inherits Window {
         { id: 48, ar: "خط Noto Naskh Arabic", en: "Font Noto Naskh Arabic", keys: "" },
         { id: 146, ar: "توزيع", en: "Distribute", keys: "" },
         { id: 75, ar: "ضبط", en: "Justify", keys: "Ctrl+J" },
+        { id: 163, ar: "يتوسطه خط مزدوج", en: "Double strikethrough", keys: "" },
+        { id: 164, ar: "يتوسطه خط واحد", en: "Single strikethrough", keys: "" },
+        { id: 165, ar: "عرض بأحرف كبيرة", en: "Display all caps", keys: "" },
+        { id: 166, ar: "عرض بأحرف كبيرة مصغرة", en: "Display small caps", keys: "" },
+        { id: 167, ar: "عرض حالة الأحرف الأصلية", en: "Display original case", keys: "" },
+        { id: 168, ar: "تسطير أحمر", en: "Red underline", keys: "" },
+        { id: 169, ar: "تسطير أزرق", en: "Blue underline", keys: "" },
+        { id: 170, ar: "تسطير بلون النص", en: "Underline in text colour", keys: "" },
+        { id: 171, ar: "سمك التسطير نقطتان", en: "Underline width 2 pt", keys: "" },
+        { id: 172, ar: "سمك التسطير التلقائي", en: "Automatic underline width", keys: "" },
+        { id: 173, ar: "تسطير مفرد", en: "Single underline", keys: "" },
+        { id: 174, ar: "تسطير الكلمات فقط", en: "Words only underline", keys: "" },
+        { id: 175, ar: "تسطير مزدوج", en: "Double underline", keys: "" },
+        { id: 176, ar: "تسطير سميك", en: "Heavy underline", keys: "" },
+        { id: 177, ar: "تسطير منقط", en: "Dotted underline", keys: "" },
+        { id: 178, ar: "تسطير منقط سميك", en: "Heavy dotted underline", keys: "" },
+        { id: 179, ar: "تسطير متقطع", en: "Dashed underline", keys: "" },
+        { id: 180, ar: "تسطير متقطع سميك", en: "Heavy dashed underline", keys: "" },
+        { id: 181, ar: "تسطير شرطات طويلة", en: "Long dashed underline", keys: "" },
+        { id: 182, ar: "تسطير شرطات طويلة سميكة", en: "Heavy long dashed underline", keys: "" },
+        { id: 183, ar: "تسطير نقطة وشرطة", en: "Dot dash underline", keys: "" },
+        { id: 184, ar: "تسطير نقطة وشرطة سميكة", en: "Heavy dot dash underline", keys: "" },
+        { id: 185, ar: "تسطير نقطتان وشرطة", en: "Dot dot dash underline", keys: "" },
+        { id: 186, ar: "تسطير نقطتان وشرطة سميكة", en: "Heavy dot dot dash underline", keys: "" },
+        { id: 187, ar: "تسطير متموج", en: "Wavy underline", keys: "" },
+        { id: 188, ar: "تسطير متموج سميك", en: "Heavy wavy underline", keys: "" },
+        { id: 189, ar: "تسطير متموج مزدوج", en: "Double wavy underline", keys: "" },
         { id: 76, ar: "يتوسطه خط", en: "Strikethrough", keys: "" },
         { id: 77, ar: "لون نص آخر", en: "More text colors", keys: "" },
         { id: 78, ar: "لون تمييز آخر", en: "More highlight colors", keys: "" },
@@ -1427,6 +1474,33 @@ export component EditorWindow inherits Window {
         else if id == 49 { root.about-open = true; keys.focus(); }
         else if id == 74 { toggle-page(); resume(); }
         else if id == 146 { format(Command.distribute); }
+        else if id == 163 { format(Command.double-strike); }
+        else if id == 164 { format(Command.single-strike); }
+        else if id == 165 { format(Command.all-caps); }
+        else if id == 166 { format(Command.small-caps); }
+        else if id == 167 { format(Command.original-caps); }
+        else if id == 168 { format(Command.underline-red); }
+        else if id == 169 { format(Command.underline-blue); }
+        else if id == 170 { format(Command.underline-auto); }
+        else if id == 171 { format(Command.underline-thick); }
+        else if id == 172 { format(Command.underline-normal); }
+        else if id == 173 { format(Command.underline-single); }
+        else if id == 174 { format(Command.underline-words-only); }
+        else if id == 175 { format(Command.underline-double); }
+        else if id == 176 { format(Command.underline-heavy); }
+        else if id == 177 { format(Command.underline-dotted); }
+        else if id == 178 { format(Command.underline-heavy-dotted); }
+        else if id == 179 { format(Command.underline-dashed); }
+        else if id == 180 { format(Command.underline-heavy-dashed); }
+        else if id == 181 { format(Command.underline-long-dashed); }
+        else if id == 182 { format(Command.underline-heavy-long-dashed); }
+        else if id == 183 { format(Command.underline-dot-dash); }
+        else if id == 184 { format(Command.underline-heavy-dot-dash); }
+        else if id == 185 { format(Command.underline-dot-dot-dash); }
+        else if id == 186 { format(Command.underline-heavy-dot-dot-dash); }
+        else if id == 187 { format(Command.underline-wavy); }
+        else if id == 188 { format(Command.underline-heavy-wavy); }
+        else if id == 189 { format(Command.underline-double-wavy); }
         else if id == 75 { format(Command.justify); } else if id == 76 { format(Command.strikethrough); }
         else if id == 77 { choose-colour("ink"); } else if id == 78 { choose-colour("highlight"); }
         else if id == 79 { choose-colour("fill"); } else if id == 80 { choose-colour("stroke"); }
@@ -3240,7 +3314,7 @@ export component EditorWindow inherits Window {
                             text: root.picking >= 5 ? root.import-label : root.picking == 3 ? (root.ui-rtl ? "مسار ملف العرض التقديمي" : "Path of the presentation")
                                 : root.picking != 0 ? (root.ui-rtl ? "مسار ملف الصورة" : "Path of the picture file")
                                 : root.exporting ? (root.ui-rtl ? "تصدير نسخة ‎.pptx" : "Export a .pptx copy")
-                                : (root.ui-rtl ? "حفظ باسم ‎.pptx" : "Save as .pptx");
+                                : (root.ui-rtl ? "حفظ باسم ‎.pptx أو OpenDocument ‎.odp" : "Save as .pptx or OpenDocument .odp");
                             color: Tokens.ink; font-size: 13.5px; font-weight: 600;
                             horizontal-alignment: root.ui-rtl ? right : left;
                         }
@@ -3249,7 +3323,7 @@ export component EditorWindow inherits Window {
                             Field {
                                 visible: root.writing; width: 100%; height: 34px;
                                 border-color: target.has-focus ? Tokens.focus : Tokens.border-card;
-                                target := Typing { accessible-label: root.picking >= 5 ? root.import-label : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
+                                target := Typing { accessible-label: root.picking >= 5 ? root.import-label : root.ui-rtl ? "مسار الملف" : "File path"; accessible-description: root.picking == 0 && !root.exporting ? (root.ui-rtl ? "عرض PowerPoint أو OpenDocument" : "PowerPoint or OpenDocument Presentation") : ""; x: 10px; width: parent.width - 20px; height: 100%; color: Tokens.ink; vertical-alignment: center; enabled: !root.update-installing; read-only: root.update-installing; accepted => { root.submit(); } }
                             }
                         }
                         if root.picking >= 5: Text {
@@ -3274,8 +3348,19 @@ export component EditorWindow inherits Window {
             if root.losing != "": LossDialog {
                 y: 0px; height: parent.height;
                 text: root.losing;
-                copy => { root.ask-name(); }
-                dismissed => { root.losing = ""; root.closing = false; keys.focus(); }
+                copy => {
+                    if root.pending-odp == "" { root.ask-name(); return; }
+                    let path = root.pending-odp;
+                    root.pending-odp = "";
+                    root.agreed = root.losing;
+                    root.losing = "";
+                    if root.writing { root.submit(); }
+                    else { root.place-chosen(path, false); }
+                }
+                dismissed => {
+                    root.pending-odp = ""; root.losing = ""; root.closing = false;
+                    if root.writing { target.focus(); } else { keys.focus(); }
+                }
             }
             if root.colouring != "": ColourDialog {
                 y: 0px; height: parent.height;
