@@ -547,7 +547,14 @@ fn attach(
             Action::Check => controller.check(),
             Action::Install => controller.install(),
             Action::Dismiss => controller.dismiss(),
-            Action::Refresh => controller.refresh(),
+            Action::Refresh => {
+                // Slint can deliver a language change after the editor has
+                // supplied its own banner. An idle controller has no text to
+                // translate and must not clear that banner during a click.
+                if controller.view().phase != Phase::Idle {
+                    controller.refresh();
+                }
+            }
             Action::Poll => controller.poll(),
         })
     };
