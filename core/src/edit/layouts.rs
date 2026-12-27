@@ -280,6 +280,13 @@ impl SlideElement {
     }
 
     pub(crate) fn odp_class(&self) -> Option<&'static str> {
+        if let Some(slot) = self.footer {
+            return Some(match slot {
+                crate::edit::footer::Slot::Number => "page-number",
+                crate::edit::footer::Slot::Date => "date-time",
+                crate::edit::footer::Slot::Footer => "footer",
+            });
+        }
         let slot = self.slot()?;
         if slot.detached {
             return None;

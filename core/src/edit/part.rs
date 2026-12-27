@@ -282,6 +282,7 @@ impl TextRun {
     /// Whether both look the same and have the same place in the file.
     pub(crate) fn looks_like(&self, other: &Self) -> bool {
         let Self {
+            hyperlink,
             origin,
             font,
             text: _,
@@ -298,6 +299,7 @@ impl TextRun {
             color,
         } = self;
         (origin.at(), origin.is_field()) == (other.origin.at(), other.origin.is_field())
+            && *hyperlink == other.hyperlink
             && *font == other.font
             && (*bold, *italic, *underline, *strike)
                 == (other.bold, other.italic, other.underline, other.strike)
