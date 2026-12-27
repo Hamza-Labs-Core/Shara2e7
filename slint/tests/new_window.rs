@@ -145,6 +145,32 @@ fn every_way_to_a_new_presentation_works_in_both_languages() {
 }
 
 #[test]
+fn template_commands_follow_the_window_language() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (ui, _) = shown(editor(blank(), None).unwrap(), true);
+    let picked = Rc::new(Cell::new(None));
+    let next = picked.clone();
+    ui.on_new_template(move |index, rtl| {
+        next.set(Some((index, rtl)));
+        true
+    });
+    for (rtl, file, gallery, query) in [
+        (false, "File", "Templates and themes", "Project roadmap"),
+        (true, "ملف", "القوالب والنُسق", "خارطة المشروع"),
+    ] {
+        ui.set_ui_rtl(rtl);
+        click(&ui, file);
+        assert_eq!(entry(&ui, gallery).accessible_enabled(), Some(true));
+        press(&ui, &[], Key::Escape);
+        ui.invoke_open_palette();
+        press(&ui, &[], query);
+        press(&ui, &[], Key::Return);
+        assert_eq!(picked.take(), Some((2, rtl)));
+        assert!(!ui.get_dirty());
+    }
+}
+
+#[test]
 fn a_presentation_open_for_reading_does_not_stop_a_new_one() {
     i_slint_backend_testing::init_no_event_loop();
     let deck: Deck = blank().to_deck().unwrap();
@@ -323,7 +349,16 @@ fn recent_files_are_in_the_menu_and_the_quick_commands() {
         let file = if rtl { "ملف" } else { "File" };
         let down = |times| (0..times).for_each(|_| press(&ui, &[], Key::DownArrow));
         click(&ui, file);
-        assert_eq!(ui.get_file_command_count(), 14);
+        assert_eq!(ui.get_file_command_count(), 15);
+        let menu: Vec<_> = (0..ui.get_file_command_count())
+            .map(|i| ui.invoke_file_command_id(i))
+            .collect();
+        assert_eq!(
+            menu,
+            [
+                102, 930, 103, 891, 892, 893, 0, 101, 1, 200, 201, 880, 881, 9200, 9201
+            ]
+        );
         down(ui.get_file_command_count() + 1); // The second recent file, old.pptx.
         press(&ui, &[], if rtl { Key::LeftArrow } else { Key::RightArrow });
         press(&ui, &[], Key::Return);
