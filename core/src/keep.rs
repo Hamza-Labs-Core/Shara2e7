@@ -7,6 +7,7 @@ mod content;
 mod guides;
 pub(crate) mod notes;
 mod package;
+pub(crate) use package::design;
 mod patch;
 pub(crate) mod show;
 mod slide;
@@ -148,6 +149,7 @@ pub(crate) struct ElementOrigin {
 }
 
 /// A group as it was opened.
+#[derive(Debug)]
 pub(crate) struct GroupOrigin {
     pub(crate) deck: Deck,
     pub(crate) path: String,

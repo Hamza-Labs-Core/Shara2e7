@@ -103,6 +103,12 @@ export struct Span { from: int, to: int }
 export enum Paint { background, ink, stroke, fill, highlight }
 /// What an object is that this editor has no tools for.
 export enum Kept { none, chart, diagram, ole, model, media, connector, picture, group, ink, object }
+export struct MasterFields {
+    label: string, object-name: string, x-pos: string, y-pos: string,
+    box-w: string, box-h: string, hex: string, points: string, rtl: bool,
+    logo: string, master: bool, design: int, item: int,
+}
+
 export struct Selection {
     group-depth: int,
     active: bool, shape: bool, writable: bool, flat-preview: bool, wordart-ready: bool,
@@ -830,6 +836,11 @@ export component EditorWindow inherits Window {
     /// Like `flush`, but a value that cannot be used stays in its field.
     callback settle-typed() -> bool;
     in property <[string]> file-layouts;
+    in-out property <MasterFields> design-fields;
+    in property <[string]> designs;
+    in property <[string]> design-items;
+    in property <string> design-status;
+    callback design-action(string, int);
     callback load-layouts();
     callback insert-layout(int);
     function choose-layout(index: int) {
@@ -2137,8 +2148,77 @@ export component EditorWindow inherits Window {
                     layout-button := IconButton { size: 32px; icon: SlideIcons.slide-layout; text: root.ui-rtl ? "تخطيط الشريحة الجديدة" : "New slide layout"; enabled: !root.locked; clicked => { if !root.locked { root.load-layouts(); layouts.show(); } } }
                     IconButton { size: 32px; icon: SlideIcons.more; checked: root.more-open; text: root.ui-rtl ? "المزيد" : "More"; clicked => { root.more-open = !root.more-open; } }
                     if root.dark: IconButton { size: 32px; icon: root.page-dark ? AppIcons.white-page : AppIcons.dark-page; checked: !root.white-page; text: root.page-action; enabled: !root.update-installing; clicked => { root.toggle-page(); root.resume(); } }
+                    master-view := PopupWindow {
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x;
+                        y: 42px; width: 560px; height: 510px;
+                        Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
+                        PopupKeys {
+                            close => { master-view.close(); }
+                            VerticalLayout {
+                                padding: 12px; spacing: 5px;
+                                Caption { text: root.ui-rtl ? "الشريحة الرئيسية · اختر شريحة رئيسية أو تخطيطًا" : "Slide Master · Select a master or layout"; }
+                                ComboBox { model: root.designs; current-index: root.design-fields.design;
+                                    accessible-label: root.ui-rtl ? "الرئيسيات والتخطيطات" : "Masters and layouts";
+                                    selected(value) => { root.design-action("select", self.current-index); }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "اسم التصميم" : "Design name"; placeholder-text: root.ui-rtl ? "اسم التصميم" : "Design name"; text: root.design-fields.label; edited(v) => { root.design-fields.label = v; } }
+                                    Tool { label: root.ui-rtl ? "إعادة التسمية" : "Rename"; enabled: true; trigger => { root.design-action("rename", 0); } }
+                                    Tool { label: root.ui-rtl ? "تكرار" : "Duplicate"; enabled: true; trigger => { root.design-action("copy", 0); } }
+                                    Tool { label: root.ui-rtl ? "حذف" : "Delete"; enabled: true; trigger => { root.design-action("delete", 0); } }
+                                }
+                                Strip { height: 31px; gap: 6px;
+                                    Tool { label: root.ui-rtl ? "رئيسية جديدة" : "New master"; enabled: true; trigger => { root.design-action("master", 0); } }
+                                    Tool { label: root.ui-rtl ? "تخطيط جديد" : "New layout"; enabled: true; trigger => { root.design-action("layout", 0); } }
+                                    Tool { label: root.ui-rtl ? "نسخة معكوسة للعربية" : "Mirror for RTL"; enabled: !root.design-fields.master; trigger => { root.design-action("mirror", 0); } }
+                                    Tool { label: root.ui-rtl ? "تطبيق على الشريحة" : "Apply to slide"; enabled: !root.design-fields.master; trigger => { root.design-action("apply", 0); } }
+                                }
+                                Caption { text: root.ui-rtl ? "عنصر نائب أو رسم · اختر عنصرًا لتعديل خصائصه" : "Placeholder or artwork · Select an object to edit its properties"; }
+                                HorizontalLayout { spacing: 6px;
+                                    ComboBox { min-width: 0px; model: root.design-items; current-index: root.design-fields.item;
+                                    accessible-label: root.ui-rtl ? "العناصر" : "Objects";
+                                    selected(value) => { root.design-action("item", self.current-index); }
+                                }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "اسم العنصر" : "Object name"; placeholder-text: root.ui-rtl ? "اسم العنصر" : "Object name"; text: root.design-fields.object-name; edited(v) => { root.design-fields.object-name = v; } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    design-kind := ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "نوع العنصر الجديد" : "New object type";
+                                    model: root.ui-rtl ? ["عنوان", "نص", "محتوى", "عنوان فرعي", "صورة", "محتويان", "مقارنة", "تذييل", "تاريخ", "رقم الشريحة", "مستطيل", "شكل بيضاوي", "مستطيل مستدير", "مثلث"]
+                                        : ["Title", "Body", "Content", "Subtitle", "Picture", "Two content", "Comparison", "Footer", "Date", "Slide number", "Rectangle", "Ellipse", "Rounded rectangle", "Triangle"];
+                                }
+                                    Tool { label: root.ui-rtl ? "إضافة عنصر" : "Add object"; enabled: true; trigger => { root.design-action("put", design-kind.current-index); } }
+                                    Tool { label: root.ui-rtl ? "تحديث" : "Update"; enabled: root.design-fields.item > 0; trigger => { root.design-action("update", 0); } }
+                                    Tool { label: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.design-fields.item > 0; trigger => { root.design-action("remove", 0); } }
+                                }
+                                Caption { text: root.ui-rtl ? "من اليسار · من الأعلى · العرض · الارتفاع بالبكسل" : "Left · Top · Width · Height (pixels)"; }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "من اليسار" : "Left"; placeholder-text: root.ui-rtl ? "من اليسار" : "Left"; text: root.design-fields.x-pos; edited(v) => { root.design-fields.x-pos = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "من الأعلى" : "Top"; placeholder-text: root.ui-rtl ? "من الأعلى" : "Top"; text: root.design-fields.y-pos; edited(v) => { root.design-fields.y-pos = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "العرض" : "Width"; placeholder-text: root.ui-rtl ? "العرض" : "Width"; text: root.design-fields.box-w; edited(v) => { root.design-fields.box-w = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "الارتفاع" : "Height"; placeholder-text: root.ui-rtl ? "الارتفاع" : "Height"; text: root.design-fields.box-h; edited(v) => { root.design-fields.box-h = v; } }
+                                }
+                                Caption { text: root.ui-rtl ? "لون النص أو التعبئة (RRGGBB) · حجم الخط بالنقاط" : "Text or fill colour (RRGGBB) · Font size (pt)"; }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "اللون" : "Colour"; placeholder-text: root.ui-rtl ? "اللون" : "Colour"; text: root.design-fields.hex; edited(v) => { root.design-fields.hex = v; } }
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "النقاط" : "Points"; placeholder-text: root.ui-rtl ? "النقاط" : "Points"; text: root.design-fields.points; edited(v) => { root.design-fields.points = v; } }
+                                    CheckBox { text: root.ui-rtl ? "من اليمين" : "RTL"; checked: root.design-fields.rtl; toggled => { root.design-fields.rtl = self.checked; } }
+                                    Tool { label: root.ui-rtl ? "تعيين الخلفية" : "Set background"; enabled: true; trigger => { root.design-action("background", 0); } }
+                                }
+                                HorizontalLayout { spacing: 6px;
+                                    LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "المسار الكامل لملف الشعار" : "Full path to logo image"; placeholder-text: root.ui-rtl ? "المسار الكامل لملف الشعار" : "Full path to logo image"; text: root.design-fields.logo; edited(v) => { root.design-fields.logo = v; } }
+                                    Tool { label: root.ui-rtl ? "إضافة شعار" : "Add logo"; enabled: true; trigger => { root.design-action("logo", 0); } }
+                                }
+                                Text { text: root.design-status; color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; overflow: elide; }
+                                Strip { height: 31px; gap: 6px;
+                                    Tool { label: root.ui-rtl ? "تراجع" : "Undo"; enabled: root.can-undo; trigger => { root.design-action("undo", 0); } }
+                                    Tool { label: root.ui-rtl ? "إعادة" : "Redo"; enabled: root.can-redo; trigger => { root.design-action("redo", 0); } }
+                                    Tool { primary: true; label: root.ui-rtl ? "إغلاق العرض الرئيسي" : "Close Master View"; trigger => { master-view.close(); root.focus-canvas(); } }
+                                }
+                            }
+                        }
+                    }
                     layouts := PopupWindow {
-                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 198px : 132px;
+                        x: root.ui-rtl ? layout-button.x + layout-button.width - self.width : layout-button.x; y: 42px; width: root.file-layouts.length > 0 ? 284px : 200px; height: root.file-layouts.length > 0 ? 231px : 165px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { layouts.close(); }
@@ -2158,6 +2238,9 @@ export component EditorWindow inherits Window {
                                         enabled: !root.locked && file-layout.current-index >= 0;
                                         trigger => { root.choose-layout(file-layout.current-index); }
                                     }
+                                }
+                                Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "الشريحة الرئيسية" : "Slide Master";
+                                    trigger => { layouts.close(); root.leave-text(); root.design-action("open", 0); master-view.show(); }
                                 }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "فارغة" : "Blank"; trigger => { root.choose(Command.blank); } }
                                 Tool { width: 100%; enabled: !root.locked; label: root.ui-rtl ? "عنوان" : "Title"; trigger => { root.choose(Command.title); } }

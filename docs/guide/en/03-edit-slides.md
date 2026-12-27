@@ -107,3 +107,15 @@ Click an empty area of the slide to clear the selection. In the inspector, go to
 - Toggle **Hide background graphics** to hide or show inherited artwork on this slide while keeping the fill.
 
 For the closest match, save as PowerPoint. OpenDocument uses the first and last gradient colours and supports basic hatches. Other patterns become a crosshatch. Fill and crop embeds a cropped picture in OpenDocument.
+
+## Edit a slide master and its layouts
+
+Open **New slide layout** and choose **Slide Master**. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
+
+- Select a master to change shared artwork or a layout to change only slides using that layout. Enter a name and choose **New master**, **New layout**, **Rename** or **Duplicate**. A master copy includes its layouts.
+- Choose **New object**, select a placeholder or shape, and enter its left edge, top edge, width and height in pixels. Set the six-digit colour and font size, then choose **Add object**. **Two content** divides the box into columns. **Comparison** adds headings too. Select an existing object and choose **Update** or **Remove** to change it.
+- Enter a full picture path and choose **Add logo** to repeat an image. **Set background** uses the colour field. Individual slide formatting can override a design.
+- Choose **Mirror for RTL** on a layout to create a copy with reflected placeholders and right-to-left paragraphs. **Apply to slide** links the current slide to the layout. To start with its placeholders, close Master View and choose **Add slide with this layout** in **New slide layout**.
+- Reassign slides before deleting their layout or master. Each master needs at least one layout. Use **Undo** or **Redo** to reverse or repeat a change, then **Close Master View** to return to the slide.
+
+PowerPoint saves masters and layouts separately. OpenDocument uses a master page for each layout. Other editors may discard the extra information that groups those pages under one master.
