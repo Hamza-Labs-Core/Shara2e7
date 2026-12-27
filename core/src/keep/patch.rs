@@ -20,6 +20,14 @@ pub(crate) fn escape(text: &str) -> String {
     out
 }
 
+/// XML processors normalize whitespace in attributes unless it is referenced.
+pub(crate) fn escape_attr(text: &str) -> String {
+    escape(text)
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;")
+}
+
 /// The start tag of an element: the end of its name, its closing bracket, and
 /// whether the element ends there.
 struct Tag {
@@ -88,11 +96,11 @@ impl<'a> Patch<'a> {
             .attributes()
             .find(|a| a.name() == name && a.namespace().is_none());
         match (old, value) {
-            (Some(old), Some(value)) => self.replace(old.range_value(), escape(value)),
+            (Some(old), Some(value)) => self.replace(old.range_value(), escape_attr(value)),
             (Some(old), None) => self.replace(old.range(), ""),
             (None, Some(value)) => {
                 let at = self.tag(n).name.end;
-                self.replace(at..at, format!(r#" {name}="{}""#, escape(value)));
+                self.replace(at..at, format!(r#" {name}="{}""#, escape_attr(value)));
             }
             (None, None) => {}
         }

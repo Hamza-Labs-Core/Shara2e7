@@ -782,7 +782,9 @@ impl Scan<'_> {
                     // Numbers PowerPoint gives by itself, and hints for drawing.
                     "creationId" | "modId" | "rowId" | "colId" | "useLocalDpi" | "hiddenFill"
                     | "hiddenLine" | "hiddenEffects" => {}
-                    "decorative" => self.lost(LossKind::Names),
+                    "decorative"
+                        if n.tag_name().namespace()
+                            == Some(crate::edit::ObjectInfo::DECORATIVE) => {}
                     "sectionLst" => self.lost(LossKind::Sections),
                     "sldGuideLst" | "notesGuideLst" => self.lost(LossKind::Guides),
                     "commentRel" => self.lost(LossKind::Comments),
@@ -1010,24 +1012,7 @@ fn attribute(n: N, name: &str, value: &str) -> Option<LossKind> {
         ("sld", "show" | "showMasterSp" | "showMasterPhAnim") => true,
         ("cSld", "name") => return (!value.is_empty()).then_some(Names),
         ("bgPr", "shadeToTitle") => true,
-        ("cNvPr", "id" | "hidden") => true,
-        ("cNvPr", "name") => {
-            let given = n.a("id").parse::<usize>().ok().filter(|id| *id > 1);
-            let own = ["Shape", "Image", "Table", "Group"]
-                .iter()
-                .any(|kind| given.is_some_and(|id| value == format!("{kind} {id}")));
-            let frame = n
-                .parent()
-                .filter(|p| p.tag() == "nvGrpSpPr")
-                .and_then(|p| p.parent())
-                .is_some_and(|p| p.tag() == "spTree");
-            return (!own && !frame && !value.is_empty()).then_some(Names);
-        }
-        ("cNvPr", "descr") => {
-            let picture = n.parent().is_some_and(|p| p.tag() == "nvPicPr");
-            return (!picture && !value.is_empty()).then_some(Names);
-        }
-        ("cNvPr", "title") => return (!value.is_empty()).then_some(Names),
+        ("cNvPr", "id" | "hidden" | "name" | "descr" | "title") => true,
         ("cNvSpPr", "txBox") | ("cNvPicPr", "preferRelativeResize") => true,
         ("nvPr", "isPhoto" | "userDrawn") => true,
         ("xfrm", "rot" | "flipH" | "flipV") => true,

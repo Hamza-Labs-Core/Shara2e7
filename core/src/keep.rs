@@ -37,7 +37,7 @@ pub(crate) use notes::{
     spoken,
 };
 pub(crate) use package::{NS_A, NS_P, NS_R, PRESENTATION, parse, relations};
-pub(crate) use patch::{Patch, escape};
+pub(crate) use patch::{Patch, escape, escape_attr};
 pub(crate) use slide::same_texts;
 pub(crate) use worn::{Worn, line_of_theme, worn};
 
