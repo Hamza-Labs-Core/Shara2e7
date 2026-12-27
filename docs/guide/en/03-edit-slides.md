@@ -142,7 +142,7 @@ Press <kbd>Ctrl+Shift+H</kbd> and select **Date**, **Update date automatically**
 
 ## Edit a slide master and its layouts
 
-Open **Slide layout** and choose **Slide Master**. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
+Open **Slide layout** and choose **Slide Master**, or press <kbd>Ctrl+Alt+7</kbd> from any editor view. Closing Master View returns you to Normal. Use <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> to move between controls, the arrow keys to select an entry and <kbd>Enter</kbd> to activate a button. The list groups layouts under their master. The status line announces the selected design and changes.
 
 - Select a master to change shared artwork or a layout to change only slides using that layout. Enter a name and choose **New master**, **New layout**, **Rename** or **Duplicate**. A master copy includes its layouts.
 - Choose **New object**, select a placeholder or shape, and enter its left edge, top edge, width and height in pixels. Set the six-digit colour and font size, then choose **Add object**. **Two content** divides the box into columns. **Comparison** adds headings too. Select an existing object and choose **Update** or **Remove** to change it.
@@ -151,3 +151,21 @@ Open **Slide layout** and choose **Slide Master**. Use <kbd>Tab</kbd> or <kbd>Sh
 - Reassign slides before deleting their layout or master. Each master needs at least one layout. Use **Undo** or **Redo** to reverse or repeat a change, then **Close Master View** to return to the slide.
 
 PowerPoint saves masters and layouts separately. OpenDocument uses a master page for each layout. Other editors may discard the extra information that groups those pages under one master.
+
+## Arrange slides in Slide Sorter
+
+Click **Slide Sorter** in the status bar or press <kbd>Ctrl+Alt+2</kbd>. Use the arrows to move across the grid or down a row. The first slide is on the right in Arabic. <kbd>Home</kbd> and <kbd>End</kbd> go to the first and last slides.
+
+- <kbd>Shift</kbd>-click or hold <kbd>Shift</kbd> with the arrows to extend or shrink a range.
+- <kbd>Ctrl</kbd>-click to toggle a slide. With the keyboard, use <kbd>Ctrl+Arrow</kbd> to move the focus and <kbd>Ctrl+Space</kbd> to toggle the focused slide. <kbd>Ctrl+A</kbd> selects all.
+- Drag a selected slide onto another slide to move the selection as a block. Moving forward puts it after the target, moving back puts it before. <kbd>Alt+Arrow</kbd> moves the selection one step.
+- Use <kbd>Ctrl+X</kbd>, <kbd>Ctrl+C</kbd> and <kbd>Ctrl+V</kbd> to cut, copy and paste after the last selected slide, including in another open presentation. <kbd>Ctrl+D</kbd> duplicates the selection. <kbd>Delete</kbd> removes it. One slide must remain.
+- <kbd>Enter</kbd> opens the focused slide. <kbd>Esc</kbd> or <kbd>Ctrl+Alt+1</kbd> returns to Normal and keeps the selection so you can apply a layout to all selected slides.
+
+## Write in Outline
+
+Press <kbd>Ctrl+Alt+3</kbd>. Select a numbered title or a bullet and type in the field below the preview. <kbd>Up</kbd> and <kbd>Down</kbd> choose a line. Changes appear on the slide as you type.
+
+- Choose **New slide** or press <kbd>Ctrl+M</kbd> to add a title, then press <kbd>Enter</kbd> to add a bullet.
+- <kbd>Tab</kbd> demotes a bullet and <kbd>Shift+Tab</kbd> promotes it. There are nine bullet levels.
+- <kbd>Alt+Up</kbd> and <kbd>Alt+Down</kbd> move a bullet within its text box or move a title with its entire slide. Choose **Remove bullet** to delete a point.

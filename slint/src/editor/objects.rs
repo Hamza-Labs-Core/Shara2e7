@@ -475,7 +475,11 @@ pub(super) fn install(
     ui.on_marked(move |i| {
         let _ = weak.upgrade().map(|ui| ui.get_epoch());
         let s = shared.borrow();
-        !s.reading() && s.marks.len() > 1 && s.marked().contains(&(i as usize))
+        !s.reading()
+            && s.marks.len() > 1
+            && s.deck
+                .slide(i as usize)
+                .is_some_and(|slide| s.marks.contains(&slide.id))
     });
     let shared = state.clone();
     let weak = ui.as_weak();

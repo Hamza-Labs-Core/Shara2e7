@@ -478,6 +478,13 @@ fn ribbon_preserves_quick_commands() {
         (144, "Text language: Arabic"),
         (145, "Check or skip the spelling of the selected text"),
         (49, "About Shara2e7"),
+        (921, "Normal"),
+        (922, "Slide Sorter"),
+        (923, "Outline"),
+        (924, "Notes Page"),
+        (925, "Greyscale"),
+        (926, "Black and White"),
+        (927, "Slide Master"),
         (46, "Check for updates"),
     ];
     for expanded in [false, true] {
@@ -491,7 +498,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 231);
+        assert_eq!(after.len(), 238);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

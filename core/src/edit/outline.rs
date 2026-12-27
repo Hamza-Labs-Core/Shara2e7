@@ -208,6 +208,198 @@ impl DeckSession {
     }
 }
 
+/// Edits address a line within a slide. The title always occupies row zero.
+#[derive(Clone, Copy, Debug)]
+pub enum OutlineEdit<'a> {
+    Text(&'a str),
+    Insert,
+    Promote,
+    Demote,
+    Earlier,
+    Later,
+    Remove,
+}
+
+impl EditableSlide {
+    fn outline_shapes(&self) -> impl Iterator<Item = (&SlideElement, &[TextParagraph])> {
+        self.elements.iter().filter_map(|el| {
+            let ElementKind::Shape {
+                paragraphs, shape, ..
+            } = &el.kind
+            else {
+                return None;
+            };
+            (el.footer.is_none()
+                && !el.kind.is_hidden()
+                && (el.title
+                    || *shape == ShapeKind::TextBox
+                    || paragraphs.iter().any(|p| p.list.shows())))
+            .then_some((el, paragraphs.as_slice()))
+        })
+    }
+
+    fn body_lines(&self) -> impl Iterator<Item = (u64, usize, &TextParagraph)> {
+        self.outline_shapes()
+            .filter(|(el, _)| !el.title)
+            .flat_map(|(el, ps)| {
+                ps.iter()
+                    .enumerate()
+                    .filter(move |(_, p)| {
+                        ps.len() > 1 || p.list.shows() || p.runs.iter().any(|r| !r.text.is_empty())
+                    })
+                    .map(move |(i, p)| (el.id, i, p))
+            })
+    }
+
+    /// Levels 1 through 9 correspond to DrawingML levels 0 through 8.
+    pub fn outline_lines(&self) -> impl Iterator<Item = (u8, String)> {
+        let title = self
+            .outline_shapes()
+            .find(|(el, _)| el.title)
+            .map(|(_, ps)| {
+                ps.iter()
+                    .map(TextParagraph::plain_text)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
+        std::iter::once((0, title)).chain(
+            self.body_lines()
+                .map(|(_, _, p)| (1 + p.list.level(), p.plain_text())),
+        )
+    }
+}
+
+impl DeckSession {
+    /// Return the slide and line to focus after this undoable edit.
+    pub fn edit_outline(
+        &mut self,
+        index: usize,
+        row: usize,
+        edit: OutlineEdit<'_>,
+        rtl: bool,
+    ) -> Result<(usize, usize)> {
+        use OutlineEdit::*;
+        let slide = self.slide(index).context("missing slide")?;
+        if row == 0 && matches!(edit, Earlier | Later) {
+            let to = if matches!(edit, Earlier) {
+                index.saturating_sub(1)
+            } else {
+                (index + 1).min(self.slide_count() - 1)
+            };
+            self.move_slide(index, to)?;
+            return Ok((to, 0));
+        }
+        let title = row == 0 && !matches!(edit, Insert);
+        let target = if title {
+            slide
+                .outline_shapes()
+                .find(|(el, _)| el.title)
+                .map(|(el, _)| (el.id, 0))
+        } else if row == 0 {
+            slide
+                .outline_shapes()
+                .find(|(el, _)| !el.title)
+                .map(|(el, _)| (el.id, 0))
+        } else {
+            let (id, at, _) = slide.body_lines().nth(row - 1).context("missing line")?;
+            Some((id, at))
+        };
+        let size = if title { 32. } else { 20. };
+        let Some((id, at)) = target else {
+            let mut p = match edit {
+                Text(t) => TextParagraph::plain(t, size, rtl),
+                Insert => TextParagraph::plain("", size, rtl),
+                _ => bail!("missing outline line"),
+            };
+            if title {
+                p.runs[0].bold = true;
+            } else {
+                p.list = ListItem::bullet(size);
+            }
+            let mut layout = self.build_layout_slide(None, SlideLayoutKind::TitleAndContent, rtl);
+            let mut el = layout.elements.remove(usize::from(!title));
+            let ElementKind::Shape { paragraphs, .. } = &mut el.kind else {
+                bail!("missing text box")
+            };
+            *paragraphs = vec![p];
+            self.add(index, el)?;
+            return Ok((index, usize::from(!title)));
+        };
+        let ElementKind::Shape { paragraphs, .. } =
+            &slide.element(id).context("missing shape")?.kind
+        else {
+            bail!("missing text")
+        };
+        let mut ps = paragraphs.clone();
+        let mut next = row;
+        match edit {
+            Text(text) => {
+                let range = if title { 0..ps.len() } else { at..at + 1 };
+                let mut replacement =
+                    TextParagraph::reconcile(&ps[range.clone()], text, size, rtl)?;
+                if ps[range.clone()]
+                    .iter()
+                    .all(|p| p.runs.iter().all(|r| r.text.is_empty()))
+                {
+                    for p in &mut replacement {
+                        p.rtl = rtl;
+                        p.align = if rtl {
+                            TextAlign::Right
+                        } else {
+                            TextAlign::Left
+                        };
+                    }
+                }
+                ps.splice(range, replacement);
+            }
+            Insert => {
+                let mut p = TextParagraph::plain("", size, rtl);
+                p.list = ListItem::bullet(size);
+                if row > 0 {
+                    p.list.set_level(ps[at].list.level());
+                }
+                if row == 0 && ps.len() == 1 && !ps[0].list.shows() && ps[0].plain_text().is_empty()
+                {
+                    ps[0] = p;
+                } else {
+                    ps.insert(if row == 0 { 0 } else { at + 1 }, p);
+                }
+                next += 1;
+            }
+            Promote | Demote if !title => {
+                let level = ps[at].list.level();
+                if !ps[at].list.shows() {
+                    ps[at].list = ListItem::bullet(size);
+                }
+                ps[at].list.set_level(if matches!(edit, Promote) {
+                    level.saturating_sub(1)
+                } else {
+                    (level + 1).min(8)
+                });
+            }
+            Earlier if at > 0 => {
+                ps.swap(at, at - 1);
+                next -= 1;
+            }
+            Later if at + 1 < ps.len() => {
+                ps.swap(at, at + 1);
+                next += 1;
+            }
+            Remove if !title => {
+                ps.remove(at);
+                if ps.is_empty() {
+                    ps.push(TextParagraph::plain("", size, rtl));
+                }
+                next -= 1;
+            }
+            _ => return Ok((index, row)),
+        }
+        self.set_shape_paragraphs(index, id, ps)?;
+        Ok((index, next))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
