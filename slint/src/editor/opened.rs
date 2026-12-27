@@ -16,6 +16,8 @@ use std::sync::{
 pub(super) struct Original {
     pub deck: Deck,
     slides: Vec<EditableSlide>,
+    // Checking thumbnail eligibility must not load or refresh slide zero.
+    dimensions: Option<(f32, f32)>,
     /// It is a copy of unsaved work, which took the place of what was opened.
     pub restored: bool,
 }
@@ -25,16 +27,21 @@ impl Original {
         Self {
             deck,
             slides: vec![],
+            dimensions: None,
             restored: false,
         }
     }
 
     pub fn restored(deck: Deck, session: &DeckSession) -> Self {
-        Self {
-            deck,
-            slides: session.slides().to_vec(),
-            restored: true,
-        }
+        let mut original = Self::new(deck);
+        original.record_import(session);
+        original.restored = true;
+        original
+    }
+
+    fn record_import(&mut self, session: &DeckSession) {
+        self.slides = session.slides().to_vec();
+        self.dimensions = Some((session.width(), session.height()));
     }
 }
 
@@ -101,8 +108,7 @@ impl State {
         if original.slides.is_empty() {
             return (index < original.deck.len()).then_some(index);
         }
-        let page = original.deck.slide(0)?;
-        if (page.page.width, page.page.height) != (self.deck.width(), self.deck.height()) {
+        if original.dimensions? != (self.deck.width(), self.deck.height()) {
             return None;
         }
         let now = self.deck.slide(index)?;
@@ -285,7 +291,7 @@ pub(super) fn import(
         match result {
             Ok((session, flattened)) => {
                 if let Some(original) = &mut s.original {
-                    original.slides = session.slides().to_vec();
+                    original.record_import(&session);
                 }
                 ui.set_page_width(session.width());
                 ui.set_page_height(session.height());
