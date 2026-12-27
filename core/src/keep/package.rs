@@ -576,6 +576,7 @@ impl<'a> Package<'a> {
     /// presentation. `slides` has the parts in their order.
     pub(super) fn close(
         mut self,
+        session: &crate::edit::DeckSession,
         slides: &[String],
         follow: bool,
         first_number: i64,
@@ -609,6 +610,7 @@ impl<'a> Package<'a> {
         let mut root = relations(&self.parts, "")?;
         root.retain(|rel| !rel.kind.contains("/digital-signature/"));
         self.set_relations("", &root)?;
+        super::comments::write_changes(&mut self, session, slides)?;
         let remarks = std::mem::take(&mut self.remarks);
         super::comments::fit(&mut self, remarks)?;
 

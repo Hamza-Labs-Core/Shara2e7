@@ -26,6 +26,7 @@ mod accessibility;
 mod appearance;
 mod case;
 mod cells;
+mod comments;
 mod finder;
 mod fonts;
 mod format;
@@ -371,6 +372,10 @@ impl State {
         self.look();
         ui.set_count(self.deck.slide_count() as i32);
         self.sync_sections(ui);
+        if ui.get_current() != self.index as i32 && ui.get_comments_open() {
+            ui.set_comment_mode("add".into());
+            ui.set_comment_draft("".into());
+        }
         ui.set_current(self.index as i32);
         ui.set_dirty(self.deck.is_dirty());
         ui.set_can_undo(self.deck.can_undo());
@@ -394,6 +399,7 @@ impl State {
             ui.set_preserved_en(notice.into());
             ui.set_preserved_ar(preserved_notice(&preserved, true).into());
         }
+        self.show_comments(ui);
         let comments = self.deck.comment_count(self.index) as i32;
         if ui.get_comment_count() != comments {
             tracing::debug!(slide = self.index, comments, "slide comment count changed");
@@ -1677,6 +1683,9 @@ fn editor_internal(
         let range = usize::try_from(anchor.min(caret))?..usize::try_from(anchor.max(caret))?;
         tracing::debug!(?style, "formatting speaker notes");
         s.deck.format_notes(s.index, range, style)
+    });
+    bind!(on_comment_action, true, |s, ui, command, row| {
+        s.comment_command(&ui, command.as_str(), row)
     });
     bind!(on_notes_changed, false, |s, ui, notes| {
         s.apply(s.edit(EditValue::Notes(notes)))

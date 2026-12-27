@@ -586,3 +586,170 @@ fn comments_that_can_not_come_along_are_named() {
         }
     }
 }
+
+#[test]
+fn discussion_history_and_invalid_edits() {
+    let mut s = read(&file());
+    let before = s.revision();
+    assert!(s.add_comment(0, "", "empty author", 1., 2.).is_err());
+    assert!(s.add_comment(0, "Reviewer", " ", 1., 2.).is_err());
+    assert!(
+        s.add_comment(0, "Reviewer", "bad pin", f32::NAN, 2.)
+            .is_err()
+    );
+    assert!(s.delete_comment(0, 0, 0).is_err());
+    assert_eq!(s.revision(), before);
+    s.add_comment(0, "علي", "مراجعة", 60., 80.).unwrap();
+    s.reply_comment(0, 0, "Anne", "Yes").unwrap();
+    s.edit_comment(0, 0, 1, "Yes & نعم").unwrap();
+    s.resolve_comment(0, 0, true).unwrap();
+    s.resolve_comment(0, 0, false).unwrap();
+    s.delete_comment(0, 0, 1).unwrap();
+    s.delete_comment(0, 0, 0).unwrap();
+    assert_eq!(s.comment_count(0), 0);
+    assert!(s.undo());
+    assert_eq!(s.comment_count(0), 1);
+    assert!(s.undo());
+    assert_eq!(s.comments(0)[0].replies[0].text, "Yes & نعم");
+    assert!(s.undo());
+    assert!(s.comments(0)[0].resolved);
+    assert!(s.undo());
+    assert!(!s.comments(0)[0].resolved);
+    assert!(s.undo());
+    assert_eq!(s.comments(0)[0].replies[0].text, "Yes");
+    assert!(s.undo());
+    assert!(s.undo());
+    assert_eq!(s.comment_count(0), 0);
+    for _ in 0..7 {
+        assert!(s.redo());
+    }
+    assert_eq!(s.comment_count(0), 0);
+}
+
+#[test]
+fn classic_conversation_can_be_edited_then_resolved() {
+    let parts = older();
+    let mut s = read(&parts);
+    let thread = &s.comments(0)[0];
+    assert_eq!(thread.post.author, "سلمى");
+    assert_eq!(thread.replies[0].author, "Omar");
+    s.edit_comment(0, 0, 0, "المواعيد <2027>").unwrap();
+    s.edit_comment(0, 0, 1, "Done & checked").unwrap();
+    let edited = save("comments-classic-edit.pptx", &s);
+    assert!(text(&edited, OLD).contains("parentCm"));
+    assert_eq!(
+        edited["ppt/commentAuthors.xml"],
+        parts["ppt/commentAuthors.xml"]
+    );
+    let mut s = read(&edited);
+    assert_eq!(s.comments(0)[0].post.text, "المواعيد <2027>");
+    s.resolve_comment(0, 0, true).unwrap();
+    let promoted = save("comments-classic-resolved.pptx", &s);
+    let reopened = read(&promoted);
+    let c = &reopened.comments(0)[0];
+    assert!(c.resolved);
+    assert_eq!(c.replies[0].text, "Done & checked");
+    assert_eq!(c.post.created, "2026-01-01T00:00:00.000");
+    assert!((c.x - 10. / 6.).abs() < 0.001);
+    assert!(!promoted.contains_key(OLD));
+    assert!(!promoted.contains_key("ppt/commentAuthors.xml"));
+}
+
+#[test]
+fn modern_edits_preserve_anchors_and_other_writers() {
+    let mut s = read(&newer());
+    assert_eq!(s.comments(0).len(), 2);
+    assert!(s.comments(0)[0].resolved);
+    s.resolve_comment(0, 0, false).unwrap();
+    s.edit_comment(0, 0, 1, "موافق\nApproved").unwrap();
+    s.reply_comment(0, 0, "Ali & عمر", "Thanks!").unwrap();
+    s.edit_comment(0, 1, 0, "New wording").unwrap();
+    let edited = save("comments-replies.pptx", &s);
+    let xml = text(&edited, NEW);
+    assert!(xml.contains(ONE) && xml.contains(ANSWER) && xml.contains("txMk"));
+    let mut s = read(&edited);
+    let thread = &s.comments(0)[0];
+    assert!(!thread.resolved);
+    assert_eq!(thread.replies[0].text, "موافق\nApproved");
+    assert_eq!(thread.replies[1].author, "Ali & عمر");
+    assert_eq!(s.comments(0)[1].post.text, "New wording");
+    s.delete_comment(0, 0, 1).unwrap();
+    s.delete_comment(0, 1, 0).unwrap();
+    let mut s = read(&save("comments-one-left.pptx", &s));
+    assert_eq!(s.comments(0)[0].replies[0].text, "Thanks!");
+    s.delete_comment(0, 0, 0).unwrap();
+    let empty = save("comments-all-deleted.pptx", &s);
+    assert!(comments(&empty).is_empty());
+    assert!(!text(&empty, SLIDE).contains("commentRel"));
+    assert!(!empty.contains_key("ppt/authors.xml"));
+}
+
+#[test]
+fn new_pins_are_independent_on_copied_slides() {
+    let mut s = read(&file());
+    s.add_comment(0, "Fatima", "Part A\nالجزء الأول", 120.5, 90.)
+        .unwrap();
+    s.reply_comment(0, 0, "Robert", "OK").unwrap();
+    let copy = s.duplicate_slide(0).unwrap();
+    s.resolve_comment(copy, 0, true).unwrap();
+    let parts = save("comments-new-pins.pptx", &s);
+    let s = read(&parts);
+    assert_eq!(comments(&parts).len(), 2);
+    assert!(!s.comments(0)[0].resolved);
+    let c = &s.comments(copy)[0];
+    assert!(c.resolved);
+    assert_eq!(c.post.text, "Part A\nالجزء الأول");
+    assert_eq!(c.replies[0].author, "Robert");
+    assert!((c.x - 120.5).abs() < 0.001 && (c.y - 90.).abs() < 0.001);
+}
+
+#[test]
+fn odp_annotations_can_be_edited_and_saved_again() {
+    use shara2e7_core::write::write_odp_bytes;
+    let mut s = read(&file());
+    s.add_comment(0, "اسم", "سؤال & answer", 80., 120.).unwrap();
+    s.reply_comment(0, 0, "M", "Agreed").unwrap();
+    s.resolve_comment(0, 0, true).unwrap();
+    let bytes = write_odp_bytes(&s, None).unwrap();
+    let import = |bytes: &[u8]| {
+        DeckSession::import(&open(bytes).unwrap(), |_| panic!("unexpected raster"))
+            .unwrap()
+            .0
+    };
+    let mut s = import(&bytes);
+    let old = s.slides().to_vec();
+    let c = &s.comments(0)[0];
+    assert_eq!(c.post.author, "اسم");
+    assert_eq!(c.post.text, "سؤال & answer");
+    assert_eq!(c.replies[0].text, "Agreed");
+    assert!(c.resolved && (c.y - 120.).abs() < 0.001);
+    s.edit_comment(0, 0, 0, "Corrected").unwrap();
+    s.delete_comment(0, 0, 1).unwrap();
+    let saved = write_odp_bytes(&s, Some((&bytes, &old))).unwrap();
+    let s = import(&saved);
+    assert_eq!(s.comment_count(0), 1);
+    assert_eq!(s.comments(0)[0].post.text, "Corrected");
+}
+
+#[test]
+fn a_slide_can_keep_both_generations_of_comments() {
+    let legacy = older();
+    let mut s = read(&legacy);
+    s.add_comment(0, "New writer", "A separate thread", 300., 240.)
+        .unwrap();
+    let both = save("comments-both.pptx", &s);
+    assert_eq!(both[OLD], legacy[OLD]);
+    assert_eq!(comments(&both).len(), 2);
+    let mut opened = read(&both);
+    assert_eq!(opened.comment_count(0), 3);
+    let modern = opened
+        .comments(0)
+        .iter()
+        .position(|c| c.post.author == "New writer")
+        .unwrap();
+    opened.delete_comment(0, modern, 0).unwrap();
+    let only_old = save("comments-legacy-left.pptx", &opened);
+    assert_eq!(only_old[OLD], legacy[OLD]);
+    assert!(!only_old.contains_key("ppt/authors.xml"));
+    assert_eq!(read(&only_old).comment_count(0), 2);
+}

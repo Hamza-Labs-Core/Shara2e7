@@ -2,7 +2,7 @@
 //! Saving into the presentation a session was opened from. What was not
 //! edited is written back as it was, and an edit changes only its own part of
 //! an object, so that the rest of the file survives.
-mod comments;
+pub(crate) mod comments;
 mod content;
 mod guides;
 pub(crate) mod notes;
@@ -95,7 +95,7 @@ impl ThemeCell {
 /// A slide as it was opened.
 pub(crate) struct SlideOrigin {
     pub(crate) effects: show::Effects,
-    pub(crate) comment_count: OnceLock<usize>,
+    pub(crate) comments: OnceLock<Vec<crate::edit::Comment>>,
     pub(crate) theme: ThemeCell,
     pub(crate) deck: Deck,
     pub(crate) path: String,
@@ -349,7 +349,7 @@ pub(crate) fn build_for(
     }
     guides::write(&mut package, &session.guides)?;
     let follow = show::write(&mut package, &session.show)?;
-    package.close(&names, follow, session.first_number, pptm)
+    package.close(session, &names, follow, session.first_number, pptm)
 }
 
 /// The layout of `deck` that is most like the one at `path` of another

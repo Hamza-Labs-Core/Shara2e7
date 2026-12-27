@@ -51,6 +51,36 @@ impl OdpSource {
                 lookup.get(page, "visibility") == "hidden",
             )?;
             s.page.name = page.a("name").into();
+            for annotation in page.children().filter(|n| n.tag() == "annotation") {
+                let post = edit::Message {
+                    author: annotation
+                        .child("creator")
+                        .text()
+                        .unwrap_or_default()
+                        .into(),
+                    created: annotation.child("date").text().unwrap_or_default().into(),
+                    text: annotation
+                        .children()
+                        .filter(|n| n.tag() == "p")
+                        .map(content)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    ..Default::default()
+                };
+                if annotation.a("reply-to") == "previous"
+                    && let Some(last) = s.annotations.last_mut()
+                {
+                    last.replies.push(post);
+                } else {
+                    s.annotations.push(edit::Comment {
+                        post,
+                        x: dim(annotation.a("x")),
+                        y: dim(annotation.a("y")),
+                        resolved: annotation.yes("resolved"),
+                        ..Default::default()
+                    });
+                }
+            }
             if page.child("notes").is_element() {
                 s.notes = page
                     .child("notes")
@@ -618,7 +648,7 @@ impl<'a> Styles<'a> {
         }
         for n in nodes {
             budget.spend(2048)?;
-            if n.tag() == "notes" || n.yes("placeholder") {
+            if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
                 continue;
             }
             let start = s.page.items.len();

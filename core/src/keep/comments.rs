@@ -13,43 +13,9 @@ use std::collections::{HashMap, HashSet};
 
 const NS_COMMAND: &str = "http://schemas.microsoft.com/office/powerpoint/2013/main/command";
 
-impl crate::edit::DeckSession {
-    /// Messages on this slide, including replies and resolved threads.
-    /// A slide pasted from another file leaves its comments behind.
-    pub fn comment_count(&self, index: usize) -> usize {
-        let Some(origin) = self.slide(index).and_then(|slide| slide.origin.get()) else {
-            return 0;
-        };
-        if self
-            .origin
-            .as_ref()
-            .is_none_or(|deck| deck.key() != origin.deck.key())
-        {
-            return 0;
-        }
-        *origin.comment_count.get_or_init(|| {
-            let Some(parts) = origin.deck.parts() else {
-                return 0;
-            };
-            relations(parts, &origin.path)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|rel| role(&rel.kind) == "comments")
-                .filter_map(|rel| rel.part)
-                .filter_map(|path| parse(parts, &path).ok())
-                .map(|doc| {
-                    let root = doc.root_element();
-                    root.descendants()
-                        .filter(|n| {
-                            matches!(n.tag(), "cm" | "reply")
-                                && n.tag_name().namespace() == root.tag_name().namespace()
-                        })
-                        .count()
-                })
-                .sum()
-        })
-    }
-}
+mod threads;
+pub(crate) use threads::read;
+pub(super) use threads::write_changes;
 
 /// Drop a writer list only when its last slide was removed. Legacy and
 /// modern comments have separate lists, even in the same presentation.
