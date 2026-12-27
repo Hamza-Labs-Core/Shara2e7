@@ -107,7 +107,7 @@ export struct Selection {
     active: bool, shape: bool, writable: bool, flat-preview: bool, wordart-ready: bool,
     // A table, and its chosen cells: which, how many, whether they are one
     // cell, a row, a column or all of it (0 to 3), and their box in it.
-    table: bool, cell: string, cells: int, cells-are: int,
+    chart: bool, table: bool, cell: string, cells: int, cells-are: int,
     accent-one: color, accent-two: color, accent-three: color,
     table-accent: int, header-row: bool, total-row: bool, first-column: bool, last-column: bool, band-rows: bool, band-columns: bool,
     cells-left: float, cells-top: float, cells-w: float, cells-h: float,
@@ -938,6 +938,34 @@ export component EditorWindow inherits Window {
     out property <string> losing;
     private property <bool> save-question: update-asking && !writing && !placing && losing == "" && save-warning == "";
     /// A question or a dialog is open. Files dropped then change nothing behind it.
+    in-out property <bool> chart-open;
+    in-out property <int> chart-type;
+    in-out property <string> chart-title;
+    in-out property <bool> chart-legend;
+    in-out property <bool> chart-rtl;
+    in-out property <bool> chart-labels;
+    in-out property <bool> chart-stacked;
+    in property <[[string]]> chart-rows;
+    in property <image> chart-preview;
+    in property <string> chart-status;
+    in property <bool> chart-valid;
+    callback load-chart(bool) -> bool;
+    callback chart-change(int, int, string);
+    callback apply-chart() -> bool;
+    public function open-chart(new-chart: bool) {
+        if root.locked || root.modal || root.presenting { return; }
+        root.leave-text();
+        if root.flush() && root.load-chart(new-chart) {
+            root.chart-open = true;
+            chart-heading.focus();
+        }
+    }
+    function finish-chart(commit: bool) {
+        if !commit || (root.chart-valid && root.apply-chart()) {
+            root.chart-open = false;
+            keys.focus();
+        }
+    }
     private property <bool> reviewing;
     in-out property <bool> review-order;
     in-out property <[string]> review-rows;
@@ -963,7 +991,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.chart-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -1352,6 +1380,8 @@ export component EditorWindow inherits Window {
         { id: 210, ar: "رسم تخطيطي لتسلسل هرمي", en: "Hierarchy diagram", keys: "" },
         { id: 211, ar: "رسم تخطيطي لقائمة", en: "List diagram", keys: "" },
         { id: 20, ar: "إدراج سهم", en: "Insert arrow", keys: "" },
+        { id: 240, ar: "إدراج مخطط بياني", en: "Insert Chart", keys: "" },
+        { id: 241, ar: "تعديل بيانات المخطط", en: "Edit Chart Data", keys: "" },
         { id: 21, ar: "إدراج جدول", en: "Insert table", keys: "" },
         { id: 22, ar: "إحضار العنصر للأمام", en: "Bring element to front", keys: "" },
         { id: 23, ar: "إرسال العنصر للخلف", en: "Send element to back", keys: "" },
@@ -1531,7 +1561,8 @@ export component EditorWindow inherits Window {
             return;
         }
         if root.update-installing || root.modal { return; }
-        if id == 102 { root.new-window(); }
+        if id == 240 || id == 241 { root.open-chart(id == 240); }
+        else if id == 102 { root.new-window(); }
         else if id == 103 { root.open-files(); }
         else if id >= 900 && id <= 910 {
             if root.locked || !root.flush() { return; }
@@ -1701,6 +1732,13 @@ export component EditorWindow inherits Window {
     EditorKeys {
         open-palette => { root.open-palette(); }
         first(e) => {
+            if root.chart-open && !root.update-installing {
+                if e.text == Key.Escape { root.finish-chart(false); return accept; }
+                if e.text == Key.Return && e.modifiers.control { root.finish-chart(true); return accept; }
+                if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && chart-heading.has-focus { chart-cancel.take-focus(); return accept; }
+                if e.text == Key.Tab && !e.modifiers.shift && chart-cancel.focused { chart-heading.focus(); return accept; }
+                return reject;
+            }
             if root.reviewing && !root.update-installing {
                 if e.text == Key.Escape { root.close-review(); return accept; }
                 if e.text == Key.UpArrow || e.text == Key.DownArrow {
@@ -1848,6 +1886,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.LeftArrow || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
+                if root.chart-open { return reject; }
                 if root.modal {
                     // The colour dialog stays open when it stops looking for
                     // a colour on the screen.
@@ -1869,6 +1908,10 @@ export component EditorWindow inherits Window {
                     root.inspector-open = true;
                     inspect.content-y = min(0px, inspect.visible-height - inspect.content-height);
                     root.focus-name += 1;
+                    return accept;
+                }
+                if e.modifiers.control && e.modifiers.alt && !e.modifiers.shift && Letters.key(e.text) == "c" {
+                    if !e.repeat { root.open-chart(!root.selection.chart); }
                     return accept;
                 }
                 if keys.has-focus && root.selection.table && !root.selection.several && !root.locked && e.modifiers.control && e.modifiers.alt && !e.modifiers.shift {
@@ -3314,6 +3357,11 @@ export component EditorWindow inherits Window {
                                         trigger => { root.run(route.cmd); }
                                     }
                                 }
+                                if root.selection.chart: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Text { text: root.selection.kept-name; color: Tokens.ink; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; }
+                                    Tool { enabled: !root.locked; label: root.ui-rtl ? "تعديل بيانات المخطط" : "Edit Chart Data"; trigger => { root.open-chart(false); } }
+                                }
                                 if root.selection.kept != Kept.none: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.kept-kind; }
@@ -3800,6 +3848,64 @@ export component EditorWindow inherits Window {
                             Image { height: 170px; source: root.preview; image-fit: contain; }
                             Caption { text: root.ui-rtl ? "ملاحظات المتحدث" : "Speaker notes"; }
                             NotesPreview { vertical-stretch: 1; fallback: root.notes; rows: root.note-rows; size: 16px; }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.chart-open;
+                y: 0px; height: parent.height; background: Tokens.scrim;
+                TouchArea {}
+                Field {
+                    width: min(780px, parent.width); height: min(590px, parent.height);
+                    background: Tokens.popover; border-radius: 10px;
+                    VerticalLayout {
+                        padding: 16px; spacing: 8px;
+                        Text { text: root.ui-rtl ? "بيانات المخطط" : "Chart Data"; color: Tokens.ink; font-weight: 600; horizontal-alignment: root.ui-rtl ? right : left; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            chart-heading := LineEdit {
+                                accessible-label: root.ui-rtl ? "عنوان المخطط" : "Chart title";
+                                text <=> root.chart-title;
+                                edited(value) => { root.chart-change(-1, 0, value); }
+                            }
+                            ComboBox {
+                                accessible-label: root.ui-rtl ? "نوع المخطط" : "Chart type";
+                                model: root.ui-rtl ? ["أعمدة", "أشرطة", "خطي", "دائري", "حلقي", "مساحي", "مبعثر"] : ["Column", "Bar", "Line", "Pie", "Doughnut", "Area", "Scatter"];
+                                current-index <=> root.chart-type;
+                                selected(value) => { root.chart-change(-1, 0, ""); }
+                            }
+                        }
+                        HorizontalLayout {
+                            CheckBox { text: root.ui-rtl ? "وسيلة الإيضاح" : "Legend"; checked <=> root.chart-legend; toggled => { root.chart-change(-1, 0, ""); } }
+                            CheckBox { text: root.ui-rtl ? "تسميات البيانات" : "Data labels"; checked <=> root.chart-labels; toggled => { root.chart-change(-1, 0, ""); } }
+                            CheckBox { text: root.ui-rtl ? "مكدّس" : "Stacked"; enabled: root.chart-type < 3 || root.chart-type == 5; checked <=> root.chart-stacked; toggled => { root.chart-change(-1, 0, ""); } }
+                            CheckBox { text: root.ui-rtl ? "من اليمين إلى اليسار" : "Right to left"; checked <=> root.chart-rtl; toggled => { root.chart-change(-1, 0, ""); } }
+                        }
+                        Image { height: 150px; source: root.chart-preview; image-fit: contain; accessible-label: root.chart-status; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            viewport-height: root.chart-rows.length * 36px;
+                            viewport-width: max(self.width, root.chart-rows.length > 0 ? root.chart-rows[0].length * 140px : 0px);
+                            for row[r] in root.chart-rows: Rectangle {
+                                y: r * 36px; height: 36px; width: parent.width;
+                                for cell[c] in row: LineEdit {
+                                    x: (root.chart-rtl ? row.length - 1 - c : c) * 140px;
+                                    width: 136px; height: 32px;
+                                    text: cell;
+                                    enabled: r > 0 || c > 0;
+                                    accessible-label: r == 0 ? (root.ui-rtl ? "اسم السلسلة " : "Series name ") + c
+                                        : c == 0 ? (root.ui-rtl ? "الفئة " : "Category ") + r
+                                        : row[0] + ", " + root.chart-rows[0][c];
+                                    edited(value) => { root.chart-change(r, c, value); }
+                                }
+                            }
+                        }
+                        Text { height: 26px; text: root.chart-status; color: Tokens.ink; overflow: elide; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; horizontal-alignment: root.ui-rtl ? right : left; }
+                        Strip {
+                            height: 32px; gap: 8px;
+                            Tool { primary: true; enabled: root.chart-valid; label: root.ui-rtl ? "تطبيق" : "Apply"; trigger => { root.finish-chart(true); } }
+                            chart-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.finish-chart(false); } }
                         }
                     }
                 }

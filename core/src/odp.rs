@@ -684,6 +684,11 @@ impl<'a> Styles<'a> {
             } else {
                 hex(self.get(n, "fill-color")).map(Fill::Solid)
             };
+            if let Some(data) = crate::chart::Chart::odp(n, parts) {
+                data.draw(s, b, budget)?;
+                apply(s, start, links, transform);
+                continue;
+            }
             let image = n.child("image");
             let object = n
                 .children()

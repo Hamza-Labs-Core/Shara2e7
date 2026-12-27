@@ -12,7 +12,7 @@ These things do not work in this version of Shara2e7.
 ## Slides
 
 - **Objects shown as pictures.** You can move or resize the picture, but cannot edit its contents.
-- **The inside of charts, SmartArt, video and sound.** You can move, resize, copy and delete them. You cannot change what is in them, and video and sound do not play.
+- **The inside of combination charts, charts without cached data, SmartArt, video and sound.** You can move, resize, copy and delete them. You cannot change what is in them, and video and sound do not play.
 - **Dashes and arrowheads of lines in OpenDocument files.** Such a line is drawn whole and without ends. In PowerPoint files they are drawn.
 - **Animations and transitions between slides.** The show goes from one slide to the next without them. They stay in the saved file, except [a few](07-save-and-export.md#what-a-saved-file-loses).
 

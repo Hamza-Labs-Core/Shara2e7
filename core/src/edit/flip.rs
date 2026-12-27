@@ -35,7 +35,7 @@ impl Crop {
 fn flips(el: &SlideElement) -> bool {
     match &el.kind {
         ElementKind::Shape { .. } | ElementKind::Image { .. } => true,
-        ElementKind::Table { .. } => false,
+        ElementKind::Chart(_) | ElementKind::Table { .. } => false,
         ElementKind::Kept { what, hidden, .. } => {
             !hidden
                 && matches!(

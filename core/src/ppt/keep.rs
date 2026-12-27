@@ -498,6 +498,12 @@ impl<'a> Reader<'a> {
                     paragraphs,
                 })
             }
+            "graphicFrame" if n.find("chart").is_element() => crate::chart::Chart::ppt(
+                self.parts,
+                self.rels.ids.get(n.find("chart").a("id"))?,
+                self.theme,
+            )
+            .map(ElementKind::Chart),
             "graphicFrame" if n.find("tbl").is_element() => {
                 let kind = table(self.theme, n.find("tbl"), from, Some(self.tables));
                 kind.valid_table().then_some(kind)

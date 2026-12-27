@@ -411,7 +411,9 @@ impl OdpSource {
                     lock_ratio: true,
                 };
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
-                let kind = if let Some((format, bytes)) = n
+                let kind = if let Some(data) = crate::chart::Chart::odp(n, &self.parts) {
+                    ElementKind::Chart(data)
+                } else if let Some((format, bytes)) = n
                     .children()
                     .filter(|c| c.tag() == "image")
                     .filter_map(|c| resolve("content.xml", c.a("href")))

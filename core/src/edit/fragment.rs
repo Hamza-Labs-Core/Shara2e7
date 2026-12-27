@@ -123,6 +123,7 @@ fn texts(slide: &EditableSlide) -> Vec<(String, String)> {
                 hidden: false,
                 ..
             } => lines.extend(plain(false, name.clone())),
+            ElementKind::Chart(c) => lines.extend(plain(c.rtl, c.summary(c.rtl))),
             ElementKind::Kept { .. } => {}
         }
     }
@@ -295,7 +296,7 @@ impl Look {
                         write(&mut cell.paragraphs, ink);
                     }
                 }
-                ElementKind::Image { .. } | ElementKind::Kept { .. } => {}
+                ElementKind::Chart(_) | ElementKind::Image { .. } | ElementKind::Kept { .. } => {}
             }
         }
     }

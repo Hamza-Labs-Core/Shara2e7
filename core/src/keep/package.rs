@@ -400,7 +400,16 @@ impl<'a> Package<'a> {
             .unwrap_or_default()
     }
 
-    /// Store a picture, once for all its uses.
+    /// Each chart owns its editable data, even when two charts start alike.
+    pub(super) fn workbook(&mut self, bytes: Vec<u8>) -> String {
+        let path = self.free("ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx");
+        self.types.set(
+            &path,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        );
+        self.parts.insert(path.clone(), bytes.into());
+        path
+    }
     pub(super) fn picture(&mut self, bytes: &Arc<[u8]>, extension: &str, kind: &str) -> String {
         if let Some(path) = self.same(bytes) {
             return path;

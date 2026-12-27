@@ -26,6 +26,7 @@ mod accessibility;
 mod appearance;
 mod case;
 mod cells;
+mod charts;
 mod finder;
 mod fonts;
 mod format;
@@ -470,6 +471,11 @@ impl State {
                     let crop = crop.seen(flip);
                     (s.crop_left, s.crop_top) = (crop.left, crop.top);
                     (s.crop_right, s.crop_bottom) = (crop.right, crop.bottom);
+                    None
+                }
+                ElementKind::Chart(c) => {
+                    s.chart = true;
+                    s.kept_name = c.summary(ui.get_ui_rtl()).into();
                     None
                 }
                 ElementKind::Kept { what, name, .. } => {
@@ -1482,6 +1488,7 @@ fn editor_internal(
             });
         }};
     }
+    charts::install(&ui, &state);
     let layouts = state.clone();
     let weak = ui.as_weak();
     ui.on_load_layouts(move || {
