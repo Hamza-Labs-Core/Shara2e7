@@ -274,6 +274,7 @@ fn ribbon_preserves_quick_commands() {
         (101, "Save as"),
         (1, "Export a .pptx copy"),
         (2, "Present from the beginning"),
+        (916, "Transitions and animations"),
         (3, "Present from the current slide"),
         (200, "Print…"),
         (201, "Save as PDF…"),
@@ -490,7 +491,7 @@ fn ribbon_preserves_quick_commands() {
             .iter()
             .map(|item| (item.id, item.en.to_string()))
             .collect();
-        assert_eq!(after.len(), 230);
+        assert_eq!(after.len(), 231);
         let actual: Vec<_> = after
             .iter()
             .map(|(id, label)| (*id, label.as_str()))

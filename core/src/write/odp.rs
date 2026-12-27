@@ -758,6 +758,7 @@ pub fn write_odp_bytes(
         });
         let style = if let Some((before, page)) = old
             && !master_changed
+            && before.motion.transition == slide.motion.transition
             && before.background == slide.background
             && before.background_fill == slide.background_fill
             && before.hide_master_graphics == slide.hide_master_graphics
@@ -770,10 +771,26 @@ pub fn write_odp_bytes(
                 ""
             };
             let fill = writer.background(slide)?;
+            let t = slide.motion.transition;
+            let name = t.odp_name();
+            let speed = if t.ms < 750 {
+                "fast"
+            } else if t.ms < 1500 {
+                "medium"
+            } else {
+                "slow"
+            };
+            let motion = if t.kind == 0 {
+                String::new()
+            } else {
+                format!(
+                    r#" presentation:transition-style="{name}" presentation:transition-speed="{speed}""#
+                )
+            };
             writer.style(
                 "drawing-page",
                 format!(
-                    r#"<style:drawing-page-properties{hide} {fill} style:writing-mode="{}"/>"#,
+                    r#"<style:drawing-page-properties{hide}{motion} {fill} style:writing-mode="{}"/>"#,
                     direction(rtl)
                 ),
             )
