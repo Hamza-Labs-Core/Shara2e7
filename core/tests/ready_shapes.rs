@@ -935,8 +935,20 @@ fn editable_effects_preserve_depth_and_wordart_on_both_import_paths() {
     }
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn rtl_wordart_bends_the_joined_outline_after_shaping() {
+    check_wordart_outlines("سلام");
+}
+
+#[cfg(not(feature = "bundled-fonts"))]
+#[test]
+fn rtl_wordart_with_the_runtime_test_font() {
+    // test-ink.ttf has an outline only for U+0049.
+    check_wordart_outlines("III");
+}
+
+fn check_wordart_outlines(title: &str) {
     use shara2e7_core::{Fill, edit::Decoration::Effect};
     let mut s = blank();
     let id = s
@@ -947,7 +959,7 @@ fn rtl_wordart_bends_the_joined_outline_after_shaping() {
                 shape: ShapeKind::TextBox,
                 fill: None,
                 stroke: None,
-                paragraphs: vec![TextParagraph::plain("سلام", 52., true)],
+                paragraphs: vec![TextParagraph::plain(title, 52., true)],
             },
         )
         .unwrap();
@@ -957,8 +969,8 @@ fn rtl_wordart_bends_the_joined_outline_after_shaping() {
         let run = page
             .runs
             .iter()
-            .find(|r| r.line.text.contains("سلام"))
-            .unwrap();
+            .find(|r| r.line.text.contains(title))
+            .expect("the registered font should draw the RTL title");
         run.line
             .glyphs
             .iter()
@@ -980,6 +992,13 @@ fn rtl_wordart_bends_the_joined_outline_after_shaping() {
         let page = open(&bytes).unwrap().slide(0).unwrap();
         assert!(page.page.items.iter().any(|item|matches!(item,Item::Shape(sh) if matches!(&sh.fill,Some(Fill::Image{rgba,..}) if rgba.chunks_exact(4).any(|p|p[3]>0)))));
         assert!(page.page.items.iter().any(|item|matches!(item,Item::Shape(sh) if sh.stroke.is_some() && matches!(&sh.fill,Some(Fill::Solid(_))))));
-        assert_eq!(glyphs(&read(&bytes)), before);
+        let reopened = read(&bytes);
+        assert!(
+            reopened.slides()[0].elements[0]
+                .read_only_content()
+                .next()
+                .is_none()
+        );
+        assert_eq!(glyphs(&reopened), before);
     }
 }
