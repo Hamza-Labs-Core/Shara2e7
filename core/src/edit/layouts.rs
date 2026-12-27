@@ -173,3 +173,91 @@ fn placeholders(design: &Layout, rtl: bool) -> Result<String> {
     }
     Ok(out)
 }
+
+impl DeckSession {
+    /// The same graph that would be saved, including imported and unused designs.
+    pub fn designs(&self) -> Result<Vec<MasterDesign>> {
+        keep::design::list(&keep::assemble(self)?)
+    }
+
+    /// Re-resolve inherited geometry, theme and artwork through the ordinary reader.
+    /// Nothing becomes visible until the whole transaction can be opened and saved.
+    pub fn edit_design(&mut self, path: &str, edit: DesignEdit) -> Result<String> {
+        let macro_enabled = self
+            .origin
+            .as_ref()
+            .and_then(crate::Deck::parts)
+            .is_some_and(keep::macro_enabled);
+        let mut parts = keep::build_for(self, &keep::Places::new(), macro_enabled)?.0;
+        // A new deck's writer emits a white background even when the user has
+        // never set one. Let those slides inherit before installing the graph.
+        for (slide, page) in self.slides.iter().zip(keep::design::slides(&parts)?) {
+            if slide.origin.get().is_none()
+                && slide.layout.get().is_none()
+                && slide.background_fill.is_none()
+                && slide.background == [255; 4]
+            {
+                keep::design::inherit_background(&mut parts, &page)?;
+            }
+        }
+        let selected = keep::design::apply(&mut parts, path, edit, self.width)?;
+        let deck = crate::from_parts(parts)?;
+        let (mut fresh, _) = Self::read(
+            &deck,
+            &|_| bail!("cannot flatten master edit"),
+            keep::Import::Package,
+        )?;
+        ensure!(
+            fresh.origin.is_some() && fresh.slides.len() == self.slides.len(),
+            "incomplete design"
+        );
+        keep::assemble(&fresh)?;
+        ensure!(
+            self.estimate_snapshot_bytes() <= MAX_UNDO_BYTES
+                && fresh.estimate_snapshot_bytes() <= MAX_UNDO_BYTES,
+            "design exceeds undo limit"
+        );
+        for (slide, old) in fresh.slides.iter_mut().zip(&self.slides) {
+            slide.id = old.id;
+            slide.opened = old.opened;
+            for (el, prev) in slide.elements.iter_mut().zip(&old.elements) {
+                el.id = prev.id;
+            }
+            slide.resolve_connections();
+        }
+        self.push_undo();
+        self.next_id = self.next_id.max(fresh.next_id);
+        self.slides = fresh.slides;
+        self.origin = fresh.origin;
+        self.designs_edited = true;
+        self.group_origins = fresh.group_origins;
+        Ok(selected)
+    }
+}
+
+impl DeckSession {
+    pub(super) fn restore_designs(&self, odp: &crate::Parts) -> Result<Option<Self>> {
+        let Some(styles) = odp.get("styles.xml") else {
+            return Ok(None);
+        };
+        if !std::str::from_utf8(styles)?.contains("urn:shara2e7:design:1") {
+            return Ok(None);
+        }
+        let mut plain = self.clone();
+        for slide in &mut plain.slides {
+            slide
+                .elements
+                .retain(|el| el.odp_node != Some(crate::odp::Object::Master));
+        }
+        let mut parts = keep::assemble(&plain)?;
+        keep::design::restore(&mut parts, odp)?;
+        let deck = crate::from_parts(parts)?;
+        let (mut fresh, _) = Self::read(
+            &deck,
+            &|_| bail!("incomplete designs"),
+            keep::Import::Package,
+        )?;
+        fresh.designs_edited = true;
+        Ok(Some(fresh))
+    }
+}

@@ -29,6 +29,7 @@ mod fragment;
 mod grid;
 mod guides;
 mod layouts;
+pub use crate::keep::design::{DesignEdit, DesignObject, MasterDesign};
 pub use comments::{Comment, Message};
 mod notes;
 mod outline;
@@ -37,6 +38,7 @@ mod sections;
 pub use sections::Section;
 pub(crate) use sections::{Sections, membership};
 mod part;
+pub mod paths;
 mod picture;
 mod proof;
 mod ready;
@@ -733,9 +735,10 @@ impl TextParagraph {
     }
 }
 
-/// Primitive vector shape presets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Preset shapes and editable freeform outlines.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ShapeKind {
+    Custom(Arc<paths::Outline>),
     TextBox,
     Rect,
     RoundRect,
@@ -752,7 +755,7 @@ pub enum ShapeKind {
 
 impl ShapeKind {
     /// The ready shape it is. None for an outline of the opened file.
-    pub fn ready(self) -> Option<Ready> {
+    pub fn ready(&self) -> Option<Ready> {
         Ready::find(match self {
             Self::TextBox | Self::Rect => "rect",
             Self::RoundRect => "roundRect",
@@ -760,8 +763,8 @@ impl ShapeKind {
             Self::Diamond => "diamond",
             Self::Line => "line",
             Self::Arrow => "rightArrow",
-            Self::Ready(shape) => return Some(shape),
-            Self::Other => return None,
+            Self::Ready(shape) => return Some(*shape),
+            Self::Custom(_) | Self::Other => return None,
         })
     }
 
@@ -1080,11 +1083,14 @@ impl ElementKind {
     /// Approximate snapshot metadata cost (immutable `Arc<[u8]>` image payloads are shared).
     fn approx_snapshot_bytes(&self) -> usize {
         match self {
-            Self::Shape { paragraphs, .. } => {
-                96 + paragraphs
-                    .iter()
-                    .map(TextParagraph::approx_bytes)
-                    .fold(0usize, usize::saturating_add)
+            Self::Shape {
+                shape, paragraphs, ..
+            } => {
+                96 + shape.path_cost()
+                    + paragraphs
+                        .iter()
+                        .map(TextParagraph::approx_bytes)
+                        .fold(0usize, usize::saturating_add)
             }
             Self::Table {
                 col_widths,
@@ -1287,6 +1293,9 @@ fn missed(number: u64) -> (Option<u64>, String) {
 
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
+    designs_edited: bool,
+    origin: Option<crate::Deck>,
+    groups: Groups,
     shows: Shows,
     show: ShowSettings,
     slides: Vec<EditableSlide>,
@@ -1328,6 +1337,7 @@ pub struct ShowSettings {
 /// Stateful slide-deck editing session with bounded undo/redo history.
 #[derive(Clone)]
 pub struct DeckSession {
+    pub(crate) designs_edited: bool,
     shows: Shows,
     next_show: u64,
     pub(crate) first_number: i64,
@@ -1413,6 +1423,7 @@ impl DeckSession {
             redo: VecDeque::new(),
             history_bytes: 0,
             importing: false,
+            designs_edited: self.designs_edited,
             origin: self.origin.clone(),
             group_origins: self.group_origins.clone(),
             losses: self.losses.clone(),
@@ -1462,7 +1473,14 @@ impl DeckSession {
         {
             return Ok(opened);
         }
-        Self::read(deck, &raster, crate::keep::Import::Objects)
+        let opened = Self::read(deck, &raster, crate::keep::Import::Objects)?;
+        if let crate::DeckSource::Odp(src) = &deck.inner.source
+            && !opened.1
+            && let Ok(Some(restored)) = opened.0.restore_designs(&src.parts)
+        {
+            return Ok((restored, false));
+        }
+        Ok(opened)
     }
 
     /// Import a presentation the way one is that can't be put together again.
@@ -1739,6 +1757,7 @@ impl DeckSession {
             redo: VecDeque::new(),
             history_bytes: 0,
             importing: false,
+            designs_edited: false,
             origin: None,
             group_origins: Groups::new(),
             losses: vec![],
@@ -1808,6 +1827,9 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
             }
         }
+        self.designs_edited = prev.designs_edited;
+        self.origin = prev.origin;
+        self.group_origins = prev.groups;
         self.sections = prev.sections;
         self.slides = prev.slides;
         self.show = prev.show;
@@ -1833,6 +1855,9 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
             }
         }
+        self.designs_edited = next.designs_edited;
+        self.origin = next.origin;
+        self.group_origins = next.groups;
         self.sections = next.sections;
         self.slides = next.slides;
         self.show = next.show;
@@ -2184,6 +2209,9 @@ impl DeckSession {
                 shape, paragraphs, ..
             } => {
                 ensure!(known || *shape != ShapeKind::Other, "unknown shape");
+                if let ShapeKind::Custom(path) = shape {
+                    ensure!(path.valid(), "invalid custom path");
+                }
                 if let Some((bytes, format)) = el.appearance.picture() {
                     let pixels = validate_image_payload(format, bytes)?;
                     ensure!(
@@ -2916,6 +2944,9 @@ impl DeckSession {
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
+            designs_edited: self.designs_edited,
+            origin: self.origin.clone(),
+            groups: self.group_origins.clone(),
             slides: self.slides.clone(),
             sections: self.sections.clone(),
             guides: self.guides.lines.clone(),
