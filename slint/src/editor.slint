@@ -72,6 +72,7 @@ component NotesPreview inherits Rectangle {
 export enum Command {
     undo, redo, blank, title, title-content, columns, duplicate, earlier, later, visibility, remove-slide,
     text-box, rectangle, rounded, ellipse, diamond, arrow, start-connector, straight-connector, elbow-connector, curved-connector, table, front, back, remove-element,
+    diagram-process, diagram-cycle, diagram-tree, diagram-list,
     bold, italic, underline, smaller, larger, alexandria, naskh, rtl, ltr, left, center, right, bullet,
     forward, backward, lock-ratio, reset-crop,
     duplicate-element, group, ungroup, object-left, object-center, object-right,
@@ -1324,6 +1325,10 @@ export component EditorWindow inherits Window {
         { id: 203, ar: "موصل مستقيم", en: "Straight connector", keys: "" },
         { id: 204, ar: "موصل بزاوية", en: "Elbow connector", keys: "" },
         { id: 205, ar: "موصل منحني", en: "Curved connector", keys: "" },
+        { id: 208, ar: "رسم تخطيطي لعملية", en: "Process diagram", keys: "" },
+        { id: 209, ar: "رسم تخطيطي لدورة", en: "Cycle diagram", keys: "" },
+        { id: 210, ar: "رسم تخطيطي لتسلسل هرمي", en: "Hierarchy diagram", keys: "" },
+        { id: 211, ar: "رسم تخطيطي لقائمة", en: "List diagram", keys: "" },
         { id: 20, ar: "إدراج سهم", en: "Insert arrow", keys: "" },
         { id: 21, ar: "إدراج جدول", en: "Insert table", keys: "" },
         { id: 22, ar: "إحضار العنصر للأمام", en: "Bring element to front", keys: "" },
@@ -1513,6 +1518,10 @@ export component EditorWindow inherits Window {
         else if id == 203 { run(Command.straight-connector); }
         else if id == 204 { run(Command.elbow-connector); }
         else if id == 205 { run(Command.curved-connector); }
+        else if id == 208 { run(Command.diagram-process); }
+        else if id == 209 { run(Command.diagram-cycle); }
+        else if id == 210 { run(Command.diagram-tree); }
+        else if id == 211 { run(Command.diagram-list); }
         else if id == 20 { run(Command.arrow); } else if id == 21 { run(Command.table); }
         else if id == 22 { run(Command.front); } else if id == 23 { run(Command.back); }
         else if id == 24 { run(Command.remove-element); } else if id == 25 { format(Command.bold); }
@@ -3232,6 +3241,23 @@ export component EditorWindow inherits Window {
                                         trigger => { root.adjust-picture(item.action); }
                                     }
                                 }
+                                if root.selection.objects == 0 || (root.selection.shape && root.selection.writable && !root.selection.grouped): VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Caption { text: root.selection.shape ? (root.ui-rtl ? "تحويل القائمة إلى رسم" : "Convert list to diagram")
+                                        : (root.ui-rtl ? "إدراج رسم تخطيطي" : "Insert diagram"); }
+                                    for diagram in [
+                                        { cmd: Command.diagram-process, en: "Process", ar: "عملية" },
+                                        { cmd: Command.diagram-cycle, en: "Cycle", ar: "دورة" },
+                                        { cmd: Command.diagram-tree, en: "Hierarchy", ar: "تسلسل هرمي" },
+                                        { cmd: Command.diagram-list, en: "List", ar: "قائمة" }
+                                    ]: Tool {
+                                        label: root.ui-rtl ? diagram.ar : diagram.en;
+                                        details: root.selection.shape ? (root.ui-rtl ? "استبدال القائمة بأشكال قابلة للتحرير، من سطرين إلى ١٢ سطرًا" : "Replace 2 to 12 lines with editable shapes")
+                                            : (root.ui-rtl ? "إدراج رسم من ثلاثة أشكال" : "Insert a diagram with three shapes");
+                                        enabled: !root.locked;
+                                        trigger => { root.run(diagram.cmd); }
+                                    }
+                                }
                                 if root.selection.objects == 2 || root.selection.kept == Kept.connector: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.ui-rtl ? "الموصل" : "Connector"; }
@@ -3248,6 +3274,13 @@ export component EditorWindow inherits Window {
                                 if root.selection.kept != Kept.none: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.kept-kind; }
+                                    if root.selection.kept == Kept.diagram: Text {
+                                        text: root.ui-rtl ? "نص SmartArt للقراءة فقط. يتطلب تعديله مزامنة الرسم مع بيانات التخطيط في PowerPoint."
+                                            : "SmartArt text is read-only. Editing it requires updating both the drawing and its layout data in PowerPoint.";
+                                        accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                                        color: Tokens.ink; font-size: 12px; wrap: word-wrap;
+                                        horizontal-alignment: root.ui-rtl ? right : left;
+                                    }
                                     if root.selection.kept-name != "": Text {
                                         text: root.selection.kept-name; color: Tokens.ink; font-size: 12.5px; wrap: word-wrap;
                                         horizontal-alignment: root.ui-rtl ? right : left;
@@ -3626,6 +3659,7 @@ export component EditorWindow inherits Window {
                 focus-on-tab-navigation: false;
                 accessible-role: text;
                 accessible-label: root.notice;
+                accessible-live-region: polite;
                 // Beside the slides pane, on a solid ground: both tints are translucent.
                 x: root.ui-rtl ? 0px : root.slides-width; y: main.y + root.ribbon-height; height: 34px; width: main.width - root.slides-width;
                 Rectangle { background: Tokens.base; }

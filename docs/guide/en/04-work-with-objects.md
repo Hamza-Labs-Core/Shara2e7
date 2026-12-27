@@ -2,6 +2,16 @@
 
 An object is a text box, a shape, a table or a picture on the slide.
 
+## Turn a list into a diagram
+
+Select an ungrouped text box with 2 to 12 short bullet points or lines. Press <kbd>Ctrl+K</kbd>, type **diagram**, choose **Process diagram**, **Cycle diagram**, **Hierarchy diagram** or **List diagram** with the arrow keys and press <kbd>Enter</kbd>. The same choices appear in **Inspector** under **Convert list to diagram**. With nothing selected, the command inserts three sample shapes.
+
+Each nonempty line becomes an editable shape. In a hierarchy the first line is the root. Indent items under their parent before converting. Arabic text or a right-to-left paragraph on the slide makes the diagram start on the right.
+
+The first shape is selected. Press <kbd>Tab</kbd> to move between objects. Moving a shape keeps its connectors attached. Use <kbd>Ctrl+Z</kbd> to restore the original list and <kbd>Ctrl+Y</kbd> to redo the conversion. PowerPoint receives ordinary shapes and connectors.
+
+When a PowerPoint file includes a saved SmartArt drawing, you can see it and edit the objects around it. To change the SmartArt text, use PowerPoint so the drawing and layout data stay in sync. Saving keeps untouched SmartArt parts and links intact.
+
 ## Name an object and add alt text
 
 Select a shape, text box, connector, picture, table or group with <kbd>Tab</kbd> on the slide. Press <kbd>F8</kbd> to open **Inspector** at **Object name**. Give it a short name you can recognize in PowerPoint.
