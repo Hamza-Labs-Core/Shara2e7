@@ -362,15 +362,18 @@ mod tests {
         assert!(fonts.is_empty());
 
         let font = file("Caladea");
+        let mono = file("Liberation Mono");
         let inner = dir.join("Caladea");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::write(dir.join("0.ttf"), b"").unwrap();
         std::fs::write(dir.join("1.ttf"), b"not a font").unwrap();
         std::fs::write(dir.join("2.ttf"), &font[..font.len() / 8]).unwrap();
         std::fs::write(dir.join("3.ttc"), b"ttcf\0\x01\0\0\xff\xff\xff\xff").unwrap();
+        std::fs::write(dir.join("9_sibling.ttf"), mono).unwrap();
         std::fs::write(inner.join("4.ttf"), font).unwrap();
         add(&mut fonts, dir.clone());
         assert!(find(&fonts, "Caladea", false, false).is_some());
+        assert!(find(&fonts, "Liberation Mono", false, false).is_some());
         assert!(find(&fonts, "Aptos", false, false).is_none());
         drop(fonts);
         std::fs::remove_dir_all(dir).unwrap();
