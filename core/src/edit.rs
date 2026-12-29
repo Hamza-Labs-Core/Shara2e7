@@ -1895,10 +1895,7 @@ impl DeckSession {
     pub fn accept_losses(&mut self) {
         // Undo can put content back on disk. Only losses still present
         // in this save carry the user's consent into the next one.
-        tracing::trace!(
-            previous = self.accepted.len(),
-            "refreshing accepted save losses"
-        );
+        crate::diagnostics::Event::AcceptLosses.record();
         self.accepted.clear();
         for lost in crate::keep::lost(self) {
             let about = self.about(&lost);

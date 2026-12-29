@@ -652,7 +652,7 @@ fn push(
                 (b.left() + b.width() / 2., b.top() + b.height() / 2.)
             }));
         }
-        tracing::trace!(points = samples.len(), "recording translucent line");
+        crate::diagnostics::Event::TranslucentLine.record();
         budget
             .line_samples
             .insert(crate::outline_key(&whole), samples);

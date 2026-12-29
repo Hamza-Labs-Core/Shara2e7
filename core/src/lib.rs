@@ -13,6 +13,8 @@ use std::{
     },
 };
 pub mod chart;
+#[doc(hidden)]
+pub mod diagnostics;
 pub mod edit;
 mod equation;
 pub mod find;
@@ -702,7 +704,7 @@ trait Element<'a>: Copy {
         let Some(percent) = value.strip_suffix('%') else {
             return number(value, default);
         };
-        tracing::trace!("reading a percentage with an explicit percent sign");
+        crate::diagnostics::Event::Percent.record();
         let scaled = number(percent, f32::NAN) * 1000.;
         if scaled.abs() < 1e10 { scaled } else { default }
     }

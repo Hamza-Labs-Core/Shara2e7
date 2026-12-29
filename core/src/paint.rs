@@ -377,7 +377,7 @@ impl Theme {
             Some((_, "noFill")) => None,
             Some((n, "solidFill")) => self.color(n).or(ink),
             None if !styled || named.is_some_and(|pen| pen.no_fill) => {
-                tracing::trace!(styled, "outline has no paint");
+                crate::diagnostics::Event::NoOutline.record();
                 None
             }
             None => self.color(style).or(ink),

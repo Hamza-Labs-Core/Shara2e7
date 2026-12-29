@@ -169,7 +169,7 @@ impl Worn {
         }
         let width = stroke.map(|(_, width)| ("w", crate::write::line_width(width).to_string()));
         let mut inside = if gradient {
-            tracing::trace!("keeping a placeholder outline gradient");
+            crate::diagnostics::Event::PlaceholderGradient.record();
             children(&lines, &LINE[..1], false, &mut self.lost)
         } else {
             super::content::line_paint(stroke)
@@ -253,10 +253,7 @@ pub(super) fn keep_theme_lines(
             painted = Document::parse(&resolved)?;
             line = painted.root_element();
         }
-        tracing::trace!(
-            own = own.is_element(),
-            "carrying source theme line into pasted object"
-        );
+        crate::diagnostics::Event::PasteLine.record();
         if !own.is_element() {
             let inside = children(&[line], LINE, false, &mut vec![]);
             let whole = element("ln", &[line], &inside);

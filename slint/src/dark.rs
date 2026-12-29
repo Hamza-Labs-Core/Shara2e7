@@ -275,10 +275,7 @@ impl Marks<'_> {
                         && let Some(Fill::Solid(color)) = &mut shape.fill
                     {
                         let points: Vec<_> = points.iter().map(|&(x, y)| place(x, y)).collect();
-                        tracing::trace!(
-                            points = points.len(),
-                            "sampling a translucent line on dark paper"
-                        );
+                        shara2e7_core::diagnostics::Event::DarkLine.record();
                         self.line(color, &points);
                         last = None;
                         continue;

@@ -764,7 +764,7 @@ pub(crate) fn lay_out(
     // Keep the same minimum measure as an indented paragraph. Even a
     // single cluster may extend beyond the margins of a very narrow box.
     if width < 1. {
-        tracing::trace!("using minimum text column width");
+        crate::diagnostics::Event::NarrowText.record();
     }
     let width = width.max(1.);
     let mut lines: Vec<PlacedLine> = vec![];

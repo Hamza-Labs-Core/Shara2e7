@@ -349,6 +349,7 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
 impl SaveFailure {
     pub(super) fn from_io(error: &std::io::Error) -> Self {
         use std::io::ErrorKind;
+        shara2e7_core::diagnostics::Event::SaveError(error.kind()).record();
         tracing::warn!(kind = ?error.kind(), "presentation destination unavailable");
         match error.kind() {
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::Full,
