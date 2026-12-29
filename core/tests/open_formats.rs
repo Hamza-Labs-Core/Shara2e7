@@ -314,6 +314,17 @@ fn fodp_enforces_strict_xml_security_and_mimetype_limits() {
         " ".repeat(6 * 1024 * 1024 + 1024),
     );
     assert!(open(oversized.as_bytes()).is_err());
+
+    let bad_b64 = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+  office:mimetype="application/vnd.oasis.opendocument.presentation">
+  <office:body><office:presentation><draw:page draw:name="Slide 1">
+    <draw:frame svg:width="4cm" svg:height="4cm"><draw:image><office:binary-data>A</office:binary-data></draw:image></draw:frame>
+  </draw:page></office:presentation></office:body>
+</office:document>"#;
+    assert!(open(bad_b64).is_err());
 }
 
 #[test]
@@ -507,6 +518,22 @@ paginate: true
         reopened_session.slides()[1].notes,
         "Speaker notes line one\nLine two"
     );
+
+    // Plain paragraph followed by a list serializes with a CommonMark blank separator line
+    // while consecutive list items remain tight; deeply nested inline formatting stays bounded.
+    let para_then_list = "# Heading\n\nIntro paragraph\n\n- Item A\n- Item B\n";
+    let ptl_deck = open_markdown_deck(para_then_list.as_bytes()).unwrap();
+    let (ptl_session, _) =
+        DeckSession::import(&ptl_deck, |_| anyhow::bail!("unexpected flatten")).unwrap();
+    let ptl_out = String::from_utf8(write_markdown_deck(&ptl_session).unwrap()).unwrap();
+    assert!(ptl_out.contains("Intro paragraph\n\n- Item A\n- Item B"));
+
+    let deep_inline = format!(
+        "# Nested\n\n{}core{}\n",
+        "**_~~".repeat(200),
+        "~~_**".repeat(200),
+    );
+    assert!(open_markdown_deck(deep_inline.as_bytes()).is_ok());
 }
 
 #[test]
