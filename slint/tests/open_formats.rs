@@ -188,6 +188,14 @@ fn editor_saves_exports_and_in_place_updates_odp_fodp_otp_md_svg_and_pdf() {
     let pdf_bytes = std::fs::read(pdf_path).unwrap();
     assert!(pdf_bytes.starts_with(b"%PDF-"));
 
+    // Choosing a render-only format (.svg) during close-save exports without discarding unsaved work
+    // and resets `closing` to false so the window remains open and interactive.
+    ui.set_closing(true);
+    let close_svg = dir.path().join("during_close.svg");
+    ui.invoke_place_chosen(close_svg.to_str().unwrap().into(), false);
+    assert!(close_svg.is_file());
+    assert!(ui.window().is_visible() && ui.get_dirty() && !ui.get_closing());
+
     // Save As across .odp, .fodp, .otp, and .md.
     for (filename, expected_fmt) in [
         ("native.odp", DeckFormat::Odp),
