@@ -529,11 +529,18 @@ paginate: true
     assert!(ptl_out.contains("Intro paragraph\n\n- Item A\n- Item B"));
 
     let deep_inline = format!(
-        "# Nested\n\n{}core{}\n",
+        "# Nested\n\n{}**_~~core~~_**{}\n",
+        "[".repeat(40),
+        "](https://example.org)".repeat(40),
+    );
+    assert!(open_markdown_deck(deep_inline.as_bytes()).is_ok());
+
+    let run_flood = format!(
+        "# Run Budget\n\n{}core{}\n",
         "**_~~".repeat(200),
         "~~_**".repeat(200),
     );
-    assert!(open_markdown_deck(deep_inline.as_bytes()).is_ok());
+    assert!(open_markdown_deck(run_flood.as_bytes()).is_err());
 }
 
 #[test]
@@ -618,10 +625,12 @@ fn diagnostics_rotating_file_logger_redacts_canary_strings_and_rotates() {
     }
     assert!(logger.active_path().exists());
     assert!(logger.rotated_path().exists());
+    assert!(std::fs::metadata(logger.active_path()).unwrap().len() <= 180);
 
     // Global rotating logger hook during live open/save operations containing canary strings.
+    // Use a 64 KiB cap so sibling test threads logging concurrently never evict Fodp/Otp/Markdown.
     let live_dir = dir.join("canary-folder-name");
-    diagnostics::keep_logs_in_with_limit(Some(live_dir.clone()), 220);
+    diagnostics::keep_logs_in_with_limit(Some(live_dir.clone()), 64 * 1024);
 
     let mut session =
         DeckSession::new_with_layout(SlideAspect::Widescreen16x9, SlideLayoutKind::Title, false)

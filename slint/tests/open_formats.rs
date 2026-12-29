@@ -15,7 +15,9 @@ use shara2e7_slint::{
     launch, open_editor, open_presentation_bytes, set_default_format,
 };
 use slint::ComponentHandle;
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Mutex};
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn init_backend() {
     thread_local!(static READY: std::sync::Once = const { std::sync::Once::new() });
@@ -24,6 +26,7 @@ fn init_backend() {
 
 #[test]
 fn open_save_and_export_dialogs_expose_open_formats_in_english_and_arabic() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     init_backend();
     set_default_format(DefaultFormat::Pptx);
     let dir = tempfile::tempdir().unwrap();
@@ -104,6 +107,7 @@ fn open_save_and_export_dialogs_expose_open_formats_in_english_and_arabic() {
 
 #[test]
 fn default_presentation_format_preference_persists_and_updates_settings_and_save_targets() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     init_backend();
     let dir = tempfile::tempdir().unwrap();
     let pref_dir = dir.path().join("prefs");
@@ -154,6 +158,7 @@ fn default_presentation_format_preference_persists_and_updates_settings_and_save
 
 #[test]
 fn editor_saves_exports_and_in_place_updates_odp_fodp_otp_md_svg_and_pdf() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     init_backend();
     set_default_format(DefaultFormat::Pptx);
     let dir = tempfile::tempdir().unwrap();
