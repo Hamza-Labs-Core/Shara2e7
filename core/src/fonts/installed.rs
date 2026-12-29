@@ -4,9 +4,9 @@
 use fontdb::{Database, Family, ID, Query, Stretch, Style, Weight};
 use nosos_text::{Font, FontRegistry};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -43,7 +43,45 @@ pub fn system() -> Database {
 /// The fonts in a folder and those inside it. It may be missing, or hold
 /// damaged files.
 pub fn add(fonts: &mut Database, folder: PathBuf) {
-    let _ = catch_unwind(AssertUnwindSafe(|| fonts.load_fonts_dir(folder)));
+    let mut seen = HashSet::new();
+    add_dir(fonts, &folder, &mut seen, 0);
+}
+
+fn add_dir(fonts: &mut Database, dir: &Path, seen: &mut HashSet<PathBuf>, depth: usize) {
+    if depth > 16 {
+        return;
+    }
+    let Ok(canon) = std::fs::canonicalize(dir) else {
+        return;
+    };
+    if !seen.insert(canon) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            add_dir(fonts, &path, seen, depth + 1);
+        } else if meta.is_file()
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                matches!(
+                    e,
+                    "ttf" | "ttc" | "otf" | "otc" | "TTF" | "TTC" | "OTF" | "OTC"
+                )
+            })
+            && catch_unwind(AssertUnwindSafe(|| {
+                let _ = fonts.load_font_file(path);
+            }))
+            .is_err()
+        {
+            tracing::debug!("isolated parser panic while scanning damaged font entry");
+        }
+    }
 }
 
 pub fn start(read: impl FnOnce() -> Database + Send + 'static) {
