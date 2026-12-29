@@ -169,15 +169,12 @@ pub fn default_documents_dir(install_dir: Option<&Path>) -> PathBuf {
 }
 
 /// Returns a safe absolute default destination path for Save As or Export
-/// (`<Documents>/Presentation.pptx` or `<Documents>/Export.pptx`), never a bare
-/// relative path and never inside `install_dir`.
+/// (`<Documents>/Presentation.<ext>` or `<Documents>/Export.<ext>`), honoring
+/// the user's Default Presentation Format preference and never inside `install_dir`.
 pub fn default_save_path(export: bool, install_dir: Option<&Path>) -> PathBuf {
-    let filename = if export {
-        "Export.pptx"
-    } else {
-        "Presentation.pptx"
-    };
-    default_documents_dir(install_dir).join(filename)
+    let ext = crate::shared::default_format().extension();
+    let stem = if export { "Export" } else { "Presentation" };
+    default_documents_dir(install_dir).join(format!("{stem}.{ext}"))
 }
 
 /// Prefix tagged on [`UpdateError::UnsafePath`] when handoff is aborted because

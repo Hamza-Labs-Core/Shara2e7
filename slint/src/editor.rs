@@ -54,12 +54,24 @@ mod special;
 mod spelling;
 mod text_box;
 mod unsaved_copy;
+pub use print::export_deck_pdf_bytes;
 pub(crate) use saving::not_saved;
+pub use slide_pictures::export_slide_svg_bytes;
 pub use unsaved_copy::{keep_last_copy, keep_no_unsaved_work, keep_unsaved_work_in};
 #[cfg(test)]
 mod tests;
 
 maktab_kit::print_window!(EditorWindow);
+
+pub fn open_presentation_bytes(path: Option<&Path>, bytes: &[u8]) -> Result<Deck> {
+    if path
+        .and_then(Path::extension)
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+    {
+        return shara2e7_core::open_markdown_deck(bytes);
+    }
+    shara2e7_core::open(bytes)
+}
 
 pub fn import_deck(deck: &Deck) -> Result<(DeckSession, bool)> {
     DeckSession::import(deck, |s| {
@@ -1087,11 +1099,12 @@ impl State {
             Some(PowerPointFormat::Presentation) => true,
             Some(PowerPointFormat::Show | PowerPointFormat::Template) => !export,
             Some(PowerPointFormat::MacroEnabled) => false,
-            None => !export && saving::odp(path),
+            None => saving::odp(path) || saving::markdown(path) || saving::render_export_only(path),
         };
         if !allowed {
             return Err(SaveFailure::Other);
         }
+        let export_only = export || saving::render_export_only(path);
 
         // The user agreed to replace the file as it is now, and nothing that
         // another program writes from here on.
@@ -1107,8 +1120,8 @@ impl State {
             return Err(SaveFailure::Other);
         }
 
-        let (bytes, retained) = self.packed(path).map_err(|_| SaveFailure::Other)?;
-        if !self.reads_back(&bytes) {
+        let (bytes, retained) = self.packed(path, rtl).map_err(|_| SaveFailure::Other)?;
+        if !self.reads_back_for(path, &bytes) {
             return Err(SaveFailure::Other);
         }
         let kept = match seen {
@@ -1124,13 +1137,20 @@ impl State {
                 Err(refused) => return Err(SaveFailure::Refused(refused)),
             },
         };
-        if !export {
+        if !export_only {
             let stamp = maktab_kit::recovery::stamp(&bytes);
             self.document.saved(path.to_owned(), bytes);
             if retained {
                 self.update_source();
             } else {
                 self.deck.accept_losses();
+            }
+            if let Some(fmt) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(shara2e7_core::DeckFormat::from_extension)
+            {
+                self.deck.set_source_format(Some(fmt));
             }
             self.source = Some(path.to_owned());
             self.deck.mark_clean();
@@ -1223,7 +1243,7 @@ pub fn open_editor(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
     if shara2e7_core::protection::encrypted(&bytes) {
         return open_file(path, bytes);
     }
-    let (deck, _) = import_deck(&shara2e7_core::open(&bytes)?)?;
+    let (deck, _) = import_deck(&open_presentation_bytes(Some(&path), &bytes)?)?;
     let document = crate::store::Document::from_input(&path, bytes);
     editor_internal(deck, Some(path), document, None, None, None)
 }
@@ -1264,7 +1284,7 @@ pub fn open_file(path: PathBuf, bytes: Vec<u8>) -> Result<EditorWindow> {
         let document = crate::store::Document::from_input(&path, bytes);
         return locked_file(path, document, None);
     }
-    let deck = shara2e7_core::open(&bytes)?;
+    let deck = open_presentation_bytes(Some(&path), &bytes)?;
     let document = crate::store::Document::from_input(&path, bytes);
     open_deck_with(deck, Some(path), document, None)
 }
@@ -1374,7 +1394,10 @@ fn editor_internal(
     let policy = if let Some(source) = &original {
         shara2e7_core::protection::Protection::read(source)?
     } else if !sealed && let Some(bytes) = document.input() {
-        shara2e7_core::protection::Protection::read(&shara2e7_core::open(bytes)?)?
+        shara2e7_core::protection::Protection::read(&open_presentation_bytes(
+            source.as_deref(),
+            bytes,
+        )?)?
     } else {
         Default::default()
     };
@@ -2104,7 +2127,7 @@ fn editor_internal(
             }
             Ok(kept) => kept,
         };
-        if !export {
+        if !export && !saving::render_export_only(path) {
             s.apply_policy(&ui);
             ui.set_from_show(false);
             ui.set_can_replace(true);

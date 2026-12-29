@@ -3,12 +3,42 @@
 use super::*;
 use crate::store::{Stop, replace};
 use shara2e7_core::write::{
-    PowerPointFormat, patch_powerpoint, write_bytes_atomic, write_powerpoint_bytes,
+    OdpFormat, PowerPointFormat, patch_powerpoint, write_bytes_atomic, write_markdown_deck,
+    write_odp_format_bytes, write_powerpoint_bytes,
 };
 
+pub(super) fn odf_format(path: &Path) -> Option<OdpFormat> {
+    let ext = path.extension()?;
+    [
+        ("odp", OdpFormat::Presentation),
+        ("otp", OdpFormat::Template),
+        ("fodp", OdpFormat::FlatXml),
+    ]
+    .into_iter()
+    .find_map(|(suffix, format)| ext.eq_ignore_ascii_case(suffix).then_some(format))
+}
+
 pub(super) fn odp(path: &Path) -> bool {
+    odf_format(path).is_some()
+}
+
+pub(super) fn markdown(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("odp"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+pub(super) fn svg(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+}
+
+pub(super) fn pdf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+pub(super) fn render_export_only(path: &Path) -> bool {
+    svg(path) || pdf(path)
 }
 
 pub(super) fn powerpoint(path: &Path) -> Option<PowerPointFormat> {
@@ -29,7 +59,7 @@ impl State {
             && self
                 .source
                 .as_deref()
-                .is_some_and(|path| odp(path) || powerpoint(path).is_some())
+                .is_some_and(|path| odp(path) || markdown(path) || powerpoint(path).is_some())
     }
 
     /// The opened file with only the edited places changed.
@@ -40,8 +70,8 @@ impl State {
 
     /// The file to write, and whether it is the opened one with only the
     /// edited places changed.
-    pub fn packed(&self, path: &Path) -> Result<(Vec<u8>, bool)> {
-        if odp(path) {
+    pub fn packed(&self, path: &Path, rtl: bool) -> Result<(Vec<u8>, bool)> {
+        if let Some(odf) = odf_format(path) {
             ensure!(
                 !self.policy.protected() && !self.policy.marked && !self.policy.requires_verifier(),
                 "protection requires PowerPoint"
@@ -52,13 +82,53 @@ impl State {
                 .filter(|_| self.source.as_deref().is_some_and(odp))
                 .map(|bytes| (bytes, self.baseline.as_slice()));
             tracing::debug!(
+                format = ?odf,
                 slides = self.deck.slide_count(),
                 preserving = original.is_some(),
                 "writing OpenDocument presentation"
             );
+            return Ok((write_odp_format_bytes(&self.deck, odf, original)?, true));
+        }
+        if markdown(path) {
+            ensure!(
+                !self.policy.protected() && !self.policy.marked && !self.policy.requires_verifier(),
+                "protection requires PowerPoint"
+            );
+            tracing::debug!(
+                slides = self.deck.slide_count(),
+                "writing Markdown slide deck"
+            );
+            return Ok((write_markdown_deck(&self.deck)?, false));
+        }
+        if svg(path) {
+            ensure!(
+                !self.policy.protected() && !self.policy.requires_verifier(),
+                "cannot export encrypted presentation"
+            );
+            let slide = self.page(self.index)?.slide()?;
             return Ok((
-                shara2e7_core::write::write_odp_bytes(&self.deck, original)?,
-                true,
+                super::slide_pictures::export_slide_svg_bytes(&slide)?,
+                false,
+            ));
+        }
+        if pdf(path) {
+            ensure!(
+                !self.policy.protected() && !self.policy.requires_verifier(),
+                "cannot export encrypted presentation"
+            );
+            let title = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| {
+                    if rtl {
+                        "عرض تقديمي".into()
+                    } else {
+                        "Presentation".into()
+                    }
+                });
+            return Ok((
+                super::print::export_state_pdf_bytes(self, &title, rtl)?,
+                false,
             ));
         }
         let format = powerpoint(path).context("unknown PowerPoint format")?;
@@ -72,7 +142,18 @@ impl State {
         Ok((self.policy.wrap(bytes)?, kept))
     }
 
-    pub fn reads_back(&self, bytes: &[u8]) -> bool {
+    pub fn reads_back_for(&self, path: &Path, bytes: &[u8]) -> bool {
+        if svg(path) {
+            return bytes.starts_with(b"<svg");
+        }
+        if pdf(path) {
+            return bytes.starts_with(b"%PDF-");
+        }
+        if markdown(path) {
+            return !self.policy.protected()
+                && shara2e7_core::open_markdown_deck(bytes)
+                    .is_ok_and(|deck| deck.len() == self.deck.slide_count());
+        }
         self.policy.read_back(bytes, self.deck.slide_count())
     }
 
@@ -204,12 +285,14 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             return;
         }
         let format = powerpoint(&path);
-        if format.is_none() && !odp(&path) {
+        let is_odf = odp(&path);
+        let is_md = markdown(&path);
+        if format.is_none() && !is_odf && !is_md {
             return;
         }
         let pptm = format == Some(PowerPointFormat::MacroEnabled);
         ui.set_macro_source(pptm);
-        if !odp(&path) && !s.deck.can_rewrite_original() && format.and_then(|kind| s.kept(kind)).is_none() {
+        if !is_odf && !is_md && !s.deck.can_rewrite_original() && format.and_then(|kind| s.kept(kind)).is_none() {
             tracing::info!(pptm, "offering a copy to protect original slide XML");
             ui.set_copy_only(true);
             ui.set_save_warning(if rtl {
@@ -219,13 +302,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             }.into());
             return;
         }
-        let Ok((bytes, kept)) = s.packed(&path) else {
+        let Ok((bytes, kept)) = s.packed(&path, rtl) else {
             ui.set_error(crate::store::failure(rtl).into());
             return;
         };
-        let mut loss = if odp(&path) {
+        let mut loss = if is_odf {
             s.odp_losses(rtl)
-        } else if kept {
+        } else if is_md || kept {
             String::new()
         } else {
             s.losses(rtl, pptm)
@@ -245,7 +328,12 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
         let restored = s.restored_bytes(&bytes);
         let State { document, policy, .. } = &mut *s;
         let result = document.save(&path, bytes, &loss, rtl, confirmed, |data| {
-            policy.read_back(data, count)
+            if is_md {
+                !policy.protected()
+                    && shara2e7_core::open_markdown_deck(data).is_ok_and(|d| d.len() == count)
+            } else {
+                policy.read_back(data, count)
+            }
         });
         s.give_mark(&path, restored);
         match result {
@@ -338,10 +426,10 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
             "تعذّر الحفظ في هذا المكان. إذا كان الملف مفتوحًا في برنامج آخر فأغلقه أولًا، أو اختر اسمًا أو مجلدًا آخر."
         }
         (false, false) => {
-            "Save failed. Choose an unused .pptx, .ppsx, .potx or .odp path and check write access."
+            "Save failed. Choose an unused .pptx, .ppsx, .potx, .odp, .fodp, .otp, .md, .svg or .pdf path and check write access."
         }
         (false, true) => {
-            "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx أو .ppsx أو .potx أو .odp وتحقّق من الأذونات."
+            "تعذّر الحفظ. اختر مسارًا جديدًا بامتداد .pptx أو .ppsx أو .potx أو .odp أو .fodp أو .otp أو .md أو .svg أو .pdf وتحقّق من الأذونات."
         }
     }
 }

@@ -25,9 +25,11 @@ mod titlebar_tests;
 pub mod update;
 mod words;
 pub use editor::{
-    editor, editor_with_clipboard, editor_with_updater, import_deck, keep_last_copy,
-    keep_no_unsaved_work, keep_unsaved_work_in, open_deck, open_editor, open_file, print,
+    editor, editor_with_clipboard, editor_with_updater, export_deck_pdf_bytes,
+    export_slide_svg_bytes, import_deck, keep_last_copy, keep_no_unsaved_work,
+    keep_unsaved_work_in, open_deck, open_editor, open_file, open_presentation_bytes, print,
 };
+pub use shared::{DefaultFormat, default_format, keep_default_format_in, set_default_format};
 
 use anyhow::Result;
 use shara2e7_core::Slide;

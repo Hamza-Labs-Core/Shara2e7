@@ -19,25 +19,48 @@ struct Svg {
 }
 
 pub(super) fn save(slide: &Slide, pixels: &Pixmap, file: &mut std::fs::File) -> Result<()> {
+    let bytes = render_bytes(slide, pixels)?;
+    file.write_all(&bytes)?;
+    shara2e7_core::diagnostics::Event::ExportFormat {
+        format: shara2e7_core::diagnostics::Format::Svg,
+        slides: 1,
+    }
+    .record();
+    Ok(())
+}
+
+pub fn export_bytes(slide: &Slide) -> Result<Vec<u8>> {
+    let pixels = shara2e7_render::render(slide, 1920)?;
+    let bytes = render_bytes(slide, &pixels)?;
+    shara2e7_core::diagnostics::Event::ExportFormat {
+        format: shara2e7_core::diagnostics::Format::Svg,
+        slides: 1,
+    }
+    .record();
+    Ok(bytes)
+}
+
+pub fn render_bytes(slide: &Slide, pixels: &Pixmap) -> Result<Vec<u8>> {
     let (w, h) = (pixels.width(), pixels.height());
     let mut svg = Svg::default();
     let partial = draw_slide(slide, &mut svg, &|| false)?;
     let header =
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink""#;
+    let mut out = Vec::new();
     if partial || svg.full {
         let png = STANDARD.encode(pixels.encode_png()?);
         write!(
-            file,
+            out,
             r#"{header} width="{w}" height="{h}"><image width="{w}" height="{h}" xlink:href="data:image/png;base64,{png}"/></svg>"#
         )?;
     } else {
         write!(
-            file,
+            out,
             r#"{header} width="{w}" height="{h}" viewBox="0 0 {} {}"><rect width="100%" height="100%" fill="white"/>{}</svg>"#,
             slide.page.width, slide.page.height, svg.body
         )?;
     }
-    Ok(())
+    Ok(out)
 }
 
 impl Svg {

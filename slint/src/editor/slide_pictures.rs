@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Export the same page the canvas draws, including unsaved edits.
 mod svg;
+pub use svg::export_bytes as export_slide_svg_bytes;
 
 use super::{EditorWindow, SharedState, State, print, reuse};
 use crate::clipboard::Clipboard;
