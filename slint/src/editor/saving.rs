@@ -346,6 +346,47 @@ pub(crate) fn not_saved(replace: bool, rtl: bool) -> &'static str {
     }
 }
 
+impl SaveFailure {
+    pub(super) fn from_io(error: &std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        tracing::warn!(kind = ?error.kind(), "presentation destination unavailable");
+        match error.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::Full,
+            ErrorKind::ReadOnlyFilesystem => Self::ReadOnly,
+            ErrorKind::NotFound | ErrorKind::NotADirectory => Self::Missing,
+            // Windows can report a removed device as not ready or disconnected.
+            #[cfg(windows)]
+            _ if matches!(error.raw_os_error(), Some(15 | 21 | 53 | 67 | 1167)) => Self::Missing,
+            #[cfg(windows)]
+            _ if error.raw_os_error() == Some(19) => Self::ReadOnly,
+            _ => Self::Other,
+        }
+    }
+
+    fn from_write(error: &anyhow::Error, appeared: bool) -> Self {
+        if appeared {
+            return Self::Refused(Refused::Changed);
+        }
+        error
+            .downcast_ref::<std::io::Error>()
+            .map_or(Self::Other, Self::from_io)
+    }
+
+    pub(super) fn message(&self, replace: bool, rtl: bool) -> String {
+        match (self, rtl) {
+            (Self::Full, false) => "The drive is full. Free some space or save to another drive.",
+            (Self::Full, true) => "القرص ممتلئ. وفّر بعض المساحة أو احفظ على قرص آخر.",
+            (Self::ReadOnly, false) => "The drive or folder is read-only. Choose a folder you can write to.",
+            (Self::ReadOnly, true) => "القرص أو المجلد للقراءة فقط. اختر مجلدًا يمكنك الحفظ فيه.",
+            (Self::Missing, false) => "The drive or folder is no longer available. Reconnect the drive or choose another folder.",
+            (Self::Missing, true) => "القرص أو المجلد لم يعد متاحًا. أعد توصيل القرص أو اختر مجلدًا آخر.",
+            (Self::InsideInstallDir, _) => inside_install_dir(rtl),
+            (Self::Refused(why), _) => return refused(why, rtl),
+            (Self::Other, _) => not_saved(replace, rtl),
+        }.into()
+    }
+}
+
 /// Write a file at `path`, where none was. One that another program put there
 /// meanwhile stays. It gets the download `mark` of the presentation.
 pub(super) fn first(
@@ -355,14 +396,9 @@ pub(super) fn first(
     mark: &Mark,
     replace: bool,
 ) -> std::result::Result<(), SaveFailure> {
-    write_bytes_atomic(bytes, path, source, false).map_err(|_| {
-        tracing::warn!("a new file was not written");
-        // For a path that was typed, the usual answer asks for an unused one.
-        if replace && path.exists() {
-            SaveFailure::Refused(Refused::Changed)
-        } else {
-            SaveFailure::Other
-        }
+    write_bytes_atomic(bytes, path, source, false).map_err(|error| {
+        // Only the system picker can authorize replacing an existing file.
+        SaveFailure::from_write(&error, replace && path.exists())
     })?;
     mark.settle(path, bytes);
     Ok(())

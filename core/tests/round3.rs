@@ -919,7 +919,12 @@ fn a_picture_crop_in_percent_has_the_same_pixels_and_editable_edges() {
 fn a_box_narrower_than_its_margins_still_wraps_in_both_directions() {
     #[cfg(not(feature = "bundled-fonts"))]
     common::register_test_font();
-    for (rtl, words) in [(0, "ABC"), (1, "باب")] {
+    #[cfg(feature = "bundled-fonts")]
+    let examples = [(0, "ABC"), (1, "باب")];
+    // The runtime test face only has an outline for I.
+    #[cfg(not(feature = "bundled-fonts"))]
+    let examples = [(0, "III"), (1, "III")];
+    for (rtl, words) in examples {
         let page = single(&format!(
             r#"<sp><spPr><xfrm><off x="952500" y="0"/><ext cx="95250" cy="952500"/></xfrm></spPr><txBody><bodyPr lIns="91440" rIns="91440"/><p><pPr rtl="{rtl}"/><r><t>{words}</t></r></p></txBody></sp>"#
         ));

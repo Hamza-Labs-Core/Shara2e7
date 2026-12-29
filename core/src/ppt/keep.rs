@@ -93,7 +93,7 @@ impl SlideElement {
                     .filter(|n| n.tag() == "gs")
                     .filter_map(|n| {
                         Some((
-                            n.a("pos").parse::<u32>().ok()?.min(100000),
+                            n.pct("pos", 0.).round().clamp(0., 100000.) as u32,
                             Ink::Rgb(theme.color(n)?),
                         ))
                     })
@@ -117,7 +117,7 @@ impl SlideElement {
                         && let Some(key) = rels.ids.get(id)
                         && let Some((format, bytes)) = media.picture(parts, key)
                     {
-                        let alpha = fill.child("blip").child("alphaModFix").num("amt", 100000.);
+                        let alpha = fill.child("blip").child("alphaModFix").pct("amt", 100000.);
                         let opacity = opacity.unwrap_or_else(|| {
                             (alpha * 255. / 100000.).round().clamp(0., 255.) as u8
                         });
@@ -190,7 +190,7 @@ pub(crate) fn worn(
     slide: &str,
     object: N,
     el: &SlideElement,
-    was: &TextFrame,
+    was: &ElementOrigin,
 ) -> Result<crate::keep::Worn> {
     let layout = lead(parts, slide, "slideLayout").unwrap_or_default();
     let master = lead(parts, &layout, "slideMaster").unwrap_or_default();
@@ -207,8 +207,10 @@ pub(crate) fn worn(
         } => (Some(&paragraphs[..]), *stroke),
         _ => (None, None),
     };
-    let mut worn = crate::keep::worn(bodies, style, text, el.text_frame.changes(was));
-    worn.dress_line(chain.map(|n| n.child("spPr").child("ln")), stroke);
+    let mut worn = crate::keep::worn(bodies, style, text, el.text_frame.changes(&was.text_frame));
+    let old = was.kind.outline().flatten();
+    let same_ink = stroke.zip(old).is_some_and(|(now, old)| now.0 == old.0);
+    worn.dress_line(chain.map(|n| n.child("spPr").child("ln")), stroke, same_ink);
     Ok(worn)
 }
 

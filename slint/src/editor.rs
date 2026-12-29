@@ -182,6 +182,9 @@ enum SaveFailure {
     InsideInstallDir,
     /// The file that was to be replaced is as another program left it.
     Refused(Refused),
+    Full,
+    ReadOnly,
+    Missing,
     Other,
 }
 
@@ -1095,7 +1098,7 @@ impl State {
         let seen = match replace.then(|| retry_while_in_use(|| std::fs::read(path))) {
             Some(Ok(seen)) => Some(seen),
             Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(SaveFailure::Other);
+                return Err(SaveFailure::from_io(&error));
             }
             _ => None,
         };
@@ -2095,16 +2098,8 @@ fn editor_internal(
         let mut s = shared.borrow_mut();
         let rtl = ui.get_ui_rtl();
         let kept = match s.save(path, export, replace, save_install_dir.as_deref(), rtl) {
-            Err(SaveFailure::Refused(refused)) => {
-                ui.set_error(saving::refused(&refused, rtl).into());
-                return false;
-            }
-            Err(SaveFailure::InsideInstallDir) => {
-                ui.set_error(saving::inside_install_dir(ui.get_ui_rtl()).into());
-                return false;
-            }
-            Err(SaveFailure::Other) => {
-                ui.set_error(saving::not_saved(replace, ui.get_ui_rtl()).into());
+            Err(failure) => {
+                ui.set_error(failure.message(replace, rtl).into());
                 return false;
             }
             Ok(kept) => kept,

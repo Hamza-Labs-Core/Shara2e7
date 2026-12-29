@@ -632,6 +632,30 @@ fn push(
         && room <= budget.glass
     {
         budget.glass -= room;
+        // Keep a bounded sample of the original path. Control points can
+        // lie far outside a curve, so evaluate the pieces themselves.
+        let mut samples = Vec::with_capacity(17);
+        if let Some(path) = &rest {
+            let pieces: Vec<_> = parts(path).into_iter().flat_map(|part| part.way).collect();
+            if !pieces.is_empty() {
+                for i in 0..=16 {
+                    let t = i as f32 * pieces.len() as f32 / 16.;
+                    let index = (t as usize).min(pieces.len() - 1);
+                    let piece = pieces[index];
+                    samples.push(piece.split(t - index as f32).0.at[piece.degree]);
+                }
+            }
+        }
+        if samples.is_empty() {
+            samples.extend(heads.iter().take(16).map(|head| {
+                let b = head.bounds();
+                (b.left() + b.width() / 2., b.top() + b.height() / 2.)
+            }));
+        }
+        tracing::trace!(points = samples.len(), "recording translucent line");
+        budget
+            .line_samples
+            .insert(crate::outline_key(&whole), samples);
         items.push(filled(whole, color, FillRule::Winding));
         return;
     }

@@ -374,6 +374,10 @@ impl Deck {
 #[derive(Debug, Clone)]
 pub struct Slide {
     pub page: Page,
+    /// Points on the centre lines of translucent arrows, keyed by the
+    /// outline of the combined fill. Coordinates are local to the shape.
+    #[doc(hidden)]
+    pub line_samples: HashMap<u64, Vec<(f32, f32)>>,
     #[doc(hidden)]
     pub shape_items: Vec<motion::ShapeItems>,
     pub notes: String,
@@ -401,6 +405,7 @@ impl Slide {
         );
         Ok(Self {
             shape_items: vec![],
+            line_samples: Default::default(),
             page: Page::new("", w, h),
             hidden,
             notes: String::new(),
@@ -415,6 +420,7 @@ impl Slide {
         })
     }
     fn append_layer(&mut self, layer: &Slide) {
+        self.line_samples.extend(layer.line_samples.clone());
         self.page.items.extend_from_slice(&layer.page.items);
         self.page.links.extend_from_slice(&layer.page.links);
         let first = self.paragraphs.len();
@@ -463,6 +469,7 @@ struct Budget<'a> {
     dashes: f32,
     /// How large the boxes around its lines that are seen through can be.
     glass: f32,
+    line_samples: HashMap<u64, Vec<(f32, f32)>>,
     /// Where the object that is read now comes on the slide.
     placed: Transform,
 }
@@ -477,6 +484,7 @@ impl<'a> Budget<'a> {
             points: MAX_SLIDE_POINTS,
             dashes: 0.,
             glass: 0.,
+            line_samples: HashMap::new(),
             placed: Transform::identity(),
         }
     }
@@ -496,6 +504,7 @@ impl<'a> Budget<'a> {
             points: 0,
             dashes: 0.,
             glass: 0.,
+            line_samples: HashMap::new(),
             placed: Transform::identity(),
         }
     }
@@ -514,6 +523,7 @@ impl<'a> Budget<'a> {
                 .sum()
         }
         s.notes.len()
+            + s.line_samples.len() * 256
             + s.jumps.len() * 32
             + s.lines.iter().map(|line| line.bytes()).sum::<usize>()
             + weight(&s.page.items)
@@ -532,6 +542,7 @@ impl<'a> Budget<'a> {
                 .sum::<usize>()
     }
     fn finalize(&mut self, s: &mut Slide) {
+        s.line_samples.extend(self.line_samples.drain());
         s.truncated |= self.dropped_picture;
         if Self::cost(s) > 64 * MIB {
             s.notes = String::new();
@@ -540,6 +551,7 @@ impl<'a> Budget<'a> {
             s.paragraphs = vec![];
             s.runs = vec![];
             s.jumps = vec![];
+            s.line_samples = HashMap::new();
             s.lines = vec![];
             s.truncated = true;
         }
@@ -682,6 +694,17 @@ trait Element<'a>: Copy {
     fn find(self, key: &str) -> Self;
     fn num(self, key: &str, d: f32) -> f32 {
         number(self.a(key), d)
+    }
+    /// DrawingML percentages in thousandths of a percent. Keep ordinary
+    /// coordinates, angles and style indices on the numeric parser.
+    fn pct(self, key: &str, default: f32) -> f32 {
+        let value = self.a(key);
+        let Some(percent) = value.strip_suffix('%') else {
+            return number(value, default);
+        };
+        tracing::trace!("reading a percentage with an explicit percent sign");
+        let scaled = number(percent, f32::NAN) * 1000.;
+        if scaled.abs() < 1e10 { scaled } else { default }
     }
     fn px(self, key: &str) -> f32 {
         self.num(key, 0.) / 9525.

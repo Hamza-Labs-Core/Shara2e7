@@ -758,9 +758,15 @@ pub(crate) fn lay_out(
 ) -> Result<f32> {
     let cols = columns.count.max(1);
     let width = columns.width(b.w);
-    if width < 1. || b.h <= 0. {
+    if b.h <= 0. {
         return Ok(0.);
     }
+    // Keep the same minimum measure as an indented paragraph. Even a
+    // single cluster may extend beyond the margins of a very narrow box.
+    if width < 1. {
+        tracing::trace!("using minimum text column width");
+    }
+    let width = width.max(1.);
     let mut lines: Vec<PlacedLine> = vec![];
     let mut h = 0.;
     let mut col = 0;

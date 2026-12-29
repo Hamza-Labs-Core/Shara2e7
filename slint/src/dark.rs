@@ -6,8 +6,8 @@
 use crate::{EditorWindow, Letters};
 use maktab_kit::paper::{Paper, Rgb, THEMES, contrast};
 use shara2e7_core::{
-    Box2, Fill, FillRule, Item, PathBuilder, PresetPathFill, Shape, Slide, Stroke, Transform,
-    is_line_end, usvg::tiny_skia_path::Rect,
+    Box2, Fill, FillRule, Item, PathBuilder, PresetPathFill, Shape, Slide, Transform, is_line_end,
+    usvg::tiny_skia_path::Rect,
 };
 use slint::{ComponentHandle, Global};
 
@@ -83,7 +83,7 @@ fn designed(items: &[Item], page: Rect, tr: Transform) -> bool {
     })
 }
 
-/// Glyph outlines are the only solid shapes without a preset layer role.
+/// Glyphs, line ends and translucent arrows are all marks without a preset layer.
 fn is_text(shape: &Shape) -> bool {
     shape.role == PresetPathFill::None && shape.stroke.is_none()
 }
@@ -194,13 +194,14 @@ impl Ground {
     }
 }
 
-struct Marks {
+struct Marks<'a> {
+    slide: &'a Slide,
     paper: Paper,
     before: Ground,
     after: Ground,
 }
 
-impl Marks {
+impl Marks<'_> {
     /// The colour of a mark over these points: its own while what is behind
     /// it did not change or it still reads well there.
     fn color(&self, own: Rgb, points: &[(f32, f32)], least: f32) -> Rgb {
@@ -229,14 +230,14 @@ impl Marks {
             .unwrap_or(ink)
     }
 
-    fn line(&self, stroke: &mut Stroke, points: &[(f32, f32)]) {
-        let own = rgb(stroke.color);
+    fn line(&self, color: &mut [u8; 4], points: &[(f32, f32)]) {
+        let own = rgb(*color);
         // A white line between white cells was not meant to be seen.
         let new = match points.first() {
             Some(p) if own == WHITE && self.before.at(*p) == WHITE => self.after.at(*p),
             _ => self.color(own, points, LINE),
         };
-        stroke.color[..3].copy_from_slice(&new);
+        color[..3].copy_from_slice(&new);
     }
 
     fn walk(&self, items: &mut [Item], tr: Transform) {
@@ -266,6 +267,22 @@ impl Marks {
                 }
                 Item::Shape(shape) if is_text(shape) => {
                     let b = shape.path.bounds();
+                    if !self.slide.line_samples.is_empty()
+                        && let Some(points) = self
+                            .slide
+                            .line_samples
+                            .get(&shara2e7_core::outline_key(&shape.path))
+                        && let Some(Fill::Solid(color)) = &mut shape.fill
+                    {
+                        let points: Vec<_> = points.iter().map(|&(x, y)| place(x, y)).collect();
+                        tracing::trace!(
+                            points = points.len(),
+                            "sampling a translucent line on dark paper"
+                        );
+                        self.line(color, &points);
+                        last = None;
+                        continue;
+                    }
                     // A highlight ends where its text does: look inside, not
                     // at the page beside it.
                     let edge = 2. / self.after.scale;
@@ -293,14 +310,14 @@ impl Marks {
                             .map(|p| place(p.x, p.y))
                             .collect();
                         let old = rgb(stroke.color);
-                        self.line(stroke, &points);
+                        self.line(&mut stroke.color, &points);
                         last = Some((old, rgb(stroke.color)));
                     }
                 }
                 Item::Connector { points, stroke } => {
                     let points: Vec<_> = points.iter().map(|p| place(p.0, p.1)).collect();
                     let old = rgb(stroke.color);
-                    self.line(stroke, &points);
+                    self.line(&mut stroke.color, &points);
                     last = Some((old, rgb(stroke.color)));
                 }
                 _ => {}
@@ -327,6 +344,7 @@ pub(crate) fn page(slide: &Slide, paper: Paper) -> Option<Slide> {
     }
     .walk(&mut after.page.items, Transform::identity());
     Marks {
+        slide,
         paper,
         before: Ground::of(&before)?,
         after: Ground::of(&after)?,
@@ -350,6 +368,7 @@ pub(crate) fn install(ui: &EditorWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shara2e7_core::Stroke;
     use shara2e7_core::edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, TextParagraph};
     use std::sync::Arc;
 

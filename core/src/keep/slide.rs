@@ -1312,13 +1312,7 @@ impl<'a> Writer<'a, '_> {
         };
         let worn = if loose && object.child("txBody").is_element() {
             let parts = origin.deck.parts().context("no parts")?;
-            Some(crate::ppt::worn(
-                parts,
-                &origin.path,
-                object,
-                el,
-                &origin.text_frame,
-            )?)
+            Some(crate::ppt::worn(parts, &origin.path, object, el, origin)?)
         } else {
             None
         };
@@ -1637,7 +1631,7 @@ impl<'a> Writer<'a, '_> {
         if look {
             let themed = self.theme(deck, path)?;
             recolor(&mut patch, object, &themed.theme);
-            super::worn::keep_theme_lines(&mut patch, object, &themed.lines)?;
+            super::worn::keep_theme_lines(&mut patch, object, &themed.lines, &themed.theme)?;
             let xml = patch.finish(object.range());
             let theme = Some((path, &themed.theme));
             return self.package.dress_tables(xml, deck, theme);

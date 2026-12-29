@@ -311,7 +311,7 @@ fn paint_of(theme: &Theme, node: N) -> Option<[u8; 4]> {
 }
 
 pub(super) fn crop_of(cut: N) -> Crop {
-    let side = |k| cut.num(k, 0.) / 100_000.;
+    let side = |k| cut.pct(k, 0.) / 100_000.;
     Crop {
         left: side("l"),
         top: side("t"),
@@ -759,7 +759,7 @@ pub(super) fn background_fill(
             .child("gsLst")
             .children()
             .filter(|n| n.tag() == "gs")
-            .filter_map(|s| Some((s.num("pos", 0.).clamp(0., 100000.) as u32, theme.color(s)?)))
+            .filter_map(|s| Some((s.pct("pos", 0.).clamp(0., 100000.) as u32, theme.color(s)?)))
             .take(64)
             .collect::<Vec<_>>();
         stops.sort_by_key(|s| s.0);
@@ -784,7 +784,7 @@ pub(super) fn background_fill(
         }
         let (format, bytes) = media.picture(parts, rel.ids.get(id)?)?;
         let rect = pic.child("srcRect");
-        let crop = ["l", "t", "r", "b"].map(|k| rect.num(k, 0.) as i32);
+        let crop = ["l", "t", "r", "b"].map(|k| rect.pct(k, 0.).round() as i32);
         let mode = if pic.child("tile").is_element() {
             PictureMode::Tile
         } else if rect.is_element() {
@@ -792,7 +792,7 @@ pub(super) fn background_fill(
         } else {
             PictureMode::Stretch
         };
-        let opacity = (pic.child("blip").child("alphaModFix").num("amt", 100000.) * 255. / 100000.)
+        let opacity = (pic.child("blip").child("alphaModFix").pct("amt", 100000.) * 255. / 100000.)
             .round() as u8;
         return Some(Background::Picture {
             format,

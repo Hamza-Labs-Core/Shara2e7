@@ -53,6 +53,7 @@ pub(crate) fn rgb([h, s, l]: [f32; 3]) -> [f32; 3] {
 /// of them leaves out, the next one says.
 #[derive(Default, Clone)]
 struct Pen {
+    no_fill: bool,
     /// In EMU.
     width: Option<f32>,
     cap: Option<LineCap>,
@@ -64,6 +65,7 @@ struct Pen {
 impl Pen {
     fn read(line: N) -> Self {
         Self {
+            no_fill: line.child("noFill").is_element(),
             width: (!line.a("w").is_empty()).then(|| line.num("w", 9525.)),
             compound: match line.a("cmpd") {
                 "" => None,
@@ -91,6 +93,7 @@ impl Pen {
     }
     fn or(self, next: Self) -> Self {
         Self {
+            no_fill: self.no_fill || next.no_fill,
             width: self.width.or(next.width),
             compound: self.compound.or(next.compound),
             cap: self.cap.or(next.cap),
@@ -255,10 +258,10 @@ impl Theme {
         let mut channels = [c[0], c[1], c[2]].map(|x| x as f32 / 255.);
         if base.tag() == "scrgbClr" {
             a = 1.;
-            channels = ["r", "g", "b"].map(|k| srgb((base.num(k, 0.) / 100000.).clamp(0., 1.)))
+            channels = ["r", "g", "b"].map(|k| srgb((base.pct(k, 0.) / 100000.).clamp(0., 1.)))
         }
         for op in base.children().filter(Node::is_element).take(64) {
-            let k = op.num("val", 100000.) / 100000.;
+            let k = op.pct("val", 100000.) / 100000.;
             match op.tag() {
                 "alpha" => a = k,
                 "alphaMod" => a *= k,
@@ -336,7 +339,7 @@ impl Theme {
             let mut stops = g
                 .child("gsLst")
                 .children()
-                .filter_map(|s| Some((s.num("pos", 0.) / 100000., self.color(s)?)))
+                .filter_map(|s| Some((s.pct("pos", 0.) / 100000., self.color(s)?)))
                 .take(64)
                 .collect::<Vec<_>>();
             stops.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -369,13 +372,17 @@ impl Theme {
             .clone()
             .flat_map(|n| n.children())
             .find(|n| matches!(n.tag(), "noFill" | "solidFill" | "gradFill" | "pattFill"));
+        let named = styled.then(|| self.lines.get(index as usize - 1)).flatten();
         let color = match paint.map(|n| (n, n.tag())) {
             Some((_, "noFill")) => None,
             Some((n, "solidFill")) => self.color(n).or(ink),
-            None if styled => self.color(style).or(ink),
+            None if !styled || named.is_some_and(|pen| pen.no_fill) => {
+                tracing::trace!(styled, "outline has no paint");
+                None
+            }
+            None => self.color(style).or(ink),
             _ => ink,
         }?;
-        let named = styled.then(|| self.lines.get(index as usize - 1)).flatten();
         let pen = lines
             .map(|n| Pen::read(*n))
             .fold(Pen::default(), Pen::or)
@@ -961,6 +968,7 @@ mod tests {
             points: 0,
             dashes: 0.,
             glass: 0.,
+            line_samples: HashMap::new(),
             placed: Transform::identity(),
         };
         let Fill::Image {
