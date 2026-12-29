@@ -811,4 +811,132 @@ mod tests {
         };
         assert_eq!(picture.unwrap(), Path::new("shot.png"));
     }
+
+    #[test]
+    fn cli_new_info_extract_notes_and_export_support_all_open_formats_svg_and_pdf() {
+        use shara2e7_core::DeckFormat;
+        use shara2e7_slint::{DefaultFormat, set_default_format};
+
+        shara2e7_slint::document_fonts().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("shara2e7-cli-open-formats-{}", std::process::id()));
+        let install_dir = root.join("InstallDir");
+        let work_dir = root.join("Work");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::create_dir_all(&work_dir).unwrap();
+
+        // `shara2e7 new` creates .odp, .fodp, .otp, and .md directly by extension.
+        for (file, expected_fmt) in [
+            ("created.odp", DeckFormat::Odp),
+            ("created.fodp", DeckFormat::Fodp),
+            ("created.otp", DeckFormat::Otp),
+            ("created.md", DeckFormat::Markdown),
+        ] {
+            let target = work_dir.join(file);
+            run_cli_new_with_install_dir(
+                &[
+                    OsString::from("--rtl"),
+                    OsString::from("--template=pitch"),
+                    target.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .unwrap();
+            let raw = fs::read(&target).unwrap();
+            let deck = shara2e7_slint::open_presentation_bytes(Some(&target), &raw).unwrap();
+            assert_eq!(deck.source_format(), Some(expected_fmt));
+            assert_eq!(deck.len(), 3);
+            run_cli_info(&[target.as_os_str().to_os_string()]).unwrap();
+        }
+
+        // Extensionless `shara2e7 new` honors the Default Presentation Format preference.
+        set_default_format(DefaultFormat::Odp);
+        let stem_only = work_dir.join("defaulted_deck");
+        run_cli_new_with_install_dir(&[stem_only.as_os_str().to_os_string()], Some(&install_dir))
+            .unwrap();
+        let defaulted_odp = work_dir.join("defaulted_deck.odp");
+        assert!(defaulted_odp.is_file());
+        set_default_format(DefaultFormat::Pptx);
+
+        // `shara2e7 extract-notes` works on Markdown and Flat ODF decks.
+        let md_source = work_dir.join("notes_deck.md");
+        fs::write(
+            &md_source,
+            "# شريحة ماركداون\n\n- عنصر أول\n\n> ملاحظة من ملف ماركداون\n",
+        )
+        .unwrap();
+        let notes_txt = work_dir.join("md_notes.txt");
+        run_cli_extract_notes(&[
+            md_source.as_os_str().to_os_string(),
+            OsString::from("-o"),
+            notes_txt.as_os_str().to_os_string(),
+        ])
+        .unwrap();
+        assert!(
+            fs::read_to_string(&notes_txt)
+                .unwrap()
+                .contains("ملاحظة من ملف ماركداون")
+        );
+
+        // `shara2e7 export` converts across .odp, .fodp, .otp, .md, .pptx, .svg, and .pdf.
+        for (out_name, check_fmt) in [
+            ("exported.odp", Some(DeckFormat::Odp)),
+            ("exported.fodp", Some(DeckFormat::Fodp)),
+            ("exported.otp", Some(DeckFormat::Otp)),
+            ("exported.md", Some(DeckFormat::Markdown)),
+            ("exported.pptx", Some(DeckFormat::Pptx)),
+            ("exported.svg", None),
+            ("exported.pdf", None),
+        ] {
+            let out_path = work_dir.join(out_name);
+            run_cli_export_with_install_dir(
+                &[
+                    md_source.as_os_str().to_os_string(),
+                    OsString::from("-o"),
+                    out_path.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .unwrap();
+            let bytes = fs::read(&out_path).unwrap();
+            if let Some(fmt) = check_fmt {
+                let deck =
+                    shara2e7_slint::open_presentation_bytes(Some(&out_path), &bytes).unwrap();
+                assert_eq!(deck.source_format(), Some(fmt));
+            } else if out_name.ends_with(".svg") {
+                assert!(bytes.starts_with(b"<svg"));
+            } else if out_name.ends_with(".pdf") {
+                assert!(bytes.starts_with(b"%PDF-"));
+            }
+        }
+
+        // `shara2e7 export` refuses overwriting input or writing inside install_dir.
+        assert!(
+            run_cli_export_with_install_dir(
+                &[
+                    OsString::from("--force"),
+                    md_source.as_os_str().to_os_string(),
+                    OsString::from("-o"),
+                    md_source.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .is_err()
+        );
+        let inside_install = install_dir.join("bad.odp");
+        assert!(
+            run_cli_export_with_install_dir(
+                &[
+                    md_source.as_os_str().to_os_string(),
+                    OsString::from("-o"),
+                    inside_install.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
