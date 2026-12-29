@@ -91,12 +91,12 @@ impl RotatingLog {
         if current > 0 && current.saturating_add(line.len() as u64) > self.max_bytes {
             let rotated = self.rotated_path();
             let _ = std::fs::remove_file(&rotated);
-            let _ = std::fs::rename(&active, &rotated);
+            let _ = std::fs::rename(&active, rotated);
         }
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&active)
+            .open(active)
         {
             let _ = file.write_all(line.as_bytes());
         }

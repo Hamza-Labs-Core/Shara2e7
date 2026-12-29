@@ -656,5 +656,5 @@ fn diagnostics_rotating_file_logger_redacts_canary_strings_and_rotates() {
     assert!(combined.contains("Markdown"));
     assert!(!combined.to_ascii_lowercase().contains("canary"));
 
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
 }

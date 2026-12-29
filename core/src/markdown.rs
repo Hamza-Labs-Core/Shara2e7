@@ -159,9 +159,7 @@ fn parse_frontmatter(lines: &[&str]) -> Option<Frontmatter> {
         if t.starts_with('#') || line.starts_with([' ', '\t']) {
             continue;
         }
-        let Some((key, _)) = t.split_once(':') else {
-            return None;
-        };
+        let (key, _) = t.split_once(':')?;
         let key = key.trim();
         if key.is_empty()
             || !key
@@ -324,13 +322,23 @@ fn count_indent_spaces(line: &str) -> usize {
     spaces
 }
 
-fn parse_list_line(line: &str) -> Option<(Option<(u16, char)>, u8, &str)> {
+struct ListLine<'a> {
+    ordered: Option<(u16, char)>,
+    level: u8,
+    text: &'a str,
+}
+
+fn parse_list_line(line: &str) -> Option<ListLine<'_>> {
     let indent = count_indent_spaces(line);
     let level = ((indent / 2) as u8).min(8);
     let trimmed = line.trim_start_matches([' ', '\t']);
     for prefix in ["- ", "* ", "+ "] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
-            return Some((None, level, rest));
+            return Some(ListLine {
+                ordered: None,
+                level,
+                text: rest,
+            });
         }
     }
     let digits_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
@@ -339,7 +347,11 @@ fn parse_list_line(line: &str) -> Option<(Option<(u16, char)>, u8, &str)> {
         for delim in ['.', ')'] {
             if let Some(rest) = after.strip_prefix(delim).and_then(|s| s.strip_prefix(' ')) {
                 let num = trimmed[..digits_len].parse::<u16>().unwrap_or(1).max(1);
-                return Some((Some((num, delim)), level, rest));
+                return Some(ListLine {
+                    ordered: Some((num, delim)),
+                    level,
+                    text: rest,
+                });
             }
         }
     }
@@ -863,11 +875,11 @@ fn parse_slide_blocks(raw_lines: &[&str]) -> (Vec<Block>, String, bool) {
         }
 
         // Bullet or numbered list item
-        if let Some((ordered, level, rest)) = parse_list_line(line) {
+        if let Some(item) = parse_list_line(line) {
             blocks.push(Block::ListItem {
-                ordered,
-                level,
-                text: rest.trim_end().to_owned(),
+                ordered: item.ordered,
+                level: item.level,
+                text: item.text.trim_end().to_owned(),
             });
             i += 1;
             continue;

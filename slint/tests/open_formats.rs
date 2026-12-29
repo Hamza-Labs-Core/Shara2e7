@@ -178,9 +178,9 @@ fn editor_saves_exports_and_in_place_updates_odp_fodp_otp_md_svg_and_pdf() {
     assert!(ui.invoke_save_to(pdf_path.to_str().unwrap().into(), true));
     assert!(ui.get_document_path().is_empty());
 
-    let svg_bytes = std::fs::read(&svg_path).unwrap();
+    let svg_bytes = std::fs::read(svg_path).unwrap();
     assert!(svg_bytes.starts_with(b"<svg"));
-    let pdf_bytes = std::fs::read(&pdf_path).unwrap();
+    let pdf_bytes = std::fs::read(pdf_path).unwrap();
     assert!(pdf_bytes.starts_with(b"%PDF-"));
 
     // Save As across .odp, .fodp, .otp, and .md.

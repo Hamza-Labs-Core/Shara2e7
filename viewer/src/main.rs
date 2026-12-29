@@ -1057,7 +1057,7 @@ mod tests {
         ])
         .unwrap();
         assert!(
-            fs::read_to_string(&notes_txt)
+            fs::read_to_string(notes_txt)
                 .unwrap()
                 .contains("ملاحظة من ملف ماركداون")
         );
@@ -1120,6 +1120,6 @@ mod tests {
             .is_err()
         );
 
-        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(root);
     }
 }
