@@ -466,6 +466,49 @@ mod tests {
     }
 
     #[test]
+    fn a_translucent_arrow_ignores_a_bright_box_off_its_path() {
+        use shara2e7_core::edit::{Decoration, Route};
+        crate::document_fonts().unwrap();
+        let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let mut rect = |bounds, fill| {
+            deck.add_element(
+                0,
+                bounds,
+                ElementKind::Shape {
+                    shape: ShapeKind::Rect,
+                    fill,
+                    stroke: None,
+                    paragraphs: vec![],
+                },
+            )
+            .unwrap()
+        };
+        let from = rect(Box2::new(40., 40., 40., 40.), None);
+        let to = rect(Box2::new(640., 400., 40., 40.), None);
+        rect(Box2::new(460., 40., 200., 120.), Some([255, 230, 60, 255]));
+        let id = deck.connect(0, from, to, Route::Straight, false).unwrap();
+        let mut arrow = |alpha| {
+            deck.set_shape_paint(0, id, None, Some(([0, 0, 0, alpha], 4.)))
+                .unwrap();
+            deck.decorate(0, id, Decoration::End(1)).unwrap();
+            let plain = deck.to_deck().unwrap().slide(0).unwrap();
+            let dark = page(&plain, THEMES[0]).unwrap();
+            let Some(Item::Shape(Shape {
+                fill: Some(Fill::Solid(c)),
+                ..
+            })) = dark.page.items.last()
+            else {
+                panic!("arrow head or combined arrow")
+            };
+            assert_eq!(c[3], alpha);
+            rgb(*c)
+        };
+        let opaque = arrow(255);
+        assert_ne!(opaque, [0; 3]);
+        assert_eq!(arrow(128), opaque);
+    }
+
+    #[test]
     fn a_line_and_its_ends_have_one_colour_on_the_dark_page() {
         for ink in [BLACK, [120, 120, 120, 255], [200, 40, 40, 255], [255; 4]] {
             let mut plain = (*slide(&[], [255; 4])).clone();

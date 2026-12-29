@@ -881,6 +881,56 @@ fn editor_resolves_preset_scheme_and_transformed_paints() {
 }
 
 #[test]
+fn a_picture_crop_in_percent_has_the_same_pixels_and_editable_edges() {
+    use shara2e7_core::edit::{DeckSession, ElementKind};
+    let read = |edges: &str| {
+        let pic = format!(
+            r#"<pic><blipFill><blip embed="p0"/><srcRect {edges}/><stretch/></blipFill><spPr>{BOX}</spPr></pic>"#
+        );
+        let d = open(&with_pictures(&[slide(&pic)], |_| {
+            ("test.png".into(), png(16, 16))
+        }))
+        .unwrap();
+        let page = d.slide(0).unwrap();
+        let pixels = page
+            .page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Shape(shape) => match &shape.fill {
+                    Some(Fill::Image { rgba, .. }) => Some(rgba.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        let (s, flat) = DeckSession::import(&d, |_| panic!("flattened")).unwrap();
+        assert!(!flat);
+        let ElementKind::Image { crop, .. } = &s.slides()[0].elements[0].kind else {
+            panic!()
+        };
+        (*crop, pixels)
+    };
+    let expected = read(r#"l="25000" t="12500" r="6250" b="25000""#);
+    assert_eq!(read(r#"l="25%" t="12.5%" r="6.25%" b="25000""#), expected);
+}
+
+#[test]
+fn a_box_narrower_than_its_margins_still_wraps_in_both_directions() {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    for (rtl, words) in [(0, "ABC"), (1, "باب")] {
+        let page = single(&format!(
+            r#"<sp><spPr><xfrm><off x="952500" y="0"/><ext cx="95250" cy="952500"/></xfrm></spPr><txBody><bodyPr lIns="91440" rIns="91440"/><p><pPr rtl="{rtl}"/><r><t>{words}</t></r></p></txBody></sp>"#
+        ));
+        assert!(!page.truncated);
+        assert!(page.lines.len() > 1, "{words}");
+        assert!(!page.runs.is_empty());
+        assert!(!page.page.items.is_empty());
+    }
+}
+
+#[test]
 fn editor_keeps_transparency_and_oval_crop_editable() {
     use shara2e7_core::edit::{DeckSession, ElementKind};
     let pic = format!(

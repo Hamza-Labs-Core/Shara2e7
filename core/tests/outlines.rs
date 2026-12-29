@@ -331,6 +331,68 @@ fn with(mut parts: Parts, name: &str, old: &str, new: &str) -> Parts {
 const THEME: &str = "ppt/theme/theme1.xml";
 
 #[test]
+fn width_alone_does_not_paint_a_shape_or_connector() {
+    for style in [String::new(), STYLE.replace("idx=\"2\"", "idx=\"0\"")] {
+        let parts = with(file(), SLIDE, STYLE, &style);
+        let all = outlines(&read(&parts));
+        assert_eq!([all[0], all[1], all[5], all[6]], [None; 4]);
+        assert_eq!(drawn(&parts), all.into_iter().flatten().collect::<Vec<_>>());
+    }
+}
+
+const GRADIENT: &str = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent4"/></a:gs><a:gs pos="100000"><a:schemeClr val="accent2"><a:tint val="50000"/></a:schemeClr></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill>"#;
+
+#[test]
+fn copied_placeholder_keeps_gradient_until_repainted() {
+    let layout = "ppt/slideLayouts/slideLayout1.xml";
+    let solid = r#"<a:solidFill><a:schemeClr val="accent4"/></a:solidFill>"#;
+    let parts = with(file(), layout, solid, GRADIENT);
+    for (colour, gradient) in [(None, true), (Some([9, 8, 7, 255]), false)] {
+        let mut s = read(&parts);
+        let id = s.slides()[0].elements[3].id;
+        let ink = colour.unwrap_or_else(|| outlines(&s)[3].unwrap().0);
+        set(&mut s, 3, Some((ink, 6.)));
+        s.duplicate_elements(0, &[id]).unwrap();
+        let xml = text(&save(&s), SLIDE);
+        assert_eq!(xml.contains(GRADIENT), gradient, "{xml}");
+        assert!(xml.contains(r#"<a:ln w="57150" cap="rnd">"#), "{xml}");
+        if !gradient {
+            assert!(xml.contains(r#"<a:srgbClr val="090807"/>"#));
+        }
+    }
+}
+
+#[test]
+fn pasted_lines_keep_the_old_themes_paint_unless_they_have_their_own() {
+    let base = r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#;
+    for paint in ["<a:noFill/>", GRADIENT] {
+        let lines = LINES.replace(base, &paint.replace("accent2", "phClr"));
+        let from = read(&with(file(), THEME, LINES, &lines));
+        let ids: Vec<_> = from.slides()[0].elements[..3]
+            .iter()
+            .map(|el| el.id)
+            .collect();
+        let html = from.copy_elements(0, &ids).unwrap().html;
+        let mut s = read(&with(file(), THEME, "059669", "336699"));
+        s.paste(0, &html, Design::Keep).unwrap();
+        let saved = save(&s);
+        let xml = text(&saved, SLIDE);
+        let wanted = paint
+            .replace("schemeClr", "srgbClr")
+            .replace("accent2", "059669")
+            .replace("accent4", "DC2626");
+        let painted = format!(r#"{wanted}<a:prstDash val="dash"/>"#);
+        assert_eq!(xml.matches(&painted).count(), 2, "{xml}");
+        let again = outlines(&read(&saved));
+        assert_eq!(again[OBJECTS.len() + 2], Some(OBJECTS[2].2));
+        if paint == "<a:noFill/>" {
+            assert_eq!(again[OBJECTS.len()], None);
+            assert_eq!(outlines(&from)[0], None);
+        }
+    }
+}
+
+#[test]
 fn a_style_or_layout_can_say_that_there_is_no_line() {
     let parts = with(file(), SLIDE, r#"lnRef idx="2""#, r#"lnRef idx="0""#);
     let all = outlines(&read(&parts));

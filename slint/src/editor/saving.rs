@@ -413,6 +413,29 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn save_as_explains_system_errors_in_both_languages() {
+        use std::io::ErrorKind;
+        for (kind, en, ar) in [
+            (ErrorKind::StorageFull, "full", "ممتلئ"),
+            (ErrorKind::ReadOnlyFilesystem, "read-only", "للقراءة فقط"),
+            (ErrorKind::NotFound, "no longer available", "لم يعد متاحًا"),
+        ] {
+            let error =
+                anyhow::Error::new(std::io::Error::from(kind)).context("create temporary file");
+            let failure = SaveFailure::from_write(&error, false);
+            for replace in [false, true] {
+                assert!(failure.message(replace, false).contains(en));
+                assert!(failure.message(replace, true).contains(ar));
+            }
+        }
+        let error = anyhow::Error::new(std::io::Error::from(ErrorKind::Other));
+        assert!(matches!(
+            SaveFailure::from_write(&error, false),
+            SaveFailure::Other
+        ));
+    }
+
+    #[test]
     fn only_the_file_that_was_seen_is_replaced() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("deck.pptx");
