@@ -388,13 +388,27 @@ fn exercise_ui_cycle(work_dir: &Path, cycle: usize) {
             let _ = fs::remove_file(svg_out);
             let _ = fs::remove_file(pdf_out);
         }
-        if !ext.eq_ignore_ascii_case("otp") {
-            ui.invoke_quick_save(true);
+        if ext.eq_ignore_ascii_case("otp") {
+            let saved_otp = work_dir.join(format!("cycle_{cycle}_saved.otp"));
+            assert!(ui.invoke_save_to(saved_otp.to_str().unwrap().into(), false));
             assert!(
                 !ui.get_dirty(),
-                "quick_save failed for {}: {}",
-                scratch_copy.display(),
+                "save_to failed for {}: {}",
+                saved_otp.display(),
                 ui.get_error()
+            );
+            let _ = fs::remove_file(saved_otp);
+        } else {
+            ui.invoke_quick_save(false);
+            if !ui.get_save_warning().is_empty() && !ui.get_copy_only() {
+                ui.invoke_quick_save(true);
+            }
+            assert!(
+                !ui.get_dirty(),
+                "quick_save failed for {}: error={} warning={}",
+                scratch_copy.display(),
+                ui.get_error(),
+                ui.get_save_warning()
             );
         }
         ui.hide().expect("hide headless EditorWindow");
@@ -597,6 +611,16 @@ fn run_crash_and_memory_suite() {
         MAX_UI_PEAK_BYTES / MIB,
     );
 
+    let cli_ok = (MIN_VALID_RSS_BYTES..=MAX_CLI_PEAK_BYTES).contains(&cli_peak_bytes);
+    let final_ok = (MIN_VALID_RSS_BYTES..=MAX_UI_PEAK_BYTES).contains(&final_rss_bytes);
+    let peak_ok = (MIN_VALID_RSS_BYTES..=MAX_UI_PEAK_BYTES).contains(&ui_peak_bytes);
+    let growth_ok = cycle_growth_bytes <= MAX_CYCLE_GROWTH_BYTES;
+    let verdict = if cli_ok && final_ok && peak_ok && growth_ok {
+        "PASS"
+    } else {
+        "FAIL"
+    };
+
     if let Ok(report_path) = std::env::var("SHARA2E7_MEMORY_REPORT")
         && !report_path.trim().is_empty()
     {
@@ -612,7 +636,7 @@ fn run_crash_and_memory_suite() {
             .expect("open SHARA2E7_MEMORY_REPORT");
         writeln!(
             file,
-            "| {} | `{}` | {} | {} MiB (<= {} MiB) | {} MiB (<= {} MiB) | +{} MiB (<= {} MiB) | PASS |",
+            "| {} | `{}` | {} | {} MiB (<= {} MiB) | {} MiB (<= {} MiB) | +{} MiB (<= {} MiB) | {} |",
             os_mem::OS_LABEL,
             PROFILE,
             cli_runs,
@@ -622,6 +646,7 @@ fn run_crash_and_memory_suite() {
             MAX_UI_PEAK_BYTES / MIB,
             format_mib(cycle_growth_bytes),
             MAX_CYCLE_GROWTH_BYTES / MIB,
+            verdict,
         )
         .expect("append memory summary row");
     }
@@ -629,28 +654,28 @@ fn run_crash_and_memory_suite() {
     let _ = fs::remove_dir_all(work_dir);
 
     assert!(
-        (MIN_VALID_RSS_BYTES..=MAX_CLI_PEAK_BYTES).contains(&cli_peak_bytes),
+        cli_ok,
         "CLI peak RSS {} bytes ({} MiB) out of range [1 MiB, {} MiB] in {PROFILE} mode",
         cli_peak_bytes,
         format_mib(cli_peak_bytes),
         MAX_CLI_PEAK_BYTES / MIB
     );
     assert!(
-        (MIN_VALID_RSS_BYTES..=MAX_UI_PEAK_BYTES).contains(&final_rss_bytes),
+        final_ok,
         "UI final RSS {} bytes ({} MiB) out of range [1 MiB, {} MiB] in {PROFILE} mode",
         final_rss_bytes,
         format_mib(final_rss_bytes),
         MAX_UI_PEAK_BYTES / MIB
     );
     assert!(
-        (MIN_VALID_RSS_BYTES..=MAX_UI_PEAK_BYTES).contains(&ui_peak_bytes),
+        peak_ok,
         "UI peak RSS {} bytes ({} MiB) out of range [1 MiB, {} MiB] in {PROFILE} mode",
         ui_peak_bytes,
         format_mib(ui_peak_bytes),
         MAX_UI_PEAK_BYTES / MIB
     );
     assert!(
-        cycle_growth_bytes <= MAX_CYCLE_GROWTH_BYTES,
+        growth_ok,
         "unbounded UI RSS growth +{} MiB across 4 multi-deck cycles exceeded {} MiB limit in {PROFILE} mode",
         format_mib(cycle_growth_bytes),
         MAX_CYCLE_GROWTH_BYTES / MIB
