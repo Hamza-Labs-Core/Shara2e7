@@ -1649,9 +1649,11 @@ export component EditorWindow inherits Window {
         root.losing = root.odp-losses(path, root.ui-rtl) != "" ? "" : root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
         root.losing = "";
-        if root.save-over(path, export-copy) && !export-copy {
-            root.saved-as(path);
-            if root.update-asking { root.update-answer(true); }
+        if root.save-over(path, export-copy) {
+            if !export-copy && root.document-path == path {
+                root.saved-as(path);
+                if root.update-asking && !root.dirty { root.update-answer(true); }
+            }
         } else { root.ask-again(root.error); }
         // The window stays open, with the reason, when it was not saved.
         if root.closing && !export-copy { root.close-saved(); }
@@ -1705,9 +1707,9 @@ export component EditorWindow inherits Window {
         }
         if root.check-odp(target.text) { return; }
         if save-to(target.text, exporting) {
-            if !exporting { root.saved-as(target.text); }
+            if !exporting && root.document-path == target.text { root.saved-as(target.text); }
             writing = false; keys.focus();
-            if root.update-asking && !exporting { root.update-answer(true); }
+            if root.update-asking && !exporting && !root.dirty { root.update-answer(true); }
             else if root.closing && !exporting { root.close-saved(); }
         }
     }

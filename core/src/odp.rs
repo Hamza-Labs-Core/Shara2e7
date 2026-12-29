@@ -7,8 +7,15 @@ pub(crate) enum Object {
     Page(usize),
 }
 use crate::edit::{Background, PictureMode};
+use anyhow::bail;
+use base64::Engine as _;
 use nosos_text::Font;
 use paint::{hex, picture, shape};
+use std::fmt::Write as _;
+
+pub(crate) const MIME_ODP: &str = "application/vnd.oasis.opendocument.presentation";
+pub(crate) const MIME_OTP: &str = "application/vnd.oasis.opendocument.presentation-template";
+const FODP_NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0""#;
 
 pub(super) struct OdpSource {
     pub(crate) parts: Parts,
@@ -257,6 +264,40 @@ fn scan_external_links(root: N, parts: &Parts, external: &mut Vec<String>) {
 }
 
 pub fn open_deck(parts: Parts) -> Result<Deck> {
+    let mut format = DeckFormat::Odp;
+    if let Some(raw_mime) = parts.get("mimetype") {
+        let mime = std::str::from_utf8(raw_mime).unwrap_or("").trim();
+        match mime {
+            MIME_ODP | "" => format = DeckFormat::Odp,
+            MIME_OTP => format = DeckFormat::Otp,
+            _ => bail!("unsupported OpenDocument media type"),
+        }
+    } else if let Some(manifest_bytes) = parts.get("META-INF/manifest.xml")
+        && let Ok(manifest_str) = std::str::from_utf8(manifest_bytes)
+        && let Ok(manifest_doc) = Xml::parse_with_options(
+            manifest_str,
+            roxmltree::ParsingOptions {
+                allow_dtd: false,
+                nodes_limit: 100_000,
+                ..Default::default()
+            },
+        )
+    {
+        for entry in manifest_doc
+            .root_element()
+            .children()
+            .filter(|n| n.tag() == "file-entry")
+        {
+            if entry.a("full-path") == "/" {
+                match entry.a("media-type").trim() {
+                    MIME_OTP => format = DeckFormat::Otp,
+                    MIME_ODP | "" => {}
+                    _ => bail!("unsupported OpenDocument media type"),
+                }
+            }
+        }
+    }
+
     let mut dummy_pics = paint::Pictures::default();
     let mut budget = Budget::for_open(&mut dummy_pics);
     let doc = xml(&parts, "content.xml", &mut budget)?;
@@ -323,7 +364,290 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             slide_count,
             page_names,
         }),
+        Some(format),
     ))
+}
+
+pub(crate) fn looks_like_fodp(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.contains(&0) {
+        return false;
+    }
+    let mut end = bytes.len().min(4096);
+    while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
+        end -= 1;
+    }
+    let Ok(head) = std::str::from_utf8(&bytes[..end]) else {
+        return false;
+    };
+    let trimmed = head.strip_prefix('\u{feff}').unwrap_or(head).trim_start();
+    trimmed.starts_with("<office:document")
+        || ((trimmed.starts_with("<?xml")
+            || trimmed.starts_with("<!DOCTYPE")
+            || trimmed.starts_with("<!doctype")
+            || trimmed.starts_with("<!--"))
+            && trimmed.contains("office:document"))
+}
+
+pub(crate) fn unpack_any(bytes: &[u8]) -> Result<Parts> {
+    if looks_like_fodp(bytes) {
+        unpack_fodp(bytes)
+    } else {
+        crate::unpack(bytes, None, &crate::USUAL)
+    }
+}
+
+fn decode_bounded_binary_data(bin: N<'_>, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+    // Upper bound on base64 symbols (including up to 2 '=' padding bytes) that
+    // can decode to at most `max_decoded_bytes` raw bytes.
+    let max_b64_bytes = (max_decoded_bytes / 3).saturating_add(1).saturating_mul(4);
+    let mut b64 = Vec::new();
+    for chunk in bin
+        .descendants()
+        .filter(|n| n.is_text())
+        .filter_map(|n| n.text())
+    {
+        for byte in chunk.bytes().filter(|b| !b.is_ascii_whitespace()) {
+            ensure!(b64.len() < max_b64_bytes, "part limit");
+            b64.push(byte);
+        }
+    }
+    let pad = b64.iter().rev().take(2).take_while(|&&b| b == b'=').count();
+    let non_pad = b64.len().saturating_sub(pad);
+    let rem_bytes = match non_pad % 4 {
+        0 => 0,
+        2 => 1,
+        3 => 2,
+        _ => bail!("invalid base64 office:binary-data"),
+    };
+    let exact_decoded_len = (non_pad / 4).saturating_mul(3).saturating_add(rem_bytes);
+    ensure!(exact_decoded_len <= max_decoded_bytes, "part limit");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&b64)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&b64))
+        .context("invalid base64 office:binary-data")?;
+    ensure!(decoded.len() <= max_decoded_bytes, "part limit");
+    Ok(decoded)
+}
+
+pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
+    ensure!(bytes.len() <= 6 * MIB, "XML size");
+    let raw = std::str::from_utf8(bytes)?;
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let doc = Xml::parse_with_options(
+        text,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 100_000,
+            ..Default::default()
+        },
+    )?;
+    for n in doc.descendants() {
+        ensure!(n.attributes().len() <= 128, "attribute count");
+        for attr in n.attributes() {
+            ensure!(attr.value().len() <= 4096, "attribute length");
+        }
+        ensure!(n.ancestors().take(66).count() <= 64, "XML depth");
+    }
+    let root = doc.root_element();
+    ensure!(root.tag() == "document", "expected office:document root");
+    let mime = root.a("mimetype").trim();
+    ensure!(
+        matches!(mime, MIME_ODP | MIME_OTP),
+        "unsupported OpenDocument media type"
+    );
+
+    let mut patch = crate::keep::Patch::new(text);
+    let mut parts = Parts::new();
+    let mut remaining = crate::edit::MAX_DECK_MEDIA_BYTES.min(crate::USUAL.total);
+    let part_cap = crate::edit::MAX_IMAGE_BYTES.min(crate::USUAL.part);
+    let mut manifest_entries = String::new();
+    let mut bin_idx = 0usize;
+
+    for n in root
+        .descendants()
+        .filter(|n| matches!(n.tag(), "image" | "fill-image"))
+    {
+        let Some(bin) = n.children().find(|c| c.tag() == "binary-data") else {
+            continue;
+        };
+        ensure!(bin_idx < crate::USUAL.entries, "too many entries");
+        let limit = remaining.min(part_cap);
+        let decoded = decode_bounded_binary_data(bin, limit)?;
+        remaining -= decoded.len();
+
+        let (ext, media_type) = match crate::edit::ImageFormat::of(&decoded) {
+            Some(fmt) => (fmt.extension(), fmt.media_type()),
+            None => ("bin", "application/octet-stream"),
+        };
+        let path = format!("Pictures/fodp_{bin_idx}.{ext}");
+        bin_idx += 1;
+        parts.insert(path.clone(), decoded.into());
+        let _ = write!(
+            manifest_entries,
+            r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{media_type}"/>"#
+        );
+
+        patch.remove(bin);
+        if let Some(old_href) = n.attributes().find(|a| a.name() == "href") {
+            patch.replace(old_href.range_value(), crate::keep::escape_attr(&path));
+        } else {
+            let start = n.range().start + 1;
+            let name_end = start
+                + text[start..]
+                    .find([' ', '\t', '\r', '\n', '/', '>'])
+                    .unwrap_or(0);
+            patch.replace(
+                name_end..name_end,
+                format!(
+                    r#" xlink:href="{}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad""#,
+                    crate::keep::escape_attr(&path)
+                ),
+            );
+        }
+    }
+
+    let patched = patch.finish(0..text.len());
+    let doc = Xml::parse_with_options(
+        &patched,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 100_000,
+            ..Default::default()
+        },
+    )?;
+    let root = doc.root_element();
+
+    let mut extra_ns = String::new();
+    for ns in root.namespaces() {
+        if let Some(name) = ns.name()
+            && !FODP_NS.contains(&format!("xmlns:{name}="))
+        {
+            let _ = write!(
+                extra_ns,
+                r#" xmlns:{name}="{}""#,
+                crate::keep::escape_attr(ns.uri())
+            );
+        }
+    }
+    let mut extra_attrs = String::new();
+    for a in root.attributes() {
+        if matches!(a.name(), "mimetype" | "version") {
+            continue;
+        }
+        let prefix = a.namespace().and_then(|uri| {
+            root.namespaces()
+                .find(|ns| ns.uri() == uri)
+                .and_then(|ns| ns.name())
+        });
+        match prefix {
+            Some(p) => {
+                let _ = write!(
+                    extra_attrs,
+                    r#" {p}:{}="{}""#,
+                    a.name(),
+                    crate::keep::escape_attr(a.value())
+                );
+            }
+            None => {
+                let _ = write!(
+                    extra_attrs,
+                    r#" {}="{}""#,
+                    a.name(),
+                    crate::keep::escape_attr(a.value())
+                );
+            }
+        }
+    }
+
+    let master_raw = root
+        .children()
+        .find(|n| n.tag() == "master-styles")
+        .map_or("", |n| &patched[n.range()]);
+
+    let mut fonts_xml = String::new();
+    let mut styles_xml = String::new();
+    let mut styles_auto = String::new();
+    let mut content_auto = String::new();
+    let mut master_styles_xml = String::new();
+    let mut body_xml = String::new();
+    let mut meta_xml = String::new();
+
+    for child in root.children().filter(Node::is_element) {
+        match child.tag() {
+            "font-face-decls" => fonts_xml.push_str(&patched[child.range()]),
+            "styles" => styles_xml.push_str(&patched[child.range()]),
+            "automatic-styles" => {
+                for style_node in child.children().filter(Node::is_element) {
+                    let sname = style_node.a("name");
+                    let piece = &patched[style_node.range()];
+                    if style_node.tag() == "page-layout"
+                        || (!sname.is_empty() && master_raw.contains(sname))
+                    {
+                        styles_auto.push_str(piece);
+                    } else {
+                        content_auto.push_str(piece);
+                    }
+                }
+            }
+            "master-styles" => master_styles_xml.push_str(&patched[child.range()]),
+            "body" => body_xml.push_str(&patched[child.range()]),
+            "meta" => meta_xml.push_str(&patched[child.range()]),
+            _ => {}
+        }
+    }
+
+    ensure!(!body_xml.is_empty(), "missing office:body in Flat ODF");
+    if styles_xml.is_empty() {
+        styles_xml.push_str("<office:styles/>");
+    }
+    if master_styles_xml.is_empty() {
+        master_styles_xml.push_str("<office:master-styles/>");
+    }
+    if meta_xml.is_empty() {
+        meta_xml.push_str("<office:meta/>");
+    }
+
+    let content_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {FODP_NS}{extra_ns}{extra_attrs} office:version="1.3">{fonts_xml}<office:automatic-styles>{content_auto}</office:automatic-styles>{body_xml}</office:document-content>"#
+    );
+    let styles_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles {FODP_NS}{extra_ns} office:version="1.3">{fonts_xml}{styles_xml}<office:automatic-styles>{styles_auto}</office:automatic-styles>{master_styles_xml}</office:document-styles>"#
+    );
+    let meta_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-meta {FODP_NS} office:version="1.3">{meta_xml}</office:document-meta>"#
+    );
+    let manifest_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{manifest_entries}</manifest:manifest>"#
+    );
+
+    ensure!(
+        content_doc.len() <= 6 * MIB && styles_doc.len() <= 6 * MIB,
+        "XML size"
+    );
+    parts.insert("mimetype".into(), mime.as_bytes().into());
+    parts.insert("content.xml".into(), content_doc.into_bytes().into());
+    parts.insert("styles.xml".into(), styles_doc.into_bytes().into());
+    parts.insert("meta.xml".into(), meta_doc.into_bytes().into());
+    parts.insert(
+        "META-INF/manifest.xml".into(),
+        manifest_doc.into_bytes().into(),
+    );
+    Ok(parts)
+}
+
+pub(crate) fn open_fodp(bytes: &[u8]) -> Result<Deck> {
+    let parts = unpack_fodp(bytes)?;
+    let mut deck = open_deck(parts)?;
+    ensure!(!deck.is_empty(), "empty presentation");
+    deck.external.sort();
+    deck.external.dedup();
+    deck.set_source_format(DeckFormat::Fodp);
+    crate::diagnostics::Event::OpenFormat {
+        format: crate::diagnostics::Format::Fodp,
+        slides: deck.len(),
+    }
+    .record();
+    Ok(deck)
 }
 
 pub(crate) fn dim(s: &str) -> f32 {
@@ -1068,4 +1392,35 @@ fn geometry(n: N, b: Box2, budget: &mut Budget, truncated: &mut bool) -> Option<
         b.x - sx * x,
         b.y - sy * y,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode_xml_bin(b64_payload: &str, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+        let xml = format!(
+            r#"<office:binary-data xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0">{b64_payload}</office:binary-data>"#
+        );
+        let doc = Xml::parse(&xml)?;
+        decode_bounded_binary_data(doc.root_element(), max_decoded_bytes)
+    }
+
+    #[test]
+    fn fodp_binary_data_enforces_pre_decode_byte_budget() {
+        for cap in 0..=8 {
+            let exact: Vec<u8> = (0..cap).map(|i| (i as u8).wrapping_add(b'a')).collect();
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&exact);
+            let spaced = format!("  {encoded}\n  ");
+            assert_eq!(decode_xml_bin(&spaced, cap).unwrap(), exact);
+
+            let one_over: Vec<u8> = (0..=cap).map(|i| (i as u8).wrapping_add(b'a')).collect();
+            let over_encoded = base64::engine::general_purpose::STANDARD.encode(&one_over);
+            assert!(decode_xml_bin(&over_encoded, cap).is_err());
+        }
+
+        // Streaming check aborts well before collecting a large base64 payload.
+        let large_stream = "QUJD".repeat(2048);
+        assert!(decode_xml_bin(&large_stream, 16).is_err());
+    }
 }

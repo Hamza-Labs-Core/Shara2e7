@@ -4,9 +4,9 @@
 use fontdb::{Database, Family, ID, Query, Stretch, Style, Weight};
 use nosos_text::{Font, FontRegistry};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -43,7 +43,45 @@ pub fn system() -> Database {
 /// The fonts in a folder and those inside it. It may be missing, or hold
 /// damaged files.
 pub fn add(fonts: &mut Database, folder: PathBuf) {
-    let _ = catch_unwind(AssertUnwindSafe(|| fonts.load_fonts_dir(folder)));
+    let mut seen = HashSet::new();
+    add_dir(fonts, &folder, &mut seen, 0);
+}
+
+fn add_dir(fonts: &mut Database, dir: &Path, seen: &mut HashSet<PathBuf>, depth: usize) {
+    if depth > 16 {
+        return;
+    }
+    let Ok(canon) = std::fs::canonicalize(dir) else {
+        return;
+    };
+    if !seen.insert(canon) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            add_dir(fonts, &path, seen, depth + 1);
+        } else if meta.is_file()
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                matches!(
+                    e,
+                    "ttf" | "ttc" | "otf" | "otc" | "TTF" | "TTC" | "OTF" | "OTC"
+                )
+            })
+            && catch_unwind(AssertUnwindSafe(|| {
+                let _ = fonts.load_font_file(path);
+            }))
+            .is_err()
+        {
+            tracing::debug!("isolated parser panic while scanning damaged font entry");
+        }
+    }
 }
 
 pub fn start(read: impl FnOnce() -> Database + Send + 'static) {
@@ -362,15 +400,18 @@ mod tests {
         assert!(fonts.is_empty());
 
         let font = file("Caladea");
+        let mono = file("Liberation Mono");
         let inner = dir.join("Caladea");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::write(dir.join("0.ttf"), b"").unwrap();
         std::fs::write(dir.join("1.ttf"), b"not a font").unwrap();
         std::fs::write(dir.join("2.ttf"), &font[..font.len() / 8]).unwrap();
         std::fs::write(dir.join("3.ttc"), b"ttcf\0\x01\0\0\xff\xff\xff\xff").unwrap();
+        std::fs::write(dir.join("9_sibling.ttf"), mono).unwrap();
         std::fs::write(inner.join("4.ttf"), font).unwrap();
         add(&mut fonts, dir.clone());
         assert!(find(&fonts, "Caladea", false, false).is_some());
+        assert!(find(&fonts, "Liberation Mono", false, false).is_some());
         assert!(find(&fonts, "Aptos", false, false).is_none());
         drop(fonts);
         std::fs::remove_dir_all(dir).unwrap();

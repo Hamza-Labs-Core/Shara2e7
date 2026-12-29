@@ -1407,6 +1407,7 @@ fn missed(number: u64) -> (Option<u64>, String) {
 
 #[derive(Debug, Clone)]
 struct DeckSnapshot {
+    source_format: Option<crate::DeckFormat>,
     dimensions: (f32, f32),
     designs_edited: bool,
     origin: Option<crate::Deck>,
@@ -1453,6 +1454,7 @@ pub struct ShowSettings {
 /// Stateful slide-deck editing session with bounded undo/redo history.
 #[derive(Clone)]
 pub struct DeckSession {
+    source_format: Option<crate::DeckFormat>,
     pub(crate) designs_edited: bool,
     pub(crate) theme: Option<themes::Scheme>,
     shows: Shows,
@@ -1502,6 +1504,68 @@ impl DeckSession {
     pub fn import_flattened(&self) -> bool {
         self.import_flattened
     }
+
+    /// Source presentation format tracked from import (or assigned explicitly).
+    pub fn source_format(&self) -> Option<crate::DeckFormat> {
+        self.source_format
+    }
+
+    /// Override the tracked presentation container format for subsequent native saves.
+    pub fn set_source_format(&mut self, format: Option<crate::DeckFormat>) {
+        self.source_format = format;
+    }
+
+    pub(crate) fn set_slide_layout_rtl(&mut self, index: usize, rtl: Option<bool>) {
+        if let Some(slide) = self.slides.get_mut(index) {
+            slide.layout_rtl = rtl;
+        }
+    }
+
+    pub(crate) fn set_slide_title_layout(&mut self, index: usize, title_layout: bool) {
+        if let Some(slide) = self.slides.get_mut(index) {
+            slide.title_layout = title_layout;
+        }
+    }
+
+    pub(crate) fn mark_element_starter(
+        &mut self,
+        slide_index: usize,
+        id: u64,
+        title: bool,
+        starter: Starter,
+    ) {
+        if let Some(slide) = self.slides.get_mut(slide_index)
+            && let Ok(el) = slide.element_mut(id)
+        {
+            el.title = title;
+            el.starter = Some(starter);
+        }
+    }
+
+    pub(crate) fn remap_internal_markdown_links(&mut self, slide_ids: &[u64]) {
+        for slide in &mut self.slides {
+            for el in &mut slide.elements {
+                if let ElementKind::Shape { paragraphs, .. } = &mut el.kind {
+                    for run in paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+                        if let Some(Hyperlink::Slide(idx)) = run.hyperlink {
+                            run.hyperlink =
+                                slide_ids.get(idx as usize).copied().map(Hyperlink::Slide);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn clear_history_and_mark_clean(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.history_bytes = 0;
+        self.revision = 0;
+        self.next_revision = 1;
+        self.saved_revision = 0;
+    }
+
     /// Project a single slide for the editor's canvas and thumbnail workers.
     /// The isolated session carries neither undo history nor unrelated media.
     pub fn single_slide(&self, index: usize) -> Result<Self> {
@@ -1510,6 +1574,7 @@ impl DeckSession {
             height: self.height,
         })?;
         copy.slides[0] = self.slide(index).context("invalid slide")?.clone();
+        copy.source_format = self.source_format;
         copy.first_number = self.first_number + index as i64;
         copy.next_id = self.next_id;
         copy.origin = self.origin.clone();
@@ -1523,6 +1588,7 @@ impl DeckSession {
     /// another thread needs to write it.
     pub fn without_history(&self) -> Self {
         Self {
+            source_format: self.source_format,
             width: self.width,
             height: self.height,
             theme: self.theme.clone(),
@@ -1587,6 +1653,13 @@ impl DeckSession {
         deck: &crate::Deck,
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
     ) -> Result<(Self, bool)> {
+        if let crate::DeckSource::Markdown(src) = &deck.inner.source {
+            for i in 0..deck.len() {
+                let slide = deck.slide(i).context("missing slide")?;
+                ensure!(!slide.truncated, "incomplete slide");
+            }
+            return Ok(((*src.session).clone(), false));
+        }
         // What opens like this can be saved again.
         if let Ok(source) = crate::keep::source(deck)
             && let Ok(opened) = Self::read(deck, &raster, source)
@@ -1610,6 +1683,13 @@ impl DeckSession {
         deck: &crate::Deck,
         raster: impl Fn(&crate::Slide) -> Result<Vec<u8>>,
     ) -> Result<(Self, bool)> {
+        if let crate::DeckSource::Markdown(src) = &deck.inner.source {
+            for i in 0..deck.len() {
+                let slide = deck.slide(i).context("missing slide")?;
+                ensure!(!slide.truncated, "incomplete slide");
+            }
+            return Ok(((*src.session).clone(), false));
+        }
         Self::read(deck, &raster, crate::keep::Import::Objects)
     }
 
@@ -1623,6 +1703,7 @@ impl DeckSession {
             width: first.page.width,
             height: first.page.height,
         })?;
+        session.source_format = deck.source_format();
         let mut held = vec![];
         let mut media = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
         let mut remaining_text = MAX_DECK_TEXT_BYTES;
@@ -1816,7 +1897,7 @@ impl DeckSession {
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&held),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(&held),
-            crate::DeckSource::Static(_) => vec![],
+            crate::DeckSource::Static(_) | crate::DeckSource::Markdown(_) => vec![],
         };
         session.mark_clean();
         let flattened = session.import_flattened;
@@ -1922,6 +2003,7 @@ impl DeckSession {
     ) -> Result<Self> {
         let (width, height) = aspect.dimensions()?;
         let mut session = Self {
+            source_format: None,
             theme: None,
             first_number: 1,
             width,
@@ -2010,6 +2092,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(r.bytes);
             }
         }
+        self.source_format = prev.source_format;
         (self.width, self.height) = prev.dimensions;
         self.designs_edited = prev.designs_edited;
         self.theme = prev.theme;
@@ -2040,6 +2123,7 @@ impl DeckSession {
                 self.history_bytes = self.history_bytes.saturating_sub(u.bytes);
             }
         }
+        self.source_format = next.source_format;
         (self.width, self.height) = next.dimensions;
         self.designs_edited = next.designs_edited;
         self.theme = next.theme;
@@ -3230,6 +3314,7 @@ impl DeckSession {
 
     fn capture_snapshot(&self, bytes: usize) -> DeckSnapshot {
         DeckSnapshot {
+            source_format: self.source_format,
             dimensions: (self.width, self.height),
             designs_edited: self.designs_edited,
             origin: self.origin.clone(),

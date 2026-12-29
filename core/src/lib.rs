@@ -24,6 +24,7 @@ pub use keep::media::{PlaybackMedia, Sound};
 mod line_ends;
 mod lists;
 pub mod loss;
+pub mod markdown;
 mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod new_name;
@@ -48,10 +49,69 @@ pub use fonts::{
     fonts_are_read, use_fonts_of, use_installed_fonts, wait_for_fonts, when_fonts_are_read,
 };
 pub use line_ends::is_line_end;
+pub use markdown::{open_markdown_deck, write_markdown_deck};
 pub use nosos_text::Glyph;
 pub use typography::{
     Paragraph, PlainLine, ShapedLine, TextLine, TextRun, outline_key, plain_lines,
 };
+
+/// Presentation container format detected on import or selected for saving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeckFormat {
+    Pptx,
+    Ppt,
+    Ppsx,
+    Potx,
+    Pptm,
+    Odp,
+    Otp,
+    Fodp,
+    Markdown,
+}
+
+impl DeckFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Pptx => "pptx",
+            Self::Ppt => "ppt",
+            Self::Ppsx => "ppsx",
+            Self::Potx => "potx",
+            Self::Pptm => "pptm",
+            Self::Odp => "odp",
+            Self::Otp => "otp",
+            Self::Fodp => "fodp",
+            Self::Markdown => "md",
+        }
+    }
+
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        match ext
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "pptx" => Some(Self::Pptx),
+            "ppt" => Some(Self::Ppt),
+            "ppsx" => Some(Self::Ppsx),
+            "potx" => Some(Self::Potx),
+            "pptm" => Some(Self::Pptm),
+            "odp" => Some(Self::Odp),
+            "otp" => Some(Self::Otp),
+            "fodp" => Some(Self::Fodp),
+            "md" | "markdown" => Some(Self::Markdown),
+            _ => None,
+        }
+    }
+
+    pub fn is_opendocument(self) -> bool {
+        matches!(self, Self::Odp | Self::Otp | Self::Fodp)
+    }
+
+    pub fn is_template(self) -> bool {
+        matches!(self, Self::Potx | Self::Otp)
+    }
+}
 
 #[derive(Clone)]
 pub struct Deck {
@@ -76,6 +136,7 @@ impl std::fmt::Debug for Deck {
 }
 
 struct DeckInner {
+    format: Option<DeckFormat>,
     hidden: Vec<bool>,
     initially_truncated: bool,
     any_truncated: AtomicBool,
@@ -87,6 +148,7 @@ enum DeckSource {
     Static(Vec<Arc<Slide>>),
     Pptx(ppt::PptxSource),
     Odp(odp::OdpSource),
+    Markdown(markdown::MarkdownSource),
 }
 
 struct SlideCache {
@@ -231,6 +293,7 @@ impl Deck {
         Self {
             external: vec![],
             inner: Arc::new(DeckInner {
+                format: None,
                 hidden,
                 initially_truncated: any_truncated,
                 any_truncated: AtomicBool::new(any_truncated),
@@ -246,6 +309,7 @@ impl Deck {
         any_truncated: bool,
         failed_parts: HashSet<String>,
         source: DeckSource,
+        format: Option<DeckFormat>,
     ) -> Self {
         let cache = DeckCache {
             failed_parts,
@@ -254,12 +318,24 @@ impl Deck {
         Self {
             external,
             inner: Arc::new(DeckInner {
+                format,
                 hidden,
                 initially_truncated: any_truncated,
                 any_truncated: AtomicBool::new(any_truncated),
                 source,
                 cache: Mutex::new(cache),
             }),
+        }
+    }
+
+    /// Source presentation format detected when this deck was opened.
+    pub fn source_format(&self) -> Option<DeckFormat> {
+        self.inner.format
+    }
+
+    pub(crate) fn set_source_format(&mut self, format: DeckFormat) {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.format = Some(format);
         }
     }
 
@@ -296,6 +372,9 @@ impl Deck {
     /// master artwork retain glyph outlines, so fetch the slides again after
     /// resetting. Previously returned slides and static decks are unchanged.
     pub fn reset_font_cache(&self) {
+        if let DeckSource::Markdown(src) = &self.inner.source {
+            src.rendered.reset_font_cache();
+        }
         let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
         cache.slides = SlideCache::default();
         cache.ppt_artwork.entries.clear();
@@ -309,6 +388,7 @@ impl Deck {
     pub fn cached_slide(&self, index: usize) -> Option<Arc<Slide>> {
         match &self.inner.source {
             DeckSource::Static(slides) => slides.get(index).cloned(),
+            DeckSource::Markdown(src) => src.rendered.cached_slide(index),
             DeckSource::Pptx(src) => {
                 let key = src.cache_key(index)?;
                 let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
@@ -329,6 +409,9 @@ impl Deck {
     /// Re-evaluate PowerPoint fields at print time, including on moved slides.
     /// Keep the screen cache separate, since it uses the original position.
     pub fn slide_for_print(&self, index: usize, position: usize) -> Option<Arc<Slide>> {
+        if let DeckSource::Markdown(src) = &self.inner.source {
+            return src.rendered.slide_for_print(index, position);
+        }
         let DeckSource::Pptx(src) = &self.inner.source else {
             return self.slide(index);
         };
@@ -347,6 +430,14 @@ impl Deck {
         cache.look_at_fonts();
         let slide = match &self.inner.source {
             DeckSource::Static(slides) => return slides.get(index).cloned(),
+            DeckSource::Markdown(src) => {
+                drop(cache);
+                let slide = src.rendered.slide(index)?;
+                if slide.truncated {
+                    self.inner.any_truncated.store(true, Ordering::Relaxed);
+                }
+                return Some(slide);
+            }
             DeckSource::Pptx(src) => {
                 let key = src.cache_key(index)?;
                 if let Some(hit) = cache.slides.get(&key) {
@@ -605,10 +696,34 @@ pub(crate) fn open_roomy(bytes: &[u8]) -> Result<Deck> {
 
 /// Open a presentation. Parts that `known` has as well are kept once.
 pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
+    ensure!(bytes.len() <= MAX_INPUT, "oversized input");
     if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
-        ensure!(bytes.len() <= MAX_INPUT, "oversized input");
         let converted = edit::legacy::convert(bytes)?;
-        return from_parts(unpack(&converted, None, &USUAL)?);
+        let mut deck = from_parts(unpack(&converted, None, &USUAL)?)?;
+        deck.set_source_format(DeckFormat::Ppt);
+        diagnostics::Event::OpenFormat {
+            format: diagnostics::Format::Ppt,
+            slides: deck.len(),
+        }
+        .record();
+        return Ok(deck);
+    }
+    if bytes.starts_with(b"PK") {
+        let deck = from_parts(unpack(bytes, known.and_then(Deck::parts), &USUAL)?)?;
+        if let Some(fmt) = deck.source_format() {
+            diagnostics::Event::OpenFormat {
+                format: fmt.into(),
+                slides: deck.len(),
+            }
+            .record();
+        }
+        return Ok(deck);
+    }
+    if odp::looks_like_fodp(bytes) {
+        return odp::open_fodp(bytes);
+    }
+    if markdown::looks_like_markdown_deck(bytes) {
+        return markdown::open_markdown_deck(bytes);
     }
     from_parts(unpack(bytes, known.and_then(Deck::parts), &USUAL)?)
 }

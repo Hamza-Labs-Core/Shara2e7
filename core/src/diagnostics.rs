@@ -1,5 +1,39 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Opt-in diagnostics for document operations.
+//! Opt-in and privacy-redacted diagnostics for document operations.
+
+/// Fixed presentation and export format categories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Pptx,
+    Ppt,
+    Ppsx,
+    Potx,
+    Pptm,
+    Odp,
+    Otp,
+    Fodp,
+    Markdown,
+    Svg,
+    Pdf,
+    Png,
+    Jpeg,
+}
+
+impl From<crate::DeckFormat> for Format {
+    fn from(value: crate::DeckFormat) -> Self {
+        match value {
+            crate::DeckFormat::Pptx => Self::Pptx,
+            crate::DeckFormat::Ppt => Self::Ppt,
+            crate::DeckFormat::Ppsx => Self::Ppsx,
+            crate::DeckFormat::Potx => Self::Potx,
+            crate::DeckFormat::Pptm => Self::Pptm,
+            crate::DeckFormat::Odp => Self::Odp,
+            crate::DeckFormat::Otp => Self::Otp,
+            crate::DeckFormat::Fodp => Self::Fodp,
+            crate::DeckFormat::Markdown => Self::Markdown,
+        }
+    }
+}
 
 /// Only fixed categories go to disk. Never pass document contents, paths,
 /// error strings or clipboard data to this sink.
@@ -14,11 +48,151 @@ pub enum Event {
     DarkLine,
     AcceptLosses,
     SaveError(std::io::ErrorKind),
+    OpenFormat {
+        format: Format,
+        slides: usize,
+    },
+    SaveFormat {
+        format: Format,
+        slides: usize,
+    },
+    ExportFormat {
+        format: Format,
+        slides: usize,
+    },
+    RuntimeHealthCheck {
+        debug_mode: bool,
+        cli_runs: usize,
+        cli_peak_kib: u64,
+        ui_peak_kib: u64,
+    },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub const DEFAULT_LOG_MAX_BYTES: u64 = 256 * 1024;
+
+/// Size-capped two-file rotating log writer (`shara2e7.log` and `shara2e7.log.1`)
+/// storing only redacted diagnostic event categories.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct RotatingLog {
+    dir: std::path::PathBuf,
+    max_bytes: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RotatingLog {
+    pub fn open(dir: &std::path::Path, max_bytes: u64) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            max_bytes: max_bytes.max(64),
+        })
+    }
+
+    pub fn active_path(&self) -> std::path::PathBuf {
+        self.dir.join("shara2e7.log")
+    }
+
+    pub fn rotated_path(&self) -> std::path::PathBuf {
+        self.dir.join("shara2e7.log.1")
+    }
+
+    pub fn record_event(&mut self, event: &Event) {
+        use std::io::Write as _;
+        let ts = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let line = format!("{ts} {event:?}\n");
+        let active = self.active_path();
+        let current = std::fs::metadata(&active).map_or(0, |m| m.len());
+        if current > 0 && current.saturating_add(line.len() as u64) > self.max_bytes {
+            let rotated = self.rotated_path();
+            let _ = std::fs::remove_file(&rotated);
+            let _ = std::fs::rename(&active, rotated);
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(active)
+        {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static ROTATING_LOG: std::sync::LazyLock<std::sync::Mutex<Option<RotatingLog>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_logs_in(dir: Option<std::path::PathBuf>) {
+    keep_logs_in_with_limit(dir, DEFAULT_LOG_MAX_BYTES);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_logs_in_with_limit(dir: Option<std::path::PathBuf>, max_bytes: u64) {
+    if let Ok(mut slot) = ROTATING_LOG.lock() {
+        *slot = dir.and_then(|path| RotatingLog::open(&path, max_bytes).ok());
+    }
 }
 
 impl Event {
     pub fn record(self) {
-        tracing::trace!(event = ?self, "presentation operation");
+        match self {
+            Self::OpenFormat { format, slides } => {
+                let span = tracing::info_span!(
+                    "presentation_format",
+                    op = "open",
+                    format = ?format,
+                    slides
+                );
+                let _guard = span.enter();
+                tracing::info!(op = "open", format = ?format, slides, "format operation");
+            }
+            Self::SaveFormat { format, slides } => {
+                let span = tracing::info_span!(
+                    "presentation_format",
+                    op = "save",
+                    format = ?format,
+                    slides
+                );
+                let _guard = span.enter();
+                tracing::info!(op = "save", format = ?format, slides, "format operation");
+            }
+            Self::ExportFormat { format, slides } => {
+                let span = tracing::info_span!(
+                    "presentation_format",
+                    op = "export",
+                    format = ?format,
+                    slides
+                );
+                let _guard = span.enter();
+                tracing::info!(op = "export", format = ?format, slides, "format operation");
+            }
+            Self::RuntimeHealthCheck {
+                debug_mode,
+                cli_runs,
+                cli_peak_kib,
+                ui_peak_kib,
+            } => {
+                let span = tracing::info_span!(
+                    "runtime_health_check",
+                    debug_mode,
+                    cli_runs,
+                    cli_peak_kib,
+                    ui_peak_kib
+                );
+                let _guard = span.enter();
+                tracing::info!(
+                    debug_mode,
+                    cli_runs,
+                    cli_peak_kib,
+                    ui_peak_kib,
+                    "runtime crash and memory health check"
+                );
+            }
+            _ => {
+                tracing::trace!(event = ?self, "presentation operation");
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             use std::{
@@ -36,6 +210,11 @@ impl Event {
             {
                 let (file, left) = &mut *state;
                 self.write(file, left);
+            }
+            if let Ok(mut slot) = ROTATING_LOG.lock()
+                && let Some(logger) = slot.as_mut()
+            {
+                logger.record_event(&self);
             }
         }
     }

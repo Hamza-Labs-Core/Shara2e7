@@ -577,6 +577,8 @@ impl DeckSession {
             keep::Import::Package,
         )?;
         fresh.designs_edited = true;
+        fresh.source_format = self.source_format;
+        fresh.theme = self.theme.clone().or(fresh.theme);
         Ok(Some(fresh))
     }
 }

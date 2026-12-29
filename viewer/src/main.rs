@@ -7,8 +7,11 @@ use maktab_kit::{
     console,
     update::{UpdateConfig, UpdateError},
 };
+use shara2e7_core::DeckFormat;
 use shara2e7_core::edit::{DeckSession, SlideAspect, SlideLayoutKind};
-use shara2e7_core::write::{same_file_identity, save_pptx_atomic};
+use shara2e7_core::write::{
+    same_file_identity, save_deck_atomic, write_bytes_atomic, write_deck_bytes,
+};
 use shara2e7_slint::EditorWindow;
 use slint::ComponentHandle;
 use std::{
@@ -42,9 +45,11 @@ fn run_cli_new(args: &[OsString]) -> Result<()> {
 }
 
 fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -> Result<()> {
+    const USAGE: &str = "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--format=pptx|odp|fodp|otp|md] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx|out.odp|out.fodp|out.otp|out.md> / الاستخدام: shara2e7 new ... <المسار>";
     let mut rtl = false;
     let mut force = false;
     let mut template = None;
+    let mut explicit_format: Option<DeckFormat> = None;
     let mut aspect = SlideAspect::Widescreen16x9;
     let mut out: Option<PathBuf> = None;
     let mut positional_only = false;
@@ -67,12 +72,19 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
                     force = true;
                     continue;
                 }
+                Some(s) if s.starts_with("--format=") => {
+                    let fmt = DeckFormat::from_extension(&s[9..])
+                        .filter(|f| !matches!(f, DeckFormat::Ppt | DeckFormat::Pptm))
+                        .context("unsupported format (expected pptx, odp, fodp, otp, or md) / صيغة غير مدعومة")?;
+                    explicit_format = Some(fmt);
+                    continue;
+                }
                 Some(s) if s.starts_with("--template=") => {
                     template = Some(
                         shara2e7_core::edit::themes::TEMPLATES
                             .iter()
                             .position(|name| *name == &s[11..])
-                            .context("unknown template")?,
+                            .context("unknown template / قالب غير معروف")?,
                     );
                     continue;
                 }
@@ -85,9 +97,7 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
                     continue;
                 }
                 Some(s) if s.starts_with('-') => {
-                    bail!(
-                        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx>"
-                    );
+                    bail!("{USAGE}");
                 }
                 _ => {}
             }
@@ -95,14 +105,28 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
         if out.is_none() {
             out = Some(PathBuf::from(arg));
         } else {
-            bail!(
-                "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx>"
-            );
+            bail!("{USAGE}");
         }
     }
-    let out = out.context(
-        "usage: shara2e7 new [--rtl|--ltr] [--force] [--aspect=16:9|4:3] [--template=pitch|report|roadmap|lesson|product|quarter] [--] <out.pptx>",
-    )?;
+    let mut out = out.context(USAGE)?;
+    let format = match explicit_format {
+        Some(fmt) => {
+            if out.extension().is_none() {
+                out.set_extension(fmt.extension());
+            }
+            fmt
+        }
+        None => match out.extension().and_then(|e| e.to_str()) {
+            Some(ext) => DeckFormat::from_extension(ext)
+                .filter(|f| !matches!(f, DeckFormat::Ppt | DeckFormat::Pptm))
+                .context("unsupported output format (expected .pptx, .odp, .fodp, .otp, or .md) / صيغة ملف غير مدعومة")?,
+            None => {
+                let fmt = shara2e7_slint::default_format().deck_format();
+                out.set_extension(fmt.extension());
+                fmt
+            }
+        },
+    };
     if let Some(dir) = install_dir
         && shara2e7_slint::update::is_inside_install_dir(&out, dir)
     {
@@ -111,11 +135,169 @@ fn run_cli_new_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -
             dir.display()
         );
     }
-    let session = match template {
+    let mut session = match template {
         Some(i) => DeckSession::from_template(aspect, i, rtl)?,
         None => DeckSession::new_with_layout(aspect, SlideLayoutKind::Title, rtl)?,
     };
-    save_pptx_atomic(&session, &out, None, force)
+    session.set_source_format(Some(format));
+    save_deck_atomic(&session, format, &out, None, force)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CliExportFormat {
+    Deck(DeckFormat),
+    Svg,
+    Pdf,
+}
+
+impl CliExportFormat {
+    fn parse(value: &str) -> Option<Self> {
+        let lower = value.trim().trim_start_matches('.').to_ascii_lowercase();
+        match lower.as_str() {
+            "svg" => Some(Self::Svg),
+            "pdf" => Some(Self::Pdf),
+            _ => DeckFormat::from_extension(&lower)
+                .filter(|f| !matches!(f, DeckFormat::Ppt | DeckFormat::Pptm))
+                .map(Self::Deck),
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Deck(f) => f.extension(),
+            Self::Svg => "svg",
+            Self::Pdf => "pdf",
+        }
+    }
+}
+
+fn run_cli_export(args: &[OsString]) -> Result<()> {
+    let install_dir = shara2e7_slint::update::managed_install_dir();
+    run_cli_export_with_install_dir(args, install_dir.as_deref())
+}
+
+fn run_cli_export_with_install_dir(args: &[OsString], install_dir: Option<&Path>) -> Result<()> {
+    const USAGE: &str = "usage: shara2e7 export [--force] [--slide=<1-based>] [--format=pptx|odp|fodp|otp|md|svg|pdf] <in> -o <out> / الاستخدام: shara2e7 export [--force] [--slide=<رقم>] [--format=...] <المدخل> -o <المخرج>";
+    let mut input: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut force = false;
+    let mut slide_one_based: Option<usize> = None;
+    let mut explicit_format: Option<CliExportFormat> = None;
+    let mut positional_only = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        if !positional_only {
+            match args[i].to_str() {
+                Some("--") => {
+                    positional_only = true;
+                    i += 1;
+                    continue;
+                }
+                Some("--force") => {
+                    force = true;
+                    i += 1;
+                    continue;
+                }
+                Some("-o") | Some("--output") => {
+                    i += 1;
+                    let val = args
+                        .get(i)
+                        .context("missing value for -o/--output / قيمة المسار مفقودة")?;
+                    output = Some(PathBuf::from(val));
+                    i += 1;
+                    continue;
+                }
+                Some(s) if s.starts_with("--slide=") => {
+                    let num: usize = s[8..]
+                        .parse()
+                        .context("invalid --slide number / رقم شريحة غير صالح")?;
+                    ensure!(num >= 1, "slide index is 1-based / ترقيم الشرائح يبدأ من 1");
+                    slide_one_based = Some(num);
+                    i += 1;
+                    continue;
+                }
+                Some(s) if s.starts_with("--format=") => {
+                    explicit_format = Some(
+                        CliExportFormat::parse(&s[9..]).context(
+                            "unsupported export format (expected pptx, odp, fodp, otp, md, svg, or pdf) / صيغة تصدير غير مدعومة",
+                        )?,
+                    );
+                    i += 1;
+                    continue;
+                }
+                Some(s) if s.starts_with('-') => {
+                    bail!("{USAGE}");
+                }
+                _ => {}
+            }
+        }
+        if input.is_none() {
+            input = Some(PathBuf::from(&args[i]));
+        } else if output.is_none() {
+            output = Some(PathBuf::from(&args[i]));
+        } else {
+            bail!("{USAGE}");
+        }
+        i += 1;
+    }
+
+    let input = input.context(USAGE)?;
+    let mut target = output.context(USAGE)?;
+    let format = match explicit_format {
+        Some(fmt) => {
+            if target.extension().is_none() {
+                target.set_extension(fmt.extension());
+            }
+            fmt
+        }
+        None => CliExportFormat::parse(
+            target
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default(),
+        )
+        .context(
+            "unsupported export format (expected .pptx, .odp, .fodp, .otp, .md, .svg, or .pdf) / صيغة التصدير غير مدعومة",
+        )?,
+    };
+
+    if let Some(dir) = install_dir
+        && shara2e7_slint::update::is_inside_install_dir(&target, dir)
+    {
+        bail!(
+            "cannot export presentation inside the application installation folder ({}) because updates replace it; choose another folder such as Documents. / لا يمكن تصدير العرض داخل مجلد تثبيت التطبيق لأن التحديثات تستبدله؛ اختر مجلدًا آخر مثل المستندات.",
+            dir.display()
+        );
+    }
+    ensure!(
+        !same_file_identity(&input, &target),
+        "refusing to overwrite input presentation / لا يمكن الكتابة فوق ملف الإدخال نفسه"
+    );
+
+    let data = read_bounded(&input)?;
+    let deck = shara2e7_slint::open_presentation_bytes(Some(&input), &data)?;
+    let bytes = match format {
+        CliExportFormat::Svg => {
+            let idx = slide_one_based.unwrap_or(1) - 1;
+            let slide = deck
+                .slide(idx)
+                .context("slide index out of range / رقم الشريحة خارج النطاق")?;
+            shara2e7_slint::export_slide_svg_bytes(&slide)?
+        }
+        CliExportFormat::Pdf => {
+            let title = input
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Presentation".into());
+            shara2e7_slint::export_deck_pdf_bytes(&deck, &title, false)?
+        }
+        CliExportFormat::Deck(deck_fmt) => {
+            let (session, _) = shara2e7_slint::import_deck(&deck)?;
+            write_deck_bytes(&session, deck_fmt, None)?
+        }
+    };
+    write_bytes_atomic(&bytes, &target, Some(&input), force)
 }
 
 fn stream_notes_to<W: Write>(
@@ -202,7 +384,7 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
     let input = input
         .context("usage: shara2e7 extract-notes [--force] [--allow-partial] <in> [-o <out.txt>]")?;
     let data = read_bounded(&input)?;
-    let deck = shara2e7_core::open(&data)?;
+    let deck = shara2e7_slint::open_presentation_bytes(Some(&input), &data)?;
     if let Some(target) = output {
         ensure!(
             !same_file_identity(&input, &target),
@@ -305,12 +487,11 @@ fn run_cli_extract_notes(args: &[OsString]) -> Result<()> {
 }
 
 fn run_cli_info(args: &[OsString]) -> Result<()> {
-    let input = args
-        .first()
-        .map(PathBuf::from)
-        .context("usage: shara2e7 info <input.pptx|input.odp|input.ppt>")?;
+    let input = args.first().map(PathBuf::from).context(
+        "usage: shara2e7 info <input.pptx|input.odp|input.fodp|input.otp|input.md|input.ppt> / الاستخدام: shara2e7 info <الملف>",
+    )?;
     let data = read_bounded(&input)?;
-    let deck = shara2e7_core::open(&data)?;
+    let deck = shara2e7_slint::open_presentation_bytes(Some(&input), &data)?;
     let open_truncated = deck.any_truncated();
     let mut slides_truncated = 0usize;
     for i in 0..deck.len() {
@@ -337,7 +518,7 @@ fn main() -> ExitCode {
     // standard error alone.
     let terminal = matches!(
         args.first().and_then(|a| a.to_str()),
-        Some("new" | "extract-notes" | "info")
+        Some("new" | "extract-notes" | "info" | "export")
     );
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -365,6 +546,7 @@ enum Start {
 
 fn run(args: Vec<OsString>) -> Result<()> {
     let folder = shara2e7_slint::launch::data_folder();
+    shara2e7_core::diagnostics::keep_logs_in(folder.as_ref().map(|folder| folder.join("logs")));
     shara2e7_slint::keep_unsaved_work_in(folder.map(|folder| folder.join("recovery")));
     match start(&args, shara2e7_slint::update::default_update_config)? {
         Start::Done => Ok(()),
@@ -406,6 +588,7 @@ fn start(
             (files.first(), None)
         }
         Some("new") => return run_cli_new(rest).map(|()| Start::Done),
+        Some("export") => return run_cli_export(rest).map(|()| Start::Done),
         Some("extract-notes") => return run_cli_extract_notes(rest).map(|()| Start::Done),
         Some("info") => return run_cli_info(rest).map(|()| Start::Done),
         Some("edit" | "--edit") => {
@@ -498,6 +681,7 @@ fn snapshot(ui: &EditorWindow, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shara2e7_core::write::save_pptx_atomic;
 
     #[test]
     fn cli_new_and_extract_notes_roundtrip_and_safety() {
@@ -810,5 +994,132 @@ mod tests {
             panic!("no window")
         };
         assert_eq!(picture.unwrap(), Path::new("shot.png"));
+    }
+
+    #[test]
+    fn cli_new_info_extract_notes_and_export_support_all_open_formats_svg_and_pdf() {
+        use shara2e7_slint::{DefaultFormat, set_default_format};
+
+        shara2e7_slint::document_fonts().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("shara2e7-cli-open-formats-{}", std::process::id()));
+        let install_dir = root.join("InstallDir");
+        let work_dir = root.join("Work");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::create_dir_all(&work_dir).unwrap();
+
+        // `shara2e7 new` creates .odp, .fodp, .otp, and .md directly by extension.
+        for (file, expected_fmt) in [
+            ("created.odp", DeckFormat::Odp),
+            ("created.fodp", DeckFormat::Fodp),
+            ("created.otp", DeckFormat::Otp),
+            ("created.md", DeckFormat::Markdown),
+        ] {
+            let target = work_dir.join(file);
+            run_cli_new_with_install_dir(
+                &[
+                    OsString::from("--rtl"),
+                    OsString::from("--template=pitch"),
+                    target.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .unwrap();
+            let raw = fs::read(&target).unwrap();
+            let deck = shara2e7_slint::open_presentation_bytes(Some(&target), &raw).unwrap();
+            assert_eq!(deck.source_format(), Some(expected_fmt));
+            assert_eq!(deck.len(), 3);
+            run_cli_info(&[target.as_os_str().to_os_string()]).unwrap();
+        }
+
+        // Extensionless `shara2e7 new` honors the Default Presentation Format preference.
+        set_default_format(DefaultFormat::Odp);
+        let stem_only = work_dir.join("defaulted_deck");
+        run_cli_new_with_install_dir(&[stem_only.as_os_str().to_os_string()], Some(&install_dir))
+            .unwrap();
+        let defaulted_odp = work_dir.join("defaulted_deck.odp");
+        assert!(defaulted_odp.is_file());
+        set_default_format(DefaultFormat::Pptx);
+
+        // `shara2e7 extract-notes` works on Markdown and Flat ODF decks.
+        let md_source = work_dir.join("notes_deck.md");
+        fs::write(
+            &md_source,
+            "# شريحة ماركداون\n\n- عنصر أول\n\n> ملاحظة من ملف ماركداون\n",
+        )
+        .unwrap();
+        let notes_txt = work_dir.join("md_notes.txt");
+        run_cli_extract_notes(&[
+            md_source.as_os_str().to_os_string(),
+            OsString::from("-o"),
+            notes_txt.as_os_str().to_os_string(),
+        ])
+        .unwrap();
+        assert!(
+            fs::read_to_string(notes_txt)
+                .unwrap()
+                .contains("ملاحظة من ملف ماركداون")
+        );
+
+        // `shara2e7 export` converts across .odp, .fodp, .otp, .md, .pptx, .svg, and .pdf.
+        for (out_name, check_fmt) in [
+            ("exported.odp", Some(DeckFormat::Odp)),
+            ("exported.fodp", Some(DeckFormat::Fodp)),
+            ("exported.otp", Some(DeckFormat::Otp)),
+            ("exported.md", Some(DeckFormat::Markdown)),
+            ("exported.pptx", Some(DeckFormat::Pptx)),
+            ("exported.svg", None),
+            ("exported.pdf", None),
+        ] {
+            let out_path = work_dir.join(out_name);
+            run_cli_export_with_install_dir(
+                &[
+                    md_source.as_os_str().to_os_string(),
+                    OsString::from("-o"),
+                    out_path.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .unwrap();
+            let bytes = fs::read(&out_path).unwrap();
+            if let Some(fmt) = check_fmt {
+                let deck =
+                    shara2e7_slint::open_presentation_bytes(Some(&out_path), &bytes).unwrap();
+                assert_eq!(deck.source_format(), Some(fmt));
+            } else if out_name.ends_with(".svg") {
+                assert!(bytes.starts_with(b"<svg"));
+            } else if out_name.ends_with(".pdf") {
+                assert!(bytes.starts_with(b"%PDF-"));
+            }
+        }
+
+        // `shara2e7 export` refuses overwriting input or writing inside install_dir.
+        assert!(
+            run_cli_export_with_install_dir(
+                &[
+                    OsString::from("--force"),
+                    md_source.as_os_str().to_os_string(),
+                    OsString::from("-o"),
+                    md_source.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .is_err()
+        );
+        let inside_install = install_dir.join("bad.odp");
+        assert!(
+            run_cli_export_with_install_dir(
+                &[
+                    md_source.as_os_str().to_os_string(),
+                    OsString::from("-o"),
+                    inside_install.as_os_str().to_os_string(),
+                ],
+                Some(&install_dir),
+            )
+            .is_err()
+        );
+
+        let _ = fs::remove_dir_all(root);
     }
 }

@@ -141,7 +141,7 @@ fn read(path: &Path) -> Result<(Option<shara2e7_core::Deck>, Document)> {
     if shara2e7_core::protection::encrypted(&data) {
         return Ok((None, Document::from_input(path, data)));
     }
-    let deck = shara2e7_core::open(&data)?;
+    let deck = crate::editor::open_presentation_bytes(Some(path), &data)?;
     anyhow::ensure!(
         !deck.is_empty() && deck.slide(0).is_some(),
         "empty presentation"

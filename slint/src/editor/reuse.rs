@@ -70,9 +70,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         if path.is_empty() {
             return 0;
         }
-        match read(path.trim().trim_matches('"'))
-            .and_then(|bytes| import_deck(&shara2e7_core::open(&bytes)?))
-        {
+        let cleaned = path.trim().trim_matches('"');
+        match read(cleaned).and_then(|bytes| {
+            import_deck(&super::open_presentation_bytes(
+                Some(Path::new(cleaned)),
+                &bytes,
+            )?)
+        }) {
             Ok((deck, _)) => {
                 let count = deck.slide_count();
                 *slot = Some(deck);

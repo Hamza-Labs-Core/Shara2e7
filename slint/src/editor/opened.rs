@@ -419,8 +419,8 @@ fn document_url(path: &Path) -> Option<String> {
     }
     // Never dispatch executable files, shortcuts, scripts or shell handlers.
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "pdf" | "txt" | "png" | "jpg" | "jpeg" | "webp" | "pptx" | "odp" | "docx" | "odt"
-        | "xlsx" | "ods" => Some(url.into()),
+        "pdf" | "txt" | "png" | "jpg" | "jpeg" | "webp" | "svg" | "pptx" | "odp" | "fodp"
+        | "otp" | "md" | "markdown" | "docx" | "odt" | "xlsx" | "ods" => Some(url.into()),
         _ => None,
     }
 }

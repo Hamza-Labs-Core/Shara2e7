@@ -922,6 +922,48 @@ impl Surface for OnCanvas<'_, '_> {
     }
 }
 
+/// Export a presentation [`shara2e7_core::Deck`] directly to vector PDF bytes.
+pub fn export_deck_pdf_bytes(
+    deck: &shara2e7_core::Deck,
+    title: &str,
+    arabic: bool,
+) -> anyhow::Result<Vec<u8>> {
+    let paper = Paper::of(deck, title);
+    let mut config = paper.config(arabic, true);
+    if !deck.is_empty() && (0..deck.len()).all(|i| deck.is_hidden(i)) {
+        config.setup.options.insert("hidden", 1);
+    }
+    let job = Source::build(&paper, &config.setup, &Cancel::default())
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    shara2e7_core::diagnostics::Event::ExportFormat {
+        format: shara2e7_core::diagnostics::Format::Pdf,
+        slides: deck.len(),
+    }
+    .record();
+    Ok(job.pdf)
+}
+
+pub(super) fn export_state_pdf_bytes(
+    state: &State,
+    title: &str,
+    arabic: bool,
+) -> anyhow::Result<Vec<u8>> {
+    let paper = Paper::new(state, title)?;
+    let mut config = paper.config(arabic, true);
+    let count = state.count();
+    if count > 0 && (0..count).all(|i| state.is_hidden(i)) {
+        config.setup.options.insert("hidden", 1);
+    }
+    let job = Source::build(&paper, &config.setup, &Cancel::default())
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    shara2e7_core::diagnostics::Event::ExportFormat {
+        format: shara2e7_core::diagnostics::Format::Pdf,
+        slides: count,
+    }
+    .record();
+    Ok(job.pdf)
+}
+
 /// Opens the print window over the slides, or to save them as a PDF.
 pub fn open(ui: &EditorWindow, paper: Paper, suggested: PathBuf, pdf: bool, desktop: Desktop) {
     let hooks = print_window::Hooks {

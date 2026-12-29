@@ -5,15 +5,43 @@
 import {
     Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase,
     PrintState, PrintRow, PrintRowKind,
-    FileNames, UnsavedAnswer, UnsavedOccasion, RecoveredAnswer, PageView, PageSample, CaretKeys, MaktabSettings, SettingsWindow,
+    FileNames, UnsavedAnswer, UnsavedOccasion, RecoveredAnswer, PageView, PageSample, CaretKeys, MaktabSettings,
+    SettingsWindow as KitSettingsWindow, SettingsSection, SettingsRow, SettingsChoice,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit,
 } from "@maktab-kit/kit.slint";
 export { Tokens, Accents, KitText, PaletteItem, RecentFile, RecentFiles, TooltipState, UpdatePhase }
 export { FileNames, UnsavedAnswer, UnsavedOccasion, RecoveredAnswer }
 export { PrintState, PrintRow, PrintRowKind }
 // The Settings and help windows of the Kit, and what fills them.
-export { PageView, PageSample, CaretKeys, MaktabSettings, SettingsWindow }
+export { PageView, PageSample, CaretKeys, MaktabSettings }
 export { MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
+
+export component SettingsWindow inherits KitSettingsWindow {
+    in-out property <int> default-format: 0;
+    callback choose-default-format(int);
+    SettingsSection {
+        title: Tokens.rtl ? "شرائح" : "Shara2e7";
+        hint: Tokens.rtl ? "للعروض التقديمية الجديدة" : "For new presentations";
+        SettingsRow {
+            label: Tokens.rtl ? "الصيغة الافتراضية للعروض" : "Default presentation format";
+            hint: Tokens.rtl
+                ? "الصيغة المقترحة عند حفظ عرض جديد لأول مرة"
+                : "Suggested format when saving a new presentation";
+            SettingsChoice {
+                label: Tokens.rtl ? "الصيغة الافتراضية للعروض" : "Default presentation format";
+                options: Tokens.rtl
+                    ? ["PPTX", "ODP", "ماركداون"]
+                    : ["PPTX", "ODP", "Markdown"];
+                option-width: 82px;
+                current: root.default-format;
+                chosen(index) => {
+                    root.default-format = index;
+                    root.choose-default-format(index);
+                }
+            }
+        }
+    }
+}
 export { TextFormat, TypedColour, ScreenPoint } from "text-format.slint";
 export { Letters, ListFormat } from "letters.slint";
 export { ParagraphFormat } from "paragraph.slint";

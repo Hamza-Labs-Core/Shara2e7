@@ -193,40 +193,125 @@ fn place(ui: &EditorWindow, export: bool, last: Option<PathBuf>) -> Save {
         .or(last)
         .or_else(|| usual.parent().map(Path::to_owned));
     let name = match open.file_stem() {
-        Some(stem) => format!("{}.pptx", stem.to_string_lossy()),
+        Some(stem) => {
+            let ext = match open
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("odp" | "otp") => "odp",
+                Some("fodp") => "fodp",
+                Some("md" | "markdown") => "md",
+                _ => "pptx",
+            };
+            format!("{}.{ext}", stem.to_string_lossy())
+        }
         None => usual
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned(),
     };
+    let primary_ext = Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("pptx")
+        .to_ascii_lowercase();
     let title = match (arabic, export) {
         (true, true) => "تصدير نسخة",
         (true, false) => "حفظ العرض التقديمي",
         (false, true) => "Export a copy",
         (false, false) => "Save the presentation",
     };
-    let kind = if arabic {
-        "عرض PowerPoint"
-    } else {
-        "PowerPoint presentation"
-    };
-    let mut kinds = vec![(kind.into(), vec!["pptx".into()])];
+    let mut entries: Vec<(&str, &str)> = vec![
+        (
+            "pptx",
+            if arabic {
+                "عرض PowerPoint"
+            } else {
+                "PowerPoint presentation"
+            },
+        ),
+        (
+            "odp",
+            if arabic {
+                "عرض تقديمي OpenDocument"
+            } else {
+                "OpenDocument Presentation"
+            },
+        ),
+        (
+            "fodp",
+            if arabic {
+                "عرض OpenDocument XML مسطح"
+            } else {
+                "Flat XML OpenDocument Presentation"
+            },
+        ),
+        (
+            "otp",
+            if arabic {
+                "قالب عرض OpenDocument"
+            } else {
+                "OpenDocument Presentation Template"
+            },
+        ),
+        (
+            "md",
+            if arabic {
+                "عرض شرائح ماركداون"
+            } else {
+                "Markdown Slide Deck"
+            },
+        ),
+        (
+            "svg",
+            if arabic {
+                "صورة شريحة SVG"
+            } else {
+                "SVG Slide Image"
+            },
+        ),
+        (
+            "pdf",
+            if arabic {
+                "مستند PDF"
+            } else {
+                "PDF Document"
+            },
+        ),
+    ];
     if !export {
-        let (show, template) = if arabic {
-            ("عرض شرائح PowerPoint", "قالب PowerPoint")
-        } else {
-            ("PowerPoint Show", "PowerPoint Template")
-        };
-        kinds.push((show.into(), vec!["ppsx".into()]));
-        kinds.push((template.into(), vec!["potx".into()]));
-        let odp = if arabic {
-            "عرض تقديمي OpenDocument"
-        } else {
-            "OpenDocument Presentation"
-        };
-        kinds.push((odp.into(), vec!["odp".into()]));
+        entries.push((
+            "ppsx",
+            if arabic {
+                "عرض شرائح PowerPoint"
+            } else {
+                "PowerPoint Show"
+            },
+        ));
+        entries.push((
+            "potx",
+            if arabic {
+                "قالب PowerPoint"
+            } else {
+                "PowerPoint Template"
+            },
+        ));
     }
+    if let Some(pos) = entries
+        .iter()
+        .position(|(ext, _)| *ext == primary_ext.as_str())
+        && pos > 0
+    {
+        let chosen = entries.remove(pos);
+        entries.insert(0, chosen);
+    }
+    let kinds = entries
+        .into_iter()
+        .map(|(ext, label)| (label.into(), vec![ext.into()]))
+        .collect();
     Save {
         title: title.into(),
         kinds,
@@ -252,25 +337,65 @@ fn choose_place(ui: &EditorWindow, path: Option<&PathBuf>, export: bool) {
 }
 
 fn question(arabic: bool, folder: Option<PathBuf>) -> Ask {
-    let (title, kind) = if arabic {
-        ("فتح عرض تقديمي", "العروض التقديمية")
+    let (title, kind, all_kind, odp_kind, fodp_kind, otp_kind, md_kind) = if arabic {
+        (
+            "فتح عرض تقديمي",
+            "العروض التقديمية",
+            "كل العروض التقديمية وماركداون",
+            "عرض تقديمي OpenDocument",
+            "عرض OpenDocument XML مسطح",
+            "قالب عرض OpenDocument",
+            "عرض شرائح ماركداون",
+        )
     } else {
-        ("Open a presentation", "Presentations")
+        (
+            "Open a presentation",
+            "Presentations",
+            "All presentations and Markdown",
+            "OpenDocument Presentation",
+            "Flat XML OpenDocument Presentation",
+            "OpenDocument Presentation Template",
+            "Markdown Slide Deck",
+        )
     };
     Ask {
         title: title.into(),
-        kinds: vec![(
-            kind.into(),
-            vec![
-                "pptx".into(),
-                "ppt".into(),
-                "pptm".into(),
-                "ppsx".into(),
-                "potx".into(),
-                "odp".into(),
-                "otp".into(),
-            ],
-        )],
+        kinds: vec![
+            (
+                kind.into(),
+                vec![
+                    "pptx".into(),
+                    "ppt".into(),
+                    "pptm".into(),
+                    "ppsx".into(),
+                    "potx".into(),
+                    "odp".into(),
+                    "otp".into(),
+                ],
+            ),
+            (
+                all_kind.into(),
+                vec![
+                    "pptx".into(),
+                    "ppt".into(),
+                    "pptm".into(),
+                    "ppsx".into(),
+                    "potx".into(),
+                    "odp".into(),
+                    "fodp".into(),
+                    "otp".into(),
+                    "md".into(),
+                    "markdown".into(),
+                ],
+            ),
+            (
+                odp_kind.into(),
+                vec!["odp".into(), "fodp".into(), "otp".into()],
+            ),
+            (fodp_kind.into(), vec!["fodp".into()]),
+            (otp_kind.into(), vec!["otp".into()]),
+            (md_kind.into(), vec!["md".into(), "markdown".into()]),
+        ],
         folder,
         many: true,
     }
