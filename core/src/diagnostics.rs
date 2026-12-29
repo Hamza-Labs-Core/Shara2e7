@@ -48,9 +48,24 @@ pub enum Event {
     DarkLine,
     AcceptLosses,
     SaveError(std::io::ErrorKind),
-    OpenFormat { format: Format, slides: usize },
-    SaveFormat { format: Format, slides: usize },
-    ExportFormat { format: Format, slides: usize },
+    OpenFormat {
+        format: Format,
+        slides: usize,
+    },
+    SaveFormat {
+        format: Format,
+        slides: usize,
+    },
+    ExportFormat {
+        format: Format,
+        slides: usize,
+    },
+    RuntimeHealthCheck {
+        debug_mode: bool,
+        cli_runs: usize,
+        cli_peak_kib: u64,
+        ui_peak_kib: u64,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -151,6 +166,28 @@ impl Event {
                 );
                 let _guard = span.enter();
                 tracing::info!(op = "export", format = ?format, slides, "format operation");
+            }
+            Self::RuntimeHealthCheck {
+                debug_mode,
+                cli_runs,
+                cli_peak_kib,
+                ui_peak_kib,
+            } => {
+                let span = tracing::info_span!(
+                    "runtime_health_check",
+                    debug_mode,
+                    cli_runs,
+                    cli_peak_kib,
+                    ui_peak_kib
+                );
+                let _guard = span.enter();
+                tracing::info!(
+                    debug_mode,
+                    cli_runs,
+                    cli_peak_kib,
+                    ui_peak_kib,
+                    "runtime crash and memory health check"
+                );
             }
             _ => {
                 tracing::trace!(event = ?self, "presentation operation");

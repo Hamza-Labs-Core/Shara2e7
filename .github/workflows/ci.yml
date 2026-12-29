@@ -85,6 +85,60 @@ jobs:
           EDITOR_SNAPSHOTS: ${{ runner.temp }}/editor
           SHARA2E7_PRINT_OUT: ${{ runner.temp }}/print
           PPTX_OUT: ${{ runner.temp }}/saved
+      - name: Run app crash & memory gate (release)
+        shell: bash
+        env:
+          SHARA2E7_EXPECT_PROFILE: release
+          SHARA2E7_MEMORY_REPORT: ${{ runner.temp }}/memory-rows.md
+        run: |
+          rm -f "$SHARA2E7_MEMORY_REPORT"
+          cargo test --release --locked -j 4 -p shara2e7 --test crash_and_memory -- --nocapture
+      - name: Build and run app crash & memory gate (debug)
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          SHARA2E7_EXPECT_PROFILE: debug
+          SHARA2E7_MEMORY_REPORT: ${{ runner.temp }}/memory-rows.md
+        run: |
+          cargo build --locked -j 4 -p shara2e7
+          cargo test --locked --no-fail-fast -j 4 -p shara2e7 --bins --test launch
+          cargo test --locked -j 4 -p shara2e7 --test crash_and_memory -- --nocapture
+      - name: Run workspace test suite (debug)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          cargo test --locked --no-fail-fast -j 4 -p shara2e7-core -p shara2e7-render --tests -- \
+            --skip a8_master_text_amplification_time \
+            --skip a9_failing_master_reparse_time \
+            --skip b1_photo_album_24_jpegs \
+            --skip b2_twelve_ordinary_photos \
+            --skip b3_forty_1280_photos \
+            --skip b4_text_heavy_lecture_deck \
+            --skip b5_arabic_lecture_deck \
+            --skip five_12mp_photos_all_kept \
+            --skip r3_ \
+            --skip partial_rosoom_render_is_rejected
+          cargo test --locked --no-fail-fast -j 4 -p shara2e7-slint --lib \
+            --test open_formats --test new_window --test saving --test slide_pictures --test unsaved
+      - name: Publish Debug & Release crash & memory report
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          SHARA2E7_MEMORY_REPORT: ${{ runner.temp }}/memory-rows.md
+        run: |
+          {
+            echo "## Shara2e7 Debug & Release Crash & Memory Verification (${RUNNER_OS})"
+            echo ""
+            echo "| OS | Profile | CLI Runs | CLI Peak RSS | Headless UI Peak RSS | 4-Cycle UI Growth | Result |"
+            echo "| --- | --- | ---: | ---: | ---: | ---: | --- |"
+            if [ -f "$SHARA2E7_MEMORY_REPORT" ]; then
+              cat "$SHARA2E7_MEMORY_REPORT"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       # USB sticks have exFAT or FAT32, which know no hard links and more.
       - name: Make a drive with exFAT and one with FAT32
         if: ${{ !cancelled() }}

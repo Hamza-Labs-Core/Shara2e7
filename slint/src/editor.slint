@@ -1652,11 +1652,11 @@ export component EditorWindow inherits Window {
         if root.save-over(path, export-copy) {
             if !export-copy && root.document-path == path {
                 root.saved-as(path);
-                if root.update-asking { root.update-answer(true); }
+                if root.update-asking && !root.dirty { root.update-answer(true); }
             }
         } else { root.ask-again(root.error); }
         // The window stays open, with the reason, when it was not saved.
-        if root.closing && !export-copy && !root.dirty { root.close-saved(); }
+        if root.closing && !export-copy { root.close-saved(); }
     }
     // The list of losses the user has seen.
     private property <string> agreed;
@@ -1710,7 +1710,7 @@ export component EditorWindow inherits Window {
             if !exporting && root.document-path == target.text { root.saved-as(target.text); }
             writing = false; keys.focus();
             if root.update-asking && !exporting && !root.dirty { root.update-answer(true); }
-            else if root.closing && !exporting && !root.dirty { root.close-saved(); }
+            else if root.closing && !exporting { root.close-saved(); }
         }
     }
     // Leaving the file name, or the list of what is lost, goes back to the
