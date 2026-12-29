@@ -98,6 +98,7 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
+          RUST_MIN_STACK: "16777216"
           SHARA2E7_EXPECT_PROFILE: debug
           SHARA2E7_MEMORY_REPORT: ${{ runner.temp }}/memory-rows.md
         run: |
@@ -110,6 +111,7 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
+          RUST_MIN_STACK: "16777216"
         run: |
           cargo test --locked --no-fail-fast -j 4 -p shara2e7-core -p shara2e7-render --tests -- \
             --skip a8_master_text_amplification_time \

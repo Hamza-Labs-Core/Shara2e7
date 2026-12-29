@@ -16,7 +16,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write as _,
     path::{Path, PathBuf},
-    process::{Child, Command as ProcessCommand, Output, Stdio},
+    process::{Command as ProcessCommand, Output, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -53,14 +53,14 @@ mod os_mem {
 
     #[repr(C)]
     struct TimeVal {
-        tv_sec: i64,
-        tv_usec: i64,
+        _tv_sec: i64,
+        _tv_usec: i64,
     }
 
     #[repr(C)]
     struct RUsage {
-        ru_utime: TimeVal,
-        ru_stime: TimeVal,
+        _ru_utime: TimeVal,
+        _ru_stime: TimeVal,
         ru_maxrss: isize,
         _rest: [isize; 32],
     }
@@ -95,13 +95,13 @@ mod os_mem {
 
     pub fn accumulated_children_peak_bytes() -> u64 {
         let mut usage = RUsage {
-            ru_utime: TimeVal {
-                tv_sec: 0,
-                tv_usec: 0,
+            _ru_utime: TimeVal {
+                _tv_sec: 0,
+                _tv_usec: 0,
             },
-            ru_stime: TimeVal {
-                tv_sec: 0,
-                tv_usec: 0,
+            _ru_stime: TimeVal {
+                _tv_sec: 0,
+                _tv_usec: 0,
             },
             ru_maxrss: 0,
             _rest: [0; 32],
@@ -124,15 +124,15 @@ mod os_mem {
 
     #[repr(C)]
     struct TimeVal {
-        tv_sec: i64,
-        tv_usec: i32,
+        _tv_sec: i64,
+        _tv_usec: i32,
         _pad: i32,
     }
 
     #[repr(C)]
     struct RUsage {
-        ru_utime: TimeVal,
-        ru_stime: TimeVal,
+        _ru_utime: TimeVal,
+        _ru_stime: TimeVal,
         ru_maxrss: isize,
         _rest: [isize; 32],
     }
@@ -143,14 +143,14 @@ mod os_mem {
 
     fn rusage_maxrss_bytes(who: i32) -> u64 {
         let mut usage = RUsage {
-            ru_utime: TimeVal {
-                tv_sec: 0,
-                tv_usec: 0,
+            _ru_utime: TimeVal {
+                _tv_sec: 0,
+                _tv_usec: 0,
                 _pad: 0,
             },
-            ru_stime: TimeVal {
-                tv_sec: 0,
-                tv_usec: 0,
+            _ru_stime: TimeVal {
+                _tv_sec: 0,
+                _tv_usec: 0,
                 _pad: 0,
             },
             ru_maxrss: 0,
@@ -200,16 +200,16 @@ mod os_mem {
 
     #[repr(C)]
     struct ProcessMemoryCounters {
-        cb: u32,
-        page_fault_count: u32,
+        _cb: u32,
+        _page_fault_count: u32,
         peak_working_set_size: usize,
         working_set_size: usize,
-        quota_peak_paged_pool_usage: usize,
-        quota_paged_pool_usage: usize,
-        quota_peak_non_paged_pool_usage: usize,
-        quota_non_paged_pool_usage: usize,
-        pagefile_usage: usize,
-        peak_pagefile_usage: usize,
+        _quota_peak_paged_pool_usage: usize,
+        _quota_paged_pool_usage: usize,
+        _quota_peak_non_paged_pool_usage: usize,
+        _quota_non_paged_pool_usage: usize,
+        _pagefile_usage: usize,
+        _peak_pagefile_usage: usize,
     }
 
     #[link(name = "kernel32")]
@@ -225,16 +225,16 @@ mod os_mem {
     fn query_handle_bytes(handle: RawHandle) -> Option<(u64, u64)> {
         let cb = u32::try_from(size_of::<ProcessMemoryCounters>()).ok()?;
         let mut pmc = ProcessMemoryCounters {
-            cb,
-            page_fault_count: 0,
+            _cb: cb,
+            _page_fault_count: 0,
             peak_working_set_size: 0,
             working_set_size: 0,
-            quota_peak_paged_pool_usage: 0,
-            quota_paged_pool_usage: 0,
-            quota_peak_non_paged_pool_usage: 0,
-            quota_non_paged_pool_usage: 0,
-            pagefile_usage: 0,
-            peak_pagefile_usage: 0,
+            _quota_peak_paged_pool_usage: 0,
+            _quota_paged_pool_usage: 0,
+            _quota_peak_non_paged_pool_usage: 0,
+            _quota_non_paged_pool_usage: 0,
+            _pagefile_usage: 0,
+            _peak_pagefile_usage: 0,
         };
         // SAFETY: `handle` is an open Win32 process handle (or `GetCurrentProcess()` pseudo-handle)
         // and `pmc` points to a properly sized `ProcessMemoryCounters` structure.
@@ -409,6 +409,16 @@ fn format_mib(bytes: u64) -> String {
 
 #[test]
 fn app_runs_cleanly_without_crashes_and_within_memory_bounds() {
+    std::thread::Builder::new()
+        .name("crash-and-memory".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run_crash_and_memory_suite)
+        .expect("spawn 16 MiB test thread")
+        .join()
+        .expect("crash_and_memory suite panicked");
+}
+
+fn run_crash_and_memory_suite() {
     if let Ok(expected_profile) = std::env::var("SHARA2E7_EXPECT_PROFILE") {
         assert_eq!(
             PROFILE,
@@ -526,7 +536,7 @@ fn app_runs_cleanly_without_crashes_and_within_memory_bounds() {
         } else if ext == "pdf" {
             assert!(data.starts_with(b"%PDF-"));
         } else {
-            assert!(open(&data).is_ok());
+            assert!(open_presentation_bytes(Some(&exported), &data).is_ok());
         }
         let _ = fs::remove_file(exported);
     }
