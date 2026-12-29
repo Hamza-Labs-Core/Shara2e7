@@ -109,6 +109,19 @@ fn a_slide_number_stays_a_field_when_its_look_changes() {
     s.accept_losses();
     assert_eq!(named(&s), []);
 
+    // Further typing after the agreed save loses nothing new.
+    lines[0].runs[0].text = "123".into();
+    s.set_shape_paragraphs(0, id, lines.clone()).unwrap();
+    assert_eq!(named(&s), []);
+    s.accept_losses();
+    while s.undo() {}
+    assert!(text(&save(&s), SLIDE).contains("a:fld"));
+    s.accept_losses();
+    lines[0].runs[0].text = "12".into();
+    s.set_shape_paragraphs(0, id, lines.clone()).unwrap();
+    assert_eq!(named(&s), [(LossKind::Fields, vec![1])]);
+    s.accept_losses();
+
     // Deleting it is what the person wanted.
     lines[0].runs.clear();
     s.set_shape_paragraphs(0, id, lines).unwrap();

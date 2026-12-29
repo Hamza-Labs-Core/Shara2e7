@@ -4948,6 +4948,7 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "svgtypes",
+ "tracing",
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "zeroize",

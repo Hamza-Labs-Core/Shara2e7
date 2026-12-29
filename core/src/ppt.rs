@@ -52,6 +52,7 @@ impl PptxSource {
     ) -> Slide {
         let mut s = Slide::new(self.width, self.height, false).unwrap_or_else(|_| Slide {
             shape_items: vec![],
+            line_samples: Default::default(),
             page: Page::new("", 960., 540.),
             notes: String::new(),
             annotations: vec![],
@@ -555,16 +556,16 @@ fn picture_effects(fill: N, theme: &Theme) -> crate::edit::PictureEffects {
         Recolor::Original
     };
     let change = blip.child("clrChange");
-    let background = if change.child("clrTo").find("alpha").num("val", 100000.) == 0. {
+    let background = if change.child("clrTo").find("alpha").pct("val", 100000.) == 0. {
         color(change.child("clrFrom").child("srgbClr"))
     } else {
         None
     };
     PictureEffects {
-        brightness: percent(lum.num("bright", 0.)),
-        contrast: percent(lum.num("contrast", 0.)),
-        saturation: percent(blip.child("hsl").num("sat", 0.)),
-        transparency: 100 - percent(blip.child("alphaModFix").num("amt", 100000.)).max(0) as u8,
+        brightness: percent(lum.pct("bright", 0.)),
+        contrast: percent(lum.pct("contrast", 0.)),
+        saturation: percent(blip.child("hsl").pct("sat", 0.)),
+        transparency: 100 - percent(blip.child("alphaModFix").pct("amt", 100000.)).max(0) as u8,
         recolor,
         background,
         oval: pr.child("prstGeom").a("prst") == "ellipse",
@@ -589,14 +590,14 @@ fn bitmap(n: N, rels: &Relations, parts: &Parts, b: &mut Budget, theme: &Theme) 
     let crop = n.child("srcRect");
     // Bitmap fills carry thousandths of a percent. Keep that precision until
     // the final pixel conversion, without applying alpha twice.
-    let alpha = (n.child("blip").child("alphaModFix").num("amt", 100000.) / 100000.).clamp(0., 1.);
+    let alpha = (n.child("blip").child("alphaModFix").pct("amt", 100000.) / 100000.).clamp(0., 1.);
     let mut effects = picture_effects(n, theme);
     effects.transparency = 0;
     paint::adjusted_picture(
         key,
         parts.get(key)?,
-        ["l", "t", "r", "b"].map(|k| crop.num(k, 0.) / 100000.),
-        ["l", "t", "r", "b"].map(|k| n.child("stretch").child("fillRect").num(k, 0.) / 100000.),
+        ["l", "t", "r", "b"].map(|k| crop.pct(k, 0.) / 100000.),
+        ["l", "t", "r", "b"].map(|k| n.child("stretch").child("fillRect").pct(k, 0.) / 100000.),
         alpha,
         n.child("tile").is_element(),
         b,
@@ -1035,12 +1036,9 @@ impl ContextP<'_> {
             } else {
                 budget.placed = parent.pre_concat(tr);
                 if n.tag() == "cxnSp" || props[0].child("prstGeom").a("prst") == "line" {
-                    if props[0].child("ln").child("noFill").is_element() {
+                    let Some(line) = self.line(&props, n) else {
                         continue;
-                    }
-                    let line = self
-                        .line(&props, n)
-                        .unwrap_or_else(|| Stroke::default().into());
+                    };
                     let form = first(&props, "prstGeom");
                     connector(&mut s.page.items, b, form, line, budget);
                 } else if b.w <= 0. || b.h <= 0. {
@@ -1328,7 +1326,7 @@ impl ContextP<'_> {
                     .find(|v| matches!(v.tag(), "normAutofit" | "noAutofit" | "spAutoFit"))
             })
             .unwrap_or(bodies[0].document().root());
-        let scale = (auto.num("fontScale", 100000.) / 100000.).clamp(0.01, 1.);
+        let scale = (auto.pct("fontScale", 100000.) / 100000.).clamp(0.01, 1.);
         let mut frame = TextFrame::read(&bp);
         if cell.is_element() {
             for (emu, name) in frame
@@ -1382,7 +1380,7 @@ impl ContextP<'_> {
             counts.line(level);
             budget.spend(attr(&attrs, "algn").len())?;
             p.align = attr(&attrs, "algn").into();
-            p.reduction = (auto.num("lnSpcReduction", 0.) / 100000.).clamp(0., 0.9);
+            p.reduction = (auto.pct("lnSpcReduction", 0.) / 100000.).clamp(0., 0.9);
             let color = defs
                 .iter()
                 .find_map(|n| self.theme.color(n.child("solidFill")))
@@ -1421,7 +1419,7 @@ impl ContextP<'_> {
                 };
                 ensure!(label.len() < 128, "bullet size");
                 let bullet_color = self.theme.color(first(&attrs, "buClr")).unwrap_or(color);
-                let bullet_size = (p.size * first(&attrs, "buSzPct").num("val", 100000.) / 100000.)
+                let bullet_size = (p.size * first(&attrs, "buSzPct").pct("val", 100000.) / 100000.)
                     .clamp(1., 512.);
                 p.push(
                     &label,

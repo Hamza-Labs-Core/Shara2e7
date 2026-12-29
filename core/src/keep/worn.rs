@@ -64,8 +64,9 @@ const LETTERS: Order = &[
     &["sym"],
 ];
 
-/// What an outline has after its paint.
+/// The mutually exclusive choices of an outline, in schema order.
 const LINE: Order = &[
+    &["noFill", "solidFill", "gradFill", "pattFill"],
     &["prstDash", "custDash"],
     &["round", "bevel", "miter"],
     &["headEnd"],
@@ -151,13 +152,29 @@ pub(crate) fn worn<'a>(
 
 impl Worn {
     /// `lines` has the outline of an object, of its layout and of its master.
-    pub(crate) fn dress_line(&mut self, lines: [N; 3], stroke: Option<([u8; 4], f32)>) {
-        if !lines[1..].iter().any(Node::is_element) {
+    pub(crate) fn dress_line(
+        &mut self,
+        lines: [N; 3],
+        stroke: Option<([u8; 4], f32)>,
+        same_ink: bool,
+    ) {
+        let gradient = lines
+            .iter()
+            .flat_map(|line| line.children())
+            .find(|n| LINE[0].contains(&n.tag()))
+            .is_some_and(|n| n.tag() == "gradFill")
+            && same_ink;
+        if !gradient && !lines[1..].iter().any(Node::is_element) {
             return;
         }
         let width = stroke.map(|(_, width)| ("w", crate::write::line_width(width).to_string()));
-        let mut inside = super::content::line_paint(stroke);
-        inside.push_str(&children(&lines, LINE, false, &mut self.lost));
+        let mut inside = if gradient {
+            crate::diagnostics::Event::PlaceholderGradient.record();
+            children(&lines, &LINE[..1], false, &mut self.lost)
+        } else {
+            super::content::line_paint(stroke)
+        };
+        inside.push_str(&children(&lines, &LINE[1..], false, &mut self.lost));
         let more = lines[0].child("extLst");
         if more.is_element() {
             inside.push_str(raw(more));
@@ -166,10 +183,15 @@ impl Worn {
     }
 }
 
-/// A line of a theme as an element of its own. Its colour stands for another
-/// one, which the object names itself, so it is left out.
+/// Solid lines already get their colour from the object's line reference.
+/// Keep an explicit absence of paint or a gradient with its stop transforms.
 pub(crate) fn line_of_theme(line: N) -> String {
-    let inside = children(&[none(line), line], LINE, false, &mut vec![]);
+    let order = if line.child("solidFill").is_element() {
+        &LINE[1..]
+    } else {
+        LINE
+    };
+    let inside = children(&[none(line), line], order, false, &mut vec![]);
     let name = [("xmlns:a", NS_A.to_owned())];
     element_with("ln", &name, &[line], &inside)
 }
@@ -181,9 +203,15 @@ fn none(n: N<'_>) -> N<'_> {
 /// Write what the lines of its theme say about the lines of an object: how
 /// wide they are, their dashes, corners and ends. In another theme the same
 /// number stands for another line. What an object says itself stays.
-pub(super) fn keep_theme_lines(patch: &mut Patch, object: N, theme: &[String]) -> Result<()> {
+pub(super) fn keep_theme_lines(
+    patch: &mut Patch,
+    object: N,
+    theme: &[String],
+    colours: &crate::paint::Theme,
+) -> Result<()> {
     for n in object.descendants() {
-        let named = n.child("style").child("lnRef").num("idx", 0.);
+        let reference = n.child("style").child("lnRef");
+        let named = reference.num("idx", 0.);
         let pr = n.child("spPr");
         let Some(xml) = (named >= 1.)
             .then(|| theme.get(named as usize - 1))
@@ -195,8 +223,37 @@ pub(super) fn keep_theme_lines(patch: &mut Patch, object: N, theme: &[String]) -
             continue;
         }
         let doc = Document::parse(xml)?;
-        let line = doc.root_element();
+        let mut line = doc.root_element();
         let own = pr.child("ln");
+        let resolved;
+        let painted;
+        if line.child("gradFill").is_element() || line.child("pattFill").is_element() {
+            // The patch for the object cannot reach XML inserted by this patch.
+            let mut paint = Patch::new(xml);
+            super::slide::recolor(&mut paint, line, colours);
+            if let Some([r, g, b, a]) = colours.color(reference) {
+                for stop in line
+                    .descendants()
+                    .filter(|n| n.tag() == "schemeClr" && n.a("val") == "phClr")
+                {
+                    paint.rename(stop, "a:srgbClr");
+                    paint.attr(stop, "val", Some(&format!("{r:02X}{g:02X}{b:02X}")));
+                    if a != 255 {
+                        let alpha = (u32::from(a) * 100000 + 127) / 255;
+                        let xml = format!(r#"<a:alpha val="{alpha}"/>"#);
+                        if let Some(first) = stop.children().find(Node::is_element) {
+                            paint.before(first, &xml);
+                        } else {
+                            paint.append(stop, &xml);
+                        }
+                    }
+                }
+            }
+            resolved = paint.finish(line.range());
+            painted = Document::parse(&resolved)?;
+            line = painted.root_element();
+        }
+        crate::diagnostics::Event::PasteLine.record();
         if !own.is_element() {
             let inside = children(&[line], LINE, false, &mut vec![]);
             let whole = element("ln", &[line], &inside);

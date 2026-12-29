@@ -489,7 +489,7 @@ fn a_new_width_of_an_outline_leaves_its_colour_alone() {
     for paint in [
         r#"<a:solidFill><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:solidFill>"#,
         r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="AA0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000AA"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#,
-        "",
+        r#"<a:pattFill prst="pct20"><a:fgClr><a:srgbClr val="AA0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
     ] {
         let line = format!(r#"<a:ln w="38100" cap="rnd">{paint}{REST}</a:ln>"#);
         let (before, mut s) = outlined(&line);
@@ -501,6 +501,8 @@ fn a_new_width_of_an_outline_leaves_its_colour_alone() {
         s.undo();
         assert_eq!(text(&save(&s), "ppt/slides/slide1.xml"), before);
     }
+    let (_, bare) = outlined(&format!(r#"<a:ln w="38100" cap="rnd">{REST}</a:ln>"#));
+    assert_eq!(outline(&bare), None);
 }
 
 #[test]

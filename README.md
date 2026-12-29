@@ -54,6 +54,10 @@ PowerPoint slides open with every object in its place. Text, shapes, tables and 
 - **shara2e7-slint** holds the embeddable [Slides component](slint/src/viewer.slint) and the editor window, which `open_deck(deck, path)` opens on a presentation. Supply raster images and callbacks directly when embedding. The title bar, chrome colours, window behaviour and UI font come from [Maktab-Kit](https://github.com/Hamza-Labs-Core/Maktab-Kit): `build.rs` compiles the windows with the kit as the `@maktab-kit` library, so a host that imports `viewer.slint` passes the same library path. Slides takes the host's kit theme and keeps the Shara2e7 accent. Workers rasterize frames, draw thumbnails and import the deck for editing. Obsolete frames are discarded.
 - **shara2e7** is the desktop host. An optional second path, ending in `.png`, writes a snapshot of the window and closes it.
 
+### Diagnostic log
+
+For a desktop diagnostic run, set `SHARA2E7_TRACE_FILE` to a new file path before starting the app. The first relevant operation creates the file. It holds up to 4,096 event names and system error categories for outline, crop, text layout and save operations. It excludes document content, paths and error messages. An existing file is left untouched. Unset the variable to turn file logging off.
+
 ### WASM and runtime fonts
 
 Build `shara2e7-core` and `shara2e7-render` with `--no-default-features` to omit bundled fonts. On `wasm32`, use `open`, `render` and `shara2e7_core::write::write_pptx_bytes` for in-memory work. Atomic disk saves are available on native targets.

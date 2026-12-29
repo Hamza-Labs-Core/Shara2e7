@@ -1893,6 +1893,10 @@ impl DeckSession {
     /// The document is now a file without this content, so the next save has
     /// nothing more to say about it. A deleted slide that undo brings back does.
     pub fn accept_losses(&mut self) {
+        // Undo can put content back on disk. Only losses still present
+        // in this save carry the user's consent into the next one.
+        crate::diagnostics::Event::AcceptLosses.record();
+        self.accepted.clear();
         for lost in crate::keep::lost(self) {
             let about = self.about(&lost);
             self.accepted.insert(about);
