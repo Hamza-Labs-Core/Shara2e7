@@ -25,7 +25,10 @@ use std::time::{Duration, Instant};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 mod odp;
-pub use odp::write_odp_bytes;
+pub use crate::markdown::write_markdown_deck;
+pub use odp::{
+    OdpFormat, write_fodp_bytes, write_odp_bytes, write_odp_format_bytes, write_otp_bytes,
+};
 
 /// Say on the slide's own element whether the show skips it.
 fn with_visibility(xml: &str, hidden: bool) -> Option<String> {
@@ -256,23 +259,36 @@ const REL_TABLE_STYLES: &str =
 /// A presentation that was opened from a file keeps the rest of that file.
 pub fn write_pptx_bytes(session: &DeckSession) -> Result<Vec<u8>> {
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
-    pack(session, &assemble(session)?)
+    let bytes = pack(session, &assemble(session)?)?;
+    crate::diagnostics::Event::SaveFormat {
+        format: crate::diagnostics::Format::Pptx,
+        slides: session.slide_count(),
+    }
+    .record();
+    Ok(bytes)
 }
 
 /// Write a show, template or presentation. Only an existing macro-enabled
 /// package can supply a VBA project.
 pub fn write_powerpoint_bytes(session: &DeckSession, format: PowerPointFormat) -> Result<Vec<u8>> {
-    match format {
+    let diag_format = match format {
         PowerPointFormat::Presentation => return write_pptx_bytes(session),
         PowerPointFormat::MacroEnabled => return write_pptm_bytes(session),
-        PowerPointFormat::Show | PowerPointFormat::Template => {}
-    }
+        PowerPointFormat::Show => crate::diagnostics::Format::Ppsx,
+        PowerPointFormat::Template => crate::diagnostics::Format::Potx,
+    };
     ensure!(!session.slides().is_empty(), "cannot export empty deck");
     let mut parts = assemble(session)?;
     if let Some(xml) = crate::keep::manifest_for(&parts, format)? {
         parts.insert("[Content_Types].xml".into(), xml.into_bytes().into());
     }
-    pack(session, &parts)
+    let bytes = pack(session, &parts)?;
+    crate::diagnostics::Event::SaveFormat {
+        format: diag_format,
+        slides: session.slide_count(),
+    }
+    .record();
+    Ok(bytes)
 }
 
 /// Save an opened macro-enabled presentation without changing its format.
@@ -282,7 +298,91 @@ pub fn write_pptm_bytes(session: &DeckSession) -> Result<Vec<u8>> {
         "a preview would replace a slide"
     );
     let (parts, _) = crate::keep::build_for(session, &crate::keep::Places::new(), true)?;
-    pack(session, &parts)
+    let bytes = pack(session, &parts)?;
+    crate::diagnostics::Event::SaveFormat {
+        format: crate::diagnostics::Format::Pptm,
+        slides: session.slide_count(),
+    }
+    .record();
+    Ok(bytes)
+}
+
+/// Serialize a [`DeckSession`] into the requested [`crate::DeckFormat`].
+pub fn write_deck_bytes(
+    session: &DeckSession,
+    format: crate::DeckFormat,
+    original: Option<(&[u8], &[EditableSlide])>,
+) -> Result<Vec<u8>> {
+    match format {
+        crate::DeckFormat::Pptx | crate::DeckFormat::Ppt => {
+            if let Some((bytes, baseline)) = original
+                && let Some(patched) = patch_original(bytes, baseline, session, false)
+            {
+                crate::diagnostics::Event::SaveFormat {
+                    format: crate::diagnostics::Format::Pptx,
+                    slides: session.slide_count(),
+                }
+                .record();
+                return Ok(patched);
+            }
+            write_pptx_bytes(session)
+        }
+        crate::DeckFormat::Ppsx => {
+            if let Some((bytes, baseline)) = original
+                && let Some(patched) =
+                    patch_powerpoint(bytes, baseline, session, PowerPointFormat::Show)
+            {
+                crate::diagnostics::Event::SaveFormat {
+                    format: crate::diagnostics::Format::Ppsx,
+                    slides: session.slide_count(),
+                }
+                .record();
+                return Ok(patched);
+            }
+            write_powerpoint_bytes(session, PowerPointFormat::Show)
+        }
+        crate::DeckFormat::Potx => {
+            if let Some((bytes, baseline)) = original
+                && let Some(patched) =
+                    patch_powerpoint(bytes, baseline, session, PowerPointFormat::Template)
+            {
+                crate::diagnostics::Event::SaveFormat {
+                    format: crate::diagnostics::Format::Potx,
+                    slides: session.slide_count(),
+                }
+                .record();
+                return Ok(patched);
+            }
+            write_powerpoint_bytes(session, PowerPointFormat::Template)
+        }
+        crate::DeckFormat::Pptm => {
+            if let Some((bytes, baseline)) = original
+                && let Some(patched) = patch_original(bytes, baseline, session, true)
+            {
+                crate::diagnostics::Event::SaveFormat {
+                    format: crate::diagnostics::Format::Pptm,
+                    slides: session.slide_count(),
+                }
+                .record();
+                return Ok(patched);
+            }
+            write_pptm_bytes(session)
+        }
+        crate::DeckFormat::Odp => write_odp_bytes(session, original),
+        crate::DeckFormat::Otp => write_otp_bytes(session, original),
+        crate::DeckFormat::Fodp => write_fodp_bytes(session, original),
+        crate::DeckFormat::Markdown => write_markdown_deck(session),
+    }
+}
+
+/// Serialize a [`DeckSession`] back into its tracked open source format
+/// (falling back to `.pptx` for newly created sessions without a source format).
+pub fn write_native_bytes(
+    session: &DeckSession,
+    original: Option<(&[u8], &[EditableSlide])>,
+) -> Result<Vec<u8>> {
+    let format = session.source_format().unwrap_or(crate::DeckFormat::Pptx);
+    write_deck_bytes(session, format, original)
 }
 
 /// The presentation for a recovery copy: put together like a save, whatever its size.
@@ -622,6 +722,20 @@ pub fn save_pptx_atomic(
     allow_overwrite: bool,
 ) -> Result<()> {
     let bytes = write_pptx_bytes(session)?;
+    write_bytes_atomic(&bytes, target, protected_input, allow_overwrite)
+}
+
+/// Atomically save a `DeckSession` in `format` to `target` with exclusive temp-file creation
+/// and optional overwrite / contributing-input protection.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_deck_atomic(
+    session: &DeckSession,
+    format: crate::DeckFormat,
+    target: &Path,
+    protected_input: Option<&Path>,
+    allow_overwrite: bool,
+) -> Result<()> {
+    let bytes = write_deck_bytes(session, format, None)?;
     write_bytes_atomic(&bytes, target, protected_input, allow_overwrite)
 }
 

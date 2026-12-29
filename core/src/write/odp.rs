@@ -3,11 +3,22 @@
 use super::*;
 mod designs;
 use crate::edit::{Mark, Merged, ShapeKind};
-use crate::odp::Object;
+use crate::odp::{MIME_ODP, MIME_OTP, Object};
+use base64::Engine as _;
 use roxmltree::{Document, Node};
 
-const MIME: &str = "application/vnd.oasis.opendocument.presentation";
 const NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink""#;
+
+/// OpenDocument presentation container variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OdpFormat {
+    /// Packaged `.odp` presentation (`application/vnd.oasis.opendocument.presentation`).
+    Presentation,
+    /// Packaged `.otp` presentation template (`application/vnd.oasis.opendocument.presentation-template`).
+    Template,
+    /// Single-file Flat XML `.fodp` presentation (`<office:document>`).
+    FlatXml,
+}
 fn length(px: f32) -> String {
     format!("{:.5}cm", px * 2.54 / 96.)
 }
@@ -724,8 +735,39 @@ pub fn write_odp_bytes(
     deck: &DeckSession,
     original: Option<(&[u8], &[EditableSlide])>,
 ) -> Result<Vec<u8>> {
+    write_odp_format_bytes(deck, OdpFormat::Presentation, original)
+}
+
+/// Save to an OpenDocument Presentation Template (`.otp`).
+pub fn write_otp_bytes(
+    deck: &DeckSession,
+    original: Option<(&[u8], &[EditableSlide])>,
+) -> Result<Vec<u8>> {
+    write_odp_format_bytes(deck, OdpFormat::Template, original)
+}
+
+/// Save to a single-file Flat XML OpenDocument Presentation (`.fodp`),
+/// embedding media via `<office:binary-data>` and enforcing strict XML budgets.
+pub fn write_fodp_bytes(
+    deck: &DeckSession,
+    original: Option<(&[u8], &[EditableSlide])>,
+) -> Result<Vec<u8>> {
+    write_odp_format_bytes(deck, OdpFormat::FlatXml, original)
+}
+
+/// Serialize a [`DeckSession`] into `.odp`, `.otp`, or `.fodp`.
+pub fn write_odp_format_bytes(
+    deck: &DeckSession,
+    format: OdpFormat,
+    original: Option<(&[u8], &[EditableSlide])>,
+) -> Result<Vec<u8>> {
+    ensure!(!deck.slides().is_empty(), "cannot export empty deck");
+    let mime = match format {
+        OdpFormat::Presentation | OdpFormat::FlatXml => MIME_ODP,
+        OdpFormat::Template => MIME_OTP,
+    };
     let (mut parts, baseline) = match original {
-        Some((bytes, old)) => (crate::unpack(bytes, None, &crate::USUAL)?, old),
+        Some((bytes, old)) => (crate::odp::unpack_any(bytes)?, old),
         None => (Parts::new(), &[][..]),
     };
     let mut writer = Writer::default();
@@ -1008,7 +1050,7 @@ pub fn write_odp_bytes(
         }
     }
     let manifest = format!(
-        r#"<manifest:manifest{manifest_ns} xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{MIME}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{extra}{}</manifest:manifest>"#,
+        r#"<manifest:manifest{manifest_ns} xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{extra}{}</manifest:manifest>"#,
         writer.entries
     );
     Document::parse(&manifest)?;
@@ -1065,24 +1107,210 @@ pub fn write_odp_bytes(
         parts.insert("styles.xml".into(), styles.into_bytes().into());
     }
     parts.entry("meta.xml".into()).or_insert_with(||format!(r#"<office:document-meta {NS} office:version="1.3"><office:meta/></office:document-meta>"#).into_bytes().into());
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Stored)
-        .last_modified_time(zip::DateTime::default());
-    zip.start_file("mimetype", options)?;
-    zip.write_all(MIME.as_bytes())?;
-    let mut names = parts.keys().collect::<Vec<_>>();
-    names.sort_unstable();
-    for name in names {
-        zip.start_file(name.as_str(), options)?;
-        zip.write_all(&parts[name])?;
-    }
-    let bytes = zip.finish()?.into_inner();
-    let opened = crate::open(&bytes)?;
+    let bytes = if format == OdpFormat::FlatXml {
+        serialize_flat_odp(&parts, mime)?
+    } else {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
+        zip.start_file("mimetype", options)?;
+        zip.write_all(mime.as_bytes())?;
+        let mut names = parts.keys().collect::<Vec<_>>();
+        names.sort_unstable();
+        for name in names {
+            zip.start_file(name.as_str(), options)?;
+            zip.write_all(&parts[name])?;
+        }
+        zip.finish()?.into_inner()
+    };
     ensure!(
-        opened.len() == deck.slide_count()
+        bytes.len() <= crate::MAX_INPUT,
+        "serialized presentation exceeds reader 32 MiB input limit"
+    );
+    let opened = crate::open(&bytes)?;
+    let expected_format = match format {
+        OdpFormat::Presentation => crate::DeckFormat::Odp,
+        OdpFormat::Template => crate::DeckFormat::Otp,
+        OdpFormat::FlatXml => crate::DeckFormat::Fodp,
+    };
+    ensure!(
+        opened.source_format() == Some(expected_format)
+            && opened.len() == deck.slide_count()
             && (0..opened.len()).all(|i| opened.slide(i).is_some_and(|slide| !slide.truncated)),
         "incomplete ODP"
     );
+    crate::diagnostics::Event::SaveFormat {
+        format: expected_format.into(),
+        slides: deck.slide_count(),
+    }
+    .record();
     Ok(bytes)
+}
+
+fn inline_binary_data(xml_str: &str, parts: &Parts) -> Result<String> {
+    let doc = Document::parse(xml_str)?;
+    let mut patch = crate::keep::Patch::new(xml_str);
+    for n in doc
+        .descendants()
+        .filter(|n| matches!(n.tag_name().name(), "image" | "fill-image"))
+    {
+        let Some(href_attr) = n.attributes().find(|a| a.name() == "href") else {
+            continue;
+        };
+        let Some(key) =
+            crate::resolve("content.xml", href_attr.value()).filter(|k| parts.contains_key(k))
+        else {
+            continue;
+        };
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&parts[&key]);
+        for a in n.attributes() {
+            if matches!(a.name(), "href" | "type" | "show" | "actuate") {
+                patch.replace(a.range(), "");
+            }
+        }
+        patch.append(
+            n,
+            &format!("<office:binary-data>{encoded}</office:binary-data>"),
+        );
+    }
+    Ok(patch.finish(0..xml_str.len()))
+}
+
+fn serialize_flat_odp(parts: &Parts, mime: &str) -> Result<Vec<u8>> {
+    let content_raw = inline_binary_data(source_part(parts, "content.xml")?, parts)?;
+    let styles_raw = inline_binary_data(source_part(parts, "styles.xml")?, parts)?;
+    let meta_raw = source_part(parts, "meta.xml")?;
+
+    let content_doc = Document::parse(&content_raw)?;
+    let styles_doc = Document::parse(&styles_raw)?;
+    let meta_doc = Document::parse(meta_raw)?;
+
+    let mut declared = std::collections::HashSet::new();
+    let mut extra_ns = String::new();
+    for root in [content_doc.root_element(), styles_doc.root_element()] {
+        for ns in root.namespaces() {
+            if let Some(name) = ns.name()
+                && !NS.contains(&format!("xmlns:{name}="))
+                && declared.insert(name.to_owned())
+            {
+                write!(
+                    extra_ns,
+                    r#" xmlns:{name}="{}""#,
+                    crate::keep::escape_attr(ns.uri())
+                )?;
+            }
+        }
+    }
+
+    let mut extra_attrs = String::new();
+    let content_root = content_doc.root_element();
+    for a in content_root.attributes() {
+        if matches!(a.name(), "version" | "mimetype") {
+            continue;
+        }
+        let prefix = a.namespace().and_then(|uri| {
+            content_root
+                .namespaces()
+                .find(|ns| ns.uri() == uri)
+                .and_then(|ns| ns.name())
+        });
+        match prefix {
+            Some(p) => write!(
+                extra_attrs,
+                r#" {p}:{}="{}""#,
+                a.name(),
+                crate::keep::escape_attr(a.value())
+            )?,
+            None => write!(
+                extra_attrs,
+                r#" {}="{}""#,
+                a.name(),
+                crate::keep::escape_attr(a.value())
+            )?,
+        }
+    }
+
+    let meta_section = meta_doc
+        .root_element()
+        .children()
+        .find(|n| n.tag_name().name() == "meta")
+        .map_or("<office:meta/>", |n| &meta_raw[n.range()]);
+
+    let fonts_section = content_root
+        .children()
+        .find(|n| n.tag_name().name() == "font-face-decls")
+        .map(|n| &content_raw[n.range()])
+        .or_else(|| {
+            styles_doc
+                .root_element()
+                .children()
+                .find(|n| n.tag_name().name() == "font-face-decls")
+                .map(|n| &styles_raw[n.range()])
+        })
+        .unwrap_or("");
+
+    let styles_section = styles_doc
+        .root_element()
+        .children()
+        .find(|n| n.tag_name().name() == "styles")
+        .map_or("<office:styles/>", |n| &styles_raw[n.range()]);
+
+    let mut auto_styles = String::new();
+    if let Some(node) = styles_doc
+        .root_element()
+        .children()
+        .find(|n| n.tag_name().name() == "automatic-styles")
+    {
+        for child in node.children().filter(Node::is_element) {
+            auto_styles.push_str(&styles_raw[child.range()]);
+        }
+    }
+    if let Some(node) = content_root
+        .children()
+        .find(|n| n.tag_name().name() == "automatic-styles")
+    {
+        for child in node.children().filter(Node::is_element) {
+            auto_styles.push_str(&content_raw[child.range()]);
+        }
+    }
+
+    let master_section = styles_doc
+        .root_element()
+        .children()
+        .find(|n| n.tag_name().name() == "master-styles")
+        .map_or("<office:master-styles/>", |n| &styles_raw[n.range()]);
+
+    let body_section = content_root
+        .children()
+        .find(|n| n.tag_name().name() == "body")
+        .map_or("<office:body><office:presentation/></office:body>", |n| {
+            &content_raw[n.range()]
+        });
+
+    let out = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document {NS}{extra_ns}{extra_attrs} office:mimetype="{mime}" office:version="1.3">{meta_section}{fonts_section}{styles_section}<office:automatic-styles>{auto_styles}</office:automatic-styles>{master_section}{body_section}</office:document>"#
+    );
+
+    ensure!(
+        out.len() <= super::MAX_XML_PART_BYTES,
+        "Flat ODF XML exceeds 6 MiB reader limit"
+    );
+    let parsed = Document::parse_with_options(
+        &out,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: super::MAX_XML_NODES as u32,
+            ..Default::default()
+        },
+    )
+    .context("generated Flat ODF XML exceeds node budget or is malformed")?;
+    for n in parsed.descendants() {
+        ensure!(n.attributes().len() <= 128, "attribute count");
+        for a in n.attributes() {
+            ensure!(a.value().len() <= 4096, "attribute length");
+        }
+        ensure!(n.ancestors().take(66).count() <= 64, "XML depth");
+    }
+    Ok(out.into_bytes())
 }

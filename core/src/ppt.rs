@@ -486,6 +486,31 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     }
 
     drop(doc);
+    let format = match parts
+        .get("[Content_Types].xml")
+        .and_then(|b| std::str::from_utf8(b).ok())
+    {
+        Some(ct)
+            if ct.contains("application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml") =>
+        {
+            DeckFormat::Pptm
+        }
+        Some(ct)
+            if ct.contains(
+                "application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml",
+            ) =>
+        {
+            DeckFormat::Ppsx
+        }
+        Some(ct)
+            if ct.contains(
+                "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml",
+            ) =>
+        {
+            DeckFormat::Potx
+        }
+        _ => DeckFormat::Pptx,
+    };
     Ok(Deck::from_source(
         external,
         hidden,
@@ -501,6 +526,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             table_styles_path,
             language,
         }),
+        Some(format),
     ))
 }
 
