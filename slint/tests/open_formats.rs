@@ -14,8 +14,11 @@ use shara2e7_slint::{
     DefaultFormat, MaktabSettings, SettingsWindow, default_format, editor, keep_default_format_in,
     launch, open_editor, open_presentation_bytes, set_default_format,
 };
-use slint::ComponentHandle;
-use std::{cell::RefCell, path::Path, rc::Rc, sync::Mutex};
+use slint::{
+    ComponentHandle, SharedString,
+    platform::{Key, WindowEvent},
+};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Mutex, time::Duration};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -190,7 +193,18 @@ fn editor_saves_exports_and_in_place_updates_odp_fodp_otp_md_svg_and_pdf() {
 
     // Choosing a render-only format (.svg) during close-save exports without discarding unsaved work
     // and resets `closing` to false so the window remains open and interactive.
-    ui.set_closing(true);
+    ui.on_ask_place(|_| true);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    let enter: SharedString = Key::Return.into();
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: enter.clone(),
+    });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: enter });
+    assert!(ui.get_closing() && ui.window().is_visible());
+
     let close_svg = dir.path().join("during_close.svg");
     ui.invoke_place_chosen(close_svg.to_str().unwrap().into(), false);
     assert!(close_svg.is_file());
