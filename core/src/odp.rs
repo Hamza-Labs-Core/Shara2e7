@@ -396,6 +396,39 @@ pub(crate) fn unpack_any(bytes: &[u8]) -> Result<Parts> {
     }
 }
 
+fn decode_bounded_binary_data(bin: N<'_>, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+    // Upper bound on base64 symbols (including up to 2 '=' padding bytes) that
+    // can decode to at most `max_decoded_bytes` raw bytes.
+    let max_b64_bytes = (max_decoded_bytes / 3).saturating_add(1).saturating_mul(4);
+    let mut b64 = Vec::new();
+    for chunk in bin
+        .descendants()
+        .filter(|n| n.is_text())
+        .filter_map(|n| n.text())
+    {
+        for byte in chunk.bytes().filter(|b| !b.is_ascii_whitespace()) {
+            ensure!(b64.len() < max_b64_bytes, "part limit");
+            b64.push(byte);
+        }
+    }
+    let pad = b64.iter().rev().take(2).take_while(|&&b| b == b'=').count();
+    let non_pad = b64.len().saturating_sub(pad);
+    let rem_bytes = match non_pad % 4 {
+        0 => 0,
+        2 => 1,
+        3 => 2,
+        _ => bail!("invalid base64 office:binary-data"),
+    };
+    let exact_decoded_len = (non_pad / 4).saturating_mul(3).saturating_add(rem_bytes);
+    ensure!(exact_decoded_len <= max_decoded_bytes, "part limit");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&b64)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&b64))
+        .context("invalid base64 office:binary-data")?;
+    ensure!(decoded.len() <= max_decoded_bytes, "part limit");
+    Ok(decoded)
+}
+
 pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
     ensure!(bytes.len() <= 6 * MIB, "XML size");
     let raw = std::str::from_utf8(bytes)?;
@@ -425,7 +458,8 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
 
     let mut patch = crate::keep::Patch::new(text);
     let mut parts = Parts::new();
-    let mut remaining = crate::USUAL.total;
+    let mut remaining = crate::edit::MAX_DECK_MEDIA_BYTES.min(crate::USUAL.total);
+    let part_cap = crate::edit::MAX_IMAGE_BYTES.min(crate::USUAL.part);
     let mut manifest_entries = String::new();
     let mut bin_idx = 0usize;
 
@@ -436,16 +470,9 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
         let Some(bin) = n.children().find(|c| c.tag() == "binary-data") else {
             continue;
         };
-        let b64: Vec<u8> = content(bin)
-            .bytes()
-            .filter(|b| !b.is_ascii_whitespace())
-            .collect();
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(&b64)
-            .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&b64))
-            .context("invalid base64 office:binary-data")?;
-        let limit = remaining.min(crate::USUAL.part);
-        ensure!(decoded.len() <= limit, "part limit");
+        ensure!(bin_idx < crate::USUAL.entries, "too many entries");
+        let limit = remaining.min(part_cap);
+        let decoded = decode_bounded_binary_data(bin, limit)?;
         remaining -= decoded.len();
 
         let (ext, media_type) = match crate::edit::ImageFormat::of(&decoded) {
@@ -1365,4 +1392,35 @@ fn geometry(n: N, b: Box2, budget: &mut Budget, truncated: &mut bool) -> Option<
         b.x - sx * x,
         b.y - sy * y,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode_xml_bin(b64_payload: &str, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+        let xml = format!(
+            r#"<office:binary-data xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0">{b64_payload}</office:binary-data>"#
+        );
+        let doc = Xml::parse(&xml)?;
+        decode_bounded_binary_data(doc.root_element(), max_decoded_bytes)
+    }
+
+    #[test]
+    fn fodp_binary_data_enforces_pre_decode_byte_budget() {
+        for cap in 0..=8 {
+            let exact: Vec<u8> = (0..cap).map(|i| (i as u8).wrapping_add(b'a')).collect();
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&exact);
+            let spaced = format!("  {encoded}\n  ");
+            assert_eq!(decode_xml_bin(&spaced, cap).unwrap(), exact);
+
+            let one_over: Vec<u8> = (0..=cap).map(|i| (i as u8).wrapping_add(b'a')).collect();
+            let over_encoded = base64::engine::general_purpose::STANDARD.encode(&one_over);
+            assert!(decode_xml_bin(&over_encoded, cap).is_err());
+        }
+
+        // Streaming check aborts well before collecting a large base64 payload.
+        let large_stream = "QUJD".repeat(2048);
+        assert!(decode_xml_bin(&large_stream, 16).is_err());
+    }
 }

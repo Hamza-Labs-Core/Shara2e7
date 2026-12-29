@@ -426,18 +426,18 @@ impl Deck {
         if index >= self.len() {
             return None;
         }
-        if let DeckSource::Markdown(src) = &self.inner.source {
-            let slide = src.rendered.slide(index)?;
-            if slide.truncated {
-                self.inner.any_truncated.store(true, Ordering::Relaxed);
-            }
-            return Some(slide);
-        }
         let mut cache = self.inner.cache.lock().unwrap_or_else(|p| p.into_inner());
         cache.look_at_fonts();
         let slide = match &self.inner.source {
             DeckSource::Static(slides) => return slides.get(index).cloned(),
-            DeckSource::Markdown(src) => return src.rendered.slide(index),
+            DeckSource::Markdown(src) => {
+                drop(cache);
+                let slide = src.rendered.slide(index)?;
+                if slide.truncated {
+                    self.inner.any_truncated.store(true, Ordering::Relaxed);
+                }
+                return Some(slide);
+            }
             DeckSource::Pptx(src) => {
                 let key = src.cache_key(index)?;
                 if let Some(hit) = cache.slides.get(&key) {

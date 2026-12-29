@@ -300,7 +300,9 @@ fn place(ui: &EditorWindow, export: bool, last: Option<PathBuf>) -> Save {
             },
         ));
     }
-    if let Some(pos) = entries.iter().position(|(ext, _)| *ext == primary_ext)
+    if let Some(pos) = entries
+        .iter()
+        .position(|(ext, _)| *ext == primary_ext.as_str())
         && pos > 0
     {
         let chosen = entries.remove(pos);

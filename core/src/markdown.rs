@@ -156,7 +156,7 @@ fn parse_frontmatter(lines: &[&str]) -> Option<Frontmatter> {
         if t.is_empty() || t.starts_with("# ") {
             return None;
         }
-        if t.starts_with('#') || line.starts_with(' ') || line.starts_with('\t') {
+        if t.starts_with('#') || line.starts_with([' ', '\t']) {
             continue;
         }
         let Some((key, _)) = t.split_once(':') else {
@@ -451,12 +451,19 @@ fn push_styled_run(
     Ok(())
 }
 
+const MAX_INLINE_DEPTH: usize = 16;
+
 fn parse_inline_into(
     s: &str,
     font_size: f32,
     style: &InlineStyle,
+    depth: usize,
     runs: &mut Vec<TextRun>,
 ) -> Result<()> {
+    if depth >= MAX_INLINE_DEPTH {
+        push_styled_run(runs, s.to_owned(), font_size, style)?;
+        return Ok(());
+    }
     let bytes = s.as_bytes();
     let mut i = 0usize;
     let mut plain = String::new();
@@ -493,25 +500,27 @@ fn parse_inline_into(
         // Backtick code span
         if ch == '`' {
             let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-            let after = i + ticks;
-            let needle = "`".repeat(ticks);
-            if let Some(rel_end) = s[after..].find(&needle) {
-                let code_end = after + rel_end;
-                let extra_after = bytes[code_end + ticks..]
-                    .iter()
-                    .take_while(|&&b| b == b'`')
-                    .count();
-                if extra_after == 0 {
-                    push_styled_run(runs, std::mem::take(&mut plain), font_size, style)?;
-                    let mut inner = s[after..code_end].to_owned();
-                    if inner.len() >= 2 && inner.starts_with(' ') && inner.ends_with(' ') {
-                        inner = inner[1..inner.len() - 1].to_owned();
+            if ticks <= 32 {
+                let after = i + ticks;
+                let needle = "`".repeat(ticks);
+                if let Some(rel_end) = s[after..].find(&needle) {
+                    let code_end = after + rel_end;
+                    let extra_after = bytes[code_end + ticks..]
+                        .iter()
+                        .take_while(|&&b| b == b'`')
+                        .count();
+                    if extra_after == 0 {
+                        push_styled_run(runs, std::mem::take(&mut plain), font_size, style)?;
+                        let mut inner = s[after..code_end].to_owned();
+                        if inner.len() >= 2 && inner.starts_with(' ') && inner.ends_with(' ') {
+                            inner = inner[1..inner.len() - 1].to_owned();
+                        }
+                        let mut code_style = style.clone();
+                        code_style.code = true;
+                        push_styled_run(runs, inner, font_size, &code_style)?;
+                        i = code_end + ticks;
+                        continue;
                     }
-                    let mut code_style = style.clone();
-                    code_style.code = true;
-                    push_styled_run(runs, inner, font_size, &code_style)?;
-                    i = code_end + ticks;
-                    continue;
                 }
             }
         }
@@ -524,7 +533,7 @@ fn parse_inline_into(
             push_styled_run(runs, std::mem::take(&mut plain), font_size, style)?;
             let mut link_style = style.clone();
             link_style.hyperlink = parse_markdown_link(url);
-            parse_inline_into(label, font_size, &link_style, runs)?;
+            parse_inline_into(label, font_size, &link_style, depth + 1, runs)?;
             i += consumed;
             continue;
         }
@@ -538,7 +547,13 @@ fn parse_inline_into(
             let mut next_style = style.clone();
             next_style.bold = true;
             next_style.italic = true;
-            parse_inline_into(&s[i + 3..i + 3 + rel_end], font_size, &next_style, runs)?;
+            parse_inline_into(
+                &s[i + 3..i + 3 + rel_end],
+                font_size,
+                &next_style,
+                depth + 1,
+                runs,
+            )?;
             i += 6 + rel_end;
             continue;
         }
@@ -565,7 +580,13 @@ fn parse_inline_into(
                 push_styled_run(runs, std::mem::take(&mut plain), font_size, style)?;
                 let mut next_style = style.clone();
                 next_style.bold = true;
-                parse_inline_into(&s[i + 2..i + 2 + rel_end], font_size, &next_style, runs)?;
+                parse_inline_into(
+                    &s[i + 2..i + 2 + rel_end],
+                    font_size,
+                    &next_style,
+                    depth + 1,
+                    runs,
+                )?;
                 i += 4 + rel_end;
                 continue;
             }
@@ -579,7 +600,13 @@ fn parse_inline_into(
             push_styled_run(runs, std::mem::take(&mut plain), font_size, style)?;
             let mut next_style = style.clone();
             next_style.strike = true;
-            parse_inline_into(&s[i + 2..i + 2 + rel_end], font_size, &next_style, runs)?;
+            parse_inline_into(
+                &s[i + 2..i + 2 + rel_end],
+                font_size,
+                &next_style,
+                depth + 1,
+                runs,
+            )?;
             i += 4 + rel_end;
             continue;
         }
@@ -606,7 +633,13 @@ fn parse_inline_into(
                 push_styled_run(runs, std::mem::take(&mut plain), font_size, style)?;
                 let mut next_style = style.clone();
                 next_style.italic = true;
-                parse_inline_into(&s[i + 1..i + 1 + rel_end], font_size, &next_style, runs)?;
+                parse_inline_into(
+                    &s[i + 1..i + 1 + rel_end],
+                    font_size,
+                    &next_style,
+                    depth + 1,
+                    runs,
+                )?;
                 i = after_idx;
                 continue;
             }
@@ -622,7 +655,8 @@ fn parse_inline_into(
 
 fn find_single_delimiter(s: &str, delim: char) -> Option<usize> {
     let mut i = 0usize;
-    while i < s.len() {
+    let max_scan = s.len().min(8192);
+    while i < max_scan {
         let ch = s[i..].chars().next()?;
         if ch == '\\' {
             i += 1 + s[i + 1..].chars().next().map_or(0, char::len_utf8);
@@ -645,10 +679,11 @@ fn match_markdown_link(s: &str) -> Option<(&str, &str, usize)> {
     if bytes.first().copied() != Some(b'[') {
         return None;
     }
+    let max_scan = s.len().min(4096);
     let mut depth = 0usize;
     let mut i = 0usize;
     let mut close_bracket = None;
-    while i < s.len() {
+    while i < max_scan {
         let ch = s[i..].chars().next()?;
         if ch == '\\' {
             i += 1 + s[i + 1..].chars().next().map_or(0, char::len_utf8);
@@ -656,6 +691,9 @@ fn match_markdown_link(s: &str) -> Option<(&str, &str, usize)> {
         }
         if ch == '[' {
             depth += 1;
+            if depth > 8 {
+                return None;
+            }
         } else if ch == ']' {
             depth = depth.saturating_sub(1);
             if depth == 0 {
@@ -672,7 +710,8 @@ fn match_markdown_link(s: &str) -> Option<(&str, &str, usize)> {
     let url_start = close_bracket + 2;
     let mut paren_depth = 1usize;
     let mut j = url_start;
-    while j < s.len() {
+    let url_max = s.len().min(url_start.saturating_add(4096));
+    while j < url_max {
         let ch = s[j..].chars().next()?;
         if ch == '\\' {
             j += 1 + s[j + 1..].chars().next().map_or(0, char::len_utf8);
@@ -680,6 +719,9 @@ fn match_markdown_link(s: &str) -> Option<(&str, &str, usize)> {
         }
         if ch == '(' {
             paren_depth += 1;
+            if paren_depth > 8 {
+                return None;
+            }
         } else if ch == ')' {
             paren_depth -= 1;
             if paren_depth == 0 {
@@ -722,7 +764,7 @@ fn build_paragraph(
         bold: base_bold,
         ..Default::default()
     };
-    parse_inline_into(text, font_size, &style, &mut runs)?;
+    parse_inline_into(text, font_size, &style, 0, &mut runs)?;
     if runs.is_empty() {
         let mut empty = TextRun::plain("", font_size);
         empty.bold = base_bold;
@@ -902,7 +944,7 @@ pub fn open_markdown_deck(bytes: &[u8]) -> Result<Deck> {
     let pad_x = (w * 0.06).round();
     let content_w = (w - 2.0 * pad_x).max(64.0);
 
-    let mut slide_id_links: Vec<(usize, u64, u64)> = Vec::new();
+    let mut has_internal_slide_links = false;
 
     for (slide_idx, slide_lines) in raw_slides.iter().enumerate() {
         if slide_idx > 0 {
@@ -1213,7 +1255,7 @@ pub fn open_markdown_deck(bytes: &[u8]) -> Result<Deck> {
                         }
                         let table_h: f32 = rows.iter().map(|r| r.height).sum();
                         let table_w: f32 = col_widths.iter().sum();
-                        let el_id = session.add_element(
+                        session.add_element(
                             slide_idx,
                             Box2::new(pad_x, cur_y, table_w, table_h),
                             ElementKind::Table {
@@ -1224,25 +1266,21 @@ pub fn open_markdown_deck(bytes: &[u8]) -> Result<Deck> {
                             },
                         )?;
                         cur_y += table_h + gap;
-                        let _ = el_id;
                     }
                 }
             }
         }
 
         // Record any internal #slide-N hyperlinks to remap from 0-based index to target slide ID
-        for el in &session.slides()[slide_idx].elements {
-            if let ElementKind::Shape { paragraphs, .. } = &el.kind {
-                for r in paragraphs.iter().flat_map(|p| &p.runs) {
-                    if let Some(Hyperlink::Slide(target_idx)) = r.hyperlink {
-                        slide_id_links.push((slide_idx, el.id, target_idx));
-                    }
-                }
-            }
+        if !has_internal_slide_links {
+            has_internal_slide_links = session.slides()[slide_idx].elements.iter().any(|el| {
+                matches!(&el.kind, ElementKind::Shape { paragraphs, .. }
+                    if paragraphs.iter().flat_map(|p| &p.runs).any(|r| matches!(r.hyperlink, Some(Hyperlink::Slide(_)))))
+            });
         }
     }
 
-    if !slide_id_links.is_empty() {
+    if has_internal_slide_links {
         let slide_ids: Vec<u64> = session.slides().iter().map(|s| s.id).collect();
         session.remap_internal_markdown_links(&slide_ids);
     }
@@ -1400,19 +1438,12 @@ fn serialize_table(
         let sample_row = rows.get(1).unwrap_or(first);
         let para = sample_row.cells.get(col).and_then(|c| c.paragraphs.first());
         let marker = match para {
-            Some(p) => {
-                let default_align = if p.rtl || rtl {
-                    TextAlign::Right
-                } else {
-                    TextAlign::Left
-                };
-                match p.align {
-                    TextAlign::Center => ":---:",
-                    TextAlign::Right if !p.rtl || default_align != TextAlign::Right => "---:",
-                    TextAlign::Left if p.rtl || rtl => ":---",
-                    _ => "---",
-                }
-            }
+            Some(p) => match p.align {
+                TextAlign::Center => ":---:",
+                TextAlign::Right if !p.rtl => "---:",
+                TextAlign::Left if p.rtl || rtl => ":---",
+                _ => "---",
+            },
             None => "---",
         };
         let _ = write!(out, " {marker} |");
@@ -1499,6 +1530,9 @@ pub fn write_markdown_deck(session: &DeckSession) -> Result<Vec<u8>> {
                     for p in paragraphs {
                         let rendered = serialize_runs(&p.runs, session, slide_idx, false, false);
                         if p.list.shows() {
+                            if !lines.is_empty() && !prev_was_list {
+                                lines.push(String::new());
+                            }
                             let lvl = usize::from(p.list.level()).min(8);
                             for higher in &mut counters[lvl + 1..] {
                                 *higher = 1;

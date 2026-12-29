@@ -998,7 +998,6 @@ mod tests {
 
     #[test]
     fn cli_new_info_extract_notes_and_export_support_all_open_formats_svg_and_pdf() {
-        use shara2e7_core::DeckFormat;
         use shara2e7_slint::{DefaultFormat, set_default_format};
 
         shara2e7_slint::document_fonts().unwrap();

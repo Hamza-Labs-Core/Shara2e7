@@ -76,34 +76,43 @@ struct FormatPref {
     memory: DefaultFormat,
 }
 
-static FORMAT_PREF: LazyLock<Mutex<FormatPref>> =
-    LazyLock::new(|| Mutex::new(FormatPref::default()));
-
-fn default_format_file(custom_dir: &Option<Option<PathBuf>>) -> Option<PathBuf> {
-    match custom_dir {
-        Some(Some(dir)) => Some(dir.join("default-format")),
-        Some(None) => None,
-        None => {
-            if cfg!(any(test, feature = "test-settings")) {
-                None
-            } else {
-                launch::data_folder().map(|dir| dir.join("default-format"))
+impl FormatPref {
+    fn file(&self) -> Option<PathBuf> {
+        match &self.custom_dir {
+            Some(Some(dir)) => Some(dir.join("default-format")),
+            Some(None) => None,
+            None => {
+                if cfg!(any(test, feature = "test-settings")) {
+                    None
+                } else {
+                    launch::data_folder().map(|dir| dir.join("default-format"))
+                }
             }
         }
     }
 }
 
+static FORMAT_PREF: LazyLock<Mutex<FormatPref>> =
+    LazyLock::new(|| Mutex::new(FormatPref::default()));
+
 /// Configure where the Default Presentation Format preference is persisted
 /// (`None` keeps the preference in memory).
 pub fn keep_default_format_in(folder: Option<PathBuf>) {
+    let mut synced = None;
     if let Ok(mut pref) = FORMAT_PREF.lock() {
         pref.custom_dir = Some(folder);
-        if let Some(file) = default_format_file(&pref.custom_dir)
+        if let Some(file) = pref.file()
             && let Ok(text) = std::fs::read_to_string(file)
             && let Some(parsed) = DefaultFormat::parse(&text)
         {
             pref.memory = parsed;
         }
+        synced = Some(pref.memory);
+    }
+    if let Some(fmt) = synced
+        && let Some(window) = settings::window::<SettingsWindow>()
+    {
+        window.set_default_format(fmt.index());
     }
 }
 
@@ -112,7 +121,7 @@ pub fn default_format() -> DefaultFormat {
     let Ok(mut pref) = FORMAT_PREF.lock() else {
         return DefaultFormat::Pptx;
     };
-    if let Some(file) = default_format_file(&pref.custom_dir)
+    if let Some(file) = pref.file()
         && let Ok(text) = std::fs::read_to_string(file)
         && let Some(parsed) = DefaultFormat::parse(&text)
     {
@@ -123,20 +132,22 @@ pub fn default_format() -> DefaultFormat {
 
 /// Update and persist the Default Presentation Format preference.
 pub fn set_default_format(format: DefaultFormat) {
-    let Ok(mut pref) = FORMAT_PREF.lock() else {
-        return;
-    };
-    pref.memory = format;
-    if let Some(file) = default_format_file(&pref.custom_dir) {
-        if let Some(parent) = file.parent() {
-            let _ = std::fs::create_dir_all(parent);
+    if let Ok(mut pref) = FORMAT_PREF.lock() {
+        pref.memory = format;
+        if let Some(file) = pref.file() {
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let payload = format!("{}\n", format.extension());
+            let _ = shara2e7_core::write::replace_file(
+                payload.as_bytes(),
+                &file,
+                Duration::from_millis(100),
+            );
         }
-        let payload = format!("{}\n", format.extension());
-        let _ = shara2e7_core::write::replace_file(
-            payload.as_bytes(),
-            &file,
-            Duration::from_millis(100),
-        );
+    }
+    if let Some(window) = settings::window::<SettingsWindow>() {
+        window.set_default_format(format.index());
     }
 }
 
