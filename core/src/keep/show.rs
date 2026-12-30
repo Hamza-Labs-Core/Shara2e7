@@ -445,6 +445,20 @@ impl Effect {
         let present = |id| slide.elements.iter().any(|el| el.id == id);
         present(self.target) && self.trigger.is_none_or(present)
     }
+
+    fn remap(&mut self, ids: &HashMap<u64, u64>) -> bool {
+        let Some(id) = ids.get(&self.target) else {
+            return false;
+        };
+        self.target = *id;
+        if let Some(trigger) = &mut self.trigger {
+            let Some(mapped) = ids.get(trigger) else {
+                return false;
+            };
+            *trigger = *mapped;
+        }
+        true
+    }
 }
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Motion {
@@ -483,19 +497,7 @@ impl Motion {
         self.remap(&ids);
     }
     pub(crate) fn remap(&mut self, ids: &HashMap<u64, u64>) {
-        self.effects.retain_mut(|e| {
-            let Some(id) = ids.get(&e.target) else {
-                return false;
-            };
-            e.target = *id;
-            if let Some(trigger) = &mut e.trigger {
-                let Some(mapped) = ids.get(trigger) else {
-                    return false;
-                };
-                *trigger = *mapped;
-            }
-            true
-        });
+        self.effects.retain_mut(|e| e.remap(ids));
         self.zooms.retain_mut(|z| {
             let Some(id) = ids.get(&z.object) else {
                 return false;
@@ -567,6 +569,17 @@ fn read_motion(root: N) -> Motion {
     let Some(timing) = root.descendants().find(|n| n.tag() == "timing") else {
         return out;
     };
+    out.effects = read_effects(timing, &mut out.hidden_posters)
+        .into_iter()
+        .map(|(effect, _)| effect)
+        .collect();
+    out
+}
+
+/// Keep the owning XML node with each effect through deduplication and pane
+/// ordering. Multiple effects can have the same shape and even the same preset.
+fn read_effects<'a>(timing: N<'a>, hidden_posters: &mut Vec<u64>) -> Vec<(Effect, N<'a>)> {
+    let mut effects = Vec::new();
     let mut last = None;
     let builds: HashMap<_, _> = timing
         .child("bldLst")
@@ -584,7 +597,7 @@ fn read_motion(root: N) -> Motion {
             if matches!(node.a("showWhenStopped"), "0" | "false")
                 && let Ok(id) = target.a("spid").parse()
             {
-                out.hidden_posters.push(id);
+                hidden_posters.push(id);
             }
             continue;
         }
@@ -708,21 +721,21 @@ fn read_motion(root: N) -> Motion {
             }
         }
         order.push(group.parse::<usize>().ok());
-        out.effects.push(effect);
-        if out.effects.len() == 1024 {
+        effects.push((effect, node));
+        if effects.len() == 1024 {
             break;
         }
     }
     // Interactive sequences live outside mainSeq. Our group numbers retain
     // the pane order across that split without reordering foreign builds.
     if order.iter().all(Option::is_some) && order.contains(&Some(0)) {
-        let mut indexed: Vec<_> = order.into_iter().zip(out.effects.iter().cloned()).collect();
+        let mut indexed: Vec<_> = order.into_iter().zip(effects.iter()).collect();
         indexed.sort_by_key(|(g, _)| *g);
         if indexed.iter().enumerate().all(|(i, (g, _))| *g == Some(i)) {
-            out.effects = indexed.into_iter().map(|(_, e)| e).collect();
+            return indexed.into_iter().map(|(_, e)| e.clone()).collect();
         }
     }
-    out
+    effects
 }
 
 pub(super) fn transition_xml(slide: &EditableSlide) -> String {
@@ -954,12 +967,21 @@ pub(super) fn effects_xml(slide: &EditableSlide, numbers: &HashMap<u64, String>)
         r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>{body}</p:childTnLst></p:cTn></p:par></p:tnLst>{builds}</p:timing>"#
     )
 }
+
+/// Only replacement of an existing tree risks losing imported animations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TimingChange {
+    Kept,
+    Added,
+    Rebuilt,
+}
+
 pub(super) fn patch_motion(
     patch: &mut Patch,
     root: N,
     slide: &EditableSlide,
     numbers: &HashMap<u64, String>,
-) {
+) -> TimingChange {
     if slide.motion.changed_transition {
         let xml = transition_xml(slide);
         let mut nodes = transitions(root).peekable();
@@ -1018,21 +1040,42 @@ pub(super) fn patch_motion(
         }
     }
     if slide.motion.changed_effects {
-        let xml = effects_xml(slide, numbers);
-        let mut found = false;
-        for n in root
-            .children()
-            .filter(|n| n.tag() != "cSld")
-            .flat_map(|n| n.descendants())
-            .filter(|n| n.tag() == "timing")
-        {
-            found = true;
-            patch.replace(n.range(), xml.clone());
+        let timings: Vec<_> = super::timing::trees(root).collect();
+        let ids: HashMap<u64, u64> = slide
+            .elements
+            .iter()
+            .filter_map(|el| {
+                let number = numbers
+                    .get(&el.id)
+                    .or_else(|| el.origin.get().map(|o| &o.number))?;
+                Some((number.parse().ok()?, el.id))
+            })
+            .collect();
+        let preserved = timings.iter().all(|&timing| {
+            let mut original = read_effects(timing, &mut Vec::new());
+            original.retain_mut(|(e, _)| e.remap(&ids));
+            super::timing::retime(patch, original, &slide.motion.effects)
+        });
+        crate::diagnostics::Event::TimingEdit {
+            trees: timings.len(),
+            effects: slide.motion.effects.len(),
+            rebuilt: !preserved,
         }
-        if !found {
-            patch.insert(root, &["extLst"], &xml);
+        .record();
+        if timings.is_empty() {
+            patch.insert(root, &["extLst"], &effects_xml(slide, numbers));
+            return TimingChange::Added;
         }
-    } else if slide.motion.mirrored_paths {
+        if !preserved {
+            // Whole-tree replacements supersede any proposed attribute edits.
+            let xml = effects_xml(slide, numbers);
+            for timing in timings {
+                patch.replace(timing.range(), xml.clone());
+            }
+            return TimingChange::Rebuilt;
+        }
+    }
+    if slide.motion.mirrored_paths {
         // Preserve the imported timing tree, with its unsupported effects.
         for n in root.descendants().filter(|n| n.tag() == "animMotion") {
             if let Some(path) = Effect::mirrored(plain(n, "path")) {
@@ -1045,4 +1088,5 @@ pub(super) fn patch_motion(
             }
         }
     }
+    TimingChange::Kept
 }

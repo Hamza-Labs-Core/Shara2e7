@@ -200,6 +200,14 @@ pub(crate) fn lost(session: &DeckSession) -> Vec<Lost> {
     // What comes from another presentation leaves things behind there.
     let foreign = || sources().any(|(deck, _)| base.map(Deck::key) != Some(deck.key()));
     let at_risk = || {
+        // A rewrite may discard timing extensions even without a shape target.
+        if session
+            .slides()
+            .iter()
+            .any(|s| s.motion.changed_effects && s.origin.get().is_some())
+        {
+            return true;
+        }
         let paths: HashSet<&str> = sources().map(|(_, path)| path).collect();
         base.and_then(Deck::parts).is_some_and(|parts| {
             let mut slides = paths.into_iter().filter_map(|path| parts.get(path));

@@ -3,7 +3,11 @@
 //! can't be told apart from other text after an edit is taken away and named,
 //! so that nothing else moves in its place.
 use super::{package::plain, patch::Patch};
-use crate::{Element, N, edit::TextParagraph, loss::LossKind};
+use crate::{
+    Element, N,
+    edit::{Effect, TextParagraph},
+    loss::LossKind,
+};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 
@@ -96,15 +100,101 @@ pub(super) fn animated(slide: N, ids: &HashMap<&str, String>) -> bool {
     animation_targets(slide).any(|n| ids.contains_key(plain(n, "spid")))
 }
 
-pub(super) fn animation_targets<'a>(slide: N<'a>) -> impl Iterator<Item = N<'a>> {
+/// Includes both Choice and Fallback in alternate content.
+pub(super) fn trees<'a>(slide: N<'a>) -> impl Iterator<Item = N<'a>> {
     slide
         .children()
         .filter(|n| n.tag() != "cSld")
         .flat_map(|n| n.descendants())
         .filter(|n| n.tag() == "timing")
+}
+
+pub(super) fn animation_targets<'a>(slide: N<'a>) -> impl Iterator<Item = N<'a>> {
+    trees(slide)
         .flat_map(|n| n.descendants())
         .filter(is_target)
         .filter(|n| !n.ancestors().any(|n| n.tag() == "cond"))
+}
+
+/// Patch only the attributes that the pane changed. Leave all other steps,
+/// including unmodelled behaviors and trigger conditions, byte-for-byte intact.
+/// A structural edit needs a new sequence and must be reported to the user.
+pub(super) fn retime(patch: &mut Patch, original: Vec<(Effect, N)>, edited: &[Effect]) -> bool {
+    if original.len() != edited.len() {
+        return false;
+    }
+    let mut owners = HashSet::new();
+    let mut shared: HashSet<_> = original
+        .iter()
+        .filter_map(|(_, node)| (!owners.insert(*node)).then_some(*node))
+        .collect();
+    // The outer effect reads durations from its entire subtree, so editing
+    // either owner of overlapping subtrees can change the other effect.
+    for &node in &owners {
+        for ancestor in node.ancestors().skip(1) {
+            if owners.contains(&ancestor) {
+                shared.insert(node);
+                shared.insert(ancestor);
+            }
+        }
+    }
+    for ((mut old, node), new) in original.into_iter().zip(edited) {
+        if old == *new {
+            continue;
+        }
+        // A shared owner can stay intact, but retiming it would also change
+        // another target's effect.
+        if shared.contains(&node) {
+            return false;
+        }
+        if old.delay != new.delay {
+            let cond = node.child("stCondLst").child("cond");
+            if !cond.is_element()
+                || cond
+                    .attribute("delay")
+                    .is_some_and(|v| v.parse::<u32>().is_err())
+            {
+                return false;
+            }
+            patch.attr(cond, "delay", Some(&new.delay.to_string()));
+            old.delay = new.delay;
+        }
+        if old.ms != new.ms {
+            // Import reads the longest duration. PowerPoint often puts a
+            // one-millisecond visibility step beside the actual Fade.
+            let mut changed = false;
+            for tn in node.descendants().take(128).filter(|n| n.tag() == "cTn") {
+                let Ok(duration) = plain(tn, "dur").parse::<u32>() else {
+                    continue;
+                };
+                if duration != old.ms && duration <= new.ms {
+                    continue;
+                }
+                // A nested sequence or a competing duration cannot safely be
+                // retimed by changing this one clock.
+                let direct_behavior = tn == node
+                    || (tn.parent().is_some_and(|p| p.tag() == "cBhvr")
+                        && !tn
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|a| *a != node)
+                            .any(|a| matches!(a.tag(), "cTn" | "par" | "seq" | "excl")));
+                if duration != old.ms || !direct_behavior {
+                    return false;
+                }
+                patch.attr(tn, "dur", Some(&new.ms.to_string()));
+                changed = true;
+            }
+            if !changed {
+                return false;
+            }
+            old.ms = new.ms;
+        }
+        if old != *new {
+            return false;
+        }
+    }
+    true
 }
 
 enum Fate {
@@ -124,6 +214,7 @@ pub(super) fn fit(
     root: N,
     moved: &HashMap<String, Moved>,
     apart: &HashSet<String>,
+    retimed: bool,
     patch: &mut Patch,
 ) -> Vec<(LossKind, String)> {
     let shapes: HashSet<&str> = root
@@ -133,13 +224,7 @@ pub(super) fn fit(
         .map(|n| plain(n, "id"))
         .collect();
     let mut lost = vec![];
-    // Newer effects are in a block with a version for older apps.
-    let timings = root
-        .children()
-        .filter(|n| n.tag() != "cSld")
-        .flat_map(|n| n.descendants())
-        .filter(|n| n.tag() == "timing");
-    for timing in timings {
+    for timing in trees(root) {
         let mut gone = HashSet::new();
         for target in timing.descendants().filter(is_target) {
             let id = plain(target, "spid");
@@ -203,6 +288,9 @@ pub(super) fn fit(
             gone.extend(wait.descendants().filter(is_target));
         }
         if !gone.is_empty() {
+            if retimed {
+                lost.push((LossKind::Animations, "pruned timing".into()));
+            }
             prune(timing, &gone, &shapes, patch);
         }
     }

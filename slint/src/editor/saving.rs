@@ -2,6 +2,7 @@
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
 use crate::store::{Stop, replace};
+use shara2e7_core::loss::{Loss, LossKind};
 use shara2e7_core::write::{
     OdpFormat, PowerPointFormat, patch_powerpoint, write_bytes_atomic, write_markdown_deck,
     write_odp_format_bytes, write_powerpoint_bytes,
@@ -168,13 +169,20 @@ impl State {
     }
 
     fn odp_losses(&self, rtl: bool) -> String {
-        if self.source.as_deref().is_some_and(odp)
-            && self.document.input().is_some()
-            && self.deck.slides().iter().all(|slide| {
+        let slides = self.deck.slides();
+        let animated = slides
+            .iter()
+            .filter(|s| s.motion.effects.iter().any(|e| e.on_slide(s)))
+            .count();
+        let original = self.source.as_deref().is_some_and(odp) && self.document.input().is_some();
+        if animated == 0
+            && original
+            && slides.iter().all(|slide| {
                 self.baseline.iter().any(|before| {
                     before.id == slide.id
                         && before.elements == slide.elements
                         && before.fade == slide.fade
+                        && before.motion == slide.motion
                         && before.advance_ms == slide.advance_ms
                         && before.recording == slide.recording
                 })
@@ -184,15 +192,23 @@ impl State {
         }
         let mut warnings = Vec::new();
         let mut add = |en, ar| warnings.push(if rtl { ar } else { en });
+        if animated > 0 {
+            shara2e7_core::diagnostics::Event::AnimationWarning {
+                odp: true,
+                kept: original,
+                slides: animated,
+            }
+            .record();
+            add("• Object animations", "• حركات الكائنات");
+        }
         if self
             .deck
             .losses()
             .iter()
-            .any(|loss| loss.kind == shara2e7_core::loss::LossKind::Macros)
+            .any(|loss| loss.kind == LossKind::Macros)
         {
             add("• Macros", "• وحدات الماكرو");
         }
-        let slides = self.deck.slides();
         let elements = || slides.iter().flat_map(|s| &s.elements);
         if slides.iter().any(|s| s.is_kept()) || self.source.as_deref().is_some_and(|p| !odp(p)) {
             add(
@@ -251,19 +267,53 @@ impl State {
 
     /// What the file loses when it is written again from the slides, one kind
     /// a line.
-    fn losses(&self, rtl: bool, pptm: bool) -> String {
+    fn losses(&self, rtl: bool, pptm: bool, kept: impl FnOnce() -> bool) -> String {
         let mut losses = self.deck.losses();
         if pptm {
-            losses.retain(|loss| loss.kind != shara2e7_core::loss::LossKind::Macros);
+            losses.retain(|loss| loss.kind != LossKind::Macros);
         }
         for &kind in self.missing() {
             if losses.iter().all(|loss| loss.kind != kind) {
                 let slides = vec![];
-                losses.push(shara2e7_core::loss::Loss { kind, slides });
+                losses.push(Loss { kind, slides });
             }
         }
-        shara2e7_core::loss::message(&losses, self.deck.slide_count(), rtl)
+        if losses.is_empty() {
+            return String::new();
+        }
+        powerpoint_warning(losses, self.deck.slide_count(), rtl, kept())
     }
+}
+
+fn powerpoint_warning(mut losses: Vec<Loss>, total: usize, rtl: bool, kept: bool) -> String {
+    let timing = |loss: &Loss| matches!(loss.kind, LossKind::Animations | LossKind::TextAnimations);
+    if kept {
+        // Retaining the package does not cancel a reported timing loss.
+        losses.retain(timing);
+    }
+    if losses.iter().any(timing) {
+        shara2e7_core::diagnostics::Event::AnimationWarning {
+            odp: false,
+            kept,
+            slides: total,
+        }
+        .record();
+    }
+    losses
+        .iter()
+        .map(|loss| {
+            let mut line = shara2e7_core::loss::message(std::slice::from_ref(loss), total, rtl);
+            if loss.kind == LossKind::Animations {
+                line.push_str(if rtl {
+                    " (بما فيها التوقيتات والمشغّلات المستوردة)"
+                } else {
+                    " (including imported timing and triggers)"
+                });
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Option<PathBuf>) {
@@ -308,10 +358,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
         };
         let mut loss = if is_odf {
             s.odp_losses(rtl)
-        } else if is_md || kept {
+        } else if is_md {
             String::new()
         } else {
-            s.losses(rtl, pptm)
+            s.losses(rtl, pptm, || kept)
         };
         if !loss.is_empty() {
             loss.insert_str(
@@ -377,11 +427,10 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {
         let s = shared.borrow();
-        let losses = s.losses(rtl, false);
-        if losses.is_empty() || s.kept(PowerPointFormat::Presentation).is_some() {
-            return Default::default();
-        }
-        losses.into()
+        s.losses(rtl, false, || {
+            s.kept(PowerPointFormat::Presentation).is_some()
+        })
+        .into()
     });
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -536,6 +585,19 @@ fn recovered_failed(opening: bool, rtl: bool) -> &'static str {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn keeping_the_package_never_hides_a_timing_loss() {
+        for (rtl, label) in [(false, "Animations"), (true, "الحركات")] {
+            let losses = [LossKind::Design, LossKind::Animations].map(|kind| Loss {
+                kind,
+                slides: vec![1],
+            });
+            let warning = powerpoint_warning(losses.to_vec(), 1, rtl, true);
+            assert!(warning.contains(label));
+            assert_eq!(warning.lines().count(), 1);
+        }
+    }
 
     #[test]
     fn save_as_explains_system_errors_in_both_languages() {
