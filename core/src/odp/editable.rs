@@ -170,7 +170,7 @@ impl<'a> Styles<'a> {
                     .ancestors()
                     .take_while(|a| *a != p)
                     .find(|a| a.tag() == "a")
-                    .and_then(|a| odp_link(a));
+                    .and_then(|a| crate::edit::Hyperlink::external(a.a("href")).ok());
                 if parent.tag() == "page-number" {
                     run.origin = run.origin.with_field("slidenum");
                 }

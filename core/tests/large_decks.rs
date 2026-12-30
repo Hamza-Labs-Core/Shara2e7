@@ -7,7 +7,7 @@ use shara2e7_core::{
     Box2,
     edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextParagraph},
     open,
-    write::{write_odp_bytes, write_pptx_bytes},
+    write::{write_fodp_bytes, write_odp_bytes, write_pptx_bytes},
 };
 use std::collections::BTreeMap;
 
@@ -20,6 +20,10 @@ mod samples;
 const MOST: usize = 2048;
 /// A large deck that people do have.
 const MANY: usize = 1050;
+/// One with a table on each slide.
+const TABLES: usize = 1000;
+
+const NAMES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink""#;
 
 fn blank() -> DeckSession {
     #[cfg(not(feature = "bundled-fonts"))]
@@ -40,7 +44,6 @@ fn pptx(count: usize) -> Parts {
 
 fn odp(count: usize) -> Vec<u8> {
     blank();
-    let names = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink""#;
     let mut styles = String::new();
     let mut pages = String::new();
     for i in 0..count {
@@ -50,15 +53,38 @@ fn odp(count: usize) -> Vec<u8> {
             i + 1
         );
         pages += &format!(
-            r#"<draw:page draw:name="page{i}" draw:master-page-name="Default"><draw:rect draw:name="Box{i}" draw:style-name="gr{i}" svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="3cm"><text:p>Item {i}</text:p></draw:rect><draw:a xlink:type="simple" xlink:href="#page{}"><draw:rect draw:name="Next{i}" draw:style-name="gr{i}" svg:x="1cm" svg:y="6cm" svg:width="4cm" svg:height="2cm"/></draw:a></draw:page>"#,
+            r##"<draw:page draw:name="page{i}" draw:master-page-name="Default"><draw:rect draw:name="Box{i}" draw:style-name="gr{i}" svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="3cm"><text:p>Item {i}</text:p></draw:rect><draw:a xlink:type="simple" xlink:href="#page{}"><draw:rect draw:name="Next{i}" draw:style-name="gr{i}" svg:x="1cm" svg:y="6cm" svg:width="4cm" svg:height="2cm"/></draw:a></draw:page>"##,
             (i + 1) % count
         );
     }
+    packed(&styles, &pages)
+}
+
+/// Pages with so many cells that together they are over 100,000 nodes of XML.
+fn tables(count: usize) -> Vec<u8> {
+    blank();
+    let cell = "<table:table-cell><text:p><text:span>7</text:span></text:p></table:table-cell>";
+    let row = format!("<table:table-row>{}</table:table-row>", cell.repeat(5));
+    let table = format!(
+        r#"<table:table><table:table-column table:number-columns-repeated="5"/>{}</table:table>"#,
+        row.repeat(5)
+    );
+    let pages: String = (0..count)
+        .map(|i| {
+            format!(
+                r#"<draw:page draw:name="page{i}" draw:master-page-name="Default"><draw:rect svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="2cm"><text:p>Item {i}</text:p></draw:rect><draw:frame svg:x="1cm" svg:y="4cm" svg:width="20cm" svg:height="8cm">{table}</draw:frame></draw:page>"#
+            )
+        })
+        .collect();
+    packed("", &pages)
+}
+
+fn packed(styles: &str, pages: &str) -> Vec<u8> {
     let content = format!(
-        r#"<office:document-content {names} office:version="1.3"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:presentation>{pages}</office:presentation></office:body></office:document-content>"#
+        r#"<office:document-content {NAMES} office:version="1.3"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:presentation>{pages}</office:presentation></office:body></office:document-content>"#
     );
     let styles = format!(
-        r#"<office:document-styles {names} office:version="1.3"><office:styles/><office:automatic-styles><style:page-layout style:name="L"><style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="L"/></office:master-styles></office:document-styles>"#
+        r#"<office:document-styles {NAMES} office:version="1.3"><office:styles/><office:automatic-styles><style:page-layout style:name="L"><style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="L"/></office:master-styles></office:document-styles>"#
     );
     zip_up(&BTreeMap::from([
         (
@@ -209,4 +235,45 @@ fn an_opendocument_file_with_over_1000_slides_is_edited_and_saved() {
         assert_eq!(after.matches(page).count(), 1, "page {i}");
     }
     rearranged(&import(&bytes), MANY);
+}
+
+/// All slides of an OpenDocument file are in one XML part, so that part can hold more
+/// than the one of a PowerPoint slide.
+#[test]
+fn an_opendocument_file_with_1000_tables_is_edited_and_saved() {
+    let original = tables(TABLES);
+    let mut s = import(&original);
+    let baseline = s.slides().to_vec();
+    rearrange(&mut s);
+    let bytes =
+        write_odp_bytes(&s, Some((&original, &baseline))).unwrap_or_else(|e| panic!("{e:#}"));
+    let again = import(&bytes);
+    rearranged(&again, TABLES);
+    let grid = again.slides()[600]
+        .elements
+        .iter()
+        .find_map(|el| match &el.kind {
+            ElementKind::Table { rows, .. } => Some((rows.len(), rows[0].cells.len())),
+            _ => None,
+        });
+    assert_eq!(grid, Some((5, 5)));
+    let flat =
+        write_fodp_bytes(&s, Some((&original, &baseline))).unwrap_or_else(|e| panic!("{e:#}"));
+    let flat = open(&flat).unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(flat.len(), TABLES + 1);
+    assert!(!flat.slide(TABLES).unwrap().truncated);
+}
+
+/// One slide still holds no more than any other part.
+#[test]
+fn an_opendocument_slide_with_too_much_xml_is_refused() {
+    blank();
+    let page = |spaces: usize| {
+        format!(
+            r#"<draw:page draw:name="page1" draw:master-page-name="Default"><draw:rect svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="3cm"><text:p>{}</text:p></draw:rect></draw:page>"#,
+            "<text:s/>".repeat(spaces)
+        )
+    };
+    assert!(open(&packed("", &page(100))).is_ok());
+    assert!(open(&packed("", &page(100_000))).is_err());
 }

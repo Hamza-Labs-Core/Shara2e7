@@ -3,8 +3,10 @@
 //! asks before anything is lost, and offers what an interrupted save left.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use maktab_kit::store;
-use shara2e7_core::edit::{Crop, DeckSession, ElementKind, SlideAspect};
-use shara2e7_core::write::write_pptx_bytes;
+use shara2e7_core::edit::{
+    Crop, DeckSession, ElementKind, SlideAspect, SlideLayoutKind, media::Clip,
+};
+use shara2e7_core::write::{write_odp_bytes, write_pptx_bytes};
 use shara2e7_slint::{Command, EditorWindow, Geometry, import_deck, open_file};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, SharedString};
@@ -738,6 +740,13 @@ fn an_animation_alone_requires_consent_before_odp_save() {
     ui.hide().unwrap();
 }
 
+/// A flat OpenDocument file with one slide.
+fn flat(objects: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:vendor="urn:example:vendor" office:mimetype="application/vnd.oasis.opendocument.presentation" office:version="1.3"><office:automatic-styles><style:page-layout style:name="L"><style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/></style:page-layout><style:style style:name="box" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#336699" draw:stroke="none"/></style:style><style:style style:name="tie" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#112233" svg:stroke-width="0.1cm"/></style:style></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="L"/></office:master-styles><office:body><office:presentation><draw:page draw:name="page1" draw:master-page-name="Default">{objects}</draw:page></office:presentation></office:body></office:document>"##
+    )
+}
+
 /// Objects that are written back as they were are no loss, and need no answer.
 fn odf_objects_that_stay_are_not_named_as_losses() {
     let dir = tempfile::tempdir().unwrap();
@@ -750,9 +759,7 @@ fn odf_objects_that_stay_are_not_named_as_losses() {
         )
     };
     let (alpha, beta) = (shape("Alpha", 1), shape("Beta", 13));
-    let original = format!(
-        r##"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:vendor="urn:example:vendor" office:mimetype="application/vnd.oasis.opendocument.presentation" office:version="1.3"><office:automatic-styles><style:page-layout style:name="L"><style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/></style:page-layout><style:style style:name="box" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#336699" draw:stroke="none"/></style:style><style:style style:name="tie" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#112233" svg:stroke-width="0.1cm"/></style:style></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="L"/></office:master-styles><office:body><office:presentation><draw:page draw:name="page1" draw:master-page-name="Default">{alpha}{line}{ink}{beta}</draw:page></office:presentation></office:body></office:document>"##
-    );
+    let original = flat(&[&alpha[..], line, ink, &beta].concat());
     std::fs::write(&path, &original).unwrap();
     let ui = open(&path);
     settled(&ui);
@@ -785,32 +792,149 @@ fn odf_objects_that_stay_are_not_named_as_losses() {
     ui.hide().unwrap();
 }
 
-/// SmartArt nobody touched is kept without a word. Without it, the file has
-/// lost something no undo brings back after closing, so the save says so.
-fn a_deleted_diagram_is_named_and_a_kept_one_is_not() {
+/// The editor has only a picture of a drawing that it has no tools for. The file has the
+/// drawing itself until somebody changes it, and the save says so before that.
+fn a_drawing_shown_as_a_picture_is_named_before_it_becomes_one() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("diagram.pptx");
-    let frame = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="77" name="Team"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><a:relIds/></a:graphicData></a:graphic></p:graphicFrame>"#;
-    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
-    let slide = "ppt/slides/slide1.xml";
-    let mut zip = zip::ZipArchive::new(Cursor::new(write_pptx_bytes(&blank).unwrap())).unwrap();
+    let path = dir.path().join("ring.fodp");
+    let part = |tag: &str, x: i32| {
+        format!(
+            r#"<draw:{tag} draw:style-name="box" svg:x="{x}cm" svg:y="2cm" svg:width="4cm" svg:height="2cm"/>"#
+        )
+    };
+    let original = flat(&format!(
+        r#"<draw:g draw:name="Ring">{}{}</draw:g>"#,
+        part("rect", 2),
+        part("ellipse", 8)
+    ));
+    std::fs::write(&path, &original).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let labels = [(false, "shows only as pictures"), (true, "إلا كصور")];
+    let named = || {
+        labels.map(|(rtl, label)| {
+            ["copy.odp", "copy.otp", "copy.fodp"]
+                .map(|name| ui.invoke_odp_losses(name.into(), rtl).contains(label))
+        })
+    };
+    assert_eq!(named(), [[false; 3]; 2]);
+    assert!(ui.invoke_select_next(false));
+    ui.invoke_draft(Geometry::Left, "40".into());
+    assert!(ui.invoke_flush());
+    assert_eq!(named(), [[true; 3]; 2]);
+    for (rtl, label) in labels {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_save_current(false);
+        assert!(ui.get_save_warning().contains(label));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(ui.get_dirty());
+        ui.set_save_warning(Default::default());
+    }
+    ui.set_ui_rtl(false);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(named(), [[false; 3]; 2]);
+    ui.invoke_action(Command::RemoveElement);
+    assert_eq!(named(), [[true; 3]; 2]);
+    ui.hide().unwrap();
+}
+
+/// A flat file has no parts for sound and video, and the save says so.
+fn clips_are_named_before_a_flat_file_leaves_them_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sound.odp");
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let clip = Clip::new("wav", b"a short sound".to_vec().into()).unwrap();
+    let poster = clip.icon().unwrap();
+    deck.insert_clip(0, clip, poster, "Sound".into()).unwrap();
+    std::fs::write(&path, write_odp_bytes(&deck, None).unwrap()).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let labels = [
+        (false, "Embedded audio and video clips"),
+        (true, "مقاطع الصوت والفيديو المضمّنة"),
+    ];
+    for (rtl, label) in labels {
+        let warning = |name: &str| ui.invoke_odp_losses(name.into(), rtl);
+        assert!(warning("copy.fodp").contains(label));
+        assert_eq!(warning("copy.odp"), "");
+        assert_eq!(warning("copy.otp"), "");
+    }
+    // Without the clip there is nothing to say about it.
+    assert!(ui.invoke_select_next(false));
+    ui.invoke_action(Command::RemoveElement);
+    for (rtl, label) in labels {
+        let warning = ui.invoke_odp_losses("copy.fodp".into(), rtl);
+        assert!(!warning.contains(label), "{warning}");
+    }
+    ui.hide().unwrap();
+}
+
+const DIAGRAM: &str = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="77" name="Team"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><a:relIds/></a:graphicData></a:graphic></p:graphicFrame>"#;
+
+/// Slides with SmartArt on each.
+fn diagrams(slides: usize) -> Vec<u8> {
+    let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    for _ in 1..slides {
+        deck.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+    }
+    let mut zip = zip::ZipArchive::new(Cursor::new(write_pptx_bytes(&deck).unwrap())).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(vec![]));
+    let mut found = 0;
     for i in 0..zip.len() {
         let mut part = zip.by_index(i).unwrap();
         let name = part.name().unwrap().into_owned();
         let mut data = vec![];
         part.read_to_end(&mut data).unwrap();
-        if name == slide {
+        if name.starts_with("ppt/slides/slide") {
             let xml = String::from_utf8(data).unwrap();
-            let new = xml.replacen("</p:spTree>", &format!("{frame}</p:spTree>"), 1);
+            let new = xml.replacen("</p:spTree>", &format!("{DIAGRAM}</p:spTree>"), 1);
             assert_ne!(xml, new);
             data = new.into_bytes();
+            found += 1;
         }
         out.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
         out.write_all(&data).unwrap();
     }
-    std::fs::write(&path, out.finish().unwrap().into_inner()).unwrap();
+    assert_eq!(found, slides);
+    out.finish().unwrap().into_inner()
+}
+
+/// A copy of one diagram does not make up for another one that is gone.
+fn a_copied_diagram_does_not_hide_a_deleted_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagrams.pptx");
+    std::fs::write(&path, diagrams(2)).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    let named = || [false, true].map(|rtl| ui.invoke_save_losses(rtl).contains("SmartArt"));
+    assert_eq!(named(), [false; 2]);
+    assert!(ui.invoke_select_next(false));
+    ui.invoke_action(Command::RemoveElement);
+    assert_eq!(named(), [true; 2]);
+    ui.invoke_navigate(1);
+    ui.invoke_action(Command::Duplicate);
+    assert_eq!(ui.get_count(), 3);
+    assert_eq!(named(), [true; 2]);
+    ui.invoke_save_current(false);
+    assert!(ui.get_save_warning().contains("SmartArt"));
+    ui.set_save_warning(Default::default());
+    ui.invoke_action(Command::Undo);
+    assert_eq!(named(), [true; 2]);
+    ui.invoke_action(Command::Undo);
+    assert_eq!(named(), [false; 2]);
+    ui.invoke_action(Command::Redo);
+    assert_eq!(named(), [true; 2]);
+    ui.hide().unwrap();
+}
+
+/// SmartArt nobody touched is kept without a word. Without it, the file has
+/// lost something no undo brings back after closing, so the save says so.
+fn a_deleted_diagram_is_named_and_a_kept_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagram.pptx");
+    let slide = "ppt/slides/slide1.xml";
+    std::fs::write(&path, diagrams(1)).unwrap();
     let has_diagram = || {
         let bytes = std::fs::read(&path).unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -819,7 +943,7 @@ fn a_deleted_diagram_is_named_and_a_kept_one_is_not() {
             .unwrap()
             .read_to_string(&mut xml)
             .unwrap();
-        xml.contains(frame)
+        xml.contains(DIAGRAM)
     };
     let ui = open(&path);
     settled(&ui);
@@ -875,7 +999,10 @@ fn ctrl_s_writes_the_open_file() {
     odp_save_as_warns_before_writing();
     an_animation_alone_requires_consent_before_odp_save();
     odf_objects_that_stay_are_not_named_as_losses();
+    a_drawing_shown_as_a_picture_is_named_before_it_becomes_one();
+    clips_are_named_before_a_flat_file_leaves_them_out();
     a_deleted_diagram_is_named_and_a_kept_one_is_not();
+    a_copied_diagram_does_not_hide_a_deleted_one();
     legacy_password_and_comparison();
 }
 

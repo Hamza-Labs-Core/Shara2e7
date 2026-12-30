@@ -6,8 +6,11 @@ use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
     edit::{
-        DeckSession, EditableSlide, ElementKind, KeptKind, ShapeKind, SlideAspect, TextParagraph,
+        DeckSession, Design, EditableSlide, ElementKind, Hyperlink, KeptKind, ShapeKind,
+        SlideAspect, TextParagraph,
+        media::{Captions, Clip},
     },
+    loss::LossKind,
     open,
     write::{
         OdpFormat, PowerPointFormat, patch_powerpoint, write_odp_format_bytes,
@@ -169,7 +172,7 @@ type Edit = fn(&mut DeckSession);
 
 #[test]
 fn foreign_drawings_keep_their_place_between_edited_objects() {
-    let cases: [(&str, Edit, &[&str]); 5] = [
+    let cases: [(&str, Edit, &[&str]); 7] = [
         (
             "moved",
             |s| {
@@ -192,6 +195,22 @@ fn foreign_drawings_keep_their_place_between_edited_objects() {
                 s.bring_to_front(0, alpha).unwrap();
             },
             &[INK, BETA, BUTTON, GAMMA, ALPHA, STEPS, NOTES],
+        ),
+        (
+            "to the back",
+            |s| {
+                let gamma = id(s, "Gamma");
+                s.send_to_back(0, gamma).unwrap();
+            },
+            &[GAMMA, ALPHA, INK, BETA, BUTTON, STEPS, NOTES],
+        ),
+        (
+            "added below",
+            |s| {
+                let delta = add(s, "Delta");
+                s.send_to_back(0, delta).unwrap();
+            },
+            &["Delta", ALPHA, INK, BETA, BUTTON, GAMMA, STEPS, NOTES],
         ),
         (
             "deleted",
@@ -237,6 +256,231 @@ fn foreign_drawings_keep_their_place_between_edited_objects() {
                 |s: &DeckSession| -> Vec<_> { s.slides()[0].elements.iter().map(words).collect() };
             assert_eq!(order(&again), order(&s), "{what}");
         }
+    }
+}
+
+/// The same two objects in the same new order, and still another place for what is
+/// between them: it depends on the one that was moved.
+#[test]
+fn a_foreign_drawing_stays_beside_the_object_that_was_not_moved() {
+    let pages = format!(
+        r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{INK}{}</draw:page>"#,
+        rect("Alpha", 1),
+        rect("Beta", 7)
+    );
+    let cases: [(&str, Edit, &[&str]); 4] = [
+        (
+            "Alpha to the front",
+            |s| {
+                let alpha = id(s, "Alpha");
+                s.bring_to_front(0, alpha).unwrap();
+            },
+            &[INK, BETA, ALPHA],
+        ),
+        (
+            "Beta to the back",
+            |s| {
+                let beta = id(s, "Beta");
+                s.send_to_back(0, beta).unwrap();
+            },
+            &[BETA, ALPHA, INK],
+        ),
+        (
+            "Beta to the back, and undone",
+            |s| {
+                let beta = id(s, "Beta");
+                s.send_to_back(0, beta).unwrap();
+                assert!(s.undo());
+                s.move_element(0, beta, 5., 9.).unwrap();
+            },
+            &[ALPHA, INK, BETA],
+        ),
+        (
+            "Beta to the back, then to the front",
+            |s| {
+                let beta = id(s, "Beta");
+                s.send_to_back(0, beta).unwrap();
+                s.bring_to_front(0, beta).unwrap();
+                s.move_element(0, beta, 5., 9.).unwrap();
+            },
+            &[ALPHA, INK, BETA],
+        ),
+    ];
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let original = open_document(format, &pages, &[]);
+        for (what, edit, expected) in &cases {
+            let mut s = import(&original);
+            let before = s.slides().to_vec();
+            edit(&mut s);
+            let (_, xml) = saved(&s, format, &original, &before);
+            in_order(&xml, expected, &format!("{format:?}, {what}"));
+        }
+    }
+}
+
+/// A page can say in which order it is painted. That is the order of the editor too, and
+/// a page that is written anew has its objects in it and no old numbers.
+#[test]
+fn numbers_for_the_order_are_respected_and_not_left_behind() {
+    let at = |xml: &str, z: u32| {
+        xml.replacen(
+            " draw:name=",
+            &format!(r#" draw:z-index="{z}" draw:name="#),
+            1,
+        )
+    };
+    let pages = format!(
+        r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{}{}</draw:page>"#,
+        at(&rect("Alpha", 1), 2),
+        at(INK, 1),
+        at(&rect("Beta", 7), 0)
+    );
+    let ink = r#"draw:name="Ink""#;
+    let cases: [(&str, Edit, &[&str]); 3] = [
+        (
+            "moved",
+            |s| {
+                let beta = id(s, "Beta");
+                s.move_element(0, beta, 5., 9.).unwrap();
+            },
+            &[BETA, ink, ALPHA],
+        ),
+        (
+            "to the front",
+            |s| {
+                let beta = id(s, "Beta");
+                s.bring_to_front(0, beta).unwrap();
+            },
+            &[ink, ALPHA, BETA],
+        ),
+        (
+            "to the back",
+            |s| {
+                let alpha = id(s, "Alpha");
+                s.send_to_back(0, alpha).unwrap();
+            },
+            &[ALPHA, BETA, ink],
+        ),
+    ];
+    let order = |s: &DeckSession| -> Vec<_> { s.slides()[0].elements.iter().map(words).collect() };
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let original = open_document(format, &pages, &[]);
+        for (what, edit, expected) in &cases {
+            let mut s = import(&original);
+            assert_eq!(order(&s), ["Beta", "Alpha"]);
+            let before = s.slides().to_vec();
+            edit(&mut s);
+            let (bytes, xml) = saved(&s, format, &original, &before);
+            let what = format!("{format:?}, {what}");
+            in_order(&xml, expected, &what);
+            assert!(!xml.contains("z-index"), "{what}: {xml}");
+            assert_eq!(order(&import(&bytes)), order(&s), "{what}");
+        }
+    }
+}
+
+/// The slides that the links in the texts and tables of a slide lead to.
+fn links(s: &DeckSession, slide: usize) -> Vec<usize> {
+    let mut found = vec![];
+    for el in &s.slides()[slide].elements {
+        let paragraphs: Vec<&TextParagraph> = match &el.kind {
+            ElementKind::Shape { paragraphs, .. } => paragraphs.iter().collect(),
+            ElementKind::Table { rows, .. } => rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .flat_map(|cell| &cell.paragraphs)
+                .collect(),
+            _ => vec![],
+        };
+        for run in paragraphs.iter().flat_map(|p| &p.runs) {
+            if let Some(Hyperlink::Slide(id)) = &run.hyperlink {
+                let to = s.slides().iter().position(|slide| slide.id == *id);
+                found.push(to.expect("a link to no slide"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn links_in_texts_and_tables_lead_to_their_slides() {
+    let page = |name: &str, to: &str| {
+        let go = format!(
+            r##"<text:p><text:a xlink:type="simple" xlink:href="#{to}">Go</text:a></text:p>"##
+        );
+        format!(
+            r#"<draw:page draw:name="{name}" draw:master-page-name="Default"><draw:rect draw:name="Button" draw:style-name="gr1" svg:x="1cm" svg:y="2cm" svg:width="4cm" svg:height="2cm">{go}</draw:rect><draw:frame draw:name="Grid" svg:x="7cm" svg:y="2cm" svg:width="8cm" svg:height="2cm"><table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><table:table-column/><table:table-row><table:table-cell>{go}</table:table-cell></table:table-row></table:table></draw:frame></draw:page>"#
+        )
+    };
+    let pages = [
+        page("one", "three"),
+        page("two", "one"),
+        page("three", "two"),
+    ]
+    .concat();
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let original = open_document(format, &pages, &[]);
+        let mut s = import(&original);
+        for (slide, to) in [(0, 2), (1, 0), (2, 1)] {
+            assert_eq!(links(&s, slide), [to, to], "{format:?}, slide {slide}");
+        }
+        let before = s.slides().to_vec();
+        for (slide, was) in before.iter().enumerate() {
+            let ids: Vec<_> = was.elements.iter().map(|el| el.id).collect();
+            s.move_elements(slide, &ids, 3., 4.).unwrap();
+        }
+        // The third one first.
+        s.move_slide(2, 0).unwrap();
+        let (bytes, _) = saved(&s, format, &original, &before);
+        let again = import(&bytes);
+        for (slide, to) in [(0, 2), (1, 0), (2, 1)] {
+            assert_eq!(links(&s, slide), [to, to], "{format:?}, slide {slide}");
+            assert_eq!(links(&again, slide), [to, to], "{format:?}, slide {slide}");
+        }
+    }
+}
+
+/// A flat file has no parts for sound and video. It has the picture of a clip, and no
+/// link to a part that is not there.
+#[test]
+fn a_flat_file_has_no_links_to_clips_it_does_not_hold() {
+    let mut s = blank();
+    let mut clip = Clip::new("wav", b"a short sound".to_vec().into()).unwrap();
+    let track = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTide";
+    clip.captions = Some(Captions::parse(track).unwrap());
+    let poster = clip.icon().unwrap();
+    s.insert_clip(0, clip, poster, "Sound".into()).unwrap();
+    add(&mut s, "Alpha");
+    let clips = |s: &DeckSession| {
+        let elements = s.slides()[0].elements.iter();
+        elements.filter(|el| el.clip().is_some()).count()
+    };
+    let flat = |bytes: &[u8]| {
+        let xml = std::str::from_utf8(bytes).unwrap();
+        assert!(!xml.contains("Media/") && !xml.contains("draw:plugin"));
+        let external = &open(bytes).unwrap().external;
+        assert!(external.is_empty(), "{external:?}");
+        let s = import(bytes);
+        assert_eq!(clips(&s), 0);
+        assert_eq!(s.slides()[0].elements.len(), 2);
+        let mut elements = s.slides()[0].elements.iter();
+        assert!(elements.any(|el| matches!(el.kind, ElementKind::Image { .. })));
+    };
+    flat(&write_odp_format_bytes(&s, OdpFormat::FlatXml, None).unwrap());
+
+    let packed = write_odp_format_bytes(&s, OdpFormat::Presentation, None).unwrap();
+    let mut s = import(&packed);
+    assert_eq!(clips(&s), 1);
+    let before = s.slides().to_vec();
+    for edited in [false, true] {
+        if edited {
+            let alpha = id(&s, "Alpha");
+            s.move_element(0, alpha, 5., 9.).unwrap();
+        }
+        let (bytes, _) = saved(&s, OdpFormat::Presentation, &packed, &before);
+        assert_eq!(clips(&import(&bytes)), 1);
+        let (bytes, _) = saved(&s, OdpFormat::FlatXml, &packed, &before);
+        flat(&bytes);
     }
 }
 
@@ -490,16 +734,205 @@ fn powerpoint_objects_stay_verbatim_beside_edited_ones() {
     }
 }
 
+/// A group of these objects and so many small shapes.
+fn crowd(objects: &str, count: u32) -> String {
+    let members: String = (0..count)
+        .map(|i| shape(100 + i, [(i % 40) as i32 * 5, 100, 4, 4], "", ""))
+        .collect();
+    format!(
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="50" name="Crowd"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="952500"/><a:ext cx="1905000" cy="38100"/><a:chOff x="0" y="952500"/><a:chExt cx="1905000" cy="38100"/></a:xfrm></p:grpSpPr>{objects}{members}</p:grpSp>"#
+    )
+}
+
+fn is_group(el: &shara2e7_core::edit::SlideElement) -> bool {
+    matches!(
+        el.kind,
+        ElementKind::Kept {
+            what: KeptKind::Group,
+            ..
+        }
+    )
+}
+
+/// The objects beside a large group have their place on the slide, whether they come
+/// before it or after it.
+#[test]
+fn a_large_group_leaves_room_for_the_objects_after_it() {
+    let one = |i: u32| shape(3000 + i, [20, 20, 200, 60], "", &line(&format!("Side {i}")));
+    let many: String = (0..30).map(one).collect();
+    let (full, almost) = (crowd("", 1024), crowd("", 1000));
+    let cases = [
+        ("before", one(0) + &full, &full, 1),
+        ("after", format!("{full}{}", one(0)), &full, 1),
+        ("many after", format!("{almost}{many}"), &almost, 30),
+    ];
+    for (what, objects, group, beside) in cases {
+        let parts = deck(
+            &write_pptx_bytes(&blank()).unwrap(),
+            &[Page {
+                objects,
+                ..Default::default()
+            }],
+        );
+        let mut s = import(&zip_up(&parts));
+        assert!(s.slides()[0].is_kept(), "{what}");
+        let elements = &s.slides()[0].elements;
+        assert_eq!(elements.len(), beside + 1, "{what}");
+        assert_eq!(elements.iter().filter(|el| is_group(el)).count(), 1);
+        let first = id(&s, "Side 0");
+        let new = vec![TextParagraph::plain("Changed", 18., false)];
+        s.set_shape_paragraphs(0, first, new).unwrap();
+        let bytes = write_pptx_bytes(&s).unwrap_or_else(|e| panic!("{e:#}"));
+        let xml = text(&unzip(&bytes), "ppt/slides/slide1.xml");
+        assert_eq!(xml.matches(group.as_str()).count(), 1, "{what}");
+        assert!(xml.contains("Changed"), "{what}");
+    }
+    // One that fits with them is still a group of objects.
+    let parts = deck(
+        &write_pptx_bytes(&blank()).unwrap(),
+        &[Page {
+            objects: crowd("", 994) + &many,
+            ..Default::default()
+        }],
+    );
+    let s = import(&zip_up(&parts));
+    assert_eq!(s.slides()[0].elements.len(), 1024);
+    assert!(!s.slides()[0].elements.iter().any(is_group));
+}
+
+/// The pictures in a group that stays one object take nothing from the other slides
+/// and objects.
+#[test]
+fn pictures_in_a_large_group_do_not_use_up_the_media() {
+    let picture = |id: u32, link: u32| {
+        format!(
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture {id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId{link}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="190500" y="952500"/><a:ext cx="190500" cy="38100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+        )
+    };
+    let large: String = (0..3).map(|i| picture(60 + i, 2 + i)).collect();
+    let mut parts = deck(
+        &write_pptx_bytes(&blank()).unwrap(),
+        &[Page {
+            objects: crowd(&large, 1100) + &picture(70, 5),
+            links: (1..=4)
+                .map(|i| ("image", format!("../media/large{i}.png"), false))
+                .collect(),
+            ..Default::default()
+        }],
+    );
+    // Together, the first three are all that a presentation can have.
+    for i in 1..=4 {
+        let mut data = samples::png(i);
+        if i < 4 {
+            data.resize(8 * 1024 * 1024, 0);
+        }
+        parts.insert(format!("ppt/media/large{i}.png"), data);
+    }
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in &parts {
+        out.start_file(name.as_str(), stored).unwrap();
+        std::io::Write::write_all(&mut out, data).unwrap();
+    }
+    let s = import(&out.finish().unwrap().into_inner());
+    let elements = &s.slides()[0].elements;
+    assert_eq!(elements.len(), 2);
+    assert!(is_group(&elements[0]));
+    let top = &elements[1].kind;
+    assert!(matches!(top, ElementKind::Image { .. }), "{top:?}");
+}
+
+/// What a save would take out of the file, and from which slides.
+fn gone(s: &DeckSession) -> Vec<(LossKind, Vec<usize>)> {
+    let deleted = s.deleted_objects().into_iter();
+    deleted.map(|loss| (loss.kind, loss.slides)).collect()
+}
+
+/// Two slides with a diagram each.
+fn diagrams() -> DeckSession {
+    let uri = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+    let pages = ["Team", "Steps"].map(|name| Page {
+        objects: shape(2, [20, 20, 200, 60], "", &line(name))
+            + &samples::frame(3, name, [20, 120, 200, 80], uri, "<a:relIds/>"),
+        ..Default::default()
+    });
+    import(&zip_up(&deck(&write_pptx_bytes(&blank()).unwrap(), &pages)))
+}
+
+fn diagram(s: &DeckSession, slide: usize) -> u64 {
+    let mut elements = s.slides()[slide].elements.iter();
+    let found = elements.find(|el| {
+        matches!(
+            el.kind,
+            ElementKind::Kept {
+                what: KeptKind::Diagram,
+                ..
+            }
+        )
+    });
+    found.expect("no diagram").id
+}
+
+#[test]
+fn a_copy_of_another_diagram_does_not_hide_a_deleted_one() {
+    let first = vec![(LossKind::SmartArt, vec![1])];
+    let mut s = diagrams();
+    assert!(gone(&s).is_empty());
+    let team = diagram(&s, 0);
+    s.delete_element(0, team).unwrap();
+    assert_eq!(gone(&s), first);
+    s.duplicate_slide(1).unwrap();
+    assert_eq!(gone(&s), first, "beside a copy of the other one");
+    let steps = diagram(&s, 1);
+    s.duplicate_elements(1, &[steps]).unwrap();
+    assert_eq!(gone(&s), first, "beside two copies of the other one");
+    for _ in 0..2 {
+        assert!(s.undo());
+        assert_eq!(gone(&s), first);
+    }
+    assert!(s.undo());
+    assert!(gone(&s).is_empty());
+    assert!(s.redo());
+    assert_eq!(gone(&s), first);
+    // A shape in its place is not it.
+    add(&mut s, "Team");
+    assert_eq!(gone(&s), first);
+}
+
+#[test]
+fn a_diagram_on_another_slide_is_not_deleted() {
+    let mut s = diagrams();
+    let team = diagram(&s, 0);
+    let copied = s.copy_elements(0, &[team]).unwrap();
+    s.delete_element(0, team).unwrap();
+    s.paste(1, &copied.html, Design::Keep).unwrap();
+    assert!(gone(&s).is_empty());
+    // Now it is gone from there too.
+    let first = s.slides()[1].elements.last().unwrap().id;
+    s.delete_element(1, first).unwrap();
+    assert_eq!(gone(&s), [(LossKind::SmartArt, vec![1])]);
+    // A deleted slide takes what was on it along.
+    s.delete_slide(0).unwrap();
+    assert!(gone(&s).is_empty());
+}
+
+#[test]
+fn one_of_two_equal_diagrams_on_a_slide_is_missed() {
+    let mut s = diagrams();
+    let team = diagram(&s, 0);
+    let copy = s.duplicate_elements(0, &[team]).unwrap()[0];
+    s.mark_clean();
+    assert!(gone(&s).is_empty());
+    s.delete_element(0, copy).unwrap();
+    assert_eq!(gone(&s), [(LossKind::SmartArt, vec![1])]);
+}
+
 /// A group with more objects than a slide of the editor holds is one object.
 /// It used to make every slide of the presentation pictures or plain shapes.
 #[test]
 fn a_group_too_large_to_open_stays_whole() {
-    let members: String = (0..1100)
-        .map(|i| shape(100 + i, [(i % 40) as i32 * 5, 100, 4, 4], "", ""))
-        .collect();
-    let group = format!(
-        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="50" name="Crowd"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="952500"/><a:ext cx="1905000" cy="38100"/><a:chOff x="0" y="952500"/><a:chExt cx="1905000" cy="38100"/></a:xfrm></p:grpSpPr>{members}</p:grpSp>"#
-    );
+    let group = crowd("", 1100);
     let mut parts = mixed();
     let path = "ppt/slides/slide1.xml";
     let xml = text(&parts, path).replacen("</p:spTree>", &format!("{group}</p:spTree>"), 1);
@@ -507,17 +940,7 @@ fn a_group_too_large_to_open_stays_whole() {
     let mut s = import(&zip_up(&parts));
     assert!(s.slides()[0].is_kept());
     let top = s.slides()[0].elements.last().unwrap();
-    assert!(
-        matches!(
-            &top.kind,
-            ElementKind::Kept {
-                what: KeptKind::Group,
-                ..
-            }
-        ),
-        "{:?}",
-        top.kind
-    );
+    assert!(is_group(top), "{:?}", top.kind);
     let beta = id(&s, "Beta");
     s.move_element(0, beta, 5., 5.).unwrap();
     let xml = text(&unzip(&write_pptx_bytes(&s).unwrap()), path);
