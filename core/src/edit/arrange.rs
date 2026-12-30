@@ -12,21 +12,18 @@ pub enum Stack {
     Back,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Side {
-    Front,
-    Back,
-}
-
-/// Which objects of a slide were last brought to the front or the back. The order of the
-/// objects does not say which of two of them moved, and so not on which side of it
-/// something should be that only the file has. It is no part of how the slide looks.
+/// The steps that changed the order of the objects of a slide, each with the objects that
+/// moved. The order alone does not say which of two objects went past the other, and so
+/// not on which side of it something should be that only the file has. It is no part of
+/// how the slide looks.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Stacked(Arc<HashMap<u64, Side>>);
+pub(crate) struct Stacked(Arc<Vec<(Vec<u64>, Stack)>>);
 
 impl Stacked {
-    pub(crate) fn get(&self, id: u64) -> Option<Side> {
-        self.0.get(&id).copied()
+    /// The steps after those of an earlier state of the slide. None if it did not become
+    /// this one, as after an undo.
+    pub(crate) fn since(&self, before: &Self) -> &[(Vec<u64>, Stack)] {
+        self.0.strip_prefix(before.0.as_slice()).unwrap_or(&[])
     }
 }
 
@@ -470,15 +467,11 @@ impl DeckSession {
                 }
             }
         }
-        let side = match to {
-            Stack::Front | Stack::Forward => Side::Front,
-            Stack::Back | Stack::Backward => Side::Back,
-        };
         let moved: Vec<_> = units
             .iter()
             .filter(|unit| unit.0)
             .flat_map(|unit| &unit.2)
-            .map(|el| (el.id, side))
+            .map(|el| el.id)
             .collect();
         let ordered: Vec<_> = units.into_iter().flat_map(|unit| unit.2).collect();
         if ordered == slide.elements[start..end] {
@@ -487,7 +480,7 @@ impl DeckSession {
         self.push_undo();
         let slide = &mut self.slides[index];
         slide.elements.splice(start..end, ordered);
-        Arc::make_mut(&mut slide.stacked.0).extend(moved);
+        Arc::make_mut(&mut slide.stacked.0).push((moved, to));
         Ok(())
     }
 

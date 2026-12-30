@@ -7,6 +7,7 @@ use shara2e7_core::write::{
     OdpFormat, PowerPointFormat, odp_rewrites, patch_powerpoint, write_bytes_atomic,
     write_markdown_deck, write_odp_format_bytes, write_powerpoint_bytes,
 };
+use std::collections::HashMap;
 
 pub(super) fn odf_format(path: &Path) -> Option<OdpFormat> {
     let ext = path.extension()?;
@@ -179,8 +180,10 @@ impl State {
             .input()
             .filter(|_| self.source.as_deref().is_some_and(odp));
         // What goes back into the file as it was is no loss.
-        let rewritten = original
-            .and_then(|bytes| odp_rewrites(&self.deck, (bytes, self.baseline.as_slice())).ok());
+        let rewritten = original.and_then(|bytes| {
+            odp_rewrites(&self.deck, format, (bytes, self.baseline.as_slice())).ok()
+        });
+        let baseline_by_id: HashMap<_, _> = self.baseline.iter().map(|s| (s.id, s)).collect();
         let original = original.is_some();
         let clips = format == OdpFormat::FlatXml
             && (rewritten.as_ref().is_some_and(|found| found.media)
@@ -195,9 +198,8 @@ impl State {
             && !rewritten.embedded
             && !rewritten.rasterized
             && slides.iter().all(|slide| {
-                self.baseline.iter().any(|before| {
-                    before.id == slide.id
-                        && before.fade == slide.fade
+                baseline_by_id.get(&slide.id).is_some_and(|before| {
+                    before.fade == slide.fade
                         && before.motion == slide.motion
                         && before.advance_ms == slide.advance_ms
                         && before.recording == slide.recording
@@ -290,9 +292,9 @@ impl State {
         }
         if self.deck.import_flattened()
             && slides.iter().any(|s| {
-                self.baseline
-                    .iter()
-                    .any(|b| b.id == s.id && !s.elements.starts_with(&b.elements))
+                baseline_by_id
+                    .get(&s.id)
+                    .is_some_and(|b| !s.elements.starts_with(&b.elements))
             })
         {
             add(

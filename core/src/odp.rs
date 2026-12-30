@@ -24,7 +24,7 @@ const FODP_NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:off
 
 /// All slides are in one XML part, and in a flat file everything is. These are the limits
 /// of such a part. Each slide keeps to those of any other one.
-const MAX_PAGES_BYTES: usize = 16 * MIB;
+pub(crate) const MAX_PAGES_BYTES: usize = 16 * MIB;
 const MAX_PAGES_NODES: u32 = 500_000;
 const MAX_PAGES_ATTRIBUTES: usize = 1_000_000;
 

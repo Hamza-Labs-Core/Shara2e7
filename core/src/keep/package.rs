@@ -81,7 +81,7 @@ pub(super) fn office(role: &str) -> String {
     format!("{NS_R}/{role}")
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Rel {
     pub(super) id: String,
     pub(super) kind: String,
@@ -89,6 +89,15 @@ pub(crate) struct Rel {
     pub(super) external: bool,
     /// The part of the package this leads to.
     pub(super) part: Option<String>,
+}
+
+/// How many there are of each.
+fn counted(rels: &[Rel]) -> HashMap<&Rel, usize> {
+    let mut counts = HashMap::with_capacity(rels.len());
+    for rel in rels {
+        *counts.entry(rel).or_default() += 1;
+    }
+    counts
 }
 
 fn rels_path(path: &str) -> String {
@@ -385,7 +394,7 @@ impl<'a> Package<'a> {
     pub(super) fn set_relations(&mut self, path: &str, rels: &[Rel]) -> Result<()> {
         // Their order says nothing, so the file keeps its own.
         let old = relations(&self.parts, path)?;
-        if old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)) {
+        if old.len() == rels.len() && counted(&old) == counted(rels) {
             return Ok(());
         }
         let xml = rels_xml(path, rels);
@@ -668,6 +677,11 @@ impl<'a> Package<'a> {
     /// "Show slides 3 to 9" goes on to show the same slides.
     fn show_range(&mut self, now: &[String]) -> Result<()> {
         let rels = relations(&self.parts, PRESENTATION)?;
+        let mut slides: HashMap<&str, Option<&str>> = HashMap::with_capacity(rels.len());
+        for rel in &rels {
+            // The first one counts.
+            slides.entry(&rel.id).or_insert(rel.part.as_deref());
+        }
         let before: Vec<String> = parse(&self.parts, PRESENTATION)?
             .root_element()
             .child("sldIdLst")
@@ -675,7 +689,7 @@ impl<'a> Package<'a> {
             .filter(|n| n.tag() == "sldId")
             .filter_map(|n| {
                 let id = rel_ids(n).next()?.1;
-                rels.iter().find(|rel| rel.id == id)?.part.clone()
+                slides.get(id)?.map(str::to_owned)
             })
             .collect();
         let settings = rels
@@ -705,8 +719,9 @@ impl<'a> Package<'a> {
         if shown.is_empty() {
             return Ok(());
         }
+        let shown: HashSet<&str> = shown.iter().map(String::as_str).collect();
         let places: Vec<usize> = (0..now.len())
-            .filter(|i| shown.contains(&now[*i]))
+            .filter(|i| shown.contains(now[*i].as_str()))
             .collect();
         let mut patch = Patch::new(doc.input_text());
         let mut set = |from: usize, to: usize| {
@@ -719,8 +734,9 @@ impl<'a> Package<'a> {
         };
         match (places.first(), places.last()) {
             (Some(&first), Some(&last)) => {
-                let other = |path: &String| before.contains(path) && !shown.contains(path);
-                if now[first..=last].iter().any(other) {
+                let before: HashSet<&str> = before.iter().map(String::as_str).collect();
+                let other = |path: &str| before.contains(path) && !shown.contains(path);
+                if now[first..=last].iter().any(|path| other(path.as_str())) {
                     // Slides were moved in or out, and one range can't say it.
                     set(from.min(now.len()), to.min(now.len()));
                     self.lose(LossKind::ShowSettings, "range".into());

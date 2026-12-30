@@ -780,7 +780,7 @@ pub fn write_odp_format_bytes(
     let mut writer = Writer::default();
     let source = source_part(&parts, "content.xml")?;
     let doc = (!source.is_empty())
-        .then(|| Document::parse(source))
+        .then(|| crate::odp::parse_large(source))
         .transpose()?;
     let mut namespaces = deck.theme.as_ref().map_or_else(String::new, |t| t.odp());
     let mut automatic = String::new();
@@ -840,12 +840,18 @@ pub fn write_odp_format_bytes(
         }
     }
     let designs = designs::export(deck, &mut writer)?;
+    let file = pages::File {
+        xml: source,
+        parts: &parts,
+        format,
+    };
+    let places = pages::by_id(baseline);
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
-        let name = baseline
-            .iter()
-            .position(|old| !deck.designs_edited && old.id == slide.id)
-            .and_then(|i| pages.get(i))
+        let name = places
+            .get(&slide.id)
+            .filter(|_| !deck.designs_edited)
+            .and_then(|&i| pages.get(i))
             .and_then(|p| attr(*p, "name"))
             .map_or_else(|| format!("Slide {}", index + 1), str::to_owned);
         writer.destinations.insert(slide.id, name.clone());
@@ -855,23 +861,23 @@ pub fn write_odp_format_bytes(
     for (index, slide) in deck.slides().iter().enumerate() {
         // The page this slide was. With another design its objects are written again, but
         // what the editor does not know still stays.
-        let was = baseline
-            .iter()
-            .position(|s| s.id == slide.id)
-            .and_then(|i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)));
+        let was = places
+            .get(&slide.id)
+            .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)));
         let old = was
             .filter(|_| !deck.designs_edited)
             .map(|(before, page, _)| (before, page));
+        let original = was.map(|(before, page, objects)| {
+            pages::Original::new(file, before, page, objects, slide, old.is_some())
+        });
         if let Some((before, page)) = old
             && before == slide
+            && original.as_ref().is_some_and(|page| page.keeps_clips())
         {
             kept += before.elements.len();
             body.push_str(&source[page.range()]);
             continue;
         }
-        let original = was.map(|(before, page, objects)| {
-            pages::Original::new(source, before, page, objects, slide, old.is_some())
-        });
         let rtl = slide.reads_rtl();
         let master_changed = old.is_some()
             && original
@@ -1141,10 +1147,19 @@ pub fn write_odp_format_bytes(
 /// Documents inside of each other, as in a chart in a spreadsheet on a slide.
 const MAX_DOCUMENT_DEPTH: usize = 4;
 
+/// Take some of the room in a flat file before anything is made that needs it.
+fn spend(remaining: &mut usize, bytes: usize) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(bytes)
+        .context("the file would be too large to open again")?;
+    Ok(())
+}
+
 /// The parts a flat file has no room for go where the XML refers to them. A clip can't:
 /// only its picture stays. See [`OdpRewrites::media`].
-fn inline_parts(path: &str, parts: &Parts, depth: usize) -> Result<String> {
+fn inline_parts(path: &str, parts: &Parts, depth: usize, remaining: &mut usize) -> Result<String> {
     let source = source_part(parts, path)?;
+    spend(remaining, source.len())?;
     let doc = Document::parse(source)?;
     let mut patch = crate::keep::Patch::new(source);
     for n in doc.descendants().filter(|n| {
@@ -1166,12 +1181,17 @@ fn inline_parts(path: &str, parts: &Parts, depth: usize) -> Result<String> {
             continue;
         }
         let inside = if n.tag_name().name() == "object" {
-            inline_document(&target, parts, depth)?
+            inline_document(&target, parts, depth, remaining)?
+        } else if let Some(bytes) = parts.get(&target) {
+            let encoded_len = bytes.len().div_ceil(3).saturating_mul(4)
+                + "<office:binary-data></office:binary-data>".len();
+            spend(remaining, encoded_len)?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Some(format!(
+                "<office:binary-data>{encoded}</office:binary-data>"
+            ))
         } else {
-            parts.get(&target).map(|bytes| {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-                format!("<office:binary-data>{encoded}</office:binary-data>")
-            })
+            None
         };
         let Some(inside) = inside else { continue };
         for a in n.attributes() {
@@ -1191,12 +1211,17 @@ fn section<'a>(root: Node, xml: &'a str, tag: &str) -> &'a str {
 }
 
 /// A document in a folder of the package, as one element. None if there is none.
-fn inline_document(folder: &str, parts: &Parts, depth: usize) -> Result<Option<String>> {
+fn inline_document(
+    folder: &str,
+    parts: &Parts,
+    depth: usize,
+    remaining: &mut usize,
+) -> Result<Option<String>> {
     let path = format!("{folder}/content.xml");
     if depth == 0 || !parts.contains_key(&path) {
         return Ok(None);
     }
-    let content = inline_parts(&path, parts, depth - 1)?;
+    let content = inline_parts(&path, parts, depth - 1, remaining)?;
     let content_doc = Document::parse(&content)?;
     let root = content_doc.root_element();
     if root.tag_name().name() != "document-content" {
@@ -1205,7 +1230,7 @@ fn inline_document(folder: &str, parts: &Parts, depth: usize) -> Result<Option<S
     }
     let path = format!("{folder}/styles.xml");
     let styles = if parts.contains_key(&path) {
-        inline_parts(&path, parts, depth - 1)?
+        inline_parts(&path, parts, depth - 1, remaining)?
     } else {
         "<none/>".to_owned()
     };
@@ -1276,9 +1301,11 @@ fn inline_document(folder: &str, parts: &Parts, depth: usize) -> Result<Option<S
 }
 
 fn serialize_flat_odp(parts: &Parts, mime: &str) -> Result<Vec<u8>> {
-    let content_raw = inline_parts("content.xml", parts, MAX_DOCUMENT_DEPTH)?;
-    let styles_raw = inline_parts("styles.xml", parts, MAX_DOCUMENT_DEPTH)?;
     let meta_raw = source_part(parts, "meta.xml")?;
+    let mut remaining = crate::odp::MAX_PAGES_BYTES;
+    spend(&mut remaining, meta_raw.len() + NS.len())?;
+    let content_raw = inline_parts("content.xml", parts, MAX_DOCUMENT_DEPTH, &mut remaining)?;
+    let styles_raw = inline_parts("styles.xml", parts, MAX_DOCUMENT_DEPTH, &mut remaining)?;
 
     let content_doc = Document::parse(&content_raw)?;
     let styles_doc = Document::parse(&styles_raw)?;

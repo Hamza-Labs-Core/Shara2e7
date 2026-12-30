@@ -16,7 +16,6 @@ pub use accessibility::ObjectInfo;
 mod appearance;
 mod arrange;
 pub use appearance::*;
-pub(crate) use arrange::Side;
 mod case;
 mod cells;
 pub mod checker;
