@@ -121,7 +121,7 @@ These are lost:
 - **Some "show slides 3 to 9" settings.** The show goes on to have the same slides when you add, delete or move slides. This is lost only when one range can no longer say which slides those are.
 - **Slides that opened as pictures.** If a save would replace the original slide with a picture, choose **Save a copy** or **Cancel**. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
-An OpenDocument file also keeps the objects you did not edit, in their place between the others. An embedded spreadsheet or 3D scene that you change becomes a picture, and Shara2e7 says so first.
+An OpenDocument file also keeps the objects you did not edit, in their place between the others. An embedded spreadsheet, a 3D scene or a drawing shown only as a picture becomes a picture when you change it, and Shara2e7 says so first. A flat OpenDocument file (`.fodp`) has no place for sound and video clips. Only their pictures stay, and Shara2e7 says that first too.
 
 A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design and animations, for example.
 

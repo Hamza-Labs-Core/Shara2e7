@@ -392,6 +392,7 @@ impl DeckSession {
             layout: slide.layout.clone(),
             missed: vec![],
             moved: false,
+            stacked: Default::default(),
         };
         self.carry(vec![copy], "objects")
     }

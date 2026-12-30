@@ -2,18 +2,18 @@
 //! One XML part holds every page of a presentation. This is where each page
 //! and each style is in it, so reading one slide does not read all the others.
 use super::*;
-use std::ops::Range;
-
-#[derive(Clone, Copy)]
-enum Cut {
-    Page(usize),
-    Style(usize),
-}
+use std::{collections::BTreeSet, ops::Range};
 
 #[derive(Default)]
 pub(super) struct Index {
-    /// The pages and the named automatic styles, in the order of the document.
-    cuts: Vec<(Range<usize>, Cut)>,
+    /// The document without its pages and its named automatic styles, and where in it
+    /// they go.
+    around: Vec<u8>,
+    styles_at: usize,
+    pages_at: usize,
+    /// Where each page and each of those styles is in the whole document.
+    page_ranges: Vec<Range<usize>>,
+    style_ranges: Vec<Range<usize>>,
     /// The style names in use, as indices of `named`: in the rest of the
     /// document, in each page, and in each style.
     rest: Vec<usize>,
@@ -63,18 +63,15 @@ impl Index {
                 index.named.len() - 1
             });
             index.named[name].push(styles.len());
-            index.cuts.push((style.range(), Cut::Style(styles.len())));
+            index.style_ranges.push(style.range());
             styles.push(style);
         }
         let mut apart: HashSet<_> = styles.iter().map(|n| n.id()).collect();
         for page in pages(doc) {
             apart.insert(page.id());
-            index
-                .cuts
-                .push((page.range(), Cut::Page(index.pages.len())));
+            index.page_ranges.push(page.range());
             index.pages.push(used_within(page, &names));
         }
-        index.cuts.sort_unstable_by_key(|(range, _)| range.start);
         index.styles = styles.iter().map(|n| used_within(*n, &names)).collect();
         let mut waiting = vec![doc.root_element()];
         while let Some(n) = waiting.pop() {
@@ -83,39 +80,67 @@ impl Index {
                 waiting.extend(n.children());
             }
         }
+        index.rest.sort_unstable();
+        index.rest.dedup();
+        index.cut(doc.input_text().as_bytes());
         index
+    }
+
+    fn cut(&mut self, text: &[u8]) {
+        let pages = self.page_ranges.iter().map(|range| (range, 0));
+        let styles = self.style_ranges.iter().map(|range| (range, 1));
+        let mut cuts: Vec<_> = pages.chain(styles).collect();
+        cuts.sort_unstable_by_key(|(range, _)| range.start);
+        let mut around = vec![];
+        let mut places = [None; 2];
+        let mut at = 0;
+        for (range, kind) in cuts {
+            let between = &text[at..range.start];
+            // A file can have a new line after each of them.
+            if !between.iter().all(u8::is_ascii_whitespace) {
+                around.extend_from_slice(between);
+            }
+            places[kind].get_or_insert(around.len());
+            at = range.end;
+        }
+        around.extend_from_slice(&text[at..]);
+        [self.pages_at, self.styles_at] = places.map(|at| at.unwrap_or(around.len()));
+        self.around = around;
     }
 
     /// The document with this page alone and the styles it needs.
     pub(super) fn page(&self, parts: &Parts, page: usize) -> Result<String> {
         let own = self.pages.get(page).context("missing ODP slide")?;
-        let text = std::str::from_utf8(parts.get("content.xml").context("missing ODP content")?)?;
+        let text = parts.get("content.xml").context("missing ODP content")?;
         let mut waiting: Vec<_> = self.rest.iter().chain(own).copied().collect();
-        let mut seen = vec![false; self.named.len()];
-        let mut needed = vec![false; self.styles.len()];
+        let mut seen = HashSet::new();
+        let mut needed = BTreeSet::new();
         while let Some(name) = waiting.pop() {
-            if std::mem::replace(&mut seen[name], true) {
+            if !seen.insert(name) {
                 continue;
             }
             for &style in &self.named[name] {
-                needed[style] = true;
+                needed.insert(style);
                 waiting.extend(&self.styles[style]);
             }
         }
-        let mut out = String::new();
-        let mut at = 0;
-        for (range, cut) in &self.cuts {
-            let keep = match *cut {
-                Cut::Page(i) => i == page,
-                Cut::Style(i) => needed[i],
-            };
-            if !keep {
-                out.push_str(&text[at..range.start]);
-                at = range.end;
+        let styles: Vec<_> = needed.iter().map(|i| &self.style_ranges[*i]).collect();
+        let mut places = [
+            (self.styles_at, styles),
+            (self.pages_at, vec![&self.page_ranges[page]]),
+        ];
+        places.sort_by_key(|(at, _)| *at);
+        let mut out = vec![];
+        let mut last = 0;
+        for (at, ranges) in places {
+            out.extend_from_slice(&self.around[last..at]);
+            for range in ranges {
+                out.extend_from_slice(&text[range.clone()]);
             }
+            last = at;
         }
-        out.push_str(&text[at..]);
-        Ok(out)
+        out.extend_from_slice(&self.around[last..]);
+        Ok(String::from_utf8(out)?)
     }
 }
 

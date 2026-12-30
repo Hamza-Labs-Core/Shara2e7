@@ -342,6 +342,16 @@ struct Reader<'a, 'b> {
     elements: Vec<SlideElement>,
     groups: Vec<(u64, GroupOrigin)>,
     next: u64,
+    /// How many elements there can be after the object that is read now, so each object
+    /// after it still has room for one.
+    limit: usize,
+}
+
+/// The objects in a group or on a slide.
+fn objects(tree: N<'_>) -> Vec<N<'_>> {
+    tree.children()
+        .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
+        .collect()
 }
 
 impl<'a> Reader<'a, '_> {
@@ -353,14 +363,17 @@ impl<'a> Reader<'a, '_> {
         placements: &[Placement],
         media: &mut Media,
     ) -> Result<bool> {
-        let mark = (self.elements.len(), self.groups.len());
-        if n.tag() == "grpSp" && self.group(n, groups, placements, media)? {
-            return Ok(true);
+        if n.tag() == "grpSp" {
+            let mark = (self.elements.len(), self.groups.len(), media.mark());
+            if self.group(n, groups, placements, media)? {
+                return Ok(true);
+            }
+            // A group with too much in it is one object, without the pictures in it.
+            self.elements.truncate(mark.0);
+            self.groups.truncate(mark.1);
+            media.back_to(mark.2);
         }
-        self.elements.truncate(mark.0);
-        self.groups.truncate(mark.1);
-        if self.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
-            // A group with too much in it is one object.
+        if self.elements.len() >= self.limit {
             ensure!(!groups.is_empty(), "element limit");
             return Ok(false);
         }
@@ -551,17 +564,22 @@ impl<'a> Reader<'a, '_> {
         if hidden {
             return Ok(false);
         }
+        let objects = objects(n);
+        let limit = self.limit;
+        if self.elements.len() + objects.len() > limit {
+            return Ok(false);
+        }
         let id = self.next;
         self.next += 1;
         let (mut inner, mut around) = (groups.to_vec(), placements.to_vec());
         inner.push(id);
         around.extend(placement);
         let start = self.elements.len();
-        for object in n.children().filter(Node::is_element) {
-            if matches!(object.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
-                continue;
-            }
-            if !self.object(object, &inner, &around, media)? {
+        for (after, object) in (0..objects.len()).rev().zip(objects) {
+            self.limit = limit - after;
+            let fits = self.object(object, &inner, &around, media)?;
+            self.limit = limit;
+            if !fits {
                 return Ok(false);
             }
         }
@@ -780,11 +798,12 @@ impl PptxSource {
             elements: vec![],
             groups: vec![],
             next: 1,
+            limit: MAX_ELEMENTS_PER_SLIDE,
         };
-        for n in tree.children().filter(Node::is_element) {
-            if matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
-                continue;
-            }
+        let objects = objects(tree);
+        ensure!(objects.len() <= MAX_ELEMENTS_PER_SLIDE, "element limit");
+        for (after, n) in (0..objects.len()).rev().zip(objects) {
+            reader.limit = MAX_ELEMENTS_PER_SLIDE - after;
             reader.object(n, &[], &[], media)?;
         }
         let bg = [slide, layout_doc.root_element(), master_doc.root_element()]
@@ -860,6 +879,7 @@ impl PptxSource {
             },
             missed: vec![],
             moved: false,
+            stacked: Default::default(),
         };
         ensure!(
             opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,

@@ -8,6 +8,8 @@ pub(crate) use index::pages;
 pub(crate) enum Object {
     Master,
     Page(usize),
+    /// On the page too, but the editor has only a picture that it drew of it.
+    Rasterized(usize),
 }
 use crate::edit::{Background, PictureMode};
 use anyhow::bail;
@@ -19,6 +21,118 @@ use std::fmt::Write as _;
 pub(crate) const MIME_ODP: &str = "application/vnd.oasis.opendocument.presentation";
 pub(crate) const MIME_OTP: &str = "application/vnd.oasis.opendocument.presentation-template";
 const FODP_NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0""#;
+
+/// All slides are in one XML part, and in a flat file everything is. These are the limits
+/// of such a part. Each slide keeps to those of any other one.
+const MAX_PAGES_BYTES: usize = 16 * MIB;
+const MAX_PAGES_NODES: u32 = 500_000;
+const MAX_PAGES_ATTRIBUTES: usize = 1_000_000;
+
+/// The XML of a flat file, or of all slides.
+pub(crate) fn parse_large(text: &str) -> Result<Xml<'_>> {
+    ensure!(text.len() <= MAX_PAGES_BYTES, "XML size");
+    // The parser reserves room for an attribute per sign before it reads the first one.
+    let signs = text.bytes().filter(|byte| *byte == b'=').count();
+    ensure!(signs <= MAX_PAGES_ATTRIBUTES, "attribute count");
+    let doc = Xml::parse_with_options(
+        text,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: MAX_PAGES_NODES,
+            ..Default::default()
+        },
+    )?;
+    crate::check_nodes(&doc)?;
+    Ok(doc)
+}
+
+/// The part with all slides. What is around them is read again with each slide, so it has
+/// the limits of a slide too. The automatic styles don't: a slide comes with its own only.
+fn pages_xml<'a>(parts: &'a Parts, budget: &mut Budget) -> Result<Xml<'a>> {
+    let bytes = parts
+        .get("content.xml")
+        .map_or(&b"<empty/>"[..], |bytes| bytes);
+    budget.spend(bytes.len())?;
+    let doc = parse_large(std::str::from_utf8(bytes)?)?;
+    let size = |n: N| (n.range().len(), n.descendants().count());
+    let fits = |(bytes, nodes): (usize, usize)| {
+        bytes <= crate::MAX_XML_BYTES && nodes <= crate::MAX_XML_NODES
+    };
+    let mut around = size(doc.root());
+    let mut without = |(bytes, nodes): (usize, usize)| {
+        around.0 = around.0.saturating_sub(bytes);
+        around.1 = around.1.saturating_sub(nodes);
+    };
+    for page in index::pages(&doc) {
+        ensure!(fits(size(page)), "slide size");
+        without(size(page));
+    }
+    for styles in doc.root_element().children() {
+        if styles.tag() == "automatic-styles" {
+            without(size(styles));
+        }
+    }
+    ensure!(fits(around), "XML size");
+    Ok(doc)
+}
+
+/// The number in the painting order that an object asks for.
+fn z_index(n: N) -> Option<usize> {
+    let object = if n.tag() == "a" {
+        n.children().find(Node::is_element).unwrap_or(n)
+    } else {
+        n
+    };
+    object.a("z-index").parse().ok()
+}
+
+/// The elements in a page, a master or a group from the back to the front, each with its
+/// place in the XML. That is their order in the file, except for those with a number:
+/// they have so many objects behind them, and the others fill the gaps.
+pub(crate) fn painted(layer: N<'_>) -> Vec<(usize, N<'_>)> {
+    let is_object = |n: N| {
+        !matches!(
+            n.tag(),
+            "notes" | "annotation" | "title" | "desc" | "layer-set" | "forms" | "animations"
+        ) && !n
+            .tag_name()
+            .namespace()
+            .is_some_and(|uri| uri.contains("animation"))
+    };
+    let mut numbered = vec![];
+    let mut others = vec![];
+    for (i, n) in layer.children().filter(Node::is_element).enumerate() {
+        match z_index(n).filter(|_| is_object(n)) {
+            Some(z) => numbered.push((z, i, n)),
+            None => others.push((i, n)),
+        }
+    }
+    if numbered.is_empty() {
+        return others;
+    }
+    numbered.sort_by_key(|(z, ..)| *z);
+    let mut others = others.into_iter();
+    let mut out = vec![];
+    let mut objects = 0;
+    for (z, i, n) in numbered {
+        while objects < z
+            && let Some((i, n)) = others.next()
+        {
+            objects += usize::from(is_object(n));
+            out.push((i, n));
+        }
+        objects += 1;
+        out.push((i, n));
+    }
+    out.extend(others);
+    out
+}
+
+/// The same without the places.
+fn in_order(layer: N<'_>) -> std::vec::IntoIter<N<'_>> {
+    let nodes: Vec<_> = painted(layer).into_iter().map(|(_, n)| n).collect();
+    nodes.into_iter()
+}
 
 pub(super) struct OdpSource {
     pub(crate) parts: Parts,
@@ -146,7 +260,7 @@ impl OdpSource {
                             || lookup
                                 .draw(
                                     layer,
-                                    layer.children().filter(Node::is_element),
+                                    in_order(layer),
                                     &mut art,
                                     &self.parts,
                                     &mut ext_discard,
@@ -171,7 +285,7 @@ impl OdpSource {
                     || lookup
                         .draw(
                             layer,
-                            layer.children().filter(Node::is_element),
+                            in_order(layer),
                             &mut s,
                             &self.parts,
                             &mut ext_discard,
@@ -207,7 +321,7 @@ impl OdpSource {
 }
 
 fn build_styles<'a>(doc: &'a Xml<'a>, styles: &'a Xml<'a>) -> Styles<'a> {
-    let mut lookup = Styles(HashMap::new(), doc.root());
+    let mut lookup = Styles(HashMap::new(), doc.root(), None);
     for (local, d) in [(false, styles), (true, doc)] {
         for n in d.descendants().filter(|n| {
             matches!(
@@ -299,7 +413,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
 
     let mut dummy_pics = paint::Pictures::default();
     let mut budget = Budget::for_open(&mut dummy_pics);
-    let doc = xml(&parts, "content.xml", &mut budget)?;
+    let doc = pages_xml(&parts, &mut budget)?;
     let styles = xml(&parts, "styles.xml", &mut budget)?;
     let lookup = build_styles(&doc, &styles);
 
@@ -425,24 +539,10 @@ fn decode_bounded_binary_data(bin: N<'_>, max_decoded_bytes: usize) -> Result<Ve
 }
 
 pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
-    ensure!(bytes.len() <= 6 * MIB, "XML size");
+    ensure!(bytes.len() <= MAX_PAGES_BYTES, "XML size");
     let raw = std::str::from_utf8(bytes)?;
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let doc = Xml::parse_with_options(
-        text,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 100_000,
-            ..Default::default()
-        },
-    )?;
-    for n in doc.descendants() {
-        ensure!(n.attributes().len() <= 128, "attribute count");
-        for attr in n.attributes() {
-            ensure!(attr.value().len() <= 4096, "attribute length");
-        }
-        ensure!(n.ancestors().take(66).count() <= 64, "XML depth");
-    }
+    let doc = parse_large(text)?;
     let root = doc.root_element();
     ensure!(root.tag() == "document", "expected office:document root");
     let mime = root.a("mimetype").trim();
@@ -502,14 +602,7 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
     }
 
     let patched = patch.finish(0..text.len());
-    let doc = Xml::parse_with_options(
-        &patched,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 100_000,
-            ..Default::default()
-        },
-    )?;
+    let doc = parse_large(&patched)?;
     let root = doc.root_element();
 
     let mut extra_ns = String::new();
@@ -554,10 +647,14 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
         }
     }
 
-    let master_raw = root
+    // The styles that the masters use are in the other part.
+    let named: HashSet<&str> = root
         .children()
-        .find(|n| n.tag() == "master-styles")
-        .map_or("", |n| &patched[n.range()]);
+        .filter(|n| n.tag() == "master-styles")
+        .flat_map(|n| n.descendants())
+        .flat_map(|n| n.attributes())
+        .flat_map(|a| a.value().split_whitespace())
+        .collect();
 
     let mut fonts_xml = String::new();
     let mut styles_xml = String::new();
@@ -575,9 +672,7 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
                 for style_node in child.children().filter(Node::is_element) {
                     let sname = style_node.a("name");
                     let piece = &patched[style_node.range()];
-                    if style_node.tag() == "page-layout"
-                        || (!sname.is_empty() && master_raw.contains(sname))
-                    {
+                    if style_node.tag() == "page-layout" || named.contains(sname) {
                         styles_auto.push_str(piece);
                     } else {
                         content_auto.push_str(piece);
@@ -616,7 +711,7 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
     );
 
     ensure!(
-        content_doc.len() <= 6 * MIB && styles_doc.len() <= 6 * MIB,
+        content_doc.len() <= MAX_PAGES_BYTES && styles_doc.len() <= crate::MAX_XML_BYTES,
         "XML size"
     );
     parts.insert("mimetype".into(), mime.as_bytes().into());
@@ -659,8 +754,13 @@ pub(crate) fn dim(s: &str) -> f32 {
     }
     number(s, 0.)
 }
-// ODF style names are only unique within a part and family.
-struct Styles<'a>(HashMap<(bool, &'a str, &'a str), N<'a>>, N<'a>);
+// ODF style names are only unique within a part and family. The last field has the slides
+// by their names, for links.
+struct Styles<'a>(
+    HashMap<(bool, &'a str, &'a str), N<'a>>,
+    N<'a>,
+    Option<&'a HashMap<String, usize>>,
+);
 fn page_fill(bg: Background, b: Box2, budget: &mut Budget) -> Option<Fill> {
     Some(match bg {
         Background::Solid(c) => Fill::Solid(c),
@@ -995,7 +1095,7 @@ impl<'a> Styles<'a> {
             if matches!(n.tag(), "g" | "a") {
                 self.draw(
                     n,
-                    n.children().filter(Node::is_element),
+                    in_order(n),
                     s,
                     parts,
                     external,

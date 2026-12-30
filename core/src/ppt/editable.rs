@@ -1064,6 +1064,7 @@ impl PptxSource {
             layout: Default::default(),
             missed: vec![],
             moved: false,
+            stacked: Default::default(),
         };
         let mut objects = vec![];
         if !collect(tree, &[], &[], &mut 1, &mut objects) {

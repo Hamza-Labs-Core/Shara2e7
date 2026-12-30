@@ -168,7 +168,7 @@ impl State {
         self.recovered.as_ref().map(|found| found.message(rtl))
     }
 
-    fn odp_losses(&self, rtl: bool) -> String {
+    fn odp_losses(&self, format: OdpFormat, rtl: bool) -> String {
         let slides = self.deck.slides();
         let animated = slides
             .iter()
@@ -182,10 +182,18 @@ impl State {
         let rewritten = original
             .and_then(|bytes| odp_rewrites(&self.deck, (bytes, self.baseline.as_slice())).ok());
         let original = original.is_some();
+        let clips = format == OdpFormat::FlatXml
+            && (rewritten.as_ref().is_some_and(|found| found.media)
+                || slides
+                    .iter()
+                    .flat_map(|s| &s.elements)
+                    .any(|el| el.clip().is_some()));
         if animated == 0
+            && !clips
             && let Some(rewritten) = &rewritten
             && rewritten.elements.is_empty()
             && !rewritten.embedded
+            && !rewritten.rasterized
             && slides.iter().all(|slide| {
                 self.baseline.iter().any(|before| {
                     before.id == slide.id
@@ -252,6 +260,18 @@ impl State {
             add(
                 "• Embedded or 3D objects you changed or deleted",
                 "• الكائنات المضمّنة أو ثلاثية الأبعاد التي عدّلتها أو حذفتها",
+            );
+        }
+        if rewritten.as_ref().is_some_and(|found| found.rasterized) {
+            add(
+                "• Drawings you changed or deleted that the editor shows only as pictures",
+                "• الرسوم التي عدّلتها أو حذفتها ولا يعرضها المحرّر إلا كصور",
+            );
+        }
+        if clips {
+            add(
+                "• Embedded audio and video clips (Flat ODF does not store package media)",
+                "• مقاطع الصوت والفيديو المضمّنة (لا تحفظ صيغة Flat ODF وسائط الحزمة)",
             );
         }
         if elements().any(|e|!e.groups.is_empty() || !e.flip.is_none() || matches!(&e.kind, ElementKind::Image{crop,effects,..} if *crop!=Default::default() || *effects!=Default::default())){
@@ -392,8 +412,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(crate::store::failure(rtl).into());
             return;
         };
-        let mut loss = if is_odf {
-            s.odp_losses(rtl)
+        let mut loss = if let Some(format) = odf_format(&path) {
+            s.odp_losses(format, rtl)
         } else if is_md {
             String::new()
         } else {
@@ -454,11 +474,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
     });
     let shared = state.clone();
     ui.on_odp_losses(move |path, rtl| {
-        if odp(Path::new(path.as_str())) {
-            shared.borrow().odp_losses(rtl).into()
-        } else {
-            Default::default()
-        }
+        odf_format(Path::new(path.as_str())).map_or_else(Default::default, |format| {
+            shared.borrow().odp_losses(format, rtl).into()
+        })
     });
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {

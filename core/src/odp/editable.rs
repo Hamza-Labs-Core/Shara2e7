@@ -17,6 +17,19 @@ impl<'a> Styles<'a> {
             .unwrap_or("")
     }
 
+    fn link(&self, n: N) -> Option<crate::edit::Hyperlink> {
+        use crate::edit::Hyperlink;
+        if n.tag() != "a" {
+            return None;
+        }
+        let href = n.a("href");
+        if let Some(name) = href.strip_prefix('#') {
+            // The other pages are not in the document of this one.
+            return Some(Hyperlink::Slide(*self.2?.get(name)? as u64));
+        }
+        Hyperlink::external(href).ok()
+    }
+
     /// The object that a child of a page or master is for the editor, without its link,
     /// and where it is. None for one the editor leaves alone.
     fn object(&self, n: N<'a>, layer: N<'a>) -> Option<(N<'a>, Box2, crate::edit::Flip)> {
@@ -170,7 +183,7 @@ impl<'a> Styles<'a> {
                     .ancestors()
                     .take_while(|a| *a != p)
                     .find(|a| a.tag() == "a")
-                    .and_then(|a| crate::edit::Hyperlink::external(a.a("href")).ok());
+                    .and_then(|a| self.link(a));
                 if parent.tag() == "page-number" {
                     run.origin = run.origin.with_field("slidenum");
                 }
@@ -406,7 +419,7 @@ impl<'a> Styles<'a> {
 pub(crate) fn object_children(parts: &Parts) -> Result<Vec<Vec<usize>>> {
     let mut pictures = paint::Pictures::default();
     let mut budget = Budget::for_open(&mut pictures);
-    let doc = xml(parts, "content.xml", &mut budget)?;
+    let doc = pages_xml(parts, &mut budget)?;
     let styles = xml(parts, "styles.xml", &mut budget)?;
     let lookup = build_styles(&doc, &styles);
     Ok(index::pages(&doc)
@@ -422,19 +435,6 @@ pub(crate) fn object_children(parts: &Parts) -> Result<Vec<Vec<usize>>> {
 }
 
 impl OdpSource {
-    fn link(&self, n: N) -> Option<crate::edit::Hyperlink> {
-        use crate::edit::Hyperlink;
-        if n.tag() != "a" {
-            return None;
-        }
-        let href = n.a("href");
-        if let Some(name) = href.strip_prefix('#') {
-            // The other pages are not in the document of this one.
-            return Some(Hyperlink::Slide(*self.page_names.get(name)? as u64));
-        }
-        Hyperlink::external(href).ok()
-    }
-
     pub(crate) fn editable(
         &self,
         index: usize,
@@ -451,7 +451,8 @@ impl OdpSource {
         let page_xml = self.index.page(&self.parts, index)?;
         let doc = parse_xml(page_xml.as_bytes(), &mut budget)?;
         let styles = xml(&self.parts, "styles.xml", &mut budget)?;
-        let lookup = build_styles(&doc, &styles);
+        let mut lookup = build_styles(&doc, &styles);
+        lookup.2 = Some(&self.page_names);
         let page = index::pages(&doc).next().context("missing ODP slide")?;
         slide.layout_rtl = match lookup.get(page, "writing-mode") {
             "rl-tb" | "rl" => Some(true),
@@ -481,8 +482,8 @@ impl OdpSource {
             "false" | "0"
         );
         for layer in [master, page].into_iter().filter(Node::is_element) {
-            for (i, n) in layer.children().filter(Node::is_element).enumerate() {
-                let hyperlink = self.link(n);
+            for (i, n) in painted(layer) {
+                let hyperlink = lookup.link(n);
                 let Some((n, b, flip)) = lookup.object(n, layer) else {
                     continue;
                 };
@@ -542,6 +543,7 @@ impl OdpSource {
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
                 let clip = plugin(n.child("plugin"), &self.parts, media);
                 let mut connector = None;
+                let mut rasterized = false;
                 let kind = if n.tag() == "connector" {
                     let route = match n.a("type") {
                         "curve" => "curvedConnector3",
@@ -578,6 +580,7 @@ impl OdpSource {
                     kind
                 } else {
                     // Render only this object, in its own local coordinates.
+                    rasterized = true;
                     rotation_deg = 0.;
                     if let Some(rect) = usvg::tiny_skia_path::Rect::from_xywh(b.x, b.y, b.w, b.h)
                         .and_then(|r| r.transform(t))
@@ -641,6 +644,8 @@ impl OdpSource {
                     clip,
                     odp_node: Some(if layer == master {
                         Object::Master
+                    } else if rasterized {
+                        Object::Rasterized(i)
                     } else {
                         Object::Page(i)
                     }),

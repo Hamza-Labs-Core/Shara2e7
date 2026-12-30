@@ -952,7 +952,7 @@ pub fn write_odp_format_bytes(
         let mut between = vec![];
         if let Some(page) = &original {
             body.extend(page.first.iter().copied());
-            between = page.between(elements.iter().copied());
+            between = page.between(slide, &elements);
             kept += page.foreign();
         }
         let mut between = between.into_iter();
@@ -960,7 +960,7 @@ pub fn write_odp_format_bytes(
             body.extend(between.next());
             if let Some(xml) = original.as_ref().and_then(|page| page.verbatim(el)) {
                 kept += 1;
-                body.push_str(xml);
+                body.push_str(&xml);
                 continue;
             }
             rewritten += 1;
@@ -1141,7 +1141,8 @@ pub fn write_odp_format_bytes(
 /// Documents inside of each other, as in a chart in a spreadsheet on a slide.
 const MAX_DOCUMENT_DEPTH: usize = 4;
 
-/// The parts a flat file has no room for go where the XML refers to them.
+/// The parts a flat file has no room for go where the XML refers to them. A clip can't:
+/// only its picture stays. See [`OdpRewrites::media`].
 fn inline_parts(path: &str, parts: &Parts, depth: usize) -> Result<String> {
     let source = source_part(parts, path)?;
     let doc = Document::parse(source)?;
@@ -1149,7 +1150,7 @@ fn inline_parts(path: &str, parts: &Parts, depth: usize) -> Result<String> {
     for n in doc.descendants().filter(|n| {
         matches!(
             n.tag_name().name(),
-            "image" | "fill-image" | "object" | "object-ole"
+            "image" | "fill-image" | "object" | "object-ole" | "plugin"
         )
     }) {
         let Some(target) =
@@ -1157,6 +1158,13 @@ fn inline_parts(path: &str, parts: &Parts, depth: usize) -> Result<String> {
         else {
             continue;
         };
+        if n.tag_name().name() == "plugin" {
+            // One on the web stays where it is.
+            if parts.contains_key(&target) {
+                patch.remove(n);
+            }
+            continue;
+        }
         let inside = if n.tag_name().name() == "object" {
             inline_document(&target, parts, depth)?
         } else {
@@ -1382,25 +1390,6 @@ fn serialize_flat_odp(parts: &Parts, mime: &str) -> Result<Vec<u8>> {
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document {NS}{extra_ns}{extra_attrs} office:mimetype="{mime}" office:version="1.3">{meta_section}{fonts_section}{styles_section}<office:automatic-styles>{auto_styles}</office:automatic-styles>{master_section}{body_section}</office:document>"#
     );
 
-    ensure!(
-        out.len() <= super::MAX_XML_PART_BYTES,
-        "Flat ODF XML exceeds 6 MiB reader limit"
-    );
-    let parsed = Document::parse_with_options(
-        &out,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: super::MAX_XML_NODES as u32,
-            ..Default::default()
-        },
-    )
-    .context("generated Flat ODF XML exceeds node budget or is malformed")?;
-    for n in parsed.descendants() {
-        ensure!(n.attributes().len() <= 128, "attribute count");
-        for a in n.attributes() {
-            ensure!(a.value().len() <= 4096, "attribute length");
-        }
-        ensure!(n.ancestors().take(66).count() <= 64, "XML depth");
-    }
+    crate::odp::parse_large(&out).context("the file would be too large to open again")?;
     Ok(out.into_bytes())
 }
