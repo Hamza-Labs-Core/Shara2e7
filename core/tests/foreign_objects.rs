@@ -655,6 +655,21 @@ fn an_object_of_the_master_goes_past_what_is_on_the_page() {
             in_order(on_page(&xml), expected, &format!("{what}, again"));
             let tag = |page: &str| page[..page.find('>').unwrap()].to_owned();
             assert_eq!(tag(on_page(&xml)), tag(&page), "{what}");
+
+            // Another background needs another style, and the master stays hidden.
+            s.set_slide_background(0, [1, 2, 3, 255]).unwrap();
+            let (_, xml) = saved(&s, format, &first, &before);
+            in_order(on_page(&xml), expected, &format!("{what}, background"));
+            let style = tag(on_page(&xml));
+            assert_ne!(style, tag(&page), "{what}");
+            let (_, style) = style.split_once(r#"draw:style-name=""#).unwrap();
+            let style = format!(r#"style:name="{}""#, style.split('"').next().unwrap());
+            let (_, style) = xml.split_once(&style).unwrap();
+            let style = style.split("</style:style>").next().unwrap();
+            assert!(
+                style.contains(r#"presentation:background-objects-visible="false""#),
+                "{what}: {style}"
+            );
         }
     }
 }

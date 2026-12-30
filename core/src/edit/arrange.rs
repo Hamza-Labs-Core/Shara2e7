@@ -73,6 +73,25 @@ fn pass(order: &mut Vec<PaintSlot>, was: &[u64], now: &[u64], moved: &HashSet<u6
     *order = out;
 }
 
+/// The same order with these elements in front of all the rest, or behind it.
+fn outermost(order: &[PaintSlot], ids: &HashSet<u64>, front: bool) -> Vec<PaintSlot> {
+    let (chosen, rest): (Vec<_>, Vec<_>) = order
+        .iter()
+        .copied()
+        .partition(|slot| matches!(slot, PaintSlot::Editable(id) if ids.contains(id)));
+    let (mut below, above) = if front {
+        (rest, chosen)
+    } else {
+        (chosen, rest)
+    };
+    below.extend(above);
+    below
+}
+
+fn set(ids: &[u64]) -> HashSet<u64> {
+    ids.iter().copied().collect()
+}
+
 /// The line objects are brought to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -117,7 +136,8 @@ impl EditableSlide {
     /// The groups the chosen objects are inside of. A group chosen whole is
     /// itself an object, so it does not count.
     pub fn scope(&self, ids: &[u64]) -> &[u64] {
-        let mut chosen = self.elements.iter().filter(|el| ids.contains(&el.id));
+        let selected = set(ids);
+        let mut chosen = self.elements.iter().filter(|el| selected.contains(&el.id));
         let Some(first) = chosen.next() else {
             return &[];
         };
@@ -129,7 +149,7 @@ impl EditableSlide {
                 .elements
                 .iter()
                 .filter(|el| common(&el.groups, &first.groups) >= depth)
-                .all(|el| ids.contains(&el.id))
+                .all(|el| selected.contains(&el.id))
         {
             depth -= 1;
         }
@@ -168,13 +188,16 @@ impl EditableSlide {
     pub fn peers(&self, ids: &[u64]) -> Vec<Vec<u64>> {
         let scope = self.scope(ids);
         let mut units: Vec<Vec<u64>> = vec![];
+        let mut seen: HashSet<u64> = HashSet::new();
         for el in self
             .elements
             .iter()
             .filter(|el| !el.kind.is_hidden() && el.groups.starts_with(scope))
         {
-            if !units.iter().any(|unit| unit.contains(&el.id)) {
-                units.push(self.members(el, scope.len()));
+            if !seen.contains(&el.id) {
+                let unit = self.members(el, scope.len());
+                seen.extend(&unit);
+                units.push(unit);
             }
         }
         units
@@ -202,10 +225,14 @@ impl EditableSlide {
     /// The chosen objects, each with its elements. A group is one object.
     pub fn units(&self, ids: &[u64]) -> Vec<Vec<u64>> {
         let depth = self.scope(ids).len();
+        let selected = set(ids);
         let mut units: Vec<Vec<u64>> = vec![];
+        let mut seen: HashSet<u64> = HashSet::new();
         for el in &self.elements {
-            if ids.contains(&el.id) && !units.iter().any(|unit| unit.contains(&el.id)) {
-                units.push(self.members(el, depth));
+            if selected.contains(&el.id) && !seen.contains(&el.id) {
+                let unit = self.members(el, depth);
+                seen.extend(&unit);
+                units.push(unit);
             }
         }
         units
@@ -220,18 +247,20 @@ impl EditableSlide {
     /// Whether one of the chosen objects is a group.
     pub fn grouped(&self, ids: &[u64]) -> bool {
         let depth = self.scope(ids).len();
+        let selected = set(ids);
         self.elements
             .iter()
-            .any(|el| ids.contains(&el.id) && el.groups.len() > depth)
+            .any(|el| selected.contains(&el.id) && el.groups.len() > depth)
     }
 
     /// The chosen objects on their own, out of the groups around them.
     pub(super) fn lift(&self, ids: &[u64]) -> Vec<SlideElement> {
         let depth = self.scope(ids).len();
+        let selected = set(ids);
         let mut lifted: Vec<_> = self
             .elements
             .iter()
-            .filter(|el| ids.contains(&el.id))
+            .filter(|el| selected.contains(&el.id))
             .cloned()
             .collect();
         for el in &mut lifted {
@@ -287,25 +316,14 @@ impl EditableSlide {
         if self.paint_order.is_empty() {
             return;
         }
-        let order = Arc::make_mut(&mut self.paint_order);
-        let (chosen, rest): (Vec<_>, Vec<_>) = order
-            .drain(..)
-            .partition(|slot| matches!(slot, PaintSlot::Editable(id) if ids.contains(id)));
-        let (mut below, above) = if front {
-            (rest, chosen)
-        } else {
-            (chosen, rest)
-        };
-        below.extend(above);
-        *order = below;
+        self.paint_order = Arc::new(outermost(&self.paint_order, ids, front));
     }
 
     /// Bring objects together where the front one of them is.
-    fn paint_together(&mut self, ids: &[u64]) {
+    fn paint_together(&mut self, ids: &HashSet<u64>) {
         if self.paint_order.is_empty() {
             return;
         }
-        let ids: HashSet<u64> = ids.iter().copied().collect();
         let chosen = |slot: &PaintSlot| matches!(slot, PaintSlot::Editable(id) if ids.contains(id));
         let order = Arc::make_mut(&mut self.paint_order);
         let front = order.iter().rposition(chosen).map_or(0, |i| i + 1);
@@ -346,10 +364,13 @@ impl EditableSlide {
 
     fn all(&self, ids: &[u64]) -> Result<()> {
         ensure!(!ids.is_empty(), "nothing chosen");
-        ensure!(
-            ids.iter().all(|id| self.element(*id).is_some()),
-            "element not found"
-        );
+        let found = if let [id] = ids {
+            self.element(*id).is_some()
+        } else {
+            let present: HashSet<u64> = self.elements.iter().map(|el| el.id).collect();
+            ids.iter().all(|id| present.contains(id))
+        };
+        ensure!(found, "element not found");
         Ok(())
     }
 }
@@ -451,10 +472,10 @@ impl DeckSession {
     }
 
     pub fn delete_elements(&mut self, index: usize, ids: &[u64]) -> Result<()> {
-        let ids = self.chosen(index, ids)?.whole(ids);
+        let selected = set(&self.chosen(index, ids)?.whole(ids));
         self.push_undo();
         let slide = &mut self.slides[index];
-        slide.elements.retain(|el| !ids.contains(&el.id));
+        slide.elements.retain(|el| !selected.contains(&el.id));
         slide.fit_paint_order();
         slide.tidy_groups();
         Ok(())
@@ -546,6 +567,7 @@ impl DeckSession {
     pub fn stack_elements(&mut self, index: usize, ids: &[u64], to: Stack) -> Result<()> {
         let slide = self.chosen(index, ids)?;
         let scope = slide.scope(ids).to_vec();
+        let selected = set(ids);
         let inside = |el: &SlideElement| el.groups.starts_with(&scope);
         let start = slide
             .elements
@@ -556,7 +578,7 @@ impl DeckSession {
         let mut units: Vec<(bool, Option<u64>, Vec<SlideElement>)> = vec![];
         for el in &slide.elements[start..end] {
             let group = el.groups.get(scope.len()).copied();
-            let chosen = ids.contains(&el.id);
+            let chosen = selected.contains(&el.id);
             match units.last_mut() {
                 Some((picked, last, unit)) if group.is_some() && *last == group => {
                     *picked |= chosen;
@@ -590,7 +612,16 @@ impl DeckSession {
             .map(|el| el.id)
             .collect();
         let ordered: Vec<_> = units.into_iter().flat_map(|unit| unit.2).collect();
-        if ordered == slide.elements[start..end] {
+        // The outermost object can still have a drawing that only the file has in the way.
+        let next = (matches!(to, Stack::Front | Stack::Back)
+            && scope.is_empty()
+            && !slide.paint_order.is_empty())
+        .then(|| outermost(&slide.paint_order, &moved, to == Stack::Front));
+        if ordered == slide.elements[start..end]
+            && next
+                .as_deref()
+                .is_none_or(|next| next == slide.paint_order.as_slice())
+        {
             return Ok(());
         }
         let numbers =
@@ -600,15 +631,13 @@ impl DeckSession {
         self.push_undo();
         let slide = &mut self.slides[index];
         slide.elements.splice(start..end, ordered);
-        match to {
-            Stack::Front | Stack::Back if scope.is_empty() => {
-                slide.paint_outermost(&moved, to == Stack::Front);
-            }
+        match (next, to) {
+            (Some(next), _) => slide.paint_order = Arc::new(next),
             _ if slide.paint_order.is_empty() => {}
-            Stack::Front | Stack::Forward => {
+            (None, Stack::Front | Stack::Forward) => {
                 pass(Arc::make_mut(&mut slide.paint_order), &was, &now, &moved);
             }
-            Stack::Back | Stack::Backward => {
+            (None, Stack::Back | Stack::Backward) => {
                 let order = Arc::make_mut(&mut slide.paint_order);
                 order.reverse();
                 was.reverse();
@@ -626,12 +655,13 @@ impl DeckSession {
         let units = slide.units(ids);
         ensure!(units.len() > 1, "a group needs two objects");
         let ids = units.concat();
+        let selected = set(&ids);
         // PowerPoint has no tables in groups.
         ensure!(
             !slide
                 .elements
                 .iter()
-                .any(|el| ids.contains(&el.id) && matches!(el.kind, ElementKind::Table { .. })),
+                .any(|el| selected.contains(&el.id) && matches!(el.kind, ElementKind::Table { .. })),
             "a table can't be in a group"
         );
         let scope = slide.scope(&ids).to_vec();
@@ -639,7 +669,7 @@ impl DeckSession {
         let deepest = slide
             .elements
             .iter()
-            .filter(|el| ids.contains(&el.id))
+            .filter(|el| selected.contains(&el.id))
             .map(|el| el.groups.len())
             .max()
             .unwrap_or(0);
@@ -649,22 +679,22 @@ impl DeckSession {
         let elements = &mut self.slides[index].elements;
         let front = elements
             .iter()
-            .rposition(|el| ids.contains(&el.id))
+            .rposition(|el| selected.contains(&el.id))
             .unwrap_or(0);
         let behind = elements[..=front]
             .iter()
-            .filter(|el| !ids.contains(&el.id))
+            .filter(|el| !selected.contains(&el.id))
             .count();
         let (mut members, rest): (Vec<_>, Vec<_>) = std::mem::take(elements)
             .into_iter()
-            .partition(|el| ids.contains(&el.id));
+            .partition(|el| selected.contains(&el.id));
         for el in &mut members {
             el.groups.insert(scope.len(), group);
             el.group_info.insert(scope.len(), Default::default());
         }
         *elements = rest;
         elements.splice(behind..behind, members);
-        self.slides[index].paint_together(&ids);
+        self.slides[index].paint_together(&selected);
         Ok(())
     }
 
@@ -673,10 +703,10 @@ impl DeckSession {
         let slide = self.chosen(index, ids)?;
         ensure!(slide.grouped(ids), "not a group");
         let depth = slide.scope(ids).len();
-        let ids = slide.units(ids).concat();
+        let selected = set(&slide.whole(ids));
         self.push_undo();
         for el in &mut self.slides[index].elements {
-            if ids.contains(&el.id) && el.groups.len() > depth {
+            if selected.contains(&el.id) && el.groups.len() > depth {
                 el.groups.remove(depth);
                 el.group_info.remove(depth);
             }

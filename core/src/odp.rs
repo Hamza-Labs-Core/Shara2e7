@@ -508,7 +508,7 @@ pub(crate) fn unpack_any(bytes: &[u8]) -> Result<Parts> {
     }
 }
 
-fn decode_bounded_binary_data(bin: N<'_>, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+pub(crate) fn decode_bounded_binary_data(bin: N<'_>, max_decoded_bytes: usize) -> Result<Vec<u8>> {
     // Upper bound on base64 symbols (including up to 2 '=' padding bytes) that
     // can decode to at most `max_decoded_bytes` raw bytes.
     let max_b64_bytes = (max_decoded_bytes / 3).saturating_add(1).saturating_mul(4);
@@ -1180,11 +1180,13 @@ impl<'a> Styles<'a> {
                     }
                 }
                 if fill.is_none() {
-                    if n.children().any(|n| {
-                        n.tag() == "image"
-                            && resolve("content.xml", n.a("href"))
-                                .is_some_and(|key| parts.contains_key(&key))
-                    }) {
+                    let in_package = |n: N| {
+                        resolve("content.xml", n.a("href"))
+                            .is_some_and(|key| parts.contains_key(&key))
+                    };
+                    // Nothing of a clip is missing without its picture. It gets another one.
+                    let clip = object.is_some_and(|n| n.tag() == "plugin" && in_package(n));
+                    if !clip && n.children().any(|n| n.tag() == "image" && in_package(n)) {
                         s.truncated = true;
                     }
                     s.page.items.push(Item::Placeholder {

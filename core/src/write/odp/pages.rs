@@ -3,7 +3,11 @@
 //! those change, the rest stays as it was, and where it was between them.
 use super::*;
 use crate::edit::{ImageFormat, PaintSlot};
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 /// What a save over an OpenDocument file has to write anew.
 #[derive(Debug, Default)]
@@ -31,11 +35,7 @@ pub fn odp_rewrites<'a>(
     let doc = crate::odp::parse_large(source)?;
     let pages: Vec<_> = crate::odp::pages(&doc).collect();
     let objects = crate::odp::object_children(&parts)?;
-    let file = File {
-        xml: source,
-        parts: &parts,
-        format,
-    };
+    let file = File::new(source, &parts, format);
     let places = by_id(baseline);
     let mut found = OdpRewrites::default();
     for slide in deck.slides() {
@@ -44,7 +44,7 @@ pub fn odp_rewrites<'a>(
             .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)))
             .map(|(before, page, objects)| {
                 let exact = !deck.designs_edited;
-                Original::new(file, before, page, objects, slide, exact)
+                Original::new(&file, before, page, objects, slide, exact)
             });
         let Some(original) = original else {
             found.elements.extend(&slide.elements);
@@ -128,17 +128,34 @@ fn unnumbered<'a>(source: &'a str, object: Node<'a, 'a>) -> Cow<'a, str> {
     Cow::Owned(format!("{before}{}", &source[number.end..range.end]))
 }
 
+/// Whether the reader can show this picture.
+fn is_readable_image(bytes: &[u8]) -> bool {
+    bytes.len() <= crate::edit::MAX_IMAGE_BYTES
+        && ImageFormat::of(bytes).is_some_and(|format| format.can_read(bytes))
+}
+
 /// The file the pages are from, and the format they are for.
-#[derive(Clone, Copy)]
 pub(super) struct File<'a> {
-    pub(super) xml: &'a str,
-    pub(super) parts: &'a Parts,
-    pub(super) format: OdpFormat,
+    xml: &'a str,
+    parts: &'a Parts,
+    format: OdpFormat,
+    /// Whether the pictures that were looked at so far can be shown, by path. Many clips can
+    /// have the same one.
+    readable: RefCell<HashMap<String, bool>>,
 }
 
 impl<'a> File<'a> {
+    pub(super) fn new(xml: &'a str, parts: &'a Parts, format: OdpFormat) -> Self {
+        Self {
+            xml,
+            parts,
+            format,
+            readable: RefCell::default(),
+        }
+    }
+
     /// Whether this is a clip in the package.
-    fn has_clip(self, node: Node) -> bool {
+    fn has_clip(&self, node: Node) -> bool {
         node.tag_name().name() == "plugin"
             && attr(node, "href")
                 .and_then(|href| crate::resolve("content.xml", href))
@@ -147,23 +164,29 @@ impl<'a> File<'a> {
 
     /// Whether a frame has a picture that the reader can show. It shows another one for a
     /// clip without that.
-    fn has_picture(self, frame: Node) -> bool {
+    fn has_picture(&self, frame: Node<'a, 'a>) -> bool {
         let mut pictures = frame.children().filter(|n| n.tag_name().name() == "image");
         pictures.any(|n| {
-            n.children().any(|n| n.tag_name().name() == "binary-data")
-                || attr(n, "href")
-                    .and_then(|href| crate::resolve("content.xml", href))
-                    .and_then(|path| self.parts.get(&path))
-                    .is_some_and(|bytes| {
-                        bytes.len() <= crate::edit::MAX_IMAGE_BYTES
-                            && ImageFormat::of(bytes).is_some_and(|format| format.can_read(bytes))
-                    })
+            let inline = n.children().find(|n| n.tag_name().name() == "binary-data");
+            if let Some(data) = inline {
+                let limit = crate::edit::MAX_IMAGE_BYTES;
+                return crate::odp::decode_bounded_binary_data(data, limit)
+                    .is_ok_and(|bytes| is_readable_image(&bytes));
+            }
+            let path = attr(n, "href").and_then(|href| crate::resolve("content.xml", href));
+            path.is_some_and(|path| {
+                let mut readable = self.readable.borrow_mut();
+                *readable.entry(path).or_insert_with_key(|path| {
+                    let bytes = self.parts.get(path);
+                    bytes.is_some_and(|bytes| is_readable_image(bytes))
+                })
+            })
         })
     }
 
     /// Whether the XML of an object still has the clip of its element, or the picture that
     /// a flat file has in place of a clip.
-    fn keeps_clip(self, el: &SlideElement, object: Node<'a, 'a>) -> bool {
+    fn keeps_clip(&self, el: &SlideElement, object: Node<'a, 'a>) -> bool {
         let frame = unlinked(object);
         let clip = frame.children().any(|n| self.has_clip(n));
         if self.format == OdpFormat::FlatXml {
@@ -192,14 +215,14 @@ pub(super) struct Original<'a> {
     pub(super) skip: usize,
     /// Whether the design is as it was, so objects can go back as they were.
     exact: bool,
-    file: File<'a>,
+    file: &'a File<'a>,
     /// Objects that nothing in the editor stands for, and that go.
     dropped: Vec<Node<'a, 'a>>,
 }
 
 impl<'a> Original<'a> {
     pub(super) fn new(
-        file: File<'a>,
+        file: &'a File<'a>,
         before: &'a EditableSlide,
         page: Node<'a, 'a>,
         places: &[usize],
@@ -269,6 +292,7 @@ impl<'a> Original<'a> {
         out
     }
 
+    /// Whether the page needs objects of its master of its own.
     pub(super) fn changes_master(&self, slide: &EditableSlide) -> bool {
         let is_master = |e: &&SlideElement| e.odp_node == Some(Object::Master);
         self.before
@@ -276,6 +300,36 @@ impl<'a> Original<'a> {
             .iter()
             .filter(is_master)
             .ne(slide.elements.iter().filter(is_master))
+            || self.passes_master(slide)
+    }
+
+    /// Whether an object that is still on the master is in front of something on the page.
+    /// All of the master is behind that.
+    fn passes_master(&self, slide: &EditableSlide) -> bool {
+        if slide.hide_master_graphics {
+            return false;
+        }
+        let on_master: HashSet<u64> = slide
+            .elements
+            .iter()
+            .filter(|el| el.odp_node == Some(Object::Master) && !self.has(el))
+            .map(|el| el.id)
+            .collect();
+        let behind = |el: &SlideElement| on_master.contains(&el.id);
+        let painted_behind =
+            |slot: &PaintSlot| matches!(slot, PaintSlot::Editable(id) if on_master.contains(id));
+        let mut elements = slide.elements.iter().skip_while(|el| behind(el));
+        let mut painted = slide
+            .paint_order
+            .iter()
+            .skip_while(|slot| painted_behind(slot));
+        elements.any(behind) || painted.any(painted_behind)
+    }
+
+    /// Whether the page already has the objects of its master itself.
+    pub(super) fn owns_master(&self, slide: &EditableSlide) -> bool {
+        let mut elements = slide.elements.iter();
+        elements.any(|el| el.odp_node == Some(Object::Master) && self.has(el))
     }
 
     pub(super) fn has(&self, el: &SlideElement) -> bool {
@@ -461,12 +515,9 @@ mod tests {
         let before = slide.clone();
         slide.elements = now.iter().copied().map(element).collect();
         let page = doc.root_element();
-        let file = File {
-            xml,
-            parts: &Parts::new(),
-            format: OdpFormat::Presentation,
-        };
-        let original = Original::new(file, &before, page, &[1, 3, 4], &slide, true);
+        let parts = Parts::new();
+        let file = File::new(xml, &parts, OdpFormat::Presentation);
+        let original = Original::new(&file, &before, page, &[1, 3, 4], &slide, true);
         assert_eq!(original.last, ["<animations/>"]);
         assert_eq!(original.notes, Some("<notes/>"));
         let elements: Vec<_> = slide.elements.iter().collect();

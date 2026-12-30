@@ -840,11 +840,7 @@ pub fn write_odp_format_bytes(
         }
     }
     let designs = designs::export(deck, &mut writer)?;
-    let file = pages::File {
-        xml: source,
-        parts: &parts,
-        format,
-    };
+    let file = pages::File::new(source, &parts, format);
     let places = pages::by_id(baseline);
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
@@ -868,7 +864,7 @@ pub fn write_odp_format_bytes(
             .filter(|_| !deck.designs_edited)
             .map(|(before, page, _)| (before, page));
         let original = was.map(|(before, page, objects)| {
-            pages::Original::new(file, before, page, objects, slide, old.is_some())
+            pages::Original::new(&file, before, page, objects, slide, old.is_some())
         });
         if let Some((before, page)) = old
             && before == slide
@@ -893,7 +889,12 @@ pub fn write_odp_format_bytes(
         {
             escape(attr(page, "style-name").unwrap_or(""))
         } else {
-            let hide = if master_changed || slide.hide_master_graphics {
+            // Those of the master are not shown twice.
+            let own_master = old.is_some()
+                && original
+                    .as_ref()
+                    .is_some_and(|page| page.owns_master(slide));
+            let hide = if master_changed || own_master || slide.hide_master_graphics {
                 r#" presentation:background-objects-visible="false""#
             } else {
                 ""
