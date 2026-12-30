@@ -793,6 +793,27 @@ fn odf_objects_that_stay_are_not_named_as_losses() {
     ui.hide().unwrap();
 }
 
+/// The place is chosen after the list of what a PowerPoint file loses. That list does not
+/// count for a place where an OpenDocument file goes.
+fn an_odf_copy_that_loses_nothing_asks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("whole.fodp");
+    let shape = r#"<draw:rect draw:name="Alpha" draw:style-name="box" svg:x="1cm" svg:y="2cm" svg:width="4cm" svg:height="2cm"><text:p>Alpha</text:p></draw:rect>"#;
+    std::fs::write(&path, flat(shape)).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    for name in ["copy.odp", "copy.otp", "copy.fodp"] {
+        let copy = dir.path().join(name);
+        ui.invoke_place_chosen(copy.to_str().unwrap().into(), false);
+        assert_eq!(ui.get_losing(), "", "{name}");
+        assert!(copy.is_file(), "{name}: {}", ui.get_error());
+    }
+    let other = dir.path().join("copy.pptx");
+    ui.invoke_place_chosen(other.to_str().unwrap().into(), false);
+    assert!(ui.get_losing().contains("Other content") && !other.exists());
+    ui.hide().unwrap();
+}
+
 /// Steps that leave the objects in their old order can still move them past something that
 /// only the file has. That is a change to save, and no loss.
 fn steps_past_a_drawing_are_saved_and_not_named_as_losses() {
@@ -1026,8 +1047,11 @@ fn a_deleted_diagram_is_named_and_a_kept_one_is_not() {
     ui.invoke_action(Command::Undo);
     assert!(!ui.invoke_save_losses(false).contains("SmartArt"));
     ui.invoke_action(Command::Redo);
-    ui.invoke_save_current(false);
-    ui.invoke_save_current(true);
+    ctrl_s(&ui);
+    assert!(ui.get_save_warning().contains("SmartArt"));
+    press(&ui, Key::Tab);
+    press(&ui, Key::Return);
+    assert_eq!(ui.get_save_warning(), "");
     assert!(!ui.get_dirty(), "{}", ui.get_error());
     assert!(!has_diagram());
     // It is gone now, and said once.
@@ -1057,6 +1081,7 @@ fn ctrl_s_writes_the_open_file() {
     odp_save_as_warns_before_writing();
     an_animation_alone_requires_consent_before_odp_save();
     odf_objects_that_stay_are_not_named_as_losses();
+    an_odf_copy_that_loses_nothing_asks_nothing();
     steps_past_a_drawing_are_saved_and_not_named_as_losses();
     a_drawing_shown_as_a_picture_is_named_before_it_becomes_one();
     clips_are_named_before_a_flat_file_leaves_them_out();
