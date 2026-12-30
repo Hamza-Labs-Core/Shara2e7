@@ -16,6 +16,7 @@ pub use accessibility::ObjectInfo;
 mod appearance;
 mod arrange;
 pub use appearance::*;
+pub(crate) use arrange::PaintSlot;
 mod case;
 mod cells;
 pub mod checker;
@@ -1321,7 +1322,8 @@ pub struct EditableSlide {
     pub(crate) missed: Vec<(crate::loss::LossKind, u64)>,
     /// Somebody has moved it. The others show where the sections are.
     pub(crate) moved: bool,
-    pub(crate) stacked: arrange::Stacked,
+    /// The elements among the drawings that only the file has. Empty without any.
+    pub(crate) paint_order: Arc<Vec<PaintSlot>>,
 }
 
 impl EditableSlide {
@@ -1362,6 +1364,7 @@ impl EditableSlide {
                 _ => 0,
             }
             + self.comment_bytes()
+            + std::mem::size_of_val(self.paint_order.as_slice())
             + self
                 .formatted_notes
                 .as_ref()
@@ -1673,6 +1676,7 @@ impl DeckSession {
                     _ => true,
                 }
             });
+            slide.fit_paint_order();
         }
         (plain, gone)
     }
@@ -1853,9 +1857,13 @@ impl DeckSession {
                 session.slides[i].hide_master_graphics = source.hide_master_graphics;
                 let mut elements = source.elements;
                 session.renew_groups(&mut elements);
+                let mut ids = Vec::with_capacity(elements.len());
                 for el in elements {
-                    session.add(i, el)?;
+                    ids.push(session.add(i, el)?);
                 }
+                // Until now the order had their places instead of their IDs.
+                session.slides[i].paint_order =
+                    arrange::renamed(&source.paint_order, |at| ids.get(at as usize).copied());
                 Ok(())
             };
             // More than the editor holds on one slide makes a picture of this
@@ -1864,6 +1872,7 @@ impl DeckSession {
             held.push(if placed { Held::Objects } else { Held::Picture });
             if !placed {
                 session.slides[i].elements.clear();
+                session.slides[i].paint_order = Default::default();
                 session.slides[i].background = paper;
                 session.slides[i].background_fill = None;
                 session.slides[i].hide_master_graphics = false;
@@ -2354,6 +2363,8 @@ impl DeckSession {
         self.push_undo();
         let mut copy = self.slides[index].clone();
         copy.id = self.alloc_id();
+        // There is no page in the file for the copy.
+        copy.paint_order = Default::default();
         // Older ones stay older: that tells the one of the file from a copy.
         let mut by_age: Vec<&mut SlideElement> = copy.elements.iter_mut().collect();
         by_age.sort_by_key(|el| el.id);
@@ -2809,7 +2820,11 @@ impl DeckSession {
         self.push_undo();
         let id = self.alloc_id();
         el.id = id;
-        self.slides[slide_index].elements.push(el);
+        let slide = &mut self.slides[slide_index];
+        slide.elements.push(el);
+        if !slide.paint_order.is_empty() {
+            Arc::make_mut(&mut slide.paint_order).push(PaintSlot::Editable(id));
+        }
         self.trim_history();
         Ok(id)
     }
@@ -3412,7 +3427,7 @@ impl DeckSession {
             layout: design.map(Origin::of).unwrap_or_default(),
             missed: vec![],
             moved: false,
-            stacked: Default::default(),
+            paint_order: Default::default(),
         }
     }
 

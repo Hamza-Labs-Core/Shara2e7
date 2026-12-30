@@ -86,23 +86,26 @@ fn z_index(n: N) -> Option<usize> {
     object.a("z-index").parse().ok()
 }
 
+/// Whether this child of a page is drawn, so not a comment, a note, or a part of how the
+/// page is made or animated.
+pub(crate) fn is_drawing(n: N<'_>) -> bool {
+    !matches!(
+        n.tag(),
+        "notes" | "annotation" | "title" | "desc" | "layer-set" | "forms" | "animations"
+    ) && !n
+        .tag_name()
+        .namespace()
+        .is_some_and(|uri| uri.contains("animation"))
+}
+
 /// The elements in a page, a master or a group from the back to the front, each with its
 /// place in the XML. That is their order in the file, except for those with a number:
 /// they have so many objects behind them, and the others fill the gaps.
 pub(crate) fn painted(layer: N<'_>) -> Vec<(usize, N<'_>)> {
-    let is_object = |n: N| {
-        !matches!(
-            n.tag(),
-            "notes" | "annotation" | "title" | "desc" | "layer-set" | "forms" | "animations"
-        ) && !n
-            .tag_name()
-            .namespace()
-            .is_some_and(|uri| uri.contains("animation"))
-    };
     let mut numbered = vec![];
     let mut others = vec![];
     for (i, n) in layer.children().filter(Node::is_element).enumerate() {
-        match z_index(n).filter(|_| is_object(n)) {
+        match z_index(n).filter(|_| is_drawing(n)) {
             Some(z) => numbered.push((z, i, n)),
             None => others.push((i, n)),
         }
@@ -118,7 +121,7 @@ pub(crate) fn painted(layer: N<'_>) -> Vec<(usize, N<'_>)> {
         while objects < z
             && let Some((i, n)) = others.next()
         {
-            objects += usize::from(is_object(n));
+            objects += usize::from(is_drawing(n));
             out.push((i, n));
         }
         objects += 1;

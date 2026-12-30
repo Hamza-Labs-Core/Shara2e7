@@ -392,7 +392,7 @@ impl DeckSession {
             layout: slide.layout.clone(),
             missed: vec![],
             moved: false,
-            stacked: Default::default(),
+            paint_order: Default::default(),
         };
         self.carry(vec![copy], "objects")
     }
@@ -597,6 +597,10 @@ impl DeckSession {
                         let old_ids: Vec<_> = slide.elements.iter().map(|el| el.id).collect();
                         let placed = s.place_elements(at, slide.elements, dx, dy)?;
                         let ids: HashMap<_, _> = old_ids.into_iter().zip(placed).collect();
+                        if same_deck && s.slides[at].id == slide.id {
+                            s.slides[at].paint_order =
+                                arrange::renamed(&slide.paint_order, |id| ids.get(&id).copied());
+                        }
                         let mut motion = slide.motion;
                         motion.remap(&ids);
                         s.slides[at].motion = motion;
@@ -838,6 +842,7 @@ impl DeckSession {
             &mut elements[first..],
             &old_ids.into_iter().zip(placed.iter().copied()).collect(),
         );
+        self.slides[index].fit_paint_order();
         self.refresh_fields();
         Ok(placed)
     }

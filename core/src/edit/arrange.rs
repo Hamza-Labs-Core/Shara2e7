@@ -12,25 +12,65 @@ pub enum Stack {
     Back,
 }
 
-/// The steps that changed the order of the objects of a slide, each with the objects that
-/// moved. The order alone does not say which of two objects went past the other, and so
-/// not on which side of it something should be that only the file has. It is no part of
-/// how the slide looks.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Stacked(Arc<Vec<(Vec<u64>, Stack)>>);
-
-impl Stacked {
-    /// The steps after those of an earlier state of the slide. None if it did not become
-    /// this one, as after an undo.
-    pub(crate) fn since(&self, before: &Self) -> &[(Vec<u64>, Stack)] {
-        self.0.strip_prefix(before.0.as_slice()).unwrap_or(&[])
-    }
+/// What is on a slide, in the order it is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaintSlot {
+    /// The element with this ID.
+    Editable(u64),
+    /// One of the drawings that only the file has, counted from the back. They never
+    /// change places with each other.
+    Foreign(u32),
 }
 
-impl PartialEq for Stacked {
-    fn eq(&self, _: &Self) -> bool {
-        true
+/// The same order with other IDs, without the elements that have none.
+pub(crate) fn renamed(order: &[PaintSlot], id: impl Fn(u64) -> Option<u64>) -> Arc<Vec<PaintSlot>> {
+    let slots = order.iter().filter_map(|slot| match *slot {
+        PaintSlot::Editable(old) => id(old).map(PaintSlot::Editable),
+        PaintSlot::Foreign(_) => Some(*slot),
+    });
+    Arc::new(slots.collect())
+}
+
+/// Put the elements that moved right after the ones they went past, and no farther. The
+/// lists are the elements before and after that.
+fn pass(order: &mut Vec<PaintSlot>, was: &[u64], now: &[u64], moved: &HashSet<u64>) {
+    let mut last = None;
+    let mut old = HashMap::new();
+    for id in was {
+        if moved.contains(id) {
+            old.insert(*id, last);
+        } else {
+            last = Some(*id);
+        }
     }
+    let mut last = None;
+    let mut passed = HashSet::new();
+    let mut behind: HashMap<u64, Vec<PaintSlot>> = HashMap::new();
+    for id in now {
+        if !moved.contains(id) {
+            last = Some(*id);
+        } else if let Some(other) = last
+            && old.get(id) != Some(&last)
+        {
+            passed.insert(*id);
+            behind
+                .entry(other)
+                .or_default()
+                .push(PaintSlot::Editable(*id));
+        }
+    }
+    let mut out = Vec::with_capacity(order.len());
+    for slot in order.drain(..) {
+        match slot {
+            PaintSlot::Editable(id) if passed.contains(&id) => {}
+            PaintSlot::Editable(id) => {
+                out.push(slot);
+                out.extend(behind.remove(&id).into_iter().flatten());
+            }
+            PaintSlot::Foreign(_) => out.push(slot),
+        }
+    }
+    *order = out;
 }
 
 /// The line objects are brought to.
@@ -201,6 +241,80 @@ impl EditableSlide {
         lifted
     }
 
+    /// Bring the paint order up to date after objects were added or deleted. A new one is
+    /// right in front of the one before it, and of the drawings on top of that. Nothing
+    /// happens on a slide without such drawings.
+    pub(crate) fn fit_paint_order(&mut self) {
+        if self.paint_order.is_empty() {
+            return;
+        }
+        let order = &self.paint_order[..];
+        let places: HashMap<u64, usize> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| match slot {
+                PaintSlot::Editable(id) => Some((*id, i)),
+                PaintSlot::Foreign(_) => None,
+            })
+            .collect();
+        let is_foreign = |slot: &&PaintSlot| matches!(slot, PaintSlot::Foreign(_));
+        let mut out: Vec<PaintSlot> = Vec::with_capacity(order.len() + self.elements.len());
+        let mut next = 0;
+        for el in &self.elements {
+            let known = places.get(&el.id).copied().filter(|at| *at >= next);
+            let end =
+                known.unwrap_or_else(|| next + order[next..].iter().take_while(is_foreign).count());
+            out.extend(order[next..end].iter().filter(is_foreign));
+            out.push(PaintSlot::Editable(el.id));
+            next = end + usize::from(known.is_some());
+        }
+        out.extend(order[next..].iter().filter(is_foreign));
+        self.paint_order = Arc::new(out);
+    }
+
+    /// Take back the object that was added last.
+    pub(crate) fn pop_element(&mut self) -> Option<SlideElement> {
+        let el = self.elements.pop()?;
+        if self.paint_order.last() == Some(&PaintSlot::Editable(el.id)) {
+            Arc::make_mut(&mut self.paint_order).pop();
+        }
+        Some(el)
+    }
+
+    /// Bring objects in front of all that is on the slide, or behind it, also of the
+    /// drawings that only the file has.
+    pub(crate) fn paint_outermost(&mut self, ids: &HashSet<u64>, front: bool) {
+        if self.paint_order.is_empty() {
+            return;
+        }
+        let order = Arc::make_mut(&mut self.paint_order);
+        let (chosen, rest): (Vec<_>, Vec<_>) = order
+            .drain(..)
+            .partition(|slot| matches!(slot, PaintSlot::Editable(id) if ids.contains(id)));
+        let (mut below, above) = if front {
+            (rest, chosen)
+        } else {
+            (chosen, rest)
+        };
+        below.extend(above);
+        *order = below;
+    }
+
+    /// Bring objects together where the front one of them is.
+    fn paint_together(&mut self, ids: &[u64]) {
+        if self.paint_order.is_empty() {
+            return;
+        }
+        let ids: HashSet<u64> = ids.iter().copied().collect();
+        let chosen = |slot: &PaintSlot| matches!(slot, PaintSlot::Editable(id) if ids.contains(id));
+        let order = Arc::make_mut(&mut self.paint_order);
+        let front = order.iter().rposition(chosen).map_or(0, |i| i + 1);
+        let behind = order[..front].iter().filter(|slot| !chosen(slot)).count();
+        let (members, mut rest): (Vec<_>, Vec<_>) = order.drain(..).partition(chosen);
+        rest.splice(behind..behind, members);
+        *order = rest;
+    }
+
     /// Drop groups with a single object left in them.
     pub(super) fn tidy_groups(&mut self) {
         let alone = |elements: &[SlideElement]| {
@@ -322,6 +436,7 @@ impl DeckSession {
     pub fn only(&self, index: usize, id: u64) -> Result<Self> {
         let mut copy = self.single_slide(index)?;
         copy.slides[0].elements.retain(|el| el.id == id);
+        copy.slides[0].fit_paint_order();
         copy.slides[0].tidy_groups();
         // A shape without text gets a line, where the text is to be.
         if let Some(SlideElement {
@@ -340,6 +455,7 @@ impl DeckSession {
         self.push_undo();
         let slide = &mut self.slides[index];
         slide.elements.retain(|el| !ids.contains(&el.id));
+        slide.fit_paint_order();
         slide.tidy_groups();
         Ok(())
     }
@@ -467,7 +583,7 @@ impl DeckSession {
                 }
             }
         }
-        let moved: Vec<_> = units
+        let moved: HashSet<u64> = units
             .iter()
             .filter(|unit| unit.0)
             .flat_map(|unit| &unit.2)
@@ -477,10 +593,30 @@ impl DeckSession {
         if ordered == slide.elements[start..end] {
             return Ok(());
         }
+        let numbers =
+            |elements: &[SlideElement]| -> Vec<u64> { elements.iter().map(|el| el.id).collect() };
+        let mut was = numbers(&slide.elements[start..end]);
+        let mut now = numbers(&ordered);
         self.push_undo();
         let slide = &mut self.slides[index];
         slide.elements.splice(start..end, ordered);
-        Arc::make_mut(&mut slide.stacked.0).push((moved, to));
+        match to {
+            Stack::Front | Stack::Back if scope.is_empty() => {
+                slide.paint_outermost(&moved, to == Stack::Front);
+            }
+            _ if slide.paint_order.is_empty() => {}
+            Stack::Front | Stack::Forward => {
+                pass(Arc::make_mut(&mut slide.paint_order), &was, &now, &moved);
+            }
+            Stack::Back | Stack::Backward => {
+                let order = Arc::make_mut(&mut slide.paint_order);
+                order.reverse();
+                was.reverse();
+                now.reverse();
+                pass(order, &was, &now, &moved);
+                order.reverse();
+            }
+        }
         Ok(())
     }
 
@@ -528,6 +664,7 @@ impl DeckSession {
         }
         *elements = rest;
         elements.splice(behind..behind, members);
+        self.slides[index].paint_together(&ids);
         Ok(())
     }
 
@@ -781,5 +918,160 @@ impl DeckSession {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A slide with objects 0 to 5, and a foreign drawing behind each of them and on top.
+    fn mixed() -> (DeckSession, Vec<u64>) {
+        let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        let ids: Vec<_> = (0..6).map(|_| add(&mut s)).collect();
+        let mut order = vec![PaintSlot::Foreign(0)];
+        for (id, i) in ids.iter().zip(1..) {
+            order.extend([PaintSlot::Editable(*id), PaintSlot::Foreign(i)]);
+        }
+        s.slides[0].paint_order = Arc::new(order);
+        (s, ids)
+    }
+
+    fn add(s: &mut DeckSession) -> u64 {
+        let kind = ElementKind::Shape {
+            shape: ShapeKind::Rect,
+            fill: Some([1, 2, 3, 255]),
+            stroke: None,
+            paragraphs: vec![],
+        };
+        s.add_element(0, Box2::new(0., 0., 10., 10.), kind).unwrap()
+    }
+
+    /// The order with the objects as numbers and the drawings as letters. Checks that it
+    /// has all of both, in the order of the slide and of the file.
+    fn painted(s: &DeckSession, ids: &[u64]) -> String {
+        let slide = &s.slides[0];
+        let mut elements = slide.elements.iter().map(|el| el.id);
+        let mut foreign = 0..7;
+        let mut out = String::new();
+        for slot in slide.paint_order.iter() {
+            match *slot {
+                PaintSlot::Editable(id) => {
+                    assert_eq!(elements.next(), Some(id));
+                    let known = ids.iter().position(|old| *old == id);
+                    out.push(known.map_or('+', |i| (b'0' + i as u8) as char));
+                }
+                PaintSlot::Foreign(i) => {
+                    assert_eq!(foreign.next(), Some(i));
+                    out.push((b'a' + i as u8) as char);
+                }
+            }
+        }
+        assert_eq!((elements.next(), foreign.next()), (None, None));
+        out
+    }
+
+    #[test]
+    fn every_edit_keeps_the_drawings_of_the_file_in_place() {
+        use Stack::*;
+        type Edit = fn(&mut DeckSession, &[u64]);
+        let cases: [(Edit, &str); 11] = [
+            (|_, _| {}, "a0b1c2d3e4f5g"),
+            (
+                |s, ids| s.stack_elements(0, &[ids[1], ids[3]], Front).unwrap(),
+                "a0bc2de4f5g13",
+            ),
+            (
+                |s, ids| s.stack_elements(0, &[ids[1], ids[3]], Back).unwrap(),
+                "13a0bc2de4f5g",
+            ),
+            (
+                |s, ids| s.stack_elements(0, &[ids[1], ids[5]], Forward).unwrap(),
+                "a0bc21d3e4f5g",
+            ),
+            (
+                |s, ids| s.stack_elements(0, &[ids[0], ids[3]], Backward).unwrap(),
+                "a0b1c32de4f5g",
+            ),
+            (
+                |s, _| {
+                    add(s);
+                },
+                "a0b1c2d3e4f5g+",
+            ),
+            (
+                |s, ids| s.delete_elements(0, &[ids[0], ids[2]]).unwrap(),
+                "ab1cd3e4f5g",
+            ),
+            (
+                |s, ids| s.group_elements(0, &[ids[1], ids[3]]).unwrap(),
+                "a0bc2d13e4f5g",
+            ),
+            (
+                // Past a whole group, and back.
+                |s, ids| {
+                    s.group_elements(0, &ids[1..3]).unwrap();
+                    s.stack_elements(0, &ids[..1], Forward).unwrap();
+                    s.stack_elements(0, &ids[..1], Backward).unwrap();
+                },
+                "abc012d3e4f5g",
+            ),
+            (
+                // To the front of a group, and no farther.
+                |s, ids| {
+                    s.group_elements(0, &ids[1..4]).unwrap();
+                    s.stack_elements(0, &ids[1..2], Front).unwrap();
+                },
+                "a0bcd231e4f5g",
+            ),
+            (
+                |s, ids| {
+                    s.group_elements(0, &ids[1..4]).unwrap();
+                    s.ungroup_elements(0, &ids[1..4]).unwrap();
+                    s.stack_elements(0, &ids[3..4], Backward).unwrap();
+                },
+                "a0bcd132e4f5g",
+            ),
+        ];
+        for (i, (edit, expected)) in cases.into_iter().enumerate() {
+            let (mut s, ids) = mixed();
+            edit(&mut s, &ids);
+            assert_eq!(painted(&s, &ids), expected, "case {i}");
+        }
+    }
+
+    #[test]
+    fn objects_in_place_of_others_are_where_those_were() {
+        let (mut s, ids) = mixed();
+        let slide = &mut s.slides[0];
+        let old = slide.elements.remove(2);
+        for id in [101, 102] {
+            let at = slide.elements.len() - 3;
+            slide
+                .elements
+                .insert(at, SlideElement { id, ..old.clone() });
+        }
+        slide.fit_paint_order();
+        assert_eq!(painted(&s, &ids), "a0b1c++d3e4f5g");
+    }
+
+    #[test]
+    fn the_paint_order_does_not_grow_and_counts_as_history() {
+        let (mut s, ids) = mixed();
+        let slots = s.slides[0].paint_order.len();
+        let with = s.slides[0].approx_snapshot_bytes();
+        let order = std::mem::take(&mut s.slides[0].paint_order);
+        let without = s.slides[0].approx_snapshot_bytes();
+        assert_eq!(with - without, slots * std::mem::size_of::<PaintSlot>());
+        s.slides[0].paint_order = order;
+        for _ in 0..1000 {
+            s.send_to_back(0, ids[3]).unwrap();
+            s.bring_to_front(0, ids[3]).unwrap();
+        }
+        assert_eq!(s.slides[0].paint_order.len(), slots);
+        assert_eq!(painted(&s, &ids), "a0b1c2de4f5g3");
+        let steps: usize = s.undo.iter().map(|step| step.bytes).sum();
+        assert_eq!(steps, s.history_bytes);
+        assert!(steps >= MAX_UNDO_STEPS * with && steps <= MAX_UNDO_BYTES);
     }
 }

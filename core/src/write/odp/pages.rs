@@ -2,11 +2,8 @@
 //! A page of the original file is more than the objects the editor knows. When some of
 //! those change, the rest stays as it was, and where it was between them.
 use super::*;
-use crate::edit::Stack;
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-};
+use crate::edit::{ImageFormat, PaintSlot};
+use std::{borrow::Cow, collections::HashMap};
 
 /// What a save over an OpenDocument file has to write anew.
 #[derive(Debug, Default)]
@@ -131,65 +128,6 @@ fn unnumbered<'a>(source: &'a str, object: Node<'a, 'a>) -> Cow<'a, str> {
     Cow::Owned(format!("{before}{}", &source[number.end..range.end]))
 }
 
-/// What is on a page, in the order it is painted.
-#[derive(Debug, Clone, Copy)]
-enum Slot {
-    /// The object of the element with this ID.
-    Object(u64),
-    /// One of the other objects.
-    Foreign(usize),
-}
-
-/// Do again what somebody did to the order of the objects.
-fn restack(order: &mut Vec<Slot>, moved: &HashSet<u64>, to: Stack) {
-    let moves = |slot: &Slot| matches!(slot, Slot::Object(id) if moved.contains(id));
-    match to {
-        Stack::Front => {
-            let (top, mut rest): (Vec<_>, Vec<_>) = order.iter().copied().partition(moves);
-            rest.extend(top);
-            *order = rest;
-        }
-        Stack::Back => {
-            let (mut bottom, rest): (Vec<_>, Vec<_>) = order.iter().copied().partition(moves);
-            bottom.extend(rest);
-            *order = bottom;
-        }
-        Stack::Forward => {
-            if !step(order, moves) {
-                // It went past an object that is new, and above all of these.
-                restack(order, moved, Stack::Front);
-            }
-        }
-        Stack::Backward => {
-            order.reverse();
-            step(order, moves);
-            order.reverse();
-        }
-    }
-}
-
-/// Each object that moves goes past the next one that doesn't, and no farther. Whether
-/// there was one.
-fn step(order: &mut Vec<Slot>, moves: impl Fn(&Slot) -> bool) -> bool {
-    let mut out = Vec::with_capacity(order.len());
-    let mut waiting = vec![];
-    let mut passed = false;
-    for slot in order.drain(..) {
-        if matches!(slot, Slot::Foreign(_)) || moves(&slot) {
-            waiting.push(slot);
-            continue;
-        }
-        let (up, rest): (Vec<_>, Vec<_>) = waiting.drain(..).partition(&moves);
-        passed |= !up.is_empty();
-        out.extend(rest);
-        out.push(slot);
-        out.extend(up);
-    }
-    out.extend(waiting);
-    *order = out;
-    passed
-}
-
 /// The file the pages are from, and the format they are for.
 #[derive(Clone, Copy)]
 pub(super) struct File<'a> {
@@ -207,13 +145,29 @@ impl<'a> File<'a> {
                 .is_some_and(|path| self.parts.contains_key(&path))
     }
 
+    /// Whether a frame has a picture that the reader can show. It shows another one for a
+    /// clip without that.
+    fn has_picture(self, frame: Node) -> bool {
+        let mut pictures = frame.children().filter(|n| n.tag_name().name() == "image");
+        pictures.any(|n| {
+            n.children().any(|n| n.tag_name().name() == "binary-data")
+                || attr(n, "href")
+                    .and_then(|href| crate::resolve("content.xml", href))
+                    .and_then(|path| self.parts.get(&path))
+                    .is_some_and(|bytes| {
+                        bytes.len() <= crate::edit::MAX_IMAGE_BYTES
+                            && ImageFormat::of(bytes).is_some_and(|format| format.can_read(bytes))
+                    })
+        })
+    }
+
     /// Whether the XML of an object still has the clip of its element, or the picture that
     /// a flat file has in place of a clip.
     fn keeps_clip(self, el: &SlideElement, object: Node<'a, 'a>) -> bool {
         let frame = unlinked(object);
         let clip = frame.children().any(|n| self.has_clip(n));
         if self.format == OdpFormat::FlatXml {
-            !clip || frame.children().any(|n| n.tag_name().name() == "image")
+            !clip || self.has_picture(frame)
         } else {
             clip || el.clip().is_none()
         }
@@ -225,8 +179,10 @@ pub(super) struct Original<'a> {
     before: &'a EditableSlide,
     /// The objects of the elements by ID, each with its place on the page.
     objects: HashMap<u64, (usize, &'a SlideElement, Node<'a, 'a>)>,
-    /// The other objects, with their places.
+    /// The other drawings, with their places.
     foreign: Vec<(usize, Node<'a, 'a>)>,
+    /// The comments, if nobody changed them.
+    pub(super) annotations: Vec<&'a str>,
     /// What comes before and after all objects.
     pub(super) first: Vec<&'a str>,
     pub(super) last: Vec<&'a str>,
@@ -265,6 +221,7 @@ impl<'a> Original<'a> {
             before,
             objects: HashMap::new(),
             foreign: vec![],
+            annotations: vec![],
             first: vec![],
             last: vec![],
             notes: None,
@@ -288,7 +245,7 @@ impl<'a> Original<'a> {
                 }
                 "annotation" => {
                     if exact && before.comments == slide.comments {
-                        out.foreign.push((place, child));
+                        out.annotations.push(xml);
                     }
                 }
                 _ if places.binary_search(&i).is_ok() => {
@@ -386,21 +343,15 @@ impl<'a> Original<'a> {
             .any(|n| self.file.has_clip(n))
     }
 
+    /// How much of the page stays that no element stands for.
     pub(super) fn foreign(&self) -> usize {
-        self.foreign.len()
+        self.foreign.len() + self.annotations.len()
     }
 
-    /// What goes before each of these elements, and after the last. A foreign object stays
-    /// where it was while others move past it, one step after another.
+    /// What goes before each of these elements, and after the last.
     pub(super) fn between(&self, slide: &EditableSlide, elements: &[&SlideElement]) -> Vec<String> {
-        let ids = elements.iter().enumerate();
-        let index: HashMap<u64, usize> = ids.map(|(i, el)| (el.id, i)).collect();
-        let steps = slide.stacked.since(&self.before.stacked);
-        // An object that is gone was still there for the steps before that, but not for
-        // those after.
-        let places = [false, true]
-            .into_iter()
-            .find_map(|gone| self.replay(steps, &index, gone))
+        let places = self
+            .painted(slide, elements)
             .unwrap_or_else(|| self.nearest(elements));
         let mut out = vec![String::new(); elements.len() + 1];
         for ((_, object), at) in self.foreign.iter().zip(places) {
@@ -409,67 +360,25 @@ impl<'a> Original<'a> {
         out
     }
 
-    /// Before which element each foreign object is after these steps. None if they don't
-    /// lead to the order of the elements.
-    fn replay(
-        &self,
-        steps: &[(Vec<u64>, Stack)],
-        index: &HashMap<u64, usize>,
-        gone: bool,
-    ) -> Option<Vec<usize>> {
-        let mut order = vec![];
-        // What is not on the page itself, as from the master, stays with the one below it.
-        let mut place = 0;
-        for el in &self.before.elements {
-            if let Some((own, ..)) = self.objects.get(&el.id) {
-                place = own + 1;
-            }
-            order.push((place, Slot::Object(el.id)));
-        }
-        let foreign = self.foreign.iter().enumerate();
-        order.extend(foreign.map(|(i, (own, _))| (own + 1, Slot::Foreign(i))));
-        order.sort_by_key(|(place, _)| *place);
-        let here = |id: &u64| !gone || index.contains_key(id);
-        let mut order: Vec<_> = order
-            .into_iter()
-            .map(|(_, slot)| slot)
-            .filter(|slot| match slot {
-                Slot::Object(id) => here(id),
-                Slot::Foreign(_) => true,
-            })
-            .collect();
-        let mut known: HashSet<_> = self.before.elements.iter().map(|el| el.id).collect();
-        for (moved, to) in steps {
-            let moved = moved.iter().copied().filter(here);
-            let moved: HashSet<_> = moved
-                .inspect(|id| {
-                    if known.insert(*id) {
-                        order.push(Slot::Object(*id));
-                    }
-                })
-                .collect();
-            restack(&mut order, &moved, *to);
-        }
-        let mut places = vec![0; self.foreign.len()];
-        let mut at = 0;
-        for slot in order {
-            match slot {
-                Slot::Foreign(i) => places[i] = at,
-                Slot::Object(id) => {
-                    if let Some(&i) = index.get(&id) {
-                        if i < at {
-                            return None;
-                        }
-                        at = i + 1;
-                    }
+    /// Before which element each foreign object is on the slide. None if the slide does not
+    /// say it for these, as when the editor has only a picture of it.
+    fn painted(&self, slide: &EditableSlide, elements: &[&SlideElement]) -> Option<Vec<usize>> {
+        let mut places = Vec::with_capacity(self.foreign.len());
+        let mut seen = 0;
+        for slot in slide.paint_order.iter() {
+            match *slot {
+                PaintSlot::Foreign(_) => places.push(seen),
+                // Not all elements are written, such as those of the master.
+                PaintSlot::Editable(id) => {
+                    seen += usize::from(elements.get(seen).is_some_and(|el| el.id == id));
                 }
             }
         }
-        Some(places)
+        (places.len() == self.foreign.len() && seen == elements.len()).then_some(places)
     }
 
-    /// The same without the steps. Each foreign object has as many of the original objects
-    /// on the other side of it as it must, and no more.
+    /// The same for a slide that does not say it. Each foreign object has as many of the
+    /// original objects on the other side of it as it must, and no more.
     fn nearest(&self, elements: &[&SlideElement]) -> Vec<usize> {
         let places: Vec<_> = elements
             .iter()

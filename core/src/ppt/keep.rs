@@ -879,7 +879,7 @@ impl PptxSource {
             },
             missed: vec![],
             moved: false,
-            stacked: Default::default(),
+            paint_order: Default::default(),
         };
         ensure!(
             opened.body_text_bytes() <= MAX_SLIDE_BODY_TEXT_BYTES,

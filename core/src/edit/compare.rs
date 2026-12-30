@@ -465,6 +465,7 @@ impl Review {
                         let previous = slide.motion.effects.len();
                         slide.motion.effects.retain(|e| e.target != id);
                         slide.motion.changed_effects |= previous != slide.motion.effects.len();
+                        slide.fit_paint_order();
                         slide.tidy_groups();
                         return Ok(i);
                     }
@@ -472,7 +473,9 @@ impl Review {
                         at = position(&self.objects[j], n, slide.elements.iter().map(|e| e.id));
                     }
                     if c.kind == MoveObject {
+                        slide.fit_paint_order();
                         slide.elements.insert(at, old.context("missing object")?);
+                        slide.fit_paint_order();
                         return Ok(i);
                     }
                     let mut el = from.elements[n].clone();
@@ -509,11 +512,12 @@ impl Review {
                         }
                     }
                     let id = d.add(i, el)?;
-                    let elements = &mut d.slides[i].elements;
-                    let mut added = elements.pop().context("missing object")?;
+                    let slide = &mut d.slides[i];
+                    let mut added = slide.pop_element().context("missing object")?;
                     added.id = c.item.unwrap_or(id);
                     self.objects[j][n] = Some(added.id);
-                    elements.insert(at, added);
+                    slide.elements.insert(at, added);
+                    slide.fit_paint_order();
                 }
             }
             Ok(i.min(d.slide_count() - 1))

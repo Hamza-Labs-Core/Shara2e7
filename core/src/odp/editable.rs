@@ -4,8 +4,8 @@
 use super::*;
 use crate::edit::{
     EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
-    MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, Mark, Merged, Ready, Scheme, ShapeKind,
-    SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, Mark, Merged, PaintSlot, Ready, Scheme,
+    ShapeKind, SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
 
 impl<'a> Styles<'a> {
@@ -481,10 +481,16 @@ impl OdpSource {
             lookup.get(page, "background-objects-visible"),
             "false" | "0"
         );
+        let mut order = vec![];
+        let mut foreign = 0;
         for layer in [master, page].into_iter().filter(Node::is_element) {
             for (i, n) in painted(layer) {
                 let hyperlink = lookup.link(n);
                 let Some((n, b, flip)) = lookup.object(n, layer) else {
+                    if layer == page && is_drawing(n) {
+                        order.push(PaintSlot::Foreign(foreign));
+                        foreign += 1;
+                    }
                     continue;
                 };
                 if slide.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
@@ -619,6 +625,8 @@ impl OdpSource {
                     budget.spend(png.len())?;
                     image(ImageFormat::Png, png.into())
                 };
+                // The element has no ID yet, so this is its place.
+                order.push(PaintSlot::Editable(slide.elements.len() as u64));
                 slide.elements.push(SlideElement {
                     hyperlink,
                     binding: None,
@@ -690,6 +698,9 @@ impl OdpSource {
                     keep_look: false,
                 });
             }
+        }
+        if foreign > 0 {
+            slide.paint_order = Arc::new(order);
         }
         Ok(Some(slide))
     }

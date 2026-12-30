@@ -980,6 +980,9 @@ pub fn write_odp_format_bytes(
             }
         }
         body.extend(between);
+        if let Some(page) = &original {
+            body.extend(page.annotations.iter().copied());
+        }
         if old.is_none_or(|(before, _)| before.comments != slide.comments) {
             for thread in deck.comments(index) {
                 for (i, m) in thread.messages().enumerate() {

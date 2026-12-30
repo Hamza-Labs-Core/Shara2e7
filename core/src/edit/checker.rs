@@ -237,6 +237,7 @@ impl DeckSession {
             let elements = &mut self.slides[i].elements;
             elements.rotate_right(1);
             elements[0].title = true;
+            self.slides[i].paint_outermost(&HashSet::from([id]), false);
             return Ok(id);
         }
         let id = f.object.context("missing object")?;
