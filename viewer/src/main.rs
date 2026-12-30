@@ -2,6 +2,7 @@
 // A GUI program on Windows: starting it from the Start menu opens no console
 // window. `console` keeps the command line and the errors working.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod hub;
 use anyhow::{Context, Result, bail, ensure};
 use maktab_kit::{
     console,
@@ -512,8 +513,14 @@ fn run_cli_info(args: &[OsString]) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    console::attach();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(mode) = shara2e7_core::hub::Mode::from_args(&args) {
+        if !shara2e7_core::hub::parent::authenticated() {
+            return ExitCode::FAILURE;
+        }
+        return hub::run(mode, std::io::stdin().lock(), std::io::stdout().lock());
+    }
+    console::attach();
     // The commands of the terminal open no window: their errors go to
     // standard error alone.
     let terminal = matches!(
