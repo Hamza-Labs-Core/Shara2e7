@@ -795,6 +795,69 @@ fn a_deleted_object_of_the_master_does_not_come_back() {
     }
 }
 
+/// A page can say itself whether it shows its master, without a style. That goes before
+/// what the style says, so it can't stay when the page gets a new one.
+#[test]
+fn a_new_style_of_a_page_decides_whether_it_shows_its_master() {
+    const ATTRIBUTE: &str = "background-objects-visible";
+    let show: Edit = |s| s.hide_background_graphics(0, false, false).unwrap();
+    let delete: Edit = |s| {
+        let master = id(s, "Master");
+        s.delete_element(0, master).unwrap();
+    };
+    let promote: Edit = |s| {
+        let master = id(s, "Master");
+        s.bring_to_front(0, master).unwrap();
+    };
+    let turn: Edit = |s| {
+        let alpha = id(s, "Alpha");
+        s.rotate_element(0, alpha, 30.).unwrap();
+    };
+    let paint: Edit = |s| s.set_slide_background(0, [1, 2, 3, 255]).unwrap();
+    // What the page says, the edits with a save after each, whether the page has a new style
+    // then, and what is on the slide.
+    type Step<'a> = (Edit, bool, Names<'a>);
+    let cases: [(&str, &[Step]); 4] = [
+        ("false", &[(show, true, &["Master", "Alpha"])]),
+        ("true", &[(delete, true, &["Alpha"])]),
+        ("true", &[(promote, true, &["Alpha", "Master"])]),
+        (
+            "false",
+            &[(turn, false, &["Alpha"]), (paint, true, &["Alpha"])],
+        ),
+    ];
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        for (visible, steps) in cases {
+            let page = format!(
+                r#"<draw:page draw:name="page1" draw:master-page-name="Default" presentation:{ATTRIBUTE}="{visible}">{}</draw:page>"#,
+                rect("Alpha", 1)
+            );
+            let mut file = with_master(&open_document(format, &page, &[]), &rect("Master", 13));
+            let mut s = import(&file);
+            assert_eq!(s.slides()[0].hide_master_graphics, visible == "false");
+            for (i, (edit, styled, expected)) in steps.iter().enumerate() {
+                let what = format!("{format:?}, {visible}, {expected:?}, {i}");
+                let before = s.slides().to_vec();
+                edit(&mut s);
+                let (bytes, xml) = saved(&s, format, &file, &before);
+                let tag = on_page(&xml).split('>').next().unwrap();
+                assert_eq!(tag.contains(ATTRIBUTE), !styled, "{what}: {tag}");
+                let hidden = !expected.starts_with(&["Master"]);
+                if *styled {
+                    assert_eq!(page_style(&xml).contains(HIDDEN), hidden, "{what}");
+                }
+                let again = import(&bytes);
+                assert_eq!(all_words(&again), *expected, "{what}");
+                assert_eq!(again.slides()[0].hide_master_graphics, hidden, "{what}");
+                let shown = open(&bytes).unwrap().slide(0).unwrap();
+                let texts: Vec<_> = shown.paragraphs.iter().map(|p| p.text.as_str()).collect();
+                assert_eq!(texts, *expected, "{what}");
+                file = bytes;
+            }
+        }
+    }
+}
+
 /// What the slide remembers of its order does not grow with every step.
 #[test]
 fn many_steps_take_no_more_room_than_a_few() {
