@@ -468,8 +468,8 @@ impl<'a> Original<'a> {
 }
 
 /// The attributes of a page that the editor has no say in, and the names they and the
-/// objects on the page need.
-pub(super) fn attributes(source: &str, page: Node, designed: bool) -> String {
+/// objects on the page need. A new style says whether the master is shown.
+pub(super) fn attributes(source: &str, page: Node, designed: bool, styled: bool) -> String {
     let root = page.document().root_element();
     let mut out = String::new();
     for ns in page.namespaces() {
@@ -484,6 +484,7 @@ pub(super) fn attributes(source: &str, page: Node, designed: bool) -> String {
         let ours = match a.name() {
             "name" | "master-page-name" | "style-name" | "visibility" => true,
             "presentation-page-layout-name" => designed,
+            "background-objects-visible" => styled,
             _ => false,
         };
         if !ours {

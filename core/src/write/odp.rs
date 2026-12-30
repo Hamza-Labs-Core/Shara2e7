@@ -879,7 +879,7 @@ pub fn write_odp_format_bytes(
             && original
                 .as_ref()
                 .is_some_and(|page| page.changes_master(slide));
-        let style = if let Some((before, page)) = old
+        let (style, new_style) = if let Some((before, page)) = old
             && before.layout_rtl == slide.layout_rtl
             && !master_changed
             && before.motion.transition == slide.motion.transition
@@ -887,7 +887,7 @@ pub fn write_odp_format_bytes(
             && before.background_fill == slide.background_fill
             && before.hide_master_graphics == slide.hide_master_graphics
         {
-            escape(attr(page, "style-name").unwrap_or(""))
+            (escape(attr(page, "style-name").unwrap_or("")), false)
         } else {
             // A save before this one can have hidden the master, when an object of it was
             // changed or deleted. The slide itself does not say that.
@@ -918,13 +918,14 @@ pub fn write_odp_format_bytes(
                     r#" presentation:transition-style="{name}" presentation:transition-speed="{speed}""#
                 )
             };
-            writer.style(
+            let style = writer.style(
                 "drawing-page",
                 format!(
                     r#"<style:drawing-page-properties{hide}{motion} {fill} style:writing-mode="{}"/>"#,
                     direction(rtl)
                 ),
-            )
+            );
+            (style, true)
         };
         let master = old
             .and_then(|(_, p)| attr(p, "master-page-name"))
@@ -941,7 +942,7 @@ pub fn write_odp_format_bytes(
             .map_or_else(|| format!("Slide {}", index + 1), escape);
         let visible = if slide.hidden { "hidden" } else { "visible" };
         let rest = was.map_or_else(String::new, |(_, page, _)| {
-            pages::attributes(source, page, !layout_ref.is_empty())
+            pages::attributes(source, page, !layout_ref.is_empty(), new_style)
         });
         write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}"{layout_ref} draw:style-name="{style}" presentation:visibility="{visible}"{rest}>"#,escape(master)).unwrap();
         writer.index = index;
