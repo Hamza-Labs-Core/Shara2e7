@@ -4,7 +4,8 @@
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use maktab_kit::store;
 use shara2e7_core::edit::{
-    Crop, DeckSession, ElementKind, SlideAspect, SlideLayoutKind, media::Clip,
+    Crop, DeckSession, ElementKind, SlideAspect, SlideLayoutKind,
+    media::{Captions, Clip},
 };
 use shara2e7_core::write::{write_odp_bytes, write_pptx_bytes};
 use shara2e7_slint::{Command, EditorWindow, Geometry, import_deck, open_file};
@@ -843,7 +844,9 @@ fn clips_are_named_before_a_flat_file_leaves_them_out() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sound.odp");
     let mut deck = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
-    let clip = Clip::new("wav", b"a short sound".to_vec().into()).unwrap();
+    let mut clip = Clip::new("wav", b"a short sound".to_vec().into()).unwrap();
+    let track = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTide";
+    clip.captions = Some(Captions::parse(track).unwrap());
     let poster = clip.icon().unwrap();
     deck.insert_clip(0, clip, poster, "Sound".into()).unwrap();
     std::fs::write(&path, write_odp_bytes(&deck, None).unwrap()).unwrap();
@@ -859,6 +862,25 @@ fn clips_are_named_before_a_flat_file_leaves_them_out() {
         assert_eq!(warning("copy.odp"), "");
         assert_eq!(warning("copy.otp"), "");
     }
+    // The editor still has the clip after a save as a flat file, and so has the next package.
+    let flat = dir.path().join("flat.fodp");
+    ui.invoke_place_chosen(flat.to_str().unwrap().into(), false);
+    assert!(ui.get_losing().contains(labels[0].1) && !flat.exists());
+    press(&ui, Key::Return);
+    let xml = std::fs::read_to_string(&flat).unwrap();
+    assert!(!xml.contains("draw:plugin"));
+    let restored = dir.path().join("restored.odp");
+    ui.invoke_place_chosen(restored.to_str().unwrap().into(), false);
+    assert_eq!((ui.get_losing(), ui.get_error()), ("".into(), "".into()));
+    let deck = shara2e7_core::open(&std::fs::read(&restored).unwrap()).unwrap();
+    let (deck, _) = import_deck(&deck).unwrap();
+    let clips: Vec<_> = deck.slides()[0]
+        .elements
+        .iter()
+        .filter_map(|el| el.clip())
+        .collect();
+    assert_eq!(clips.len(), 1);
+    assert!(clips[0].captions.is_some());
     // Without the clip there is nothing to say about it.
     assert!(ui.invoke_select_next(false));
     ui.invoke_action(Command::RemoveElement);

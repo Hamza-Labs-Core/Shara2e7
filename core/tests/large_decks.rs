@@ -5,7 +5,10 @@
 use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
-    edit::{DeckSession, ElementKind, ShapeKind, SlideAspect, SlideLayoutKind, TextParagraph},
+    edit::{
+        DeckSession, ElementKind, ImageFormat, ShapeKind, SlideAspect, SlideLayoutKind,
+        TextParagraph,
+    },
     open,
     write::{write_fodp_bytes, write_odp_bytes, write_pptx_bytes},
 };
@@ -276,4 +279,108 @@ fn an_opendocument_slide_with_too_much_xml_is_refused() {
     };
     assert!(open(&packed("", &page(100))).is_ok());
     assert!(open(&packed("", &page(100_000))).is_err());
+}
+
+/// A picture of 2 MiB that does not get smaller in an archive.
+fn noise() -> Vec<u8> {
+    let mut data = samples::png(1);
+    let mut state = 1u32;
+    data.extend(
+        std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .take(2 * 1024 * 1024),
+    );
+    data
+}
+
+/// A package has a picture once. A flat file has it in base64 wherever it is used, and
+/// that is not to be written before anybody asks whether it fits.
+#[test]
+fn a_picture_used_too_often_for_a_flat_file_is_refused() {
+    blank();
+    let file = |count: usize| {
+        let picture = r#"<draw:frame svg:x="1cm" svg:y="1cm" svg:width="4cm" svg:height="3cm"><draw:image xlink:href="Pictures/tide.png" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>"#;
+        let page = format!(
+            r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}</draw:page>"#,
+            picture.repeat(count)
+        );
+        let mut parts = unzip(&packed("", &page));
+        parts.insert("Pictures/tide.png".into(), noise());
+        zip_up(&parts)
+    };
+    for (count, fits) in [(3, true), (7, false)] {
+        let original = file(count);
+        let s = import(&original);
+        assert_eq!(s.slides()[0].elements.len(), count);
+        let baseline = s.slides().to_vec();
+        for original in [None, Some((&original[..], &baseline[..]))] {
+            assert!(write_odp_bytes(&s, original).is_ok());
+            match write_fodp_bytes(&s, original) {
+                Ok(flat) => {
+                    assert!(fits, "{count} pictures");
+                    assert_eq!(import(&flat).slides()[0].elements.len(), count);
+                }
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    assert!(!fits && error.contains("too large"), "{count}: {error}");
+                }
+            }
+        }
+    }
+}
+
+/// Neither the signs in equations nor those at the end of a picture are attributes.
+#[test]
+fn a_flat_file_with_pictures_and_many_equations_is_saved() {
+    let sum = "a = b = c = d ".repeat(200);
+    let mut s = blank();
+    for slide in 0..40 {
+        if slide > 0 {
+            s.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+        }
+        s.add_element(
+            slide,
+            Box2::new(40., 40., 900., 400.),
+            ElementKind::Shape {
+                shape: ShapeKind::Rect,
+                fill: None,
+                stroke: None,
+                paragraphs: vec![TextParagraph::plain(&sum, 8., false)],
+            },
+        )
+        .unwrap();
+        let bytes = samples::png(slide as u8);
+        s.add_element(
+            slide,
+            Box2::new(40., 500., 64., 48.),
+            ElementKind::Image {
+                format: ImageFormat::Png,
+                bytes: bytes.into(),
+                alt: String::new(),
+                crop: Default::default(),
+                effects: Default::default(),
+                lock_ratio: true,
+            },
+        )
+        .unwrap();
+    }
+    let original = write_fodp_bytes(&s, None).unwrap_or_else(|e| panic!("{e:#}"));
+    let xml = std::str::from_utf8(&original).unwrap();
+    assert!(xml.matches('=').count() > 24_000 && xml.contains("<office:binary-data>"));
+    let mut s = import(&original);
+    let baseline = s.slides().to_vec();
+    let picture = s.slides()[39].elements[1].id;
+    s.move_element(39, picture, 5., 5.).unwrap();
+    let bytes =
+        write_fodp_bytes(&s, Some((&original, &baseline))).unwrap_or_else(|e| panic!("{e:#}"));
+    let again = import(&bytes);
+    assert_eq!(again.slide_count(), 40);
+    for slide in 0..40 {
+        assert_eq!(words(&again, slide).trim_end(), sum.trim_end());
+        assert_eq!(again.slides()[slide].elements.len(), 2);
+    }
 }

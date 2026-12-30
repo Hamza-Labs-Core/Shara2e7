@@ -315,11 +315,11 @@ impl<'a> Original<'a> {
                 }
             }
             let mut at = best.1;
-            for i in at..places.len() {
-                if places[i].is_some() {
+            for (i, (&place, &is_behind)) in places.iter().zip(&behind).enumerate().skip(best.1) {
+                if place.is_some() {
                     break;
                 }
-                if behind[i] {
+                if is_behind {
                     at = i + 1;
                 }
             }

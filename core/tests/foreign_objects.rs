@@ -7,7 +7,7 @@ use shara2e7_core::{
     Box2,
     edit::{
         DeckSession, Design, EditableSlide, ElementKind, Hyperlink, KeptKind, ShapeKind,
-        SlideAspect, TextParagraph,
+        SlideAspect, Stack, TextParagraph,
         media::{Captions, Clip},
     },
     loss::LossKind,
@@ -318,6 +318,109 @@ fn a_foreign_drawing_stays_beside_the_object_that_was_not_moved() {
     }
 }
 
+/// Which side of a drawing an object is on depends on every step that led there, not on
+/// the last one, and not on whether what it went past is still on the slide.
+#[test]
+fn a_foreign_drawing_stays_in_place_through_several_steps() {
+    let slide = |objects: &[&str]| {
+        format!(
+            r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}</draw:page>"#,
+            objects.concat()
+        )
+    };
+    let [alpha, beta, gamma] = [("Alpha", 1), ("Beta", 7), ("Gamma", 13)].map(|(s, x)| rect(s, x));
+    let early = slide(&[&alpha, INK, &beta, &gamma]);
+    let late = slide(&[&alpha, &beta, INK, &gamma]);
+    let cases: [(&str, &str, Edit, &[&str]); 7] = [
+        (
+            "to the back past one that is deleted",
+            &early,
+            |s| {
+                let [alpha, beta] = ["Alpha", "Beta"].map(|name| id(s, name));
+                s.send_to_back(0, beta).unwrap();
+                s.delete_element(0, alpha).unwrap();
+            },
+            &[BETA, INK, GAMMA],
+        ),
+        (
+            "to the front past one that is deleted",
+            &late,
+            |s| {
+                let [beta, gamma] = ["Beta", "Gamma"].map(|name| id(s, name));
+                s.bring_to_front(0, beta).unwrap();
+                s.delete_element(0, gamma).unwrap();
+            },
+            &[ALPHA, INK, BETA],
+        ),
+        (
+            "to the back and one step forward",
+            &late,
+            |s| {
+                let beta = id(s, "Beta");
+                s.send_to_back(0, beta).unwrap();
+                s.stack_elements(0, &[beta], Stack::Forward).unwrap();
+                s.move_element(0, beta, 5., 9.).unwrap();
+            },
+            &[ALPHA, BETA, INK, GAMMA],
+        ),
+        (
+            "to the back and one step forward, one of them undone",
+            &late,
+            |s| {
+                let beta = id(s, "Beta");
+                s.send_to_back(0, beta).unwrap();
+                s.stack_elements(0, &[beta], Stack::Forward).unwrap();
+                assert!(s.undo());
+            },
+            &[BETA, ALPHA, INK, GAMMA],
+        ),
+        (
+            "one step back",
+            &early,
+            |s| {
+                let gamma = id(s, "Gamma");
+                s.stack_elements(0, &[gamma], Stack::Backward).unwrap();
+            },
+            &[ALPHA, INK, GAMMA, BETA],
+        ),
+        (
+            "one step forward",
+            &late,
+            |s| {
+                let alpha = id(s, "Alpha");
+                s.stack_elements(0, &[alpha], Stack::Forward).unwrap();
+            },
+            &[BETA, ALPHA, INK, GAMMA],
+        ),
+        (
+            "a new one stays on top",
+            &late,
+            |s| {
+                add(s, "Delta");
+                let gamma = id(s, "Gamma");
+                s.bring_to_front(0, gamma).unwrap();
+            },
+            &[ALPHA, BETA, INK, "Delta", GAMMA],
+        ),
+    ];
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        for (what, page, edit, expected) in &cases {
+            let original = open_document(format, page, &[]);
+            let mut s = import(&original);
+            let before = s.slides().to_vec();
+            edit(&mut s);
+            let (first, xml) = saved(&s, format, &original, &before);
+            in_order(&xml, expected, &format!("{format:?}, {what}"));
+            // The steps before a save are in its file. They don't count again.
+            let between = s.slides().to_vec();
+            let top = s.slides()[0].elements.last().unwrap().id;
+            s.move_element(0, top, 3., 3.).unwrap();
+            let (_, xml) = saved(&s, format, &first, &between);
+            in_order(&xml, expected, &format!("{format:?}, {what}, again"));
+        }
+    }
+}
+
 /// A page can say in which order it is painted. That is the order of the editor too, and
 /// a page that is written anew has its objects in it and no old numbers.
 #[test]
@@ -451,17 +554,13 @@ fn a_flat_file_has_no_links_to_clips_it_does_not_hold() {
     let poster = clip.icon().unwrap();
     s.insert_clip(0, clip, poster, "Sound".into()).unwrap();
     add(&mut s, "Alpha");
-    let clips = |s: &DeckSession| {
-        let elements = s.slides()[0].elements.iter();
-        elements.filter(|el| el.clip().is_some()).count()
-    };
     let flat = |bytes: &[u8]| {
         let xml = std::str::from_utf8(bytes).unwrap();
         assert!(!xml.contains("Media/") && !xml.contains("draw:plugin"));
         let external = &open(bytes).unwrap().external;
         assert!(external.is_empty(), "{external:?}");
         let s = import(bytes);
-        assert_eq!(clips(&s), 0);
+        assert_eq!(clips(&s).len(), 0);
         assert_eq!(s.slides()[0].elements.len(), 2);
         let mut elements = s.slides()[0].elements.iter();
         assert!(elements.any(|el| matches!(el.kind, ElementKind::Image { .. })));
@@ -470,7 +569,7 @@ fn a_flat_file_has_no_links_to_clips_it_does_not_hold() {
 
     let packed = write_odp_format_bytes(&s, OdpFormat::Presentation, None).unwrap();
     let mut s = import(&packed);
-    assert_eq!(clips(&s), 1);
+    assert_eq!(clips(&s).len(), 1);
     let before = s.slides().to_vec();
     for edited in [false, true] {
         if edited {
@@ -478,9 +577,87 @@ fn a_flat_file_has_no_links_to_clips_it_does_not_hold() {
             s.move_element(0, alpha, 5., 9.).unwrap();
         }
         let (bytes, _) = saved(&s, OdpFormat::Presentation, &packed, &before);
-        assert_eq!(clips(&import(&bytes)), 1);
+        assert_eq!(clips(&import(&bytes)).len(), 1);
         let (bytes, _) = saved(&s, OdpFormat::FlatXml, &packed, &before);
         flat(&bytes);
+    }
+}
+
+fn clips(s: &DeckSession) -> Vec<&Clip> {
+    let elements = s.slides()[0].elements.iter();
+    elements
+        .filter_map(|el| el.clip().map(AsRef::as_ref))
+        .collect()
+}
+
+/// A frame can have a clip and no picture for it. The editor shows one, and that is what a
+/// flat file has in its place.
+#[test]
+fn a_clip_without_a_picture_has_one_in_a_flat_file() {
+    let sound = r#"<draw:frame draw:name="Sound" svg:x="1cm" svg:y="6cm" svg:width="2cm" svg:height="2cm"><draw:plugin xlink:href="Media/tide.wav" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="application/vnd.sun.star.media"/></draw:frame>"#;
+    let page = format!(
+        r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{INK}{sound}</draw:page>"#,
+        rect("Alpha", 1)
+    );
+    let original = open_document(
+        OdpFormat::Presentation,
+        &page,
+        &[("Media/tide.wav", b"a short sound")],
+    );
+    let mut s = import(&original);
+    assert_eq!(clips(&s).len(), 1);
+    let before = s.slides().to_vec();
+    for edited in [false, true] {
+        if edited {
+            let alpha = id(&s, "Alpha");
+            s.move_element(0, alpha, 5., 9.).unwrap();
+        }
+        // The package has room for it as it is.
+        let (_, xml) = saved(&s, OdpFormat::Presentation, &original, &before);
+        in_order(&xml, &[ALPHA, INK, sound], "package");
+        let (bytes, xml) = saved(&s, OdpFormat::FlatXml, &original, &before);
+        in_order(
+            &xml,
+            &[ALPHA, INK, r#"draw:name="Sound""#, "<office:binary-data>"],
+            "flat",
+        );
+        assert!(!xml.contains("Media/") && !xml.contains("draw:plugin"));
+        let again = import(&bytes);
+        let elements = &again.slides()[0].elements;
+        assert_eq!(elements.len(), 2);
+        let ElementKind::Image { bytes: poster, .. } = &elements[1].kind else {
+            panic!("{:?}", elements[1].kind);
+        };
+        let ElementKind::Image { bytes: icon, .. } = &before[0].elements[1].kind else {
+            panic!("{:?}", before[0].elements[1].kind);
+        };
+        assert_eq!(poster, icon, "edited: {edited}");
+    }
+}
+
+/// The editor still has a clip that the flat file it saved last has no place for. The next
+/// package has it again.
+#[test]
+fn a_clip_comes_back_in_the_package_after_a_flat_file() {
+    let mut s = blank();
+    let mut clip = Clip::new("wav", b"a short sound".to_vec().into()).unwrap();
+    let track = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTide";
+    clip.captions = Some(Captions::parse(track).unwrap());
+    let poster = clip.icon().unwrap();
+    s.insert_clip(0, clip, poster, "Sound".into()).unwrap();
+    let packed = write_odp_format_bytes(&s, OdpFormat::Presentation, None).unwrap();
+    let s = import(&packed);
+    let before = s.slides().to_vec();
+    let (flat, _) = saved(&s, OdpFormat::FlatXml, &packed, &before);
+    for format in [OdpFormat::Presentation, OdpFormat::Template] {
+        let (bytes, xml) = saved(&s, format, &flat, &before);
+        assert_eq!(xml.matches("<draw:plugin").count(), 1, "{format:?}");
+        let again = import(&bytes);
+        assert_eq!(again.slides()[0].elements.len(), 1);
+        let clips = clips(&again);
+        assert_eq!(clips.len(), 1, "{format:?}");
+        assert_eq!(&clips[0].bytes[..], b"a short sound");
+        assert!(clips[0].captions.is_some(), "{format:?}");
     }
 }
 
@@ -798,6 +975,41 @@ fn a_large_group_leaves_room_for_the_objects_after_it() {
     let s = import(&zip_up(&parts));
     assert_eq!(s.slides()[0].elements.len(), 1024);
     assert!(!s.slides()[0].elements.iter().any(is_group));
+}
+
+/// Each of two groups fits by itself, and not both. The first one is a group of objects, and
+/// the second one stays as it is in the file.
+#[test]
+fn the_second_of_two_groups_that_do_not_fit_together_stays_whole() {
+    let first = crowd("", 600);
+    let second = first.replace(" id=\"", " id=\"9");
+    let side = shape(3000, [20, 20, 200, 60], "", &line("Side"));
+    for (what, groups, objects) in [
+        ("the first alone", first.clone(), 600),
+        ("the second alone", second.clone(), 600),
+        ("both", first.clone() + &second, 601),
+    ] {
+        let parts = deck(
+            &write_pptx_bytes(&blank()).unwrap(),
+            &[Page {
+                objects: side.clone() + &groups,
+                ..Default::default()
+            }],
+        );
+        let mut s = import(&zip_up(&parts));
+        let slide = &s.slides()[0];
+        assert!(slide.is_kept(), "{what}");
+        assert_eq!(slide.elements.len(), 1 + objects, "{what}");
+        let whole = slide.elements.iter().filter(|el| is_group(el)).count();
+        assert_eq!(whole, objects - 600, "{what}");
+        assert_eq!(is_group(slide.elements.last().unwrap()), whole == 1);
+        let new = vec![TextParagraph::plain("Changed", 18., false)];
+        s.set_shape_paragraphs(0, id(&s, "Side"), new).unwrap();
+        let bytes = write_pptx_bytes(&s).unwrap_or_else(|e| panic!("{e:#}"));
+        let xml = text(&unzip(&bytes), "ppt/slides/slide1.xml");
+        assert_eq!(xml.matches(&groups).count(), 1, "{what}");
+        assert!(xml.contains("Changed"), "{what}");
+    }
 }
 
 /// The pictures in a group that stays one object take nothing from the other slides
