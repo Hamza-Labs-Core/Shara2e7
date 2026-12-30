@@ -135,6 +135,64 @@ fn animated() -> Page {
     }
 }
 
+fn mixed_timing() -> Page {
+    // The rotation and the Fade share a target. Only the rotation waits for
+    // a click on shape 3. A target-only match would edit the wrong duration.
+    let mut page = animated();
+    page.links.clear();
+    page.after = concat!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot" dur="indefinite"><p:childTnLst>"#,
+        r#"<p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>"#,
+        r#"<p:par><p:cTn id="3" presetClass="entr" presetID="10" nodeType="clickEffect"><p:childTnLst>"#,
+        r#"<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="4" dur="500"/><p:tgtEl><p:spTgt spid="2"/></p:tgtEl></p:cBhvr></p:animEffect>"#,
+        "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq>",
+        r#"<p:seq><p:cTn id="8" nodeType="interactiveSeq" restart="whenNotActive">"#,
+        r#"<p:stCondLst><p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="3"/></p:tgtEl></p:cond></p:stCondLst>"#,
+        r#"<p:childTnLst><p:par><p:cTn id="9" presetClass="emph" presetID="8" nodeType="clickEffect"><p:childTnLst>"#,
+        r#"<p:animRot by="5400000"><p:cBhvr><p:cTn id="10" dur="500" autoRev="1"/><p:tgtEl><p:spTgt spid="2"/></p:tgtEl></p:cBhvr></p:animRot>"#,
+        "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq>",
+        "</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
+    ).into();
+    page
+}
+
+#[test]
+fn editing_a_fade_twice_preserves_the_interactive_rotation_verbatim() {
+    let page = mixed_timing();
+    let original = page.after.clone();
+    let mut session = read(&file(&[page]));
+    for ms in [850, 325] {
+        let mut effects = session.slides()[0].motion.effects.clone();
+        assert_eq!(effects[0].kind, 1);
+        effects[0].ms = ms;
+        session.set_effects(0, effects).unwrap();
+        assert!(session.losses().is_empty());
+        let saved = save("mixed-timing.pptx", &session);
+        let xml = &slides(&saved)[0].1;
+        sound(xml);
+        assert!(xml.contains(&original.replacen("dur=\"500\"", &format!("dur=\"{ms}\""), 1)));
+        session = read(&saved);
+        let effects = &session.slides()[0].motion.effects;
+        assert_eq!((effects[0].ms, effects[1].ms), (ms, 500));
+        assert_eq!(effects[1].trigger, Some(session.slides()[0].elements[1].id));
+    }
+}
+
+#[test]
+fn rebuilding_mixed_timing_reports_the_loss_before_writing() {
+    use shara2e7_core::loss::LossKind;
+    let mut session = read(&file(&[mixed_timing()]));
+    let mut effects = session.slides()[0].motion.effects.clone();
+    effects.reverse();
+    session.set_effects(0, effects).unwrap();
+    assert!(
+        session
+            .losses()
+            .iter()
+            .any(|loss| loss.kind == LossKind::Animations && loss.slides == [1])
+    );
+}
+
 /// Morph, with a fade for older versions of PowerPoint.
 fn morph() -> Page {
     Page {

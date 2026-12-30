@@ -700,6 +700,33 @@ fn odp_save_as_warns_before_writing() {
     ui.hide().unwrap();
 }
 
+fn an_animation_alone_requires_consent_before_odp_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.odp");
+    let original = include_bytes!("../../docs/english.odp");
+    std::fs::write(&path, original).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.invoke_odp_losses("copy.odp".into(), false).is_empty());
+    assert!(ui.invoke_select_next(false));
+    ui.invoke_motion_action("load".into());
+    ui.set_effect_kind(1);
+    ui.invoke_motion_action("add".into());
+    assert_eq!(ui.get_effect_count(), 1);
+    for (rtl, label) in [(false, "Object animations"), (true, "حركات الكائنات")] {
+        for name in ["copy.odp", "copy.fodp", "copy.otp"] {
+            assert!(ui.invoke_odp_losses(name.into(), rtl).contains(label));
+        }
+        ui.set_ui_rtl(rtl);
+        ui.invoke_save_current(false);
+        assert!(ui.get_save_warning().contains(label));
+        assert_eq!(std::fs::read(&path).unwrap(), original.as_slice());
+        assert!(ui.get_dirty());
+        ui.set_save_warning(Default::default());
+    }
+    ui.hide().unwrap();
+}
+
 // The event loop of the testing backend belongs to the process: one test.
 #[test]
 fn ctrl_s_writes_the_open_file() {
@@ -717,6 +744,7 @@ fn ctrl_s_writes_the_open_file() {
     an_update_asks_after_save_as_over_the_open_file();
     pictures_survive_a_save_to_the_open_file();
     odp_save_as_warns_before_writing();
+    an_animation_alone_requires_consent_before_odp_save();
     legacy_password_and_comparison();
 }
 

@@ -538,6 +538,20 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn keeping_the_package_never_hides_a_timing_loss() {
+        use shara2e7_core::loss::{Loss, LossKind};
+        for (rtl, label) in [(false, "Animations"), (true, "الحركات")] {
+            let losses = [LossKind::Design, LossKind::Animations].map(|kind| Loss {
+                kind,
+                slides: vec![1],
+            });
+            let warning = powerpoint_warning(losses.to_vec(), 1, rtl, true);
+            assert!(warning.contains(label));
+            assert_eq!(warning.lines().count(), 1);
+        }
+    }
+
+    #[test]
     fn save_as_explains_system_errors_in_both_languages() {
         use std::io::ErrorKind;
         for (kind, en, ar) in [
