@@ -480,6 +480,7 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             shared.borrow().odp_losses(format, rtl).into()
         })
     });
+    ui.on_is_odf(|path| odp(Path::new(path.as_str())));
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {
         let s = shared.borrow();
