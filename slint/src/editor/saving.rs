@@ -172,7 +172,7 @@ impl State {
         let slides = self.deck.slides();
         let animated = slides
             .iter()
-            .filter(|s| !s.motion.effects.is_empty())
+            .filter(|s| s.motion.effects.iter().any(|e| e.on_slide(s)))
             .count();
         let original = self.source.as_deref().is_some_and(odp) && self.document.input().is_some();
         if animated == 0
@@ -588,7 +588,6 @@ mod tests {
 
     #[test]
     fn keeping_the_package_never_hides_a_timing_loss() {
-        use shara2e7_core::loss::{Loss, LossKind};
         for (rtl, label) in [(false, "Animations"), (true, "الحركات")] {
             let losses = [LossKind::Design, LossKind::Animations].map(|kind| Loss {
                 kind,

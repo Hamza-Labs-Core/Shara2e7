@@ -124,10 +124,20 @@ pub(super) fn retime(patch: &mut Patch, original: Vec<(Effect, N)>, edited: &[Ef
         return false;
     }
     let mut owners = HashSet::new();
-    let shared: HashSet<_> = original
+    let mut shared: HashSet<_> = original
         .iter()
         .filter_map(|(_, node)| (!owners.insert(*node)).then_some(*node))
         .collect();
+    // The outer effect reads durations from its entire subtree, so editing
+    // either owner of overlapping subtrees can change the other effect.
+    for &node in &owners {
+        for ancestor in node.ancestors().skip(1) {
+            if owners.contains(&ancestor) {
+                shared.insert(node);
+                shared.insert(ancestor);
+            }
+        }
+    }
     for ((mut old, node), new) in original.into_iter().zip(edited) {
         if old == *new {
             continue;
@@ -162,9 +172,14 @@ pub(super) fn retime(patch: &mut Patch, original: Vec<(Effect, N)>, edited: &[Ef
                 }
                 // A nested sequence or a competing duration cannot safely be
                 // retimed by changing this one clock.
-                if duration != old.ms
-                    || (tn != node && !tn.parent().is_some_and(|p| p.tag() == "cBhvr"))
-                {
+                let direct_behavior = tn == node
+                    || (tn.parent().is_some_and(|p| p.tag() == "cBhvr")
+                        && !tn
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|a| *a != node)
+                            .any(|a| matches!(a.tag(), "cTn" | "par" | "seq" | "excl")));
+                if duration != old.ms || !direct_behavior {
                     return false;
                 }
                 patch.attr(tn, "dur", Some(&new.ms.to_string()));
