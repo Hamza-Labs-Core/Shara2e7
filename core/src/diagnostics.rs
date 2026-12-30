@@ -47,6 +47,16 @@ pub enum Event {
     TranslucentLine,
     DarkLine,
     AcceptLosses,
+    TimingEdit {
+        trees: usize,
+        effects: usize,
+        rebuilt: bool,
+    },
+    AnimationWarning {
+        odp: bool,
+        kept: bool,
+        slides: usize,
+    },
     SaveError(std::io::ErrorKind),
     OpenFormat {
         format: Format,
@@ -137,6 +147,16 @@ pub fn keep_logs_in_with_limit(dir: Option<std::path::PathBuf>, max_bytes: u64) 
 impl Event {
     pub fn record(self) {
         match self {
+            Self::TimingEdit {
+                trees,
+                effects,
+                rebuilt,
+            } => {
+                tracing::info!(trees, effects, rebuilt, "PowerPoint timing edit");
+            }
+            Self::AnimationWarning { odp, kept, slides } => {
+                tracing::warn!(odp, kept, slides, "animation loss before save");
+            }
             Self::OpenFormat { format, slides } => {
                 let span = tracing::info_span!(
                     "presentation_format",

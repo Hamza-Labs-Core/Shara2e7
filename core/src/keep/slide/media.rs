@@ -111,7 +111,7 @@ impl Writer<'_, '_> {
             let origin = el.origin.get();
             let copied = self.numbers.get(&el.id);
             let edit = copied.is_some() || origin.is_none_or(|o| o.clip != el.clip);
-            if !edit && !self.slide.motion.changed_effects {
+            if !edit && !self.authored_timing {
                 continue;
             }
             let id = copied

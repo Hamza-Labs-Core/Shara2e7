@@ -109,6 +109,7 @@ struct Writer<'a, 'p> {
     ties: Vec<(Joint, usize)>,
     /// Where the paragraphs of edited objects went, by their number.
     moved: HashMap<String, Moved>,
+    authored_timing: bool,
 }
 
 /// An object of a slide of a presentation, by its number there.
@@ -164,6 +165,7 @@ pub(super) fn write<'a>(
         renumbered: HashMap::new(),
         ties: vec![],
         moved: HashMap::new(),
+        authored_timing: origin.is_none(),
     };
     if let Some(o) = origin {
         writer.copies.insert(o.path.clone(), path.to_owned());
@@ -241,10 +243,11 @@ pub(super) fn write<'a>(
     writer.notes(slide, path, in_place)?;
     let xml = if raw.as_ref() != Some(&xml) || !dead.is_empty() {
         // Newly authored text ranges already use the edited paragraphs.
-        if slide.motion.changed_effects {
+        if writer.authored_timing {
             writer.moved.clear();
         }
-        let (xml, lost) = clean(&xml, &dead, &writer.moved, &apart)?;
+        let retimed = raw.is_some() && slide.motion.changed_effects && !writer.authored_timing;
+        let (xml, lost) = clean(&xml, &dead, &writer.moved, &apart, retimed)?;
         for (kind, what) in lost {
             writer.package.lose(kind, what);
         }
@@ -265,7 +268,12 @@ pub(super) fn write<'a>(
         Some(take) => writer.recording(xml, take)?,
         None => xml,
     };
-    let xml = narrate(writer.playback(xml)?, slide)?;
+    let xml = writer.playback(xml)?;
+    let xml = if writer.authored_timing {
+        narrate(xml)?
+    } else {
+        xml
+    };
     let changed = raw.as_ref() != Some(&xml);
     let mut rels = std::mem::take(&mut writer.rels);
     if changed && let Some(raw) = &raw {
@@ -332,10 +340,10 @@ pub(super) fn owners(session: &DeckSession, slide: &EditableSlide) -> HashMap<us
 }
 
 /// Run recorded sound from the root timeline, independently of click effects.
-/// A motion edit rebuilds the timing tree. Restore the autoplay of a reopened
+/// After rebuilding timing, restore the autoplay of a reopened
 /// narration that is no clip of its own, such as one over the clip size.
-fn narrate(xml: String, slide: &EditableSlide) -> Result<String> {
-    if !slide.motion.changed_effects || !xml.contains("Shara2e7 narration") {
+fn narrate(xml: String) -> Result<String> {
+    if !xml.contains("Shara2e7 narration") {
         return Ok(xml);
     }
     let doc = parse_text(&xml)?;
@@ -425,6 +433,7 @@ fn clean(
     dead: &HashSet<String>,
     moved: &HashMap<String, Moved>,
     apart: &HashSet<String>,
+    retimed: bool,
 ) -> Result<(String, Vec<(LossKind, String)>)> {
     let doc = parse_text(xml)?;
     let root = doc.root_element();
@@ -446,7 +455,7 @@ fn clean(
             patch.remove(n);
         }
     }
-    let lost = timing::fit(root, moved, apart, &mut patch);
+    let lost = timing::fit(root, moved, apart, retimed, &mut patch);
     Ok((patch.finish(0..xml.len()), lost))
 }
 
@@ -1064,7 +1073,11 @@ impl<'a> Writer<'a, '_> {
                 patch.declare(root, Some("a"), NS_A);
             }
         }
-        super::show::patch_motion(&mut patch, root, slide, &self.numbers);
+        let change = super::show::patch_motion(&mut patch, root, slide, &self.numbers);
+        self.authored_timing = change != super::show::TimingChange::Kept;
+        if change == super::show::TimingChange::Rebuilt {
+            self.package.lose(LossKind::Animations, "timing".into());
+        }
         if let Some(rtl) = slide.layout_rtl
             && Some(rtl) != super::layout_direction(root)
         {

@@ -1207,7 +1207,6 @@ export component EditorWindow inherits Window {
     pure callback odp-losses(string, bool) -> string;
     private property <string> pending-odp;
     function check-odp(path: string) -> bool {
-        if exporting { return false; }
         let warning = root.odp-losses(path, root.ui-rtl);
         if warning == "" || warning == root.agreed { return false; }
         root.pending-odp = path;
@@ -1644,7 +1643,7 @@ export component EditorWindow inherits Window {
             root.ask-again("");
             return;
         }
-        if root.check-odp(path) { return; }
+        if root.check-odp(path) { root.exporting = export-copy; return; }
         // The presentation can change while that window is open.
         root.losing = root.odp-losses(path, root.ui-rtl) != "" ? "" : root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
@@ -5178,7 +5177,7 @@ export component EditorWindow inherits Window {
                     root.agreed = root.losing;
                     root.losing = "";
                     if root.writing { root.submit(); }
-                    else { root.place-chosen(path, false); }
+                    else { root.place-chosen(path, root.exporting); }
                 }
                 dismissed => {
                     root.pending-odp = ""; root.losing = ""; root.closing = false;
