@@ -1040,6 +1040,64 @@ mod tests {
         }
     }
 
+    /// The outermost object can still have a drawing of the file in front of it or behind it.
+    #[test]
+    fn the_outermost_objects_go_past_the_drawings_of_the_file() {
+        let cases: [(&[usize], Stack, &str); 4] = [
+            (&[5], Stack::Front, "a0b1c2d3e4fg5"),
+            (&[4, 5], Stack::Front, "a0b1c2d3efg45"),
+            (&[0], Stack::Back, "0ab1c2d3e4f5g"),
+            (&[0, 1], Stack::Back, "01abc2d3e4f5g"),
+        ];
+        for (chosen, to, expected) in cases {
+            let (mut s, ids) = mixed();
+            let chosen: Vec<_> = chosen.iter().map(|i| ids[*i]).collect();
+            let (first, steps) = (s.slides.clone(), s.undo.len());
+            s.stack_elements(0, &chosen, to).unwrap();
+            assert_eq!(painted(&s, &ids), expected);
+            assert_eq!(s.undo.len(), steps + 1, "{expected}");
+            // They are there now.
+            let (second, revision) = (s.slides.clone(), s.revision);
+            s.stack_elements(0, &chosen, to).unwrap();
+            assert_eq!((s.undo.len(), s.revision), (steps + 1, revision));
+            assert!(
+                s.slides == second && s.undo() && s.slides == first,
+                "{expected}"
+            );
+            assert!(s.redo() && s.slides == second, "{expected}");
+        }
+    }
+
+    #[test]
+    fn many_objects_move_at_once_and_the_order_does_not_grow() {
+        let (mut s, mut ids) = mixed();
+        ids.extend((6..600).map(|_| add(&mut s)));
+        let slots = s.slides[0].paint_order.len();
+        let every_other =
+            |first: usize| -> Vec<u64> { ids[first..].iter().step_by(2).copied().collect() };
+        let (even, odd) = (every_other(0), every_other(1));
+        for _ in 0..50 {
+            s.stack_elements(0, &even, Stack::Back).unwrap();
+            s.stack_elements(0, &even, Stack::Front).unwrap();
+        }
+        let numbers = |s: &DeckSession| -> Vec<u64> {
+            let slots = s.slides[0].paint_order.iter();
+            slots
+                .filter_map(|slot| match slot {
+                    PaintSlot::Editable(id) => Some(*id),
+                    PaintSlot::Foreign(_) => None,
+                })
+                .collect()
+        };
+        assert_eq!(numbers(&s), [&odd[..], &even].concat());
+        assert_eq!(s.slides[0].paint_order.len(), slots);
+        assert!(s.history_bytes <= MAX_UNDO_BYTES);
+        s.group_elements(0, &odd).unwrap();
+        s.delete_elements(0, &even).unwrap();
+        assert_eq!(numbers(&s), odd);
+        assert_eq!(s.slides[0].paint_order.len(), slots - even.len());
+    }
+
     #[test]
     fn objects_in_place_of_others_are_where_those_were() {
         let (mut s, ids) = mixed();

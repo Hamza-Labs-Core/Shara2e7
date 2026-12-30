@@ -13,7 +13,7 @@ use shara2e7_core::{
     loss::LossKind,
     open,
     write::{
-        OdpFormat, PowerPointFormat, patch_powerpoint, write_odp_format_bytes,
+        OdpFormat, PowerPointFormat, odp_rewrites, patch_powerpoint, write_odp_format_bytes,
         write_powerpoint_bytes, write_pptx_bytes,
     },
 };
@@ -169,6 +169,7 @@ const BETA: &str = r#"draw:name="Beta""#;
 const GAMMA: &str = r#"draw:name="Gamma""#;
 
 type Edit = fn(&mut DeckSession);
+type Names<'a> = &'a [&'a str];
 
 #[test]
 fn foreign_drawings_keep_their_place_between_edited_objects() {
@@ -493,6 +494,171 @@ fn a_foreign_drawing_goes_back_with_an_undo_past_a_save() {
     }
 }
 
+/// An object that is the outermost one for the editor can still have a drawing in front of
+/// it or behind it. To the front and to the back go past that too.
+#[test]
+fn the_outermost_objects_go_past_foreign_drawings() {
+    let [alpha, beta] = [rect("Alpha", 1), rect("Beta", 7)];
+    let cases: [(Names, Names, Stack, Names); 4] = [
+        (
+            &[&alpha, &beta, INK],
+            &["Beta"],
+            Stack::Front,
+            &[ALPHA, INK, BETA],
+        ),
+        (
+            &[INK, &alpha, &beta],
+            &["Alpha"],
+            Stack::Back,
+            &[ALPHA, INK, BETA],
+        ),
+        (
+            &[&alpha, INK, &beta],
+            &["Alpha", "Beta"],
+            Stack::Front,
+            &[INK, ALPHA, BETA],
+        ),
+        (
+            &[&alpha, INK, &beta],
+            &["Alpha", "Beta"],
+            Stack::Back,
+            &[ALPHA, BETA, INK],
+        ),
+    ];
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        for (objects, chosen, to, expected) in &cases {
+            let what = format!("{format:?}, {chosen:?} {to:?}");
+            let page = format!(
+                r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}</draw:page>"#,
+                objects.concat()
+            );
+            let original = open_document(format, &page, &[]);
+            let mut s = import(&original);
+            let before = s.slides().to_vec();
+            let chosen: Vec<_> = chosen.iter().map(|name| id(&s, name)).collect();
+            s.stack_elements(0, &chosen, *to).unwrap();
+            assert_ne!(s.slides(), before, "{what}");
+            let lost = odp_rewrites(&s, format, (&original, &before)).unwrap();
+            assert!(lost.elements.is_empty(), "{what}: {lost:?}");
+            assert!(!lost.embedded && !lost.rasterized && !lost.media, "{what}");
+            let (bytes, xml) = saved(&s, format, &original, &before);
+            in_order(&xml, expected, &what);
+            // The next file has nothing left to go past.
+            let mut again = import(&bytes);
+            let opened = again.slides().to_vec();
+            let chosen: Vec<_> = chosen_names(&s, &chosen)
+                .iter()
+                .map(|name| id(&again, name))
+                .collect();
+            again.stack_elements(0, &chosen, *to).unwrap();
+            assert_eq!(again.slides(), opened, "{what}");
+        }
+    }
+}
+
+fn chosen_names(s: &DeckSession, ids: &[u64]) -> Vec<String> {
+    let slide = &s.slides()[0];
+    ids.iter()
+        .map(|id| words(slide.element(*id).unwrap()))
+        .collect()
+}
+
+/// The file with an object on the master of its slide.
+fn with_master(bytes: &[u8], object: &str) -> Vec<u8> {
+    let with = |xml: &str| {
+        let (empty, open) = (
+            r#" style:page-layout-name="L"/>"#,
+            r#" style:page-layout-name="L">"#,
+        );
+        assert_eq!(xml.matches(empty).count(), 1);
+        xml.replace(empty, &format!("{open}{object}</style:master-page>"))
+            .into_bytes()
+    };
+    if !bytes.starts_with(b"PK") {
+        return with(std::str::from_utf8(bytes).unwrap());
+    }
+    let mut parts = unzip(bytes);
+    let styles = with(&text(&parts, "styles.xml"));
+    parts.insert("styles.xml".into(), styles);
+    zip_up(&parts)
+}
+
+/// The only page of a file.
+fn on_page(xml: &str) -> &str {
+    let start = xml.find("<draw:page ").unwrap();
+    &xml[start..xml.rfind("</draw:page>").unwrap()]
+}
+
+/// What is on the master is behind all that is on the page. An object of it that goes past
+/// something on the page has to be on the page itself.
+#[test]
+fn an_object_of_the_master_goes_past_what_is_on_the_page() {
+    const MASTER: &str = r#"draw:name="Master""#;
+    let [alpha, beta] = [rect("Alpha", 1), rect("Beta", 7)];
+    let front: Edit = |s| {
+        let master = id(s, "Master");
+        s.bring_to_front(0, master).unwrap();
+    };
+    let back: Edit = |s| {
+        let alpha = id(s, "Alpha");
+        s.send_to_back(0, alpha).unwrap();
+    };
+    let cases: [(Names, Edit, Names); 3] = [
+        (&[&alpha, INK, &beta], front, &[ALPHA, INK, BETA, MASTER]),
+        (&[INK, &alpha], back, &[ALPHA, MASTER, INK]),
+        // Past nothing that the editor shows.
+        (&[INK], front, &[INK, MASTER]),
+    ];
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        for (objects, edit, expected) in &cases {
+            let what = format!("{format:?}, {expected:?}");
+            let page = format!(
+                r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}</draw:page>"#,
+                objects.concat()
+            );
+            let original = with_master(&open_document(format, &page, &[]), &rect("Master", 13));
+            let mut s = import(&original);
+            assert_eq!(words(&s.slides()[0].elements[0]), "Master", "{what}");
+            let before = s.slides().to_vec();
+            // As long as it stays behind the others, it stays on the master.
+            let last = s.slides()[0].elements.last().unwrap().id;
+            if objects.len() > 1 {
+                s.move_element(0, last, 3., 3.).unwrap();
+                let (_, xml) = saved(&s, format, &original, &before);
+                assert!(!on_page(&xml).contains(MASTER), "{what}");
+                assert!(!xml.contains("background-objects-visible"), "{what}");
+                assert!(s.undo());
+            }
+
+            edit(&mut s);
+            let lost = odp_rewrites(&s, format, (&original, &before)).unwrap();
+            let lost: Vec<_> = lost.elements.into_iter().map(words).collect();
+            assert_eq!(lost, ["Master"], "{what}");
+            let (first, xml) = saved(&s, format, &original, &before);
+            in_order(on_page(&xml), expected, &what);
+            assert!(
+                xml.contains(r#"presentation:background-objects-visible="false""#),
+                "{what}"
+            );
+            let order: Vec<_> = s.slides()[0].elements.iter().map(words).collect();
+            let again = import(&first);
+            let reopened: Vec<_> = again.slides()[0].elements.iter().map(words).collect();
+            assert!(reopened.ends_with(&order), "{what}: {reopened:?}");
+
+            // Now it is on the page, and stays there as it is.
+            let before = s.slides().to_vec();
+            if objects.len() > 1 {
+                s.move_element(0, last, 5., 9.).unwrap();
+            }
+            let page = on_page(&xml).to_owned();
+            let (_, xml) = saved(&s, format, &first, &before);
+            in_order(on_page(&xml), expected, &format!("{what}, again"));
+            let tag = |page: &str| page[..page.find('>').unwrap()].to_owned();
+            assert_eq!(tag(on_page(&xml)), tag(&page), "{what}");
+        }
+    }
+}
+
 /// What the slide remembers of its order does not grow with every step.
 #[test]
 fn many_steps_take_no_more_room_than_a_few() {
@@ -789,14 +955,35 @@ fn a_clip_without_a_picture_has_one_in_a_flat_file() {
 #[test]
 fn a_clip_with_a_broken_picture_has_a_whole_one_in_a_flat_file() {
     let cut = &samples::png(1)[..20];
-    let cases: [(&str, Option<&[u8]>); 3] = [
-        ("Pictures/missing.png", None),
-        ("Pictures/broken.png", Some(b"no picture at all")),
-        ("Pictures/cut.png", Some(cut)),
+    let linked = |name: &str| {
+        format!(
+            r#"<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
+        )
+    };
+    let inline = |data: &str| {
+        format!("<draw:image><office:binary-data>{data}</office:binary-data></draw:image>")
+    };
+    // The name, or what else must not be in the flat file.
+    let cases: [(&str, String, Option<&[u8]>); 6] = [
+        ("Pictures/missing.png", linked("Pictures/missing.png"), None),
+        (
+            "Pictures/broken.png",
+            linked("Pictures/broken.png"),
+            Some(b"no picture at all"),
+        ),
+        ("Pictures/cut.png", linked("Pictures/cut.png"), Some(cut)),
+        (
+            "<office:binary-data/>",
+            "<draw:image><office:binary-data/></draw:image>".into(),
+            None,
+        ),
+        ("!!!not-base64!!!", inline("!!!not-base64!!!"), None),
+        // "not a png"
+        ("bm90IGEgcG5n", inline("bm90IGEgcG5n"), None),
     ];
-    for (name, data) in cases {
+    for (name, image, data) in cases {
         let sound = format!(
-            r#"<draw:frame draw:name="Sound" svg:x="1cm" svg:y="6cm" svg:width="2cm" svg:height="2cm"><draw:plugin xlink:href="Media/tide.wav" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="application/vnd.sun.star.media"/><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>"#
+            r#"<draw:frame draw:name="Sound" svg:x="1cm" svg:y="6cm" svg:width="2cm" svg:height="2cm"><draw:plugin xlink:href="Media/tide.wav" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="application/vnd.sun.star.media"/>{image}</draw:frame>"#
         );
         let page = format!(
             r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{INK}{sound}</draw:page>"#,
