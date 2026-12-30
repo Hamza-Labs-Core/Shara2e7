@@ -13,6 +13,9 @@ concurrency:
 permissions:
   contents: read
 env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
   # Rust for every job except fuzzing. Raise it on purpose, together with the
   # fixes the new version needs.
   STABLE_RUST: "1.100.1"
@@ -38,6 +41,8 @@ jobs:
           components: clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --locked
       - run: cargo check -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --no-default-features --locked
       - run: cargo clippy -p shara2e7-core -p shara2e7-render --target wasm32-unknown-unknown --no-default-features --locked -- -D warnings
@@ -50,9 +55,6 @@ jobs:
             exit 1
           fi
       - run: cargo test -p shara2e7-core -p shara2e7-render --no-default-features --locked --no-fail-fast
-        env:
-          # Image and cancellation tests enforce deadlines on optimized code.
-          CARGO_PROFILE_TEST_OPT_LEVEL: 2
       # The same check as in the release, with the Kit of release.yml.
       - name: Every library in the app has its license text
         if: ${{ !cancelled() }}
@@ -68,6 +70,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       RUSTFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@v6
@@ -76,6 +81,8 @@ jobs:
           toolchain: ${{ env.STABLE_RUST }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
       - run: cargo fmt --all --check
@@ -95,8 +102,6 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_TEST_DEBUG: "0"
           RUST_MIN_STACK: "16777216"
           SHARA2E7_EXPECT_PROFILE: debug
           SHARA2E7_MEMORY_REPORT: ${{ runner.temp }}/memory-rows.md
@@ -108,8 +113,6 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_TEST_DEBUG: "0"
           RUST_MIN_STACK: "16777216"
         run: |
           cargo test --locked --no-fail-fast -j 4 -p shara2e7-core -p shara2e7-render --tests -- \
@@ -123,7 +126,8 @@ jobs:
             --skip five_12mp_photos_all_kept \
             --skip r3_ \
             --skip partial_rosoom_render_is_rejected
-          cargo test --locked --no-fail-fast -j 4 -p shara2e7-slint --lib \
+          # Include viewer features but avoid running core's open_formats twice.
+          cargo test --locked --no-fail-fast -j 4 --workspace --exclude shara2e7-core --exclude shara2e7-render --lib \
             --test open_formats --test new_window --test saving --test slide_pictures --test unsaved
       - name: Publish Debug & Release crash & memory report
         if: ${{ !cancelled() }}
@@ -151,7 +155,7 @@ jobs:
         env:
           STICK_DIR: ${{ env.STICK_EXFAT }}
         run: |
-          cargo test --release --locked -j 4 -p shara2e7-slint --test usb_stick
+          cargo test --release --locked -j 4 --workspace --test usb_stick
           cargo test --release --locked -j 4 -p shara2e7 --bin shara2e7 cli_new_and
       - name: Save and export on FAT32
         if: ${{ !cancelled() && env.STICK_FAT32 }}
@@ -159,7 +163,7 @@ jobs:
         env:
           STICK_DIR: ${{ env.STICK_FAT32 }}
         run: |
-          cargo test --release --locked -j 4 -p shara2e7-slint --test usb_stick
+          cargo test --release --locked -j 4 --workspace --test usb_stick
           cargo test --release --locked -j 4 -p shara2e7 --bin shara2e7 cli_new_and
       # Text, order, fonts and page size as other programs read them.
       - name: Read the PDFs with Poppler and PDFium
@@ -180,9 +184,8 @@ jobs:
       - name: Capture the print window at 2x
         if: runner.os == 'Linux'
         env:
-          SLINT_EMIT_DEBUG_INFO: "1"
           SHARA2E7_PRINT_OUT: ${{ runner.temp }}/print
-        run: cargo test --release --locked -j 4 -p shara2e7-slint --test print print_window_captures -- --ignored
+        run: cargo test --release --locked -j 4 --workspace --test print print_window_captures -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && runner.os == 'Linux'
         with:
@@ -199,34 +202,30 @@ jobs:
             command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
             run="xvfb-run -a"
           fi
-          $run cargo test --release --locked -j 4 -p shara2e7-slint --lib system_clipboard -- --ignored
+          $run cargo test --release --locked -j 4 --workspace --lib system_clipboard -- --ignored
       - name: Check saved presentations with the Open XML SDK
         if: runner.os == 'Linux'
         run: dotnet run --project packaging/validate -- "$RUNNER_TEMP/saved"
       - name: Draw the picture tools at 2x
         if: runner.os == 'Linux'
         env:
-          SLINT_EMIT_DEBUG_INFO: "1"
           PICTURE_SHOTS: ${{ runner.temp }}/editor
-        run: cargo test --release --locked -j 2 -p shara2e7-slint --test picture_shots -- --ignored
+        run: cargo test --release --locked -j 2 --workspace --test picture_shots -- --ignored
       - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:
-          SLINT_EMIT_DEBUG_INFO: "1"
           SHARA2E7_SHOTS: ${{ runner.temp }}/website
-        run: cargo test --release --locked -j 2 -p shara2e7-slint --lib shots_tests::shots -- --ignored
+        run: cargo test --release --locked -j 2 --workspace --lib shots_tests::shots -- --ignored
       - name: Render the window as the app starts it
         if: runner.os == 'Linux'
         env:
-          SLINT_EMIT_DEBUG_INFO: "1"
           ONE_WINDOW_SHOTS: ${{ runner.temp }}/editor
-        run: cargo test --release --locked -j 2 -p shara2e7-slint --test shots -- --ignored
+        run: cargo test --release --locked -j 2 --workspace --test shots -- --ignored
       - name: Draw Settings, help and the title bar at 2x
         if: runner.os == 'Linux'
         env:
-          SLINT_EMIT_DEBUG_INFO: "1"
           SHARED_SHOTS: ${{ runner.temp }}/shared
-        run: cargo test --release --locked -j 2 -p shara2e7-slint --test shared_shots -- --ignored
+        run: cargo test --release --locked -j 2 --workspace --test shared_shots -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os == 'Linux'
         with:
@@ -252,7 +251,7 @@ jobs:
           path: ${{ runner.temp }}/editor/*.png
           retention-days: 5
       - if: runner.os == 'Linux'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --release --locked --workspace --all-targets -- -D warnings
 
   fuzz:
     runs-on: ubuntu-latest
@@ -262,6 +261,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: fuzz
       - run: cargo install cargo-fuzz --locked
       - name: Fuzz attachment import and thumbnail rendering

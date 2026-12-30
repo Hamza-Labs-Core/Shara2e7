@@ -97,3 +97,29 @@ fn extra_hub_arguments_follow_normal_cli_usage() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("usage: shara2e7"));
     }
 }
+
+#[test]
+fn ci_reuses_workspace_builds_and_only_saves_main_caches() {
+    let manifest = include_str!("../../Cargo.toml");
+    let (_, overrides) = manifest.split_once("[profile.dev.package.\"*\"]").unwrap();
+    assert_eq!(
+        overrides.lines().find(|line| !line.trim().is_empty()),
+        Some("opt-level = 2")
+    );
+
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let caches = ci.matches("uses: Swatinem/rust-cache@").count();
+    assert!(caches > 0);
+    assert_eq!(
+        ci.matches("save-if: ${{ github.ref == 'refs/heads/main' }}")
+            .count(),
+        caches
+    );
+    assert!(!ci.contains("SLINT_EMIT_DEBUG_INFO"));
+    assert!(!ci.contains("-p shara2e7-slint --test"));
+    assert!(ci.contains("--workspace --lib system_clipboard -- --ignored"));
+    assert!(ci.contains("--workspace --lib shots_tests::shots -- --ignored"));
+    assert!(
+        ci.contains("cargo clippy --release --locked --workspace --all-targets -- -D warnings")
+    );
+}
