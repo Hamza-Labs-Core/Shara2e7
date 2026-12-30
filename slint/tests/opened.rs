@@ -151,6 +151,10 @@ fn opendocument_objects_are_keyboard_selectable() {
     until("a thumbnail", || {
         ui.invoke_thumbnail(1).size().width > 0 && ui.invoke_thumbnail(0).size().width > 0
     });
+    // One that comes when nobody wants it any more draws nothing again.
+    let epoch = ui.get_thumbnail_epoch();
+    ui.invoke_thumbnail_ready(9999, 0, true, Default::default());
+    assert_eq!(ui.get_thumbnail_epoch(), epoch);
     ui.invoke_present(true);
     assert!(ui.get_presenting(), "{}", ui.get_error());
     assert_eq!(ui.get_frame().size().width, 2048);

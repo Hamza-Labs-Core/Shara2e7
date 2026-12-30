@@ -1205,6 +1205,8 @@ export component EditorWindow inherits Window {
     /// What a save leaves out of the opened file, one kind a line.
     pure callback save-losses(bool) -> string;
     pure callback odp-losses(string, bool) -> string;
+    /// Whether an OpenDocument file goes to this place.
+    pure callback is-odf(string) -> bool;
     private property <string> pending-odp;
     function check-odp(path: string) -> bool {
         let warning = root.odp-losses(path, root.ui-rtl);
@@ -1645,7 +1647,8 @@ export component EditorWindow inherits Window {
         }
         if root.check-odp(path) { root.exporting = export-copy; return; }
         // The presentation can change while that window is open.
-        root.losing = root.odp-losses(path, root.ui-rtl) != "" ? "" : root.save-losses(root.ui-rtl);
+        // That list is for PowerPoint. An OpenDocument file has its own, seen above.
+        root.losing = root.is-odf(path) ? "" : root.save-losses(root.ui-rtl);
         if root.losing != "" && root.losing != root.agreed { exporting = export-copy; return; }
         root.losing = "";
         if root.save-over(path, export-copy) {

@@ -136,7 +136,7 @@ impl DeckSession {
         self.together(|s| {
             let inserted = s.insert_picture(index, picture)?;
             let slide = &mut s.slides[index];
-            let mut tile = slide.elements.pop().context("missing thumbnail")?;
+            let mut tile = slide.pop_element().context("missing thumbnail")?;
             tile.bounds = bounds;
             tile.hyperlink = Some(Hyperlink::Slide(destination));
             if let Some(old) = object {
@@ -149,6 +149,7 @@ impl DeckSession {
                 slide.motion.zooms.retain(|z| z.object != old);
             } else {
                 slide.elements.push(tile);
+                slide.fit_paint_order();
             }
             let object = object.unwrap_or(inserted);
             slide.motion.zooms.push(Zoom {

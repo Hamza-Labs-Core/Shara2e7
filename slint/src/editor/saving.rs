@@ -4,9 +4,10 @@ use super::*;
 use crate::store::{Stop, replace};
 use shara2e7_core::loss::{Loss, LossKind};
 use shara2e7_core::write::{
-    OdpFormat, PowerPointFormat, patch_powerpoint, write_bytes_atomic, write_markdown_deck,
-    write_odp_format_bytes, write_powerpoint_bytes,
+    OdpFormat, PowerPointFormat, odp_rewrites, patch_powerpoint, write_bytes_atomic,
+    write_markdown_deck, write_odp_format_bytes, write_powerpoint_bytes,
 };
+use std::collections::HashMap;
 
 pub(super) fn odf_format(path: &Path) -> Option<OdpFormat> {
     let ext = path.extension()?;
@@ -168,20 +169,37 @@ impl State {
         self.recovered.as_ref().map(|found| found.message(rtl))
     }
 
-    fn odp_losses(&self, rtl: bool) -> String {
+    fn odp_losses(&self, format: OdpFormat, rtl: bool) -> String {
         let slides = self.deck.slides();
         let animated = slides
             .iter()
             .filter(|s| s.motion.effects.iter().any(|e| e.on_slide(s)))
             .count();
-        let original = self.source.as_deref().is_some_and(odp) && self.document.input().is_some();
+        let original = self
+            .document
+            .input()
+            .filter(|_| self.source.as_deref().is_some_and(odp));
+        // What goes back into the file as it was is no loss.
+        let rewritten = original.and_then(|bytes| {
+            odp_rewrites(&self.deck, format, (bytes, self.baseline.as_slice())).ok()
+        });
+        let baseline_by_id: HashMap<_, _> = self.baseline.iter().map(|s| (s.id, s)).collect();
+        let original = original.is_some();
+        let clips = format == OdpFormat::FlatXml
+            && (rewritten.as_ref().is_some_and(|found| found.media)
+                || slides
+                    .iter()
+                    .flat_map(|s| &s.elements)
+                    .any(|el| el.clip().is_some()));
         if animated == 0
-            && original
+            && !clips
+            && let Some(rewritten) = &rewritten
+            && rewritten.elements.is_empty()
+            && !rewritten.embedded
+            && !rewritten.rasterized
             && slides.iter().all(|slide| {
-                self.baseline.iter().any(|before| {
-                    before.id == slide.id
-                        && before.elements == slide.elements
-                        && before.fade == slide.fade
+                baseline_by_id.get(&slide.id).is_some_and(|before| {
+                    before.fade == slide.fade
                         && before.motion == slide.motion
                         && before.advance_ms == slide.advance_ms
                         && before.recording == slide.recording
@@ -209,7 +227,11 @@ impl State {
         {
             add("• Macros", "• وحدات الماكرو");
         }
-        let elements = || slides.iter().flat_map(|s| &s.elements);
+        let elements: Vec<_> = match &rewritten {
+            Some(rewritten) => rewritten.elements.clone(),
+            None => slides.iter().flat_map(|s| &s.elements).collect(),
+        };
+        let elements = || elements.iter();
         if slides.iter().any(|s| s.is_kept()) || self.source.as_deref().is_some_and(|p| !odp(p)) {
             add(
                 "• PowerPoint design, master slides, animations, links and comments",
@@ -236,6 +258,24 @@ impl State {
                 "• الكائنات المضمّنة والمخططات والموصلات والوسائط المحفوظة في PowerPoint فقط",
             );
         }
+        if rewritten.as_ref().is_some_and(|found| found.embedded) {
+            add(
+                "• Embedded or 3D objects you changed or deleted",
+                "• الكائنات المضمّنة أو ثلاثية الأبعاد التي عدّلتها أو حذفتها",
+            );
+        }
+        if rewritten.as_ref().is_some_and(|found| found.rasterized) {
+            add(
+                "• Drawings you changed or deleted that the editor shows only as pictures",
+                "• الرسوم التي عدّلتها أو حذفتها ولا يعرضها المحرّر إلا كصور",
+            );
+        }
+        if clips {
+            add(
+                "• Embedded audio and video clips (Flat ODF does not store package media)",
+                "• مقاطع الصوت والفيديو المضمّنة (لا تحفظ صيغة Flat ODF وسائط الحزمة)",
+            );
+        }
         if elements().any(|e|!e.groups.is_empty() || !e.flip.is_none() || matches!(&e.kind, ElementKind::Image{crop,effects,..} if *crop!=Default::default() || *effects!=Default::default())){
             add("• Grouping, flips, picture cropping and effects","• التجميع والانعكاس واقتصاص الصور وتأثيراتها");
         }
@@ -252,9 +292,9 @@ impl State {
         }
         if self.deck.import_flattened()
             && slides.iter().any(|s| {
-                self.baseline
-                    .iter()
-                    .any(|b| b.id == s.id && !s.elements.starts_with(&b.elements))
+                baseline_by_id
+                    .get(&s.id)
+                    .is_some_and(|b| !s.elements.starts_with(&b.elements))
             })
         {
             add(
@@ -278,10 +318,28 @@ impl State {
                 losses.push(Loss { kind, slides });
             }
         }
-        if losses.is_empty() {
-            return String::new();
+        let total = self.deck.slide_count();
+        let mut deleted = self.deck.deleted_objects();
+        if !deleted.is_empty() {
+            let kinds = deleted.len();
+            shara2e7_core::diagnostics::Event::ObjectsDeleted { kinds }.record();
         }
-        powerpoint_warning(losses, self.deck.slide_count(), rtl, kept())
+        let mut lines = vec![];
+        if !losses.is_empty() {
+            let kept = kept();
+            if !kept {
+                deleted.retain(|gone| losses.iter().all(|loss| loss.kind != gone.kind));
+            }
+            lines.push(powerpoint_warning(losses, total, rtl, kept));
+        }
+        // These are gone also from a file that keeps all the rest.
+        lines.extend(
+            deleted
+                .iter()
+                .map(|gone| shara2e7_core::loss::message(std::slice::from_ref(gone), total, rtl)),
+        );
+        lines.retain(|line| !line.is_empty());
+        lines.join("\n")
     }
 }
 
@@ -356,8 +414,8 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
             ui.set_error(crate::store::failure(rtl).into());
             return;
         };
-        let mut loss = if is_odf {
-            s.odp_losses(rtl)
+        let mut loss = if let Some(format) = odf_format(&path) {
+            s.odp_losses(format, rtl)
         } else if is_md {
             String::new()
         } else {
@@ -418,12 +476,11 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState, install_dir: Optio
     });
     let shared = state.clone();
     ui.on_odp_losses(move |path, rtl| {
-        if odp(Path::new(path.as_str())) {
-            shared.borrow().odp_losses(rtl).into()
-        } else {
-            Default::default()
-        }
+        odf_format(Path::new(path.as_str())).map_or_else(Default::default, |format| {
+            shared.borrow().odp_losses(format, rtl).into()
+        })
     });
+    ui.on_is_odf(|path| odp(Path::new(path.as_str())));
     let shared = state.clone();
     ui.on_save_losses(move |rtl| {
         let s = shared.borrow();

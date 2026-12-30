@@ -673,10 +673,14 @@ struct Room {
     ratio: u64,
 }
 
+/// The parts of a file. A slide with notes has four, so this is room for the most slides
+/// with a few pictures or charts on each.
+pub(crate) const MAX_ENTRIES: usize = 16_384;
+
 /// For a file from anywhere.
 const USUAL: Room = Room {
     bytes: MAX_INPUT,
-    entries: 4096,
+    entries: MAX_ENTRIES,
     part: 16 * MIB,
     total: 64 * MIB,
     ratio: 250,
@@ -785,25 +789,39 @@ pub(crate) fn from_parts(parts: Parts) -> Result<Deck> {
     Ok(deck)
 }
 fn xml<'a>(parts: &'a Parts, key: &str, b: &mut Budget) -> Result<Xml<'a>> {
-    let bytes = parts.get(key).map_or(&b"<empty/>"[..], |bytes| bytes);
+    parse_xml(parts.get(key).map_or(&b"<empty/>"[..], |bytes| bytes), b)
+}
+/// What one XML part holds, and one slide in the part with all slides of an OpenDocument
+/// file.
+pub(crate) const MAX_XML_BYTES: usize = 6 * MIB;
+pub(crate) const MAX_XML_NODES: usize = 100_000;
+
+fn parse_xml<'a>(bytes: &'a [u8], b: &mut Budget) -> Result<Xml<'a>> {
     b.spend(bytes.len())?;
-    ensure!(bytes.len() <= 6 * MIB, "XML size");
+    ensure!(bytes.len() <= MAX_XML_BYTES, "XML size");
     let doc = Xml::parse_with_options(
         std::str::from_utf8(bytes)?,
         roxmltree::ParsingOptions {
             allow_dtd: false,
-            nodes_limit: 100_000,
+            nodes_limit: MAX_XML_NODES as u32,
             ..Default::default()
         },
     )?;
+    check_nodes(&doc)?;
+    Ok(doc)
+}
+
+/// Elements that go too deep, or have too many or too long attributes, are of no file
+/// that somebody made.
+fn check_nodes(doc: &Xml) -> Result<()> {
     for n in doc.descendants() {
         ensure!(n.attributes().len() <= 128, "attribute count");
         for attr in n.attributes() {
             ensure!(attr.value().len() <= 4096, "attribute length");
         }
-        ensure!(n.ancestors().take(66).count() <= 64, "XML depth")
+        ensure!(n.ancestors().take(66).count() <= 64, "XML depth");
     }
-    Ok(doc)
+    Ok(())
 }
 type N<'a> = Node<'a, 'a>;
 trait Element<'a>: Copy {

@@ -19,7 +19,7 @@ pub(super) use threads::write_changes;
 
 /// Drop a writer list only when its last slide was removed. Legacy and
 /// modern comments have separate lists, even in the same presentation.
-pub(super) fn prune_authors(parts: &Parts, rels: &mut Vec<super::Rel>, gone: &[String]) {
+pub(super) fn prune_authors(parts: &Parts, rels: &mut Vec<super::Rel>, gone: &HashSet<String>) {
     if gone.is_empty()
         || !rels
             .iter()

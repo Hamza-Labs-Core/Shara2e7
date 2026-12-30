@@ -4,8 +4,8 @@
 use super::*;
 use crate::edit::{
     EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
-    MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, Mark, Merged, Ready, Scheme, ShapeKind,
-    SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
+    MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, Mark, Merged, PaintSlot, Ready, Scheme,
+    ShapeKind, SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
 
 impl<'a> Styles<'a> {
@@ -15,6 +15,72 @@ impl<'a> Styles<'a> {
             .map(|a| self.get(a, key))
             .find(|s| !s.is_empty())
             .unwrap_or("")
+    }
+
+    fn link(&self, n: N) -> Option<crate::edit::Hyperlink> {
+        use crate::edit::Hyperlink;
+        if n.tag() != "a" {
+            return None;
+        }
+        let href = n.a("href");
+        if let Some(name) = href.strip_prefix('#') {
+            // The other pages are not in the document of this one.
+            return Some(Hyperlink::Slide(*self.2?.get(name)? as u64));
+        }
+        Hyperlink::external(href).ok()
+    }
+
+    /// The object that a child of a page or master is for the editor, without its link,
+    /// and where it is. None for one the editor leaves alone.
+    fn object(&self, n: N<'a>, layer: N<'a>) -> Option<(N<'a>, Box2, crate::edit::Flip)> {
+        if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
+            return None;
+        }
+        let n = if n.tag() == "a" && n.children().filter(Node::is_element).count() == 1 {
+            n.children().find(Node::is_element).unwrap_or(n)
+        } else {
+            n
+        };
+        let mut b = self.bounds(n, layer);
+        let geometry = n.child("enhanced-geometry");
+        let mut flip = crate::edit::Flip {
+            across: geometry.yes("mirror-horizontal"),
+            down: geometry.yes("mirror-vertical"),
+        };
+        if matches!(n.tag(), "line" | "connector") {
+            let [x, y, u, v] = ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)));
+            b = Box2::new(
+                x.min(u),
+                y.min(v),
+                (u - x).abs().max(1.),
+                (v - y).abs().max(1.),
+            );
+            flip.across = x > u;
+            flip.down = y > v;
+        }
+        if matches!(n.tag(), "g" | "a") {
+            let mut union: Option<Box2> = None;
+            for child in n.descendants().skip(1).filter(Node::is_element) {
+                let r = self.bounds(child, n);
+                if r.w > 0. && r.h > 0. {
+                    union = Some(if let Some(a) = union {
+                        let (x, y) = (a.x.min(r.x), a.y.min(r.y));
+                        Box2::new(
+                            x,
+                            y,
+                            (a.x + a.w).max(r.x + r.w) - x,
+                            (a.y + a.h).max(r.y + r.h) - y,
+                        )
+                    } else {
+                        r
+                    });
+                }
+            }
+            if let Some(rect) = union {
+                b = rect
+            }
+        }
+        (b.w > 0. && b.h > 0.).then_some((n, b, flip))
     }
 
     fn list_mark(&self, p: N<'a>, para: &mut TextParagraph) {
@@ -117,7 +183,7 @@ impl<'a> Styles<'a> {
                     .ancestors()
                     .take_while(|a| *a != p)
                     .find(|a| a.tag() == "a")
-                    .and_then(|a| odp_link(a));
+                    .and_then(|a| self.link(a));
                 if parent.tag() == "page-number" {
                     run.origin = run.origin.with_field("slidenum");
                 }
@@ -349,6 +415,34 @@ impl<'a> Styles<'a> {
     }
 }
 
+/// What the editor knows of a page.
+pub(crate) struct PageObjects {
+    /// Which of its children the editor has as objects.
+    pub(crate) children: Vec<usize>,
+    /// Whether it does not show what is on its master.
+    pub(crate) hides_master: bool,
+}
+
+pub(crate) fn page_objects(parts: &Parts) -> Result<Vec<PageObjects>> {
+    let mut pictures = paint::Pictures::default();
+    let mut budget = Budget::for_open(&mut pictures);
+    let doc = pages_xml(parts, &mut budget)?;
+    let styles = xml(parts, "styles.xml", &mut budget)?;
+    let lookup = build_styles(&doc, &styles);
+    Ok(index::pages(&doc)
+        .map(|page| PageObjects {
+            children: page
+                .children()
+                .filter(Node::is_element)
+                .enumerate()
+                .filter(|(_, n)| lookup.object(*n, page).is_some())
+                .map(|(i, _)| i)
+                .collect(),
+            hides_master: lookup.hides_master(page),
+        })
+        .collect())
+}
+
 impl OdpSource {
     pub(crate) fn editable(
         &self,
@@ -363,16 +457,12 @@ impl OdpSource {
         let mut budget = Budget::for_slide(&mut pictures);
         let mut search_pictures = paint::Pictures::default();
         let mut search_budget = Budget::for_slide(&mut search_pictures);
-        let doc = xml(&self.parts, "content.xml", &mut budget)?;
+        let page_xml = self.index.page(&self.parts, index)?;
+        let doc = parse_xml(page_xml.as_bytes(), &mut budget)?;
         let styles = xml(&self.parts, "styles.xml", &mut budget)?;
-        let lookup = build_styles(&doc, &styles);
-        let page = doc
-            .root_element()
-            .find("presentation")
-            .children()
-            .filter(|n| n.tag() == "page")
-            .nth(index)
-            .context("missing ODP slide")?;
+        let mut lookup = build_styles(&doc, &styles);
+        lookup.2 = Some(&self.page_names);
+        let page = index::pages(&doc).next().context("missing ODP slide")?;
         slide.layout_rtl = match lookup.get(page, "writing-mode") {
             "rl-tb" | "rl" => Some(true),
             "lr-tb" | "lr" => Some(false),
@@ -396,63 +486,21 @@ impl OdpSource {
         if let Some(fill) = &slide.background_fill {
             slide.background = fill.swatch();
         }
-        slide.hide_master_graphics = matches!(
-            lookup.get(page, "background-objects-visible"),
-            "false" | "0"
-        );
-        for layer in [master, page].into_iter().filter(Node::is_element) {
-            for (i, n) in layer.children().filter(Node::is_element).enumerate() {
-                if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
-                    continue;
-                }
-                let hyperlink = odp_link(n);
-                let n = if n.tag() == "a" && n.children().filter(Node::is_element).count() == 1 {
-                    n.children().find(Node::is_element).unwrap_or(n)
-                } else {
-                    n
-                };
-                let mut b = lookup.bounds(n, layer);
-                let geometry = n.child("enhanced-geometry");
-                let mut flip = crate::edit::Flip {
-                    across: geometry.yes("mirror-horizontal"),
-                    down: geometry.yes("mirror-vertical"),
-                };
-                if matches!(n.tag(), "line" | "connector") {
-                    let [x, y, u, v] = ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)));
-                    b = Box2::new(
-                        x.min(u),
-                        y.min(v),
-                        (u - x).abs().max(1.),
-                        (v - y).abs().max(1.),
-                    );
-                    flip.across = x > u;
-                    flip.down = y > v;
-                }
-                if matches!(n.tag(), "g" | "a") {
-                    let mut union: Option<Box2> = None;
-                    for child in n.descendants().skip(1).filter(Node::is_element) {
-                        let r = lookup.bounds(child, n);
-                        if r.w > 0. && r.h > 0. {
-                            union = Some(if let Some(a) = union {
-                                let (x, y) = (a.x.min(r.x), a.y.min(r.y));
-                                Box2::new(
-                                    x,
-                                    y,
-                                    (a.x + a.w).max(r.x + r.w) - x,
-                                    (a.y + a.h).max(r.y + r.h) - y,
-                                )
-                            } else {
-                                r
-                            });
-                        }
+        let hidden = lookup.hides_master(page);
+        slide.hide_master_graphics = hidden;
+        let mut order = vec![];
+        let mut foreign = 0;
+        let layers = [master, page].into_iter();
+        for layer in layers.filter(|n| n.is_element() && (!hidden || *n != master)) {
+            for (i, n) in painted(layer) {
+                let hyperlink = lookup.link(n);
+                let Some((n, b, flip)) = lookup.object(n, layer) else {
+                    if layer == page && is_drawing(n) {
+                        order.push(PaintSlot::Foreign(foreign));
+                        foreign += 1;
                     }
-                    if let Some(rect) = union {
-                        b = rect
-                    }
-                }
-                if b.w <= 0. || b.h <= 0. {
                     continue;
-                }
+                };
                 if slide.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
                     return Ok(None);
                 }
@@ -509,6 +557,7 @@ impl OdpSource {
                 let mut rotation_deg = t.ky.atan2(t.sx).to_degrees();
                 let clip = plugin(n.child("plugin"), &self.parts, media);
                 let mut connector = None;
+                let mut rasterized = false;
                 let kind = if n.tag() == "connector" {
                     let route = match n.a("type") {
                         "curve" => "curvedConnector3",
@@ -545,6 +594,7 @@ impl OdpSource {
                     kind
                 } else {
                     // Render only this object, in its own local coordinates.
+                    rasterized = true;
                     rotation_deg = 0.;
                     if let Some(rect) = usvg::tiny_skia_path::Rect::from_xywh(b.x, b.y, b.w, b.h)
                         .and_then(|r| r.transform(t))
@@ -583,6 +633,8 @@ impl OdpSource {
                     budget.spend(png.len())?;
                     image(ImageFormat::Png, png.into())
                 };
+                // The element has no ID yet, so this is its place.
+                order.push(PaintSlot::Editable(slide.elements.len() as u64));
                 slide.elements.push(SlideElement {
                     hyperlink,
                     binding: None,
@@ -608,6 +660,8 @@ impl OdpSource {
                     clip,
                     odp_node: Some(if layer == master {
                         Object::Master
+                    } else if rasterized {
+                        Object::Rasterized(i)
                     } else {
                         Object::Page(i)
                     }),
@@ -653,6 +707,9 @@ impl OdpSource {
                 });
             }
         }
+        if foreign > 0 {
+            slide.paint_order = Arc::new(order);
+        }
         Ok(Some(slide))
     }
 
@@ -663,20 +720,13 @@ impl OdpSource {
         room: &mut usize,
     ) -> Arc<[crate::find::Region]> {
         let mut pictures = paint::Pictures::default();
-        let Ok(doc) = xml(
-            &self.parts,
-            "content.xml",
-            &mut Budget::for_slide(&mut pictures),
-        ) else {
+        let Ok(page_xml) = self.index.page(&self.parts, index) else {
             return Default::default();
         };
-        let Some(page) = doc
-            .root_element()
-            .find("presentation")
-            .children()
-            .filter(|n| n.tag() == "page")
-            .nth(index)
-        else {
+        let Ok(doc) = parse_xml(page_xml.as_bytes(), &mut Budget::for_slide(&mut pictures)) else {
+            return Default::default();
+        };
+        let Some(page) = index::pages(&doc).next() else {
             return Default::default();
         };
         regions(
@@ -759,25 +809,6 @@ fn odp_label(p: N) -> String {
         }
     }
     text
-}
-
-fn odp_link(n: N) -> Option<crate::edit::Hyperlink> {
-    use crate::edit::Hyperlink;
-    if n.tag() != "a" {
-        return None;
-    }
-    let href = n.a("href");
-    if let Some(name) = href.strip_prefix('#') {
-        let index = n
-            .document()
-            .root_element()
-            .find("presentation")
-            .children()
-            .filter(|p| p.tag() == "page")
-            .position(|p| p.a("name") == name)?;
-        return Some(Hyperlink::Slide(index as u64));
-    }
-    Hyperlink::external(href).ok()
 }
 
 fn plugin(node: N, parts: &Parts, media: &mut ppt::Media) -> Option<Arc<crate::edit::media::Clip>> {

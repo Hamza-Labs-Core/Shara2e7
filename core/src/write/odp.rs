@@ -2,9 +2,11 @@
 //! ODF presentation package and automatic styles.
 use super::*;
 mod designs;
+mod pages;
 use crate::edit::{Mark, Merged, ShapeKind};
 use crate::odp::{MIME_ODP, MIME_OTP, Object};
 use base64::Engine as _;
+pub use pages::{OdpRewrites, odp_rewrites};
 use roxmltree::{Document, Node};
 
 const NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink""#;
@@ -770,14 +772,22 @@ pub fn write_odp_format_bytes(
         Some((bytes, old)) => (crate::odp::unpack_any(bytes)?, old),
         None => (Parts::new(), &[][..]),
     };
+    let objects = if original.is_some() {
+        crate::odp::page_objects(&parts)?
+    } else {
+        vec![]
+    };
     let mut writer = Writer::default();
     let source = source_part(&parts, "content.xml")?;
     let doc = (!source.is_empty())
-        .then(|| Document::parse(source))
+        .then(|| crate::odp::parse_large(source))
         .transpose()?;
     let mut namespaces = deck.theme.as_ref().map_or_else(String::new, |t| t.odp());
     let mut automatic = String::new();
     let mut pages = vec![];
+    // The texts of headers and footers come before the pages, the settings of the slide
+    // show after them.
+    let (mut before_pages, mut after_pages) = (String::new(), String::new());
     if let Some(doc) = &doc {
         let root = doc.root_element();
         for ns in root.namespaces() {
@@ -794,12 +804,22 @@ pub fn write_odp_format_bytes(
                         automatic.push_str(&source[style.range()]);
                     }
                 }
-                "body" => pages.extend(
-                    node.children()
+                "body" => {
+                    for n in node
+                        .children()
                         .filter(|n| n.tag_name().name() == "presentation")
                         .flat_map(|n| n.children())
-                        .filter(|n| n.tag_name().name() == "page"),
-                ),
+                        .filter(Node::is_element)
+                    {
+                        if n.tag_name().name() == "page" {
+                            pages.push(n);
+                        } else if pages.is_empty() {
+                            before_pages.push_str(&source[n.range()]);
+                        } else {
+                            after_pages.push_str(&source[n.range()]);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -820,39 +840,46 @@ pub fn write_odp_format_bytes(
         }
     }
     let designs = designs::export(deck, &mut writer)?;
+    let file = pages::File::new(source, &parts, format);
+    let places = pages::by_id(baseline);
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
-        let name = baseline
-            .iter()
-            .position(|old| !deck.designs_edited && old.id == slide.id)
-            .and_then(|i| pages.get(i))
+        let name = places
+            .get(&slide.id)
+            .filter(|_| !deck.designs_edited)
+            .and_then(|&i| pages.get(i))
             .and_then(|p| attr(*p, "name"))
             .map_or_else(|| format!("Slide {}", index + 1), str::to_owned);
         writer.destinations.insert(slide.id, name.clone());
         writer.pages.push(name);
     }
+    let (mut kept, mut rewritten) = (0, 0);
     for (index, slide) in deck.slides().iter().enumerate() {
-        let old = baseline
-            .iter()
-            .position(|s| !deck.designs_edited && s.id == slide.id)
-            .and_then(|i| pages.get(i).map(|n| (&baseline[i], *n)));
-        let keep = old.filter(|(before, _)| slide.elements.starts_with(&before.elements));
-        if let Some((before, page)) = keep
+        // The page this slide was. With another design its objects are written again, but
+        // what the editor does not know still stays.
+        let was = places
+            .get(&slide.id)
+            .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)));
+        let old = was
+            .filter(|_| !deck.designs_edited)
+            .map(|(before, page, _)| (before, page));
+        let original = was.map(|(before, page, objects)| {
+            pages::Original::new(&file, before, page, &objects.children, slide, old.is_some())
+        });
+        if let Some((before, page)) = old
             && before == slide
+            && original.as_ref().is_some_and(|page| page.keeps_clips())
         {
+            kept += before.elements.len();
             body.push_str(&source[page.range()]);
             continue;
         }
         let rtl = slide.reads_rtl();
-        let master_changed = old.is_some_and(|(before, _)| {
-            let is_master = |e: &&SlideElement| e.odp_node == Some(Object::Master);
-            before
-                .elements
-                .iter()
-                .filter(is_master)
-                .ne(slide.elements.iter().filter(is_master))
-        });
-        let style = if let Some((before, page)) = old
+        let master_changed = old.is_some()
+            && original
+                .as_ref()
+                .is_some_and(|page| page.changes_master(slide));
+        let (style, new_style) = if let Some((before, page)) = old
             && before.layout_rtl == slide.layout_rtl
             && !master_changed
             && before.motion.transition == slide.motion.transition
@@ -860,9 +887,16 @@ pub fn write_odp_format_bytes(
             && before.background_fill == slide.background_fill
             && before.hide_master_graphics == slide.hide_master_graphics
         {
-            escape(attr(page, "style-name").unwrap_or(""))
+            (escape(attr(page, "style-name").unwrap_or("")), false)
         } else {
-            let hide = if master_changed || slide.hide_master_graphics {
+            // A save before this one can have hidden the master, when an object of it was
+            // changed or deleted. The slide itself does not say that.
+            let stays_hidden = old.is_some()
+                && was.is_some_and(|(before, _, objects)| {
+                    objects.hides_master
+                        && before.hide_master_graphics == slide.hide_master_graphics
+                });
+            let hide = if master_changed || stays_hidden || slide.hide_master_graphics {
                 r#" presentation:background-objects-visible="false""#
             } else {
                 ""
@@ -884,13 +918,14 @@ pub fn write_odp_format_bytes(
                     r#" presentation:transition-style="{name}" presentation:transition-speed="{speed}""#
                 )
             };
-            writer.style(
+            let style = writer.style(
                 "drawing-page",
                 format!(
                     r#"<style:drawing-page-properties{hide}{motion} {fill} style:writing-mode="{}"/>"#,
                     direction(rtl)
                 ),
-            )
+            );
+            (style, true)
         };
         let master = old
             .and_then(|(_, p)| attr(p, "master-page-name"))
@@ -906,89 +941,51 @@ pub fn write_odp_format_bytes(
             .and_then(|(_, p)| attr(p, "name"))
             .map_or_else(|| format!("Slide {}", index + 1), escape);
         let visible = if slide.hidden { "hidden" } else { "visible" };
-        write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}"{layout_ref} draw:style-name="{style}" presentation:visibility="{visible}">"#,escape(master)).unwrap();
+        let rest = was.map_or_else(String::new, |(_, page, _)| {
+            pages::attributes(source, page, !layout_ref.is_empty(), new_style)
+        });
+        write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}"{layout_ref} draw:style-name="{style}" presentation:visibility="{visible}"{rest}>"#,escape(master)).unwrap();
         writer.index = index;
-        let mut skip = 0;
-        let mut kept_notes = None;
-        if let Some((before, page)) = keep {
-            skip = before.elements.len();
-            for child in page.children().filter(Node::is_element) {
-                if child.tag_name().name() == "annotation" {
-                    if before.comments == slide.comments {
-                        body.push_str(&source[child.range()]);
-                    }
-                } else if child.tag_name().name() == "notes" {
-                    if before.notes == slide.notes {
-                        kept_notes = Some(&source[child.range()]);
-                    }
-                } else {
-                    body.push_str(&source[child.range()]);
-                }
-            }
-        }
         // Unchanged objects retain their native XML and package references,
         // even when another object was edited, removed or reordered.
-        let mut originals = std::collections::HashMap::new();
-        if keep.is_none()
-            && let Some((before, page)) = old
-        {
-            // On subsequent saves the current baseline paint order includes
-            // insertions and deletions. Fall back to import indices for pages
-            // containing non-drawing children such as animation sequences.
-            let objects = before
-                .elements
-                .iter()
-                .filter(|e| e.odp_node != Some(Object::Master));
-            let children = page
-                .children()
-                .filter(Node::is_element)
-                .enumerate()
-                .filter(|(_, c)| !matches!(c.tag_name().name(), "notes" | "annotation"));
-            let by_index: std::collections::HashMap<_, _> =
-                if objects.clone().count() == children.clone().count() {
-                    children.map(|(i, _)| i).zip(objects).collect()
-                } else {
-                    objects
-                        .filter_map(|el| match el.odp_node {
-                            Some(Object::Page(i)) => Some((i, el)),
-                            _ => None,
-                        })
-                        .collect()
-                };
-            for (i, child) in page.children().filter(Node::is_element).enumerate() {
-                if child.tag_name().name() == "annotation" {
-                    if before.comments == slide.comments {
-                        body.push_str(&source[child.range()]);
-                    }
-                } else if child.tag_name().name() == "notes" {
-                    if before.notes == slide.notes {
-                        kept_notes = Some(&source[child.range()]);
-                    }
-                } else if let Some(el) = by_index.get(&i) {
-                    originals.insert(el.id, (*el, &source[child.range()]));
-                } else {
-                    body.push_str(&source[child.range()]);
-                }
-            }
+        let skip = original.as_ref().map_or(0, |page| page.skip);
+        let elements: Vec<_> = slide.elements[skip..]
+            .iter()
+            .filter(|el| {
+                el.odp_node != Some(Object::Master)
+                    || !slide.hide_master_graphics
+                        && (master_changed
+                            || old.is_none()
+                            || original.as_ref().is_some_and(|page| page.has(el)))
+            })
+            .collect();
+        let mut between = vec![];
+        if let Some(page) = &original {
+            body.extend(page.first.iter().copied());
+            between = page.between(slide, &elements);
+            kept += page.foreign();
         }
-        for el in &slide.elements[skip..] {
-            if slide.hide_master_graphics && el.odp_node == Some(Object::Master) {
+        let mut between = between.into_iter();
+        for el in elements {
+            body.extend(between.next());
+            if let Some(xml) = original.as_ref().and_then(|page| page.verbatim(el)) {
+                kept += 1;
+                body.push_str(&xml);
                 continue;
             }
-            if let Some((before, xml)) = originals.get(&el.id)
-                && *before == el
-            {
-                body.push_str(xml);
-            } else if master_changed || old.is_none() || el.odp_node != Some(Object::Master) {
-                let href = writer.href(el.hyperlink.as_ref());
-                if let Some(href) = &href {
-                    write!(body, r#"<draw:a xlink:type="simple" xlink:href="{href}">"#).unwrap();
-                }
-                writer.element(&mut body, el);
-                if href.is_some() {
-                    body.push_str("</draw:a>");
-                }
+            rewritten += 1;
+            let href = writer.href(el.hyperlink.as_ref());
+            if let Some(href) = &href {
+                write!(body, r#"<draw:a xlink:type="simple" xlink:href="{href}">"#).unwrap();
             }
+            writer.element(&mut body, el);
+            if href.is_some() {
+                body.push_str("</draw:a>");
+            }
+        }
+        body.extend(between);
+        if let Some(page) = &original {
+            body.extend(page.annotations.iter().copied());
         }
         if old.is_none_or(|(before, _)| before.comments != slide.comments) {
             for thread in deck.comments(index) {
@@ -1009,7 +1006,10 @@ pub fn write_odp_format_bytes(
                 }
             }
         }
-        if let Some(xml) = kept_notes {
+        if let Some(page) = &original {
+            body.extend(page.last.iter().copied());
+        }
+        if let Some(xml) = original.as_ref().and_then(|page| page.notes) {
             body.push_str(xml);
         } else {
             notes(&mut body, &slide.notes);
@@ -1025,7 +1025,7 @@ pub fn write_odp_format_bytes(
         })
         .map_or("", |n| &source[n.range()]);
     let content = format!(
-        r#"<office:document-content {NS}{namespaces} office:version="1.3">{fonts}<office:automatic-styles>{automatic}{}</office:automatic-styles><office:body><office:presentation>{body}</office:presentation></office:body></office:document-content>"#,
+        r#"<office:document-content {NS}{namespaces} office:version="1.3">{fonts}<office:automatic-styles>{automatic}{}</office:automatic-styles><office:body><office:presentation>{before_pages}{body}{after_pages}</office:presentation></office:body></office:document-content>"#,
         writer.styles
     );
     let manifest = source_part(&parts, "META-INF/manifest.xml")?;
@@ -1140,6 +1140,9 @@ pub fn write_odp_format_bytes(
             && (0..opened.len()).all(|i| opened.slide(i).is_some_and(|slide| !slide.truncated)),
         "incomplete ODP"
     );
+    if original.is_some() {
+        crate::diagnostics::Event::ObjectsKept { kept, rewritten }.record();
+    }
     crate::diagnostics::Event::SaveFormat {
         format: expected_format.into(),
         slides: deck.slide_count(),
@@ -1148,39 +1151,168 @@ pub fn write_odp_format_bytes(
     Ok(bytes)
 }
 
-fn inline_binary_data(xml_str: &str, parts: &Parts) -> Result<String> {
-    let doc = Document::parse(xml_str)?;
-    let mut patch = crate::keep::Patch::new(xml_str);
-    for n in doc
-        .descendants()
-        .filter(|n| matches!(n.tag_name().name(), "image" | "fill-image"))
-    {
-        let Some(href_attr) = n.attributes().find(|a| a.name() == "href") else {
-            continue;
-        };
-        let Some(key) =
-            crate::resolve("content.xml", href_attr.value()).filter(|k| parts.contains_key(k))
+/// Documents inside of each other, as in a chart in a spreadsheet on a slide.
+const MAX_DOCUMENT_DEPTH: usize = 4;
+
+/// Take some of the room in a flat file before anything is made that needs it.
+fn spend(remaining: &mut usize, bytes: usize) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(bytes)
+        .context("the file would be too large to open again")?;
+    Ok(())
+}
+
+/// The parts a flat file has no room for go where the XML refers to them. A clip can't:
+/// only its picture stays. See [`OdpRewrites::media`].
+fn inline_parts(path: &str, parts: &Parts, depth: usize, remaining: &mut usize) -> Result<String> {
+    let source = source_part(parts, path)?;
+    spend(remaining, source.len())?;
+    let doc = Document::parse(source)?;
+    let mut patch = crate::keep::Patch::new(source);
+    for n in doc.descendants().filter(|n| {
+        matches!(
+            n.tag_name().name(),
+            "image" | "fill-image" | "object" | "object-ole" | "plugin"
+        )
+    }) {
+        let Some(target) =
+            attr(n, "href").and_then(|href| crate::resolve(path, href.trim_end_matches('/')))
         else {
             continue;
         };
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&parts[&key]);
+        if n.tag_name().name() == "plugin" {
+            // One on the web stays where it is.
+            if parts.contains_key(&target) {
+                patch.remove(n);
+            }
+            continue;
+        }
+        let inside = if n.tag_name().name() == "object" {
+            inline_document(&target, parts, depth, remaining)?
+        } else if let Some(bytes) = parts.get(&target) {
+            let encoded_len = bytes.len().div_ceil(3).saturating_mul(4)
+                + "<office:binary-data></office:binary-data>".len();
+            spend(remaining, encoded_len)?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Some(format!(
+                "<office:binary-data>{encoded}</office:binary-data>"
+            ))
+        } else {
+            None
+        };
+        let Some(inside) = inside else { continue };
         for a in n.attributes() {
             if matches!(a.name(), "href" | "type" | "show" | "actuate") {
                 patch.replace(a.range(), "");
             }
         }
-        patch.append(
-            n,
-            &format!("<office:binary-data>{encoded}</office:binary-data>"),
+        patch.append(n, &inside);
+    }
+    Ok(patch.finish(0..source.len()))
+}
+
+fn section<'a>(root: Node, xml: &'a str, tag: &str) -> &'a str {
+    root.children()
+        .find(|n| n.tag_name().name() == tag)
+        .map_or("", |n| &xml[n.range()])
+}
+
+/// A document in a folder of the package, as one element. None if there is none.
+fn inline_document(
+    folder: &str,
+    parts: &Parts,
+    depth: usize,
+    remaining: &mut usize,
+) -> Result<Option<String>> {
+    let path = format!("{folder}/content.xml");
+    if depth == 0 || !parts.contains_key(&path) {
+        return Ok(None);
+    }
+    let content = inline_parts(&path, parts, depth - 1, remaining)?;
+    let content_doc = Document::parse(&content)?;
+    let root = content_doc.root_element();
+    if root.tag_name().name() != "document-content" {
+        // A formula.
+        return Ok(Some(content[root.range()].to_owned()));
+    }
+    let path = format!("{folder}/styles.xml");
+    let styles = if parts.contains_key(&path) {
+        inline_parts(&path, parts, depth - 1, remaining)?
+    } else {
+        "<none/>".to_owned()
+    };
+    let styles_doc = Document::parse(&styles)?;
+    // Both parts are now in one element, so a prefix has one meaning.
+    let mut names = std::collections::BTreeMap::new();
+    for ns in root
+        .namespaces()
+        .chain(styles_doc.root_element().namespaces())
+    {
+        ensure!(
+            *names.entry(ns.name()).or_insert(ns.uri()) == ns.uri(),
+            "embedded document namespaces"
         );
     }
-    Ok(patch.finish(0..xml_str.len()))
+    let mut out = "<office:document".to_owned();
+    for (name, uri) in names {
+        let name = name.map_or_else(String::new, |name| format!(":{name}"));
+        write!(out, r#" xmlns{name}="{}""#, crate::keep::escape_attr(uri))?;
+    }
+    for a in root.attributes() {
+        write!(out, " {}", &content[a.range()])?;
+    }
+    let manifest = source_part(parts, "META-INF/manifest.xml")?;
+    let manifest = Document::parse(if manifest.is_empty() {
+        "<none/>"
+    } else {
+        manifest
+    })?;
+    if let Some(mime) = manifest
+        .descendants()
+        .find(|n| attr(*n, "full-path").is_some_and(|s| s.trim_end_matches('/') == folder))
+        .and_then(|n| attr(n, "media-type"))
+        .filter(|mime| !mime.is_empty())
+    {
+        write!(
+            out,
+            r#" office:mimetype="{}""#,
+            crate::keep::escape_attr(mime)
+        )?;
+    }
+    out.push('>');
+    let styles_root = styles_doc.root_element();
+    let either = |tag| match section(root, &content, tag) {
+        "" => section(styles_root, &styles, tag),
+        found => found,
+    };
+    // The order of these is fixed.
+    out.push_str(section(root, &content, "scripts"));
+    out.push_str(either("font-face-decls"));
+    out.push_str(section(styles_root, &styles, "styles"));
+    out.push_str("<office:automatic-styles>");
+    for (root, xml) in [(styles_root, &styles), (root, &content)] {
+        for n in root
+            .children()
+            .filter(|n| n.tag_name().name() == "automatic-styles")
+            .flat_map(|n| n.children())
+            .filter(Node::is_element)
+        {
+            out.push_str(&xml[n.range()]);
+        }
+    }
+    out.push_str("</office:automatic-styles>");
+    out.push_str(section(styles_root, &styles, "master-styles"));
+    out.push_str(section(root, &content, "body"));
+    out.push_str("</office:document>");
+    Ok(Some(out))
 }
 
 fn serialize_flat_odp(parts: &Parts, mime: &str) -> Result<Vec<u8>> {
-    let content_raw = inline_binary_data(source_part(parts, "content.xml")?, parts)?;
-    let styles_raw = inline_binary_data(source_part(parts, "styles.xml")?, parts)?;
     let meta_raw = source_part(parts, "meta.xml")?;
+    let mut remaining = crate::odp::MAX_PAGES_BYTES;
+    spend(&mut remaining, meta_raw.len() + NS.len())?;
+    let content_raw = inline_parts("content.xml", parts, MAX_DOCUMENT_DEPTH, &mut remaining)?;
+    let styles_raw = inline_parts("styles.xml", parts, MAX_DOCUMENT_DEPTH, &mut remaining)?;
 
     let content_doc = Document::parse(&content_raw)?;
     let styles_doc = Document::parse(&styles_raw)?;
@@ -1292,25 +1424,6 @@ fn serialize_flat_odp(parts: &Parts, mime: &str) -> Result<Vec<u8>> {
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document {NS}{extra_ns}{extra_attrs} office:mimetype="{mime}" office:version="1.3">{meta_section}{fonts_section}{styles_section}<office:automatic-styles>{auto_styles}</office:automatic-styles>{master_section}{body_section}</office:document>"#
     );
 
-    ensure!(
-        out.len() <= super::MAX_XML_PART_BYTES,
-        "Flat ODF XML exceeds 6 MiB reader limit"
-    );
-    let parsed = Document::parse_with_options(
-        &out,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: super::MAX_XML_NODES as u32,
-            ..Default::default()
-        },
-    )
-    .context("generated Flat ODF XML exceeds node budget or is malformed")?;
-    for n in parsed.descendants() {
-        ensure!(n.attributes().len() <= 128, "attribute count");
-        for a in n.attributes() {
-            ensure!(a.value().len() <= 4096, "attribute length");
-        }
-        ensure!(n.ancestors().take(66).count() <= 64, "XML depth");
-    }
+    crate::odp::parse_large(&out).context("the file would be too large to open again")?;
     Ok(out.into_bytes())
 }

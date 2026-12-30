@@ -27,7 +27,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 mod odp;
 pub use crate::markdown::write_markdown_deck;
 pub use odp::{
-    OdpFormat, write_fodp_bytes, write_odp_bytes, write_odp_format_bytes, write_otp_bytes,
+    OdpFormat, OdpRewrites, odp_rewrites, write_fodp_bytes, write_odp_bytes,
+    write_odp_format_bytes, write_otp_bytes,
 };
 
 /// Say on the slide's own element whether the show skips it.
@@ -238,7 +239,6 @@ pub fn patch_powerpoint(
 const EMU_PER_PX: f64 = 9525.0;
 const MAX_XML_PART_BYTES: usize = 6 * 1024 * 1024;
 const MAX_XML_NODES: usize = 95_000;
-const MAX_ARCHIVE_ENTRIES: usize = 4096;
 const MAX_ARCHIVE_UNCOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SAFE_RATIO: u64 = 180;
 
@@ -471,7 +471,7 @@ fn pack(session: &DeckSession, parts: &Parts) -> Result<Vec<u8>> {
 /// Check the limits of the reader for all parts that are not as they were.
 fn check_parts(parts: &Parts, opened: Option<&Parts>) -> Result<()> {
     ensure!(
-        parts.len() <= MAX_ARCHIVE_ENTRIES,
+        parts.len() <= crate::MAX_ENTRIES,
         "archive entry count exceeds reader limit"
     );
     let size: usize = parts.values().map(|bytes| bytes.len()).sum();

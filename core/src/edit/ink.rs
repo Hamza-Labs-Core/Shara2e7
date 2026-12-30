@@ -305,12 +305,17 @@ impl DeckSession {
         let first = slide.elements.len();
         let result = add(self)?;
         let slide = &mut self.slides[index];
-        let mut new = slide.elements.split_off(first);
+        let mut new: Vec<SlideElement> = vec![];
+        while slide.elements.len() > first {
+            new.extend(slide.pop_element());
+        }
+        new.reverse();
         for el in &mut new {
             el.groups.clone_from(&old.groups);
             el.group_info.clone_from(&old.group_info);
         }
         slide.elements.splice(position..position, new);
+        slide.fit_paint_order();
         slide.tidy_groups();
         Ok(result)
     }

@@ -11,6 +11,7 @@ use crate::{Deck, Element, N, Parts, loss::LossKind, resolve};
 use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     fmt::Write as _,
     rc::Rc,
@@ -80,7 +81,7 @@ pub(super) fn office(role: &str) -> String {
     format!("{NS_R}/{role}")
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Rel {
     pub(super) id: String,
     pub(super) kind: String,
@@ -88,6 +89,15 @@ pub(crate) struct Rel {
     pub(super) external: bool,
     /// The part of the package this leads to.
     pub(super) part: Option<String>,
+}
+
+/// How many there are of each.
+fn counted(rels: &[Rel]) -> HashMap<&Rel, usize> {
+    let mut counts = HashMap::with_capacity(rels.len());
+    for rel in rels {
+        *counts.entry(rel).or_default() += 1;
+    }
+    counts
 }
 
 fn rels_path(path: &str) -> String {
@@ -288,6 +298,8 @@ pub(super) struct Package<'a> {
     pub(super) shows: Option<Vec<crate::edit::CustomShow>>,
     pub(super) edited_sections: Option<Vec<crate::edit::Section>>,
     pub(super) remarks: Vec<super::comments::Remarks>,
+    /// The number each kind of name was last given, to go on from there.
+    numbers: RefCell<HashMap<String, usize>>,
 }
 
 fn reach(parts: &Parts) -> HashSet<String> {
@@ -336,6 +348,7 @@ impl<'a> Package<'a> {
             shows: None,
             edited_sections: None,
             remarks: vec![],
+            numbers: Default::default(),
         })
     }
 
@@ -381,7 +394,7 @@ impl<'a> Package<'a> {
     pub(super) fn set_relations(&mut self, path: &str, rels: &[Rel]) -> Result<()> {
         // Their order says nothing, so the file keeps its own.
         let old = relations(&self.parts, path)?;
-        if old.len() == rels.len() && rels.iter().all(|rel| old.contains(rel)) {
+        if old.len() == rels.len() && counted(&old) == counted(rels) {
             return Ok(());
         }
         let xml = rels_xml(path, rels);
@@ -395,10 +408,15 @@ impl<'a> Package<'a> {
         let (stem, extension) = file.rsplit_once('.').unwrap_or((file, "bin"));
         let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
         let slash = if dir.is_empty() { "" } else { "/" };
-        (1..)
-            .map(|n| format!("{dir}{slash}{stem}{n}.{extension}"))
-            .find(|name| !self.parts.contains_key(name) && !self.live.contains(name))
-            .unwrap_or_default()
+        let name = |n| format!("{dir}{slash}{stem}{n}.{extension}");
+        let mut numbers = self.numbers.borrow_mut();
+        let last = numbers
+            .entry(format!("{dir}{slash}{stem}.{extension}"))
+            .or_insert(1);
+        while self.parts.contains_key(&name(*last)) || self.live.contains(&name(*last)) {
+            *last += 1;
+        }
+        name(*last)
     }
 
     /// Each chart owns its editable data, even when two charts start alike.
@@ -659,6 +677,11 @@ impl<'a> Package<'a> {
     /// "Show slides 3 to 9" goes on to show the same slides.
     fn show_range(&mut self, now: &[String]) -> Result<()> {
         let rels = relations(&self.parts, PRESENTATION)?;
+        let mut slides: HashMap<&str, Option<&str>> = HashMap::with_capacity(rels.len());
+        for rel in &rels {
+            // The first one counts.
+            slides.entry(&rel.id).or_insert(rel.part.as_deref());
+        }
         let before: Vec<String> = parse(&self.parts, PRESENTATION)?
             .root_element()
             .child("sldIdLst")
@@ -666,7 +689,7 @@ impl<'a> Package<'a> {
             .filter(|n| n.tag() == "sldId")
             .filter_map(|n| {
                 let id = rel_ids(n).next()?.1;
-                rels.iter().find(|rel| rel.id == id)?.part.clone()
+                slides.get(id)?.map(str::to_owned)
             })
             .collect();
         let settings = rels
@@ -696,8 +719,9 @@ impl<'a> Package<'a> {
         if shown.is_empty() {
             return Ok(());
         }
+        let shown: HashSet<&str> = shown.iter().map(String::as_str).collect();
         let places: Vec<usize> = (0..now.len())
-            .filter(|i| shown.contains(&now[*i]))
+            .filter(|i| shown.contains(now[*i].as_str()))
             .collect();
         let mut patch = Patch::new(doc.input_text());
         let mut set = |from: usize, to: usize| {
@@ -710,8 +734,9 @@ impl<'a> Package<'a> {
         };
         match (places.first(), places.last()) {
             (Some(&first), Some(&last)) => {
-                let other = |path: &String| before.contains(path) && !shown.contains(path);
-                if now[first..=last].iter().any(other) {
+                let before: HashSet<&str> = before.iter().map(String::as_str).collect();
+                let other = |path: &str| before.contains(path) && !shown.contains(path);
+                if now[first..=last].iter().any(|path| other(path.as_str())) {
                     // Slides were moved in or out, and one range can't say it.
                     set(from.min(now.len()), to.min(now.len()));
                     self.lose(LossKind::ShowSettings, "range".into());
@@ -751,15 +776,23 @@ impl<'a> Package<'a> {
             patch.attr(root, "firstSlideNum", Some(&first_number.to_string()));
         }
         let mut next = next_id(rels);
-        let mut link = |rels: &mut Vec<Rel>, what: &str, part: &str| {
-            let known = rels
-                .iter()
-                .find(|rel| rel.part.as_deref() == Some(part) && role(&rel.kind) == what);
-            if let Some(rel) = known {
-                return rel.id.clone();
+        // The first one to each part. A presentation can have thousands.
+        let mut linked = HashMap::new();
+        for rel in rels.iter() {
+            if let Some(part) = &rel.part {
+                linked
+                    .entry((role(&rel.kind).to_owned(), part.clone()))
+                    .or_insert_with(|| rel.id.clone());
             }
+        }
+        let mut link = |rels: &mut Vec<Rel>, what: &str, part: &str| {
+            let known = match linked.entry((what.to_owned(), part.to_owned())) {
+                Entry::Occupied(known) => return known.get().clone(),
+                Entry::Vacant(unknown) => unknown,
+            };
             let id = format!("rId{next}");
             next += 1;
+            known.insert(id.clone());
             rels.push(Rel {
                 id: id.clone(),
                 kind: office(what),
@@ -781,18 +814,20 @@ impl<'a> Package<'a> {
         let mut numbers: HashMap<String, String> = HashMap::new();
         let mut last = FIRST_SLIDE - 1;
         let mut taken = HashSet::new();
+        let mut parts = HashMap::new();
+        for rel in rels.iter() {
+            parts.entry(rel.id.as_str()).or_insert(&rel.part);
+        }
         for n in list.children().filter(|n| n.tag() == "sldId") {
             let number = plain(n, "id");
             let value = number.parse().unwrap_or(0);
             last = last.max(value);
             taken.insert(value);
             let id = rid(n);
-            if let Some(part) = rels
-                .iter()
-                .find(|rel| rel.id == id)
-                .and_then(|rel| rel.part.clone())
-            {
-                numbers.entry(part).or_insert_with(|| number.to_owned());
+            if let Some(Some(part)) = parts.get(id.as_str()) {
+                numbers
+                    .entry(part.clone())
+                    .or_insert_with(|| number.to_owned());
             }
         }
         let old: Vec<_> = list
@@ -803,6 +838,7 @@ impl<'a> Package<'a> {
         let mut slide_ids = vec![];
         let mut fresh = String::from("<p:sldIdLst>");
         let mut order = vec![];
+        let mut free = FIRST_SLIDE..FIRST_MASTER;
         for part in slides {
             let number = numbers.get(part).cloned().unwrap_or_else(|| {
                 // Higher numbers are for masters and layouts.
@@ -810,8 +846,8 @@ impl<'a> Package<'a> {
                     last += 1;
                     return last.to_string();
                 }
-                let free = (FIRST_SLIDE..FIRST_MASTER).find(|n| taken.insert(*n));
-                free.unwrap_or(last).to_string()
+                let number = free.find(|n| taken.insert(*n));
+                number.unwrap_or(last).to_string()
             });
             let id = link(rels, "slide", part);
             let _ = write!(fresh, r#"<p:sldId id="{number}" r:id="{}"/>"#, escape(&id));
@@ -819,10 +855,11 @@ impl<'a> Package<'a> {
             order.push(number);
         }
         fresh.push_str("</p:sldIdLst>");
-        let gone: Vec<String> = rels
+        let live: HashSet<&String> = slides.iter().collect();
+        let gone: HashSet<String> = rels
             .iter()
             .filter(|rel| role(&rel.kind) == "slide")
-            .filter(|rel| rel.part.as_ref().is_none_or(|part| !slides.contains(part)))
+            .filter(|rel| rel.part.as_ref().is_none_or(|part| !live.contains(part)))
             .map(|rel| rel.id.clone())
             .collect();
         super::comments::prune_authors(&self.parts, rels, &gone);
@@ -1132,17 +1169,23 @@ fn sections(patch: &mut Patch, root: N, old: &[String], order: &[String], moved:
     if lists.is_empty() || old == order {
         return;
     }
+    let mut own = HashMap::new();
+    for (i, list) in lists.iter().enumerate() {
+        for n in list.children() {
+            own.entry(plain(n, "id")).or_insert(i);
+        }
+    }
+    let mut was = HashMap::new();
+    for (i, number) in old.iter().enumerate() {
+        was.entry(number).or_insert(i);
+    }
     let own: Vec<Option<usize>> = order
         .iter()
-        .map(|number| {
-            lists
-                .iter()
-                .position(|list| list.children().any(|n| plain(n, "id") == number))
-        })
+        .map(|number| own.get(number.as_str()).copied())
         .collect();
     let was: Vec<Option<usize>> = order
         .iter()
-        .map(|number| old.iter().position(|known| known == number))
+        .map(|number| was.get(number).copied())
         .collect();
     let owners = crate::edit::membership(&own, &was, moved);
     let mut members = vec![String::new(); lists.len()];

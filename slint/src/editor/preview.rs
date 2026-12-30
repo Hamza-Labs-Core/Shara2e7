@@ -7,7 +7,7 @@ use shara2e7_core::{
 };
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicI32, AtomicU32, Ordering},
@@ -127,6 +127,134 @@ fn typing_burst_only_sharpens_the_final_revision() {
 
 const PANE_EDGE: u32 = 320;
 
+/// The pictures that were used last. A long presentation must not fill the memory, and
+/// scrolling through one must not take away those in view.
+struct Recent<K, V> {
+    most: usize,
+    clock: u64,
+    kept: HashMap<K, (u64, V)>,
+}
+
+impl<K: Copy + Eq + std::hash::Hash, V> Recent<K, V> {
+    fn new(most: usize) -> Self {
+        Self {
+            most,
+            clock: 0,
+            kept: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, key: K) -> Option<&V> {
+        self.clock += 1;
+        let (used, value) = self.kept.get_mut(&key)?;
+        *used = self.clock;
+        Some(value)
+    }
+
+    /// Gives the key that had to go for this one.
+    fn insert(&mut self, key: K, value: V) -> Option<K> {
+        self.clock += 1;
+        let mut gone = None;
+        if self.kept.len() >= self.most && !self.kept.contains_key(&key) {
+            let oldest = self.kept.iter().min_by_key(|(_, (used, _))| *used);
+            gone = oldest.map(|(key, _)| *key);
+            if let Some(oldest) = &gone {
+                self.kept.remove(oldest);
+            }
+        }
+        self.kept.insert(key, (self.clock, value));
+        gone
+    }
+
+    /// Only for a key that is still wanted. False for any other.
+    fn replace(&mut self, key: K, value: V) -> bool {
+        let Some((_, old)) = self.kept.get_mut(&key) else {
+            return false;
+        };
+        *old = value;
+        true
+    }
+}
+
+/// The pictures to draw, with the one that was asked for last at the end. It is the next
+/// one: the others may have been scrolled away. Those asked for first go when there are
+/// too many.
+struct Wanted<K, J> {
+    most: usize,
+    jobs: VecDeque<(K, J)>,
+}
+
+impl<K: Copy + Eq, J> Wanted<K, J> {
+    fn new(most: usize) -> Self {
+        Self {
+            most,
+            jobs: VecDeque::new(),
+        }
+    }
+
+    fn ask(&mut self, key: K, job: J) {
+        self.forget(key);
+        if self.jobs.len() >= self.most {
+            self.jobs.pop_front();
+        }
+        self.jobs.push_back((key, job));
+    }
+
+    /// It is in view again.
+    fn raise(&mut self, key: K) {
+        if let Some(job) = self.forget(key) {
+            self.jobs.push_back((key, job));
+        }
+    }
+
+    fn forget(&mut self, key: K) -> Option<J> {
+        // Those in view are close to the end.
+        let at = self.jobs.iter().rposition(|(other, _)| *other == key)?;
+        self.jobs.remove(at).map(|(_, job)| job)
+    }
+
+    fn take(&mut self) -> Option<(K, J)> {
+        self.jobs.pop_back()
+    }
+}
+
+#[test]
+fn pictures_in_view_are_drawn_before_those_that_were_scrolled_away() {
+    let mut wanted = Wanted::new(4);
+    for slide in 0..2048 {
+        wanted.ask(slide, "");
+        assert!(wanted.jobs.len() <= 4);
+    }
+    // Asked for again, it moves and is there once.
+    wanted.ask(2045, "again");
+    wanted.raise(2044);
+    // Drawn already, or never asked for.
+    wanted.raise(7);
+    wanted.forget(2046);
+    let order: Vec<_> = std::iter::from_fn(|| wanted.take()).collect();
+    assert_eq!(order, [(2044, ""), (2045, "again"), (2047, "")]);
+}
+
+#[test]
+fn thumbnails_in_view_stay_while_a_long_presentation_scrolls_by() {
+    let mut pictures = Recent::new(8);
+    for slide in 0..2048 {
+        pictures.insert(slide, slide);
+        assert_eq!(pictures.get(0), Some(&0));
+        assert!(pictures.kept.len() <= 8);
+    }
+    assert_eq!(pictures.get(2047), Some(&2047));
+    assert_eq!(pictures.get(2000), None);
+    // One that is drawn too late takes no place.
+    assert!(!pictures.replace(2000, 1));
+    assert!(pictures.replace(2047, 1));
+    assert_eq!(pictures.get(2000), None);
+    assert_eq!(pictures.get(2047), Some(&1));
+    // The one that was used least lately goes.
+    assert_eq!(pictures.insert(2047, 2), None);
+    assert_eq!(pictures.insert(3000, 3), Some(2041));
+}
+
 /// The slide on the dark page with this number. 0 is the white page.
 fn on_dark_page(slide: &Slide, page: i32) -> Option<Slide> {
     (page > 0)
@@ -147,52 +275,71 @@ fn pane_picture(slide: &Slide, page: i32) -> Result<crate::Buffer> {
 /// closure gives a finished one, or asks for it and gives an empty image, or
 /// the picture on the other page while there is one.
 fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> Image + 'static> {
-    let done = Rc::new(RefCell::new(HashMap::<(usize, i32, bool), Image>::new()));
-    let (send, recv) = mpsc::channel::<(Deck, usize, i32, bool)>();
+    // Both pages of every slide that is kept.
+    const MOST: usize = 256;
+    type Key = (usize, i32, bool);
+    let done = Rc::new(RefCell::new(Recent::<Key, Image>::new(MOST)));
+    let wanted = Arc::new(Mutex::new(Wanted::<Key, Deck>::new(MOST)));
+    let (wake, wait) = mpsc::sync_channel(1);
     let cache = done.clone();
     let weak = ui.as_weak();
     ui.on_thumbnail_ready(move |index, dark, fonts, picture| {
         let slide = (index as usize, dark, fonts);
-        cache.borrow_mut().insert(slide, picture);
-        if let Some(ui) = weak.upgrade() {
+        if cache.borrow_mut().replace(slide, picture)
+            && let Some(ui) = weak.upgrade()
+        {
             ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
         }
     });
     let weak = ui.as_weak();
+    let queue = wanted.clone();
     std::thread::Builder::new()
         .name("editor thumbnails".into())
         .spawn(move || {
-            while let Ok((deck, index, dark, fonts)) = recv.recv() {
-                let Some(picture) = deck
-                    .slide(index)
-                    .and_then(|page| pane_picture(&page, dark).ok())
-                else {
-                    continue;
-                };
-                let show = move |ui: EditorWindow| {
-                    ui.invoke_thumbnail_ready(
-                        index as i32,
-                        dark,
-                        fonts,
-                        Image::from_rgba8_premultiplied(picture),
-                    );
-                };
-                if weak.upgrade_in_event_loop(show).is_err() {
-                    break;
+            while wait.recv().is_ok() {
+                loop {
+                    let next = queue.lock().unwrap().take();
+                    let Some(((index, dark, fonts), deck)) = next else {
+                        break;
+                    };
+                    let Some(picture) = deck
+                        .slide(index)
+                        .and_then(|page| pane_picture(&page, dark).ok())
+                    else {
+                        continue;
+                    };
+                    let show = move |ui: EditorWindow| {
+                        ui.invoke_thumbnail_ready(
+                            index as i32,
+                            dark,
+                            fonts,
+                            Image::from_rgba8_premultiplied(picture),
+                        );
+                    };
+                    if weak.upgrade_in_event_loop(show).is_err() {
+                        return;
+                    }
                 }
             }
         })?;
     Ok(move |deck, index, dark| {
         let mut done = done.borrow_mut();
         let fonts = shara2e7_core::fonts_are_read();
-        if !done.contains_key(&(index, dark, fonts)) {
-            // Both pages of every slide that is kept.
-            if done.len() >= 256 {
-                done.clear();
+        let key = (index, dark, fonts);
+        let drawn = done.get(key).map(|picture| picture.size().width > 0);
+        match drawn {
+            Some(true) => {}
+            Some(false) => wanted.lock().unwrap().raise(key),
+            None => {
+                // Asked for once; an empty image stands for "not drawn yet".
+                let gone = done.insert(key, Image::default());
+                let mut wanted = wanted.lock().unwrap();
+                if let Some(gone) = gone {
+                    wanted.forget(gone);
+                }
+                wanted.ask(key, deck);
+                let _ = wake.try_send(());
             }
-            // Asked for once; an empty image stands for "not drawn yet".
-            done.insert((index, dark, fonts), Image::default());
-            let _ = send.send((deck, index, dark, fonts));
         }
         // With other fonts it still says more than an empty place.
         [
@@ -202,9 +349,10 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> I
             (!dark, !fonts),
         ]
         .into_iter()
-        .filter_map(|(page, fonts)| done.get(&(index, page, fonts)))
-        .find(|picture| picture.size().width > 0)
-        .cloned()
+        .find_map(|(page, fonts)| {
+            let picture = done.get((index, page, fonts))?;
+            (picture.size().width > 0).then(|| picture.clone())
+        })
         .unwrap_or_default()
     })
 }
@@ -256,7 +404,7 @@ pub(super) fn install(
     mut drawn: Option<mpsc::Sender<()>>,
 ) -> Result<()> {
     let opened = opened_thumbnails(ui)?;
-    let thumbs = RefCell::new(HashMap::<(u64, i32, bool), (EditableSlide, Image)>::new());
+    let thumbs = RefCell::new(Recent::<(u64, i32, bool), (EditableSlide, Image)>::new(128));
     let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
@@ -275,7 +423,7 @@ pub(super) fn install(
         };
         let mut cache = thumbs.borrow_mut();
         let key = (page.id, dark, shara2e7_core::fonts_are_read());
-        if let Some((old, img)) = cache.get(&key)
+        if let Some((old, img)) = cache.get(key)
             && old == page
         {
             return img.clone();
@@ -287,9 +435,6 @@ pub(super) fn install(
             .and_then(|page| pane_picture(&page, dark))
             .map(Image::from_rgba8_premultiplied)
             .unwrap_or_default();
-        if cache.len() >= 64 {
-            cache.clear();
-        }
         cache.insert(key, (page.clone(), img.clone()));
         img
     });

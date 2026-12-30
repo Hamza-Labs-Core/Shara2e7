@@ -481,6 +481,7 @@ impl EditableSlide {
         // unmatched objects so the user's existing content stays selectable.
         let first = usize::from(self.elements.first().is_some_and(|el| el.title));
         self.elements.splice(first..first, added);
+        self.fit_paint_order();
         self.follow(&moved);
         Ok(())
     }
@@ -543,6 +544,8 @@ impl DeckSession {
             for (el, prev) in slide.elements.iter_mut().zip(&old.elements) {
                 el.id = prev.id;
             }
+            slide.paint_order.clone_from(&old.paint_order);
+            slide.fit_paint_order();
             slide.resolve_connections();
         }
         self.push_undo();
@@ -576,6 +579,12 @@ impl DeckSession {
             &|_| bail!("incomplete designs"),
             keep::Import::Package,
         )?;
+        for (slide, old) in fresh.slides.iter_mut().zip(&plain.slides) {
+            let old_ids = old.elements.iter().map(|el| el.id);
+            let ids: HashMap<_, _> = old_ids.zip(slide.elements.iter().map(|el| el.id)).collect();
+            slide.paint_order = arrange::renamed(&old.paint_order, |id| ids.get(&id).copied());
+            slide.fit_paint_order();
+        }
         fresh.designs_edited = true;
         fresh.source_format = self.source_format;
         fresh.theme = self.theme.clone().or(fresh.theme);

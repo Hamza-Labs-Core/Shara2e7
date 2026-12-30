@@ -296,6 +296,7 @@ impl DeckSession {
                     let elements = &mut deck.slides[i].elements;
                     let Some(value) = show else {
                         elements.retain(|el| el.footer != Some(slot));
+                        deck.slides[i].fit_paint_order();
                         continue;
                     };
                     let field = match slot {
