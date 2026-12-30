@@ -724,6 +724,17 @@ fn an_animation_alone_requires_consent_before_odp_save() {
         assert!(ui.get_dirty());
         ui.set_save_warning(Default::default());
     }
+    ui.invoke_action(Command::RemoveElement);
+    assert!(!ui.get_selection().active);
+    assert!(
+        !ui.invoke_odp_losses("copy.odp".into(), false)
+            .contains("Object animations")
+    );
+    ui.invoke_action(Command::Undo);
+    assert!(
+        ui.invoke_odp_losses("copy.odp".into(), false)
+            .contains("Object animations")
+    );
     ui.hide().unwrap();
 }
 

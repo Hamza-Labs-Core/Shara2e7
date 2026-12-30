@@ -193,6 +193,45 @@ fn rebuilding_mixed_timing_reports_the_loss_before_writing() {
     );
 }
 
+#[test]
+fn nested_clocks_and_overlapping_effect_owners_require_a_loss_warning() {
+    use shara2e7_core::loss::LossKind;
+    // Without a preset the nested behavior is folded into the outer Fade.
+    // With a preset it has its own pane entry, inside the outer owner's XML.
+    let preset = r#" presetClass="entr" presetID="10""#;
+    for (owner, duration, edit) in [("", 500, 0), (preset, 250, 0), (preset, 250, 1)] {
+        let mut page = mixed_timing();
+        let nested = format!(
+            r#"<p:seq><p:cTn id="500"><p:childTnLst><p:par><p:cTn id="501"{owner}><p:childTnLst>
+            <p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="502" dur="{duration}"/>
+            <p:tgtEl><p:spTgt spid="2"/></p:tgtEl></p:cBhvr></p:animEffect>
+            </p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq>"#
+        );
+        page.after = page
+            .after
+            .replacen("</p:animEffect>", &format!("</p:animEffect>{nested}"), 1);
+        let mut session = read(&file(&[page]));
+        let mut effects = session.slides()[0].motion.effects.clone();
+        assert_eq!(effects.len(), if owner.is_empty() { 2 } else { 3 });
+        assert!(session.losses().is_empty());
+        effects[edit].ms = 850;
+        session.set_effects(0, effects).unwrap();
+        assert!(
+            session
+                .losses()
+                .iter()
+                .any(|loss| loss.kind == LossKind::Animations && loss.slides == [1]),
+            "nested duration {duration}, edited effect {edit}"
+        );
+        let saved = unzip(&write_pptx_bytes(&session).unwrap());
+        let xml = &slides(&saved)[0].1;
+        sound(xml);
+        if edit == 0 {
+            assert!(!xml.contains(r#"id="502" dur="850""#));
+        }
+    }
+}
+
 /// Morph, with a fade for older versions of PowerPoint.
 fn morph() -> Page {
     Page {
