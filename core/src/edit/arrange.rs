@@ -1128,6 +1128,98 @@ mod tests {
         assert_eq!(s.slides[0].paint_order.len(), slots - even.len());
     }
 
+    /// A slide with one object in each of these groups, from the outermost one in.
+    fn grouped(groups: impl IntoIterator<Item = Vec<u64>>) -> (DeckSession, Vec<u64>) {
+        let mut s = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+        add(&mut s);
+        let model = s.slides[0].elements.pop().unwrap();
+        let mut ids = vec![];
+        for groups in groups {
+            let id = s.alloc_id();
+            ids.push(id);
+            s.slides[0].elements.push(SlideElement {
+                id,
+                group_info: vec![Default::default(); groups.len()],
+                groups,
+                ..model.clone()
+            });
+        }
+        (s, ids)
+    }
+
+    #[test]
+    fn a_group_with_one_thing_in_it_goes_and_the_others_stay() {
+        type Groups<'a> = &'a [&'a [u64]];
+        let cases: [(Groups, Groups); 9] = [
+            (&[&[1]], &[&[]]),
+            (&[&[1], &[1]], &[&[1], &[1]]),
+            // Nothing but a group.
+            (&[&[1, 2], &[1, 2]], &[&[2], &[2]]),
+            (&[&[1, 2, 3]], &[&[]]),
+            (&[&[1, 2, 3], &[1, 2, 3]], &[&[3], &[3]]),
+            // The object takes the place of its group, so there are still two.
+            (&[&[1], &[1, 2]], &[&[1], &[1]]),
+            (&[&[1, 2], &[1, 3]], &[&[1], &[1]]),
+            (&[&[1, 2], &[1, 2], &[1]], &[&[1, 2], &[1, 2], &[1]]),
+            (
+                &[&[1, 2, 3], &[1, 2, 4], &[], &[5, 6]],
+                &[&[2], &[2], &[], &[]],
+            ),
+        ];
+        for (before, after) in cases {
+            let (mut s, _) = grouped(before.iter().map(|groups| groups.to_vec()));
+            s.slides[0].tidy_groups();
+            for (el, groups) in s.slides[0].elements.iter().zip(after) {
+                assert_eq!(&el.groups, groups, "{before:?}");
+                assert_eq!(el.group_info.len(), groups.len(), "{before:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hundreds_of_groups_are_chosen_and_taken_apart_at_once() {
+        const PAIRS: u64 = 512;
+        // Every other pair is in one more group, alone.
+        let (mut s, ids) = grouped((0..2 * PAIRS).map(|i| {
+            let pair = i / 2;
+            let mut groups = vec![10_000 + pair];
+            if pair % 2 == 0 {
+                groups.insert(0, 20_000 + pair);
+            }
+            groups
+        }));
+        let first: Vec<u64> = ids.iter().step_by(2).copied().collect();
+        let pairs: Vec<Vec<u64>> = ids.chunks(2).map(<[u64]>::to_vec).collect();
+        let slide = &s.slides[0];
+        assert_eq!(slide.units(&ids), pairs);
+        assert_eq!(slide.units(&first), pairs);
+        assert_eq!(slide.peers(&[]), pairs);
+        assert_eq!(slide.whole(&first), ids);
+
+        s.delete_elements(0, &first[..200]).unwrap();
+        s.ungroup_elements(0, &first[200..400]).unwrap();
+        let left: Vec<u64> = s.slides[0].elements.iter().map(|el| el.id).collect();
+        assert_eq!(left, ids[400..]);
+        for (i, el) in s.slides[0].elements.iter().enumerate() {
+            let pair = 200 + i as u64 / 2;
+            let groups = if pair < 400 {
+                vec![]
+            } else {
+                vec![10_000 + pair]
+            };
+            assert_eq!(el.groups, groups, "{pair}");
+            assert_eq!(el.group_info.len(), groups.len(), "{pair}");
+        }
+
+        // One object of each pair.
+        let slide = &mut s.slides[0];
+        slide.elements.retain(|el| first.contains(&el.id));
+        slide.tidy_groups();
+        assert_eq!(slide.elements.len(), 312);
+        let apart = |el: &SlideElement| el.groups.is_empty() && el.group_info.is_empty();
+        assert!(slide.elements.iter().all(apart));
+    }
+
     #[test]
     fn objects_in_place_of_others_are_where_those_were() {
         let (mut s, ids) = mixed();
