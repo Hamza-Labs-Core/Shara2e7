@@ -23,6 +23,8 @@ pub(super) struct PptxSource {
     table_styles_path: String,
     /// The language of new text.
     language: Option<Arc<str>>,
+    /// Whether the presentation part has the namespaces the editor writes.
+    usual: bool,
 }
 
 impl PptxSource {
@@ -371,6 +373,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     } else {
         table_path.to_owned()
     };
+    let usual = keep::usual(root, "presentation");
     let styles = root.child("defaultTextStyle");
     let new_text = ["lvl1pPr", "defPPr"].map(|tag| styles.child(tag).child("defRPr"));
     let language = crate::proofing::Proofing::read(attr(&new_text, "lang"), "").language;
@@ -391,7 +394,10 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
         .filter(|n| n.tag() == "sldId")
         .enumerate()
     {
-        ensure!(slide_paths.len() < 512, "slide limit");
+        ensure!(
+            slide_paths.len() < crate::edit::MAX_EDIT_SLIDES,
+            "slide limit"
+        );
         let rid = id
             .attributes()
             .find(|a| a.name() == "id" && a.namespace().is_some())
@@ -525,6 +531,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             targets,
             table_styles_path,
             language,
+            usual,
         }),
         Some(format),
     ))

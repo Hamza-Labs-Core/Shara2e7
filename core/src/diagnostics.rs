@@ -57,6 +57,22 @@ pub enum Event {
         kept: bool,
         slides: usize,
     },
+    /// How many slides of a file opened with all that is on them, as objects alone, and
+    /// as pictures.
+    SlidesHeld {
+        whole: usize,
+        objects: usize,
+        pictures: usize,
+    },
+    /// How many objects an OpenDocument file has as they were, and how many are new.
+    ObjectsKept {
+        kept: usize,
+        rewritten: usize,
+    },
+    /// Complex objects that somebody deleted and the save takes out of the file.
+    ObjectsDeleted {
+        kinds: usize,
+    },
     SaveError(std::io::ErrorKind),
     OpenFormat {
         format: Format,
@@ -156,6 +172,19 @@ impl Event {
             }
             Self::AnimationWarning { odp, kept, slides } => {
                 tracing::warn!(odp, kept, slides, "animation loss before save");
+            }
+            Self::SlidesHeld {
+                whole,
+                objects,
+                pictures,
+            } => {
+                tracing::info!(whole, objects, pictures, "slides opened for editing");
+            }
+            Self::ObjectsKept { kept, rewritten } => {
+                tracing::info!(kept, rewritten, "OpenDocument objects saved");
+            }
+            Self::ObjectsDeleted { kinds } => {
+                tracing::warn!(kinds, "deleted objects before save");
             }
             Self::OpenFormat { format, slides } => {
                 let span = tracing::info_span!(

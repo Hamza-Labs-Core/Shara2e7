@@ -14,9 +14,10 @@ use crate::{lists, paragraph};
 
 /// The pictures of a presentation while it becomes editable. One used on many
 /// slides is kept once.
-#[derive(Clone)]
 pub(crate) struct Media {
     remaining: usize,
+    /// The keys of `kept`, oldest first.
+    order: Vec<String>,
     kept: HashMap<String, Arc<[u8]>>,
     readable: HashMap<String, bool>,
     tracks: HashMap<String, Option<Arc<crate::edit::media::Captions>>>,
@@ -26,9 +27,25 @@ impl Media {
     pub(crate) fn new(budget: usize) -> Self {
         Self {
             remaining: budget,
+            order: vec![],
             kept: HashMap::new(),
             readable: HashMap::new(),
             tracks: HashMap::new(),
+        }
+    }
+
+    /// Where to go [back to](Self::back_to) when a slide can't be used after all.
+    pub(crate) fn mark(&self) -> usize {
+        self.order.len()
+    }
+
+    /// Give up what was read since the mark.
+    pub(crate) fn back_to(&mut self, mark: usize) {
+        for key in self.order.drain(mark..) {
+            self.tracks.remove(&key);
+            if let Some(bytes) = self.kept.remove(&key) {
+                self.remaining += bytes.len();
+            }
         }
     }
 
@@ -81,6 +98,7 @@ impl Media {
             .remaining
             .checked_sub(bytes.len())
             .context("media limit")?;
+        self.order.push(key.to_owned());
         self.kept.insert(key.to_owned(), bytes.clone());
         Ok(bytes)
     }

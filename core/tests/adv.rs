@@ -324,7 +324,7 @@ fn a7_ole_nested_and_wrapped() {
     );
 }
 
-// A8: per-slide budgets x 512 slides. One master text box of ~30k chars repeated on every slide.
+// A8: per-slide budgets x 2048 slides. One master text box of ~30k chars repeated on every slide.
 #[cfg(feature = "bundled-fonts")]
 #[test]
 fn a8_master_text_amplification_time() {

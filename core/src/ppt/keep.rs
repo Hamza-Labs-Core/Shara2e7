@@ -316,7 +316,7 @@ pub(crate) fn layout(deck: &Deck, path: &str) -> Result<Layout> {
 }
 
 /// The usual names for the namespaces the editor writes.
-fn usual(root: N, tag: &str) -> bool {
+pub(super) fn usual(root: N, tag: &str) -> bool {
     let known = |prefix: &str, uri: &str| root.lookup_namespace_uri(Some(prefix)) == Some(uri);
     let free = |prefix: &str| root.lookup_namespace_uri(Some(prefix)).is_none();
     root.tag() == tag
@@ -359,10 +359,11 @@ impl<'a> Reader<'a, '_> {
         }
         self.elements.truncate(mark.0);
         self.groups.truncate(mark.1);
-        ensure!(
-            self.elements.len() < MAX_ELEMENTS_PER_SLIDE,
-            "element limit"
-        );
+        if self.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
+            // A group with too much in it is one object.
+            ensure!(!groups.is_empty(), "element limit");
+            return Ok(false);
+        }
         let chain = resolve_placeholder(n, self.layout, self.master, self.styles, self.none);
         let mut boxes = vec![];
         placed(n, &mut boxes);
@@ -736,14 +737,10 @@ impl PptxSource {
         room: &mut usize,
     ) -> Result<Option<Opened>> {
         let parts = &self.parts;
-        let presentation = root(parts, "ppt/presentation.xml")?;
         let path = self.slides[index].as_deref().context("missing slide")?;
         let doc = root(parts, path)?;
         let slide = doc.root_element();
-        if !usual(presentation.root_element(), "presentation")
-            || !usual(slide, "sld")
-            || !parts.contains_key("[Content_Types].xml")
-        {
+        if !self.usual || !usual(slide, "sld") || !parts.contains_key("[Content_Types].xml") {
             return Ok(None);
         }
         let mut pictures = paint::Pictures::default();

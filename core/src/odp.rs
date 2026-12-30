@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 mod editable;
+mod index;
+pub(crate) use editable::object_children;
+pub(crate) use index::pages;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Object {
     Master,
@@ -21,6 +24,7 @@ pub(super) struct OdpSource {
     pub(crate) parts: Parts,
     pub(super) slide_count: usize,
     page_names: HashMap<String, usize>,
+    index: index::Index,
 }
 
 impl OdpSource {
@@ -32,16 +36,11 @@ impl OdpSource {
         }
         let mut budget = Budget::for_slide(&mut cache.pictures);
         let result = (|| -> Result<()> {
-            let doc = xml(&self.parts, "content.xml", &mut budget)?;
+            let page_xml = self.index.page(&self.parts, index)?;
+            let doc = parse_xml(page_xml.as_bytes(), &mut budget)?;
             let styles = xml(&self.parts, "styles.xml", &mut budget)?;
             let lookup = build_styles(&doc, &styles);
-            let page = doc
-                .root_element()
-                .find("presentation")
-                .children()
-                .filter(|n| n.tag() == "page")
-                .nth(index)
-                .context("missing ODP slide")?;
+            let page = index::pages(&doc).next().context("missing ODP slide")?;
 
             let master = lookup
                 .lookup(styles.root(), "master-page", page.a("master-page-name"))
@@ -309,14 +308,8 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     let mut external = vec![];
     let mut scanned_masters = HashSet::new();
 
-    for (idx, page) in doc
-        .root_element()
-        .find("presentation")
-        .children()
-        .filter(|n| n.tag() == "page")
-        .enumerate()
-    {
-        ensure!(hidden.len() < 512, "slide limit");
+    for (idx, page) in index::pages(&doc).enumerate() {
+        ensure!(hidden.len() < crate::edit::MAX_EDIT_SLIDES, "slide limit");
         let master = lookup
             .lookup(styles.root(), "master-page", page.a("master-page-name"))
             .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
@@ -334,7 +327,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
         hidden.push(lookup.get(page, "visibility") == "hidden");
         let name = page.a("name");
         if !name.is_empty() {
-            page_names.insert(name.to_owned(), idx);
+            page_names.entry(name.to_owned()).or_insert(idx);
         }
         if master.is_element()
             && !matches!(
@@ -352,6 +345,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
     }
 
     let slide_count = hidden.len();
+    let index = index::Index::new(&doc);
     drop(doc);
     drop(styles);
     Ok(Deck::from_source(
@@ -363,6 +357,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             parts,
             slide_count,
             page_names,
+            index,
         }),
         Some(format),
     ))

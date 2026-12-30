@@ -127,6 +127,66 @@ fn typing_burst_only_sharpens_the_final_revision() {
 
 const PANE_EDGE: u32 = 320;
 
+/// The pictures that were used last. A long presentation must not fill the memory, and
+/// scrolling through one must not take away those in view.
+struct Recent<K, V> {
+    most: usize,
+    clock: u64,
+    kept: HashMap<K, (u64, V)>,
+}
+
+impl<K: Copy + Eq + std::hash::Hash, V> Recent<K, V> {
+    fn new(most: usize) -> Self {
+        Self {
+            most,
+            clock: 0,
+            kept: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, key: K) -> Option<&V> {
+        self.clock += 1;
+        let (used, value) = self.kept.get_mut(&key)?;
+        *used = self.clock;
+        Some(value)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        self.clock += 1;
+        if self.kept.len() >= self.most && !self.kept.contains_key(&key) {
+            let oldest = self.kept.iter().min_by_key(|(_, (used, _))| *used);
+            if let Some(oldest) = oldest.map(|(key, _)| *key) {
+                self.kept.remove(&oldest);
+            }
+        }
+        self.kept.insert(key, (self.clock, value));
+    }
+
+    /// Only for a key that is still wanted.
+    fn replace(&mut self, key: K, value: V) {
+        if let Some((_, old)) = self.kept.get_mut(&key) {
+            *old = value;
+        }
+    }
+}
+
+#[test]
+fn thumbnails_in_view_stay_while_a_long_presentation_scrolls_by() {
+    let mut pictures = Recent::new(8);
+    for slide in 0..2048 {
+        pictures.insert(slide, slide);
+        assert_eq!(pictures.get(0), Some(&0));
+        assert!(pictures.kept.len() <= 8);
+    }
+    assert_eq!(pictures.get(2047), Some(&2047));
+    assert_eq!(pictures.get(2000), None);
+    // One that is drawn too late takes no place.
+    pictures.replace(2000, 1);
+    pictures.replace(2047, 1);
+    assert_eq!(pictures.get(2000), None);
+    assert_eq!(pictures.get(2047), Some(&1));
+}
+
 /// The slide on the dark page with this number. 0 is the white page.
 fn on_dark_page(slide: &Slide, page: i32) -> Option<Slide> {
     (page > 0)
@@ -147,13 +207,14 @@ fn pane_picture(slide: &Slide, page: i32) -> Result<crate::Buffer> {
 /// closure gives a finished one, or asks for it and gives an empty image, or
 /// the picture on the other page while there is one.
 fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> Image + 'static> {
-    let done = Rc::new(RefCell::new(HashMap::<(usize, i32, bool), Image>::new()));
+    // Both pages of every slide that is kept.
+    let done = Rc::new(RefCell::new(Recent::<(usize, i32, bool), Image>::new(256)));
     let (send, recv) = mpsc::channel::<(Deck, usize, i32, bool)>();
     let cache = done.clone();
     let weak = ui.as_weak();
     ui.on_thumbnail_ready(move |index, dark, fonts, picture| {
         let slide = (index as usize, dark, fonts);
-        cache.borrow_mut().insert(slide, picture);
+        cache.borrow_mut().replace(slide, picture);
         if let Some(ui) = weak.upgrade() {
             ui.set_thumbnail_epoch(ui.get_thumbnail_epoch().wrapping_add(1));
         }
@@ -162,7 +223,17 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> I
     std::thread::Builder::new()
         .name("editor thumbnails".into())
         .spawn(move || {
-            while let Ok((deck, index, dark, fonts)) = recv.recv() {
+            let mut waiting = vec![];
+            loop {
+                if waiting.is_empty() {
+                    let Ok(job) = recv.recv() else { break };
+                    waiting.push(job);
+                }
+                // The last one first: the others may have been scrolled away.
+                waiting.extend(recv.try_iter());
+                let Some((deck, index, dark, fonts)) = waiting.pop() else {
+                    continue;
+                };
                 let Some(picture) = deck
                     .slide(index)
                     .and_then(|page| pane_picture(&page, dark).ok())
@@ -185,11 +256,7 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> I
     Ok(move |deck, index, dark| {
         let mut done = done.borrow_mut();
         let fonts = shara2e7_core::fonts_are_read();
-        if !done.contains_key(&(index, dark, fonts)) {
-            // Both pages of every slide that is kept.
-            if done.len() >= 256 {
-                done.clear();
-            }
+        if done.get((index, dark, fonts)).is_none() {
             // Asked for once; an empty image stands for "not drawn yet".
             done.insert((index, dark, fonts), Image::default());
             let _ = send.send((deck, index, dark, fonts));
@@ -202,9 +269,10 @@ fn opened_thumbnails(ui: &EditorWindow) -> Result<impl Fn(Deck, usize, i32) -> I
             (!dark, !fonts),
         ]
         .into_iter()
-        .filter_map(|(page, fonts)| done.get(&(index, page, fonts)))
-        .find(|picture| picture.size().width > 0)
-        .cloned()
+        .find_map(|(page, fonts)| {
+            let picture = done.get((index, page, fonts))?;
+            (picture.size().width > 0).then(|| picture.clone())
+        })
         .unwrap_or_default()
     })
 }
@@ -256,7 +324,7 @@ pub(super) fn install(
     mut drawn: Option<mpsc::Sender<()>>,
 ) -> Result<()> {
     let opened = opened_thumbnails(ui)?;
-    let thumbs = RefCell::new(HashMap::<(u64, i32, bool), (EditableSlide, Image)>::new());
+    let thumbs = RefCell::new(Recent::<(u64, i32, bool), (EditableSlide, Image)>::new(128));
     let weak = ui.as_weak();
     let shared = state.clone();
     ui.on_thumbnail(move |idx| {
@@ -275,7 +343,7 @@ pub(super) fn install(
         };
         let mut cache = thumbs.borrow_mut();
         let key = (page.id, dark, shara2e7_core::fonts_are_read());
-        if let Some((old, img)) = cache.get(&key)
+        if let Some((old, img)) = cache.get(key)
             && old == page
         {
             return img.clone();
@@ -287,9 +355,6 @@ pub(super) fn install(
             .and_then(|page| pane_picture(&page, dark))
             .map(Image::from_rgba8_premultiplied)
             .unwrap_or_default();
-        if cache.len() >= 64 {
-            cache.clear();
-        }
         cache.insert(key, (page.clone(), img.clone()));
         img
     });

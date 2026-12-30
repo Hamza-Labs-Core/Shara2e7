@@ -671,10 +671,14 @@ struct Room {
     ratio: u64,
 }
 
+/// The parts of a file. A slide with notes has four, so this is room for the most slides
+/// with a few pictures or charts on each.
+pub(crate) const MAX_ENTRIES: usize = 16_384;
+
 /// For a file from anywhere.
 const USUAL: Room = Room {
     bytes: MAX_INPUT,
-    entries: 4096,
+    entries: MAX_ENTRIES,
     part: 16 * MIB,
     total: 64 * MIB,
     ratio: 250,
@@ -783,7 +787,9 @@ pub(crate) fn from_parts(parts: Parts) -> Result<Deck> {
     Ok(deck)
 }
 fn xml<'a>(parts: &'a Parts, key: &str, b: &mut Budget) -> Result<Xml<'a>> {
-    let bytes = parts.get(key).map_or(&b"<empty/>"[..], |bytes| bytes);
+    parse_xml(parts.get(key).map_or(&b"<empty/>"[..], |bytes| bytes), b)
+}
+fn parse_xml<'a>(bytes: &'a [u8], b: &mut Budget) -> Result<Xml<'a>> {
     b.spend(bytes.len())?;
     ensure!(bytes.len() <= 6 * MIB, "XML size");
     let doc = Xml::parse_with_options(

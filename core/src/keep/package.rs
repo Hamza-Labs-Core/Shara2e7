@@ -11,6 +11,7 @@ use crate::{Deck, Element, N, Parts, loss::LossKind, resolve};
 use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     fmt::Write as _,
     rc::Rc,
@@ -288,6 +289,8 @@ pub(super) struct Package<'a> {
     pub(super) shows: Option<Vec<crate::edit::CustomShow>>,
     pub(super) edited_sections: Option<Vec<crate::edit::Section>>,
     pub(super) remarks: Vec<super::comments::Remarks>,
+    /// The number each kind of name was last given, to go on from there.
+    numbers: RefCell<HashMap<String, usize>>,
 }
 
 fn reach(parts: &Parts) -> HashSet<String> {
@@ -336,6 +339,7 @@ impl<'a> Package<'a> {
             shows: None,
             edited_sections: None,
             remarks: vec![],
+            numbers: Default::default(),
         })
     }
 
@@ -395,10 +399,15 @@ impl<'a> Package<'a> {
         let (stem, extension) = file.rsplit_once('.').unwrap_or((file, "bin"));
         let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
         let slash = if dir.is_empty() { "" } else { "/" };
-        (1..)
-            .map(|n| format!("{dir}{slash}{stem}{n}.{extension}"))
-            .find(|name| !self.parts.contains_key(name) && !self.live.contains(name))
-            .unwrap_or_default()
+        let name = |n| format!("{dir}{slash}{stem}{n}.{extension}");
+        let mut numbers = self.numbers.borrow_mut();
+        let last = numbers
+            .entry(format!("{dir}{slash}{stem}.{extension}"))
+            .or_insert(1);
+        while self.parts.contains_key(&name(*last)) || self.live.contains(&name(*last)) {
+            *last += 1;
+        }
+        name(*last)
     }
 
     /// Each chart owns its editable data, even when two charts start alike.

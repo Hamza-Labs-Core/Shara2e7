@@ -87,8 +87,9 @@ pub use proof::Passage;
 pub use table::{CellEdit, CellFormat, NARROWEST_COLUMN, TableEdit, TableStyle};
 pub(crate) use table::{EDGES, FLAGS, Looks, SIDES, STYLES, relook};
 
-/// Maximum slides permitted in an editable deck (matches `shara2e7-core` reader cap).
-pub const MAX_EDIT_SLIDES: usize = 512;
+/// Maximum slides in a presentation. The readers use the same limit, so what was saved
+/// can be opened again.
+pub const MAX_EDIT_SLIDES: usize = 2048;
 /// Maximum elements permitted on a single slide.
 pub const MAX_ELEMENTS_PER_SLIDE: usize = 1024;
 /// Maximum groups inside of each other.
@@ -1420,6 +1421,9 @@ struct DeckSnapshot {
     guides: Vec<Guide>,
     revision: u64,
     bytes: usize,
+    /// The pictures, sound and video on the slides, each once. An edit asks how much the
+    /// history holds, and that must not take longer with every slide.
+    media: Vec<Arc<[u8]>>,
 }
 
 pub(crate) type Groups = HashMap<u64, Arc<GroupOrigin>>;
@@ -1484,8 +1488,20 @@ pub struct DeckSession {
     /// Losses that come from an edit and were already named: the slide, and
     /// what it is about.
     accepted: std::collections::HashSet<(Option<u64>, String)>,
+    /// The objects in the file that the editor has no way to make again.
+    in_file: HashSet<KeptObject>,
     /// What was copied last, for a paste into the same presentation.
     clip: Arc<std::sync::Mutex<Option<fragment::Clip>>>,
+}
+
+/// An object the editor only keeps, by its slide and its place in the opened file.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct KeptObject {
+    slide: u64,
+    kind: crate::loss::LossKind,
+    deck: usize,
+    path: String,
+    start: usize,
 }
 
 impl std::fmt::Debug for DeckSession {
@@ -1613,6 +1629,7 @@ impl DeckSession {
             losses: self.losses.clone(),
             import_flattened: self.import_flattened,
             accepted: self.accepted.clone(),
+            in_file: self.in_file.clone(),
             clip: Default::default(),
         }
     }
@@ -1713,14 +1730,34 @@ impl DeckSession {
         }
         session.importing = true;
         ensure!(deck.len() <= MAX_EDIT_SLIDES, "incomplete presentation");
+        let mut gave_up = false;
         for i in 0..deck.len() {
             let slide = deck.slide(i).context("missing slide")?;
+            let mut too_much = false;
             let kept = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) if source != crate::keep::Import::Objects => {
-                    src.kept(deck, i, &mut media, &mut remaining_text, &mut search_room)?
+                    let before = (media.mark(), remaining_text, search_room);
+                    match src.kept(deck, i, &mut media, &mut remaining_text, &mut search_room) {
+                        Ok(kept) => kept,
+                        Err(error) => {
+                            // Too much in the presentation is no fault of this slide. One
+                            // that is too much by itself leaves the others as they are.
+                            let mut all = crate::ppt::Media::new(MAX_DECK_MEDIA_BYTES);
+                            let (mut text, mut room) = (MAX_DECK_TEXT_BYTES, MAX_DECK_TEXT_BYTES);
+                            let alone = src.kept(deck, i, &mut all, &mut text, &mut room);
+                            if alone.is_ok() {
+                                return Err(error);
+                            }
+                            media.back_to(before.0);
+                            (remaining_text, search_room) = (before.1, before.2);
+                            too_much = true;
+                            None
+                        }
+                    }
                 }
                 _ => None,
             };
+            gave_up |= too_much;
             // What the viewer can't draw is still in the file when the slide
             // is kept, but would be lost from any other.
             ensure!(kept.is_some() || !slide.truncated, "incomplete slide");
@@ -1767,10 +1804,14 @@ impl DeckSession {
                 held.push(Held::Whole);
                 continue;
             }
-            let media_before_slide = media.clone();
+            let media_before_slide = media.mark();
             let native = match &deck.inner.source {
                 crate::DeckSource::Pptx(src) => {
-                    src.editable(i, &mut media, &mut remaining_text, &mut search_room)?
+                    match src.editable(i, &mut media, &mut remaining_text, &mut search_room) {
+                        // This slide becomes a picture beside those that are kept.
+                        Err(_) if too_much => None,
+                        native => native?,
+                    }
                 }
                 crate::DeckSource::Odp(src) => src.editable(
                     i,
@@ -1814,7 +1855,7 @@ impl DeckSession {
                 // Discard unused media, but keep the text charged by editable().
                 // The import budget covers all text scanned, even on slides
                 // that could not be represented as editable objects.
-                media = media_before_slide;
+                media.back_to(media_before_slide);
                 // The picture stays as it is, so it waits for the right fonts.
                 crate::fonts::wait_for_fonts();
                 let slide = deck.slide(i).context("missing slide")?;
@@ -1842,6 +1883,10 @@ impl DeckSession {
                 };
             }
         }
+        ensure!(
+            !gave_up || held.contains(&Held::Whole),
+            "no slide can be kept"
+        );
         if let Some(parts) = session.origin.as_ref().and_then(crate::Deck::parts) {
             crate::keep::read_links(parts, &mut session.slides)?;
             let ids: Vec<_> = session.slides.iter().map(|s| s.id).collect();
@@ -1894,6 +1939,13 @@ impl DeckSession {
         session.refresh_fields();
         session.importing = false;
         session.import_flattened = held.contains(&Held::Picture);
+        let count = |kind: Held| held.iter().filter(|h| **h == kind).count();
+        crate::diagnostics::Event::SlidesHeld {
+            whole: count(Held::Whole),
+            objects: count(Held::Objects),
+            pictures: count(Held::Picture),
+        }
+        .record();
         session.losses = match &deck.inner.source {
             crate::DeckSource::Pptx(src) => src.losses(&held),
             crate::DeckSource::Odp(_) => crate::loss::opendocument(&held),
@@ -1946,6 +1998,64 @@ impl DeckSession {
             }
         }
         out
+    }
+
+    fn kept_objects(&self) -> HashSet<KeptObject> {
+        use crate::loss::LossKind::{Charts, Embedded, Other, SmartArt, Video};
+        let mut found = HashSet::new();
+        for slide in &self.slides {
+            for el in &slide.elements {
+                let ElementKind::Kept { what, .. } = el.kind else {
+                    continue;
+                };
+                let kind = match what {
+                    // The editor draws these itself.
+                    KeptKind::Connector | KeptKind::Ink => continue,
+                    KeptKind::Chart => Charts,
+                    KeptKind::Diagram => SmartArt,
+                    KeptKind::Ole | KeptKind::Model => Embedded,
+                    KeptKind::Media => Video,
+                    _ => Other,
+                };
+                if let Some(origin) = el.origin.get() {
+                    found.insert(KeptObject {
+                        slide: slide.id,
+                        kind,
+                        deck: origin.deck.key(),
+                        path: origin.path.clone(),
+                        start: origin.range.start,
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// What somebody deleted or replaced since the last save that the editor can't make
+    /// again. The next save takes it out of the file. One that is on another slide now is
+    /// not gone, and a deleted slide takes its objects with it.
+    pub fn deleted_objects(&self) -> Vec<crate::loss::Loss> {
+        let numbers: HashMap<_, _> = (1..).zip(&self.slides).map(|(i, s)| (s.id, i)).collect();
+        let now = self.kept_objects();
+        let mut gone = std::collections::BTreeMap::<_, Vec<usize>>::new();
+        for old in self.in_file.difference(&now) {
+            if let Some(number) = numbers.get(&old.slide) {
+                gone.entry(old.kind).or_default().push(*number);
+            }
+        }
+        gone.into_iter()
+            .filter(|(kind, _)| {
+                let same = |object: &&KeptObject| object.kind == *kind;
+                let before = self.in_file.iter().filter(same);
+                let before = before.filter(|old| numbers.contains_key(&old.slide));
+                now.iter().filter(same).count() < before.count()
+            })
+            .map(|(kind, mut slides)| {
+                slides.sort_unstable();
+                slides.dedup();
+                crate::loss::Loss { kind, slides }
+            })
+            .collect()
     }
 
     fn about(&self, lost: &crate::keep::Lost) -> (Option<u64>, String) {
@@ -2027,6 +2137,7 @@ impl DeckSession {
             group_origins: Groups::new(),
             losses: vec![],
             accepted: Default::default(),
+            in_file: Default::default(),
             clip: Default::default(),
             import_flattened: false,
         };
@@ -2061,6 +2172,7 @@ impl DeckSession {
 
     pub fn mark_clean(&mut self) {
         self.saved_revision = self.revision;
+        self.in_file = self.kept_objects();
     }
 
     /// The presentation came from somewhere else than its file, and no undo leads back to
@@ -3284,8 +3396,8 @@ impl DeckSession {
         unique_media_bytes(
             self.slides
                 .iter()
-                .chain(history.flat_map(|snap| &snap.slides))
-                .flat_map(slide_media),
+                .flat_map(slide_media)
+                .chain(history.flat_map(|snap| &snap.media)),
         )
     }
 
@@ -3327,6 +3439,9 @@ impl DeckSession {
             shows: self.shows.clone(),
             revision: self.revision,
             bytes,
+            media: unique_media(self.slides.iter().flat_map(slide_media))
+                .cloned()
+                .collect(),
         }
     }
 
@@ -3428,10 +3543,15 @@ fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
     )
 }
 
-fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
+fn unique_media<'a>(
+    media: impl Iterator<Item = &'a Arc<[u8]>>,
+) -> impl Iterator<Item = &'a Arc<[u8]>> {
     let mut seen: HashSet<*const u8> = HashSet::new();
-    media
-        .filter(|bytes| seen.insert(bytes.as_ptr()))
+    media.filter(move |bytes| seen.insert(bytes.as_ptr()))
+}
+
+fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
+    unique_media(media)
         .map(|bytes| bytes.len())
         .fold(0usize, usize::saturating_add)
 }
