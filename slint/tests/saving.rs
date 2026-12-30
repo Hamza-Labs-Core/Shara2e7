@@ -793,6 +793,42 @@ fn odf_objects_that_stay_are_not_named_as_losses() {
     ui.hide().unwrap();
 }
 
+/// Steps that leave the objects in their old order can still move them past something that
+/// only the file has. That is a change to save, and no loss.
+fn steps_past_a_drawing_are_saved_and_not_named_as_losses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("steps.fodp");
+    let shape = |name: &str, x: i32| {
+        format!(
+            r#"<draw:rect draw:name="{name}" draw:style-name="box" svg:x="{x}cm" svg:y="2cm" svg:width="4cm" svg:height="2cm"><text:p>{name}</text:p></draw:rect>"#
+        )
+    };
+    let ink = r#"<draw:g draw:name="Ink"><vendor:ink vendor:id="7"/></draw:g>"#;
+    let [alpha, beta, gamma] = [("Alpha", 1), ("Beta", 7), ("Gamma", 13)].map(|(s, x)| shape(s, x));
+    std::fs::write(&path, flat(&[&alpha[..], ink, &beta, &gamma].concat())).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.invoke_select_next(true) && ui.invoke_select_next(true));
+    ui.invoke_action(Command::Back);
+    ui.invoke_action(Command::Forward);
+    assert!(ui.get_dirty());
+    for rtl in [false, true] {
+        for name in ["copy.odp", "copy.otp", "copy.fodp"] {
+            assert_eq!(ui.invoke_odp_losses(name.into(), rtl), "", "{name}");
+        }
+    }
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let places = [&alpha[..], &beta, ink, &gamma].map(|piece| {
+        assert_eq!(saved.matches(piece).count(), 1, "{piece} in {saved}");
+        saved.find(piece).unwrap()
+    });
+    assert!(places.is_sorted(), "{places:?} in {saved}");
+    ui.hide().unwrap();
+}
+
 /// The editor has only a picture of a drawing that it has no tools for. The file has the
 /// drawing itself until somebody changes it, and the save says so before that.
 fn a_drawing_shown_as_a_picture_is_named_before_it_becomes_one() {
@@ -1021,6 +1057,7 @@ fn ctrl_s_writes_the_open_file() {
     odp_save_as_warns_before_writing();
     an_animation_alone_requires_consent_before_odp_save();
     odf_objects_that_stay_are_not_named_as_losses();
+    steps_past_a_drawing_are_saved_and_not_named_as_losses();
     a_drawing_shown_as_a_picture_is_named_before_it_becomes_one();
     clips_are_named_before_a_flat_file_leaves_them_out();
     a_deleted_diagram_is_named_and_a_kept_one_is_not();

@@ -6,8 +6,8 @@ use samples::{Page, Parts, deck, line, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Box2,
     edit::{
-        DeckSession, Design, EditableSlide, ElementKind, Hyperlink, KeptKind, ShapeKind,
-        SlideAspect, Stack, TextParagraph,
+        DeckSession, Design, EditableSlide, ElementKind, Hyperlink, KeptKind, MAX_UNDO_STEPS,
+        ShapeKind, SlideAspect, Stack, TextParagraph,
         media::{Captions, Clip},
     },
     loss::LossKind,
@@ -331,7 +331,7 @@ fn a_foreign_drawing_stays_in_place_through_several_steps() {
     let [alpha, beta, gamma] = [("Alpha", 1), ("Beta", 7), ("Gamma", 13)].map(|(s, x)| rect(s, x));
     let early = slide(&[&alpha, INK, &beta, &gamma]);
     let late = slide(&[&alpha, &beta, INK, &gamma]);
-    let cases: [(&str, &str, Edit, &[&str]); 7] = [
+    let cases: [(&str, &str, Edit, &[&str]); 11] = [
         (
             "to the back past one that is deleted",
             &early,
@@ -402,6 +402,50 @@ fn a_foreign_drawing_stays_in_place_through_several_steps() {
             },
             &[ALPHA, BETA, INK, "Delta", GAMMA],
         ),
+        (
+            // The objects are in their old order, and the drawing is not.
+            "to the back, one step forward and nothing else",
+            &early,
+            |s| {
+                let beta = id(s, "Beta");
+                s.send_to_back(0, beta).unwrap();
+                s.stack_elements(0, &[beta], Stack::Forward).unwrap();
+            },
+            &[ALPHA, BETA, INK, GAMMA],
+        ),
+        (
+            "one step up and down after one was deleted",
+            &late,
+            |s| {
+                let [alpha, beta] = ["Alpha", "Beta"].map(|name| id(s, name));
+                s.delete_element(0, beta).unwrap();
+                s.stack_elements(0, &[alpha], Stack::Forward).unwrap();
+                s.stack_elements(0, &[alpha], Stack::Backward).unwrap();
+            },
+            &[INK, ALPHA, GAMMA],
+        ),
+        (
+            "one step up and down before one was deleted",
+            &late,
+            |s| {
+                let [alpha, beta] = ["Alpha", "Beta"].map(|name| id(s, name));
+                s.stack_elements(0, &[alpha], Stack::Forward).unwrap();
+                s.stack_elements(0, &[alpha], Stack::Backward).unwrap();
+                s.delete_element(0, beta).unwrap();
+            },
+            &[ALPHA, INK, GAMMA],
+        ),
+        (
+            "one step up and down past a group",
+            &early,
+            |s| {
+                let [alpha, beta, gamma] = ["Alpha", "Beta", "Gamma"].map(|name| id(s, name));
+                s.group_elements(0, &[beta, gamma]).unwrap();
+                s.stack_elements(0, &[alpha], Stack::Forward).unwrap();
+                s.stack_elements(0, &[alpha], Stack::Backward).unwrap();
+            },
+            &[INK, ALPHA, BETA, GAMMA],
+        ),
     ];
     for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
         for (what, page, edit, expected) in &cases {
@@ -418,6 +462,111 @@ fn a_foreign_drawing_stays_in_place_through_several_steps() {
             let (_, xml) = saved(&s, format, &first, &between);
             in_order(&xml, expected, &format!("{format:?}, {what}, again"));
         }
+    }
+}
+
+/// Undo can go back past a save. The next one goes over the file of the last one.
+#[test]
+fn a_foreign_drawing_goes_back_with_an_undo_past_a_save() {
+    let page = format!(
+        r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{INK}{}</draw:page>"#,
+        rect("Alpha", 1),
+        rect("Beta", 7)
+    );
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let what = format!("{format:?}");
+        let original = open_document(format, &page, &[]);
+        let mut s = import(&original);
+        let opened = s.slides().to_vec();
+        let alpha = id(&s, "Alpha");
+        s.bring_to_front(0, alpha).unwrap();
+        let (first, xml) = saved(&s, format, &original, &opened);
+        in_order(&xml, &[INK, BETA, ALPHA], &what);
+        let before = s.slides().to_vec();
+        assert!(s.undo());
+        let (second, xml) = saved(&s, format, &first, &before);
+        in_order(&xml, &[ALPHA, INK, BETA], &what);
+        let before = s.slides().to_vec();
+        assert!(s.redo());
+        let (_, xml) = saved(&s, format, &second, &before);
+        in_order(&xml, &[INK, BETA, ALPHA], &what);
+    }
+}
+
+/// What the slide remembers of its order does not grow with every step.
+#[test]
+fn many_steps_take_no_more_room_than_a_few() {
+    let page = format!(
+        r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{INK}{}{}</draw:page>"#,
+        rect("Alpha", 1),
+        rect("Beta", 7),
+        rect("Gamma", 13)
+    );
+    let original = open_document(OdpFormat::Presentation, &page, &[]);
+    let mut s = import(&original);
+    let before = s.slides().to_vec();
+    let beta = id(&s, "Beta");
+    let turn = |s: &mut DeckSession| {
+        s.send_to_back(0, beta).unwrap();
+        s.bring_to_front(0, beta).unwrap();
+    };
+    let room = |s: &DeckSession| format!("{:?}", s.slides()).len();
+    turn(&mut s);
+    let few = room(&s);
+    for _ in 1..1000 {
+        turn(&mut s);
+    }
+    assert_eq!(room(&s), few);
+    let expected = [ALPHA, INK, GAMMA, BETA];
+    let (_, xml) = saved(&s, OdpFormat::Presentation, &original, &before);
+    in_order(&xml, &expected, "2,000 steps");
+    let mut undone = 0;
+    while s.undo() {
+        undone += 1;
+    }
+    assert_eq!(undone, MAX_UNDO_STEPS);
+    let (_, xml) = saved(&s, OdpFormat::Presentation, &original, &before);
+    in_order(&xml, &expected, "undone");
+}
+
+/// Comments are beside the drawings in the file. One that is written anew takes no
+/// drawing's place, in this save and in the next one.
+#[test]
+fn comments_do_not_move_foreign_drawings() {
+    let comment = r#"<office:annotation svg:x="1cm" svg:y="1cm"><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Mira</dc:creator><text:p>Tide</text:p></office:annotation>"#;
+    let page = format!(
+        r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{comment}{INK}{}{BUTTON}{}</draw:page>"#,
+        rect("Alpha", 1),
+        rect("Beta", 7),
+        rect("Gamma", 13)
+    );
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let what = format!("{format:?}");
+        let original = open_document(format, &page, &[]);
+        let mut s = import(&original);
+        let before = s.slides().to_vec();
+        let alpha = id(&s, "Alpha");
+        s.bring_to_front(0, alpha).unwrap();
+        s.edit_comment(0, 0, 0, "High water").unwrap();
+        let (first, xml) = saved(&s, format, &original, &before);
+        in_order(&xml, &[INK, BETA, BUTTON, GAMMA, ALPHA], &what);
+        in_order(&xml, &["High water"], &what);
+        assert!(!xml.contains("Tide"), "{what}: {xml}");
+
+        // The comment stays now, and is written anew after that.
+        let before = s.slides().to_vec();
+        s.stack_elements(0, &[alpha], Stack::Backward).unwrap();
+        let (second, xml) = saved(&s, format, &first, &before);
+        in_order(&xml, &[INK, BETA, BUTTON, ALPHA, GAMMA], &what);
+        in_order(&xml, &["High water"], &what);
+        let before = s.slides().to_vec();
+        s.edit_comment(0, 0, 0, "Low water").unwrap();
+        s.stack_elements(0, &[alpha], Stack::Backward).unwrap();
+        let (third, xml) = saved(&s, format, &second, &before);
+        in_order(&xml, &[INK, ALPHA, BETA, BUTTON, GAMMA], &what);
+        let again = import(&third);
+        assert_eq!(again.comments(0).len(), 1, "{what}");
+        assert_eq!(again.comments(0)[0].post.text, "Low water", "{what}");
     }
 }
 
@@ -632,6 +781,51 @@ fn a_clip_without_a_picture_has_one_in_a_flat_file() {
             panic!("{:?}", before[0].elements[1].kind);
         };
         assert_eq!(poster, icon, "edited: {edited}");
+    }
+}
+
+/// The picture of a clip can be missing in the package, or damaged. The editor shows another
+/// one, and a flat file has that instead of a link to nothing.
+#[test]
+fn a_clip_with_a_broken_picture_has_a_whole_one_in_a_flat_file() {
+    let cut = &samples::png(1)[..20];
+    let cases: [(&str, Option<&[u8]>); 3] = [
+        ("Pictures/missing.png", None),
+        ("Pictures/broken.png", Some(b"no picture at all")),
+        ("Pictures/cut.png", Some(cut)),
+    ];
+    for (name, data) in cases {
+        let sound = format!(
+            r#"<draw:frame draw:name="Sound" svg:x="1cm" svg:y="6cm" svg:width="2cm" svg:height="2cm"><draw:plugin xlink:href="Media/tide.wav" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="application/vnd.sun.star.media"/><draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>"#
+        );
+        let page = format!(
+            r#"<draw:page draw:name="page1" draw:master-page-name="Default">{}{INK}{sound}</draw:page>"#,
+            rect("Alpha", 1)
+        );
+        let mut extra: Vec<(&str, &[u8])> = vec![("Media/tide.wav", b"a short sound")];
+        extra.extend(data.map(|data| (name, data)));
+        let original = open_document(OdpFormat::Presentation, &page, &extra);
+        let s = import(&original);
+        assert_eq!(clips(&s).len(), 1, "{name}");
+        let before = s.slides().to_vec();
+        let (bytes, xml) = saved(&s, OdpFormat::FlatXml, &original, &before);
+        in_order(
+            &xml,
+            &[ALPHA, INK, r#"draw:name="Sound""#, "<office:binary-data>"],
+            name,
+        );
+        for gone in [name, "Media/", "draw:plugin"] {
+            assert!(!xml.contains(gone), "{name}: {gone} in {xml}");
+        }
+        let external = &open(&bytes).unwrap().external;
+        assert!(external.is_empty(), "{name}: {external:?}");
+        let again = import(&bytes);
+        let [shown, was] =
+            [&again.slides()[0], &before[0]].map(|slide| match &slide.elements[1].kind {
+                ElementKind::Image { bytes, .. } => bytes.clone(),
+                other => panic!("{name}: {other:?}"),
+            });
+        assert_eq!(shown, was, "{name}");
     }
 }
 
