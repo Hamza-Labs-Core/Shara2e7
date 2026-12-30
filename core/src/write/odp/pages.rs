@@ -34,7 +34,7 @@ pub fn odp_rewrites<'a>(
     let source = source_part(&parts, "content.xml")?;
     let doc = crate::odp::parse_large(source)?;
     let pages: Vec<_> = crate::odp::pages(&doc).collect();
-    let objects = crate::odp::object_children(&parts)?;
+    let objects = crate::odp::page_objects(&parts)?;
     let file = File::new(source, &parts, format);
     let places = by_id(baseline);
     let mut found = OdpRewrites::default();
@@ -44,7 +44,7 @@ pub fn odp_rewrites<'a>(
             .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)))
             .map(|(before, page, objects)| {
                 let exact = !deck.designs_edited;
-                Original::new(&file, before, page, objects, slide, exact)
+                Original::new(&file, before, page, &objects.children, slide, exact)
             });
         let Some(original) = original else {
             found.elements.extend(&slide.elements);
@@ -163,23 +163,36 @@ impl<'a> File<'a> {
     }
 
     /// Whether a frame has a picture that the reader can show. It shows another one for a
-    /// clip without that.
+    /// clip without that. A flat file with a malformed picture can't be opened, so each one
+    /// that is inside of the frame has to be whole.
     fn has_picture(&self, frame: Node<'a, 'a>) -> bool {
-        let mut pictures = frame.children().filter(|n| n.tag_name().name() == "image");
-        pictures.any(|n| {
-            let inline = n.children().find(|n| n.tag_name().name() == "binary-data");
-            if let Some(data) = inline {
-                let limit = crate::edit::MAX_IMAGE_BYTES;
-                return crate::odp::decode_bounded_binary_data(data, limit)
-                    .is_ok_and(|bytes| is_readable_image(&bytes));
+        let limit = crate::edit::MAX_IMAGE_BYTES;
+        let mut found = false;
+        for image in frame.children().filter(|n| n.tag_name().name() == "image") {
+            let mut inline = false;
+            for data in image.children() {
+                if data.tag_name().name() != "binary-data" {
+                    continue;
+                }
+                inline = true;
+                let bytes = crate::odp::decode_bounded_binary_data(data, limit);
+                if !bytes.is_ok_and(|bytes| is_readable_image(&bytes)) {
+                    return false;
+                }
             }
-            let path = attr(n, "href").and_then(|href| crate::resolve("content.xml", href));
-            path.is_some_and(|path| {
-                let mut readable = self.readable.borrow_mut();
-                *readable.entry(path).or_insert_with_key(|path| {
-                    let bytes = self.parts.get(path);
-                    bytes.is_some_and(|bytes| is_readable_image(bytes))
-                })
+            found |= inline || self.links_picture(image);
+        }
+        found
+    }
+
+    /// Whether the reader can show the picture in the package that this is a link to.
+    fn links_picture(&self, image: Node) -> bool {
+        let path = attr(image, "href").and_then(|href| crate::resolve("content.xml", href));
+        path.is_some_and(|path| {
+            let mut readable = self.readable.borrow_mut();
+            *readable.entry(path).or_insert_with_key(|path| {
+                let bytes = self.parts.get(path);
+                bytes.is_some_and(|bytes| is_readable_image(bytes))
             })
         })
     }
@@ -324,12 +337,6 @@ impl<'a> Original<'a> {
             .iter()
             .skip_while(|slot| painted_behind(slot));
         elements.any(behind) || painted.any(painted_behind)
-    }
-
-    /// Whether the page already has the objects of its master itself.
-    pub(super) fn owns_master(&self, slide: &EditableSlide) -> bool {
-        let mut elements = slide.elements.iter();
-        elements.any(|el| el.odp_node == Some(Object::Master) && self.has(el))
     }
 
     pub(super) fn has(&self, el: &SlideElement) -> bool {

@@ -187,20 +187,9 @@ impl EditableSlide {
     /// Visible peers in the current editing scope, in slide order.
     pub fn peers(&self, ids: &[u64]) -> Vec<Vec<u64>> {
         let scope = self.scope(ids);
-        let mut units: Vec<Vec<u64>> = vec![];
-        let mut seen: HashSet<u64> = HashSet::new();
-        for el in self
-            .elements
-            .iter()
-            .filter(|el| !el.kind.is_hidden() && el.groups.starts_with(scope))
-        {
-            if !seen.contains(&el.id) {
-                let unit = self.members(el, scope.len());
-                seen.extend(&unit);
-                units.push(unit);
-            }
-        }
-        units
+        self.units_of(scope.len(), |el| {
+            !el.kind.is_hidden() && el.groups.starts_with(scope)
+        })
     }
 
     /// The part of the chosen group a second click on element `id` means.
@@ -222,20 +211,30 @@ impl EditableSlide {
             .collect()
     }
 
+    /// The objects at this depth that one of these elements is part of, each with all of its
+    /// elements, in slide order.
+    fn units_of(&self, depth: usize, chosen: impl Fn(&SlideElement) -> bool) -> Vec<Vec<u64>> {
+        let mut groups: HashMap<&[u64], Vec<u64>> = HashMap::new();
+        for el in &self.elements {
+            if let Some(group) = el.groups.get(..=depth) {
+                groups.entry(group).or_default().push(el.id);
+            }
+        }
+        let chosen = self.elements.iter().filter(|el| chosen(el));
+        chosen
+            .filter_map(|el| match el.groups.get(..=depth) {
+                // The other elements of a group have nothing left to take.
+                Some(group) => groups.remove(group),
+                None => Some(vec![el.id]),
+            })
+            .collect()
+    }
+
     /// The chosen objects, each with its elements. A group is one object.
     pub fn units(&self, ids: &[u64]) -> Vec<Vec<u64>> {
         let depth = self.scope(ids).len();
         let selected = set(ids);
-        let mut units: Vec<Vec<u64>> = vec![];
-        let mut seen: HashSet<u64> = HashSet::new();
-        for el in &self.elements {
-            if selected.contains(&el.id) && !seen.contains(&el.id) {
-                let unit = self.members(el, depth);
-                seen.extend(&unit);
-                units.push(unit);
-            }
-        }
-        units
+        self.units_of(depth, |el| selected.contains(&el.id))
     }
 
     /// The chosen objects with all of each group that counts as one of them.
@@ -333,28 +332,29 @@ impl EditableSlide {
         *order = rest;
     }
 
-    /// Drop groups with a single object left in them.
+    /// Drop groups with a single object left in them. That object, which can be a group, takes
+    /// the place of its group, so no other group has more or fewer objects than before.
     pub(super) fn tidy_groups(&mut self) {
-        let alone = |elements: &[SlideElement]| {
-            elements.iter().find_map(|el| {
-                (0..el.groups.len()).find_map(|depth| {
-                    let group = el.groups[depth];
-                    let mut members = elements
-                        .iter()
-                        .filter(|other| other.groups.get(depth) == Some(&group));
-                    let inner = el.groups.get(depth + 1);
-                    members
-                        .all(|other| {
-                            other.id == el.id
-                                || inner.is_some() && other.groups.get(depth + 1) == inner
-                        })
-                        .then_some(group)
-                })
-            })
-        };
-        while let Some(group) = alone(&self.elements) {
-            for el in &mut self.elements {
-                if let Some(depth) = el.groups.iter().position(|g| *g == group) {
+        // What is in each group, if it is one thing: a group or an element.
+        let mut inside: HashMap<(usize, u64), Option<(bool, u64)>> = HashMap::new();
+        for el in &self.elements {
+            for (depth, group) in el.groups.iter().enumerate() {
+                let inner = el.groups.get(depth + 1);
+                let child = Some(inner.map_or((false, el.id), |inner| (true, *inner)));
+                let only = inside.entry((depth, *group)).or_insert(child);
+                if *only != child {
+                    *only = None;
+                }
+            }
+        }
+        inside.retain(|_, only| only.is_some());
+        if inside.is_empty() {
+            return;
+        }
+        let alone: HashSet<u64> = inside.into_keys().map(|(_, group)| group).collect();
+        for el in &mut self.elements {
+            for depth in (0..el.groups.len()).rev() {
+                if alone.contains(&el.groups[depth]) {
                     el.groups.remove(depth);
                     el.group_info.remove(depth);
                 }

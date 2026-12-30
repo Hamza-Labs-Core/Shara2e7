@@ -773,7 +773,7 @@ pub fn write_odp_format_bytes(
         None => (Parts::new(), &[][..]),
     };
     let objects = if original.is_some() {
-        crate::odp::object_children(&parts)?
+        crate::odp::page_objects(&parts)?
     } else {
         vec![]
     };
@@ -864,7 +864,7 @@ pub fn write_odp_format_bytes(
             .filter(|_| !deck.designs_edited)
             .map(|(before, page, _)| (before, page));
         let original = was.map(|(before, page, objects)| {
-            pages::Original::new(&file, before, page, objects, slide, old.is_some())
+            pages::Original::new(&file, before, page, &objects.children, slide, old.is_some())
         });
         if let Some((before, page)) = old
             && before == slide
@@ -889,12 +889,14 @@ pub fn write_odp_format_bytes(
         {
             escape(attr(page, "style-name").unwrap_or(""))
         } else {
-            // Those of the master are not shown twice.
-            let own_master = old.is_some()
-                && original
-                    .as_ref()
-                    .is_some_and(|page| page.owns_master(slide));
-            let hide = if master_changed || own_master || slide.hide_master_graphics {
+            // A save before this one can have hidden the master, when an object of it was
+            // changed or deleted. The slide itself does not say that.
+            let stays_hidden = old.is_some()
+                && was.is_some_and(|(before, _, objects)| {
+                    objects.hides_master
+                        && before.hide_master_graphics == slide.hide_master_graphics
+                });
+            let hide = if master_changed || stays_hidden || slide.hide_master_graphics {
                 r#" presentation:background-objects-visible="false""#
             } else {
                 ""

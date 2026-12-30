@@ -2,7 +2,7 @@
 use super::*;
 mod editable;
 mod index;
-pub(crate) use editable::object_children;
+pub(crate) use editable::page_objects;
 pub(crate) use index::pages;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Object {
@@ -240,12 +240,7 @@ impl OdpSource {
             }
             let mut ext_discard = vec![];
             for layer in [master, page].into_iter().filter(Node::is_element) {
-                if layer == master
-                    && matches!(
-                        lookup.get(page, "background-objects-visible"),
-                        "false" | "0"
-                    )
-                {
+                if layer == master && lookup.hides_master(page) {
                     continue;
                 }
                 if layer == master {
@@ -447,10 +442,7 @@ pub fn open_deck(parts: Parts) -> Result<Deck> {
             page_names.entry(name.to_owned()).or_insert(idx);
         }
         if master.is_element()
-            && !matches!(
-                lookup.get(page, "background-objects-visible"),
-                "false" | "0"
-            )
+            && !lookup.hides_master(page)
             && scanned_masters.insert((
                 std::ptr::eq(master.document(), doc.root().document()),
                 master.id(),
@@ -896,6 +888,10 @@ impl<'a> Styles<'a> {
     }
     fn get(&self, n: N<'a>, key: &str) -> &'a str {
         self.property(n, key, 0)
+    }
+    /// Whether a page does not show what is on its master.
+    fn hides_master(&self, page: N<'a>) -> bool {
+        matches!(self.get(page, "background-objects-visible"), "false" | "0")
     }
     fn property(&self, n: N<'a>, key: &str, depth: usize) -> &'a str {
         if depth >= 10 {

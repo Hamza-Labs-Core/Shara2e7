@@ -415,21 +415,30 @@ impl<'a> Styles<'a> {
     }
 }
 
-/// For each page, which of its children the editor has as objects.
-pub(crate) fn object_children(parts: &Parts) -> Result<Vec<Vec<usize>>> {
+/// What the editor knows of a page.
+pub(crate) struct PageObjects {
+    /// Which of its children the editor has as objects.
+    pub(crate) children: Vec<usize>,
+    /// Whether it does not show what is on its master.
+    pub(crate) hides_master: bool,
+}
+
+pub(crate) fn page_objects(parts: &Parts) -> Result<Vec<PageObjects>> {
     let mut pictures = paint::Pictures::default();
     let mut budget = Budget::for_open(&mut pictures);
     let doc = pages_xml(parts, &mut budget)?;
     let styles = xml(parts, "styles.xml", &mut budget)?;
     let lookup = build_styles(&doc, &styles);
     Ok(index::pages(&doc)
-        .map(|page| {
-            page.children()
+        .map(|page| PageObjects {
+            children: page
+                .children()
                 .filter(Node::is_element)
                 .enumerate()
                 .filter(|(_, n)| lookup.object(*n, page).is_some())
                 .map(|(i, _)| i)
-                .collect()
+                .collect(),
+            hides_master: lookup.hides_master(page),
         })
         .collect())
 }
@@ -477,13 +486,12 @@ impl OdpSource {
         if let Some(fill) = &slide.background_fill {
             slide.background = fill.swatch();
         }
-        slide.hide_master_graphics = matches!(
-            lookup.get(page, "background-objects-visible"),
-            "false" | "0"
-        );
+        let hidden = lookup.hides_master(page);
+        slide.hide_master_graphics = hidden;
         let mut order = vec![];
         let mut foreign = 0;
-        for layer in [master, page].into_iter().filter(Node::is_element) {
+        let layers = [master, page].into_iter();
+        for layer in layers.filter(|n| n.is_element() && (!hidden || *n != master)) {
             for (i, n) in painted(layer) {
                 let hyperlink = lookup.link(n);
                 let Some((n, b, flip)) = lookup.object(n, layer) else {
