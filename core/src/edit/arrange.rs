@@ -1183,7 +1183,7 @@ mod tests {
         let (mut s, ids) = grouped((0..2 * PAIRS).map(|i| {
             let pair = i / 2;
             let mut groups = vec![10_000 + pair];
-            if pair % 2 == 0 {
+            if pair.is_multiple_of(2) {
                 groups.insert(0, 20_000 + pair);
             }
             groups

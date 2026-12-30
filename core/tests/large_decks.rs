@@ -157,7 +157,9 @@ fn rearranged(s: &DeckSession, count: usize) {
 }
 
 fn refused(bytes: &[u8]) {
-    let error = open(bytes).err().expect("too many slides were opened");
+    let Err(error) = open(bytes) else {
+        panic!("too many slides were opened");
+    };
     assert!(format!("{error:#}").contains("slide limit"), "{error:#}");
 }
 
