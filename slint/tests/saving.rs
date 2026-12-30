@@ -738,6 +738,124 @@ fn an_animation_alone_requires_consent_before_odp_save() {
     ui.hide().unwrap();
 }
 
+/// Objects that are written back as they were are no loss, and need no answer.
+fn odf_objects_that_stay_are_not_named_as_losses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("objects.fodp");
+    let line = r#"<draw:connector draw:name="Tie" draw:style-name="tie" svg:x1="6cm" svg:y1="3cm" svg:x2="12cm" svg:y2="3cm" draw:start-shape="a"/>"#;
+    let ink = r#"<draw:g draw:name="Ink"><vendor:ink vendor:id="7"/></draw:g>"#;
+    let shape = |name: &str, x: i32| {
+        format!(
+            r#"<draw:rect draw:name="{name}" draw:style-name="box" svg:x="{x}cm" svg:y="2cm" svg:width="4cm" svg:height="2cm"><text:p>{name}</text:p></draw:rect>"#
+        )
+    };
+    let (alpha, beta) = (shape("Alpha", 1), shape("Beta", 13));
+    let original = format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:vendor="urn:example:vendor" office:mimetype="application/vnd.oasis.opendocument.presentation" office:version="1.3"><office:automatic-styles><style:page-layout style:name="L"><style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm"/></style:page-layout><style:style style:name="box" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#336699" draw:stroke="none"/></style:style><style:style style:name="tie" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#112233" svg:stroke-width="0.1cm"/></style:style></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="L"/></office:master-styles><office:body><office:presentation><draw:page draw:name="page1" draw:master-page-name="Default">{alpha}{line}{ink}{beta}</draw:page></office:presentation></office:body></office:document>"##
+    );
+    std::fs::write(&path, &original).unwrap();
+    let ui = open(&path);
+    settled(&ui);
+    assert!(ui.invoke_odp_losses("copy.odp".into(), false).is_empty());
+    // Another order changes no object.
+    assert!(ui.invoke_select_next(true));
+    ui.invoke_action(Command::Front);
+    assert!(ui.get_dirty());
+    for rtl in [false, true] {
+        for name in ["copy.odp", "copy.otp", "copy.fodp"] {
+            assert_eq!(ui.invoke_odp_losses(name.into(), rtl), "", "{name}");
+        }
+    }
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let at = |piece: &str| {
+        assert_eq!(saved.matches(piece).count(), 1, "{piece} in {saved}");
+        saved.find(piece).unwrap()
+    };
+    let places = [line, ink, &beta, &alpha].map(at);
+    assert!(places.is_sorted(), "{places:?} in {saved}");
+    // An object that is written anew can lose some of its look.
+    ui.invoke_draft(Geometry::Left, "40".into());
+    assert!(ui.invoke_flush());
+    let warning = ui.invoke_odp_losses("copy.odp".into(), false);
+    assert!(warning.contains("shape and table"), "{warning}");
+    assert!(!warning.contains("connectors"), "{warning}");
+    ui.hide().unwrap();
+}
+
+/// SmartArt nobody touched is kept without a word. Without it, the file has
+/// lost something no undo brings back after closing, so the save says so.
+fn a_deleted_diagram_is_named_and_a_kept_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagram.pptx");
+    let frame = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="77" name="Team"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><a:relIds/></a:graphicData></a:graphic></p:graphicFrame>"#;
+    let blank = DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap();
+    let slide = "ppt/slides/slide1.xml";
+    let mut zip = zip::ZipArchive::new(Cursor::new(write_pptx_bytes(&blank).unwrap())).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(vec![]));
+    for i in 0..zip.len() {
+        let mut part = zip.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut data = vec![];
+        part.read_to_end(&mut data).unwrap();
+        if name == slide {
+            let xml = String::from_utf8(data).unwrap();
+            let new = xml.replacen("</p:spTree>", &format!("{frame}</p:spTree>"), 1);
+            assert_ne!(xml, new);
+            data = new.into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    std::fs::write(&path, out.finish().unwrap().into_inner()).unwrap();
+    let has_diagram = || {
+        let bytes = std::fs::read(&path).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        zip.by_name(slide)
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        xml.contains(frame)
+    };
+    let ui = open(&path);
+    settled(&ui);
+    ui.invoke_notes_changed("Beside it".into());
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty() && has_diagram());
+
+    assert!(ui.invoke_select_next(false));
+    ui.invoke_action(Command::RemoveElement);
+    for rtl in [false, true] {
+        ui.set_ui_rtl(rtl);
+        ui.invoke_save_current(false);
+        let warning = ui.get_save_warning();
+        assert!(warning.contains("SmartArt"), "{warning}");
+        assert!(ui.invoke_save_losses(rtl).contains("SmartArt"));
+        assert!(ui.get_dirty() && has_diagram());
+        ui.set_save_warning(Default::default());
+    }
+    ui.set_ui_rtl(false);
+    // Undo takes the warning back too.
+    ui.invoke_action(Command::Undo);
+    assert!(!ui.invoke_save_losses(false).contains("SmartArt"));
+    ui.invoke_action(Command::Redo);
+    ui.invoke_save_current(false);
+    ui.invoke_save_current(true);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    assert!(!has_diagram());
+    // It is gone now, and said once.
+    ui.invoke_notes_changed("Later".into());
+    ctrl_s(&ui);
+    assert_eq!(ui.get_save_warning(), "");
+    assert!(!ui.get_dirty());
+    ui.hide().unwrap();
+}
+
 // The event loop of the testing backend belongs to the process: one test.
 #[test]
 fn ctrl_s_writes_the_open_file() {
@@ -756,6 +874,8 @@ fn ctrl_s_writes_the_open_file() {
     pictures_survive_a_save_to_the_open_file();
     odp_save_as_warns_before_writing();
     an_animation_alone_requires_consent_before_odp_save();
+    odf_objects_that_stay_are_not_named_as_losses();
+    a_deleted_diagram_is_named_and_a_kept_one_is_not();
     legacy_password_and_comparison();
 }
 
