@@ -19,6 +19,8 @@ pub mod edit;
 mod equation;
 pub mod find;
 mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hub;
 mod keep;
 pub use keep::media::{PlaybackMedia, Sound};
 mod line_ends;

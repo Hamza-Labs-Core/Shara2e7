@@ -36,8 +36,8 @@ jpeg-decoder={version="0.3",default-features=false}
 [target.'cfg(windows)'.dependencies]
 # Two hard links to one file.
 same-file="1"
-# Gives a new file its name without replacing one.
-windows-sys={version="0.61",features=["Win32_Storage_FileSystem"]}
+# File publishing and native Hub process, user and pipe identity checks.
+windows-sys={version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation","Win32_Security","Win32_System_Threading","Win32_System_Pipes","Win32_System_Diagnostics_ToolHelp"]}
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 msoffice-crypto={version="0.1.1",features=["crypto-ops"]}

@@ -83,3 +83,17 @@ fn an_error_reaches_standard_error_and_ends_the_app() {
     assert!(!editor.status.success());
     assert!(String::from_utf8_lossy(&editor.stderr).contains("usage: shara2e7 edit"));
 }
+
+#[test]
+fn extra_hub_arguments_follow_normal_cli_usage() {
+    for flag in ["--hub-select", "--hub-request", "--hub-recent", "--help"] {
+        let out = run([flag, "extra"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("usage: shara2e7 [FILE"));
+    }
+    for command in ["new", "export"] {
+        let out = run([command]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("usage: shara2e7"));
+    }
+}
