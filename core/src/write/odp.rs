@@ -111,6 +111,9 @@ impl Store {
     }
 }
 
+/// Pictures that look the same at first, with their names.
+type Named = Vec<(std::sync::Arc<[u8]>, String)>;
+
 #[derive(Default)]
 struct Writer {
     destinations: std::collections::HashMap<u64, String>,
@@ -119,10 +122,8 @@ struct Writer {
     styles: String,
     resources: String,
     /// The names of the background pictures so far, by what they are of.
-    background_images: std::collections::HashMap<
-        (crate::edit::Print, crate::edit::PictureMode),
-        Vec<(std::sync::Arc<[u8]>, String)>,
-    >,
+    background_images:
+        std::collections::HashMap<(crate::edit::Print, crate::edit::PictureMode), Named>,
     prefix: String,
     names: std::collections::HashMap<String, String>,
     store: Store,

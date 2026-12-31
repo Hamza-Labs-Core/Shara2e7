@@ -73,12 +73,11 @@ fn count_losses(deck: &DeckSession) -> Result<usize> {
     Ok(lost)
 }
 
+/// The kind and the bytes of a picture.
+type Logo<'a> = (crate::edit::ImageFormat, &'a std::sync::Arc<[u8]>);
+
 /// The picture of a logo. None for one on the web, or of a kind that no part can be.
-fn logo<'a>(
-    parts: &'a Parts,
-    path: &str,
-    n: crate::N,
-) -> Result<Option<(crate::edit::ImageFormat, &'a std::sync::Arc<[u8]>)>> {
+fn logo<'a>(parts: &'a Parts, path: &str, n: crate::N) -> Result<Option<Logo<'a>>> {
     let image = keep::design::image(parts, path, n.find("blip").a("embed"))?;
     Ok(image.and_then(|bytes| Some((crate::edit::ImageFormat::of(bytes)?, bytes))))
 }
