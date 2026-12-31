@@ -491,6 +491,45 @@ fn a_film_goes_on_a_slide_by_its_header_alone() {
 }
 
 #[test]
+fn a_program_that_ends_early_is_noticed_once() {
+    // This program lists its tests and ends, without any picture.
+    let ends = || {
+        let mut cmd = Process::new(std::env::current_exe().unwrap());
+        cmd.arg("--list").stdin(Stdio::null());
+        Job(cmd.stdout(Stdio::null()).spawn().unwrap())
+    };
+    let (send, frames) = mpsc::channel();
+    let mut stream = Stream {
+        animation: None,
+        kind: "mp4",
+        length: 60_000,
+        only_sound: false,
+        picture: Some(ends()),
+        sound: Some(ends()),
+        voice: None,
+        missing: Missing::default(),
+        frames: Some(frames),
+        dry: false,
+        frame: 0,
+    };
+    assert!(stream.next(0).is_none());
+    drop(send);
+    let mut seen = [0, 0];
+    let start = std::time::Instant::now();
+    while seen != [1, 1] && start.elapsed() < Duration::from_secs(20) {
+        assert!(stream.next(0).is_none());
+        let lost = stream.lost(0);
+        seen[0] += u32::from(lost.picture);
+        seen[1] += u32::from(lost.sound);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(seen, [1, 1]);
+    assert!(stream.missing.picture && stream.missing.sound);
+    assert!(!stream.sounds());
+    assert_eq!(stream.lost(0), Missing::default());
+}
+
+#[test]
 fn what_no_header_explains_is_refused() {
     for kind in ["mp4", "webm", "wav", "gif", "mp3"] {
         let clip = Clip::new(kind, vec![1; 64].into()).unwrap();

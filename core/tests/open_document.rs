@@ -88,6 +88,56 @@ fn comments_of_other_programs_are_read_with_their_threads() {
     assert_eq!(lost.post.text, "Nobody");
 }
 
+#[test]
+fn a_named_parent_and_state_go_before_what_only_this_app_says() {
+    let own = r#"xmlns:shr="urn:shara2e7:comments:1.0" xmlns:other="urn:another""#;
+    let note = |name: &str, more: &str| {
+        format!(
+            r#"<office:annotation {own} office:name="{name}" {more}><dc:creator>Mira</dc:creator><text:p>{name}</text:p></office:annotation>"#
+        )
+    };
+    // Another program moved the second thread between the first one and its reply.
+    let file = flat(
+        "",
+        "",
+        &page(
+            &[
+                note("one", r#"loext:resolved="false" shr:resolved="true""#),
+                note("two", r#"other:resolved="true" other:name="one""#),
+                note(
+                    "three",
+                    r#"loext:parent-name="one" shr:reply-to="previous""#,
+                ),
+                note(
+                    "four",
+                    r#"loext:parent-name="gone" shr:reply-to="previous""#,
+                ),
+                note(
+                    "five",
+                    r#"other:parent-name="one" other:reply-to="previous""#,
+                ),
+                note("six", r#"shr:resolved="true""#),
+            ]
+            .concat(),
+        ),
+    );
+    let s = read(&file);
+    let threads: Vec<(Vec<_>, bool)> = s
+        .comments(0)
+        .iter()
+        .map(|c| (c.messages().map(|m| m.text.as_str()).collect(), c.resolved))
+        .collect();
+    assert_eq!(
+        threads,
+        [
+            (vec!["one", "three"], false),
+            (vec!["two", "four"], false),
+            (vec!["five"], false),
+            (vec!["six"], true),
+        ]
+    );
+}
+
 fn talk() -> DeckSession {
     let mut s = blank();
     s.add_comment(

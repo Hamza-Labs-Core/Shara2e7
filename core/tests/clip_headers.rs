@@ -2,17 +2,19 @@
 #![cfg(not(target_arch = "wasm32"))]
 //! What the app knows of a clip without any other program, and how much of them a
 //! presentation holds.
-use samples::{unzip, zip_up};
+use samples::{png, text, unzip, zip_up};
 use shara2e7_core::{
     MAX_INPUT,
     edit::{
-        DeckSession, MAX_DECK_MEDIA_BYTES, MAX_DECK_PICTURE_BYTES, Picture, SlideAspect,
+        Background, DeckSession, DesignEdit, DesignObject, ElementKind, ImageFormat,
+        MAX_DECK_MEDIA_BYTES, MAX_DECK_PICTURE_BYTES, Picture, PictureMode, SlideAspect,
+        SlideLayoutKind,
         media::{Clip, ClipInfo, MAX_CLIP_BYTES},
     },
     open,
     write::{write_odp_bytes, write_pptx_bytes},
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 #[cfg(not(feature = "bundled-fonts"))]
 mod common;
@@ -273,6 +275,51 @@ fn wav_and_gif_say_their_length() {
 }
 
 #[test]
+fn what_is_in_a_cluster_is_no_header() {
+    // A live film: neither it nor its cluster has a size, and the bytes of a picture
+    // look like a track with sound.
+    let unknown = [1, 255, 255, 255, 255, 255, 255, 255];
+    let film = |header: &[u8]| {
+        let mut out = element(&[0x1a, 0x45, 0xdf, 0xa3], &element(&[0x42, 0x82], b"webm"));
+        out.extend([0x18, 0x53, 0x80, 0x67]);
+        out.extend(unknown);
+        out.extend(header);
+        out.extend([0x1f, 0x43, 0xb6, 0x75]);
+        out.extend(unknown);
+        out.extend(element(&[0x83], &[2]));
+        out.extend(element(&[0xb0], &99u16.to_be_bytes()));
+        out
+    };
+    let track = element(
+        &[0x16, 0x54, 0xae, 0x6b],
+        &element(&[0xae], &element(&[0x83], &[1])),
+    );
+    let length = element(
+        &[0x15, 0x49, 0xa9, 0x66],
+        &element(&[0x44, 0x89], &2500f64.to_be_bytes()),
+    );
+    let header = [length, track].concat();
+    let want = ClipInfo {
+        duration: 2500,
+        width: 0,
+        height: 0,
+        video: true,
+        audio: false,
+    };
+    assert_eq!(info("webm", &film(&header)), want);
+    // A header behind more empty elements than any film has is not looked for.
+    let padded = [[0xec, 0x80].repeat(70_000), header].concat();
+    assert!(clip("webm", film(&padded)).inspect().is_err());
+}
+
+#[test]
+fn a_short_wav_format_does_not_read_what_comes_after_it() {
+    let mut sound = b"RIFF\0\0\0\0WAVEfmt \x04\0\0\0\x01\0\x01\0data\x10\0\0\0".to_vec();
+    sound.extend([1; 16]);
+    assert!(clip("wav", sound).inspect().is_err());
+}
+
+#[test]
 fn damaged_headers_are_errors() {
     let film = mp4(&[
         film_head(true, 600, 3150),
@@ -368,6 +415,14 @@ fn a_long_clip_is_kept_once_and_leaves_the_pictures_their_room() {
     assert_eq!(s.retained_media_bytes(), all);
 
     let odp = write_odp_bytes(&s, None).unwrap();
+    // One part for the film and one for its poster, however many slides show them.
+    let parts = unzip(&odp);
+    let manifest = text(&parts, "META-INF/manifest.xml");
+    for folder in ["Media/", "Pictures/"] {
+        let count = parts.keys().filter(|path| path.starts_with(folder)).count();
+        assert_eq!(count, 1, "{folder}");
+        assert_eq!(manifest.matches(folder).count(), 1, "{manifest}");
+    }
     let pptx = write_pptx_bytes(&s).unwrap();
     for bytes in [&pptx, &odp] {
         let again = read(bytes);
@@ -386,6 +441,119 @@ fn a_long_clip_is_kept_once_and_leaves_the_pictures_their_room() {
     let bomb = zip_up(&unzip(&pptx));
     assert!(bomb.len() < 2 * MIB);
     assert!(open(&bomb).is_err());
+}
+
+/// A picture whose file is much larger than what it shows.
+fn heavy(seed: u8) -> Picture {
+    let mut bytes = png(seed);
+    bytes.resize(MAX_DECK_PICTURE_BYTES / 3 - 1000, 0);
+    Picture {
+        format: ImageFormat::Png,
+        bytes: bytes.into(),
+        width: 32,
+        height: 24,
+    }
+}
+
+#[test]
+fn the_same_file_counts_once_whoever_read_it() {
+    let film = || clip("mp4", vec![7; MIB]);
+    let poster = |s: &Clip| {
+        s.poster(&ClipInfo {
+            duration: 1000,
+            video: true,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let mut s = blank();
+    for _ in 0..3 {
+        let film = film();
+        let poster = poster(&film);
+        s.insert_clip(0, film, poster, "film".into()).unwrap();
+    }
+    let one = MIB + poster(&film()).bytes.len();
+    assert_eq!(s.total_media_bytes(), one);
+    assert_eq!(s.retained_media_bytes(), one);
+    let held: Vec<_> = s.slides()[0]
+        .elements
+        .iter()
+        .filter_map(|el| el.clip())
+        .collect();
+    assert_eq!(held.len(), 3);
+    assert!(
+        held.iter()
+            .all(|clip| Arc::ptr_eq(&clip.bytes, &held[0].bytes))
+    );
+}
+
+#[test]
+fn a_full_deck_takes_a_picture_it_has_already() {
+    let mut s = blank();
+    let mut ids = vec![];
+    for seed in 0..3 {
+        if seed > 0 {
+            s.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+        }
+        let at = usize::from(seed);
+        ids.push(s.insert_picture(at, heavy(seed)).unwrap());
+    }
+    let full = 3 * heavy(0).bytes.len();
+    assert_eq!(s.total_picture_bytes(), full);
+    assert!(s.insert_picture(0, heavy(3)).is_err());
+    // Read again from the disk, it is another copy of the same.
+    s.insert_picture(1, heavy(0)).unwrap();
+    assert_eq!(s.total_picture_bytes(), full);
+    // The one that goes makes room, also when it is on no other slide.
+    s.replace_picture(2, ids[2], heavy(3)).unwrap();
+    assert_eq!(s.total_picture_bytes(), full);
+    s.replace_picture(2, ids[2], heavy(1)).unwrap();
+    assert_eq!(s.total_picture_bytes(), full / 3 * 2);
+    // The first one is on two slides, so nothing goes with one of them.
+    s.insert_picture(2, heavy(4)).unwrap();
+    assert!(s.replace_picture(0, ids[0], heavy(5)).is_err());
+    assert_eq!(s.total_media_bytes(), full);
+}
+
+#[test]
+fn slides_backgrounds_and_masters_share_a_picture_in_opendocument_files() {
+    let mut s = blank();
+    let designs = s.designs().unwrap();
+    let logo = DesignObject {
+        id: 0,
+        kind: "logo".into(),
+        name: "Crest".into(),
+        bounds: [20., 20., 64., 48.],
+        color: "195A93".into(),
+        points: 14,
+        rtl: false,
+    };
+    s.edit_design(&designs[0].path, DesignEdit::Logo(logo, png(9)))
+        .unwrap();
+    let picture = Picture::read(&png(9)).unwrap();
+    let fill = Background::Picture {
+        format: picture.format,
+        bytes: picture.bytes.clone(),
+        opacity: 255,
+        mode: PictureMode::Stretch,
+    };
+    s.set_background(0, fill, false).unwrap();
+    s.insert_picture(0, picture.clone()).unwrap();
+    s.insert_picture(0, picture).unwrap();
+    let bytes = write_odp_bytes(&s, None).unwrap();
+    let parts = unzip(&bytes);
+    let pictures = parts.keys().filter(|path| path.starts_with("Pictures/"));
+    assert_eq!(pictures.count(), 1, "{:?}", parts.keys());
+    let manifest = text(&parts, "META-INF/manifest.xml");
+    assert_eq!(manifest.matches("Pictures/").count(), 1, "{manifest}");
+    let again = read(&bytes);
+    let shown = again.slides()[0].elements.iter();
+    let shown = shown.filter(|el| matches!(el.kind, ElementKind::Image { .. }));
+    assert_eq!(shown.count(), 2);
+    assert!(matches!(
+        again.slides()[0].background_fill,
+        Some(Background::Picture { .. })
+    ));
 }
 
 #[test]

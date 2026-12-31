@@ -534,19 +534,26 @@ mod tests {
             rings: vec![ring],
         }
     }
+    /// The point at `t` of a curve with these ends and handles.
+    fn on_curve(points: &[P], t: f64) -> [f64; 2] {
+        let mut left: Vec<[f64; 2]> = points.iter().map(|p| p.map(f64::from)).collect();
+        while left.len() > 1 {
+            left = left
+                .windows(2)
+                .map(|w| [0, 1].map(|k| w[0][k] + (w[1][k] - w[0][k]) * t))
+                .collect();
+        }
+        left[0]
+    }
     /// The area inside of a boundary of curves, by Green's theorem on many points.
     fn extent(ring: &Ring) -> f64 {
         let mut from = ring.start;
         let mut sum = 0.;
         for (handles, to) in &ring.sides {
-            let side = Side {
-                from,
-                handles: handles.clone(),
-                to: *to,
-            };
+            let points: Vec<P> = [&[from][..], handles, &[*to]].concat();
             let mut p = from.map(f64::from);
             for i in 1..=2000 {
-                let q = side.polar(std::iter::repeat(f64::from(i) / 2000.));
+                let q = on_curve(&points, f64::from(i) / 2000.);
                 sum += p[0] * q[1] - p[1] * q[0];
                 p = q;
             }
@@ -578,6 +585,163 @@ mod tests {
             // The arcs themselves are 0.03 % larger than a circle.
             assert!((got / want - 1.).abs() < 1e-3, "{op:?}: {got}, not {want}");
         }
+    }
+    fn side(points: &[P]) -> Side {
+        Side {
+            from: points[0],
+            handles: points[1..points.len() - 1].to_vec(),
+            to: points[points.len() - 1],
+        }
+    }
+    fn whole(parts: &[Vec<Ring>]) -> f64 {
+        parts.iter().flatten().map(extent).sum()
+    }
+    #[test]
+    fn a_narrow_crossing_far_below_any_chord_is_found() {
+        // Between 507 and 508 the curve is 0.196 to 0.256 above its lowest point.
+        let bowl = Member {
+            operand: 0,
+            rings: vec![vec![
+                side(&[[0., 1000.], [500., -1000.], [1000., 1000.]]),
+                side(&[[1000., 1000.], [0., 1000.]]),
+            ]],
+        };
+        let members = [bowl, straight(1, &[rect(507., 0., 1., 0.4)])];
+        let both = combine(&members, Intersect).unwrap();
+        assert_eq!(both.len(), 1);
+        assert!((whole(&both) - 0.174_667).abs() < 1e-3, "{}", whole(&both));
+        let ring = &both[0][0];
+        // The bottom is still a part of the curve, and its ends are on it.
+        let mut from = ring.start;
+        let mut curves = 0;
+        for (handles, to) in &ring.sides {
+            if !handles.is_empty() {
+                curves += 1;
+                for [x, y] in [from, *to].map(|p| p.map(f64::from)) {
+                    let want = 1000. * (1. - x / 500.).powi(2);
+                    assert!((y - want).abs() < 2e-3, "{x} {y}, not {want}");
+                }
+            }
+            from = *to;
+        }
+        assert_eq!(curves, 1);
+    }
+    #[test]
+    fn curves_that_only_touch_keep_their_areas() {
+        let disc = |r: f64| std::f64::consts::PI * r * r;
+        let turned = |mut member: Member| {
+            let (sin, cos) = 0.7f32.sin_cos();
+            let turn = |[x, y]: P| [x * cos - y * sin, x * sin + y * cos];
+            for side in member.rings.iter_mut().flatten() {
+                side.from = turn(side.from);
+                side.to = turn(side.to);
+                side.handles.iter_mut().for_each(|p| *p = turn(*p));
+            }
+            member
+        };
+        for tilt in [false, true] {
+            let place = |member: Member| if tilt { turned(member) } else { member };
+            // Beside each other, and one inside of the other.
+            for (x, r, op, want) in [
+                (200., 100., Union, 2. * disc(100.)),
+                (200., 100., Intersect, 0.),
+                (200., 100., Subtract, disc(100.)),
+                (50., 50., Union, disc(100.)),
+                (50., 50., Intersect, disc(50.)),
+                (50., 50., Subtract, disc(100.) - disc(50.)),
+                (50., 50., Xor, disc(100.) - disc(50.)),
+            ] {
+                let members = [place(circle(0, 0., 100.)), place(circle(1, x, r))];
+                let got = whole(&combine(&members, op).unwrap());
+                assert!(
+                    (got - want).abs() < 1e-3 * disc(100.),
+                    "{op:?} {x} {tilt}: {got}, not {want}"
+                );
+            }
+        }
+        // A line along the highest point of a circle.
+        let members = [
+            circle(0, 0., 100.),
+            straight(1, &[rect(-150., 100., 300., 50.)]),
+        ];
+        let got = whole(&combine(&members, Fragment).unwrap());
+        assert!((got - disc(100.) - 15_000.).abs() < 40., "{got}");
+    }
+    #[test]
+    fn the_same_curve_in_other_parts_is_the_same_boundary() {
+        let arch: [P; 4] = [[0., 0.], [30., 100.], [70., 80.], [100., 0.]];
+        // The handles of the part from `s` to `t`.
+        let cut = |s: f64, t: f64| -> Vec<P> {
+            let at = |t: f64| on_curve(&arch, t);
+            let slope = |t: f64| {
+                let steps: Vec<P> = arch
+                    .windows(2)
+                    .map(|w| [0, 1].map(|k| (w[1][k] - w[0][k]) * 3.))
+                    .collect();
+                on_curve(&steps, t)
+            };
+            let along = |p: [f64; 2], d: [f64; 2], by: f64| [0, 1].map(|k| p[k] + d[k] * by / 3.);
+            let points = [
+                at(s),
+                along(at(s), slope(s), t - s),
+                along(at(t), slope(t), s - t),
+                at(t),
+            ];
+            points.map(|p| p.map(|x| x as f32)).to_vec()
+        };
+        let floor = || side(&[[100., 0.], [0., 0.]]);
+        let one = Member {
+            operand: 0,
+            rings: vec![vec![side(&arch), floor()]],
+        };
+        let area = whole(&combine(&[one], Union).unwrap());
+        for places in [&[0., 0.3, 1.][..], &[0., 0.21, 0.5, 0.83, 1.]] {
+            let member = |operand: usize| {
+                let mut ring: Vec<Side> =
+                    places.windows(2).map(|w| side(&cut(w[0], w[1]))).collect();
+                ring.push(floor());
+                Member {
+                    operand,
+                    rings: vec![ring],
+                }
+            };
+            let members = || {
+                [
+                    Member {
+                        operand: 0,
+                        rings: vec![vec![side(&arch), floor()]],
+                    },
+                    member(1),
+                ]
+            };
+            for op in [Xor, Subtract] {
+                assert!(combine(&members(), op).unwrap().is_empty(), "{op:?}");
+            }
+            for op in [Union, Intersect, Fragment] {
+                let same = combine(&members(), op).unwrap();
+                assert_eq!(same.len(), 1, "{op:?}");
+                assert!((whole(&same) - area).abs() < 0.05, "{op:?}");
+            }
+        }
+    }
+    #[test]
+    fn a_curve_that_crosses_itself_is_cut_there() {
+        let ribbon = |operand| Member {
+            operand,
+            rings: vec![vec![
+                side(&[[0., 0.], [300., 200.], [-200., 200.], [100., 0.]]),
+                side(&[[100., 0.], [0., 0.]]),
+            ]],
+        };
+        let pieces = combine(
+            &[ribbon(0), straight(1, &[rect(-500., -500., 1., 1.)])],
+            Union,
+        );
+        // Both the loop and what is below the crossing are inside.
+        let area = whole(&pieces.unwrap());
+        assert!((area - 9_589.45).abs() < 1., "{area}");
+        let both = combine(&[ribbon(0), ribbon(1)], Intersect).unwrap();
+        assert!((whole(&both) - 9_588.45).abs() < 1., "{}", whole(&both));
     }
     #[test]
     fn a_curve_cut_and_joined_again_is_the_same_curve() {

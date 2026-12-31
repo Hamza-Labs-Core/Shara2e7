@@ -2,11 +2,13 @@
 #![cfg(not(target_arch = "wasm32"))]
 //! Groups, tables and charts on a master and on a layout. They can be found, moved,
 //! named and removed as a whole, and both kinds of files keep all they are made of.
-use samples::{Page, Parts, deck, frame, line, shape, text, unzip, zip_up};
+use samples::{Page, Parts, deck, frame, line, png, shape, text, unzip, zip_up};
 use shara2e7_core::{
     edit::{DeckSession, DesignEdit, DesignObject, MasterDesign, SlideAspect},
     open,
-    write::{OdpFormat, write_odp_bytes, write_odp_format_bytes, write_pptx_bytes},
+    write::{
+        OdpFormat, odp_design_losses, write_odp_bytes, write_odp_format_bytes, write_pptx_bytes,
+    },
 };
 
 #[cfg(not(feature = "bundled-fonts"))]
@@ -30,6 +32,37 @@ fn read(bytes: &[u8]) -> DeckSession {
     DeckSession::import(&deck, |_| panic!("a slide became a picture"))
         .unwrap()
         .0
+}
+
+/// As above, but what only the viewer can draw becomes a picture.
+fn read_drawn(bytes: &[u8]) -> [DeckSession; 2] {
+    let deck = open(bytes).unwrap();
+    [
+        DeckSession::import(&deck, |_| Ok(png(3))).unwrap().0,
+        DeckSession::import_apart(&deck, |_| Ok(png(3))).unwrap().0,
+    ]
+}
+
+/// How many objects with this name are on the first slide itself.
+fn on_slide(s: &DeckSession, name: &str) -> usize {
+    let slide = &s.slides()[0];
+    let info = slide
+        .elements
+        .iter()
+        .filter_map(|el| slide.object_info(&[el.id]));
+    info.filter(|info| info.name.as_deref() == Some(name))
+        .count()
+}
+
+/// Move the group, for the designs to be part of an OpenDocument file.
+fn edited(parts: &Parts) -> DeckSession {
+    let mut s = read(&zip_up(parts));
+    let designs = s.designs().unwrap();
+    let (design, crest) = object(&designs, "Crest");
+    let mut crest = crest.clone();
+    crest.bounds = [100., 40., 400., 50.];
+    s.edit_design(&design.path, DesignEdit::Put(crest)).unwrap();
+    s
 }
 
 fn into_tree(parts: &mut Parts, path: &str, art: &str) {
@@ -280,5 +313,116 @@ fn opendocument_files_show_them_and_keep_them_whole() {
         let layouts = of("ppt/slideLayouts/");
         assert_eq!(layouts.matches("<c:chart ").count(), 1, "{what}: {layouts}");
         assert!(of("ppt/charts/").contains("barChart"), "{what}");
+    }
+}
+
+#[test]
+fn an_object_that_leads_outside_is_drawn_and_reported() {
+    let whole = edited(&file());
+    assert_eq!(odp_design_losses(&whole), 0);
+    // The numbers of the chart are in a sheet on somebody's computer.
+    let mut parts = file();
+    let chart = "ppt/charts/chart1.xml";
+    let xml = text(&parts, chart).replace(
+        "</c:chartSpace>",
+        r#"<c:externalData r:id="rId77"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>"#,
+    );
+    parts.insert(chart.into(), xml.into_bytes());
+    parts.insert(
+        "ppt/charts/_rels/chart1.xml.rels".into(),
+        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId77" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="file:///sheet.xlsx" TargetMode="External"/></Relationships>"#.to_vec(),
+    );
+    let s = edited(&parts);
+    assert_eq!(odp_design_losses(&s), 1);
+    let bytes = write_odp_bytes(&s, None).unwrap();
+    let parts = unzip(&bytes);
+    let styles = text(&parts, "styles.xml");
+    let doc = roxmltree::Document::parse(&styles).unwrap();
+    let only: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.attribute(("urn:shara2e7:design:1", "drawn")) == Some("only"))
+        .collect();
+    assert_eq!(only.len(), 1, "{styles}");
+    assert!(only[0].attributes().any(|a| a.value() == "Share"));
+    assert!(only[0].has_children());
+    // The two others are whole, and nothing leads to a part without all it needs.
+    let sources = parts.keys().filter(|p| p.starts_with("Shara2e7/design"));
+    assert_eq!(sources.count(), 2);
+    for s in read_drawn(&bytes) {
+        for name in ["Crest", "Legend", "Share"] {
+            assert_eq!(on_slide(&s, name), 1, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_number_used_again_in_a_group_does_not_hide_an_object() {
+    let mut parts = file();
+    let master = text(&parts, MASTER).replace(r#"<p:cNvPr id="21""#, r#"<p:cNvPr id="30""#);
+    parts.insert(MASTER.into(), master.into_bytes());
+    let s = edited(&parts);
+    assert_eq!(odp_design_losses(&s), 0);
+    let opened = read(&write_odp_bytes(&s, None).unwrap());
+    let designs = opened.designs().unwrap();
+    assert_eq!(object(&designs, "Legend").1.kind, "table");
+    assert_eq!(object(&designs, "Crest").1.kind, "group");
+}
+
+#[test]
+fn a_damaged_object_leaves_the_drawing_of_it() {
+    let bytes = write_odp_bytes(&edited(&file()), None).unwrap();
+    // Whole, they are objects of the designs, and not of the slide.
+    let deck = open(&bytes).unwrap();
+    let good = DeckSession::import(&deck, |_| Ok(png(3))).unwrap().0;
+    assert_eq!(on_slide(&good, "Crest"), 0);
+    let parts = unzip(&bytes);
+    for damaged in [&b"no package"[..], b""] {
+        let mut parts = parts.clone();
+        parts.insert("Shara2e7/design0.zip".into(), damaged.to_vec());
+        for s in read_drawn(&zip_up(&parts)) {
+            for name in ["Crest", "Legend", "Share"] {
+                assert_eq!(on_slide(&s, name), 1, "{name}");
+            }
+        }
+    }
+    // A program that reads the slides alone sees them too.
+    assert_eq!(on_slide(&read_drawn(&bytes)[1], "Crest"), 1);
+}
+
+#[test]
+fn one_package_named_many_times_does_not_fill_the_memory() {
+    // A picture of 7 MiB that can't be made smaller.
+    let mut noise = png(5);
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    while noise.len() < 7 << 20 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        noise.extend(state.to_le_bytes());
+    }
+    let mut parts = file();
+    parts.insert("ppt/media/noise.png".into(), noise);
+    let picture = r#"<p:pic><p:nvPicPr><p:cNvPr id="23" name="Noise"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId70"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:grpSp>"#;
+    let master = text(&parts, MASTER).replacen("</p:grpSp>", picture, 1);
+    parts.insert(MASTER.into(), master.into_bytes());
+    let path = "ppt/slideMasters/_rels/slideMaster1.xml.rels";
+    let rels = text(&parts, path).replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId70" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/noise.png"/></Relationships>"#,
+    );
+    parts.insert(path.into(), rels.into_bytes());
+    let bytes = write_odp_bytes(&edited(&parts), None).unwrap();
+    let opened = read(&bytes);
+    assert_eq!(object(&opened.designs().unwrap(), "Crest").1.kind, "group");
+
+    let mut parts = unzip(&bytes);
+    let styles = text(&parts, "styles.xml");
+    let start = styles.find("<shr:design-source ").unwrap();
+    let end = start + styles[start..].find("/>").unwrap() + 2;
+    let again = styles[start..end].repeat(10);
+    let styles = [&styles[..start], &again, &styles[end..]].concat();
+    parts.insert("styles.xml".into(), styles.into_bytes());
+    for s in read_drawn(&zip_up(&parts)) {
+        assert_eq!(on_slide(&s, "Crest"), 1);
     }
 }
