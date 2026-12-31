@@ -31,8 +31,13 @@ impl<'a> Styles<'a> {
     }
 
     /// The object that a child of a page or master is for the editor, without its link,
-    /// and where it is. None for one the editor leaves alone.
-    fn object(&self, n: N<'a>, layer: N<'a>) -> Option<(N<'a>, Box2, crate::edit::Flip)> {
+    /// and where it is before the transform. The box of a group has that already.
+    /// None for one the editor leaves alone.
+    fn object(
+        &self,
+        n: N<'a>,
+        layer: N<'a>,
+    ) -> Option<(N<'a>, Box2, Transform, crate::edit::Flip)> {
         if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") || self.3.hides(n) {
             return None;
         }
@@ -53,12 +58,14 @@ impl<'a> Styles<'a> {
             flip.across = x > u;
             flip.down = y > v;
         }
+        let mut t = transform(n.a("transform"));
         if matches!(n.tag(), "g" | "a")
-            && let Some(all) = self.group_bounds(n, Transform::identity(), 0)
+            && let Some(all) = self.group_bounds(n, t, 0)
         {
             b = all;
+            t = Transform::identity();
         }
-        (b.w > 0. && b.h > 0.).then_some((n, b, flip))
+        (b.w > 0. && b.h > 0.).then_some((n, b, t, flip))
     }
 
     /// The box around the objects of a group where the viewer draws them. What is in a frame,
@@ -79,7 +86,11 @@ impl<'a> Styles<'a> {
                     "line" | "connector" => {
                         let [x, y, u, v] = line_ends(n);
                         let ((x, y), (u, v)) = (point(t, (x, y)), point(t, (u, v)));
-                        (line_box([x, y, u, v]), Transform::identity())
+                        let mut b = line_box([x, y, u, v]);
+                        // The least thickness is as much on both sides of the line.
+                        b.x -= (b.w - (u - x).abs()) / 2.;
+                        b.y -= (b.h - (v - y).abs()) / 2.;
+                        (b, Transform::identity())
                     }
                     _ => (self.bounds(n, group), t),
                 };
@@ -89,12 +100,7 @@ impl<'a> Styles<'a> {
                 let r = usvg::tiny_skia_path::Rect::from_xywh(b.x, b.y, b.w, b.h)?.transform(t)?;
                 Some(Box2::new(r.left(), r.top(), r.width(), r.height()))
             })
-            .reduce(|a, b| {
-                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-                let right = (a.x + a.w).max(b.x + b.w);
-                let bottom = (a.y + a.h).max(b.y + b.h);
-                Box2::new(x, y, right - x, bottom - y)
-            })
+            .reduce(around)
     }
 
     fn list_mark(&self, p: N<'a>, para: &mut TextParagraph) {
@@ -509,7 +515,7 @@ impl OdpSource {
                     continue;
                 }
                 let hyperlink = lookup.link(n);
-                let Some((n, b, flip)) = lookup.object(n, layer) else {
+                let Some((n, b, t, flip)) = lookup.object(n, layer) else {
                     if layer == page && is_drawing(n) {
                         order.push(PaintSlot::Foreign(foreign));
                         foreign += 1;
@@ -519,7 +525,6 @@ impl OdpSource {
                 if slide.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
                     return Ok(None);
                 }
-                let t = transform(n.a("transform"));
                 let (cx, cy) = point(t, (b.x + b.w / 2., b.y + b.h / 2.));
                 let w = b.w * t.sx.hypot(t.ky);
                 let h = b.h * t.sy.hypot(t.kx);
@@ -641,6 +646,13 @@ impl OdpSource {
                     // before a placeholder or raster can hide missing artwork.
                     budget.finalize(&mut art);
                     ensure!(!art.truncated, "incomplete ODP object");
+                    if matches!(n.tag(), "g" | "a")
+                        && let Some(strokes) = stroke_bounds(&art.page.items)
+                    {
+                        bounds = around(bounds, strokes);
+                        art.page.width = bounds.w.max(1.);
+                        art.page.height = bounds.h.max(1.);
+                    }
                     if art.page.items.is_empty() {
                         art.page.items.push(Item::Placeholder {
                             bounds,
@@ -833,6 +845,47 @@ fn line_box([x, y, u, v]: [f32; 4]) -> Box2 {
         (u - x).abs().max(1.),
         (v - y).abs().max(1.),
     )
+}
+
+fn around(a: Box2, b: Box2) -> Box2 {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    let right = (a.x + a.w).max(b.x + b.w);
+    let bottom = (a.y + a.h).max(b.y + b.h);
+    Box2::new(x, y, right - x, bottom - y)
+}
+
+/// The box around the strokes of a drawing. They reach over the edges of its objects, by as
+/// much as the viewer draws them: a transform does not change how thick they are.
+fn stroke_bounds(items: &[Item]) -> Option<Box2> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let line;
+            let (path, stroke) = match item {
+                Item::Shape(shape) => (&shape.path, shape.stroke.as_ref()?),
+                Item::Connector { points, stroke } => {
+                    let (first, rest) = points.split_first()?;
+                    let mut path = PathBuilder::new();
+                    path.move_to(first.0, first.1);
+                    for (x, y) in rest {
+                        path.line_to(*x, *y);
+                    }
+                    line = path.finish()?;
+                    (&line, stroke)
+                }
+                _ => return None,
+            };
+            let pen = usvg::tiny_skia_path::Stroke {
+                width: stroke.width,
+                miter_limit: stroke.miter,
+                line_cap: stroke.cap,
+                line_join: stroke.join,
+                dash: None,
+            };
+            let r = path.stroke(&pen, 1.)?.bounds();
+            Some(Box2::new(r.left(), r.top(), r.width(), r.height()))
+        })
+        .reduce(around)
 }
 
 /// The object to look for a chart in: this one, or the frame that a group has and nothing
