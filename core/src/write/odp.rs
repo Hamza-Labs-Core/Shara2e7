@@ -10,7 +10,7 @@ const SOURCES: [&str; 2] = ["Shara2e7/design", "Shara2e7/theme"];
 fn is_source(path: &str) -> bool {
     SOURCES.iter().any(|start| path.starts_with(start))
 }
-use crate::edit::{Mark, Merged, ShapeKind};
+use crate::edit::{Mark, Mask, Merged, ShapeKind};
 use crate::odp::{MIME_ODP, MIME_OTP, Object};
 use base64::Engine as _;
 pub use designs::odp_design_losses;
@@ -132,6 +132,17 @@ struct Writer {
     store: Store,
     lists: usize,
     line_resources: std::collections::BTreeMap<String, String>,
+    /// How many gradients and pictures the shapes have.
+    fills: usize,
+    /// The colours of the design of the slide that is written.
+    palette: [[u8; 4]; 10],
+}
+
+/// Which way the colours of a gradient go.
+enum Blend {
+    /// Clockwise, in 60000ths of a degree.
+    Linear(u32),
+    Radial(crate::edit::Radial),
 }
 
 impl Writer {
@@ -148,6 +159,112 @@ impl Writer {
         };
         Some(format!("#{}", escape(name)))
     }
+    /// Store a gradient, and get what a shape or page says to have it.
+    fn gradient(&mut self, name: &str, way: &Blend, stops: &[(u32, [u8; 4])]) -> String {
+        const LOEXT: &str =
+            r#"xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
+        let mut stops = stops.to_vec();
+        let look = match way {
+            Blend::Linear(angle) => {
+                let angle = (900 + 3600 - angle / 6000) % 3600;
+                (
+                    r#"draw:style="linear""#.to_owned(),
+                    format!(r#" draw:angle="{angle}""#),
+                )
+            }
+            Blend::Radial(radial) => {
+                // There the first colour is at the edge.
+                stops.reverse();
+                stops.iter_mut().for_each(|stop| stop.0 = 100000 - stop.0);
+                let style = match radial.rings {
+                    crate::edit::Rings::Circle => "radial",
+                    _ => "rectangular",
+                };
+                let (x, y) = radial.focus.place();
+                let place = format!(
+                    r#" draw:cx="{}%" draw:cy="{}%""#,
+                    (x * 100.) as u32,
+                    (y * 100.) as u32
+                );
+                (format!(r#"draw:style="{style}""#), place)
+            }
+        };
+        let (first, last) = (stops[0], stops[stops.len() - 1]);
+        let plain = stops.len() == 2 && first.0 == 0 && last.0 == 100000;
+        let whole = |at: u32| f64::from(at) / 100000.;
+        let mut each = String::new();
+        let mut veil = String::new();
+        if !plain {
+            for (at, c) in &stops {
+                let (at, shown) = (whole(*at), f32::from(c[3]) / 255.);
+                each.push_str(&format!(
+                    r#"<loext:gradient-stop svg:offset="{at}" loext:color-type="rgb" loext:color-value="{}"/>"#,
+                    rgb(*c)
+                ));
+                veil.push_str(&format!(
+                    r#"<loext:opacity-stop svg:offset="{at}" svg:stop-opacity="{shown}"/>"#
+                ));
+            }
+        }
+        let (style, place) = look;
+        self.resources.push_str(&format!(
+            r#"<draw:gradient {NS} {LOEXT} draw:name="{name}" {style} draw:start-color="{}" draw:end-color="{}"{place}>{each}</draw:gradient>"#,
+            rgb(first.1),
+            rgb(last.1)
+        ));
+        let mut said = format!(r#"draw:fill="gradient" draw:fill-gradient-name="{name}""#);
+        if stops.iter().any(|(_, c)| c[3] < 255) {
+            let shown = |c: [u8; 4]| f32::from(c[3]) * 100. / 255.;
+            self.resources.push_str(&format!(
+                r#"<draw:opacity {NS} {LOEXT} draw:name="{name}veil" {style} draw:start="{}%" draw:end="{}%"{place}>{veil}</draw:opacity>"#,
+                shown(first.1),
+                shown(last.1)
+            ));
+            said.push_str(&format!(r#" draw:opacity-name="{name}veil""#));
+        }
+        said
+    }
+
+    /// The gradient of a shape, with the colours it has on this slide.
+    fn shape_gradient(&mut self, el: &SlideElement) -> Option<String> {
+        use crate::edit::Brush;
+        let (way, stops) = match el.appearance.fill.as_ref()? {
+            Brush::Linear(angle, stops) => {
+                (Blend::Linear(u32::from(*angle) * 60000), stops.as_slice())
+            }
+            Brush::Radial(radial, stops) => (Blend::Radial(*radial), stops.as_slice()),
+            _ => return None,
+        };
+        let stops: Vec<_> = stops
+            .iter()
+            .filter_map(|(at, ink)| Some((*at, ink.resolve(&self.palette).ok()?)))
+            .collect();
+        if stops.len() < 2 {
+            return None;
+        }
+        let name = self.fill_name();
+        Some(self.gradient(&name, &way, &stops))
+    }
+
+    fn fill_name(&mut self) -> String {
+        self.fills += 1;
+        format!("{}fill{}", self.prefix, self.fills)
+    }
+
+    /// The gradient of a background.
+    fn blend(&mut self, name: &str, fill: &crate::edit::Background) -> Option<String> {
+        use crate::edit::Background;
+        match fill {
+            Background::Linear { angle, stops } => {
+                Some(self.gradient(name, &Blend::Linear(*angle), stops))
+            }
+            Background::Radial { radial, stops } => {
+                Some(self.gradient(name, &Blend::Radial(*radial), stops))
+            }
+            _ => None,
+        }
+    }
+
     fn background(&mut self, slide: &EditableSlide) -> Result<String> {
         use crate::edit::{Background, PictureMode};
         let name = format!("{}bg{}", self.prefix, slide.id);
@@ -158,15 +275,8 @@ impl Writer {
                 rgb(slide.background),
                 alpha(slide.background[3])
             ),
-            Some(Background::Linear { angle, stops }) => {
-                let angle = (900 + 3600 - angle / 6000) % 3600;
-                write!(
-                    self.resources,
-                    r#"<draw:gradient {NS} draw:name="{name}" draw:style="linear" draw:start-color="{}" draw:end-color="{}" draw:angle="{angle}"/>"#,
-                    rgb(stops[0].1),
-                    rgb(stops[stops.len() - 1].1)
-                )?;
-                format!(r#"draw:fill="gradient" draw:fill-gradient-name="{name}""#)
+            Some(gradient @ (Background::Linear { .. } | Background::Radial { .. })) => {
+                self.blend(&name, gradient).context("missing gradient")?
             }
             Some(Background::Pattern {
                 preset,
@@ -559,16 +669,19 @@ impl Writer {
                 stroke,
                 paragraphs,
             } => {
-                let fill = fill.map_or_else(
-                    || r#"draw:fill="none""#.into(),
-                    |c| {
-                        format!(
-                            r#"draw:fill="solid" draw:fill-color="{}" draw:opacity="{}%""#,
-                            rgb(c),
-                            u32::from(c[3]) * 100 / 255
-                        )
-                    },
-                );
+                let gradient = self.shape_gradient(el).filter(|_| fill.is_some());
+                let fill = gradient.unwrap_or_else(|| {
+                    fill.map_or_else(
+                        || r#"draw:fill="none""#.into(),
+                        |c| {
+                            format!(
+                                r#"draw:fill="solid" draw:fill-color="{}" draw:opacity="{}%""#,
+                                rgb(c),
+                                u32::from(c[3]) * 100 / 255
+                            )
+                        },
+                    )
+                });
                 let stroke = self.graphic(el, *stroke);
                 let style=self.style("graphic",format!(r#"<style:graphic-properties {fill} {stroke} draw:auto-grow-height="false"/>"#));
                 let tag = match shape {
@@ -626,11 +739,41 @@ impl Writer {
                     el,
                     (effects.border > 0).then_some(([r, g, b, 255], f32::from(effects.border))),
                 );
-                let style=self.style("graphic",format!(r#"<style:graphic-properties {stroke} draw:image-opacity="{}%" draw:luminance="{}%" draw:contrast="{}%"/>"#,100-effects.transparency,effects.brightness,effects.contrast));
+                let looks = format!(
+                    r#"{stroke} draw:image-opacity="{}%" draw:luminance="{}%" draw:contrast="{}%""#,
+                    100 - effects.transparency,
+                    effects.brightness,
+                    effects.contrast
+                );
                 let name = format!("{}{}", self.prefix, el.id);
                 let kind = (format.extension(), format.media_type());
                 let name = self.store.add("Pictures", &name, kind, bytes);
                 let plugin = self.plugin(el);
+                if !matches!(effects.mask, Mask::Rectangle | Mask::Other) && plugin.is_empty() {
+                    // No frame has another form, so it is a shape that has the picture in it.
+                    let fill = self.fill_name();
+                    self.resources.push_str(&format!(
+                        r#"<draw:fill-image {NS} draw:name="{fill}" xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
+                    ));
+                    let style = self.style(
+                        "graphic",
+                        format!(
+                            r#"<style:graphic-properties draw:fill="bitmap" draw:fill-image-name="{fill}" style:repeat="stretch" draw:opacity="{}%" {looks}/>"#,
+                            100 - effects.transparency
+                        ),
+                    );
+                    let form = match effects.mask {
+                        Mask::RoundedRectangle => "round-rectangle".into(),
+                        Mask::Oval => "ellipse".into(),
+                        Mask::Triangle => "isosceles-triangle".into(),
+                        Mask::Diamond => "diamond".into(),
+                        Mask::RightArrow => "right-arrow".into(),
+                        mask => format!("ooxml-{}", mask.id()),
+                    };
+                    write!(out,r#"<draw:custom-shape draw:style-name="{style}" {pos}>{description}<svg:desc>{}</svg:desc><draw:enhanced-geometry draw:type="{form}"/></draw:custom-shape>"#,escape(alt)).unwrap();
+                    return;
+                }
+                let style = self.style("graphic", format!("<style:graphic-properties {looks}/>"));
                 write!(out,r#"<draw:frame draw:style-name="{style}" {pos}>{plugin}<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
             }
             ElementKind::Table {
@@ -714,24 +857,97 @@ impl Writer {
                 write!(out, "</table:table>{description}</draw:frame>").unwrap();
             }
             ElementKind::Chart(c) => {
-                use crate::chart::Kind;
-                let class = match c.kind {
-                    Kind::Bar | Kind::Column => "bar",
+                use crate::chart::{Kind, OWN_CHART};
+                // The nearest class of the format. What it cannot say goes in
+                // attributes of our own, which other programs pass over.
+                let class = |kind: Kind| match kind {
+                    Kind::Bar | Kind::Column | Kind::Waterfall | Kind::Funnel => "bar",
                     Kind::Line => "line",
-                    Kind::Pie => "circle",
+                    Kind::Pie | Kind::Treemap => "circle",
                     Kind::Doughnut => "ring",
                     Kind::Scatter => "scatter",
                     Kind::Area => "area",
                 };
-                write!(out,r#"<draw:frame {pos}><draw:object><office:document xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" office:mimetype="application/vnd.oasis.opendocument.chart" office:version="1.3"><office:automatic-styles><style:style style:name="chartTitle" style:family="paragraph"><style:paragraph-properties style:writing-mode="{}"/></style:style><style:style style:name="plot" style:family="chart"><style:chart-properties chart:vertical="{}" chart:stacked="{}" chart:percentage="{}"/></style:style></office:automatic-styles><office:body><office:chart><chart:chart chart:class="chart:{class}" svg:width="{}" svg:height="{}"><chart:title><text:p text:style-name="chartTitle">{}</text:p></chart:title>"#,direction(c.rtl),c.kind==Kind::Bar,c.stacked,c.percent,length(b.w),length(b.h),escape(&c.title)).unwrap();
+                let first = c.kind_of(0);
+                let vertical = matches!(first, Kind::Bar | Kind::Funnel);
+                let mut own = String::new();
+                if first.modern() {
+                    write!(
+                        own,
+                        r#" xmlns:shr="{OWN_CHART}" shr:kind="{}" shr:connectors="{}""#,
+                        first.id(),
+                        c.connectors
+                    )
+                    .unwrap();
+                    if !c.totals.is_empty() {
+                        let totals: Vec<_> = c.totals.iter().map(ToString::to_string).collect();
+                        write!(own, r#" shr:totals="{}""#, totals.join(" ")).unwrap();
+                    }
+                }
+                let combined = c.combined();
+                let title = |text: &str| {
+                    if text.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            r#"<chart:title><text:p text:style-name="chartTitle">{}</text:p></chart:title>"#,
+                            escape(text)
+                        )
+                    }
+                };
+                let labels = if c.labels {
+                    r#" chart:data-label-number="value""#
+                } else {
+                    ""
+                };
+                let look = |name: &str, line: bool, color: crate::Color| {
+                    let (ink, shown) = (rgb(color), f32::from(color[3]) * 100. / 255.);
+                    let stroke = if line { "solid" } else { "none" };
+                    format!(
+                        r#"<style:style style:name="{name}" style:family="chart"><style:chart-properties{labels}/><style:graphic-properties draw:fill="solid" draw:fill-color="{ink}" draw:opacity="{shown:.1}%" draw:stroke="{stroke}" svg:stroke-color="{ink}" svg:stroke-opacity="{shown:.1}%"/></style:style>"#
+                    )
+                };
+                let mut looks = String::new();
+                for (i, s) in c.series.iter().enumerate() {
+                    let line = matches!(c.kind_of(i), Kind::Line | Kind::Scatter);
+                    looks.push_str(&look(&format!("series{i}"), line, s.color));
+                }
+                for (i, color) in c.slices.iter().enumerate() {
+                    looks.push_str(&look(&format!("slice{i}"), false, *color));
+                }
+                write!(out,r#"<draw:frame {pos}><draw:object><office:document xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" office:mimetype="application/vnd.oasis.opendocument.chart" office:version="1.3"><office:automatic-styles><style:style style:name="chartTitle" style:family="paragraph"><style:paragraph-properties style:writing-mode="{}"/></style:style><style:style style:name="plot" style:family="chart"><style:chart-properties chart:vertical="{}" chart:stacked="{}" chart:percentage="{}"{labels}/></style:style>{looks}</office:automatic-styles><office:body><office:chart><chart:chart{own} chart:class="chart:{}" svg:width="{}" svg:height="{}"><chart:title><text:p text:style-name="chartTitle">{}</text:p></chart:title>"#,direction(c.rtl),vertical,c.stacked,c.percent,class(first),length(b.w),length(b.h),escape(&c.title)).unwrap();
                 if c.legend {
                     out.push_str(r#"<chart:legend chart:legend-position="bottom"/>"#)
                 }
                 let end = c.categories.len() + 1;
-                write!(out,r#"<chart:plot-area chart:style-name="plot"><chart:axis chart:dimension="x" chart:name="x"><chart:categories table:cell-range-address="local-table.A2:.A{end}"/></chart:axis><chart:axis chart:dimension="y" chart:name="y"/>"#).unwrap();
+                write!(out,r#"<chart:plot-area chart:style-name="plot"><chart:axis chart:dimension="x" chart:name="x">{}<chart:categories table:cell-range-address="local-table.A2:.A{end}"/></chart:axis><chart:axis chart:dimension="y" chart:name="y">{}</chart:axis>"#,title(&c.axes[0]),title(&c.axes[1])).unwrap();
+                if (0..c.series.len()).any(|i| c.on_second(i)) {
+                    write!(out,r#"<chart:axis chart:dimension="y" chart:name="secondary-y">{}</chart:axis>"#,title(&c.second_axis)).unwrap();
+                }
                 for i in 0..c.series.len() {
                     let col = (b'B' + i as u8) as char;
-                    write!(out,r#"<chart:series chart:class="chart:{class}" chart:values-cell-range-address="local-table.{col}2:.{col}{end}" chart:label-cell-address="local-table.{col}1"/>"#).unwrap();
+                    let kind = c.kind_of(i);
+                    let mut more = String::new();
+                    if combined {
+                        write!(more, r#" xmlns:shr="{OWN_CHART}" shr:kind="{}""#, kind.id())
+                            .unwrap();
+                    }
+                    if c.on_second(i) {
+                        more.push_str(r#" chart:attached-axis="secondary-y""#);
+                    }
+                    let class = class(kind);
+                    write!(out,r#"<chart:series{more} chart:style-name="series{i}" chart:class="chart:{class}" chart:values-cell-range-address="local-table.{col}2:.{col}{end}" chart:label-cell-address="local-table.{col}1">"#).unwrap();
+                    if i == 0 {
+                        // The parts of a pie and the tiles of a treemap have their own colours.
+                        for slice in 0..c.slices.len() {
+                            write!(
+                                out,
+                                r#"<chart:data-point chart:style-name="slice{slice}"/>"#
+                            )
+                            .unwrap();
+                        }
+                    }
+                    out.push_str("</chart:series>");
                 }
                 out.push_str(r#"</chart:plot-area><table:table table:name="local-table"><table:table-header-rows><table:table-row><table:table-cell/>"#);
                 for s in &c.series {
@@ -751,6 +967,15 @@ impl Writer {
                     out.push_str("</table:table-row>");
                 }
                 write!(out,"</table:table-rows></table:table></chart:chart></office:chart></office:body></office:document></draw:object>{description}</draw:frame>").unwrap()
+            }
+            ElementKind::SmartArt(art) => {
+                // The format has no diagrams, so this is a group of shapes.
+                let [light, dark, _, _, accent, ..] = self.palette;
+                write!(out, "<draw:g>{description}").unwrap();
+                for shape in art.shapes(el.bounds, [accent, light, dark]) {
+                    self.element(out, &shape);
+                }
+                out.push_str("</draw:g>");
             }
             ElementKind::Kept {
                 what: crate::edit::KeptKind::Connector,
@@ -994,7 +1219,6 @@ pub fn write_odp_format_bytes(
             };
             let fill = writer.background(slide)?;
             let t = slide.motion.transition;
-            let name = t.odp_name();
             let speed = if t.ms < 750 {
                 "fast"
             } else if t.ms < 1500 {
@@ -1006,7 +1230,8 @@ pub fn write_odp_format_bytes(
                 String::new()
             } else {
                 format!(
-                    r#" presentation:transition-style="{name}" presentation:transition-speed="{speed}""#
+                    r#"{} presentation:transition-speed="{speed}""#,
+                    t.odp_attributes()
                 )
             };
             // The slide has its footers as objects of its own, unless it still is the page
@@ -1043,6 +1268,7 @@ pub fn write_odp_format_bytes(
         });
         write!(body,r#"<draw:page draw:name="{name}" draw:master-page-name="{}"{layout_ref} draw:style-name="{style}" presentation:visibility="{visible}"{rest}>"#,escape(master)).unwrap();
         writer.index = index;
+        writer.palette = deck.theme_colors(index);
         // Unchanged objects retain their native XML and package references,
         // even when another object was edited, removed or reordered.
         let skip = original.as_ref().map_or(0, |page| page.skip);

@@ -83,7 +83,9 @@ pub use grid::{Grid, GridError};
 pub(crate) use guides::Guides;
 pub use guides::{Guide, MAX_GUIDES};
 pub use part::{Typed, change_part, lines_of, look_at, part_of, type_text};
-pub use picture::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureEffects, PictureError, Recolor};
+pub use picture::{
+    Crop, MAX_PICTURE_FILE_BYTES, Mask, Picture, PictureEffects, PictureError, Recolor,
+};
 pub use proof::Passage;
 pub use table::{CellEdit, CellFormat, NARROWEST_COLUMN, TableEdit, TableStyle};
 pub(crate) use table::{EDGES, FLAGS, Looks, SIDES, STYLES, relook};
@@ -972,6 +974,7 @@ pub enum KeptKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElementKind {
     Chart(crate::chart::Chart),
+    SmartArt(crate::diagram::SmartArt),
     Shape {
         shape: ShapeKind,
         fill: Option<[u8; 4]>,
@@ -1061,6 +1064,7 @@ impl ElementKind {
                 .map(TableRow::glyph_count)
                 .fold(0usize, usize::saturating_add),
             Self::Chart(c) => c.bytes(),
+            Self::SmartArt(art) => art.bytes(),
             Self::Image { .. } | Self::Kept { .. } => 0,
         }
     }
@@ -1076,6 +1080,7 @@ impl ElementKind {
                 .map(TableRow::text_bytes)
                 .fold(0usize, usize::saturating_add),
             Self::Chart(c) => c.bytes(),
+            Self::SmartArt(art) => art.bytes(),
             Self::Image { alt, .. } => alt.len(),
             Self::Kept { .. } => 0,
         }
@@ -1107,6 +1112,7 @@ impl ElementKind {
                         .fold(0usize, usize::saturating_add)
             }
             Self::Chart(c) => 128 + c.bytes() + c.categories.len() * 24 + c.series.len() * 56,
+            Self::SmartArt(art) => 128 + art.bytes() + art.nodes().len() * 64,
             Self::Image { alt, .. } => 80 + alt.len(),
             Self::Kept { name, .. } => 32 + name.len(),
         }
@@ -1160,7 +1166,7 @@ pub struct SlideElement {
 }
 
 impl SlideElement {
-    fn fresh(bounds: Box2, kind: ElementKind) -> Self {
+    pub(crate) fn fresh(bounds: Box2, kind: ElementKind) -> Self {
         SlideElement {
             hyperlink: None,
             title: false,
@@ -1281,7 +1287,7 @@ impl SlideElement {
     }
 }
 
-pub use crate::keep::show::{Effect, Motion, Transition};
+pub use crate::keep::show::{Effect, Motion, Transition, Travel};
 mod background;
 pub use background::{Background, PictureMode};
 
@@ -1365,7 +1371,9 @@ impl EditableSlide {
                 .sum::<usize>()
             + std::mem::size_of_val(self.motion.zooms.as_slice())
             + match &self.background_fill {
-                Some(Background::Linear { stops, .. }) => std::mem::size_of_val(stops.as_slice()),
+                Some(Background::Linear { stops, .. } | Background::Radial { stops, .. }) => {
+                    std::mem::size_of_val(stops.as_slice())
+                }
                 _ => 0,
             }
             + self.comment_bytes()
@@ -2697,6 +2705,12 @@ impl DeckSession {
             slide.motion.transition = transition;
             slide.motion.changed_transition = true;
         }
+        crate::diagnostics::Event::TransitionSet {
+            transition_kind: transition.name(),
+            direction: transition.direction,
+            all,
+        }
+        .record();
         Ok(())
     }
     /// Copy the source sequence as a single undoable edit. A self-trigger
@@ -2738,8 +2752,21 @@ impl DeckSession {
         );
         if slide.motion.effects != effects {
             self.push_undo();
-            self.slides[index].motion.effects = effects;
-            self.slides[index].motion.changed_effects = true;
+            let slide = &mut self.slides[index].motion;
+            let changed = effects
+                .iter()
+                .enumerate()
+                .find(|(i, e)| slide.effects.get(*i) != Some(e))
+                .map(|(_, e)| (e.name(), e.direction));
+            let (effect_preset, direction) = changed.unwrap_or(("none", 0));
+            crate::diagnostics::Event::EffectsSet {
+                effect_preset,
+                direction,
+                effects: effects.len(),
+            }
+            .record();
+            slide.effects = effects;
+            slide.changed_effects = true;
         }
         Ok(())
     }
@@ -2806,6 +2833,12 @@ impl DeckSession {
                 c.validate()?;
                 if el.regions.is_empty() && !self.importing {
                     el.regions = c.search_regions();
+                }
+            }
+            ElementKind::SmartArt(art) => {
+                art.validate()?;
+                if el.regions.is_empty() && !self.importing {
+                    el.regions = art.search_regions();
                 }
             }
             ElementKind::Kept { .. } => ensure!(
@@ -3660,9 +3693,46 @@ impl DeckSession {
             "chart exceeds slide budget"
         );
         self.push_undo();
+        chart.event().record();
         let el = self.slides[index].element_mut(id)?;
         el.regions = chart.search_regions();
         el.kind = ElementKind::Chart(chart);
+        Ok(())
+    }
+
+    /// The outline of a diagram on a slide.
+    pub fn smart_art(&self, index: usize, id: u64) -> Option<&crate::diagram::SmartArt> {
+        match &self.slide(index)?.element(id)?.kind {
+            ElementKind::SmartArt(art) => Some(art),
+            _ => None,
+        }
+    }
+
+    /// Give a diagram another outline or layout as one undoable operation.
+    pub fn set_smart_art(
+        &mut self,
+        index: usize,
+        id: u64,
+        art: crate::diagram::SmartArt,
+    ) -> Result<()> {
+        art.validate()?;
+        let old = self.smart_art(index, id).context("expected SmartArt")?;
+        if *old == art {
+            return Ok(());
+        }
+        let extra = art.bytes().saturating_sub(old.bytes());
+        let slide = self.slide(index).context("missing slide")?;
+        ensure!(
+            slide.body_text_bytes() + extra <= MAX_SLIDE_BODY_TEXT_BYTES
+                && slide.body_glyph_count() + extra <= MAX_SLIDE_GLYPHS
+                && self.total_text_bytes() + extra <= MAX_DECK_TEXT_BYTES,
+            "diagram exceeds slide budget"
+        );
+        self.push_undo();
+        art.event().record();
+        let el = self.slides[index].element_mut(id)?;
+        el.regions = art.search_regions();
+        el.kind = ElementKind::SmartArt(art);
         Ok(())
     }
     fn push_undo(&mut self) {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+import { ComboBox } from "std-widgets.slint";
+import { Tokens } from "@maktab-kit/kit.slint";
 import { ClipView, MediaLayer } from "media.slint";
+import { StudioIcon } from "studio.slint";
 export struct ShowTile { frame: image, number: int }
 export struct ShowView {
     blank: int, tool: string, zoom: float, dx: float, dy: float,
@@ -57,5 +60,36 @@ export component ShowSurface inherits Rectangle {
             Text { y: parent.height - 26px; height: 24px; width: parent.width; text: tile.number; color: white; horizontal-alignment: center; }
             TouchArea { clicked => { root.pick(i); } }
         }
+    }
+}
+
+/// The display that shows the slides to the audience.
+export component DisplayPicker inherits Rectangle {
+    in property <[string]> names;
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    height: 32px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    changed current => { list.current-index = root.current; }
+    changed names => { list.current-index = root.current; }
+    StudioIcon {
+        x: Tokens.rtl ? parent.width - self.width - 2px : 2px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        commands: "M3 4 H17 V13.5 H3 Z M10 13.5 V16.5 M6.5 16.5 H13.5";
+        stroke: Tokens.ink-body;
+    }
+    list := ComboBox {
+        x: Tokens.rtl ? 0px : 24px;
+        width: parent.width - 24px;
+        height: 100%;
+        enabled: root.enabled;
+        model: root.names;
+        current-index: root.current;
+        accessible-label: Tokens.rtl ? "شاشة الجمهور" : "Audience display";
+        selected(value) => { root.chosen(self.current-index); }
     }
 }

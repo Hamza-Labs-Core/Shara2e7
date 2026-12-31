@@ -235,8 +235,13 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
         } else {
             &d.background
         };
+        let blend = crate::edit::Background::of_design(bg);
         let fill = if bg.is_empty() {
             r#"draw:fill="none""#.to_owned()
+        } else if let Some(blend) = &blend {
+            let look = own.blend(&format!("{}paper{index}", own.prefix), blend);
+            let look = look.context("missing gradient")?;
+            format!(r#"presentation:background-size="border" {look}"#)
         } else {
             format!(
                 r##"presentation:background-size="border" draw:fill="solid" draw:fill-color="#{}""##,

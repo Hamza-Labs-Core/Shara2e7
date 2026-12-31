@@ -124,6 +124,11 @@ fn texts(slide: &EditableSlide) -> Vec<(String, String)> {
                 ..
             } => lines.extend(plain(false, name.clone())),
             ElementKind::Chart(c) => lines.extend(plain(c.rtl, c.summary(c.rtl))),
+            ElementKind::SmartArt(art) => {
+                for node in art.nodes() {
+                    lines.extend(plain(art.rtl, node.text.clone()));
+                }
+            }
             ElementKind::Kept { .. } => {}
         }
     }
@@ -300,7 +305,10 @@ impl Look {
                         write(&mut cell.paragraphs, ink);
                     }
                 }
-                ElementKind::Chart(_) | ElementKind::Image { .. } | ElementKind::Kept { .. } => {}
+                ElementKind::Chart(_)
+                | ElementKind::SmartArt(_)
+                | ElementKind::Image { .. }
+                | ElementKind::Kept { .. } => {}
             }
         }
     }

@@ -425,7 +425,8 @@ fn unsupported(n: N, theme: &Theme) -> bool {
         "fillRect" => n.attributes().len() != 0,
         "pic" => {
             let pr = n.child("spPr");
-            !matches!(pr.child("prstGeom").a("prst"), "" | "rect" | "ellipse")
+            let form = pr.child("prstGeom").a("prst");
+            (!form.is_empty() && crate::edit::Mask::find(form).is_none())
                 || pr.children().filter(Node::is_element).any(|c| {
                     !matches!(
                         c.tag(),
@@ -798,6 +799,13 @@ pub(super) fn background_fill(
             .take(64)
             .collect::<Vec<_>>();
         stops.sort_by_key(|s| s.0);
+        let path = grad.child("path");
+        if path.is_element() {
+            return (stops.len() >= 2).then(|| Background::Radial {
+                radial: crate::edit::Radial::read(path),
+                stops,
+            });
+        }
         return (stops.len() >= 2).then(|| Background::Linear {
             angle: grad.child("lin").num("ang", 0.).rem_euclid(21600000.) as u32,
             stops,

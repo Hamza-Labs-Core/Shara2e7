@@ -3,6 +3,8 @@
 //! desktops of Linux have a tool for it, which asks nobody for the right to
 //! see the screen: the app only gets the colour that was clicked. Windows has
 //! none, so there the dialog follows the pointer and reads the pixel below it.
+pub(crate) mod displays;
+
 use crate::{EditorWindow, ScreenPoint, TextFormat};
 use slint::{Color, ComponentHandle, Global};
 

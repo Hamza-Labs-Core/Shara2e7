@@ -41,7 +41,8 @@ fn preview_cannot_replace_the_original_slide() {
     let package = Package::plain().swap(
         S2,
         r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
-        r#"<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        // Not one of the shapes that pictures can be cropped to in the editor.
+        r#"<a:prstGeom prst="cloud"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
     );
     let mut session = package.import_apart();
     assert!(session.import_flattened());

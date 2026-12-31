@@ -2,7 +2,8 @@
 //! Pictures survive a save: the file, the crop, the frame and the description.
 use shara2e7_core::{
     edit::{
-        Crop, DeckSession, ElementKind, ImageFormat, Picture, PictureEffects, Recolor, SlideAspect,
+        Crop, DeckSession, ElementKind, ImageFormat, Mask, Picture, PictureEffects, Recolor,
+        SlideAspect,
     },
     open,
     write::write_pptx_bytes,
@@ -165,7 +166,7 @@ fn adjustments_render_and_survive_both_save_paths_and_one_step_reset() {
         transparency: 50,
         recolor: Recolor::Grayscale,
         background: Some([255; 3]),
-        oval: true,
+        mask: Mask::Oval,
         border: 3,
         border_color: [60, 10, 95],
     };

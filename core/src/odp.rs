@@ -294,6 +294,7 @@ fn build_styles<'a>(doc: &'a Xml<'a>, styles: &'a Xml<'a>) -> Styles<'a> {
             matches!(
                 n.tag(),
                 "gradient"
+                    | "opacity"
                     | "hatch"
                     | "fill-image"
                     | "style"
@@ -749,6 +750,17 @@ fn page_fill(bg: Background, b: Box2, budget: &mut Budget) -> Option<Fill> {
                     .collect(),
             }
         }
+        Background::Radial { radial, stops } => {
+            let stops = stops
+                .into_iter()
+                .map(|(pos, c)| (pos as f32 / 100000., c))
+                .collect();
+            let focus = radial.focus.place();
+            match radial.rings {
+                crate::edit::Rings::Circle => paint::radial(b, focus, stops),
+                _ => paint::rings(b, false, focus, stops),
+            }
+        }
         Background::Picture {
             bytes,
             mode,
@@ -771,6 +783,65 @@ fn page_fill(bg: Background, b: Box2, budget: &mut Budget) -> Option<Fill> {
     })
 }
 
+/// The colours of a gradient from its start to its end. Newer files name all of them, and
+/// the other two are for older programs.
+fn gradient_stops(g: N) -> Option<Vec<(u32, [u8; 4])>> {
+    let mut stops: Vec<_> = g
+        .children()
+        .filter(|n| n.tag() == "gradient-stop")
+        .take(64)
+        .filter_map(|n| Some((stop_place(n), hex(n.a("color-value"))?)))
+        .collect();
+    stops.sort_by_key(|stop| stop.0);
+    if stops.len() < 2 {
+        stops = vec![
+            (0, hex(g.a("start-color"))?),
+            (100000, hex(g.a("end-color"))?),
+        ];
+    }
+    Some(stops)
+}
+fn stop_place(n: N) -> u32 {
+    (n.num("offset", 0.).clamp(0., 1.) * 100000.).round() as u32
+}
+/// Give the colours the opacity that a gradient of its own has at their places.
+fn veiled(stops: &mut [(u32, [u8; 4])], veil: N) {
+    let whole = |key| number(veil.a(key).trim_end_matches('%'), 100.) / 100.;
+    let mut marks: Vec<(u32, f32)> = veil
+        .children()
+        .filter(|n| n.tag() == "opacity-stop")
+        .take(64)
+        .map(|n| (stop_place(n), n.num("stop-opacity", 1.)))
+        .collect();
+    marks.sort_by_key(|mark| mark.0);
+    if marks.len() < 2 {
+        marks = vec![(0, whole("start")), (100000, whole("end"))];
+    }
+    // Two at one place are a sharp edge: the first is before it and the second after it.
+    let mut last = None;
+    let mut turn = 0;
+    for (at, color) in stops {
+        turn = if last == Some(*at) { turn + 1 } else { 0 };
+        last = Some(*at);
+        let after = marks.partition_point(|mark| mark.0 < *at);
+        let here = marks.partition_point(|mark| mark.0 <= *at) - after;
+        if here > 0 {
+            let shown = marks[after + turn.min(here - 1)].1;
+            color[3] = (shown.clamp(0., 1.) * 255.).round() as u8;
+            continue;
+        }
+        let to = marks[after.min(marks.len() - 1)];
+        let from = marks[after.saturating_sub(1)];
+        let part = if to.0 > from.0 {
+            ((*at).max(from.0) - from.0) as f32 / (to.0 - from.0) as f32
+        } else {
+            1.
+        };
+        let shown = from.1 + (to.1 - from.1) * part.clamp(0., 1.);
+        color[3] = (shown.clamp(0., 1.) * 255.).round() as u8;
+    }
+}
+
 impl<'a> Styles<'a> {
     fn background(
         &self,
@@ -787,16 +858,37 @@ impl<'a> Styles<'a> {
             "none" => None,
             "gradient" => {
                 let g = self.lookup(n, "gradient", get("fill-gradient-name"))?;
+                let mut stops = gradient_stops(g)?;
+                match self.lookup(n, "opacity", get("opacity-name")) {
+                    Some(veil) => veiled(&mut stops, veil),
+                    None => stops.iter_mut().for_each(|stop| stop.1[3] = opacity),
+                }
+                if matches!(
+                    g.a("style"),
+                    "radial" | "ellipsoid" | "square" | "rectangular"
+                ) {
+                    // There the first colour is at the edge.
+                    stops.reverse();
+                    stops.iter_mut().for_each(|stop| stop.0 = 100000 - stop.0);
+                    let place = |key| {
+                        let word = g.a(key).trim_end_matches('%');
+                        number(word, 50.) / 100.
+                    };
+                    return Some(Background::Radial {
+                        radial: crate::edit::Radial {
+                            focus: crate::edit::Focus::near(place("cx"), place("cy")),
+                            rings: match g.a("style") {
+                                "square" | "rectangular" => crate::edit::Rings::Rect,
+                                _ => crate::edit::Rings::Circle,
+                            },
+                        },
+                        stops,
+                    });
+                }
                 let angle = ((90. - g.num("angle", 0.) / 10.).rem_euclid(360.) * 60000.).round()
                     as u32
                     % 21600000;
-                Some(Background::Linear {
-                    angle,
-                    stops: vec![
-                        (0, hex(g.a("start-color"))?),
-                        (100000, hex(g.a("end-color"))?),
-                    ],
-                })
+                Some(Background::Linear { angle, stops })
             }
             "hatch" => {
                 let h = self.lookup(n, "hatch", get("fill-hatch-name"))?;
@@ -1133,7 +1225,20 @@ impl<'a> Styles<'a> {
             let mut fill = if self.get(n, "fill") == "none" {
                 None
             } else {
-                hex(self.get(n, "fill-color")).map(Fill::Solid)
+                matches!(self.get(n, "fill"), "gradient" | "bitmap")
+                    .then(|| self.background(n, parts, None))
+                    .flatten()
+                    .map(|mut look| {
+                        // Only circles stay what they are when the shape is turned.
+                        if let Background::Radial { radial, .. } = &mut look
+                            && (transform.kx != 0. || transform.ky != 0.)
+                        {
+                            radial.rings = crate::edit::Rings::Circle;
+                        }
+                        look
+                    })
+                    .and_then(|look| page_fill(look, b, budget))
+                    .or_else(|| hex(self.get(n, "fill-color")).map(Fill::Solid))
             };
             if let Some(data) = crate::chart::Chart::odp(n, parts) {
                 data.draw(s, b, budget)?;
@@ -1362,9 +1467,16 @@ fn apply(s: &mut Slide, start: usize, links: usize, t: Transform) {
                 if let Some(path) = sh.path.clone().transform(t) {
                     sh.path = path
                 }
-                if let Some(Fill::Linear { start, end, .. }) = &mut sh.fill {
-                    *start = point(t, *start);
-                    *end = point(t, *end)
+                match &mut sh.fill {
+                    Some(Fill::Linear { start, end, .. }) => {
+                        *start = point(t, *start);
+                        *end = point(t, *end)
+                    }
+                    Some(Fill::Radial { center, radius, .. }) => {
+                        *center = point(t, *center);
+                        *radius *= (t.sx * t.sy - t.kx * t.ky).abs().sqrt();
+                    }
+                    _ => {}
                 }
             }
             Item::Connector { points, .. } => {

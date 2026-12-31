@@ -487,6 +487,53 @@ impl EditableSlide {
     }
 }
 
+/// Say in the logs what changed in a design: a kind and a count, and no names.
+fn report_design(path: &str, before: &[MasterDesign], after: &[MasterDesign]) {
+    let objects = |all: &[MasterDesign]| {
+        all.iter()
+            .find(|d| d.path == path)
+            .map(|d| {
+                d.objects
+                    .iter()
+                    .map(|o| (o.id, o.kind.clone(), o.bounds))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let (old, new) = (objects(before), objects(after));
+    let known = |all: &[(u32, String, [f32; 4])], id: u32| all.iter().any(|(i, ..)| *i == id);
+    let added = new.iter().find(|(id, ..)| !known(&old, *id));
+    let removed = old.iter().find(|(id, ..)| !known(&new, *id));
+    let moved = new.iter().find(|now| {
+        old.iter()
+            .any(|was| was.0 == now.0 && (&was.1, was.2) != (&now.1, now.2))
+    });
+    let (change, object) = match (added, removed, moved) {
+        (Some(object), Some(_), _) => ("regroup", Some(object)),
+        (Some(object), None, _) => ("add", Some(object)),
+        (None, Some(object), _) => ("remove", Some(object)),
+        (None, None, Some(object)) => ("move", Some(object)),
+        _ => ("edit", None),
+    };
+    let kind = match object.map_or("", |(_, kind, _)| kind.as_str()) {
+        "group" => "group",
+        "table" => "table",
+        "chart" => "chart",
+        "frame" => "frame",
+        "logo" => "picture",
+        "rect" | "ellipse" | "roundRect" | "triangle" => "shape",
+        "title" | "body" | "obj" | "subTitle" | "ftr" | "dt" | "sldNum" => "placeholder",
+        "" => "design",
+        _ => "object",
+    };
+    crate::diagnostics::Event::MasterObject {
+        master_object_kind: kind,
+        change,
+        objects: new.len(),
+    }
+    .record();
+}
+
 impl DeckSession {
     /// The same graph that would be saved, including imported and unused designs.
     pub fn designs(&self) -> Result<Vec<MasterDesign>> {
@@ -496,6 +543,30 @@ impl DeckSession {
     /// Re-resolve inherited geometry, theme and artwork through the ordinary reader.
     /// Nothing becomes visible until the whole transaction can be opened and saved.
     pub fn edit_design(&mut self, path: &str, edit: DesignEdit) -> Result<String> {
+        let mut parts = self.design_parts()?;
+        let before = keep::design::list(&parts)?;
+        let paper = match &edit {
+            DesignEdit::Background(text) => Background::of_design(text),
+            _ => None,
+        };
+        let selected = keep::design::apply(&mut parts, path, edit, self.width)?;
+        let after = keep::design::list(&parts)?;
+        self.install_design(parts)?;
+        if let Some((gradient_kind, stops)) = paper.as_ref().and_then(Background::gradient) {
+            crate::diagnostics::Event::GradientFill {
+                gradient_kind,
+                stops,
+                background: true,
+            }
+            .record();
+        }
+        self.designs_edited = true;
+        report_design(path, &before, &after);
+        Ok(selected)
+    }
+
+    /// The presentation as a file, with the designs that slides follow.
+    fn design_parts(&self) -> Result<crate::Parts> {
         let macro_enabled = self
             .origin
             .as_ref()
@@ -513,10 +584,42 @@ impl DeckSession {
                 keep::design::inherit_background(&mut parts, &page)?;
             }
         }
-        let selected = keep::design::apply(&mut parts, path, edit, self.width)?;
+        Ok(parts)
+    }
+
+    /// The objects of a master or a layout as the only slide of a presentation, where they
+    /// can be moved, grouped and edited like any others.
+    /// [`Self::set_design_sheet`] puts them back.
+    pub fn design_sheet(&self, path: &str) -> Result<Self> {
+        let sheet = keep::design::sheet(&self.design_parts()?, path)?;
+        let deck = crate::from_parts(sheet)?;
+        let (page, _) = Self::read(
+            &deck,
+            &|_| bail!("a design that cannot be edited"),
+            keep::Import::Package,
+        )?;
+        ensure!(
+            page.origin.is_some() && page.slides.len() == 1,
+            "incomplete design"
+        );
+        Ok(page)
+    }
+
+    /// Give a master or a layout the objects of a page that [`Self::design_sheet`] made of
+    /// it. All slides that follow it show them, as one undoable edit.
+    pub fn set_design_sheet(&mut self, path: &str, sheet: &Self) -> Result<()> {
+        ensure!(sheet.slides.len() == 1, "not a design");
+        let mut parts = self.design_parts()?;
+        let before = keep::design::list(&parts)?;
+        let page = keep::assemble(sheet)?;
+        if !keep::design::from_sheet(&mut parts, path, &page)? {
+            return Ok(());
+        }
+        let after = keep::design::list(&parts)?;
         self.install_design(parts)?;
         self.designs_edited = true;
-        Ok(selected)
+        report_design(path, &before, &after);
+        Ok(())
     }
 
     // Both master edits and theme changes rebuild the package. Preserve the
@@ -538,18 +641,40 @@ impl DeckSession {
                 && fresh.estimate_snapshot_bytes() <= MAX_UNDO_BYTES,
             "design exceeds undo limit"
         );
+        let pages: HashMap<u64, u64> = fresh
+            .slides
+            .iter()
+            .zip(&self.slides)
+            .map(|(slide, old)| (slide.id, old.id))
+            .collect();
+        let mut next_id = self.next_id.max(fresh.next_id);
         for (slide, old) in fresh.slides.iter_mut().zip(&self.slides) {
             slide.id = old.id;
             slide.opened = old.opened;
-            for (el, prev) in slide.elements.iter_mut().zip(&old.elements) {
-                el.id = prev.id;
+            let mut ids = HashMap::with_capacity(slide.elements.len());
+            for (i, el) in slide.elements.iter_mut().enumerate() {
+                let id = old.elements.get(i).map_or(next_id, |prev| prev.id);
+                next_id = next_id.max(id.saturating_add(1));
+                ids.insert(std::mem::replace(&mut el.id, id), id);
+            }
+            // Effects, their triggers and zooms go on to name the same objects,
+            // and zooms the same slides.
+            slide.motion.remap(&ids);
+            for zoom in &mut slide.motion.zooms {
+                if let Some(id) = pages.get(&zoom.destination) {
+                    zoom.destination = *id;
+                }
             }
             slide.paint_order.clone_from(&old.paint_order);
             slide.fit_paint_order();
             slide.resolve_connections();
         }
+        if let Some(parts) = fresh.origin.as_ref().and_then(crate::Deck::parts) {
+            // Links between slides, too.
+            keep::read_links(parts, &mut fresh.slides)?;
+        }
         self.push_undo();
-        self.next_id = self.next_id.max(fresh.next_id);
+        self.next_id = next_id;
         self.slides = fresh.slides;
         self.origin = fresh.origin;
         self.group_origins = fresh.group_origins;

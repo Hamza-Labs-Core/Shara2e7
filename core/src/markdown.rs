@@ -1615,6 +1615,20 @@ pub fn write_markdown_deck(session: &DeckSession) -> Result<Vec<u8>> {
                     }
                     sections.push(tbl);
                 }
+                ElementKind::SmartArt(art) => {
+                    let lines: Vec<_> = art
+                        .nodes()
+                        .iter()
+                        .filter(|node| !node.text.trim().is_empty())
+                        .map(|node| {
+                            let text = escape_markdown_text(&node.text.replace('\n', " "), false);
+                            format!("{}- {text}", "  ".repeat(node.level))
+                        })
+                        .collect();
+                    if !lines.is_empty() {
+                        sections.push(lines.join("\n"));
+                    }
+                }
                 ElementKind::Image { .. } | ElementKind::Kept { .. } => {}
             }
         }

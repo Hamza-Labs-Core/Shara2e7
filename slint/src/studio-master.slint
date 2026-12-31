@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: MPL-2.0
+// The canvas of the Master View: a master or a layout as a page of its own,
+// with its objects, and what the chosen one is made of.
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Tokens, EditIcons } from "@maktab-kit/kit.slint";
+import { Strip } from "editor-controls.slint";
+import { SlideIcons } from "icons.slint";
+import { Letters } from "letters.slint";
+import { Studio, StudioLabel, StudioText, StudioRule, StudioTool, StudioButton, StudioField, StudioPress, StudioSegments, FocusPicker } from "studio.slint";
+
+/// An object, with its box as parts of the page.
+export struct MasterObject { name: string, left: float, top: float, w: float, h: float, chosen: bool, grouped: bool }
+
+export global MasterStudio {
+    in-out property <bool> open;
+    in property <image> picture;
+    in property <float> page-width: 960;
+    in property <float> page-height: 540;
+    in property <[string]> designs;
+    in property <int> design;
+    in property <[MasterObject]> objects;
+    /// The box around the chosen objects, as parts of the page.
+    in property <bool> any;
+    in property <float> left;
+    in property <float> top;
+    in property <float> wide;
+    in property <float> high;
+    in property <bool> can-group;
+    in property <bool> can-ungroup;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    /// What the chosen object is, when it is alone.
+    in property <bool> chart;
+    in property <bool> writable;
+    in property <string> words;
+    in property <string> fill;
+    in property <[[string]]> cells;
+    in property <string> status;
+    /// Goes up each time the values above are read again.
+    in property <int> revision;
+    /// Goes up when the keyboard belongs on the canvas again.
+    in-out property <int> focus-canvas;
+    callback begin(int);
+    callback close();
+    /// An object of the list, or -1 for none, and whether it joins the others.
+    callback pick(int, bool);
+    callback pick-all();
+    callback fit(float, float, float, float);
+    callback nudge(float, float);
+    /// "text", "rect", "round", "ellipse", "diamond", "table", "group",
+    /// "ungroup", "front", "back", "delete", "undo" and "redo".
+    callback action(string);
+    /// What was typed, as one step to undo: whether there are new words and the
+    /// words, whether there is a new fill and the fill, and the row (or -1), the
+    /// column and the text of a table cell. False when it is not possible.
+    callback apply(bool, string, bool, string, int, int, string) -> bool;
+    /// The background: 0 one colour, 1 linear and 2 radial, where a radial one
+    /// begins, and both colours.
+    callback backdrop(int, int, string, string);
+}
+
+export component MasterPanel inherits FocusScope {
+    /// A new chart, or the chosen one.
+    callback edit-chart(bool);
+    /// The background to apply.
+    private property <int> way;
+    private property <int> focus-at;
+    // A table cell with letters that are not applied yet.
+    private property <int> cell-row: -1;
+    private property <int> cell-column;
+    private property <string> cell-text;
+    /// Apply all that was typed and not entered, before the choice changes.
+    /// What is not possible stays in its field, and the answer is false.
+    function commit() -> bool {
+        let row = root.cell-row;
+        let writes = MasterStudio.writable && words.text != MasterStudio.words;
+        let paints = MasterStudio.writable && fill.text != MasterStudio.fill;
+        if !writes && !paints && row < 0 { return true; }
+        if !MasterStudio.apply(writes, words.text, paints, fill.text, row, root.cell-column, root.cell-text) { return false; }
+        root.cell-row = -1;
+        words.text = MasterStudio.words;
+        fill.text = MasterStudio.fill;
+        return true;
+    }
+    /// Leave out what was typed in a table cell and is not applied.
+    function forget() {
+        root.cell-row = -1;
+        root.cell-column = 0;
+        root.cell-text = "";
+    }
+    private property <bool> opened: MasterStudio.open;
+    changed opened => { if !root.opened { root.forget(); } }
+    function act(what: string) {
+        if root.commit() { MasterStudio.action(what); }
+    }
+    private property <int> wanted: MasterStudio.focus-canvas;
+    /// Letters have an undo of their own.
+    private property <bool> typing: words.has-focus || fill.has-focus || root.cell-row >= 0;
+    changed wanted => { page-keys.focus(); }
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { root.forget(); MasterStudio.close(); return accept; }
+        if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && !root.typing {
+            let key = Letters.key(e.text);
+            if key == "z" { root.act(e.modifiers.shift ? "redo" : "undo"); return accept; }
+            if key == "y" { root.act("redo"); return accept; }
+        }
+        if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && page-keys.has-focus { done.take-focus(); return accept; }
+        if e.text == Key.Tab && !e.modifiers.shift && done.focused { page-keys.focus(); return accept; }
+        return reject;
+    }
+    Rectangle { background: Tokens.scrim; TouchArea {} }
+    Rectangle {
+        width: min(1080px, parent.width - 16px);
+        height: min(680px, parent.height - 16px);
+        background: Studio.panel;
+        border-radius: Studio.radius;
+        border-width: 1px;
+        border-color: Studio.edge;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            Strip {
+                height: 32px;
+                gap: 3px;
+                designs := ComboBox {
+                    // The list and an undo choose a design too.
+                    property <int> design: MasterStudio.design;
+                    changed design => { self.current-index = self.design; }
+                    width: 260px;
+                    height: 32px;
+                    model: MasterStudio.designs;
+                    current-index: MasterStudio.design;
+                    accessible-label: Tokens.rtl ? "الشريحة الرئيسية أو التخطيط" : "Master or layout";
+                    selected(value) => {
+                        let to = self.current-index;
+                        if root.commit() { MasterStudio.begin(to); }
+                        // It can still be the one before.
+                        self.current-index = MasterStudio.design;
+                        self.current-value = MasterStudio.designs[MasterStudio.design];
+                    }
+                }
+                Rectangle { width: 6px; height: 1px; }
+                StudioTool { icon: "M3 4 H17 V16 H3 Z M7 8 H13 M10 8 V13"; name: Tokens.rtl ? "إدراج مربع نص" : "Insert text box"; trigger => { root.act("text"); } }
+                StudioTool { icon: "M3 5 H17 V15 H3 Z"; name: Tokens.rtl ? "إدراج مستطيل" : "Insert rectangle"; trigger => { root.act("rect"); } }
+                StudioTool { icon: "M6 5 H14 A3 3 0 0 1 17 8 V12 A3 3 0 0 1 14 15 H6 A3 3 0 0 1 3 12 V8 A3 3 0 0 1 6 5 Z"; name: Tokens.rtl ? "إدراج مستطيل مستدير" : "Insert rounded rectangle"; trigger => { root.act("round"); } }
+                StudioTool { icon: "M10 4 A7 6 0 1 0 10 16 A7 6 0 1 0 10 4 Z"; name: Tokens.rtl ? "إدراج شكل بيضاوي" : "Insert ellipse"; trigger => { root.act("ellipse"); } }
+                StudioTool { icon: "M10 3 L17 10 L10 17 L3 10 Z"; name: Tokens.rtl ? "إدراج معيّن" : "Insert diamond"; trigger => { root.act("diamond"); } }
+                StudioTool { icon: "M3 4 H17 V16 H3 Z M3 8 H17 M3 12 H17 M10 4 V16"; name: Tokens.rtl ? "إدراج جدول" : "Insert table"; trigger => { root.act("table"); } }
+                StudioTool { icon: SlideIcons.chart.path; name: Tokens.rtl ? "إدراج مخطط بياني" : "Insert chart"; trigger => { if root.commit() { root.edit-chart(true); } } }
+                Rectangle { width: 1px; height: 14px; background: Studio.line; }
+                StudioTool { icon: SlideIcons.group.path; enabled: MasterStudio.can-group; name: Tokens.rtl ? "تجميع" : "Group"; trigger => { root.act("group"); } }
+                StudioTool { icon: SlideIcons.ungroup.path; enabled: MasterStudio.can-ungroup; name: Tokens.rtl ? "فك التجميع" : "Ungroup"; trigger => { root.act("ungroup"); } }
+                StudioTool { icon: SlideIcons.bring-front.path; enabled: MasterStudio.any; name: Tokens.rtl ? "إحضار إلى المقدمة" : "Bring to front"; trigger => { root.act("front"); } }
+                StudioTool { icon: SlideIcons.send-back.path; enabled: MasterStudio.any; name: Tokens.rtl ? "إرسال إلى الخلفية" : "Send to back"; trigger => { root.act("back"); } }
+                StudioTool { icon: EditIcons.delete.path; destructive: true; enabled: MasterStudio.any; name: Tokens.rtl ? "حذف" : "Delete"; trigger => { root.act("delete"); } }
+                Rectangle { width: 1px; height: 14px; background: Studio.line; }
+                StudioTool { icon: "M7.5 4 L4 7.5 L7.5 11 M4 7.5 H12 A4 4 0 0 1 12 15.5 H8"; enabled: MasterStudio.can-undo; name: Tokens.rtl ? "تراجع" : "Undo"; trigger => { root.act("undo"); } }
+                StudioTool { icon: "M12.5 4 L16 7.5 L12.5 11 M16 7.5 H8 A4 4 0 0 0 8 15.5 H12"; enabled: MasterStudio.can-redo; name: Tokens.rtl ? "إعادة" : "Redo"; trigger => { root.act("redo"); } }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                stage := Rectangle {
+                    x: Tokens.rtl ? 252px : 0px;
+                    width: parent.width - 252px;
+                    height: 100%;
+                    background: Studio.canvas;
+                    border-radius: Studio.radius;
+                    border-width: 1px;
+                    border-color: Studio.line;
+                    clip: true;
+                    TouchArea { clicked => { if root.commit() { page-keys.focus(); MasterStudio.pick(-1, false); } } }
+                    page := Rectangle {
+                        width: min(parent.width - 32px, (parent.height - 32px) * MasterStudio.page-width / max(1, MasterStudio.page-height));
+                        height: self.width * MasterStudio.page-height / max(1, MasterStudio.page-width);
+                        background: #ffffff;
+                        // How far the pointer took the chosen objects, and how
+                        // much wider and higher it made their box.
+                        property <length> dx;
+                        property <length> dy;
+                        property <length> dw;
+                        property <length> dh;
+                        // Whether the pointer took hold of an object.
+                        property <bool> held;
+                        function drop() {
+                            // What was typed comes first, for a move fills the fields again.
+                            if (self.dx != 0px || self.dy != 0px || self.dw != 0px || self.dh != 0px) && root.commit() {
+                                let left = MasterStudio.left + self.dx / self.width;
+                                let top = MasterStudio.top + self.dy / self.height;
+                                let wide = max(0.004, MasterStudio.wide + self.dw / self.width);
+                                let high = max(0.004, MasterStudio.high + self.dh / self.height);
+                                MasterStudio.fit(left, top, wide, high);
+                            }
+                            self.clear();
+                        }
+                        function clear() { self.dx = 0px; self.dy = 0px; self.dw = 0px; self.dh = 0px; }
+                        page-keys := FocusScope {
+                            init => { self.focus(); }
+                            focus-on-click: false;
+                            accessible-role: groupbox;
+                            accessible-label: Tokens.rtl ? "لوحة التصميم" : "Design canvas";
+                            key-pressed(e) => {
+                                let step = e.modifiers.shift ? 10 : 1;
+                                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                                    if MasterStudio.any && root.commit() { MasterStudio.nudge(e.text == Key.LeftArrow ? -step : step, 0); }
+                                    return accept;
+                                }
+                                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                                    if MasterStudio.any && root.commit() { MasterStudio.nudge(0, e.text == Key.UpArrow ? -step : step); }
+                                    return accept;
+                                }
+                                if e.text == Key.Delete || e.text == Key.Backspace {
+                                    if MasterStudio.any { root.act("delete"); }
+                                    return accept;
+                                }
+                                if e.modifiers.control || e.modifiers.meta {
+                                    let key = Letters.key(e.text);
+                                    if key == "a" { if root.commit() { MasterStudio.pick-all(); } return accept; }
+                                    if key == "g" {
+                                        if e.modifiers.shift { if MasterStudio.can-ungroup { root.act("ungroup"); } }
+                                        else if MasterStudio.can-group { root.act("group"); }
+                                        return accept;
+                                    }
+                                }
+                                return reject;
+                            }
+                        }
+                        Image { width: 100%; height: 100%; source: MasterStudio.picture; image-fit: ImageFit.fill; accessible-role: none; }
+                        TouchArea { clicked => { if root.commit() { page-keys.focus(); MasterStudio.pick(-1, false); } } }
+                        for one[i] in MasterStudio.objects: Rectangle {
+                            x: one.left * page.width;
+                            y: one.top * page.height;
+                            width: max(4px, one.w * page.width);
+                            height: max(4px, one.h * page.height);
+                            border-width: one.chosen || hit.has-hover ? 1px : 0px;
+                            border-color: Studio.accent.with-alpha(one.chosen ? 1 : 0.6);
+                            hit := TouchArea {
+                                mouse-cursor: MouseCursor.move;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        page.clear();
+                                        page.held = root.commit();
+                                        if page.held {
+                                            page-keys.focus();
+                                            MasterStudio.pick(i, e.modifiers.shift || e.modifiers.control || e.modifiers.meta);
+                                        }
+                                    }
+                                    if e.kind == PointerEventKind.up { page.drop(); }
+                                    if e.kind == PointerEventKind.cancel { page.clear(); }
+                                }
+                                moved => {
+                                    if self.pressed && page.held && MasterStudio.any {
+                                        page.dx = self.mouse-x - self.pressed-x;
+                                        page.dy = self.mouse-y - self.pressed-y;
+                                    }
+                                }
+                            }
+                        }
+                        frame := Rectangle {
+                            visible: MasterStudio.any;
+                            x: MasterStudio.left * parent.width + page.dx;
+                            y: MasterStudio.top * parent.height + page.dy;
+                            width: MasterStudio.wide * parent.width + page.dw;
+                            height: MasterStudio.high * parent.height + page.dh;
+                            border-width: 1px;
+                            border-color: Studio.accent;
+                            // Which sides a handle pulls: -1 the left or top
+                            // one, 1 the right or bottom one.
+                            for grip in [
+                                { across: -1, down: -1 }, { across: 0, down: -1 }, { across: 1, down: -1 },
+                                { across: -1, down: 0 }, { across: 1, down: 0 },
+                                { across: -1, down: 1 }, { across: 0, down: 1 }, { across: 1, down: 1 },
+                            ]: Rectangle {
+                                x: (grip.across + 1) / 2 * parent.width - 4px;
+                                y: (grip.down + 1) / 2 * parent.height - 4px;
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 2px;
+                                border-width: 1px;
+                                border-color: Studio.accent;
+                                background: #ffffff;
+                                pull := TouchArea {
+                                    x: -3px;
+                                    y: -3px;
+                                    width: 14px;
+                                    height: 14px;
+                                    mouse-cursor: grip.across == 0 ? MouseCursor.ns-resize : grip.down == 0 ? MouseCursor.ew-resize
+                                        : grip.across == grip.down ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
+                                    // The handle moves with the frame, so what counts
+                                    // is how far the pointer is from where it took hold.
+                                    moved => {
+                                        if self.pressed {
+                                            let far-x = self.mouse-x - self.pressed-x;
+                                            let far-y = self.mouse-y - self.pressed-y;
+                                            if grip.across < 0 { page.dx += far-x; page.dw -= far-x; }
+                                            if grip.across > 0 { page.dw += far-x; }
+                                            if grip.down < 0 { page.dy += far-y; page.dh -= far-y; }
+                                            if grip.down > 0 { page.dh += far-y; }
+                                        }
+                                    }
+                                    pointer-event(e) => {
+                                        if e.kind == PointerEventKind.up { page.drop(); }
+                                        if e.kind == PointerEventKind.cancel { page.clear(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    x: Tokens.rtl ? 0px : parent.width - 240px;
+                    width: 240px;
+                    height: 100%;
+                    spacing: 8px;
+                    StudioLabel { label: Tokens.rtl ? "العناصر" : "Objects"; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 90px;
+                        background: Studio.well;
+                        border-radius: Studio.radius;
+                        border-width: 1px;
+                        border-color: Studio.line;
+                        list := ScrollView {
+                            x: 2px;
+                            y: 2px;
+                            width: parent.width - 4px;
+                            height: parent.height - 4px;
+                            content-width: self.visible-width;
+                            content-height: MasterStudio.objects.length * 28px;
+                            for one[i] in MasterStudio.objects: StudioPress {
+                                y: i * 28px;
+                                width: list.visible-width;
+                                height: 28px;
+                                name: one.name;
+                                choice: true;
+                                active: one.chosen;
+                                border-width: 0px;
+                                background: one.chosen ? Studio.chosen-tint : self.hot ? Studio.hover : transparent;
+                                trigger => { if root.commit() { MasterStudio.pick(-1, false); MasterStudio.pick(i, false); } }
+                                StudioText {
+                                    x: 8px;
+                                    width: parent.width - 16px;
+                                    height: 100%;
+                                    text: one.name;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+                            }
+                        }
+                        if MasterStudio.objects.length == 0: StudioText {
+                            text: Tokens.rtl ? "لا توجد عناصر" : "No objects";
+                            color: Studio.label;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    StudioRule {}
+                    if !MasterStudio.any: StudioLabel { label: Tokens.rtl ? "الخلفية" : "Background"; }
+                    if !MasterStudio.any: StudioSegments {
+                        names: Tokens.rtl ? ["لون", "خطي", "شعاعي"] : ["Color", "Linear", "Radial"];
+                        current: root.way;
+                        chosen(way) => { root.way = way; }
+                    }
+                    if !MasterStudio.any && root.way == 2: FocusPicker {
+                        current: root.focus-at;
+                        chosen(at) => { root.focus-at = at; }
+                    }
+                    if !MasterStudio.any: VerticalLayout {
+                        spacing: 8px;
+                        start := StudioField { side: left; text: "FFFFFF"; name: Tokens.rtl ? "اللون الأول" : "First color"; }
+                        end := StudioField { side: left; text: "DCE6F5"; enabled: root.way > 0; name: Tokens.rtl ? "اللون الثاني" : "Second color"; }
+                        StudioButton {
+                            width: 240px;
+                            name: Tokens.rtl ? "تطبيق الخلفية" : "Apply background";
+                            trigger => { MasterStudio.backdrop(root.way, root.focus-at, start.text, end.text); }
+                        }
+                    }
+                    if MasterStudio.writable: StudioLabel { label: Tokens.rtl ? "النص" : "Text"; }
+                    words := StudioField {
+                        visible: MasterStudio.writable;
+                        enabled: MasterStudio.writable;
+                        height: MasterStudio.writable ? 28px : 0px;
+                        name: Tokens.rtl ? "نص العنصر" : "Object text";
+                        text: MasterStudio.words;
+                        property <int> revision: MasterStudio.revision;
+                        changed revision => { self.text = MasterStudio.words; }
+                        accepted => { root.commit(); }
+                    }
+                    if MasterStudio.writable: StudioLabel { label: Tokens.rtl ? "لون التعبئة (RRGGBB)" : "Fill color (RRGGBB)"; }
+                    fill := StudioField {
+                        visible: MasterStudio.writable;
+                        enabled: MasterStudio.writable;
+                        height: MasterStudio.writable ? 28px : 0px;
+                        name: Tokens.rtl ? "لون التعبئة" : "Fill color";
+                        text: MasterStudio.fill;
+                        side: left;
+                        property <int> revision: MasterStudio.revision;
+                        changed revision => { self.text = MasterStudio.fill; }
+                        accepted => { root.commit(); }
+                    }
+                    if MasterStudio.chart: StudioButton {
+                        width: 240px;
+                        name: Tokens.rtl ? "تعديل بيانات المخطط" : "Edit Chart Data";
+                        trigger => { if root.commit() { root.edit-chart(false); } }
+                    }
+                    if MasterStudio.cells.length > 0: StudioLabel { label: Tokens.rtl ? "خلايا الجدول" : "Table cells"; }
+                    if MasterStudio.cells.length > 0: ScrollView {
+                        height: 150px;
+                        content-width: max(self.visible-width, MasterStudio.cells[0].length * 78px);
+                        content-height: MasterStudio.cells.length * 31px;
+                        for line[r] in MasterStudio.cells: Rectangle {
+                            y: r * 31px;
+                            width: parent.width;
+                            height: 28px;
+                            for cell[c] in line: StudioField {
+                                x: (Tokens.rtl ? line.length - 1 - c : c) * 78px;
+                                width: 75px;
+                                name: Tokens.rtl ? "الصف " + (r + 1) + "، العمود " + (c + 1) : "Row " + (r + 1) + ", column " + (c + 1);
+                                text: cell;
+                                property <int> revision: MasterStudio.revision;
+                                // Letters that came while another cell was applied stay.
+                                changed revision => { self.text = (root.cell-row == r && root.cell-column == c) ? root.cell-text : cell; }
+                                edited(text) => {
+                                    // One cell at a time: another one with letters that
+                                    // cannot be applied yet is not given up for this one.
+                                    if root.cell-row >= 0 && (root.cell-row != r || root.cell-column != c) && !root.commit() {
+                                        self.text = cell;
+                                        return;
+                                    }
+                                    root.cell-row = r;
+                                    root.cell-column = c;
+                                    root.cell-text = text;
+                                }
+                                accepted => { root.commit(); }
+                                changed has-focus => {
+                                    if !self.has-focus && root.cell-row == r && root.cell-column == c { root.commit(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Strip {
+                height: 28px;
+                gap: 8px;
+                distribute: true;
+                StudioText {
+                    height: 28px;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    text: MasterStudio.status != "" ? MasterStudio.status
+                        : Tokens.rtl ? "اضغط Enter لتطبيق النص. تظهر التغييرات على كل الشرائح التي تستخدم التصميم." : "Press Enter to apply text. Changes show on every slide that uses the design.";
+                    overflow: elide;
+                    accessible-live-region: polite;
+                }
+                done := StudioButton { primary: true; name: Tokens.rtl ? "تم" : "Done"; trigger => { if root.commit() { MasterStudio.close(); } } }
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ClipView, MediaForm, MediaLayer, MediaBar } from "media.slint";
-import { ShowView, ShowSurface } from "show.slint";
+import { ShowView, ShowSurface, DisplayPicker } from "show.slint";
 import { AppearancePanel, EffectsPanel } from "appearance.slint";
 import { TitleBar } from "editor-caption.slint";
 import { Palette as WidgetPalette } from "std-widgets.slint";
@@ -18,6 +18,10 @@ import {
 } from "@maktab-kit/kit.slint";
 import { SlideIcons } from "icons.slint";
 import { FindBar } from "editor-find.slint";
+import { Studio, StudioLabel, StudioText, StudioRule, StudioPress, StudioIcon, StudioTool, StudioChip, StudioSegments, StudioButton, StudioField, DirectionPad, MaskPicker } from "studio.slint";
+import { DiagramStudio, DiagramPanel } from "studio-diagram.slint";
+import { ChartSeries, ChartPanel } from "studio-chart.slint";
+import { MasterStudio, MasterPanel } from "studio-master.slint";
 import { Ruler, GuideLine, Measure } from "guides.slint";
 import { Letters, ListFormat } from "letters.slint";
 import { ListMenu } from "lists.slint";
@@ -121,7 +125,7 @@ export struct Selection {
     active: bool, shape: bool, writable: bool, flat-preview: bool, wordart-ready: bool,
     // A table, and its chosen cells: which, how many, whether they are one
     // cell, a row, a column or all of it (0 to 3), and their box in it.
-    chart: bool, table: bool, cell: string, cells: int, cells-are: int,
+    chart: bool, smart-art: bool, table: bool, cell: string, cells: int, cells-are: int,
     accent-one: color, accent-two: color, accent-three: color,
     table-accent: int, header-row: bool, total-row: bool, first-column: bool, last-column: bool, band-rows: bool, band-columns: bool,
     cells-left: float, cells-top: float, cells-w: float, cells-h: float,
@@ -166,6 +170,8 @@ export struct Selection {
     // The first one is of another width, height, or either than the others.
     same-width: bool, same-height: bool, same-size: bool,
     brightness: float, contrast: float, saturation: float, transparency: float, border-width: float,
+    // Which of the crop shapes it has, or -1 for another one.
+    mask: int,
     oval: bool, grayscale: bool, sepia: bool, clear-background: bool,
     picture: bool, library-icon: bool, locked: bool, picture-key: string,
     crop-left: float, crop-top: float, crop-right: float, crop-bottom: float,
@@ -403,6 +409,8 @@ export component EditorWindow inherits Window {
     /// The typed path is for a picture. 1: a new one, 2: in place of the selected one.
     in-out property <int> picking;
     callback adjust-picture(PictureAction);
+    /// Cut the picture to one of the shapes of the crop shape list.
+    callback crop-to-shape(int);
     callback pick-picture(bool);
     callback picture-chosen(string, bool, bool);
     callback use-picture(string, bool) -> bool;
@@ -1022,7 +1030,7 @@ export component EditorWindow inherits Window {
     in property <image> preview;
     in property <int> following: -1;
     callback show-step(int, bool);
-    changed presenting => { SuiteKeys.showing = root.presenting; inline-open = false; cropping = false; keys.focus(); }
+    changed presenting => { SuiteKeys.showing = root.presenting; if root.presenting { root.list-displays(); } inline-open = false; cropping = false; keys.focus(); }
     in property <int> completed;
     callback draft(Geometry, string) -> int;
     callback finish(int);
@@ -1115,6 +1123,14 @@ export component EditorWindow inherits Window {
     in property <bool> paused;
     in property <string> slide-time;
     callback load-show();
+    /// The displays that can show the slides to the audience, and the chosen
+    /// one. The first is "Automatic".
+    in property <[string]> audience-displays;
+    in property <int> audience-display;
+    /// The chosen display is gone, so the show is on another one.
+    in property <bool> audience-fallback;
+    callback list-displays();
+    callback choose-display(int);
     callback load-custom(int);
     callback edit-custom(string) -> bool;
     in-out property <int> custom-index;
@@ -1157,10 +1173,14 @@ export component EditorWindow inherits Window {
     in property <[string]> zoom-members;
     in-out property <int> zoom-member;
     in-out property <int> transition-kind;
+    /// How many directions that one has. Only covering has the corners.
+    private property <int> transition-ways: root.transition-kind >= 9 ? 8 : root.transition-kind == 0 || root.transition-kind == 1 || root.transition-kind == 5 || root.transition-kind == 6 ? 1 : 4;
     in-out property <int> transition-direction;
     in-out property <int> transition-speed;
     in-out property <int> effect-kind;
     in-out property <int> effect-phase;
+    /// The side it comes from or goes to: left, right, top, bottom.
+    in-out property <int> effect-direction;
     in-out property <int> effect-start;
     in-out property <int> effect-index;
     in property <int> effect-count;
@@ -1299,11 +1319,18 @@ export component EditorWindow inherits Window {
     in-out property <bool> chart-labels;
     in-out property <bool> chart-stacked;
     in property <[[string]]> chart-rows;
+    in property <[ChartSeries]> chart-series;
+    in property <[bool]> chart-totals;
+    in-out property <bool> chart-connectors;
+    in-out property <string> chart-second-title;
     in property <image> chart-preview;
     in property <string> chart-status;
     in property <bool> chart-valid;
     callback load-chart(bool) -> bool;
     callback chart-change(int, int, string);
+    /// "kind", "axis" and "total" with their new value, and "add-series",
+    /// "add-row", "drop-series" and "drop-row".
+    callback chart-set(string, int, int);
     callback apply-chart() -> bool;
     public function open-chart(new-chart: bool) {
         if root.locked || root.modal || root.presenting { return; }
@@ -1315,9 +1342,18 @@ export component EditorWindow inherits Window {
     function finish-chart(commit: bool) {
         if !commit || (root.chart-valid && root.apply-chart()) {
             root.chart-open = false;
-            keys.focus();
+            if MasterStudio.open { MasterStudio.focus-canvas += 1; } else { keys.focus(); }
         }
     }
+    private property <bool> masters-shown: MasterStudio.open;
+    changed masters-shown => { if !root.masters-shown { keys.focus(); } }
+    public function open-diagram(fresh: bool) {
+        if root.locked || root.modal || root.presenting { return; }
+        root.leave-text();
+        if root.flush() { DiagramStudio.begin(fresh); }
+    }
+    private property <bool> diagram-shown: DiagramStudio.open;
+    changed diagram-shown => { if !root.diagram-shown { keys.focus(); } }
     private property <bool> reviewing;
     in-out property <bool> review-order;
     in-out property <[string]> review-rows;
@@ -1343,7 +1379,7 @@ export component EditorWindow inherits Window {
         review-mode.take-focus();
     }
     function close-review() { root.reviewing = false; keys.focus(); }
-    out property <bool> modal: root.deck-dialog > 0 || root.special-mode != 0 || root.motion-open || root.media-open || root.chart-open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
+    out property <bool> modal: root.deck-dialog > 0 || root.special-mode != 0 || root.motion-open || root.media-open || root.chart-open || DiagramStudio.open || MasterStudio.open || root.pictures-open || root.reviewing || recovered.open || writing || confirm-close || update-asking || asking || losing != "" || save-warning != "" || colouring != "" || RecentFiles.missing != "" || PrintState.open;
     /// What the colour dialog is for: "ink", "highlight", "fill", "stroke" or
     /// "background". Empty while it is closed.
     out property <string> colouring;
@@ -2052,6 +2088,7 @@ export component EditorWindow inherits Window {
             keys.focus();
         }
         else if id == 240 || id == 241 { root.open-chart(id == 240); }
+        else if id == 246 || id == 247 { root.open-diagram(id == 246); }
         else if id == 911 { root.format(Command.copy-formatting); }
         else if id == 912 { root.format(Command.paste-formatting); }
         else if id == 913 { root.format(root.painting ? Command.stop-painter : Command.format-painter); }
@@ -2310,6 +2347,7 @@ export component EditorWindow inherits Window {
                 if e.text == Key.Return && e.modifiers.control { root.finish-chart(true); return accept; }
                 return reject;
             }
+            if (DiagramStudio.open || MasterStudio.open) && !root.update-installing { return reject; }
             if ReadyShapes.mode != "" {
                 // Let the editor route history shortcuts even with a shape handle active.
                 if (e.modifiers.control || e.modifiers.meta) && (Letters.key(e.text) == "z" || Letters.key(e.text) == "y") { return reject; }
@@ -2490,7 +2528,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.PageUp || e.text == Key.UpArrow { root.show-step(-1, false); }
                     return accept;
                 }
-                if root.deck-dialog > 0 || root.special-mode != 0 || root.chart-open || root.motion-open || root.media-open { return reject; }
+                if root.deck-dialog > 0 || root.special-mode != 0 || root.chart-open || DiagramStudio.open || MasterStudio.open || root.motion-open || root.media-open { return reject; }
                 if !root.modal && root.clip-selected && keys.has-focus && !e.modifiers.control && !e.modifiers.meta && !e.modifiers.alt {
                     if e.text == Key.Escape && root.clip-view.active { root.media-event("stop",0,0); return accept; }
                     if root.media-event(Letters.key(e.text),0,0) { return accept; }
@@ -2624,7 +2662,7 @@ export component EditorWindow inherits Window {
                     return accept;
                 }
                 if e.text == Key.F12 { root.save(false); return accept; }
-                if e.text == Key.F5 && e.modifiers.control && !root.locked { root.load-show(); setup.show(); return accept; }
+                if e.text == Key.F5 && e.modifiers.control && !root.locked { root.load-show(); root.list-displays(); setup.show(); return accept; }
                 if e.text == Key.F5 { root.present(e.modifiers.shift); return accept; }
                 // As in PowerPoint.
                 if e.text == Key.F9 && !e.modifiers.control && !e.modifiers.meta && (e.modifiers.alt || e.modifiers.shift) {
@@ -2761,7 +2799,7 @@ export component EditorWindow inherits Window {
                     Tool { label: root.ui-rtl ? "بدء العرض" : "Present"; primary: true; size: 14px; enabled: !root.update-installing; trigger => { if !root.update-installing { root.present(false); } } }
                     IconButton { size: 32px; icon: SlideIcons.new-slide; text: root.ui-rtl ? "شريحة جديدة" : "New slide"; enabled: !root.locked; clicked => { root.run(Command.blank); } }
                     Tool { label: root.ui-rtl ? "إعداد العرض" : "Set up show"; enabled: !root.locked;
-                        trigger => { root.load-show(); setup.show(); }
+                        trigger => { root.load-show(); root.list-displays(); setup.show(); }
                     }
                     IconButton {
                         icon: SlideIcons.text-bottom;
@@ -2912,7 +2950,7 @@ export component EditorWindow inherits Window {
                         }
                     }
                     setup := PopupWindow {
-                        x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 468px;
+                        x: root.ui-rtl ? root.width - self.width - 8px : 8px; y: 42px; width: 410px; height: 530px;
                         Rectangle { background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-control; }
                         PopupKeys {
                             close => { setup.close(); }
@@ -2923,6 +2961,8 @@ export component EditorWindow inherits Window {
                                 CheckBox { text: root.ui-rtl ? "استخدام التوقيتات" : "Use timings"; checked: !root.options.manual; toggled => { root.options.manual = !self.checked; } }
                                 CheckBox { text: root.ui-rtl ? "بدون سرد" : "Without narration"; checked: root.options.no-narration; toggled => { root.options.no-narration = self.checked; } }
                                 CheckBox { text: root.ui-rtl ? "بدون حركات" : "Without animation"; checked: root.options.no-animation; toggled => { root.options.no-animation = self.checked; } }
+                                Caption { text: root.ui-rtl ? "شاشة الجمهور" : "Audience display"; }
+                                DisplayPicker { names: root.audience-displays; current: root.audience-display; chosen(at) => { root.choose-display(at); } }
                                 Caption { text: root.ui-rtl ? "ثواني الشريحة الحالية (فارغ لليدوي)" : "Current slide seconds (blank for manual)"; }
                                 LineEdit { accessible-label: root.ui-rtl ? "الثواني" : "Seconds"; text: root.options.seconds; edited(value) => { root.options.seconds = value; } }
                                 Caption { text: root.ui-rtl ? "الشرائح (فارغ للكل، 2-5 أو ‎#0 لعرض مخصص)" : "Slides (blank for all, 2-5 or custom show #0)"; }
@@ -3013,6 +3053,7 @@ export component EditorWindow inherits Window {
                                     Tool { label: root.ui-rtl ? "تخطيط جديد" : "New layout"; enabled: true; trigger => { root.design-action("layout", 0); } }
                                     Tool { label: root.ui-rtl ? "نسخة معكوسة للعربية" : "Mirror for RTL"; enabled: !root.design-fields.master; trigger => { root.design-action("mirror", 0); } }
                                     Tool { label: root.ui-rtl ? "تطبيق على الشريحة" : "Apply to slide"; enabled: !root.design-fields.master; trigger => { root.design-action("apply", 0); } }
+                                    Tool { primary: true; label: root.ui-rtl ? "تعديل على اللوحة" : "Edit on canvas"; enabled: !root.locked; trigger => { master-view.close(); MasterStudio.begin(root.design-fields.design); } }
                                 }
                                 Caption { text: root.ui-rtl ? "عنصر نائب أو رسم · اختر عنصرًا لتعديل خصائصه" : "Placeholder or artwork · Select an object to edit its properties"; }
                                 HorizontalLayout { spacing: 6px;
@@ -3172,7 +3213,9 @@ export component EditorWindow inherits Window {
                     shape-button := IconButton { icon: InsertIcons.shape; text: root.ui-rtl ? "شكل" : "Shape"; enabled: !root.locked; clicked => { if !root.locked { shapes.show(); } } }
                     IconButton { icon: InsertIcons.table; text: root.ui-rtl ? "جدول" : "Table"; enabled: !root.locked; clicked => { root.run(Command.table); } }
                     IconButton { icon: InsertIcons.image; text: root.ui-rtl ? "صورة" : "Picture"; enabled: !root.locked; clicked => { root.pick(false); } }
-                    Tool { label: root.ui-rtl ? "فيديو أو صوت" : "Video or sound"; enabled: !root.locked; trigger => { root.open-media(true); } }
+                    IconButton { icon: SlideIcons.media; text: root.ui-rtl ? "فيديو أو صوت" : "Video or sound"; enabled: !root.locked; clicked => { root.open-media(true); } }
+                    IconButton { icon: SlideIcons.chart; text: root.ui-rtl ? "مخطط بياني" : "Chart"; enabled: !root.locked; clicked => { root.open-chart(true); } }
+                    IconButton { icon: SlideIcons.smart-art; text: "SmartArt"; enabled: !root.locked; clicked => { root.open-diagram(true); } }
                     lists := PopupWindow {
                         x: root.ui-rtl ? list-button.x + list-button.width - self.width : list-button.x; y: 40px; width: 262px; height: 300px;
                         close-policy: close-on-click-outside;
@@ -4429,6 +4472,11 @@ export component EditorWindow inherits Window {
                                             finish(id) => { root.finish(id); }
                                         }
                                     }
+                                    Caption { text: root.ui-rtl ? "اقتصاص إلى شكل" : "Crop to shape"; }
+                                    MaskPicker {
+                                        current: root.selection.mask; enabled: !root.locked;
+                                        chosen(shape) => { root.crop-to-shape(shape); }
+                                    }
                                     for item in [
                                         { action: PictureAction.oval, en: "Crop to oval", ar: "اقتصاص بيضاوي", on: root.selection.oval },
                                         { action: PictureAction.grayscale, en: "Grayscale", ar: "تدرّج رمادي", on: root.selection.grayscale },
@@ -4460,14 +4508,19 @@ export component EditorWindow inherits Window {
                                     Text { text: root.selection.kept-name; color: Tokens.ink; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; }
                                     Tool { enabled: !root.locked; label: root.ui-rtl ? "تعديل بيانات المخطط" : "Edit Chart Data"; trigger => { root.open-chart(false); } }
                                 }
+                                if root.selection.smart-art: VerticalLayout {
+                                    padding: 14px; spacing: 7px;
+                                    Text { text: root.selection.kept-name; color: Tokens.ink; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; horizontal-alignment: root.ui-rtl ? right : left; }
+                                    Tool { enabled: !root.locked; label: root.ui-rtl ? "تعديل SmartArt" : "Edit SmartArt"; trigger => { root.open-diagram(false); } }
+                                }
                                 if root.selection.kept != Kept.none: VerticalLayout {
                                     padding: 14px; spacing: 7px;
                                     Caption { text: root.kept-kind; }
                                     if root.selection.kept == Kept.ole: Tool { enabled: !root.locked; label: root.ui-rtl ? "حفظ الملف المضمّن…" : "Save embedded file…"; trigger => { root.special(970); } }
                                     if root.selection.kept == Kept.ink: Tool { enabled: !root.locked; label: root.ui-rtl ? "تحويل الحبر إلى شكل" : "Ink to shape"; trigger => { root.special(977); } }
                                     if root.selection.kept == Kept.diagram: Text {
-                                        text: root.ui-rtl ? "نص SmartArt للقراءة فقط. يتطلب تعديله مزامنة الرسم مع بيانات التخطيط في PowerPoint."
-                                            : "SmartArt text is read-only. Editing it requires updating both the drawing and its layout data in PowerPoint.";
+                                        text: root.ui-rtl ? "هذا النوع من SmartArt للقراءة فقط. يمكن تعديل الأنواع: هرمي وقائمة وخطوات ودورة."
+                                            : "This kind of SmartArt is read-only. Hierarchy, List, Process and Cycle can be edited.";
                                         accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
                                         color: Tokens.ink; font-size: 12px; wrap: word-wrap;
                                         horizontal-alignment: root.ui-rtl ? right : left;
@@ -5276,6 +5329,15 @@ export component EditorWindow inherits Window {
                         Tool { label: root.ui-rtl ? "أسهم يمينية" : "RTL arrows"; active: root.show-view.rtl; trigger => { root.show-key("d"); keys.focus(); } }
                         Tool { label: root.ui-rtl ? "حفظ الحبر" : "Keep ink"; active: root.show-view.keep; enabled: !root.read-only; trigger => { root.show-key("k"); keys.focus(); } }
                     }
+                    Strip {
+                        height: 32px; gap: 10px;
+                        DisplayPicker { width: 300px; names: root.audience-displays; current: root.audience-display; chosen(at) => { root.choose-display(at); keys.focus(); } }
+                        if root.audience-fallback: Text {
+                            text: root.ui-rtl ? "الشاشة المختارة غير متصلة، لذلك يظهر العرض على شاشة أخرى." : "The chosen display is not connected, so the show is on another one.";
+                            color: Tokens.warn-ink; vertical-alignment: center;
+                            accessible-role: text; accessible-label: self.text; accessible-live-region: polite;
+                        }
+                    }
                     if root.rehearsing: Strip {
                         height: 36px; gap: 10px;
                         Text { color: Tokens.ink; text: (root.recording-mode == 0 ? (root.ui-rtl ? "الشريحة " : "Slide ") : root.recording-mode == 1 ? (root.ui-rtl ? "تسجيل الصوت " : "Recording voice ") : (root.ui-rtl ? "تسجيل الصوت والشاشة " : "Recording voice and screen ")) + root.slide-time; accessible-label: self.text; vertical-alignment: center; }
@@ -5505,54 +5567,60 @@ export component EditorWindow inherits Window {
                     return reject;
                 }
                 Rectangle { background: Tokens.scrim; TouchArea {} }
-                Field {
-                    width: min(820px, parent.width); height: min(544px, parent.height);
-                    background: Tokens.popover; border-radius: 10px;
+                Rectangle {
+                    width: min(820px, parent.width - 24px); height: min(544px, parent.height - 8px);
+                    background: Studio.panel; border-radius: Studio.radius; border-width: 1px; border-color: Studio.edge;
                     VerticalLayout {
-                        padding: 16px; spacing: 10px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            timing-tab := Tool { label: root.ui-rtl ? "جزء الحركة والتوقيت" : "Animation timing"; active: root.motion-tab == 0;
+                        padding: 12px; spacing: 10px;
+                        Strip {
+                            height: 30px; gap: 6px; distribute: true;
+                            timing-tab := StudioChip { name: root.ui-rtl ? "جزء الحركة والتوقيت" : "Animation timing"; active: root.motion-tab == 0 || root.motion-tab == 3;
+                                icon: "M10 3 A7 7 0 1 0 10 17 A7 7 0 1 0 10 3 Z M10 6 V10 L13 12";
                                 init => { self.take-focus(); }
                                 trigger => { root.motion-tab = 0; } }
-                            Tool { label: root.ui-rtl ? "انتقال الشريحة" : "Slide transition"; active: root.motion-tab == 1; trigger => { root.motion-tab = 1; } }
-                            Tool { label: root.ui-rtl ? "تكبير الشرائح" : "Slide Zoom"; active: root.motion-tab == 2; trigger => { root.motion-tab = 2; } }
-                            Rectangle { horizontal-stretch: 1; }
+                            StudioChip { name: root.ui-rtl ? "انتقال الشريحة" : "Slide transition"; active: root.motion-tab == 1;
+                                icon: "M2.5 5 H11 V15 H2.5 Z M13 7 H17.5 V13 H13";
+                                trigger => { root.motion-tab = 1; } }
+                            StudioChip { name: root.ui-rtl ? "تكبير الشرائح" : "Slide Zoom"; active: root.motion-tab == 2;
+                                icon: "M9 3.5 A5.5 5.5 0 1 0 9 14.5 A5.5 5.5 0 1 0 9 3.5 Z M13 13 L17 17 M9 6.5 V11.5 M6.5 9 H11.5";
+                                trigger => { root.motion-tab = 2; } }
                         }
                         if root.motion-tab == 0: HorizontalLayout {
                             spacing: 14px;
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 6px;
-                                Caption { text: root.ui-rtl ? "الترتيب · اسحب أو استخدم Alt+↑ / Alt+↓" : "Order · Drag or use Alt+↑ / Alt+↓"; }
-                                Field {
+                                StudioLabel { label: root.ui-rtl ? "الترتيب · اسحب أو استخدم Alt+↑ / Alt+↓" : "Order · Drag or use Alt+↑ / Alt+↓"; }
+                                Rectangle {
                                     vertical-stretch: 1;
+                                    background: Studio.well; border-radius: Studio.radius; border-width: 1px; border-color: Studio.line;
                                     ScrollView {
                                         x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
-                                        content-height: root.effect-count * 48px;
+                                        content-height: root.effect-count * 40px;
                                         content-width: self.visible-width;
                                         property <int> current-step: root.effect-index;
                                         function reveal() {
-                                            let at = self.current-step * 48px;
+                                            let at = self.current-step * 40px;
                                             if at + self.content-y < 0px { self.content-y = -at; }
-                                            else if at + 48px + self.content-y > self.visible-height { self.content-y = min(0px, self.visible-height - at - 48px); }
+                                            else if at + 40px + self.content-y > self.visible-height { self.content-y = min(0px, self.visible-height - at - 40px); }
                                         }
                                         changed current-step => { self.reveal(); }
                                         changed content-height => { self.reveal(); }
                                         for line[i] in root.effect-rows: Rectangle {
-                                            y: i * 48px; height: 48px; width: parent.width;
-                                            background: root.effect-index == i ? Tokens.accent-soft : hit.has-hover ? Tokens.control : transparent;
-                                            border-width: root.drag-index == i ? 2px : 0px; border-color: Tokens.focus;
+                                            y: i * 40px; height: 39px; width: parent.width;
+                                            border-radius: 2px;
+                                            background: root.effect-index == i ? Studio.chosen-tint : hit.has-hover ? Studio.hover : transparent;
+                                            border-width: root.drag-index == i || root.effect-index == i ? 1px : 0px; border-color: Studio.chosen;
                                             accessible-role: button; accessible-label: line;
                                             accessible-action-default => { root.effect-index = i; root.motion-action("select"); }
-                                            Text { x: 8px; width: parent.width - 16px; text: line; color: Tokens.ink; font-size: 12px; wrap: word-wrap;
+                                            Text { x: 8px; width: parent.width - 16px; text: line; color: Studio.ink; font-size: Studio.text; wrap: word-wrap;
                                                 horizontal-alignment: root.ui-rtl ? right : left; vertical-alignment: center; overflow: elide; }
                                             hit := TouchArea {
                                                 mouse-cursor: pointer;
-                                                moved => { if self.pressed { root.drag-index = clamp(i + round((self.mouse-y - self.pressed-y) / 48px), 0, root.effect-count - 1); } }
+                                                moved => { if self.pressed { root.drag-index = clamp(i + round((self.mouse-y - self.pressed-y) / 40px), 0, root.effect-count - 1); } }
                                                 pointer-event(e) => {
                                                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
                                                         root.effect-index = i;
-                                                        root.effect-drop = clamp(i + round((self.mouse-y - self.pressed-y) / 48px), 0, root.effect-count - 1);
+                                                        root.effect-drop = clamp(i + round((self.mouse-y - self.pressed-y) / 40px), 0, root.effect-count - 1);
                                                         root.drag-index = -1;
                                                         root.motion-action(root.effect-drop == i ? "select" : "drop");
                                                     }
@@ -5561,83 +5629,192 @@ export component EditorWindow inherits Window {
                                             }
                                         }
                                     }
-                                    if root.effect-count == 0: Text { text: root.ui-rtl ? "حدّد عنصراً ثم أضف حركة" : "Select an object, then add an effect"; color: Tokens.ink-muted; horizontal-alignment: center; vertical-alignment: center; }
+                                    if root.effect-count == 0: StudioText { text: root.ui-rtl ? "حدّد عنصراً ثم أضف حركة" : "Select an object, then add an effect"; color: Studio.label; horizontal-alignment: center; }
                                 }
-                                HorizontalLayout {
-                                    Tool { label: root.ui-rtl ? "السابق" : "Previous"; enabled: root.effect-index > 0; trigger => { root.motion-action("prev"); } }
-                                    Tool { label: root.ui-rtl ? "التالي" : "Next"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("next"); } }
-                                    Tool { label: root.ui-rtl ? "تقديم" : "Earlier"; details: "Alt+↑"; enabled: root.effect-index > 0; trigger => { root.motion-action("up"); } }
-                                    Tool { label: root.ui-rtl ? "تأخير" : "Later"; details: "Alt+↓"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("down"); } }
+                                Strip {
+                                    height: 24px; gap: 3px;
+                                    StudioTool { icon: "M5 12.5 L10 7.5 L15 12.5"; name: root.ui-rtl ? "السابق" : "Previous"; enabled: root.effect-index > 0; trigger => { root.motion-action("prev"); } }
+                                    StudioTool { icon: "M5 7.5 L10 12.5 L15 7.5"; name: root.ui-rtl ? "التالي" : "Next"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("next"); } }
+                                    Rectangle { width: 1px; height: 14px; background: Studio.line; }
+                                    StudioTool { icon: "M10 16 V4 M5 9 L10 4 L15 9"; name: root.ui-rtl ? "تقديم" : "Earlier"; enabled: root.effect-index > 0; trigger => { root.motion-action("up"); } }
+                                    StudioTool { icon: "M10 4 V16 M5 11 L10 16 L15 11"; name: root.ui-rtl ? "تأخير" : "Later"; enabled: root.effect-index + 1 < root.effect-count; trigger => { root.motion-action("down"); } }
+                                    Rectangle { width: 1px; height: 14px; background: Studio.line; }
+                                    StudioTool { icon: EditIcons.delete.path; destructive: true; name: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.effect-count > 0; trigger => { root.motion-action("remove"); } }
                                 }
-                                Caption { text: root.ui-rtl ? "نسخ حركات العنصر في القائمة إلى" : "Copy the listed object's animations to"; }
+                                StudioLabel { label: root.ui-rtl ? "نسخ حركات العنصر في القائمة إلى" : "Copy the listed object's animations to"; }
                                 HorizontalLayout { spacing: 6px;
                                     ComboBox { min-width: 0px; model: root.motion-objects; current-index <=> root.paint-target;
                                         accessible-label: root.ui-rtl ? "العنصر المستهدف" : "Painter destination"; }
-                                    Tool { label: root.ui-rtl ? "نسخ الحركة" : "Animation Painter"; ghost: true; enabled: root.effect-count > 0 && root.motion-objects.length > 1;
+                                    StudioButton { height: 30px; name: root.ui-rtl ? "نسخ الحركة" : "Animation Painter"; enabled: root.effect-count > 0 && root.motion-objects.length > 1;
                                         trigger => { root.motion-action("paint"); } }
                                 }
                             }
-                            VerticalLayout {
+                            effect-side := VerticalLayout {
                                 horizontal-stretch: 1; spacing: 6px;
-                                Caption { text: root.ui-rtl ? "نوع الحركة والفئة" : "Effect and phase"; }
-                                HorizontalLayout { spacing: 6px;
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الحركة" : "Effect";
-                                        model: root.ui-rtl ? ["ظهور", "تلاشي", "طيران", "مسح", "تكبير", "خط", "قوس", "منعطف", "حلقة", "مسار مخصص"] : ["Appear", "Fade", "Fly", "Wipe", "Zoom", "Line", "Arc", "Turn", "Loop", "Custom path"];
-                                        current-index <=> root.effect-kind; }
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الفئة" : "Phase"; enabled: root.effect-kind < 5;
-                                        model: root.ui-rtl ? ["دخول", "توكيد", "خروج"] : ["Entrance", "Emphasis", "Exit"];
-                                        current-index <=> root.effect-phase; }
+                                // Entrance, emphasis, exit and path.
+                                property <int> family: root.effect-kind >= 5 && root.effect-kind <= 9 ? 3 : root.effect-kind > 10 ? 1 : root.effect-phase;
+                                StudioLabel { label: root.ui-rtl ? "نوع الحركة" : "Effect"; }
+                                StudioSegments {
+                                    names: root.ui-rtl ? ["دخول", "توكيد", "خروج", "مسار"] : ["Entrance", "Emphasis", "Exit", "Path"];
+                                    current: effect-side.family;
+                                    chosen(i) => {
+                                        root.effect-phase = i == 3 ? 1 : i;
+                                        root.effect-kind = i == 3 ? 5 : 0;
+                                        root.effect-direction = i == 3 && !root.ui-rtl ? 1 : 0;
+                                    }
                                 }
-                                if root.effect-kind == 9: Tool { label: root.ui-rtl ? "تحرير المسار على الشريحة" : "Edit path on canvas"; ghost: true; trigger => { root.motion-action("path"); root.motion-tab = 3; } }
-                                Caption { text: root.ui-rtl ? "البدء وطريقة عرض النص" : "Start and text delivery"; }
-                                HorizontalLayout { spacing: 6px;
-                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "البدء" : "Start";
-                                        model: root.ui-rtl ? ["عند النقر", "مع السابق", "بعد السابق"] : ["On click", "With previous", "After previous"];
-                                        current-index <=> root.effect-start; }
-                                    ComboBox { min-width: 0px; enabled: root.effect-kind < 5; accessible-label: root.ui-rtl ? "عرض النص" : "Text delivery";
-                                        model: root.ui-rtl ? ["دفعة واحدة", "حسب الفقرة", "كلمة بكلمة"] : ["All at once", "By paragraph", "By word"];
-                                        current-index <=> root.effect-delivery; }
+                                if effect-side.family == 0 || effect-side.family == 2: effect-grid := Rectangle {
+                                    property <bool> leaving: root.effect-phase == 2;
+                                    height: 64px;
+                                    for item[i] in [
+                                        { kind: 0, en: "Appear", ar: "ظهور", out-en: "Disappear", out-ar: "اختفاء", icon: "M4 4 H16 V16 H4 Z" },
+                                        { kind: 1, en: "Fade", ar: "تلاشٍ", out-en: "Fade out", out-ar: "تلاشٍ", icon: "M4 4 V16 M8 4 V16 M11.5 5.5 V14.5 M14.5 7.5 V12.5" },
+                                        { kind: 2, en: "Fly in", ar: "طيران", out-en: "Fly out", out-ar: "طيران للخارج", icon: "M3 10 H11 M8 7 L11 10 L8 13 M13 5 H17 V15 H13 Z" },
+                                        { kind: 3, en: "Wipe", ar: "مسح", out-en: "Wipe out", out-ar: "مسح للخارج", icon: "M3 4 H17 V16 H3 Z M10 4 V16 M5.5 10 H8" },
+                                        { kind: 4, en: "Zoom", ar: "تكبير", out-en: "Shrink out", out-ar: "انكماش", icon: "M3 3 H17 V17 H3 Z M7.5 7.5 H12.5 V12.5 H7.5 Z" },
+                                        { kind: 10, en: "Split", ar: "انقسام", out-en: "Split out", out-ar: "انقسام للخارج", icon: "M3 4 H8 V16 H3 Z M12 4 H17 V16 H12 Z M10 3 V17" },
+                                    ]: StudioChip {
+                                        property <int> place: root.ui-rtl ? 2 - mod(i, 3) : mod(i, 3);
+                                        width: (parent.width - 12px) / 3;
+                                        x: self.place * (self.width + 6px); y: floor(i / 3) * 34px;
+                                        icon: item.icon;
+                                        name: effect-grid.leaving ? (root.ui-rtl ? item.out-ar : item.out-en) : (root.ui-rtl ? item.ar : item.en);
+                                        active: root.effect-kind == item.kind;
+                                        trigger => { root.effect-kind = item.kind; }
+                                    }
+                                }
+                                if effect-side.family == 1: Rectangle {
+                                    height: 64px;
+                                    for item[i] in [
+                                        { kind: 0, en: "Pulse", ar: "نبض", icon: "M2 10 H6 L8 5 L11 15 L13 10 H18" },
+                                        { kind: 11, en: "Spin", ar: "دوران", icon: "M15.5 7 A6.5 6.5 0 1 0 16.5 10 M16 3 V7 H12" },
+                                        { kind: 12, en: "Grow and shrink", ar: "تكبير وتصغير", icon: "M7 7 H13 V13 H7 Z M3 6 V3 H6 M14 3 H17 V6 M17 14 V17 H14 M6 17 H3 V14" },
+                                        { kind: 13, en: "Teeter", ar: "تأرجح", icon: "M6 5 L15 7 L13.5 15 L4.5 13 Z M10 17.5 V17.6" },
+                                    ]: StudioChip {
+                                        property <int> place: root.ui-rtl ? 1 - mod(i, 2) : mod(i, 2);
+                                        width: (parent.width - 6px) / 2;
+                                        x: self.place * (self.width + 6px); y: floor(i / 2) * 34px;
+                                        icon: item.icon; name: root.ui-rtl ? item.ar : item.en;
+                                        active: item.kind == 0 ? root.effect-kind < 5 : root.effect-kind == item.kind;
+                                        trigger => { root.effect-kind = item.kind; root.effect-phase = 1; }
+                                    }
+                                }
+                                if effect-side.family == 3: Rectangle {
+                                    height: 64px;
+                                    for item[i] in [
+                                        { kind: 5, en: "Line", ar: "خط", icon: "M3 10 H16 M12 6 L16 10 L12 14" },
+                                        { kind: 6, en: "Arc", ar: "قوس", icon: "M3 14 C5 4 15 4 17 14" },
+                                        { kind: 7, en: "Turn", ar: "منعطف", icon: "M3 5 H14 V16 M10.5 12.5 L14 16 L17.5 12.5" },
+                                        { kind: 8, en: "Loop", ar: "حلقة", icon: "M10 4 A6 6 0 1 0 10 16 A6 6 0 1 0 10 4 Z" },
+                                        { kind: 9, en: "Custom path", ar: "مسار مخصص", icon: "M3 15 L7 6 L12 13 L17 4" },
+                                    ]: StudioChip {
+                                        property <int> place: root.ui-rtl ? 2 - mod(i, 3) : mod(i, 3);
+                                        width: (parent.width - 12px) / 3;
+                                        x: self.place * (self.width + 6px); y: floor(i / 3) * 34px;
+                                        icon: item.icon; name: root.ui-rtl ? item.ar : item.en;
+                                        active: root.effect-kind == item.kind;
+                                        trigger => { root.effect-kind = item.kind; root.effect-phase = 1; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    if root.effect-kind == 5 || (root.effect-phase != 1 && (root.effect-kind == 2 || root.effect-kind == 3)): VerticalLayout {
+                                        horizontal-stretch: 0; alignment: start; spacing: 3px;
+                                        StudioLabel { label: root.effect-kind == 5 || root.effect-phase == 2 ? (root.ui-rtl ? "إلى" : "To") : (root.ui-rtl ? "من" : "From"); }
+                                        DirectionPad {
+                                            name: root.ui-rtl ? "اتجاه الحركة" : "Effect direction";
+                                            current: root.effect-direction;
+                                            chosen(i) => { root.effect-direction = i; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1; spacing: 6px; alignment: start;
+                                        if root.effect-kind == 10: ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "اتجاه الانقسام" : "Split direction";
+                                            model: root.ui-rtl ? ["رأسي للداخل", "رأسي للخارج", "أفقي للداخل", "أفقي للخارج"] : ["Vertical in", "Vertical out", "Horizontal in", "Horizontal out"];
+                                            current-index <=> root.effect-direction; }
+                                        if root.effect-kind == 9: StudioButton { name: root.ui-rtl ? "تحرير المسار على الشريحة" : "Edit path on canvas"; trigger => { root.motion-action("path"); root.motion-tab = 3; } }
+                                        ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "البدء" : "Start";
+                                            model: root.ui-rtl ? ["عند النقر", "مع السابق", "بعد السابق"] : ["On click", "With previous", "After previous"];
+                                            current-index <=> root.effect-start; }
+                                        ComboBox { min-width: 0px; enabled: root.effect-kind < 5 || root.effect-kind > 9; accessible-label: root.ui-rtl ? "عرض النص" : "Text delivery";
+                                            model: root.ui-rtl ? ["دفعة واحدة", "حسب الفقرة", "كلمة بكلمة"] : ["All at once", "By paragraph", "By word"];
+                                            current-index <=> root.effect-delivery; }
+                                    }
                                 }
                                 HorizontalLayout { spacing: 6px;
                                     VerticalLayout {
-                                        Caption { text: root.ui-rtl ? "المدة بالمللي ثانية" : "Length (ms)"; }
-                                        LineEdit { min-width: 0px; text <=> root.effect-length; accessible-label: root.ui-rtl ? "المدة بالمللي ثانية" : "Length in milliseconds"; }
+                                        StudioLabel { label: root.ui-rtl ? "المدة بالمللي ثانية" : "Length (ms)"; }
+                                        StudioField { text <=> root.effect-length; name: root.ui-rtl ? "المدة بالمللي ثانية" : "Length in milliseconds"; }
                                     }
                                     VerticalLayout {
-                                        Caption { text: root.ui-rtl ? "التأخير بالمللي ثانية" : "Delay (ms)"; }
-                                        LineEdit { min-width: 0px; text <=> root.effect-delay; accessible-label: root.ui-rtl ? "التأخير بالمللي ثانية" : "Delay in milliseconds"; }
+                                        StudioLabel { label: root.ui-rtl ? "التأخير بالمللي ثانية" : "Delay (ms)"; }
+                                        StudioField { text <=> root.effect-delay; name: root.ui-rtl ? "التأخير بالمللي ثانية" : "Delay in milliseconds"; }
                                     }
                                 }
-                                Caption { text: root.ui-rtl ? "تشغيل عند النقر على" : "Trigger on click of"; }
+                                StudioLabel { label: root.ui-rtl ? "تشغيل عند النقر على" : "Trigger on click of"; }
                                 ComboBox { min-width: 0px; model: root.trigger-objects; current-index <=> root.effect-trigger;
                                     accessible-label: root.ui-rtl ? "عنصر التشغيل" : "Trigger shape"; }
                                 Rectangle { vertical-stretch: 1; }
-                                HorizontalLayout { spacing: 6px;
-                                    Tool { label: root.ui-rtl ? "إضافة" : "Add"; primary: true; enabled: root.selection.objects == 1; trigger => { root.motion-action("add"); } }
-                                    Tool { label: root.ui-rtl ? "تحديث" : "Update"; enabled: root.effect-count > 0; trigger => { root.motion-action("edit"); } }
-                                    Tool { label: root.ui-rtl ? "إزالة" : "Remove"; enabled: root.effect-count > 0; trigger => { root.motion-action("remove"); } }
+                                Strip { height: 28px; gap: 6px;
+                                    StudioButton { name: root.ui-rtl ? "إضافة" : "Add"; primary: true; enabled: root.selection.objects == 1; trigger => { root.motion-action("add"); } }
+                                    StudioButton { name: root.ui-rtl ? "تحديث" : "Update"; enabled: root.effect-count > 0; trigger => { root.motion-action("edit"); } }
                                 }
                             }
                         }
                         if root.motion-tab == 1: VerticalLayout {
-                            spacing: 8px;
-                            Caption { text: root.ui-rtl ? "الانتقال والاتجاه والمدة" : "Transition, direction and duration"; }
-                            HorizontalLayout { spacing: 6px;
-                                ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الانتقال" : "Transition";
-                                    model: root.ui-rtl ? ["بلا", "تلاشي", "دفع", "مسح", "انقسام", "قطع", "تحوّل", "دوامة", "منشور"] : ["None", "Fade", "Push", "Wipe", "Split", "Cut", "Morph", "Vortex", "Prism"];
-                                    current-index <=> root.transition-kind; }
-                                ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "الاتجاه" : "Direction";
-                                    model: root.ui-rtl ? ["يسار", "يمين", "أعلى", "أسفل"] : ["Left", "Right", "Up", "Down"];
-                                    current-index <=> root.transition-direction; }
-                                ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration";
-                                    model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
-                                    current-index <=> root.transition-speed; }
+                            spacing: 10px;
+                            StudioLabel { label: root.ui-rtl ? "الانتقال" : "Transition"; }
+                            Rectangle {
+                                height: 98px;
+                                for item[i] in [
+                                    { kind: 0, en: "None", ar: "بلا", icon: "M4 4 H16 V16 H4 Z M4 16 L16 4" },
+                                    { kind: 1, en: "Fade", ar: "تلاشٍ", icon: "M4 4 V16 M8 4 V16 M11.5 5.5 V14.5 M14.5 7.5 V12.5" },
+                                    { kind: 2, en: "Push", ar: "دفع", icon: "M2.5 5 H8.5 V15 H2.5 Z M11.5 5 H17.5 V15 H11.5 Z M8.5 10 H11.5" },
+                                    { kind: 9, en: "Cover", ar: "تغطية", icon: "M7 6 H17 V16 H7 Z M7 13 H3 V3 H13 V6" },
+                                    { kind: 10, en: "Uncover", ar: "كشف", icon: "M3 7 H13 V17 H3 Z M10 4 H17 M14 1.5 L17 4 L14 6.5" },
+                                    { kind: 3, en: "Wipe", ar: "مسح", icon: "M3 4 H17 V16 H3 Z M10 4 V16 M5.5 10 H8" },
+                                    { kind: 4, en: "Split", ar: "انقسام", icon: "M3 4 H8 V16 H3 Z M12 4 H17 V16 H12 Z M10 3 V17" },
+                                    { kind: 5, en: "Cut", ar: "قطع", icon: "M3 4 H17 V16 H3 Z M12 4 L8 16" },
+                                    { kind: 6, en: "Morph", ar: "تحوّل", icon: "M3 3 H9 V9 H3 Z M14 11 A3 3 0 1 0 14 17 A3 3 0 1 0 14 11 Z M9 9 L11.5 11.5" },
+                                    { kind: 7, en: "Vortex", ar: "دوامة", icon: "M10 10 A2 2 0 0 1 14 10 A4 4 0 0 1 6 10 A6 6 0 0 1 17 8" },
+                                    { kind: 8, en: "Prism", ar: "منشور", icon: "M3 6 L10 3 L17 6 V14 L10 17 L3 14 Z M10 3 V17" },
+                                ]: StudioChip {
+                                    property <int> place: root.ui-rtl ? 3 - mod(i, 4) : mod(i, 4);
+                                    width: (parent.width - 18px) / 4;
+                                    x: self.place * (self.width + 6px); y: floor(i / 4) * 34px;
+                                    icon: item.icon; name: root.ui-rtl ? item.ar : item.en;
+                                    active: root.transition-kind == item.kind;
+                                    trigger => {
+                                        root.transition-kind = item.kind;
+                                        if root.transition-direction >= root.transition-ways { root.transition-direction = root.ui-rtl ? 1 : 0; }
+                                    }
+                                }
                             }
-                            Text { color: Tokens.ink; wrap: word-wrap; text: root.ui-rtl ? "للتحوّل، كرّر الشريحة وحرّك العناصر أو غيّر أحجامها ثم طبّق الانتقال على النسخة." : "For Morph, duplicate a slide, move or resize its objects, then apply the transition to the copy."; }
-                            HorizontalLayout {
-                                Tool { label: root.ui-rtl ? "تطبيق" : "Apply"; primary: true; trigger => { root.motion-action("apply"); } }
-                                Tool { label: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; trigger => { root.motion-action("all"); } }
-                                Rectangle { horizontal-stretch: 1; }
+                            Strip {
+                                height: 92px; gap: 18px;
+                                if root.transition-ways > 1: VerticalLayout {
+                                    width: 90px; spacing: 3px;
+                                    StudioLabel { label: root.ui-rtl ? "الاتجاه" : "Direction"; }
+                                    DirectionPad {
+                                        name: root.ui-rtl ? "اتجاه الانتقال" : "Transition direction";
+                                        directions: root.transition-ways;
+                                        current: root.transition-direction;
+                                        chosen(i) => { root.transition-direction = i; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    width: 220px; spacing: 3px; alignment: start;
+                                    StudioLabel { label: root.ui-rtl ? "المدة" : "Duration"; }
+                                    ComboBox { min-width: 0px; accessible-label: root.ui-rtl ? "المدة" : "Duration"; enabled: root.transition-kind != 0 && root.transition-kind != 5;
+                                        model: root.ui-rtl ? ["٠٫٢٥ ث", "٠٫٥ ث", "١ ث", "٢ ث", "٣ ث"] : ["0.25 s", "0.5 s", "1 s", "2 s", "3 s"];
+                                        current-index <=> root.transition-speed; }
+                                }
+                            }
+                            if root.transition-kind == 6: StudioText { wrap: word-wrap; text: root.ui-rtl ? "للتحوّل، كرّر الشريحة وحرّك العناصر أو غيّر أحجامها ثم طبّق الانتقال على النسخة." : "For Morph, duplicate a slide, move or resize its objects, then apply the transition to the copy."; }
+                            Strip {
+                                height: 28px; gap: 6px;
+                                StudioButton { name: root.ui-rtl ? "تطبيق" : "Apply"; primary: true; trigger => { root.motion-action("apply"); } }
+                                StudioButton { name: root.ui-rtl ? "تطبيق على الكل" : "Apply to all"; trigger => { root.motion-action("all"); } }
                             }
                             Rectangle { vertical-stretch: 1; }
                         }
@@ -5648,7 +5825,7 @@ export component EditorWindow inherits Window {
                                 accessible-label: root.ui-rtl ? "صورة الملخص" : "Summary tile";
                                 selected(v) => { root.motion-action("member"); }
                             }
-                            Caption { text: root.ui-rtl ? "النوع والوجهة" : "Zoom type and destination"; }
+                            StudioLabel { label: root.ui-rtl ? "النوع والوجهة" : "Zoom type and destination"; }
                             HorizontalLayout { spacing: 8px;
                                 ComboBox { accessible-label: root.ui-rtl ? "نوع التكبير" : "Zoom type"; current-index <=> root.zoom-kind;
                                     model: root.ui-rtl ? ["تكبير الشريحة", "تكبير القسم", "تكبير الملخص"] : ["Slide Zoom", "Section Zoom", "Summary Zoom"]; }
@@ -5656,107 +5833,70 @@ export component EditorWindow inherits Window {
                                 if root.zoom-kind != 0: ComboBox { accessible-label: root.ui-rtl ? "القسم" : "Section"; model: root.zoom-sections; current-index <=> root.zoom-section; }
                             }
                             CheckBox { text: root.ui-rtl ? "العودة إلى شريحة التكبير" : "Return to Zoom"; checked <=> root.zoom-return; }
-                            if root.zoom-kind != 0 && root.zoom-sections.length == 0: Text { color: Tokens.ink; text: root.ui-rtl ? "أضف أقساماً أولاً باستخدام Shift+F8" : "Create sections first with Shift+F8"; }
-                            HorizontalLayout {
-                                Tool { label: root.ui-rtl ? "إدراج" : "Insert Zoom"; primary: true; trigger => { root.motion-action("zoom-add"); } }
-                                Tool { label: root.ui-rtl ? "تحديث المحدد" : "Update selected"; enabled: root.has-zoom; trigger => { root.motion-action("zoom-edit"); } }
-                                if root.zoom-kind == 2: Tool { label: root.ui-rtl ? "إدراج كل الأقسام" : "Insert all sections"; enabled: root.zoom-sections.length > 0; trigger => { root.motion-action("summary"); } }
-                                Rectangle { horizontal-stretch: 1; }
+                            if root.zoom-kind != 0 && root.zoom-sections.length == 0: StudioText { text: root.ui-rtl ? "أضف أقساماً أولاً باستخدام Shift+F8" : "Create sections first with Shift+F8"; }
+                            Strip {
+                                height: 28px; gap: 6px;
+                                StudioButton { name: root.ui-rtl ? "إدراج" : "Insert Zoom"; primary: true; trigger => { root.motion-action("zoom-add"); } }
+                                StudioButton { name: root.ui-rtl ? "تحديث المحدد" : "Update selected"; enabled: root.has-zoom; trigger => { root.motion-action("zoom-edit"); } }
+                                if root.zoom-kind == 2: StudioButton { name: root.ui-rtl ? "إدراج كل الأقسام" : "Insert all sections"; enabled: root.zoom-sections.length > 0; trigger => { root.motion-action("summary"); } }
                             }
                             Rectangle { vertical-stretch: 1; }
                         }
                         if root.motion-tab == 3: VerticalLayout {
                             spacing: 6px;
-                            Caption { text: root.ui-rtl ? "انقر لإضافة نقاط، أو اكتب مساراً باستخدام M و L و C" : "Click to add points or type a path with M, L and C"; }
+                            StudioLabel { label: root.ui-rtl ? "انقر لإضافة نقاط، أو اكتب مساراً باستخدام M و L و C" : "Click to add points or type a path with M, L and C"; }
                             Rectangle {
-                                vertical-stretch: 1; background: Tokens.panel;
+                                vertical-stretch: 1; background: Studio.canvas; border-radius: Studio.radius;
                                 Rectangle {
                                     x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
                                     width: min(parent.width, parent.height * root.page-width / root.page-height); height: self.width * root.page-height / root.page-width;
                                     clip: true;
                                     Image { width: 100%; height: 100%; source: root.shown-frame; image-fit: fill; }
                                     if root.path-preview != "": Path { width: 100%; height: 100%; viewbox-width: root.page-width; viewbox-height: root.page-height;
-                                        commands: root.path-preview; stroke: Tokens.accent; stroke-width: 2px; }
-                                    Rectangle { x: root.path-x * parent.width - 4px; y: root.path-y * parent.height - 4px; width: 8px; height: 8px; border-radius: 4px; background: Tokens.accent; }
+                                        commands: root.path-preview; stroke: Studio.accent; stroke-width: 2px; }
+                                    Rectangle { x: root.path-x * parent.width - 4px; y: root.path-y * parent.height - 4px; width: 8px; height: 8px; border-radius: 4px; background: Studio.accent; }
                                     TouchArea { clicked => { root.path-point(self.mouse-x / self.width, self.mouse-y / self.height); } }
                                 }
                             }
                             HorizontalLayout { spacing: 8px;
-                                LineEdit { min-width: 0px; accessible-label: root.ui-rtl ? "مسار الحركة" : "Motion path"; text <=> root.effect-path; edited(v) => { root.motion-action("path"); } }
-                                Tool { label: root.ui-rtl ? "مسح" : "Clear"; trigger => { root.effect-path = "M 0 0"; root.motion-action("path"); } }
-                                Tool { label: root.ui-rtl ? "استخدام المسار" : "Use path"; primary: true; trigger => { root.motion-tab = 0; } }
+                                StudioField { name: root.ui-rtl ? "مسار الحركة" : "Motion path"; side: left; text <=> root.effect-path; edited(v) => { root.motion-action("path"); } }
+                                StudioButton { name: root.ui-rtl ? "مسح" : "Clear"; trigger => { root.effect-path = "M 0 0"; root.motion-action("path"); } }
+                                StudioButton { name: root.ui-rtl ? "استخدام المسار" : "Use path"; primary: true; trigger => { root.motion-tab = 0; } }
                             }
                         }
+                        StudioRule {}
                         HorizontalLayout { spacing: 8px;
-                            Text { text: root.motion-status; horizontal-stretch: 1; color: Tokens.ink; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; overflow: elide; vertical-alignment: center; }
-                            Tool { label: root.ui-rtl ? "معاينة" : "Preview"; trigger => { root.motion-open = false; root.present(true); } }
-                            motion-done := Tool { label: root.ui-rtl ? "تم" : "Done"; ghost: true; trigger => { root.motion-open = false; root.resume(); } }
+                            StudioText { height: 28px; min-width: 0px; text: root.motion-status; horizontal-stretch: 1; accessible-live-region: polite; overflow: elide; }
+                            StudioButton { name: root.ui-rtl ? "معاينة" : "Preview"; trigger => { root.motion-open = false; root.present(true); } }
+                            motion-done := StudioButton { name: root.ui-rtl ? "تم" : "Done"; trigger => { root.motion-open = false; root.resume(); } }
                         }
                     }
                 }
             }
-            if root.chart-open: FocusScope {
-                x: 0px; y: 0px; width: parent.width; height: parent.height;
-                capture-key-pressed(e) => {
-                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && chart-heading.has-focus { chart-cancel.take-focus(); return accept; }
-                    if e.text == Key.Tab && !e.modifiers.shift && chart-cancel.focused { chart-heading.focus(); return accept; }
-                    return reject;
-                }
-                Rectangle { background: Tokens.scrim; TouchArea {} }
-                Field {
-                    width: min(780px, parent.width); height: min(590px, parent.height);
-                    background: Tokens.popover; border-radius: 10px;
-                    VerticalLayout {
-                        padding: 16px; spacing: 8px;
-                        Text { text: root.ui-rtl ? "بيانات المخطط" : "Chart Data"; color: Tokens.ink; font-weight: 600; horizontal-alignment: root.ui-rtl ? right : left; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            chart-heading := LineEdit {
-                                init => { self.focus(); }
-                                accessible-label: root.ui-rtl ? "عنوان المخطط" : "Chart title";
-                                text <=> root.chart-title;
-                                edited(value) => { root.chart-change(-1, 0, value); }
-                            }
-                            ComboBox {
-                                accessible-label: root.ui-rtl ? "نوع المخطط" : "Chart type";
-                                model: root.ui-rtl ? ["أعمدة", "أشرطة", "خطي", "دائري", "حلقي", "مساحي", "مبعثر"] : ["Column", "Bar", "Line", "Pie", "Doughnut", "Area", "Scatter"];
-                                current-index <=> root.chart-type;
-                                selected(value) => { root.chart-change(-1, 0, ""); }
-                            }
-                        }
-                        HorizontalLayout {
-                            CheckBox { text: root.ui-rtl ? "وسيلة الإيضاح" : "Legend"; checked <=> root.chart-legend; toggled => { root.chart-change(-1, 0, ""); } }
-                            CheckBox { text: root.ui-rtl ? "تسميات البيانات" : "Data labels"; checked <=> root.chart-labels; toggled => { root.chart-change(-1, 0, ""); } }
-                            CheckBox { text: root.ui-rtl ? "مكدّس" : "Stacked"; enabled: root.chart-type < 3 || root.chart-type == 5; checked <=> root.chart-stacked; toggled => { root.chart-change(-1, 0, ""); } }
-                            CheckBox { text: root.ui-rtl ? "من اليمين إلى اليسار" : "Right to left"; checked <=> root.chart-rtl; toggled => { root.chart-change(-1, 0, ""); } }
-                        }
-                        Image { height: 150px; source: root.chart-preview; image-fit: contain; accessible-label: root.chart-status; }
-                        ScrollView {
-                            vertical-stretch: 1;
-                            content-height: root.chart-rows.length * 36px;
-                            content-width: max(self.width, root.chart-rows.length > 0 ? root.chart-rows[0].length * 140px : 0px);
-                            for row[r] in root.chart-rows: Rectangle {
-                                y: r * 36px; height: 36px; width: parent.width;
-                                for cell[c] in row: LineEdit {
-                                    x: (root.chart-rtl ? row.length - 1 - c : c) * 140px;
-                                    width: 136px; height: 32px;
-                                    text: cell;
-                                    enabled: r > 0 || c > 0;
-                                    accessible-label: r == 0 ? (root.ui-rtl ? "اسم السلسلة " : "Series name ") + c
-                                        : c == 0 ? (root.ui-rtl ? "الفئة " : "Category ") + r
-                                        : row[0] + ", " + root.chart-rows[0][c];
-                                    edited(value) => { root.chart-change(r, c, value); }
-                                }
-                            }
-                        }
-                        Text { height: 26px; text: root.chart-status; color: Tokens.ink; overflow: elide; accessible-role: text; accessible-label: self.text; accessible-live-region: polite; horizontal-alignment: root.ui-rtl ? right : left; }
-                        Strip {
-                            height: 32px; gap: 8px;
-                            Tool { primary: true; enabled: root.chart-valid; label: root.ui-rtl ? "تطبيق" : "Apply"; trigger => { root.finish-chart(true); } }
-                            chart-cancel := Tool { label: root.ui-rtl ? "إلغاء" : "Cancel"; trigger => { root.finish-chart(false); } }
-                        }
-                    }
-                }
+            if DiagramStudio.open: DiagramPanel { width: 100%; height: 100%; }
+            if MasterStudio.open: MasterPanel {
+                width: 100%; height: 100%;
+                edit-chart(fresh) => { root.chart-open = root.load-chart(fresh); }
+            }
+            if root.chart-open: ChartPanel {
+                width: 100%; height: 100%;
+                title <=> root.chart-title;
+                kind <=> root.chart-type;
+                legend <=> root.chart-legend;
+                labels <=> root.chart-labels;
+                stacked <=> root.chart-stacked;
+                right-to-left <=> root.chart-rtl;
+                connectors <=> root.chart-connectors;
+                second-title <=> root.chart-second-title;
+                rows: root.chart-rows;
+                series: root.chart-series;
+                totals: root.chart-totals;
+                preview: root.chart-preview;
+                status: root.chart-status;
+                valid: root.chart-valid;
+                change(r, c, value) => { root.chart-change(r, c, value); }
+                set(what, at, value) => { root.chart-set(what, at, value); }
+                finish(commit) => { root.finish-chart(commit); }
             }
             Rectangle {
                 visible: root.reviewing;

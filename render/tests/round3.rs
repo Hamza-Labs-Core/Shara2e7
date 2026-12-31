@@ -299,3 +299,28 @@ fn partial_rosoom_render_is_rejected_for_direct_and_editor_import() {
         "unexpected import error: {import_err}"
     );
 }
+
+/// Rings of a gradient around the middle: circles, rectangles like the box, or ovals in an
+/// ellipse. White is in the middle and black at the sides.
+#[test]
+fn rings_of_a_gradient_have_the_form_they_say() {
+    let grey = |form: &str, path: &str| -> [u8; 3] {
+        let tree = format!(
+            r#"<sp><spPr><xfrm><off x="0" y="0"/><ext cx="12192000" cy="6858000"/></xfrm><prstGeom prst="{form}"/><gradFill><gsLst><gs pos="0"><srgbClr val="FFFFFF"/></gs><gs pos="100000"><srgbClr val="000000"/></gs></gsLst><path path="{path}"><fillToRect l="50000" t="50000" r="50000" b="50000"/></path></gradFill></spPr></sp>"#
+        );
+        let deck = open(&pptx(&tree, vec![], "<Relationships/>")).unwrap();
+        let pix = render(&deck.slide(0).unwrap(), 1280).unwrap();
+        // Halfway to the left side, to the top, and to the corner.
+        [(320, 360), (640, 180), (320, 180)].map(|(x, y)| pix.pixel(x, y).unwrap().red())
+    };
+    let near = |found: [u8; 3], wanted: [u8; 3]| {
+        let close = found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 6);
+        assert!(close, "{found:?} instead of {wanted:?}");
+    };
+    // A circle reaches the corner, 734 pixels away.
+    near(grey("rect", "circle"), [144, 192, 128]);
+    near(grey("rect", "rect"), [128, 128, 128]);
+    near(grey("ellipse", "rect"), [128, 128, 128]);
+    near(grey("rect", "shape"), [128, 128, 128]);
+    near(grey("ellipse", "shape"), [128, 128, 75]);
+}

@@ -3,7 +3,7 @@
 use super::*;
 use crate::write::{build_layout_xml, build_master_xml, px_to_emu};
 mod frames;
-pub(crate) use frames::{carried, detach, on_page, single, theme};
+pub(crate) use frames::{carried, detach, from_sheet, on_page, sheet, single, theme};
 
 /// The shapes the design editor makes, by their names in the file.
 const DRAWN: [&str; 4] = ["rect", "ellipse", "roundRect", "triangle"];
@@ -14,6 +14,7 @@ pub struct MasterDesign {
     pub name: String,
     pub master: bool,
     pub objects: Vec<DesignObject>,
+    /// Six digits, or what [`crate::edit::Background::design`] makes of a gradient.
     pub background: String,
 }
 #[derive(Clone, Debug)]
@@ -61,9 +62,36 @@ fn targets(parts: &Parts, path: &str, kind: &str) -> Result<Vec<String>> {
         .filter_map(|r| r.part)
         .collect())
 }
+/// The frame of a chart of a newer form, such as a waterfall. The file has it beside
+/// something older, for programs that do not know it.
+fn modern(n: N<'_>) -> Option<N<'_>> {
+    if n.tag() != "AlternateContent" {
+        return None;
+    }
+    n.children()
+        .filter(|branch| branch.tag() == "Choice")
+        .flat_map(|branch| branch.children())
+        .find(|n| n.tag() == "graphicFrame" && frames::kind(*n) == "chart")
+}
+/// What says the name, the place and the kind of an object.
+fn shown(n: N<'_>) -> N<'_> {
+    modern(n).unwrap_or(n)
+}
+/// The object in each form that the file has of it.
+fn forms(n: N<'_>) -> Vec<N<'_>> {
+    if modern(n).is_none() {
+        return vec![n];
+    }
+    n.children()
+        .filter(|branch| matches!(branch.tag(), "Choice" | "Fallback"))
+        .flat_map(shapes)
+        .collect()
+}
+fn listed(n: N<'_>) -> bool {
+    matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame") || modern(n).is_some()
+}
 fn shapes(tree: N<'_>) -> impl Iterator<Item = N<'_>> {
-    tree.children()
-        .filter(|n| matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame"))
+    tree.children().filter(|n| listed(*n))
 }
 /// The object `id` of a design. What is in a group has no number of its own here, and a
 /// damaged file can use one twice.
@@ -76,9 +104,11 @@ pub(crate) fn unlisted(root: N<'_>) -> usize {
         .child("spTree")
         .children()
         .filter(|n| matches!(n.tag(), "cxnSp" | "contentPart" | "AlternateContent"))
+        .filter(|n| !listed(*n))
         .count()
 }
 fn props(n: N<'_>) -> N<'_> {
+    let n = shown(n);
     n.child(match n.tag() {
         "pic" => "nvPicPr",
         "grpSp" => "nvGrpSpPr",
@@ -174,13 +204,7 @@ pub(crate) fn list(parts: &Parts) -> Result<Vec<MasterDesign>> {
                 path,
                 name: name.into(),
                 objects,
-                background: c
-                    .child("bg")
-                    .child("bgPr")
-                    .child("solidFill")
-                    .child("srgbClr")
-                    .a("val")
-                    .into(),
+                background: paper(c.child("bg").child("bgPr")),
             });
         }
     }
@@ -370,7 +394,51 @@ fn remove(parts: &mut Parts, types: &mut Types, parent: &str, path: &str) -> Res
     Ok(())
 }
 
+/// The background of a design in the words of [`MasterDesign::background`]. Colours of the
+/// theme have none.
+fn paper(look: N) -> String {
+    let gradient = look.child("gradFill");
+    if !gradient.is_element() {
+        return look.child("solidFill").child("srgbClr").a("val").into();
+    }
+    let stop = |n: N| {
+        let color = n.child("srgbClr");
+        let hex = u32::from_str_radix(color.a("val"), 16).ok()?;
+        let [_, r, g, b] = hex.to_be_bytes();
+        let mut looks = color.children().filter(Node::is_element);
+        if !looks.all(|look| look.tag() == "alpha") {
+            return None;
+        }
+        let alpha = color.child("alpha").pct("val", 100000.) * 255. / 100000.;
+        let at = n.pct("pos", 0.).clamp(0., 100000.) as u32;
+        Some((at, [r, g, b, alpha.round() as u8]))
+    };
+    let stops: Option<Vec<_>> = gradient
+        .child("gsLst")
+        .children()
+        .filter(|n| n.tag() == "gs")
+        .map(stop)
+        .collect();
+    let Some(mut stops) = stops else {
+        return String::new();
+    };
+    stops.sort_by_key(|stop| stop.0);
+    let path = gradient.child("path");
+    let fill = if path.is_element() {
+        crate::edit::Background::Radial {
+            radial: crate::edit::Radial::read(path),
+            stops,
+        }
+    } else {
+        let angle = gradient.child("lin").num("ang", 0.).rem_euclid(21600000.) as u32;
+        crate::edit::Background::Linear { angle, stops }
+    };
+    fill.design().unwrap_or_default()
+}
 fn paint(color: &str) -> Result<String> {
+    if let Some(gradient) = crate::edit::Background::of_design(color) {
+        return gradient.gradient_xml().context("invalid gradient");
+    }
     let hex = color.trim_start_matches('#');
     ensure!(
         hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -509,8 +577,10 @@ fn put(parts: &mut Parts, path: &str, obj: DesignObject, logo: Option<String>) -
         if obj.id != 0
             && let Some(n) = shapes(tree).find(|n| number(*n) == obj.id && frames::composed(*n))
         {
-            place(patch, n, obj.bounds)?;
-            patch.attr(props(n).child("cNvPr"), "name", Some(&obj.name));
+            for form in forms(n) {
+                place(patch, form, obj.bounds)?;
+                patch.attr(props(form).child("cNvPr"), "name", Some(&obj.name));
+            }
             return Ok(());
         }
         let fill = paint(&obj.color)?;

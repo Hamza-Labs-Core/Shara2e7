@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Tool, Caption } from "editor-controls.slint";
+import { StudioSegments, FocusPicker } from "studio.slint";
 
 // Each Apply changes just the named property, including on a mixed selection.
 component Choice inherits VerticalLayout {
@@ -28,6 +29,10 @@ export component AppearancePanel inherits VerticalLayout {
     callback apply(string,int,string,string,string);
     callback picture(string,int);
     private property <bool> expanded;
+    /// The gradient: linear or radial, and how the radial one spreads.
+    private property <bool> radial;
+    private property <int> focus-at;
+    private property <int> rings;
     private property <[string]> ends: rtl ? ["بلا", "مثلث", "سهم مقعّر", "معيّن", "بيضاوي", "سهم مفتوح"] : ["None", "Triangle", "Stealth", "Diamond", "Oval", "Open arrow"];
     spacing: 6px;
     Tool { label: root.page ? (root.rtl ? "أنماط الخلفية" : "Background styles") : root.rtl ? "أنماط التعبئة والخط" : "Fill and line styles"; active: root.expanded;
@@ -40,14 +45,35 @@ export component AppearancePanel inherits VerticalLayout {
             spacing: 5px;
             Caption { text: root.rtl ? "اللون الثاني" : "Second color"; }
             second := LineEdit { text: "#FFFFFF"; enabled: root.enabled; accessible-label: root.rtl ? "اللون الثاني" : "Second color"; }
-            Caption { text: root.rtl ? "الزاوية مع عقارب الساعة (°)" : "Clockwise angle (°)"; }
-            angle := LineEdit { text: "0"; enabled: root.enabled; accessible-label: root.rtl ? "زاوية التدرج" : "Gradient angle"; }
+            Caption { text: root.rtl ? "ألوان الوسط (اختيارية، بينها ;)" : "Middle colors (optional, ; between them)"; }
+            middle := LineEdit { enabled: root.enabled; accessible-label: root.rtl ? "ألوان الوسط" : "Middle colors"; }
+            Caption { text: root.rtl ? "نوع التدرج" : "Gradient type"; }
+            StudioSegments {
+                names: root.rtl ? ["خطي", "شعاعي"] : ["Linear", "Radial"];
+                current: root.radial ? 1 : 0; enabled: root.enabled;
+                chosen(way) => { root.radial = way == 1; }
+            }
+            if root.radial: HorizontalLayout {
+                FocusPicker { current: root.focus-at; enabled: root.enabled; chosen(at) => { root.focus-at = at; } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.radial: StudioSegments {
+                names: root.rtl ? ["دائري", "مستطيل", "حسب الشكل"] : ["Circle", "Rectangle", "Shape"];
+                current: root.rings; enabled: root.enabled;
+                chosen(way) => { root.rings = way; }
+            }
+            Caption { text: root.rtl ? "الزاوية مع عقارب الساعة (°)" : "Clockwise angle (°)"; visible: !root.radial; }
+            angle := LineEdit { text: "0"; enabled: root.enabled && !root.radial; accessible-label: root.rtl ? "زاوية التدرج" : "Gradient angle"; }
             HorizontalLayout {
                 spacing: 4px;
                 Tool { label: root.rtl ? "تعبئة موحّدة" : "Solid fill"; enabled: root.enabled; trigger => { root.apply("solid",0,first.text,"",""); } }
-                Tool { label: root.rtl ? "تدرّج" : "Gradient"; enabled: root.enabled; trigger => { root.apply("gradient",0,first.text,second.text,angle.text); } }
+                Tool { label: root.rtl ? "تدرّج" : "Gradient"; enabled: root.enabled; trigger => {
+                    let last = middle.text == "" ? second.text : middle.text + ";" + second.text;
+                    if root.radial { root.apply("radial",root.focus-at + root.rings * 5,first.text,last,""); }
+                    else { root.apply("gradient",0,first.text,last,angle.text); }
+                } }
             }
-            Tool { label: root.rtl ? "تغيير الزاوية فقط" : "Change angle only"; enabled: root.enabled; trigger => { root.apply("angle",0,"","",angle.text); } }
+            Tool { label: root.rtl ? "تغيير الزاوية فقط" : "Change angle only"; enabled: root.enabled && !root.radial; trigger => { root.apply("angle",0,"","",angle.text); } }
             Choice { title: root.rtl ? "النقش" : "Pattern"; enabled: root.enabled;
                 choices: root.rtl ? ["أفقي", "رأسي", "متقاطع", "قطري هابط", "قطري صاعد", "قطري متقاطع", "مربعات صغيرة", "مربعات كبيرة", "٥٪", "١٠٪", "٢٠٪", "٢٥٪", "٣٠٪", "٤٠٪", "٥٠٪", "٦٠٪", "٧٠٪", "٧٥٪", "٨٠٪", "٩٠٪", "أفقي خفيف", "رأسي خفيف", "أفقي داكن", "رأسي داكن", "أفقي ضيق", "رأسي ضيق", "أفقي متقطع", "رأسي متقطع", "هابط خفيف", "صاعد خفيف", "هابط داكن", "صاعد داكن", "هابط عريض", "صاعد عريض", "هابط متقطع", "صاعد متقطع", "شبكة صغيرة", "شبكة كبيرة", "شبكة منقطة", "قصاصات صغيرة", "قصاصات كبيرة", "طوب أفقي", "طوب مائل", "معيّن ممتلئ", "معيّن مفرغ", "معيّن منقط", "مربعات متداخلة", "كرة", "نسيج", "حفر", "قرميد", "موج", "تعريشة", "متعرج"]
                 : ["Horizontal","Vertical","Cross","Down diagonal","Up diagonal","Diagonal cross","Small check","Large check","5%","10%","20%","25%","30%","40%","50%","60%","70%","75%","80%","90%","Light horizontal","Light vertical","Dark horizontal","Dark vertical","Narrow horizontal","Narrow vertical","Dashed horizontal","Dashed vertical","Light down","Light up","Dark down","Dark up","Wide down","Wide up","Dashed down","Dashed up","Small grid","Large grid","Dotted grid","Small confetti","Large confetti","Horizontal brick","Diagonal brick","Solid diamond","Open diamond","Dotted diamond","Plaid","Sphere","Weave","Divot","Shingle","Wave","Trellis","Zigzag"];

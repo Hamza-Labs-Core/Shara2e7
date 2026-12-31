@@ -36,6 +36,7 @@ fn label(el: &SlideElement, rtl: bool) -> String {
             ("شكل", "Shape")
         }
         ElementKind::Chart(c) => return c.summary(rtl),
+        ElementKind::SmartArt(art) => return art.summary(rtl),
         ElementKind::Image { .. } => ("صورة", "Picture"),
         ElementKind::Table { .. } => ("جدول", "Table"),
         ElementKind::Kept { name, .. } => ("عنصر", name.as_str()),

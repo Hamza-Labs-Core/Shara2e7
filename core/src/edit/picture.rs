@@ -146,6 +146,153 @@ pub enum Recolor {
     Duotone([u8; 3], [u8; 3]),
 }
 
+/// The shapes a picture can be cut to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mask {
+    #[default]
+    Rectangle,
+    RoundedRectangle,
+    Oval,
+    Triangle,
+    Diamond,
+    Pentagon,
+    Hexagon,
+    Octagon,
+    Star5,
+    RightArrow,
+    Chevron,
+    Heart,
+    /// One that a file has and that is not offered here. It stays until another is chosen.
+    Other,
+}
+
+impl Mask {
+    pub const ALL: [Self; 12] = [
+        Self::Rectangle,
+        Self::RoundedRectangle,
+        Self::Oval,
+        Self::Triangle,
+        Self::Diamond,
+        Self::Pentagon,
+        Self::Hexagon,
+        Self::Octagon,
+        Self::Star5,
+        Self::RightArrow,
+        Self::Chevron,
+        Self::Heart,
+    ];
+
+    /// The name of its preset geometry.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Rectangle | Self::Other => "rect",
+            Self::RoundedRectangle => "roundRect",
+            Self::Oval => "ellipse",
+            Self::Triangle => "triangle",
+            Self::Diamond => "diamond",
+            Self::Pentagon => "pentagon",
+            Self::Hexagon => "hexagon",
+            Self::Octagon => "octagon",
+            Self::Star5 => "star5",
+            Self::RightArrow => "rightArrow",
+            Self::Chevron => "chevron",
+            Self::Heart => "heart",
+        }
+    }
+
+    pub fn find(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mask| mask.id() == id)
+    }
+
+    /// Whether a picture in this box shows anything at a point of it.
+    pub fn covers(self, b: Box2, x: f32, y: f32) -> bool {
+        if matches!(self, Self::Rectangle | Self::Other) {
+            return true;
+        }
+        let Ok(layers) = crate::ready_shapes::layers(self.id(), b, &[]) else {
+            return true;
+        };
+        layers.iter().any(|layer| turns(&layer.path, (x, y)) != 0)
+    }
+
+    pub fn name(self, ar: bool) -> &'static str {
+        let (english, arabic) = match self {
+            Self::Rectangle => ("Rectangle", "مستطيل"),
+            Self::RoundedRectangle => ("Rounded rectangle", "مستطيل بزوايا مدوّرة"),
+            Self::Oval => ("Oval", "بيضاوي"),
+            Self::Triangle => ("Triangle", "مثلث"),
+            Self::Diamond => ("Diamond", "معيّن"),
+            Self::Pentagon => ("Pentagon", "خماسي"),
+            Self::Hexagon => ("Hexagon", "سداسي"),
+            Self::Octagon => ("Octagon", "ثماني"),
+            Self::Star5 => ("Star", "نجمة"),
+            Self::RightArrow => ("Right arrow", "سهم لليمين"),
+            Self::Chevron => ("Chevron", "سهم زاوية"),
+            Self::Heart => ("Heart", "قلب"),
+            Self::Other => ("Another shape", "شكل آخر"),
+        };
+        if ar { arabic } else { english }
+    }
+}
+
+/// How many times a path goes around a point.
+fn turns(path: &crate::Path, (x, y): (f32, f32)) -> i32 {
+    use crate::usvg::tiny_skia_path::PathSegment;
+    const STEPS: u8 = 16;
+    let mut around = 0;
+    let mut edge = |from: (f32, f32), to: (f32, f32)| {
+        if (from.1 <= y) != (to.1 <= y) {
+            let at = from.0 + (y - from.1) / (to.1 - from.1) * (to.0 - from.0);
+            if at > x {
+                around += if to.1 > from.1 { 1 } else { -1 };
+            }
+        }
+    };
+    let (mut start, mut last) = ((0., 0.), (0., 0.));
+    for segment in path.segments() {
+        let from = last;
+        match segment {
+            PathSegment::MoveTo(p) => {
+                edge(last, start);
+                last = (p.x, p.y);
+                start = last;
+            }
+            PathSegment::LineTo(p) => {
+                last = (p.x, p.y);
+                edge(from, last);
+            }
+            PathSegment::QuadTo(c, p) => {
+                for i in 1..=STEPS {
+                    let t = f32::from(i) / f32::from(STEPS);
+                    let u = 1. - t;
+                    let at = |a: f32, c: f32, b: f32| u * u * a + 2. * u * t * c + t * t * b;
+                    let next = (at(from.0, c.x, p.x), at(from.1, c.y, p.y));
+                    edge(last, next);
+                    last = next;
+                }
+            }
+            PathSegment::CubicTo(c, d, p) => {
+                for i in 1..=STEPS {
+                    let t = f32::from(i) / f32::from(STEPS);
+                    let u = 1. - t;
+                    let at = |a: f32, c: f32, d: f32, b: f32| {
+                        u * u * u * a + 3. * u * u * t * c + 3. * u * t * t * d + t * t * t * b
+                    };
+                    let next = (at(from.0, c.x, d.x, p.x), at(from.1, c.y, d.y, p.y));
+                    edge(last, next);
+                    last = next;
+                }
+            }
+            PathSegment::Close => {
+                edge(last, start);
+                last = start;
+            }
+        }
+    }
+    edge(last, start);
+    around
+}
+
 /// Signed percentage changes, except transparency (0 to 100) and border (slide pixels).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PictureEffects {
@@ -155,7 +302,8 @@ pub struct PictureEffects {
     pub transparency: u8,
     pub recolor: Recolor,
     pub background: Option<[u8; 3]>,
-    pub oval: bool,
+    /// The shape that the picture is cut to.
+    pub mask: Mask,
     pub border: u8,
     pub border_color: [u8; 3],
 }
@@ -749,6 +897,13 @@ impl DeckSession {
         let effects = change.unwrap_or(old);
         effects.validate()?;
         ensure!(next.valid(), "nothing left of the picture");
+        if effects.mask != old.mask {
+            crate::diagnostics::Event::CropMask {
+                crop_mask: effects.mask.id(),
+                pictures: 1,
+            }
+            .record();
+        }
         if next == crop {
             if effects != old {
                 self.push_undo();

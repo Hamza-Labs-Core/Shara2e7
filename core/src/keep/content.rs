@@ -867,7 +867,28 @@ pub(super) fn write(
     let texts = Texts::new(text, object, &was.kind, spell.text);
     match (&el.kind, &was.kind) {
         (ElementKind::Chart(a), ElementKind::Chart(b)) if a != b => {
-            patch.replace(object.find("chart").range(), "<newChartData/>")
+            // A chart of the newer form stands beside a fallback. The new one
+            // gets its own, so only the frame that was shown stays.
+            let frame = object
+                .descendants()
+                .find(|n| n.tag() == "graphicFrame")
+                .context("missing chart frame")?;
+            let (all, kept) = (object.range(), frame.range());
+            if all != kept {
+                patch.replace(all.start..kept.start, "");
+                patch.replace(kept.end..all.end, "");
+            }
+            let data = frame.child("graphic").child("graphicData");
+            ensure!(data.is_element(), "missing chart data");
+            patch.replace(data.range(), crate::chart::FRAME_DATA)
+        }
+        (ElementKind::SmartArt(a), ElementKind::SmartArt(b))
+            if a != b || (el.bounds.w, el.bounds.h) != (was.bounds.w, was.bounds.h) =>
+        {
+            // The picture is made for one size, like in PowerPoint.
+            let data = object.child("graphic").child("graphicData");
+            ensure!(data.is_element(), "missing diagram data");
+            patch.replace(data.range(), crate::chart::FRAME_DATA)
         }
         (
             ElementKind::Shape {
@@ -1020,11 +1041,17 @@ pub(super) fn write(
             if effects != old_effects {
                 use crate::write::{picture_fx, picture_geom, picture_line};
                 let pr = object.child("spPr");
-                if effects.oval != old_effects.oval {
-                    let geom = pr.child("prstGeom");
+                if effects.mask != old_effects.mask {
+                    // A shape of its own is a geometry too, and there can be only one.
+                    let mut forms = pr
+                        .children()
+                        .filter(|n| matches!(n.tag(), "prstGeom" | "custGeom"));
                     let xml = picture_geom(*effects);
-                    if geom.is_element() {
-                        patch.replace(geom.range(), xml);
+                    if let Some(form) = forms.next() {
+                        patch.replace(form.range(), xml);
+                        for more in forms {
+                            patch.remove(more);
+                        }
                     } else {
                         patch.insert(
                             pr,
@@ -1180,15 +1207,19 @@ pub(super) fn decorate(
         let xml = match fill {
             Brush::Solid(None) => "<a:noFill/>".into(),
             Brush::Solid(Some(c)) => format!("<a:solidFill>{}</a:solidFill>", c.xml()),
-            Brush::Linear(angle, stops) => {
+            Brush::Linear(_, stops) | Brush::Radial(_, stops) => {
                 let list = stops
                     .iter()
                     .map(|(pos, c)| format!(r#"<a:gs pos="{pos}">{}</a:gs>"#, c.xml()))
                     .collect::<String>();
-                format!(
-                    r#"<a:gradFill><a:gsLst>{list}</a:gsLst><a:lin ang="{}" scaled="0"/></a:gradFill>"#,
-                    u32::from(*angle) * 60000
-                )
+                let way = match fill {
+                    Brush::Linear(angle, _) => {
+                        format!(r#"<a:lin ang="{}" scaled="0"/>"#, u32::from(*angle) * 60000)
+                    }
+                    Brush::Radial(radial, _) => radial.xml(),
+                    _ => String::new(),
+                };
+                format!("<a:gradFill><a:gsLst>{list}</a:gsLst>{way}</a:gradFill>")
             }
             Brush::Pattern(i, a, b) => format!(
                 r#"<a:pattFill prst="{}"><a:fgClr>{}</a:fgClr><a:bgClr>{}</a:bgClr></a:pattFill>"#,

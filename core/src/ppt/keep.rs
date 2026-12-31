@@ -86,7 +86,8 @@ impl SlideElement {
             && let Ok(theme) = theme_of(parts, &origin.path)
         {
             let gradient = pr.child("gradFill");
-            if gradient.child("lin").is_element() {
+            let path = gradient.child("path");
+            if gradient.child("lin").is_element() || path.is_element() {
                 let stops: Vec<_> = gradient
                     .child("gsLst")
                     .children()
@@ -99,7 +100,9 @@ impl SlideElement {
                     })
                     .take(32)
                     .collect();
-                if stops.len() >= 2 {
+                if stops.len() >= 2 && path.is_element() {
+                    look.fill = Some(Brush::Radial(crate::edit::Radial::read(path), stops));
+                } else if stops.len() >= 2 {
                     let degrees =
                         (gradient.child("lin").num("ang", 0.) / 60000.).rem_euclid(360.) as u16;
                     look.fill = Some(Brush::Linear(angle.unwrap_or(degrees), stops));
@@ -517,9 +520,17 @@ impl<'a> Reader<'a, '_> {
                 one_form: locks.yes("noChangeShapeType"),
                 no_handles: locks.yes("noAdjustHandles"),
             }),
-            regions: if matches!(
+            regions: if let ElementKind::Chart(chart) = &kind
+                && n.tag() == "AlternateContent"
+            {
+                // Two forms of one chart, and each says the same words.
+                chart.search_regions()
+            } else if matches!(
                 kind,
-                ElementKind::Chart(_) | ElementKind::Kept { .. } | ElementKind::Image { .. }
+                ElementKind::Chart(_)
+                    | ElementKind::SmartArt(_)
+                    | ElementKind::Kept { .. }
+                    | ElementKind::Image { .. }
             ) {
                 search::object(self.parts, self.rels, n, bounds, self.search, self.room)
             } else {
@@ -619,6 +630,13 @@ impl<'a> Reader<'a, '_> {
             let shape = n.child("Choice").child("sp");
             chain[0] = shape;
             shape
+        } else if n.tag() == "AlternateContent" {
+            // A chart of the newer form, which has an older one beside it.
+            n.children()
+                .filter(|c| c.tag() == "Choice" && crate::chart::Chart::knows(c.a("Requires")))
+                .map(|c| c.child("graphicFrame"))
+                .find(Node::is_element)
+                .unwrap_or(n)
         } else {
             n
         };
@@ -675,6 +693,12 @@ impl<'a> Reader<'a, '_> {
                 self.theme,
             )
             .map(ElementKind::Chart),
+            "graphicFrame" if n.find("relIds").is_element() => {
+                let ids = n.find("relIds");
+                let part = |key: &str| self.rels.ids.get(ids.a(key));
+                crate::diagram::SmartArt::read(self.parts, part("dm")?, part("lo")?)
+                    .map(ElementKind::SmartArt)
+            }
             "graphicFrame" if n.find("tbl").is_element() => {
                 let kind = table(self.theme, n.find("tbl"), from, Some(self.tables));
                 kind.valid_table().then_some(kind)

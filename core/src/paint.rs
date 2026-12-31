@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::edit::Rings;
 use crate::line_ends::{Dashes, End, Line, connect, draw};
 pub const MAX_PATH_POINTS: usize = 4096;
 
@@ -328,6 +329,14 @@ impl Theme {
         Some(Fill::Solid(color))
     }
     pub fn fill(&self, n: N, b: Box2) -> Option<Fill> {
+        self.filled(n, b, true)
+    }
+    /// The fill of letters. Each has a small part of the box, so a gradient with rings is
+    /// one of circles.
+    pub(crate) fn letters(&self, n: N, b: Box2) -> Option<Fill> {
+        self.filled(n, b, false)
+    }
+    fn filled(&self, n: N, b: Box2, whole: bool) -> Option<Fill> {
         let pattern = n.child("pattFill");
         if pattern.is_element() {
             let fg = self.color(pattern.child("fgClr")).unwrap_or(INK);
@@ -343,6 +352,16 @@ impl Theme {
                 .take(64)
                 .collect::<Vec<_>>();
             stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if stops.len() > 1 && g.child("path").is_element() {
+                let path = g.child("path");
+                let focus = crate::edit::Radial::place(path);
+                let oval = n.child("prstGeom").a("prst") == "ellipse";
+                return Some(match crate::edit::Radial::read(path).rings {
+                    Rings::Shape if whole && oval => rings(b, true, focus, stops),
+                    Rings::Rect | Rings::Shape if whole => rings(b, false, focus, stops),
+                    _ => radial(b, focus, stops),
+                });
+            }
             if stops.len() > 1 {
                 let angle = (g.child("lin").num("ang", 0.) / 60000.).to_radians();
                 let (dy, dx) = angle.sin_cos();
@@ -413,6 +432,67 @@ impl Theme {
             ends: pen.ends.map(|end| end.filter(End::is_seen)),
         })
     }
+}
+
+/// Circles around a place in the box, given in parts of it. The last colour is at the
+/// farthest corner.
+pub(crate) fn radial(b: Box2, (fx, fy): (f32, f32), stops: Vec<(f32, Color)>) -> Fill {
+    let (x, y) = (b.x + b.w * fx, b.y + b.h * fy);
+    let far = |at: f32, from: f32, size: f32| (at - from).abs().max((from + size - at).abs());
+    Fill::Radial {
+        center: (x, y),
+        radius: far(x, b.x, b.w).hypot(far(y, b.y, b.h)).max(0.01),
+        stops,
+    }
+}
+
+/// Rings of the form of the box around a place in it: rectangles, or ovals. The first colour
+/// is at that place and the last one at the sides. A fill has no such gradient, so this is a
+/// small picture, which is stretched over the box and is smooth.
+pub(crate) fn rings(b: Box2, oval: bool, (fx, fy): (f32, f32), stops: Vec<(f32, Color)>) -> Fill {
+    let side = |size: f32| (size / 4.).clamp(16., 128.) as u32;
+    let (width, height) = (side(b.w), side(b.h));
+    // How far a place is on the way from the focus to the side behind it.
+    let way = |at: f32, from: f32| {
+        let room = if at < from { from } else { 1. - from };
+        (at - from).abs() / room.abs().max(1e-4)
+    };
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let down = way((y as f32 + 0.5) / height as f32, fy);
+        for x in 0..width {
+            let across = way((x as f32 + 0.5) / width as f32, fx);
+            let at = if oval {
+                across.hypot(down)
+            } else {
+                across.max(down)
+            };
+            rgba.extend_from_slice(&shade(&stops, at));
+        }
+    }
+    Fill::Image {
+        width,
+        height,
+        rgba: rgba.into(),
+        repeat: false,
+    }
+}
+
+/// The colour of a gradient at a place from 0 to 1, premultiplied.
+fn shade(stops: &[(f32, Color)], at: f32) -> Color {
+    let next = stops.iter().position(|stop| stop.0 >= at);
+    let next = next.unwrap_or(stops.len().saturating_sub(1));
+    let (Some(from), Some(to)) = (stops.get(next.saturating_sub(1)), stops.get(next)) else {
+        return [0; 4];
+    };
+    let part = ((at - from.0) / (to.0 - from.0).max(1e-6)).clamp(0., 1.);
+    let mix = |i: usize| {
+        let (from, to) = (f32::from(from.1[i]), f32::from(to.1[i]));
+        from + (to - from) * part
+    };
+    let alpha = mix(3);
+    let ink = |i: usize| (mix(i) * alpha / 255.).round() as u8;
+    [ink(0), ink(1), ink(2), alpha.round() as u8]
 }
 
 type PicKey = (String, [i32; 9], bool);

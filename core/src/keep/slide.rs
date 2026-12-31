@@ -6,13 +6,14 @@ use super::{
     comments::{self, Remarks},
     content::{self, NEW_PICTURE, Spell},
     link,
-    package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
+    package::{NS_A, NS_P, NS_R, drawn, keep_drawn, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
     timing::{self, Moved},
 };
 use crate::{
     Box2, Deck, Element, N, Parts,
+    diagram::Look,
     edit::{DeckSession, EditableSlide, ElementKind, SlideElement},
     loss::LossKind,
     ppt::Placement,
@@ -33,6 +34,15 @@ fn direction_extension(rtl: bool) -> String {
         super::DIRECTION_NS,
         u8::from(rtl)
     )
+}
+
+/// The relationships to the parts a diagram had: its layout, and its style and colors with
+/// their names.
+#[derive(Default)]
+struct Looks {
+    layout: Option<String>,
+    style: Option<(String, Look)>,
+    colors: Option<(String, Look)>,
 }
 
 const SLIDE_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
@@ -280,7 +290,9 @@ pub(super) fn write<'a>(
         // Pictures and charts of deleted objects leave the file.
         let before = named(raw)?;
         let now = named(&xml)?;
+        let (drawings, _) = drawn(&writer.package.parts, &rels);
         rels.retain(|rel| now.contains(&rel.id) || !before.contains(&rel.id));
+        keep_drawn(&writer.package.parts, &drawings, &mut rels);
     }
     let remarks = rels.iter().filter(|rel| role(&rel.kind) == "comments");
     for part in remarks.filter_map(|rel| rel.part.clone()) {
@@ -890,14 +902,8 @@ impl<'a> Writer<'a, '_> {
         use crate::edit::{Background, Ink, PATTERNS, PictureMode};
         let fill = match &slide.background_fill {
             None | Some(Background::Solid(_)) => return Ok(background(slide.background)),
-            Some(Background::Linear { angle, stops }) => {
-                let list = stops
-                    .iter()
-                    .map(|(pos, c)| format!(r#"<a:gs pos="{pos}">{}</a:gs>"#, Ink::Rgb(*c).xml()))
-                    .collect::<String>();
-                format!(
-                    r#"<a:gradFill><a:gsLst>{list}</a:gsLst><a:lin ang="{angle}" scaled="0"/></a:gradFill>"#
-                )
+            Some(gradient @ (Background::Linear { .. } | Background::Radial { .. })) => {
+                gradient.gradient_xml().context("missing gradient")?
             }
             Some(Background::Pattern {
                 preset,
@@ -1323,6 +1329,7 @@ impl<'a> Writer<'a, '_> {
             paint: loose,
             free: replaced_number || (own && detached),
         };
+        let size = spell.local.map_or(el.bounds, |(bounds, ..)| bounds);
         let worn = if loose && object.child("txBody").is_element() {
             let parts = origin.deck.parts().context("no parts")?;
             Some(crate::ppt::worn(parts, &origin.path, object, el, origin)?)
@@ -1366,7 +1373,16 @@ impl<'a> Writer<'a, '_> {
         if let ElementKind::Chart(chart) = &el.kind
             && el.kind != origin.kind
         {
-            xml = xml.replacen("<newChartData/>", &self.chart(chart)?, 1);
+            xml = self.chart(chart, &xml)?;
+        }
+        if let ElementKind::SmartArt(art) = &el.kind
+            && xml.contains(crate::chart::FRAME_DATA)
+        {
+            let keep = match &origin.kind {
+                ElementKind::SmartArt(old) => self.old_looks(art, old, object, origin, own)?,
+                _ => Default::default(),
+            };
+            xml = self.smart_art(art, &xml, size, keep)?;
         }
         if xml.contains(NEW_PICTURE)
             && let ElementKind::Image { bytes, format, .. } = &el.kind
@@ -1491,25 +1507,186 @@ impl<'a> Writer<'a, '_> {
         })
     }
 
-    fn chart(&mut self, chart: &crate::chart::Chart) -> Result<String> {
-        chart.validate()?;
-        let path = self.package.free("ppt/charts/chart1.xml");
-        self.package.write(
-            &path,
-            chart.office_xml(),
-            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+    /// The layout, style and colors a diagram had, for as long as it has the
+    /// same layout. The old picture goes.
+    fn old_looks(
+        &mut self,
+        art: &crate::diagram::SmartArt,
+        old: &crate::diagram::SmartArt,
+        object: N,
+        origin: &'a super::ElementOrigin,
+        own: bool,
+    ) -> Result<Looks> {
+        let parts = origin.deck.parts().context("no parts")?;
+        let rels = relations(parts, &origin.path)?;
+        let ids = object.find("relIds");
+        let find = |key: &str| rels.iter().find(|rel| rel.id == ids.a(key));
+        // The link to the old picture goes when the whole slide is written: another diagram
+        // can have the same one.
+        if art.layout != old.layout {
+            return Ok(Default::default());
+        }
+        let mut bring = |rel: &Rel| {
+            anyhow::Ok(if own {
+                Some(rel.id.clone())
+            } else {
+                self.bring(&origin.deck, rel, &mut Copies::new())?
+            })
+        };
+        let mut looks = Looks::default();
+        if let Some(rel) = find("lo") {
+            looks.layout = bring(rel)?;
+        }
+        for (look, key) in [(&mut looks.style, "qs"), (&mut looks.colors, "cs")] {
+            // The outline has to name what is in the part, which can be anybody's own.
+            let Some(rel) = find(key) else { continue };
+            let part = rel.part.as_ref().and_then(|part| parts.get(part));
+            if let Some(name) = part.and_then(|xml| Look::read(xml)) {
+                *look = bring(rel)?.map(|id| (id, name));
+            }
+        }
+        Ok(looks)
+    }
+
+    /// The frame of a diagram with the parts it needs: its outline, how it is
+    /// laid out, and a picture for programs that can't do that.
+    fn smart_art(
+        &mut self,
+        art: &crate::diagram::SmartArt,
+        frame: &str,
+        size: crate::Box2,
+        looks: Looks,
+    ) -> Result<String> {
+        use crate::diagram::{colors_xml, style_xml};
+        art.validate()?;
+        const OFFICE: &str = "application/vnd.openxmlformats-officedocument.drawingml";
+        let mut part = |name: &str, xml: String, content: &str, role: &str| {
+            let path = self.package.free(&format!("ppt/diagrams/{name}1.xml"));
+            self.package.write(&path, xml, content);
+            self.relate(role, path)
+        };
+        let drawing = part(
+            "drawing",
+            art.drawing_xml(size.w, size.h),
+            "application/vnd.ms-office.drawingml.diagramDrawing+xml",
+            "diagramDrawing",
         );
+        let layout = looks.layout.unwrap_or_else(|| {
+            let content = format!("{OFFICE}.diagramLayout+xml");
+            part("layout", art.layout_xml(), &content, "diagramLayout")
+        });
+        let (style, style_name) = looks.style.unwrap_or_else(|| {
+            let content = format!("{OFFICE}.diagramStyle+xml");
+            let id = part("quickStyle", style_xml(), &content, "diagramQuickStyle");
+            (id, Look::style())
+        });
+        let (colors, colors_name) = looks.colors.unwrap_or_else(|| {
+            let content = format!("{OFFICE}.diagramColors+xml");
+            let id = part("colors", colors_xml(), &content, "diagramColors");
+            (id, Look::colors())
+        });
+        let data = part(
+            "data",
+            art.data_xml(&drawing, &style_name, &colors_name),
+            &format!("{OFFICE}.diagramData+xml"),
+            "diagramData",
+        );
+        let ids = format!(
+            r#"<a:graphicData uri="{uri}"><dgm:relIds xmlns:dgm="{uri}" xmlns:r="{NS_R}" r:dm="{data}" r:lo="{layout}" r:qs="{style}" r:cs="{colors}"/></a:graphicData>"#,
+            uri = crate::diagram::NS
+        );
+        Ok(frame.replacen(crate::chart::FRAME_DATA, &ids, 1))
+    }
+
+    /// The slide has the relationship to the picture of a diagram, but only
+    /// the outline says which one it is. A copy needs both.
+    fn bring_drawing(
+        &mut self,
+        deck: &'a Deck,
+        rels: &[Rel],
+        outline: &str,
+        copies: &mut Copies,
+    ) -> Result<()> {
+        let parts = deck.parts().context("no parts")?;
+        let Some(data) = rels
+            .iter()
+            .find(|rel| rel.id == outline)
+            .and_then(|rel| rel.part.as_deref())
+        else {
+            return Ok(());
+        };
+        let Some(text) = parts.get(data).and_then(|b| std::str::from_utf8(b).ok()) else {
+            return Ok(());
+        };
+        let Ok(doc) = parse_text(text) else {
+            return Ok(());
+        };
+        let Some(node) = doc.descendants().find(|n| n.tag() == "dataModelExt") else {
+            return Ok(());
+        };
+        let id = node.a("relId");
+        let Some(rel) = rels
+            .iter()
+            .find(|rel| rel.id == id && role(&rel.kind) == "diagramDrawing")
+        else {
+            return Ok(());
+        };
+        if let Some(new) = self.bring(deck, rel, copies)?
+            && new != id
+            && let Some(copy) = copies.get(data)
+        {
+            let mut patch = Patch::new(text);
+            patch.attr(node, "relId", Some(&new));
+            let xml = patch.finish(0..text.len());
+            self.package
+                .parts
+                .insert(copy.clone(), xml.into_bytes().into());
+        }
+        Ok(())
+    }
+
+    /// The frame of a chart with the parts it needs. The newer families also
+    /// get a chart that every program can show.
+    fn chart(&mut self, chart: &crate::chart::Chart, frame: &str) -> Result<String> {
+        use crate::chart::{CONTENT, Chart, FRAME_DATA};
+        chart.validate()?;
         let sheet = self.package.workbook(chart.workbook()?);
-        self.package
-            .set_relations(&path, &[link("rId1".into(), "package", sheet)])?;
-        let id = self.relate("chart", path);
-        Ok(format!(
-            r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="{NS_R}" r:id="{id}"/>"#
-        ))
+        let mut part = |name: &str, xml: String, content: &str, role: &str| {
+            let path = self.package.free(name);
+            self.package.write(&path, xml, content);
+            self.package
+                .set_relations(&path, &[link("rId1".into(), "package", sheet.clone())])?;
+            let id = self.relate(role, path);
+            anyhow::Ok(id)
+        };
+        let modern = chart.kind.modern();
+        let older = if modern {
+            chart.older().office_xml()
+        } else {
+            chart.office_xml()
+        };
+        let id = part(
+            "ppt/charts/chart1.xml",
+            older,
+            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+            "chart",
+        )?;
+        let older = Chart::reference(&id, false);
+        if !modern {
+            let data = Chart::graphic(&older, false);
+            return Ok(frame.replacen(FRAME_DATA, &data, 1));
+        }
+        let id = part(
+            "ppt/charts/chartEx1.xml",
+            chart.modern_xml(),
+            CONTENT,
+            "chartEx",
+        )?;
+        let newer = Chart::reference(&id, true);
+        Ok(Chart::choice(chart.kind, frame, &newer, &older))
     }
     fn new_element(&mut self, el: &SlideElement) -> Result<Piece> {
         let picture = match &el.kind {
-            ElementKind::Chart(c) => Some(self.chart(c)?),
             ElementKind::Image { bytes, format, .. } => Some(self.blip(el, bytes, *format)?),
             _ => None,
         };
@@ -1527,6 +1704,13 @@ impl<'a> Writer<'a, '_> {
         }
         let mut xml = String::new();
         crate::write::append_element_xml(&mut xml, &mut 0, id as usize, el, picture.as_deref())?;
+        match &el.kind {
+            ElementKind::Chart(chart) => xml = self.chart(chart, &xml)?,
+            ElementKind::SmartArt(art) => {
+                xml = self.smart_art(art, &xml, el.bounds, Default::default())?;
+            }
+            _ => {}
+        }
         self.decorate_xml(&mut xml, el, None)?;
         Ok(Piece { xml, same: None })
     }
@@ -1640,6 +1824,9 @@ impl<'a> Writer<'a, '_> {
                     None => {}
                 }
             }
+        }
+        if let Some(ids) = object.descendants().find(|n| n.tag() == "relIds") {
+            self.bring_drawing(deck, &rels, ids.a("dm"), &mut copies)?;
         }
         if look {
             let themed = self.theme(deck, path)?;

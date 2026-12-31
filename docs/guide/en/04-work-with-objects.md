@@ -4,11 +4,23 @@ An object is a text box, a shape, a table, a chart or a picture on the slide.
 
 ## Insert and edit a chart
 
-With no object or text selected, press <kbd>Ctrl+K</kbd> and choose **Insert Chart**. Start with the sample data and choose **Column**, **Bar**, **Line**, **Pie**, **Doughnut**, **Area** or **Scatter**. To change a chart already on the slide, select it and choose **Edit Chart Data** in the inspector. The shortcut <kbd>Ctrl+Alt+C</kbd> edits a selected chart or starts a new one.
+With no object or text selected, press <kbd>Ctrl+K</kbd> and choose **Insert Chart**. Start with the sample data and choose **Column**, **Bar**, **Line**, **Pie**, **Doughnut**, **Area**, **Scatter**, **Waterfall**, **Funnel** or **Treemap**. To change a chart already on the slide, select it and choose **Edit Chart Data** in the inspector. The shortcut <kbd>Ctrl+Alt+C</kbd> edits a selected chart or starts a new one.
 
 In **Chart Data**, enter a title and use <kbd>Tab</kbd> to move through the grid. Rename series in the top row and categories in the first column. Enter numeric values in the other cells. Scatter charts also need numbers in the first column. Pie charts display the first series. The preview changes as you type.
 
 Turn on **Legend**, **Data labels**, **Stacked** or **Right to left** as needed. Press <kbd>Ctrl+Enter</kbd> to apply the whole edit or <kbd>Esc</kbd> to discard it. Use <kbd>Ctrl+Z</kbd> to undo and <kbd>Ctrl+Y</kbd> to redo.
+
+### Combine two kinds in one chart
+
+Start from **Column**, **Bar**, **Line** or **Area**. Above each series, choose its own type, such as a line over columns. Choose **Secondary** to measure a series on a second axis, for example a percentage beside amounts, and name that axis in **Secondary axis title**. Bars run sideways, so they always have an axis of their own beside the other types.
+
+Use **Add row** and **Add series** above the table, and the delete buttons in it, to change its size.
+
+### Waterfall, funnel and treemap
+
+These types show the first series. In a waterfall, press **Σ** in a row to make it a total that starts from zero. **Connector lines** joins the end of each column to the next one. PowerPoint 2016 and later open all three as charts of their own.
+
+### Save a chart
 
 Save as PPTX to include an editable workbook. The slide show, thumbnails and exports use the chart on the slide. ODP charts with a local data table can also be opened.
 
@@ -20,7 +32,17 @@ Each nonempty line becomes an editable shape. In a hierarchy the first line is t
 
 The first shape is selected. Press <kbd>Tab</kbd> to move between objects. Moving a shape keeps its connectors attached. Use <kbd>Ctrl+Z</kbd> to restore the original list and <kbd>Ctrl+Y</kbd> to redo the conversion. PowerPoint receives ordinary shapes and connectors.
 
-When a PowerPoint file includes a saved SmartArt drawing, you can see it and edit the objects around it. To change the SmartArt text, use PowerPoint so the drawing and layout data stay in sync. Saving keeps untouched SmartArt parts and links intact.
+## Edit SmartArt
+
+Click **SmartArt** in the **More** row to insert a new diagram. To change one, select it and choose **Edit SmartArt** in the inspector. Diagrams from PowerPoint open here too when they belong to one of four families: **Hierarchy**, **List**, **Process** and **Cycle**.
+
+1. Choose a layout. You can switch at any time and the text stays.
+2. Type a line for each shape. <kbd>Enter</kbd> adds a line after it.
+3. Use the buttons, or <kbd>Alt+Shift</kbd> with the arrow keys, to move a line up or down or to change its level. Levels belong to the hierarchy.
+4. Turn on **Right to left** for a diagram that starts on the right.
+5. Choose **Insert** or **Apply**, or press <kbd>Ctrl+Enter</kbd>. <kbd>Esc</kbd> discards the changes.
+
+The drawing is laid out again after each change. PowerPoint opens the result as SmartArt. OpenDocument has no SmartArt, so the diagram becomes ordinary shapes there. Other kinds of SmartArt stay as they are in the file, and you can move or resize them.
 
 ## Icons, screenshots and photo albums
 
@@ -166,6 +188,7 @@ Select the picture. These are under **Picture** in the inspector.
 
 - **Crop** cuts away the edges. You can also double-click the picture. Drag a handle to cut, or drag inside the frame to move the picture behind it. Press <kbd>Enter</kbd> or <kbd>Esc</kbd> to finish. You can also type how much to cut from each edge, in percent.
 - **Remove crop** brings back the whole picture. The parts you cut away stay in the file.
+- **Crop to shape** cuts the picture to one of twelve shapes, such as a rounded rectangle, a hexagon, a star or a heart. Choose **Rectangle** to bring the corners back.
 - **Crop to oval** clips the picture to an ellipse. Choose it again for a rectangle. Use a square frame for a circle.
 - Under **Adjust picture**, enter **Brightness**, **Contrast** and **Saturation** changes from −100 to 100%. Set **Transparency** from 0% (opaque) to 100% (invisible). Set **Border width** from 0 to 100 pixels. Zero removes the border.
 - Choose **Grayscale** or **Sepia** to recolor the picture. Choose the same option again to restore its colors.
@@ -353,6 +376,7 @@ Select a shape or connector, open the side pane and expand **Fill and line style
 - Enter a color such as `#3366AA`. Add two hex digits for opacity, from `00` (invisible) to `FF` (opaque). For a color that follows the theme use `accent1` through `accent6`, `bg1`, `bg2`, `tx1` or `tx2`. For example, `accent2@50` is the second accent at 50% opacity.
 - **Theme style** applies a matching fill and outline from the presentation. Choose it first, then customize individual properties.
 - **Gradient** runs from the first color to the second. Zero degrees goes from left to right and 90° goes down, including in Arabic. Use **Change angle only** to keep all stops in an existing linear gradient. **Pattern** uses the first color for the marks and the second for the background.
+- Choose **Radial** for a gradient that spreads from the center or from a corner, in circles, in rectangles or by the shape. By the shape means ovals in an oval and rectangles in every other shape. OpenDocument files keep circles and save the other two as rectangles. Type colors under **Middle colors** with `;` between them to add more steps. `#RRGGBBAA` makes a color partly transparent.
 - For **Picture fill**, set opacity, choose **Stretch** or **Tile**, apply and choose an image or enter its path. The picture is embedded. **Change opacity only** keeps the current picture and crop. Choose **Solid fill** or **No color** to replace it.
 - **Apply line color** uses the first color. Set width in points, dash style, cap, join and line kind separately. **Line start** and **Line end** set independent ends on an open line. Choose **None** to remove one. Save as PowerPoint to keep the values.
 

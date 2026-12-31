@@ -166,7 +166,7 @@ pub(super) fn letters(
                 if r.child("noFill").is_element() {
                     s.fill = None;
                 } else if r.child("gradFill").is_element() {
-                    s.fill = theme.fill(r, b);
+                    s.fill = theme.letters(r, b);
                 }
                 let ln = r.child("ln");
                 if ln.is_element() {

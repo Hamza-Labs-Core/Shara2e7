@@ -256,6 +256,7 @@ fn objects_are_known_for_what_they_are() {
                 } => "Custom".into(),
                 ElementKind::Shape { shape, .. } => format!("{shape:?}"),
                 ElementKind::Chart(_) => "Chart".into(),
+                ElementKind::SmartArt(_) => "SmartArt".into(),
                 ElementKind::Table { .. } => "Table".into(),
                 ElementKind::Image { .. } => "Image".into(),
                 ElementKind::Kept { what, hidden, .. } => {

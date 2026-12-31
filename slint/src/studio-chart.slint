@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MPL-2.0
+// The table and the choices behind a chart: its type, and for each series a
+// type and a value axis of its own.
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Tokens, EditIcons } from "@maktab-kit/kit.slint";
+import { Strip } from "editor-controls.slint";
+import { Studio, StudioLabel, StudioText, StudioTool, StudioChip, StudioSegments, StudioButton, StudioField } from "studio.slint";
+
+/// The choices for one series. The kinds are 0 for that of the chart, then
+/// column, bar, line and area. A fixed one cannot choose its axis.
+export struct ChartSeries { kind: int, second: bool, fixed: bool, swatch: color }
+
+export component ChartPanel inherits FocusScope {
+    in-out property <string> title;
+    in-out property <int> kind;
+    in-out property <bool> legend;
+    in-out property <bool> labels;
+    in-out property <bool> stacked;
+    in-out property <bool> right-to-left;
+    in-out property <bool> connectors;
+    in-out property <string> second-title;
+    in property <[[string]]> rows;
+    in property <[ChartSeries]> series;
+    in property <[bool]> totals;
+    in property <image> preview;
+    in property <string> status;
+    in property <bool> valid;
+    callback change(int, int, string);
+    callback set(string, int, int);
+    callback finish(bool);
+    private property <bool> combines: root.kind < 3 || root.kind == 5;
+    private property <bool> falls: root.kind == 7;
+    /// Only the first series shows in the last three types.
+    private property <bool> single: root.kind >= 7;
+    private property <int> columns: root.rows.length > 0 ? root.rows[0].length : 0;
+    private property <length> step: 144px;
+    private property <length> head: root.combines ? 94px : 34px;
+    capture-key-pressed(e) => {
+        if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && heading.has-focus { cancel.take-focus(); return accept; }
+        if e.text == Key.Tab && !e.modifiers.shift && cancel.focused { heading.focus(); return accept; }
+        return reject;
+    }
+    Rectangle { background: Tokens.scrim; TouchArea {} }
+    Rectangle {
+        width: min(920px, parent.width - 16px);
+        height: min(600px, parent.height - 16px);
+        background: Studio.panel;
+        border-radius: Studio.radius;
+        border-width: 1px;
+        border-color: Studio.edge;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            StudioText {
+                text: Tokens.rtl ? "بيانات المخطط" : "Chart Data";
+                font-size: 12px;
+                font-weight: 500;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    x: Tokens.rtl ? parent.width - self.width : 0px;
+                    width: 272px;
+                    height: 100%;
+                    spacing: 6px;
+                    StudioLabel { label: Tokens.rtl ? "العنوان" : "Title"; }
+                    heading := StudioField {
+                        init => { self.focus(); }
+                        name: Tokens.rtl ? "عنوان المخطط" : "Chart title";
+                        text <=> root.title;
+                        edited(value) => { root.change(-1, 0, value); }
+                    }
+                    StudioLabel { label: Tokens.rtl ? "النوع" : "Type"; }
+                    ComboBox {
+                        height: 32px;
+                        accessible-label: Tokens.rtl ? "نوع المخطط" : "Chart type";
+                        model: Tokens.rtl
+                            ? ["أعمدة", "أشرطة", "خطي", "دائري", "حلقي", "مساحي", "مبعثر", "شلالي", "قمعي", "خريطة شجرية"]
+                            : ["Column", "Bar", "Line", "Pie", "Doughnut", "Area", "Scatter", "Waterfall", "Funnel", "Treemap"];
+                        current-index <=> root.kind;
+                        selected(value) => { root.change(-1, 0, ""); }
+                    }
+                    StudioLabel { label: Tokens.rtl ? "العرض" : "Show"; }
+                    Strip {
+                        height: 30px;
+                        gap: 6px;
+                        distribute: true;
+                        StudioChip { name: Tokens.rtl ? "وسيلة الإيضاح" : "Legend"; active: root.legend; trigger => { root.legend = !root.legend; root.change(-1, 0, ""); } }
+                        StudioChip { name: Tokens.rtl ? "تسميات البيانات" : "Data labels"; active: root.labels; trigger => { root.labels = !root.labels; root.change(-1, 0, ""); } }
+                    }
+                    Strip {
+                        height: 30px;
+                        gap: 6px;
+                        distribute: true;
+                        if !root.falls: StudioChip { name: Tokens.rtl ? "مكدّس" : "Stacked"; enabled: root.combines; active: root.stacked && root.combines; trigger => { root.stacked = !root.stacked; root.change(-1, 0, ""); } }
+                        if root.falls: StudioChip { name: Tokens.rtl ? "خطوط الوصل" : "Connector lines"; active: root.connectors; trigger => { root.connectors = !root.connectors; root.change(-1, 0, ""); } }
+                        StudioChip { name: Tokens.rtl ? "من اليمين إلى اليسار" : "Right to left"; active: root.right-to-left; trigger => { root.right-to-left = !root.right-to-left; root.change(-1, 0, ""); } }
+                    }
+                    if root.combines: StudioLabel { label: Tokens.rtl ? "عنوان المحور الثانوي" : "Secondary axis title"; }
+                    if root.combines: StudioField {
+                        name: Tokens.rtl ? "عنوان المحور الثانوي" : "Secondary axis title";
+                        text <=> root.second-title;
+                        edited(value) => { root.change(-1, 0, value); }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 80px;
+                        background: #ffffff;
+                        border-radius: Studio.radius;
+                        border-width: 1px;
+                        border-color: Studio.line;
+                        clip: true;
+                        Image {
+                            x: 6px;
+                            y: 6px;
+                            width: parent.width - 12px;
+                            height: parent.height - 12px;
+                            source: root.preview;
+                            image-fit: contain;
+                            accessible-label: root.status;
+                        }
+                    }
+                }
+                Rectangle {
+                    x: Tokens.rtl ? 0px : 284px;
+                    width: parent.width - 284px;
+                    height: 100%;
+                    background: Studio.canvas;
+                    border-radius: Studio.radius;
+                    border-width: 1px;
+                    border-color: Studio.line;
+                    Strip {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: 24px;
+                        gap: 6px;
+                        distribute: true;
+                        StudioLabel { label: Tokens.rtl ? "البيانات" : "Data"; horizontal-stretch: 1; }
+                        StudioText {
+                            visible: root.falls;
+                            text: Tokens.rtl ? "Σ يجعل الصف إجماليًا" : "Σ makes a row a total";
+                            color: Studio.label;
+                        }
+                        add-row := StudioTool {
+                            icon: "M3 3 H17 V9 H3 Z M10 12 V18 M7 15 H13";
+                            name: Tokens.rtl ? "إضافة صف" : "Add row";
+                            trigger => { root.set("add-row", 0, 0); }
+                        }
+                        StudioTool {
+                            icon: "M3 3 V17 H9 V3 Z M12 10 H18 M15 7 V13";
+                            name: Tokens.rtl ? "إضافة سلسلة" : "Add series";
+                            enabled: !root.single;
+                            trigger => { root.set("add-series", 0, 0); }
+                        }
+                    }
+                    table := ScrollView {
+                        x: 8px;
+                        y: 38px;
+                        width: parent.width - 16px;
+                        height: parent.height - 46px;
+                        content-width: max(self.visible-width, root.columns * root.step);
+                        content-height: root.head + max(0, root.rows.length - 1) * 31px;
+                        for line[r] in root.rows: Rectangle {
+                            x: 0px;
+                            y: r == 0 ? 0px : root.head + (r - 1) * 31px;
+                            width: parent.width;
+                            height: 28px;
+                            for cell[c] in line: StudioField {
+                                // What stands beside the field: the colour of a
+                                // series, and what a row or a series can do.
+                                property <length> before: r == 0 && c > 0 ? 14px : 0px;
+                                property <length> behind: r == 0 ? (c > 0 ? 26px : 0px) : c > 0 ? 0px : root.falls ? 52px : 26px;
+                                x: (root.right-to-left ? line.length - 1 - c : c) * root.step + (root.right-to-left ? self.behind : self.before);
+                                width: root.step - 4px - self.before - self.behind;
+                                text: cell;
+                                enabled: (r > 0 || c > 0) && (c < 2 || !root.single);
+                                name: r == 0 ? (Tokens.rtl ? "اسم السلسلة " : "Series name ") + c
+                                    : c == 0 ? (Tokens.rtl ? "الفئة " : "Category ") + r
+                                    : line[0] + ", " + root.rows[0][c];
+                                edited(value) => { root.change(r, c, value); }
+                            }
+                            if r > 0: StudioTool {
+                                x: (root.right-to-left ? line.length - 1 : 0) * root.step + (root.right-to-left ? 0px : root.step - 28px);
+                                y: 2px;
+                                icon: EditIcons.delete.path;
+                                destructive: true;
+                                enabled: root.rows.length > 2;
+                                name: (Tokens.rtl ? "حذف الصف " : "Delete row ") + r;
+                                trigger => { add-row.take-focus(); root.set("drop-row", r - 1, 0); }
+                            }
+                            if r > 0 && root.falls: StudioTool {
+                                x: (root.right-to-left ? line.length - 1 : 0) * root.step + (root.right-to-left ? 26px : root.step - 54px);
+                                y: 2px;
+                                icon: "M14 4 H6 L11 10 L6 16 H14";
+                                choice: true;
+                                active: root.totals[r - 1];
+                                name: (Tokens.rtl ? "إجمالي في الصف " : "Total in row ") + r;
+                                trigger => { root.set("total", r - 1, root.totals[r - 1] ? 0 : 1); }
+                            }
+                        }
+                        for one[s] in root.series: Rectangle {
+                            x: (root.right-to-left ? root.columns - 2 - s : s + 1) * root.step;
+                            y: 0px;
+                            width: root.step - 4px;
+                            height: root.head - 8px;
+                            Rectangle {
+                                x: root.right-to-left ? parent.width - 10px : 0px;
+                                y: 9px;
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 2px;
+                                background: one.swatch;
+                            }
+                            StudioTool {
+                                x: root.right-to-left ? 0px : parent.width - 24px;
+                                y: 2px;
+                                icon: EditIcons.delete.path;
+                                destructive: true;
+                                enabled: root.series.length > 1;
+                                name: (Tokens.rtl ? "حذف السلسلة " : "Delete series ") + (s + 1);
+                                trigger => { add-row.take-focus(); root.set("drop-series", s, 0); }
+                            }
+                            if root.combines: ComboBox {
+                                x: 0px;
+                                y: 31px;
+                                width: 100%;
+                                height: 28px;
+                                property <int> kind: one.kind;
+                                changed kind => { self.current-index = self.kind; }
+                                accessible-label: (Tokens.rtl ? "نوع السلسلة " : "Type of series ") + (s + 1);
+                                model: Tokens.rtl ? ["كالمخطط", "أعمدة", "أشرطة", "خطي", "مساحي"] : ["Same as chart", "Column", "Bar", "Line", "Area"];
+                                current-index: one.kind;
+                                selected(value) => { root.set("kind", s, self.current-index); }
+                            }
+                            if root.combines: StudioSegments {
+                                x: 0px;
+                                y: 62px;
+                                width: 100%;
+                                enabled: !one.fixed;
+                                names: Tokens.rtl ? ["رئيسي", "ثانوي"] : ["Primary", "Secondary"];
+                                current: one.second ? 1 : 0;
+                                chosen(axis) => { root.set("axis", s, axis); }
+                            }
+                        }
+                    }
+                }
+            }
+            Strip {
+                height: 28px;
+                gap: 8px;
+                distribute: true;
+                StudioText {
+                    height: 28px;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    overflow: elide;
+                    accessible-live-region: polite;
+                }
+                StudioButton { primary: true; enabled: root.valid; name: Tokens.rtl ? "تطبيق" : "Apply"; trigger => { root.finish(true); } }
+                cancel := StudioButton { name: Tokens.rtl ? "إلغاء" : "Cancel"; trigger => { root.finish(false); } }
+            }
+        }
+    }
+}

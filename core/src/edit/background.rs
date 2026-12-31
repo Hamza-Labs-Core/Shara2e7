@@ -31,6 +31,11 @@ pub enum Background {
         /// Positions in thousandths of a percent, in ascending order.
         stops: Vec<(u32, [u8; 4])>,
     },
+    Radial {
+        radial: Radial,
+        /// Like those of a linear one. The first is at the focus.
+        stops: Vec<(u32, [u8; 4])>,
+    },
     Pattern {
         preset: usize,
         foreground: [u8; 4],
@@ -45,14 +50,98 @@ pub enum Background {
 }
 
 impl Background {
+    /// The kind of a gradient for the log, and how many colours it has.
+    pub(super) fn gradient(&self) -> Option<(&'static str, usize)> {
+        match self {
+            Self::Linear { stops, .. } => Some(("linear", stops.len())),
+            Self::Radial { stops, .. } => Some(("radial", stops.len())),
+            _ => None,
+        }
+    }
+
+    /// What [`MasterDesign::background`] and [`DesignEdit::Background`] call it: a colour of
+    /// six digits, or a gradient with its colours. Patterns and pictures have no such name.
+    pub fn design(&self) -> Option<String> {
+        let (way, stops) = match self {
+            Self::Solid([r, g, b, 255]) => return Some(format!("{r:02X}{g:02X}{b:02X}")),
+            Self::Linear { angle, stops } => (format!("linear {angle}"), stops),
+            Self::Radial { radial, stops } => {
+                let focus = Focus::ALL.iter().position(|f| *f == radial.focus)?;
+                let rings = Rings::ALL.iter().position(|r| *r == radial.rings)?;
+                (format!("radial {focus} {rings}"), stops)
+            }
+            _ => return None,
+        };
+        let mut text = way;
+        for (at, [r, g, b, a]) in stops {
+            text.push_str(&format!("|{at} {r:02X}{g:02X}{b:02X}{a:02X}"));
+        }
+        Some(text)
+    }
+
+    /// The gradient that [`Self::design`] wrote.
+    pub(crate) fn of_design(text: &str) -> Option<Self> {
+        let mut parts = text.split('|');
+        let way: Vec<&str> = parts.next()?.split(' ').collect();
+        let stop = |part: &str| {
+            let (at, color) = part.split_once(' ')?;
+            let digits = color.len() == 8 && color.bytes().all(|b| b.is_ascii_hexdigit());
+            let color = u32::from_str_radix(color, 16).ok().filter(|_| digits)?;
+            Some((at.parse::<u32>().ok()?, color.to_be_bytes()))
+        };
+        let stops = parts.map(stop).collect::<Option<Vec<_>>>()?;
+        if !in_order(&stops) {
+            return None;
+        }
+        match way[..] {
+            ["linear", angle] => Some(Self::Linear {
+                angle: angle.parse::<u32>().ok().filter(|a| *a < 21600000)?,
+                stops,
+            }),
+            ["radial", focus, rings] => Some(Self::Radial {
+                radial: Radial {
+                    focus: *Focus::ALL.get(focus.parse::<usize>().ok()?)?,
+                    rings: *Rings::ALL.get(rings.parse::<usize>().ok()?)?,
+                },
+                stops,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The DrawingML of a gradient.
+    pub(crate) fn gradient_xml(&self) -> Option<String> {
+        let (way, stops) = match self {
+            Self::Linear { angle, stops } => {
+                (format!(r#"<a:lin ang="{angle}" scaled="0"/>"#), stops)
+            }
+            Self::Radial { radial, stops } => (radial.xml(), stops),
+            _ => return None,
+        };
+        let list: String = stops
+            .iter()
+            .map(|(pos, c)| format!(r#"<a:gs pos="{pos}">{}</a:gs>"#, Ink::Rgb(*c).xml()))
+            .collect();
+        Some(format!(
+            "<a:gradFill><a:gsLst>{list}</a:gsLst>{way}</a:gradFill>"
+        ))
+    }
+
     pub(crate) fn swatch(&self) -> [u8; 4] {
         match self {
             Self::Solid(c) => *c,
-            Self::Linear { stops, .. } => stops[0].1,
+            Self::Linear { stops, .. } | Self::Radial { stops, .. } => stops[0].1,
             Self::Pattern { background, .. } => *background,
             Self::Picture { .. } => [0; 4],
         }
     }
+}
+
+/// Whether the colours of a gradient can be used: two or more, one after the other.
+fn in_order(stops: &[(u32, [u8; 4])]) -> bool {
+    (2..=64).contains(&stops.len())
+        && stops.iter().all(|s| s.0 <= 100000)
+        && stops.windows(2).all(|s| s[0].0 <= s[1].0)
 }
 
 impl DeckSession {
@@ -64,13 +153,10 @@ impl DeckSession {
             index..index + 1
         };
         match &mut fill {
-            Background::Linear { angle, stops } => ensure!(
-                *angle < 21600000
-                    && (2..=64).contains(&stops.len())
-                    && stops.iter().all(|s| s.0 <= 100000)
-                    && stops.windows(2).all(|s| s[0].0 <= s[1].0),
-                "invalid gradient"
-            ),
+            Background::Linear { angle, stops } => {
+                ensure!(*angle < 21600000 && in_order(stops), "invalid gradient")
+            }
+            Background::Radial { stops, .. } => ensure!(in_order(stops), "invalid gradient"),
             Background::Pattern { preset, .. } => {
                 ensure!(*preset < PATTERNS.len(), "invalid pattern")
             }
@@ -116,6 +202,14 @@ impl DeckSession {
             return Ok(());
         }
         self.push_undo();
+        if let Some((gradient_kind, stops)) = fill.gradient() {
+            crate::diagnostics::Event::GradientFill {
+                gradient_kind,
+                stops,
+                background: true,
+            }
+            .record();
+        }
         for slide in &mut self.slides[range] {
             slide.inherits_background = false;
             slide.background = color;

@@ -29,11 +29,15 @@ pub use editor::{
     export_slide_svg_bytes, import_deck, keep_last_copy, keep_no_unsaved_work,
     keep_unsaved_work_in, open_deck, open_editor, open_file, open_presentation_bytes, print,
 };
+pub use screen::displays::{
+    Display, Kept as KeptDisplay, Placement, audience_display, audience_names,
+    keep_audience_display_in, place_audience, set_audience_display,
+};
 pub use shared::{DefaultFormat, default_format, keep_default_format_in, set_default_format};
 
 use anyhow::Result;
 use shara2e7_core::Slide;
-use slint::winit_030::{WinitWindowAccessor, winit};
+use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
 // The windows are compiled by build.rs from app.slint, with the Maktab-Kit
@@ -55,17 +59,9 @@ fn secondary<T: PartialEq>(current: Option<T>, mut monitors: impl Iterator<Item 
     monitors.find(|m| m != &here)
 }
 
-fn show_audience(host: &slint::Window, audience: &Audience) -> Result<()> {
+fn show_audience(host: &slint::Window, audience: &Audience) -> Result<Placement> {
     audience.show()?;
-    let other = host
-        .with_winit_window(|w| secondary(w.current_monitor(), w.available_monitors()))
-        .flatten();
-    audience.window().with_winit_window(|w| {
-        // With no distinct monitor the regular movable window stays visible.
-        w.set_fullscreen(other.map(|m| winit::window::Fullscreen::Borderless(Some(m))));
-        w.focus_window();
-    });
-    Ok(())
+    Ok(screen::displays::place(host, audience.window()))
 }
 
 fn hide_audience(audience: &Audience) {

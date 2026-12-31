@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::opened::{Page, Target};
 use super::*;
+use crate::screen::displays;
 use shara2e7_core::{
     Slide,
     edit::{EditableSlide, ShowSettings},
@@ -1082,6 +1083,24 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
     options(ui, &state);
     custom_options(ui, &state);
     let audience = Audience::new()?;
+    let weak = audience.as_weak();
+    let host = ui.as_weak();
+    ui.on_list_displays(move || {
+        if let Some(ui) = host.upgrade() {
+            displays::list(&ui);
+        }
+    });
+    let host = ui.as_weak();
+    ui.on_choose_display(move |row| {
+        let (Some(win), Some(ui)) = (weak.upgrade(), host.upgrade()) else {
+            return;
+        };
+        displays::choose(&ui, row);
+        ui.set_audience_fallback(false);
+        if ui.get_presenting() {
+            displays::place(ui.window(), win.window());
+        }
+    });
     media::install(ui, &audience, state.clone());
     let show = Rc::new(RefCell::new(None::<Show>));
     let host = ui.as_weak();
@@ -1698,7 +1717,8 @@ fn presenter(ui: &EditorWindow, state: SharedState) -> Result<()> {
             };
             show.display(&audience, &ui, &state, index)?;
             audience.set_rehearsing(show.rehearsal);
-            crate::show_audience(ui.window(), &audience)?;
+            let placement = crate::show_audience(ui.window(), &audience)?;
+            ui.set_audience_fallback(placement.fallback);
             show.watch.reset();
             Ok(show)
         };
