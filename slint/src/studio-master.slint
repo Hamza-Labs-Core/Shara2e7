@@ -82,6 +82,14 @@ export component MasterPanel inherits FocusScope {
         fill.text = MasterStudio.fill;
         return true;
     }
+    /// Leave out what was typed in a table cell and is not applied.
+    function forget() {
+        root.cell-row = -1;
+        root.cell-column = 0;
+        root.cell-text = "";
+    }
+    private property <bool> opened: MasterStudio.open;
+    changed opened => { if !root.opened { root.forget(); } }
     function act(what: string) {
         if root.commit() { MasterStudio.action(what); }
     }
@@ -90,7 +98,7 @@ export component MasterPanel inherits FocusScope {
     private property <bool> typing: words.has-focus || fill.has-focus || root.cell-row >= 0;
     changed wanted => { page-keys.focus(); }
     capture-key-pressed(e) => {
-        if e.text == Key.Escape { MasterStudio.close(); return accept; }
+        if e.text == Key.Escape { root.forget(); MasterStudio.close(); return accept; }
         if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && !root.typing {
             let key = Letters.key(e.text);
             if key == "z" { root.act(e.modifiers.shift ? "redo" : "undo"); return accept; }
@@ -408,8 +416,15 @@ export component MasterPanel inherits FocusScope {
                                 name: Tokens.rtl ? "الصف " + (r + 1) + "، العمود " + (c + 1) : "Row " + (r + 1) + ", column " + (c + 1);
                                 text: cell;
                                 property <int> revision: MasterStudio.revision;
-                                changed revision => { self.text = cell; }
+                                // Letters that came while another cell was applied stay.
+                                changed revision => { self.text = (root.cell-row == r && root.cell-column == c) ? root.cell-text : cell; }
                                 edited(text) => {
+                                    // One cell at a time: another one with letters that
+                                    // cannot be applied yet is not given up for this one.
+                                    if root.cell-row >= 0 && (root.cell-row != r || root.cell-column != c) && !root.commit() {
+                                        self.text = cell;
+                                        return;
+                                    }
                                     root.cell-row = r;
                                     root.cell-column = c;
                                     root.cell-text = text;
