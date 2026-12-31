@@ -28,6 +28,8 @@ mod case;
 mod cells;
 mod charts;
 mod comments;
+mod design_canvas;
+mod diagrams;
 mod finder;
 mod fonts;
 mod format;
@@ -150,6 +152,8 @@ struct State {
     adopted: bool,
     /// The copies of what is not saved yet.
     copies: unsaved_copy::Copies,
+    /// The master or layout on the canvas of the Master View.
+    design_sheet: Option<design_canvas::Sheet>,
 }
 
 fn preserved_notice(kinds: &[KeptKind], rtl: bool) -> String {
@@ -523,7 +527,11 @@ impl State {
                     s.saturation = effects.saturation.into();
                     s.transparency = effects.transparency.into();
                     s.border_width = effects.border.into();
-                    s.oval = effects.oval;
+                    s.oval = effects.mask == shara2e7_core::edit::Mask::Oval;
+                    s.mask = shara2e7_core::edit::Mask::ALL
+                        .iter()
+                        .position(|mask| *mask == effects.mask)
+                        .map_or(-1, |at| at as i32);
                     s.grayscale = effects.recolor == Recolor::Grayscale;
                     s.sepia = matches!(effects.recolor, Recolor::Duotone(..));
                     s.clear_background = effects.background.is_some();
@@ -549,6 +557,11 @@ impl State {
                 ElementKind::Chart(c) => {
                     s.chart = true;
                     s.kept_name = c.summary(ui.get_ui_rtl()).into();
+                    None
+                }
+                ElementKind::SmartArt(art) => {
+                    s.smart_art = true;
+                    s.kept_name = art.summary(ui.get_ui_rtl()).into();
                     None
                 }
                 ElementKind::Kept { what, name, .. } => {
@@ -615,65 +628,7 @@ impl State {
     }
 
     fn insert(&mut self, cmd: Command, rtl: bool) -> Result<()> {
-        let w = self.deck.width();
-        let h = self.deck.height();
-        let (bw, bh, kind) = if cmd == Command::Table {
-            let bw = w * 0.6;
-            let bh = h * 0.3;
-            let mut rows = vec![
-                TableRow {
-                    origin: Default::default(),
-                    height: bh / 3.,
-                    cells: vec![TableCell::text("", rtl); 3]
-                };
-                3
-            ];
-            for (i, c) in rows[0].cells.iter_mut().enumerate() {
-                *c = TableCell::text(
-                    format!("{} {}", if rtl { "عمود" } else { "Column" }, i + 1),
-                    rtl,
-                );
-                c.fill = Some([231, 240, 253, 255]);
-            }
-            (
-                bw,
-                bh,
-                ElementKind::Table {
-                    style: Default::default(),
-                    rtl,
-                    col_widths: vec![bw / 3.; 3],
-                    rows,
-                },
-            )
-        } else {
-            let shape = match cmd {
-                Command::TextBox => ShapeKind::TextBox,
-                Command::Rectangle => ShapeKind::Rect,
-                Command::Rounded => ShapeKind::RoundRect,
-                Command::Ellipse => ShapeKind::Ellipse,
-                Command::Diamond => ShapeKind::Diamond,
-                Command::Arrow => ShapeKind::Arrow,
-                _ => bail!("invalid preset"),
-            };
-            let text = shape == ShapeKind::TextBox;
-            let label = if !text {
-                ""
-            } else if rtl {
-                "نص جديد"
-            } else {
-                "New text"
-            };
-            (
-                w * if text { 0.42 } else { 0.25 },
-                h * if text { 0.16 } else { 0.25 },
-                ElementKind::Shape {
-                    shape,
-                    fill: (!text).then_some([231, 240, 253, 255]),
-                    stroke: (!text).then_some(([38, 134, 235, 255], 2.)),
-                    paragraphs: vec![TextParagraph::plain(label, 22., rtl)],
-                },
-            )
-        };
+        let (bw, bh, kind) = new_object(cmd, self.deck.width(), self.deck.height(), rtl)?;
         self.place_new(bw, bh, kind)
     }
 
@@ -1169,6 +1124,67 @@ fn label(path: &Path) -> SharedString {
         .into()
 }
 
+/// A new object with its first width and height on a page of this size.
+fn new_object(cmd: Command, w: f32, h: f32, rtl: bool) -> Result<(f32, f32, ElementKind)> {
+    Ok(if cmd == Command::Table {
+        let bw = w * 0.6;
+        let bh = h * 0.3;
+        let mut rows = vec![
+            TableRow {
+                origin: Default::default(),
+                height: bh / 3.,
+                cells: vec![TableCell::text("", rtl); 3]
+            };
+            3
+        ];
+        for (i, c) in rows[0].cells.iter_mut().enumerate() {
+            *c = TableCell::text(
+                format!("{} {}", if rtl { "عمود" } else { "Column" }, i + 1),
+                rtl,
+            );
+            c.fill = Some([231, 240, 253, 255]);
+        }
+        (
+            bw,
+            bh,
+            ElementKind::Table {
+                style: Default::default(),
+                rtl,
+                col_widths: vec![bw / 3.; 3],
+                rows,
+            },
+        )
+    } else {
+        let shape = match cmd {
+            Command::TextBox => ShapeKind::TextBox,
+            Command::Rectangle => ShapeKind::Rect,
+            Command::Rounded => ShapeKind::RoundRect,
+            Command::Ellipse => ShapeKind::Ellipse,
+            Command::Diamond => ShapeKind::Diamond,
+            Command::Arrow => ShapeKind::Arrow,
+            _ => bail!("invalid preset"),
+        };
+        let text = shape == ShapeKind::TextBox;
+        let label = if !text {
+            ""
+        } else if rtl {
+            "نص جديد"
+        } else {
+            "New text"
+        };
+        (
+            w * if text { 0.42 } else { 0.25 },
+            h * if text { 0.16 } else { 0.25 },
+            ElementKind::Shape {
+                shape,
+                fill: (!text).then_some([231, 240, 253, 255]),
+                stroke: (!text).then_some(([38, 134, 235, 255], 2.)),
+                paragraphs: vec![TextParagraph::plain(label, 22., rtl)],
+            },
+        )
+    })
+}
+
 type SharedState = Rc<RefCell<State>>;
 
 /// Words may wait for the dictionary. This is their last chance, and it can
@@ -1487,6 +1503,7 @@ fn editor_internal(
         importing: None,
         adopted: false,
         copies: Default::default(),
+        design_sheet: None,
     }));
     review::install(&ui, &state);
     if original.is_none() && !sealed {
@@ -1624,8 +1641,10 @@ fn editor_internal(
         }};
     }
     charts::install(&ui, &state);
+    diagrams::install(&ui, &state);
     special::install(&ui, &state);
     masters::install(&ui, &state);
+    design_canvas::install(&ui, &state);
     let layouts = state.clone();
     let weak = ui.as_weak();
     ui.on_load_layouts(move || {

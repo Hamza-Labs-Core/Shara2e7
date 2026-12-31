@@ -146,6 +146,84 @@ pub enum Recolor {
     Duotone([u8; 3], [u8; 3]),
 }
 
+/// The shapes a picture can be cut to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mask {
+    #[default]
+    Rectangle,
+    RoundedRectangle,
+    Oval,
+    Triangle,
+    Diamond,
+    Pentagon,
+    Hexagon,
+    Octagon,
+    Star5,
+    RightArrow,
+    Chevron,
+    Heart,
+    /// One that a file has and that is not offered here. It stays until another is chosen.
+    Other,
+}
+
+impl Mask {
+    pub const ALL: [Self; 12] = [
+        Self::Rectangle,
+        Self::RoundedRectangle,
+        Self::Oval,
+        Self::Triangle,
+        Self::Diamond,
+        Self::Pentagon,
+        Self::Hexagon,
+        Self::Octagon,
+        Self::Star5,
+        Self::RightArrow,
+        Self::Chevron,
+        Self::Heart,
+    ];
+
+    /// The name of its preset geometry.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Rectangle | Self::Other => "rect",
+            Self::RoundedRectangle => "roundRect",
+            Self::Oval => "ellipse",
+            Self::Triangle => "triangle",
+            Self::Diamond => "diamond",
+            Self::Pentagon => "pentagon",
+            Self::Hexagon => "hexagon",
+            Self::Octagon => "octagon",
+            Self::Star5 => "star5",
+            Self::RightArrow => "rightArrow",
+            Self::Chevron => "chevron",
+            Self::Heart => "heart",
+        }
+    }
+
+    pub fn find(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mask| mask.id() == id)
+    }
+
+    pub fn name(self, ar: bool) -> &'static str {
+        let (english, arabic) = match self {
+            Self::Rectangle => ("Rectangle", "مستطيل"),
+            Self::RoundedRectangle => ("Rounded rectangle", "مستطيل بزوايا مدوّرة"),
+            Self::Oval => ("Oval", "بيضاوي"),
+            Self::Triangle => ("Triangle", "مثلث"),
+            Self::Diamond => ("Diamond", "معيّن"),
+            Self::Pentagon => ("Pentagon", "خماسي"),
+            Self::Hexagon => ("Hexagon", "سداسي"),
+            Self::Octagon => ("Octagon", "ثماني"),
+            Self::Star5 => ("Star", "نجمة"),
+            Self::RightArrow => ("Right arrow", "سهم لليمين"),
+            Self::Chevron => ("Chevron", "سهم زاوية"),
+            Self::Heart => ("Heart", "قلب"),
+            Self::Other => ("Another shape", "شكل آخر"),
+        };
+        if ar { arabic } else { english }
+    }
+}
+
 /// Signed percentage changes, except transparency (0 to 100) and border (slide pixels).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PictureEffects {
@@ -155,7 +233,8 @@ pub struct PictureEffects {
     pub transparency: u8,
     pub recolor: Recolor,
     pub background: Option<[u8; 3]>,
-    pub oval: bool,
+    /// The shape that the picture is cut to.
+    pub mask: Mask,
     pub border: u8,
     pub border_color: [u8; 3],
 }
@@ -749,6 +828,13 @@ impl DeckSession {
         let effects = change.unwrap_or(old);
         effects.validate()?;
         ensure!(next.valid(), "nothing left of the picture");
+        if effects.mask != old.mask {
+            crate::diagnostics::Event::CropMask {
+                crop_mask: effects.mask.id(),
+                pictures: 1,
+            }
+            .record();
+        }
         if next == crop {
             if effects != old {
                 self.push_undo();

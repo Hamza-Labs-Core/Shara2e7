@@ -12,7 +12,7 @@ pub(super) struct Nudge {
 use crate::PictureAction;
 use crate::picker::{self, Choice};
 use shara2e7_core::edit::Recolor;
-use shara2e7_core::edit::{Crop, MAX_PICTURE_FILE_BYTES, Picture, PictureError};
+use shara2e7_core::edit::{Crop, MAX_PICTURE_FILE_BYTES, Mask, Picture, PictureError};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use std::{cell::Cell, io::Read};
 
@@ -540,7 +540,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         tracing::debug!(?action, "picture adjustment");
         match action {
             PictureAction::Reset => return s.deck.reset_picture(s.index, id),
-            PictureAction::Oval => effects.oval = !effects.oval,
+            PictureAction::Oval => {
+                effects.mask = if effects.mask == Mask::Oval {
+                    Mask::Rectangle
+                } else {
+                    Mask::Oval
+                }
+            }
             PictureAction::Grayscale => {
                 effects.recolor = if effects.recolor == Recolor::Grayscale {
                     Recolor::Original
@@ -565,6 +571,16 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
                 }
             }
         }
+        s.deck.set_picture_effects(s.index, id, effects)
+    });
+    bind!(on_crop_to_shape, |s, shape| {
+        let el = s.element()?;
+        let id = el.id;
+        let ElementKind::Image { mut effects, .. } = el.kind else {
+            bail!("select a picture")
+        };
+        let at = usize::try_from(shape)?;
+        effects.mask = *Mask::ALL.get(at).context("unknown crop shape")?;
         s.deck.set_picture_effects(s.index, id, effects)
     });
     bind!(on_crop_to, |s, x, y, w, h| {

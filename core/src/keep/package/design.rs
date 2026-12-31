@@ -3,7 +3,7 @@
 use super::*;
 use crate::write::{build_layout_xml, build_master_xml, px_to_emu};
 mod frames;
-pub(crate) use frames::{carried, detach, on_page, single, theme};
+pub(crate) use frames::{carried, detach, from_sheet, on_page, sheet, single, theme};
 
 /// The shapes the design editor makes, by their names in the file.
 const DRAWN: [&str; 4] = ["rect", "ellipse", "roundRect", "triangle"];
@@ -14,6 +14,7 @@ pub struct MasterDesign {
     pub name: String,
     pub master: bool,
     pub objects: Vec<DesignObject>,
+    /// Six digits, or what [`crate::edit::Background::design`] makes of a gradient.
     pub background: String,
 }
 #[derive(Clone, Debug)]
@@ -174,13 +175,7 @@ pub(crate) fn list(parts: &Parts) -> Result<Vec<MasterDesign>> {
                 path,
                 name: name.into(),
                 objects,
-                background: c
-                    .child("bg")
-                    .child("bgPr")
-                    .child("solidFill")
-                    .child("srgbClr")
-                    .a("val")
-                    .into(),
+                background: paper(c.child("bg").child("bgPr")),
             });
         }
     }
@@ -370,7 +365,51 @@ fn remove(parts: &mut Parts, types: &mut Types, parent: &str, path: &str) -> Res
     Ok(())
 }
 
+/// The background of a design in the words of [`MasterDesign::background`]. Colours of the
+/// theme have none.
+fn paper(look: N) -> String {
+    let gradient = look.child("gradFill");
+    if !gradient.is_element() {
+        return look.child("solidFill").child("srgbClr").a("val").into();
+    }
+    let stop = |n: N| {
+        let color = n.child("srgbClr");
+        let hex = u32::from_str_radix(color.a("val"), 16).ok()?;
+        let [_, r, g, b] = hex.to_be_bytes();
+        let mut looks = color.children().filter(Node::is_element);
+        if !looks.all(|look| look.tag() == "alpha") {
+            return None;
+        }
+        let alpha = color.child("alpha").pct("val", 100000.) * 255. / 100000.;
+        let at = n.pct("pos", 0.).clamp(0., 100000.) as u32;
+        Some((at, [r, g, b, alpha.round() as u8]))
+    };
+    let stops: Option<Vec<_>> = gradient
+        .child("gsLst")
+        .children()
+        .filter(|n| n.tag() == "gs")
+        .map(stop)
+        .collect();
+    let Some(mut stops) = stops else {
+        return String::new();
+    };
+    stops.sort_by_key(|stop| stop.0);
+    let path = gradient.child("path");
+    let fill = if path.is_element() {
+        crate::edit::Background::Radial {
+            radial: crate::edit::Radial::read(path),
+            stops,
+        }
+    } else {
+        let angle = gradient.child("lin").num("ang", 0.).rem_euclid(21600000.) as u32;
+        crate::edit::Background::Linear { angle, stops }
+    };
+    fill.design().unwrap_or_default()
+}
 fn paint(color: &str) -> Result<String> {
+    if let Some(gradient) = crate::edit::Background::of_design(color) {
+        return gradient.gradient_xml().context("invalid gradient");
+    }
     let hex = color.trim_start_matches('#');
     ensure!(
         hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),

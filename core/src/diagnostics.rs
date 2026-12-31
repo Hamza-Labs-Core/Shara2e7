@@ -107,6 +107,53 @@ pub enum Event {
         curved: bool,
         regions: usize,
     },
+    /// The names of kinds here and below are the fixed ones of the app, never the text,
+    /// name or path of anything in a file.
+    TransitionSet {
+        transition_kind: &'static str,
+        direction: u8,
+        all: bool,
+    },
+    EffectsSet {
+        /// The first one that is not as it was.
+        effect_preset: &'static str,
+        direction: u8,
+        effects: usize,
+    },
+    DiagramEdit {
+        diagram_layout: &'static str,
+        node_count: usize,
+        depth: usize,
+        rtl: bool,
+    },
+    ChartEdit {
+        chart_family: &'static str,
+        series: usize,
+        secondary_axis_series: usize,
+        points: usize,
+        combined: bool,
+    },
+    MasterObject {
+        master_object_kind: &'static str,
+        change: &'static str,
+        objects: usize,
+    },
+    GradientFill {
+        gradient_kind: &'static str,
+        stops: usize,
+        background: bool,
+    },
+    CropMask {
+        crop_mask: &'static str,
+        pictures: usize,
+    },
+    AudienceMonitor {
+        monitor_count: usize,
+        /// None: the slides stay in a window.
+        selected_monitor_index: Option<usize>,
+        /// The one that was chosen is not there.
+        fallback: bool,
+    },
     SaveError(std::io::ErrorKind),
     OpenFormat {
         format: Format,
@@ -241,6 +288,76 @@ impl Event {
                 regions,
             } => {
                 tracing::info!(operands, curved, regions, "shapes combined");
+            }
+            Self::TransitionSet {
+                transition_kind,
+                direction,
+                all,
+            } => {
+                tracing::info!(transition_kind, direction, all, "slide transition");
+            }
+            Self::EffectsSet {
+                effect_preset,
+                direction,
+                effects,
+            } => {
+                tracing::info!(effect_preset, direction, effects, "slide animations");
+            }
+            Self::DiagramEdit {
+                diagram_layout,
+                node_count,
+                depth,
+                rtl,
+            } => {
+                tracing::info!(diagram_layout, node_count, depth, rtl, "diagram laid out");
+            }
+            Self::ChartEdit {
+                chart_family,
+                series,
+                secondary_axis_series,
+                points,
+                combined,
+            } => {
+                tracing::info!(
+                    chart_family,
+                    series,
+                    secondary_axis_series,
+                    points,
+                    combined,
+                    "chart edited"
+                );
+            }
+            Self::MasterObject {
+                master_object_kind,
+                change,
+                objects,
+            } => {
+                tracing::info!(master_object_kind, change, objects, "design objects edited");
+            }
+            Self::GradientFill {
+                gradient_kind,
+                stops,
+                background,
+            } => {
+                tracing::info!(gradient_kind, stops, background, "gradient fill");
+            }
+            Self::CropMask {
+                crop_mask,
+                pictures,
+            } => {
+                tracing::info!(crop_mask, pictures, "picture shape");
+            }
+            Self::AudienceMonitor {
+                monitor_count,
+                selected_monitor_index,
+                fallback,
+            } => {
+                tracing::info!(
+                    monitor_count,
+                    selected_monitor_index,
+                    fallback,
+                    "audience monitor"
+                );
             }
             Self::OpenFormat { format, slides } => {
                 let span = tracing::info_span!(

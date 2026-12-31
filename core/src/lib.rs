@@ -15,6 +15,7 @@ use std::{
 pub mod chart;
 #[doc(hidden)]
 pub mod diagnostics;
+pub mod diagram;
 pub mod edit;
 mod equation;
 pub mod find;

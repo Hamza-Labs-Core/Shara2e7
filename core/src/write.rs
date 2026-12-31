@@ -955,6 +955,7 @@ pub(crate) fn append_element_xml(
             ElementKind::Shape { .. } => "Shape",
             ElementKind::Image { .. } => "Image",
             ElementKind::Chart(_) => "Chart",
+            ElementKind::SmartArt(_) => "Diagram",
             ElementKind::Table { .. } => "Table",
             ElementKind::Kept { .. } => "Connector",
         },
@@ -971,11 +972,12 @@ pub(crate) fn append_element_xml(
         "<p:nvPr/>".to_owned()
     };
     match &el.kind {
-        ElementKind::Chart(_) => {
-            let reference = image_blip.context("missing chart relationship")?;
+        ElementKind::Chart(_) | ElementKind::SmartArt(_) => {
+            // The slide puts what leads to the parts here.
+            let data = crate::chart::FRAME_DATA;
             write!(
                 out,
-                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/>{placeholder}</p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">{reference}</a:graphicData></a:graphic></p:graphicFrame>"#
+                r#"<p:graphicFrame><p:nvGraphicFramePr>{nv}<p:cNvGraphicFramePr/>{placeholder}</p:nvGraphicFramePr><p:xfrm{rot_attr}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic>{data}</a:graphic></p:graphicFrame>"#
             )?;
         }
         ElementKind::Shape {
@@ -1133,7 +1135,7 @@ pub(crate) fn append_element_xml(
 }
 
 pub(crate) fn picture_geom(e: crate::edit::PictureEffects) -> String {
-    let shape = if e.oval { "ellipse" } else { "rect" };
+    let shape = e.mask.id();
     format!(r#"<a:prstGeom prst="{shape}"><a:avLst/></a:prstGeom>"#)
 }
 

@@ -572,7 +572,11 @@ pub(crate) fn lead(parts: &Parts, path: &str, role: &str) -> Option<String> {
 fn link(id: String, role: &str, part: String) -> Rel {
     Rel {
         id,
-        kind: office(role),
+        kind: match role {
+            "chartEx" => crate::chart::RELATION.to_owned(),
+            "diagramDrawing" => crate::diagram::DRAWING_RELATION.to_owned(),
+            _ => office(role),
+        },
         target: String::new(),
         external: false,
         part: Some(part),

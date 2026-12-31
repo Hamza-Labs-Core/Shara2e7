@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Independent overrides. Anything left unset stays in the source DrawingML.
 use super::*;
+use crate::{Element, N};
 
 pub const PATTERNS: &[&str] = &[
     "horz",
@@ -85,7 +86,7 @@ pub enum Ink {
     Theme(usize, u8),
 }
 impl Ink {
-    fn resolve(self, palette: &[[u8; 4]; 10]) -> Result<[u8; 4]> {
+    pub(crate) fn resolve(self, palette: &[[u8; 4]; 10]) -> Result<[u8; 4]> {
         match self {
             Self::Rgb(c) => Ok(c),
             Self::Theme(i, a) => {
@@ -110,15 +111,119 @@ impl Ink {
         }
     }
 }
+/// Where a radial gradient has its first colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Focus {
+    #[default]
+    Center,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+impl Focus {
+    pub const ALL: [Self; 5] = [
+        Self::Center,
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+    /// From the left and from the top, as parts of the whole.
+    pub fn place(self) -> (f32, f32) {
+        match self {
+            Self::Center => (0.5, 0.5),
+            Self::TopLeft => (0., 0.),
+            Self::TopRight => (1., 0.),
+            Self::BottomLeft => (0., 1.),
+            Self::BottomRight => (1., 1.),
+        }
+    }
+    /// The one that is nearest to a place.
+    pub(crate) fn near(x: f32, y: f32) -> Self {
+        let far = |one: &Self| {
+            let (u, v) = one.place();
+            (u - x).hypot(v - y)
+        };
+        Self::ALL
+            .into_iter()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or_default()
+    }
+}
+/// The lines of equal colour. The editor draws all of them as circles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rings {
+    #[default]
+    Circle,
+    Rect,
+    Shape,
+}
+impl Rings {
+    pub const ALL: [Self; 3] = [Self::Circle, Self::Rect, Self::Shape];
+    fn id(self) -> &'static str {
+        match self {
+            Self::Circle => "circle",
+            Self::Rect => "rect",
+            Self::Shape => "shape",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Radial {
+    pub focus: Focus,
+    pub rings: Rings,
+}
+impl Radial {
+    /// From the `path` of a gradient.
+    pub(crate) fn read(path: N) -> Self {
+        let (x, y) = Self::place(path);
+        Self {
+            focus: Focus::near(x, y),
+            rings: match path.a("path") {
+                "rect" => Rings::Rect,
+                "shape" => Rings::Shape,
+                _ => Rings::Circle,
+            },
+        }
+    }
+    /// The middle of the rectangle that has the first colour.
+    pub(crate) fn place(path: N) -> (f32, f32) {
+        let to = path.child("fillToRect");
+        let side = |key| to.pct(key, 0.) / 100000.;
+        let middle = |near: f32, far: f32| ((near + 1. - far) / 2.).clamp(-4., 5.);
+        (middle(side("l"), side("r")), middle(side("t"), side("b")))
+    }
+    pub(crate) fn xml(self) -> String {
+        let (x, y) = self.focus.place();
+        let [l, t, r, b] = [x, y, 1. - x, 1. - y].map(|v| (v * 100000.) as u32);
+        format!(
+            r#"<a:path path="{}"><a:fillToRect l="{l}" t="{t}" r="{r}" b="{b}"/></a:path>"#,
+            self.rings.id()
+        )
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Brush {
     Solid(Option<Ink>),
     /// Clockwise degrees and stop positions in thousandths of a percent.
     Linear(u16, Vec<(u32, Ink)>),
+    /// The first stop is at the focus, the last at the corner farthest from it.
+    Radial(Radial, Vec<(u32, Ink)>),
     Pattern(usize, Ink, Ink),
     Picture(ImageFormat, Arc<[u8]>, u8, bool),
     /// One-based index into the theme's fill style list.
     Style(u8, Ink),
+}
+impl Brush {
+    /// The kind of a gradient for the log, and how many colours it has.
+    fn gradient(&self) -> Option<(&'static str, usize)> {
+        match self {
+            Self::Linear(_, stops) => Some(("linear", stops.len())),
+            Self::Radial(_, stops) => Some(("radial", stops.len())),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decoration {
@@ -176,7 +281,7 @@ impl Appearance {
                     .sum::<usize>()
         });
         extra
-            + if let Some(Brush::Linear(_, stops)) = &self.fill {
+            + if let Some(Brush::Linear(_, stops) | Brush::Radial(_, stops)) = &self.fill {
                 stops.len() * std::mem::size_of::<(u32, Ink)>()
             } else {
                 0
@@ -261,9 +366,9 @@ impl DeckSession {
                 );
                 let first = match &brush {
                     Brush::Solid(c) => *c,
-                    Brush::Linear(angle, stops) => {
+                    Brush::Linear(_, stops) | Brush::Radial(_, stops) => {
                         ensure!(
-                            *angle < 360
+                            !matches!(&brush, Brush::Linear(angle, _) if *angle >= 360)
                                 && (2..=64).contains(&stops.len())
                                 && stops.windows(2).all(|s| s[0].0 <= s[1].0),
                             "invalid gradient"
@@ -301,6 +406,14 @@ impl DeckSession {
                         Some(*c)
                     }
                 };
+                if let Some((gradient_kind, stops)) = brush.gradient() {
+                    crate::diagnostics::Event::GradientFill {
+                        gradient_kind,
+                        stops,
+                        background: false,
+                    }
+                    .record();
+                }
                 fill = Some(first.map(|c| c.resolve(&palette)).transpose()?);
                 next.fill = Some(brush);
             }

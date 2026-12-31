@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const SHEET: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-fn column(i: usize) -> char {
+pub(super) fn column(i: usize) -> char {
     (b'A' + i as u8) as char
 }
 
@@ -44,28 +44,49 @@ fn title(text: &str, rtl: bool) -> String {
         escape(text)
     )
 }
-fn fill([r, g, b, _]: Color) -> String {
+pub(super) fn fill([r, g, b, _]: Color) -> String {
     format!(r#"<a:solidFill><a:srgbClr val="{r:02X}{g:02X}{b:02X}"/></a:solidFill>"#)
 }
 impl Chart {
     pub(crate) fn office_xml(&self) -> String {
-        use Kind::*;
-        let kind = self.kind;
-        let pie = matches!(kind, Pie | Doughnut);
-        let tag = match kind {
-            Column | Bar => "barChart",
-            Line => "lineChart",
-            Area => "areaChart",
-            Scatter => "scatterChart",
-            Pie => "pieChart",
-            Doughnut => "doughnutChart",
-        };
         let mut s = format!(
-            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{REL}"><c:chart>{}<c:autoTitleDeleted val="{}"/><c:plotArea><c:layout/><c:{tag}>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{REL}"><c:chart>{}<c:autoTitleDeleted val="{}"/><c:plotArea><c:layout/>"#,
             title(&self.title, self.rtl),
             u8::from(self.title.is_empty())
         );
+        let groups = self.groups();
+        for group in &groups {
+            self.plot_xml(&mut s, group);
+        }
+        // Every pair of axes takes its direction from what is drawn on it.
+        for second in [false, true] {
+            if let Some(group) = groups.iter().find(|g| g.second == second) {
+                self.axes_xml(&mut s, group);
+            }
+        }
+        s.push_str("</c:plotArea>");
+        if self.legend {
+            s.push_str(r#"<c:legend><c:legendPos val="b"/><c:layout/></c:legend>"#)
+        }
+        s.push_str(r#"<c:plotVisOnly val="1"/></c:chart><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>"#);
+        s
+    }
+
+    fn plot_xml(&self, s: &mut String, group: &Group) {
+        use Kind::*;
+        let kind = group.kind;
+        let pie = matches!(kind, Pie | Doughnut);
+        let tag = match kind {
+            Column | Bar | Waterfall | Funnel => "barChart",
+            Line => "lineChart",
+            Area => "areaChart",
+            Scatter => "scatterChart",
+            Pie | Treemap => "pieChart",
+            Doughnut => "doughnutChart",
+        };
         let bars = matches!(kind, Column | Bar);
+        let stacked = self.stacks(kind);
+        write!(s, "<c:{tag}>").unwrap();
         if bars {
             write!(
                 s,
@@ -79,7 +100,7 @@ impl Chart {
         } else if pie {
             s.push_str(r#"<c:varyColors val="1"/>"#)
         } else {
-            let grouping = if self.stacked {
+            let grouping = if stacked {
                 if self.percent {
                     "percentStacked"
                 } else {
@@ -92,16 +113,10 @@ impl Chart {
             };
             write!(s, r#"<c:grouping val="{grouping}"/>"#).unwrap()
         }
-        for (i, series) in self.series.iter().enumerate() {
+        for &i in &group.series {
+            let series = &self.series[i];
             write!(s, r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>"#).unwrap();
-            reference(
-                &mut s,
-                "tx",
-                false,
-                i + 1,
-                1,
-                std::slice::from_ref(&series.name),
-            );
+            reference(s, "tx", false, i + 1, 1, std::slice::from_ref(&series.name));
             let color = fill(series.color);
             if kind == Line {
                 write!(s, "<c:spPr><a:ln>{color}</a:ln></c:spPr>").unwrap()
@@ -122,7 +137,7 @@ impl Chart {
             }
             let scatter = kind == Scatter;
             reference(
-                &mut s,
+                s,
                 if scatter { "xVal" } else { "cat" },
                 scatter,
                 0,
@@ -130,7 +145,7 @@ impl Chart {
                 &self.categories,
             );
             reference(
-                &mut s,
+                s,
                 if scatter { "yVal" } else { "val" },
                 true,
                 i + 1,
@@ -146,44 +161,59 @@ impl Chart {
         if self.labels {
             s.push_str(r#"<c:dLbls><c:showVal val="1"/></c:dLbls>"#)
         }
-        if bars && self.stacked {
+        if bars && stacked {
             s.push_str(r#"<c:overlap val="100"/>"#)
         }
         if kind == Doughnut {
             s.push_str(r#"<c:holeSize val="55"/>"#)
         }
         if !pie {
-            s.push_str(r#"<c:axId val="1"/><c:axId val="2"/>"#)
+            let first = if group.second { 3 } else { 1 };
+            write!(s, r#"<c:axId val="{first}"/><c:axId val="{}"/>"#, first + 1).unwrap()
         }
         write!(s, "</c:{tag}>").unwrap();
-        if !pie {
-            for i in 0..2 {
-                let ax = if i == 0 && kind != Scatter {
-                    "catAx"
-                } else {
-                    "valAx"
-                };
-                let pos = if (i == 0) ^ (kind == Bar) {
-                    "b"
-                } else if self.rtl {
-                    "r"
-                } else {
-                    "l"
-                };
-                let dir = if i == 0 && self.rtl {
-                    "maxMin"
-                } else {
-                    "minMax"
-                };
-                write!(s,r#"<c:{ax}><c:axId val="{}"/><c:scaling><c:orientation val="{dir}"/></c:scaling><c:delete val="0"/><c:axPos val="{pos}"/>{}<c:crossAx val="{}"/><c:crosses val="autoZero"/></c:{ax}>"#,i+1,title(&self.axes[i],self.rtl),2-i).unwrap()
-            }
+    }
+
+    fn axes_xml(&self, s: &mut String, group: &Group) {
+        let kind = group.kind;
+        if matches!(kind, Kind::Pie | Kind::Doughnut) {
+            return;
         }
-        s.push_str("</c:plotArea>");
-        if self.legend {
-            s.push_str(r#"<c:legend><c:legendPos val="b"/><c:layout/></c:legend>"#)
+        let bar = kind == Kind::Bar;
+        let second = group.second;
+        // The second categories are the first ones again. They are only worth
+        // showing when they run the other way.
+        let across = self
+            .groups()
+            .iter()
+            .any(|g| !g.second && (g.kind == Kind::Bar) != bar);
+        let hidden = second && !across;
+        let first = if second { 3 } else { 1 };
+        for i in 0..2 {
+            let ax = if i == 0 && kind != Kind::Scatter {
+                "catAx"
+            } else {
+                "valAx"
+            };
+            let level = (i == 0) ^ bar;
+            let pos = match (level, self.rtl != second) {
+                (true, _) if second => "t",
+                (true, _) => "b",
+                (false, true) => "r",
+                (false, false) => "l",
+            };
+            let dir = if i == 0 && self.rtl {
+                "maxMin"
+            } else {
+                "minMax"
+            };
+            let name = match (second, i) {
+                (false, _) => self.axes[i].as_str(),
+                (true, 1) => self.second_axis.as_str(),
+                _ => "",
+            };
+            write!(s,r#"<c:{ax}><c:axId val="{}"/><c:scaling><c:orientation val="{dir}"/></c:scaling><c:delete val="{}"/><c:axPos val="{pos}"/>{}<c:crossAx val="{}"/><c:crosses val="{}"/></c:{ax}>"#,first+i,u8::from(hidden && i==0),title(name,self.rtl),first+1-i,if second {"max"} else {"autoZero"}).unwrap()
         }
-        s.push_str(r#"<c:plotVisOnly val="1"/></c:chart><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>"#);
-        s
     }
     pub(crate) fn workbook(&self) -> Result<Vec<u8>> {
         let mut parts = Parts::new();

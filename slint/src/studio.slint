@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: MPL-2.0
+// The parts of the authoring dialogs: SmartArt, charts, transitions and
+// animations, crop shapes, radial gradients and masters. Small type, thin
+// lines and one blue mark what is chosen, in light and dark.
+import { Tokens, Tooltip } from "@maktab-kit/kit.slint";
+import { Typing } from "editor-controls.slint";
+
+export global Studio {
+    out property <color> panel: Tokens.dark ? #121212 : #f4f4f6;
+    out property <color> canvas: Tokens.dark ? #242424 : #e9e9ee;
+    out property <color> well: Tokens.dark ? #262626 : #ffffff;
+    out property <color> hover: Tokens.dark ? #333333 : #e7e7ec;
+    out property <color> edge: Tokens.dark ? #454545 : #d6d6dc;
+    out property <color> line: Tokens.dark ? #3a3a3a : #d4d4dc;
+    out property <color> rule: Tokens.dark ? #292929 : #e4e4ea;
+    out property <color> ink: Tokens.dark ? #eeeeee : #18181b;
+    out property <color> label: Tokens.dark ? #bbbbbb : #44444c;
+    /// What is chosen, behind white.
+    out property <color> accent: #2470dc;
+    out property <color> accent-ink: #ffffff;
+    /// A line around what is chosen, and its tint.
+    out property <color> chosen: Tokens.dark ? #4a90d9 : #2470dc;
+    out property <color> chosen-tint: Tokens.dark ? #1d2c3c : #e0eafa;
+    out property <color> danger: Tokens.dark ? #ff8a80 : #b3261e;
+    out property <length> radius: 3px;
+    out property <length> text: 11px;
+}
+
+/// The name of a group of controls.
+export component StudioLabel inherits Text {
+    in property <string> label;
+    // Arabic letters are joined, so they stay as they are.
+    text: Tokens.rtl ? root.label : root.label.to-uppercase();
+    letter-spacing: Tokens.rtl ? 0px : 0.4px;
+    font-size: 10px;
+    height: 16px;
+    color: Studio.label;
+    vertical-alignment: center;
+    horizontal-alignment: Tokens.rtl ? right : left;
+    overflow: elide;
+    accessible-role: text;
+    accessible-label: root.label;
+}
+
+/// A line of words.
+export component StudioText inherits Text {
+    font-size: Studio.text;
+    color: Studio.ink;
+    vertical-alignment: center;
+    horizontal-alignment: Tokens.rtl ? right : left;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+export component StudioRule inherits Rectangle {
+    height: 1px;
+    background: Studio.rule;
+}
+
+/// What can be pressed with the pointer, Enter and the space bar.
+export component StudioPress inherits Rectangle {
+    in property <string> name;
+    in property <bool> enabled: true;
+    /// One of several to choose from, and whether it is the chosen one.
+    in property <bool> choice;
+    in property <bool> active;
+    out property <bool> focused: focus.has-focus;
+    out property <bool> hot: area.has-hover && root.enabled;
+    callback trigger();
+    public function take-focus() { focus.focus(); }
+    min-width: 0px;
+    border-radius: Studio.radius;
+    border-width: 1px;
+    border-color: root.active ? Studio.accent : transparent;
+    background: root.active ? Studio.accent : root.hot ? Studio.hover : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.choice;
+    accessible-checked: root.active;
+    accessible-action-default => { if root.enabled { root.trigger(); } }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.trigger(); return accept; }
+            return reject;
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.trigger(); }
+    }
+    @children
+    Rectangle {
+        visible: focus.has-focus;
+        border-width: 2px;
+        border-color: Tokens.focus;
+        border-radius: Studio.radius;
+    }
+}
+
+/// A line icon on a 20×20 grid.
+export component StudioIcon inherits Path {
+    width: 14px;
+    height: 14px;
+    viewbox-width: 20;
+    viewbox-height: 20;
+    stroke-width: 1.4px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+    accessible-role: none;
+}
+
+/// A button with an icon. Its name is its tooltip.
+export component StudioTool inherits StudioPress {
+    in property <string> icon;
+    in property <bool> destructive;
+    width: 24px;
+    height: 24px;
+    StudioIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        stroke: root.active ? Studio.accent-ink : root.destructive ? Studio.danger : Studio.label;
+    }
+    Tooltip {
+        width: 100%;
+        height: 100%;
+        text: root.name;
+        hovered: root.hot;
+        focused: root.focused;
+    }
+}
+
+/// One choice with an icon and its name.
+export component StudioChip inherits StudioPress {
+    in property <string> icon;
+    choice: true;
+    height: 30px;
+    horizontal-stretch: 1;
+    border-color: root.active ? Studio.accent : Studio.line;
+    background: root.active ? Studio.accent : root.hot ? Studio.hover : Studio.well;
+    if root.icon != "": StudioIcon {
+        x: Tokens.rtl ? parent.width - self.width - 8px : 8px;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        stroke: root.active ? Studio.accent-ink : Studio.label;
+    }
+    Text {
+        x: (root.icon != "" && !Tokens.rtl) ? 27px : 6px;
+        width: parent.width - (root.icon != "" ? 33px : 12px);
+        height: 100%;
+        text: root.name;
+        font-size: Studio.text;
+        color: root.active ? Studio.accent-ink : Studio.ink;
+        vertical-alignment: center;
+        horizontal-alignment: root.icon == "" ? center : Tokens.rtl ? right : left;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+/// A row of choices in one frame.
+export component StudioSegments inherits Rectangle {
+    in property <[string]> names;
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    height: 24px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Studio.radius;
+    border-width: 1px;
+    border-color: Studio.line;
+    background: Studio.well;
+    for one[i] in root.names: StudioPress {
+        property <int> place: Tokens.rtl ? root.names.length - 1 - i : i;
+        x: 1px + self.place * self.width;
+        y: 1px;
+        width: (parent.width - 2px) / max(1, root.names.length);
+        height: 22px;
+        border-radius: 2px;
+        name: one;
+        choice: true;
+        active: root.current == i;
+        enabled: root.enabled;
+        trigger => { root.chosen(i); }
+        Text {
+            width: 100%;
+            height: 100%;
+            text: one;
+            font-size: Studio.text;
+            color: root.current == i ? Studio.accent-ink : Studio.label;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+/// A button with a word: the main action, or another one.
+export component StudioButton inherits StudioPress {
+    in property <bool> primary;
+    height: 28px;
+    width: max(64px, words.preferred-width + 24px);
+    border-color: root.primary ? Studio.accent : Studio.line;
+    background: root.primary ? (root.hot ? Studio.accent.darker(0.1) : Studio.accent) : root.hot ? Studio.hover : Studio.well;
+    words := Text {
+        width: 100%;
+        height: 100%;
+        text: root.name;
+        font-size: Studio.text;
+        font-weight: 500;
+        color: root.primary ? Studio.accent-ink : Studio.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+/// One line to type in.
+export component StudioField inherits Rectangle {
+    in property <string> name;
+    in-out property <string> text <=> input.text;
+    in property <bool> enabled: true;
+    in property <bool> plain;
+    in property <TextHorizontalAlignment> side: Tokens.rtl ? right : left;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted();
+    callback pressed(KeyEvent) -> EventResult;
+    pressed(e) => { return reject; }
+    forward-focus: input;
+    height: 28px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    clip: true;
+    border-radius: Studio.radius;
+    border-width: root.plain && !input.has-focus ? 0px : 1px;
+    border-color: input.has-focus ? Studio.chosen : Studio.line;
+    background: root.plain && !input.has-focus ? transparent : Studio.well;
+    opacity: root.enabled ? 1 : 0.5;
+    input := Typing {
+        x: 6px;
+        width: parent.width - 12px;
+        height: 100%;
+        font-size: Studio.text;
+        color: Studio.ink;
+        single-line: true;
+        vertical-alignment: center;
+        horizontal-alignment: root.side;
+        enabled: root.enabled;
+        accessible-label: root.name;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+        pressed(e) => { return root.pressed(e); }
+    }
+}
+
+/// Which way something moves: four sides, or the corners too.
+export component DirectionPad inherits Rectangle {
+    in property <string> name;
+    /// 4 or 8. With 1 there is nothing to choose.
+    in property <int> directions: 4;
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    width: 78px;
+    height: 72px;
+    accessible-role: groupbox;
+    accessible-label: root.name;
+    // The places are those of the screen, in both languages.
+    for way in [
+        { at: 0, col: 0, row: 1, en: "Left", ar: "يسار", icon: "M15 10 H5 M9 6 L5 10 L9 14" },
+        { at: 1, col: 2, row: 1, en: "Right", ar: "يمين", icon: "M5 10 H15 M11 6 L15 10 L11 14" },
+        { at: 2, col: 1, row: 0, en: "Up", ar: "أعلى", icon: "M10 15 V5 M6 9 L10 5 L14 9" },
+        { at: 3, col: 1, row: 2, en: "Down", ar: "أسفل", icon: "M10 5 V15 M6 11 L10 15 L14 11" },
+        { at: 4, col: 0, row: 0, en: "Up and left", ar: "أعلى اليسار", icon: "M14 14 L6 6 M6 12 V6 H12" },
+        { at: 5, col: 2, row: 0, en: "Up and right", ar: "أعلى اليمين", icon: "M6 14 L14 6 M8 6 H14 V12" },
+        { at: 6, col: 0, row: 2, en: "Down and left", ar: "أسفل اليسار", icon: "M14 6 L6 14 M6 8 V14 H12" },
+        { at: 7, col: 2, row: 2, en: "Down and right", ar: "أسفل اليمين", icon: "M6 6 L14 14 M14 8 V14 H8" },
+    ]: StudioTool {
+        x: way.col * 27px;
+        y: way.row * 25px;
+        width: 24px;
+        height: 22px;
+        icon: way.icon;
+        name: Tokens.rtl ? way.ar : way.en;
+        choice: true;
+        active: root.directions > 1 && root.current == way.at;
+        enabled: root.enabled && way.at < root.directions && root.directions > 1;
+        background: self.active ? Studio.accent : self.hot ? Studio.hover : Studio.well;
+        trigger => { root.chosen(way.at); }
+    }
+    Rectangle {
+        x: 37px;
+        y: 34px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Studio.label;
+    }
+}
+
+/// Where a radial gradient begins: the middle, or one of the corners.
+export component FocusPicker inherits Rectangle {
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    width: 136px;
+    height: 24px;
+    accessible-role: groupbox;
+    accessible-label: Tokens.rtl ? "مركز التدرج" : "Gradient center";
+    // The corners are those of the shape, in both languages.
+    for spot[i] in [
+        { en: "From the center", ar: "من المنتصف", icon: "M3 4 H17 V16 H3 Z M10 7.5 A2.5 2.5 0 1 0 10 12.5 A2.5 2.5 0 1 0 10 7.5 Z" },
+        { en: "From the top left corner", ar: "من الزاوية العلوية اليسرى", icon: "M3 4 H17 V16 H3 Z M9 4 A6 6 0 0 1 3 10" },
+        { en: "From the top right corner", ar: "من الزاوية العلوية اليمنى", icon: "M3 4 H17 V16 H3 Z M11 4 A6 6 0 0 0 17 10" },
+        { en: "From the bottom left corner", ar: "من الزاوية السفلية اليسرى", icon: "M3 4 H17 V16 H3 Z M9 16 A6 6 0 0 0 3 10" },
+        { en: "From the bottom right corner", ar: "من الزاوية السفلية اليمنى", icon: "M3 4 H17 V16 H3 Z M11 16 A6 6 0 0 1 17 10" },
+    ]: StudioTool {
+        x: i * 28px;
+        icon: spot.icon;
+        name: Tokens.rtl ? spot.ar : spot.en;
+        choice: true;
+        active: root.current == i;
+        enabled: root.enabled;
+        trigger => { root.chosen(i); }
+    }
+}
+
+/// The shapes a picture can be cut to, in the order of the editor.
+export component MaskPicker inherits Rectangle {
+    /// -1 for a shape of the file that is not one of these.
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    height: 64px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    accessible-role: groupbox;
+    accessible-label: Tokens.rtl ? "شكل الاقتصاص" : "Crop shape";
+    for shape[i] in [
+        { en: "Rectangle", ar: "مستطيل", icon: "M3 5 H17 V15 H3 Z" },
+        { en: "Rounded rectangle", ar: "مستطيل بزوايا مدوّرة", icon: "M6 5 H14 A3 3 0 0 1 17 8 V12 A3 3 0 0 1 14 15 H6 A3 3 0 0 1 3 12 V8 A3 3 0 0 1 6 5 Z" },
+        { en: "Oval", ar: "بيضاوي", icon: "M10 4.5 A7 5.5 0 1 0 10 15.5 A7 5.5 0 1 0 10 4.5 Z" },
+        { en: "Triangle", ar: "مثلث", icon: "M10 4 L17 16 H3 Z" },
+        { en: "Diamond", ar: "معيّن", icon: "M10 3 L17 10 L10 17 L3 10 Z" },
+        { en: "Pentagon", ar: "خماسي", icon: "M10 3 L17 8.2 L14.3 16.5 H5.7 L3 8.2 Z" },
+        { en: "Hexagon", ar: "سداسي", icon: "M6.5 4 H13.5 L17 10 L13.5 16 H6.5 L3 10 Z" },
+        { en: "Octagon", ar: "ثماني", icon: "M7 3 H13 L17 7 V13 L13 17 H7 L3 13 V7 Z" },
+        { en: "Star", ar: "نجمة", icon: "M10 2.5 L11.8 8 H17.5 L12.9 11.4 L14.6 17 L10 13.6 L5.4 17 L7.1 11.4 L2.5 8 H8.2 Z" },
+        { en: "Right arrow", ar: "سهم لليمين", icon: "M3 7.5 H10.5 V4 L17 10 L10.5 16 V12.5 H3 Z" },
+        { en: "Chevron", ar: "سهم زاوية", icon: "M3 4 H12 L17 10 L12 16 H3 L8 10 Z" },
+        { en: "Heart", ar: "قلب", icon: "M10 16.5 C4 12 3 9.5 3 7.5 A3.5 3.5 0 0 1 10 6 A3.5 3.5 0 0 1 17 7.5 C17 9.5 16 12 10 16.5 Z" },
+    ]: StudioTool {
+        property <int> place: Tokens.rtl ? 5 - mod(i, 6) : mod(i, 6);
+        x: self.place * (root.width + 4px) / 6;
+        y: floor(i / 6) * 34px;
+        width: (root.width + 4px) / 6 - 4px;
+        height: 30px;
+        icon: shape.icon;
+        name: Tokens.rtl ? shape.ar : shape.en;
+        choice: true;
+        active: root.current == i;
+        enabled: root.enabled;
+        border-color: self.active ? Studio.accent : Studio.line;
+        background: self.active ? Studio.accent : self.hot ? Studio.hover : Studio.well;
+        trigger => { root.chosen(i); }
+    }
+}

@@ -601,7 +601,10 @@ fn picture_effects(fill: N, theme: &Theme) -> crate::edit::PictureEffects {
         transparency: 100 - percent(blip.child("alphaModFix").pct("amt", 100000.)).max(0) as u8,
         recolor,
         background,
-        oval: pr.child("prstGeom").a("prst") == "ellipse",
+        mask: match pr.child("prstGeom").a("prst") {
+            "" => Default::default(),
+            id => crate::edit::Mask::find(id).unwrap_or(crate::edit::Mask::Other),
+        },
         border: if line.child("noFill").is_element() {
             0
         } else {
@@ -789,6 +792,21 @@ fn table_styles<'a>(root: N<'a>) -> HashMap<&'a str, N<'a>> {
 }
 
 impl ContextP<'_> {
+    /// Whether a part is the picture of a diagram.
+    fn is_drawing(&self, path: &str) -> bool {
+        self.parts.get(path).is_some_and(|bytes| {
+            let start = &bytes[..bytes.len().min(1024)];
+            start.windows(8).any(|word| word == b":drawing")
+        })
+    }
+
+    /// A chart of the newer form in a choice, when it can be drawn.
+    fn modern_chart(&self, choice: N) -> Option<crate::chart::Chart> {
+        let frame = choice.child("graphicFrame");
+        let path = self.rels.ids.get(frame.find("chart").a("id"))?;
+        crate::chart::Chart::ppt(self.parts, path, self.theme)
+    }
+
     // The cached drawing is named by the data model, not by the slide or
     // diagram number. Each part has its own relationship ID namespace.
     fn diagram(&self, ids: N, budget: &mut Budget) -> Result<Option<String>> {
@@ -803,11 +821,13 @@ impl ContextP<'_> {
         };
         let data = xml(self.parts, path, budget)?;
         let rels = Relations::load(self.parts, path, budget, &mut vec![], &data)?;
-        let id = data.root_element().find("dataModelExt").a("relId");
-        let drawing = rels
-            .ids
-            .get(id)
-            .filter(|_| !rels.external.contains(id))
+        let id = crate::diagram::drawing_id(data.root_element());
+        // PowerPoint gives the slide the relationship to the picture, and
+        // some other programs give it to the outline.
+        let drawing = [&rels, self.rels]
+            .into_iter()
+            .filter(|rels| !rels.external.contains(id))
+            .find_map(|rels| rels.ids.get(id).filter(|path| self.is_drawing(path)))
             .map_or_else(|| rels.path("diagramDrawing"), String::as_str);
         Ok(self.parts.contains_key(drawing).then(|| drawing.to_owned()))
     }
@@ -941,9 +961,11 @@ impl ContextP<'_> {
                     n.children()
                         .find(|c| {
                             c.tag() == "Choice"
-                                && c.a("Requires")
-                                    .split_whitespace()
-                                    .all(|v| matches!(v, "a" | "p" | "a14" | "p14"))
+                                && c.a("Requires").split_whitespace().all(|v| {
+                                    matches!(v, "a" | "p" | "a14" | "p14")
+                                        || crate::chart::Chart::knows(v)
+                                            && self.modern_chart(*c).is_some()
+                                })
                                 && c.children().any(|v| {
                                     matches!(
                                         v.tag(),

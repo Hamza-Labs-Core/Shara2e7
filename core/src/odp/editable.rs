@@ -3,7 +3,7 @@
 //! so saving an edited neighbour need not rewrite unfamiliar XML.
 use super::*;
 use crate::edit::{
-    EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
+    Brush, EditableSlide, ElementKind, ImageFormat, MAX_ALT_TEXT_BYTES, MAX_ELEMENTS_PER_SLIDE,
     MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, Mark, Merged, PaintSlot, Ready, Scheme,
     ShapeKind, SlideElement, TableCell, TableRow, TextAlign, TextParagraph, TextRun,
 };
@@ -363,6 +363,13 @@ impl<'a> Styles<'a> {
     }
 }
 
+/// The name of the ready shape that a custom one is.
+fn ready_name(n: N<'_>) -> &str {
+    n.child("enhanced-geometry")
+        .a("type")
+        .trim_start_matches("ooxml-")
+}
+
 impl<'a> Styles<'a> {
     fn shape_kind(n: N<'a>) -> Option<ShapeKind> {
         Some(match n.tag() {
@@ -374,11 +381,7 @@ impl<'a> Styles<'a> {
             "ellipse" | "circle" => ShapeKind::Ellipse,
             "line" => ShapeKind::Line,
             "custom-shape" => {
-                let id = match n
-                    .child("enhanced-geometry")
-                    .a("type")
-                    .trim_start_matches("ooxml-")
-                {
+                let id = match ready_name(n) {
                     "rectangle" => "rect",
                     "round-rectangle" => "roundRect",
                     "right-arrow" => "rightArrow",
@@ -391,6 +394,57 @@ impl<'a> Styles<'a> {
             }
             _ => return None,
         })
+    }
+
+    /// The gradient of a shape.
+    fn gradient(&self, n: N<'a>) -> Option<Brush> {
+        use crate::edit::{Background, Ink};
+        if self.get(n, "fill") != "gradient" {
+            return None;
+        }
+        let inks = |stops: Vec<(u32, [u8; 4])>| {
+            stops
+                .into_iter()
+                .map(|(at, c)| (at, Ink::Rgb(c)))
+                .collect::<Vec<_>>()
+        };
+        match self.background(n, &Parts::new(), None)? {
+            Background::Linear { angle, stops } => {
+                Some(Brush::Linear((angle / 60000) as u16 % 360, inks(stops)))
+            }
+            Background::Radial { radial, stops } => Some(Brush::Radial(radial, inks(stops))),
+            _ => None,
+        }
+    }
+
+    /// A picture that is cut to a shape is a shape that has it as its fill. One with text
+    /// in it stays a shape.
+    fn masked(
+        &self,
+        n: N<'a>,
+        parts: &Parts,
+        media: &mut ppt::Media,
+    ) -> Option<(crate::edit::Mask, ImageFormat, Arc<[u8]>)> {
+        if n.tag() != "custom-shape" || self.get(n, "fill") != "bitmap" {
+            return None;
+        }
+        let words = n
+            .children()
+            .filter(|c| matches!(c.tag(), "p" | "h" | "list"));
+        if words.flat_map(|c| c.descendants()).any(|c| c.is_text()) {
+            return None;
+        }
+        let id = match ready_name(n) {
+            "round-rectangle" => "roundRect",
+            "right-arrow" => "rightArrow",
+            "isosceles-triangle" => "triangle",
+            name => name,
+        };
+        let mask = crate::edit::Mask::find(id)?;
+        let image = self.lookup(n, "fill-image", self.get(n, "fill-image-name"))?;
+        let path = resolve("content.xml", image.a("href"))?;
+        let (format, bytes) = media.picture(parts, &path)?;
+        Some((mask, format, bytes))
     }
 
     fn native(&self, n: N<'a>, b: Box2, remaining: &mut usize) -> Result<Option<ElementKind>> {
@@ -422,6 +476,14 @@ impl<'a> Styles<'a> {
             && let Some(opacity) = prop("opacity").strip_suffix('%')
         {
             c[3] = (number(opacity, 100.).clamp(0., 100.) * 2.55).round() as u8;
+        }
+        // One colour stands for the gradient where only one can be shown.
+        if let Some(brush) = self.gradient(n)
+            && let Brush::Linear(_, stops) | Brush::Radial(_, stops) = &brush
+            && let Some((_, crate::edit::Ink::Rgb(c))) = stops.first()
+            && shape != ShapeKind::Line
+        {
+            fill = Some(*c);
         }
         let stroke = hex(prop("stroke-color"))
             .or_else(|| (shape == ShapeKind::Line).then_some(INK))
@@ -497,8 +559,11 @@ impl OdpSource {
             .unwrap_or(doc.root());
         let bg = lookup.background_of(page, master);
         let style = lookup.get(page, "transition-style");
-        slide.motion.transition =
-            crate::edit::Transition::from_odp(style, lookup.get(page, "transition-speed"));
+        slide.motion.transition = crate::edit::Transition::from_odp(
+            style,
+            lookup.get(page, "transition-speed"),
+            ["type", "subtype", "direction"].map(|key| lookup.get(page, key)),
+        );
         slide.background_fill = lookup.background(bg, &self.parts, Some(media));
         slide.inherits_background = slide.background_fill.is_none();
         if let Some(fill) = &slide.background_fill {
@@ -617,6 +682,12 @@ impl OdpSource {
                     .find_map(|key| media.picture(&self.parts, &key))
                 {
                     image(format, bytes)
+                } else if let Some((mask, format, bytes)) = lookup.masked(n, &self.parts, media) {
+                    let mut cut = image(format, bytes);
+                    if let ElementKind::Image { effects, .. } = &mut cut {
+                        effects.mask = mask;
+                    }
+                    cut
                 } else if let Some(c) = &clip {
                     let poster = c.icon()?;
                     image(poster.format, poster.bytes)
@@ -670,6 +741,9 @@ impl OdpSource {
                     budget.spend(png.len())?;
                     image(ImageFormat::Png, png.into())
                 };
+                let gradient = matches!(kind, ElementKind::Shape { .. })
+                    .then(|| lookup.gradient(n))
+                    .flatten();
                 // The element has no ID yet, so this is its place.
                 order.push(PaintSlot::Editable(slide.elements.len() as u64));
                 slide.elements.push(SlideElement {
@@ -724,6 +798,7 @@ impl OdpSource {
                             dash: preset("stroke-dash", crate::edit::DASHES),
                             ends: ["marker-start", "marker-end"]
                                 .map(|key| preset(key, crate::edit::ENDS)),
+                            fill: gradient,
                             ..Default::default()
                         };
                         if lookup.get(n, "shadow") == "visible" {

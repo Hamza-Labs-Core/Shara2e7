@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use shara2e7_core::edit::{Brush, Decoration, Ink, SCHEME};
+use shara2e7_core::edit::{Brush, Decoration, Focus, Ink, Radial, Rings, SCHEME};
 
 pub(super) fn background(
     s: &mut State,
@@ -73,6 +73,10 @@ pub(super) fn background(
             Decoration::Fill(Brush::Solid(Some(c))) => Background::Solid(color(c)),
             Decoration::Fill(Brush::Linear(angle, stops)) => Background::Linear {
                 angle: u32::from(angle) * 60000,
+                stops: stops.into_iter().map(|(at, c)| (at, color(c))).collect(),
+            },
+            Decoration::Fill(Brush::Radial(radial, stops)) => Background::Radial {
+                radial,
                 stops: stops.into_iter().map(|(at, c)| (at, color(c))).collect(),
             },
             Decoration::Fill(Brush::Pattern(preset, fg, bg)) => Background::Pattern {
@@ -166,6 +170,22 @@ fn ink(s: &str) -> Option<Ink> {
     }
 }
 
+/// The colours of a gradient at equal steps: the first, and those after it with ; between
+/// them.
+pub(super) fn stops(first: &str, others: &str) -> Option<Vec<(u32, Ink)>> {
+    let colors = std::iter::once(first)
+        .chain(others.split([';', '؛']).filter(|c| !c.trim().is_empty()))
+        .map(ink)
+        .collect::<Option<Vec<_>>>()?;
+    let last = colors
+        .len()
+        .checked_sub(1)
+        .filter(|n| (1..10).contains(n))?;
+    let at = |i: usize| (i * 100000 / last) as u32;
+    let placed = colors.into_iter().enumerate();
+    Some(placed.map(|(i, color)| (at(i), color)).collect())
+}
+
 pub(super) fn read(key: &str, choice: i32, a: &str, b: &str, value: &str) -> Option<Decoration> {
     use Decoration::*;
     let i = usize::try_from(choice).ok()?;
@@ -181,7 +201,14 @@ pub(super) fn read(key: &str, choice: i32, a: &str, b: &str, value: &str) -> Opt
         "opacity" => PictureOpacity(opacity(value)?),
         "gradient" => {
             let angle = number(value)?.round().rem_euclid(360.) as u16;
-            Fill(Brush::Linear(angle, vec![(0, ink(a)?), (100000, ink(b)?)]))
+            Fill(Brush::Linear(angle, stops(a, b)?))
+        }
+        "radial" => {
+            let radial = Radial {
+                focus: *Focus::ALL.get(i % 5)?,
+                rings: *Rings::ALL.get(i / 5)?,
+            };
+            Fill(Brush::Radial(radial, stops(a, b)?))
         }
         "pattern" => Fill(Brush::Pattern(i, ink(a)?, ink(b)?)),
         "style" if i < 3 => Style(i as u8 + 1, ink(a)?),

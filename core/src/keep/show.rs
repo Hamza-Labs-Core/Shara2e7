@@ -346,11 +346,21 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transition {
-    /// None, fade, push, wipe, split, cut, morph, vortex, prism.
+    /// None, fade, push, wipe, split, cut, morph, vortex, prism, cover, uncover.
     pub kind: u8,
-    /// Left, right, up, down.
+    /// Where the slide moves: left, right, up, down. Cover and uncover also have the
+    /// corners: left up, right up, left down, right down.
     pub direction: u8,
     pub ms: u32,
+}
+/// Where the slide that goes and the one that comes are, in widths and heights of the
+/// slide away from their place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Travel {
+    pub old: [f32; 2],
+    pub new: [f32; 2],
+    /// The one that goes is in front.
+    pub old_above: bool,
 }
 impl Default for Transition {
     fn default() -> Self {
@@ -383,23 +393,156 @@ const ODP_TRANSITIONS: [[&str; 4]; 5] = [
         "open-vertical",
     ],
 ];
+/// Where the slide comes from when it moves in one of the directions.
+const ODP_COVER: [&str; 8] = [
+    "move-from-right",
+    "move-from-left",
+    "move-from-bottom",
+    "move-from-top",
+    "move-from-lowerright",
+    "move-from-lowerleft",
+    "move-from-upperright",
+    "move-from-upperleft",
+];
+const ODP_UNCOVER: [&str; 8] = [
+    "uncover-to-left",
+    "uncover-to-right",
+    "uncover-to-top",
+    "uncover-to-bottom",
+    "uncover-to-upperleft",
+    "uncover-to-upperright",
+    "uncover-to-lowerleft",
+    "uncover-to-lowerright",
+];
+/// The same in the words of SMIL.
+const SMIL_FROM: [&str; 8] = [
+    "fromRight",
+    "fromLeft",
+    "fromBottom",
+    "fromTop",
+    "fromBottomRight",
+    "fromBottomLeft",
+    "fromTopRight",
+    "fromTopLeft",
+];
+const DIRECTIONS: [&str; 8] = ["l", "r", "u", "d", "lu", "ru", "ld", "rd"];
+const PUSH: u8 = 2;
+const COVER: u8 = 9;
+const UNCOVER: u8 = 10;
+
 impl Transition {
-    pub(crate) fn odp_name(self) -> &'static str {
-        ODP_TRANSITIONS
-            .get(self.kind as usize)
-            .map_or("none", |names| names[self.direction as usize])
+    /// A fixed name for the log.
+    pub fn name(self) -> &'static str {
+        const NAMES: [&str; 11] = [
+            "none", "fade", "push", "wipe", "split", "cut", "morph", "vortex", "prism", "cover",
+            "uncover",
+        ];
+        NAMES.get(self.kind as usize).copied().unwrap_or("none")
     }
-    pub(crate) fn from_odp(style: &str, speed: &str) -> Self {
+
+    /// How many directions this kind has.
+    pub fn directions(kind: u8) -> u8 {
+        match kind {
+            PUSH | 3 | 4 | 7 | 8 => 4,
+            COVER | UNCOVER => 8,
+            _ => 1,
+        }
+    }
+
+    /// How the slides move at a moment from 0 to 1. None when neither does.
+    pub fn travel(self, p: f32) -> Option<Travel> {
+        let (x, y) = match self.direction {
+            0 => (-1., 0.),
+            1 => (1., 0.),
+            2 => (0., -1.),
+            3 => (0., 1.),
+            4 => (-1., -1.),
+            5 => (1., -1.),
+            6 => (-1., 1.),
+            _ => (1., 1.),
+        };
+        let (p, left) = (p.clamp(0., 1.), (1. - p).clamp(0., 1.));
+        let (going, coming) = ([x * p, y * p], [-x * left, -y * left]);
+        Some(match self.kind {
+            PUSH => Travel {
+                old: going,
+                new: coming,
+                old_above: false,
+            },
+            COVER => Travel {
+                old: [0.; 2],
+                new: coming,
+                old_above: false,
+            },
+            UNCOVER => Travel {
+                old: going,
+                new: [0.; 2],
+                old_above: true,
+            },
+            _ => return None,
+        })
+    }
+
+    /// The attributes of a page that starts with this. The style is the older word, which
+    /// cannot tell a push from a cover, so the exact one stands beside it.
+    pub(crate) fn odp_attributes(self) -> String {
+        let at = self.direction as usize;
+        let style = match self.kind {
+            COVER => ODP_COVER[at],
+            UNCOVER => ODP_UNCOVER[at],
+            kind => ODP_TRANSITIONS
+                .get(kind as usize)
+                .map_or("none", |names| names[at]),
+        };
+        let kind = match self.kind {
+            PUSH => "pushWipe",
+            COVER | UNCOVER => "slideWipe",
+            _ => return format!(r#" presentation:transition-style="{style}""#),
+        };
+        let direction = if self.kind == UNCOVER {
+            "reverse"
+        } else {
+            "forward"
+        };
+        format!(
+            r#" presentation:transition-style="{style}" xmlns:smil="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" smil:type="{kind}" smil:subtype="{}" smil:direction="{direction}""#,
+            SMIL_FROM[at]
+        )
+    }
+
+    /// `smil` is the type, the subtype and the direction, when the page has them.
+    pub(crate) fn from_odp(style: &str, speed: &str, smil: [&str; 3]) -> Self {
+        let ms = match speed {
+            "slow" => 2000,
+            "medium" => 1000,
+            _ => 500,
+        };
+        let found = |names: &[&str], word: &str| names.iter().position(|v| *v == word);
+        let exact = match smil[0] {
+            "pushWipe" => found(&SMIL_FROM[..4], smil[1]).map(|at| (PUSH, at)),
+            "slideWipe" => found(&SMIL_FROM, smil[1]).map(|at| {
+                let kind = if smil[2] == "reverse" { UNCOVER } else { COVER };
+                (kind, at)
+            }),
+            _ => None,
+        };
+        let known = exact
+            .or_else(|| found(&ODP_UNCOVER, style).map(|at| (UNCOVER, at)))
+            // Without the exact word a side is a push, as this app wrote it before.
+            .or_else(|| found(&ODP_COVER[4..], style).map(|at| (COVER, at + 4)));
+        if let Some((kind, direction)) = known {
+            return Self {
+                kind,
+                direction: direction as u8,
+                ms,
+            };
+        }
         for (kind, names) in ODP_TRANSITIONS.iter().enumerate().skip(1) {
             if let Some(direction) = names.iter().position(|v| *v == style) {
                 return Self {
                     kind: kind as u8,
                     direction: direction as u8,
-                    ms: match speed {
-                        "slow" => 2000,
-                        "medium" => 1000,
-                        _ => 500,
-                    },
+                    ms,
                 };
             }
         }
@@ -407,13 +550,15 @@ impl Transition {
     }
 
     pub(crate) fn valid(self) -> bool {
-        self.kind <= 8 && self.direction < 4 && (1..=60000).contains(&self.ms)
+        let directions = Self::directions(self.kind).max(4);
+        self.kind <= UNCOVER && self.direction < directions && (1..=60000).contains(&self.ms)
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Effect {
     pub target: u64,
-    /// Appear, fade, fly, wipe, zoom, motion path.
+    /// Appear, fade, fly, wipe, zoom, motion path, split, spin, grow, teeter. The first
+    /// five pulse when they emphasise.
     pub kind: u8,
     /// Entrance, emphasis, exit. Paths always move a visible object.
     pub phase: u8,
@@ -426,10 +571,54 @@ pub struct Effect {
     pub trigger: Option<u64>,
     /// PowerPoint coordinates are fractions of the slide, relative to the object.
     pub path: String,
+    /// The side a fly or wipe is from: left, right, top, bottom. For a split: upright in
+    /// and out, level in and out.
+    pub direction: u8,
 }
 impl Effect {
+    pub const PATH: u8 = 5;
+    pub const SPLIT: u8 = 6;
+    pub const SPIN: u8 = 7;
+    pub const GROW: u8 = 8;
+    pub const TEETER: u8 = 9;
+
+    /// A fixed name for the log.
+    pub fn name(&self) -> &'static str {
+        match (self.phase, self.kind) {
+            (_, Self::PATH) => "path",
+            (_, Self::SPIN) => "spin",
+            (_, Self::GROW) => "grow_shrink",
+            (_, Self::TEETER) => "teeter",
+            (1, _) => "pulse",
+            (2, 0) => "disappear",
+            (2, 1) => "fade_out",
+            (2, 2) => "fly_out",
+            (2, 3) => "wipe_out",
+            (2, 4) => "shrink_out",
+            (2, _) => "split_out",
+            (_, 0) => "appear",
+            (_, 1) => "fade",
+            (_, 2) => "fly_in",
+            (_, 3) => "wipe",
+            (_, 4) => "zoom",
+            _ => "split",
+        }
+    }
+
+    /// Whether the object comes from, or goes to, one side.
+    pub fn has_side(&self) -> bool {
+        self.phase != 1 && matches!(self.kind, 2 | 3)
+    }
+
     pub(crate) fn valid(&self) -> bool {
-        self.kind <= 5
+        let phase = match self.kind {
+            Self::SPLIT => self.phase != 1,
+            Self::SPIN | Self::GROW | Self::TEETER => self.phase == 1,
+            _ => true,
+        };
+        self.kind <= Self::TEETER
+            && phase
+            && self.direction < 4
             && self.phase < 3
             && self.start < 3
             && self.delivery < 3
@@ -473,10 +662,10 @@ pub struct Motion {
 }
 impl Motion {
     pub(crate) fn mirror_horizontal(&mut self) {
-        // Push, wipe, vortex and prism have left/right variants. Split uses
-        // in/out instead.
+        // Push, wipe, vortex, prism, cover and uncover have left/right variants, and the
+        // last two corners. Split uses in/out instead.
         let t = &mut self.transition;
-        if matches!(t.kind, 2 | 3 | 7 | 8) && t.direction < 2 {
+        if matches!(t.kind, 2 | 3 | 7 | 8 | COVER | UNCOVER) && !(2..4).contains(&t.direction) {
             t.direction ^= 1;
             self.mirrored_transition = !self.mirrored_transition;
         }
@@ -484,6 +673,9 @@ impl Motion {
         for e in &mut self.effects {
             if let Some(path) = Effect::mirrored(&e.path) {
                 e.path = path;
+            }
+            if e.has_side() && e.direction < 2 {
+                e.direction ^= 1;
             }
         }
         self.mirrored_paths = !self.mirrored_paths;
@@ -535,7 +727,9 @@ fn read_motion(root: N) -> Motion {
             .find(|n| n.is_element() && !matches!(n.tag(), "sndAc" | "extLst"))
     {
         let kind = match n.tag() {
-            "push" | "cover" | "pull" => 2,
+            "push" => PUSH,
+            "cover" => COVER,
+            "pull" => UNCOVER,
             "wipe" => 3,
             "split" => 4,
             "cut" => 5,
@@ -548,6 +742,11 @@ fn read_motion(root: N) -> Motion {
             ("r", _) | ("out", "horz") => 1,
             ("u", _) | ("in", "vert") => 2,
             ("d", _) | ("out", "vert") => 3,
+            (corner, _) if matches!(kind, COVER | UNCOVER) => DIRECTIONS
+                .iter()
+                .position(|v| *v == corner)
+                .unwrap_or_default()
+                as u8,
             _ => 0,
         };
         let ms = t
@@ -656,20 +855,37 @@ fn read_effects<'a>(timing: N<'a>, hidden_posters: &mut Vec<u64>) -> Vec<(Effect
             "afterEffect" => 2,
             _ => 0,
         };
-        let kind = match plain(node, "presetID") {
-            _ if !path.is_empty() => 5,
-            "1" => 0,
-            "10" => 1,
-            "2" => 2,
-            "22" => 3,
-            "23" => 4,
+        let kind = match (plain(node, "presetID"), phase) {
+            _ if !path.is_empty() => Effect::PATH,
+            ("8", 1) => Effect::SPIN,
+            ("6", 1) => Effect::GROW,
+            ("32", 1) => Effect::TEETER,
+            ("26", 1) => 1,
+            ("16", 0 | 2) => Effect::SPLIT,
+            ("1", _) => 0,
+            ("10", _) => 1,
+            ("2", _) => 2,
+            ("22", _) => 3,
+            ("23", _) => 4,
             _ => match behavior.tag() {
                 "set" => 0,
                 "animMotion" => 2,
                 "animScale" => 4,
                 _ if plain(behavior, "filter").starts_with("wipe") => 3,
+                _ if phase != 1 && plain(behavior, "filter").starts_with("barn") => Effect::SPLIT,
                 _ => 1,
             },
+        };
+        let direction = match (kind, plain(node, "presetSubtype")) {
+            _ if phase == 1 => 0,
+            // The corners go with their upper or lower side.
+            (2 | 3, "2") => 1,
+            (2 | 3, "1" | "3" | "9") => 2,
+            (2 | 3, "4" | "6" | "12") => 3,
+            (Effect::SPLIT, "37") => 1,
+            (Effect::SPLIT, "26") => 2,
+            (Effect::SPLIT, "42") => 3,
+            _ => 0,
         };
         let ms = node
             .descendants()
@@ -711,8 +927,9 @@ fn read_effects<'a>(timing: N<'a>, hidden_posters: &mut Vec<u64>) -> Vec<(Effect
             trigger,
             delivery,
             path: path.to_owned(),
+            direction,
         };
-        if effect.kind == 5 {
+        if effect.kind == Effect::PATH {
             effect.phase = 1;
             effect.delivery = 0;
             if effect.points().is_none() {
@@ -754,7 +971,7 @@ pub(super) fn transition_xml(slide: &EditableSlide) -> String {
         };
         return format!(r#"<p:transition{time}>{effect}</p:transition>"#);
     }
-    let d = ["l", "r", "u", "d"][t.direction as usize];
+    let d = DIRECTIONS[t.direction as usize];
     let effect = match t.kind {
         2 => format!(r#"<p:push dir="{d}"/>"#),
         3 => format!(r#"<p:wipe dir="{d}"/>"#),
@@ -771,6 +988,8 @@ pub(super) fn transition_xml(slide: &EditableSlide) -> String {
         6 => r#"<p159:morph option="byObject"/>"#.into(),
         7 => format!(r#"<p14:vortex dir="{d}"/>"#),
         8 => format!(r#"<p14:prism dir="{d}"/>"#),
+        COVER => format!(r#"<p:cover dir="{d}"/>"#),
+        UNCOVER => format!(r#"<p:pull dir="{d}"/>"#),
         _ => "<p:fade/>".into(),
     };
     let speed = if t.ms < 750 {
@@ -780,7 +999,7 @@ pub(super) fn transition_xml(slide: &EditableSlide) -> String {
     } else {
         "slow"
     };
-    if t.kind >= 6 {
+    if matches!(t.kind, 6..=8) {
         let requires = if t.kind == 6 { "p159" } else { "p14" };
         return format!(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main"><mc:Choice Requires="{requires}"><p:transition spd="{speed}" p14:dur="{}"{time}>{effect}</p:transition></mc:Choice><mc:Fallback><p:transition spd="{speed}"{time}><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>"#,
@@ -792,6 +1011,7 @@ pub(super) fn transition_xml(slide: &EditableSlide) -> String {
         t.ms
     )
 }
+/// The step of an effect, and how many numbers it took.
 fn action(
     e: &Effect,
     id: u32,
@@ -800,15 +1020,28 @@ fn action(
     el: &SlideElement,
     condition: &str,
     builds: &mut String,
-) -> String {
-    let path = e.kind == 5;
+) -> (String, usize) {
+    let path = e.kind == Effect::PATH;
     let class = if path {
         "path"
     } else {
         ["entr", "emph", "exit"][e.phase as usize]
     };
     let start = ["clickEffect", "withEffect", "afterEffect"][e.start as usize];
-    let preset = [1, 10, 2, 22, 23, 0][e.kind as usize];
+    let side = e.direction as usize;
+    let (preset, subtype) = match (e.phase, e.kind) {
+        (_, Effect::PATH) => (0, 0),
+        (_, Effect::SPIN) => (8, 0),
+        (_, Effect::GROW) => (6, 0),
+        (_, Effect::TEETER) => (32, 0),
+        (1, _) => (26, 0),
+        (_, 0) => (1, 0),
+        (_, 1) => (10, 0),
+        (_, 2) => (2, [8, 2, 1, 4][side]),
+        (_, 3) => (22, [8, 2, 1, 4][side]),
+        (_, 4) => (23, 16),
+        _ => (16, [21, 37, 26, 42][side]),
+    };
     let dir = if e.phase == 2 { "out" } else { "in" };
     let mut iterate = String::new();
     let mut target = String::new();
@@ -839,40 +1072,80 @@ fn action(
     }
     let attrs = if path {
         "<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst>"
+    } else if matches!(e.kind, Effect::SPIN | Effect::TEETER) {
+        "<p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst>"
     } else if e.kind == 0 && e.phase != 1 {
         "<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>"
     } else {
         ""
     };
-    let reverse = if !path && e.phase == 1 {
+    let reverse = if e.phase == 1 && e.kind < Effect::PATH {
         ms = ms.div_ceil(2);
         r#" autoRev="1""#
     } else {
         ""
     };
+    let target =
+        format!(r#"<p:tgtEl><p:spTgt spid="{id}">{target}</p:spTgt></p:tgtEl>{attrs}</p:cBhvr>"#);
     let bhvr = format!(
-        r#"<p:cBhvr><p:cTn id="{}" dur="{ms}" fill="hold"{reverse}/><p:tgtEl><p:spTgt spid="{id}">{target}</p:spTgt></p:tgtEl>{attrs}</p:cBhvr>"#,
+        r#"<p:cBhvr><p:cTn id="{}" dur="{ms}" fill="hold"{reverse}/>{target}"#,
         n + 1
     );
+    let mut used = 2;
     let behavior = if path {
         format!(
             r#"<p:animMotion origin="layout" path="{}" pathEditMode="relative">{bhvr}</p:animMotion>"#,
             super::patch::escape_attr(&e.path)
         )
+    } else if e.kind == Effect::SPIN {
+        format!(r#"<p:animRot by="21600000">{bhvr}</p:animRot>"#)
+    } else if e.kind == Effect::GROW {
+        format!(r#"<p:animScale>{bhvr}<p:by x="150000" y="150000"/></p:animScale>"#)
+    } else if e.kind == Effect::TEETER {
+        // Two degrees to one side, then across and back, and upright again.
+        let part = (ms / 5).max(1);
+        used = 6;
+        [120000, -240000, 240000, -240000, 120000]
+            .into_iter()
+            .enumerate()
+            .map(|(i, by)| {
+                format!(
+                    r#"<p:animRot by="{by}"><p:cBhvr><p:cTn id="{}" dur="{part}" fill="hold"><p:stCondLst><p:cond delay="{}"/></p:stCondLst></p:cTn>{target}</p:animRot>"#,
+                    n + 1 + i,
+                    part * i as u32
+                )
+            })
+            .collect()
     } else if e.phase == 1 {
         format!(r#"<p:animScale>{bhvr}<p:by x="115000" y="115000"/></p:animScale>"#)
     } else if e.kind == 0 {
         let value = if e.phase == 2 { "hidden" } else { "visible" };
         format!(r#"<p:set>{bhvr}<p:to><p:strVal val="{value}"/></p:to></p:set>"#)
     } else {
-        let filter =
-            ["fade", "fade", "slide(fromLeft)", "wipe(right)", "zoom(in)"][e.kind as usize];
+        let filter = match e.kind {
+            2 => [
+                "slide(fromLeft)",
+                "slide(fromRight)",
+                "slide(fromTop)",
+                "slide(fromBottom)",
+            ][side],
+            3 => ["wipe(left)", "wipe(right)", "wipe(up)", "wipe(down)"][side],
+            4 => "zoom(in)",
+            Effect::SPLIT => [
+                "barn(inVertical)",
+                "barn(outVertical)",
+                "barn(inHorizontal)",
+                "barn(outHorizontal)",
+            ][side],
+            _ => "fade",
+        };
         format!(r#"<p:animEffect transition="{dir}" filter="{filter}">{bhvr}</p:animEffect>"#)
     };
-    format!(
-        r#"<p:par><p:cTn id="{n}" dur="{}" presetID="{preset}" presetClass="{class}" grpId="{group}" nodeType="{start}" fill="hold"><p:stCondLst>{condition}</p:stCondLst>{iterate}<p:childTnLst>{behavior}</p:childTnLst></p:cTn></p:par>"#,
+    let xml = format!(
+        r#"<p:par><p:cTn id="{n}" dur="{}" presetID="{preset}" presetClass="{class}" presetSubtype="{subtype}" grpId="{group}" nodeType="{start}" fill="hold"><p:stCondLst>{condition}</p:stCondLst>{iterate}<p:childTnLst>{behavior}</p:childTnLst></p:cTn></p:par>"#,
         e.ms
-    )
+    );
+    (xml, used)
 }
 
 pub(super) fn effects_xml(slide: &EditableSlide, numbers: &HashMap<u64, String>) -> String {
@@ -952,9 +1225,10 @@ pub(super) fn effects_xml(slide: &EditableSlide, numbers: &HashMap<u64, String>)
             } else {
                 format!(r#"<p:cond delay="{delay}"/>"#)
             };
-            body.push_str(&action(e, id, next, group, el, &condition, &mut builds));
+            let (step, used) = action(e, id, next, group, el, &condition, &mut builds);
+            body.push_str(&step);
             previous = Some(next);
-            next += 2;
+            next += used;
         }
         body.push_str(&format!(
             "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>{last}</p:seq>"
@@ -1087,6 +1361,43 @@ pub(super) fn patch_motion(
                 }
             }
         }
+        for step in super::timing::trees(root).flat_map(|n| n.descendants()) {
+            mirror_side(patch, step);
+        }
     }
     TimingChange::Kept
+}
+
+/// A fly or wipe from the left is from the right on the mirrored slide. Everything else
+/// of the step stays.
+fn mirror_side(patch: &mut Patch, step: N) {
+    if step.tag() != "cTn"
+        || !matches!(plain(step, "presetClass"), "entr" | "exit")
+        || !matches!(plain(step, "presetID"), "2" | "22")
+    {
+        return;
+    }
+    let turned = match plain(step, "presetSubtype") {
+        // Without a side it is from the left.
+        "" | "0" | "8" => "2",
+        "2" => "8",
+        "9" => "3",
+        "3" => "9",
+        "12" => "6",
+        "6" => "12",
+        _ => return,
+    };
+    patch.attr(step, "presetSubtype", Some(turned));
+    for n in step.descendants().take(256) {
+        let (key, turned) = match (n.tag(), plain(n, "filter"), plain(n, "val")) {
+            ("animEffect", "wipe(left)", _) => ("filter", "wipe(right)"),
+            ("animEffect", "wipe(right)", _) => ("filter", "wipe(left)"),
+            ("animEffect", "slide(fromLeft)", _) => ("filter", "slide(fromRight)"),
+            ("animEffect", "slide(fromRight)", _) => ("filter", "slide(fromLeft)"),
+            ("strVal", _, "0-#ppt_w/2") => ("val", "1+#ppt_w/2"),
+            ("strVal", _, "1+#ppt_w/2") => ("val", "0-#ppt_w/2"),
+            _ => continue,
+        };
+        patch.attr(n, key, Some(turned));
+    }
 }

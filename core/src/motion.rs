@@ -31,6 +31,13 @@ impl Effect {
         "M 0 0 L 0.2 0 L 0.2 0.2 E",
         "M 0 0 C 0 -0.25 0.25 -0.25 0.25 0 C 0.25 0.25 0 0.25 0 0 Z E",
     ];
+    /// Straight paths to the left, right, top and bottom.
+    pub const LINES: [&'static str; 4] = [
+        "M 0 0 L -0.25 0 E",
+        Self::PATHS[0],
+        "M 0 0 L 0 -0.25 E",
+        "M 0 0 L 0 0.25 E",
+    ];
     pub fn points(&self) -> Option<Vec<Point>> {
         use svgtypes::SimplePathSegment::*;
         if self.path.len() > 4096 {
@@ -279,6 +286,32 @@ impl Slide {
     }
 }
 
+/// What a wipe or a split shows of an object so far.
+fn curtain(e: &Effect, b: Box2, shown: f32) -> Option<crate::Path> {
+    let (w, h) = (b.w * shown, b.h * shown);
+    let rect = |x, y, w, h| crate::usvg::tiny_skia_path::Rect::from_xywh(x, y, w, h);
+    let mut path = PathBuilder::new();
+    let parts = match (e.kind == Effect::SPLIT, e.direction) {
+        (false, 1) => [rect(b.x + b.w - w, b.y, w, b.h), None],
+        (false, 2) => [rect(b.x, b.y, b.w, h), None],
+        (false, 3) => [rect(b.x, b.y + b.h - h, b.w, h), None],
+        (false, _) => [rect(b.x, b.y, w, b.h), None],
+        // From both sides to the middle, or from the middle out.
+        (true, 1) => [rect(b.x + (b.w - w) / 2., b.y, w, b.h), None],
+        (true, 2) => [
+            rect(b.x, b.y, b.w, h / 2.),
+            rect(b.x, b.y + b.h - h / 2., b.w, h / 2.),
+        ],
+        (true, 3) => [rect(b.x, b.y + (b.h - h) / 2., b.w, h), None],
+        (true, _) => [
+            rect(b.x, b.y, w / 2., b.h),
+            rect(b.x + b.w - w / 2., b.y, w / 2., b.h),
+        ],
+    };
+    parts.into_iter().flatten().for_each(|r| path.push_rect(r));
+    path.finish()
+}
+
 impl Motion {
     /// One progress value per pane entry. None means its click hasn't happened.
     pub fn sample(&self, page: &Slide, progress: &[Option<f32>]) -> Slide {
@@ -315,9 +348,18 @@ impl Motion {
                     opacity = 1.;
                     text_build(items, shape, page, e.delivery, p, e.phase == 2);
                 } else if e.phase == 1 {
-                    let scale = 1. + 0.15 * (std::f32::consts::PI * p).sin();
+                    use std::f32::consts::PI;
+                    let (scale, turn) = match e.kind {
+                        Effect::SPIN => (1., 360. * p),
+                        Effect::GROW => (1. + 0.5 * p, 0.),
+                        // Twice to each side.
+                        Effect::TEETER if p < 1. => (1., 2. * (4. * PI * p).sin()),
+                        Effect::TEETER => (1., 0.),
+                        _ => (1. + 0.15 * (PI * p).sin(), 0.),
+                    };
                     transform = transform
                         .pre_translate(cx, cy)
+                        .pre_concat(Transform::from_rotate(turn))
                         .pre_scale(scale, scale)
                         .pre_translate(-cx, -cy);
                 } else {
@@ -332,18 +374,16 @@ impl Motion {
                     if fraction > 0. && fraction < 1. {
                         match e.kind {
                             2 => {
-                                transform =
-                                    transform.pre_translate((fraction - 1.) * (b.x + b.w), 0.)
+                                let away = 1. - fraction;
+                                let (dx, dy) = match e.direction {
+                                    1 => (page.page.width - b.x, 0.),
+                                    2 => (0., -(b.y + b.h)),
+                                    3 => (0., page.page.height - b.y),
+                                    _ => (-(b.x + b.w), 0.),
+                                };
+                                transform = transform.pre_translate(dx * away, dy * away)
                             }
-                            3 => {
-                                clip = crate::usvg::tiny_skia_path::Rect::from_xywh(
-                                    b.x,
-                                    b.y,
-                                    b.w * fraction,
-                                    b.h,
-                                )
-                                .map(PathBuilder::from_rect)
-                            }
+                            3 | Effect::SPLIT => clip = curtain(e, b, fraction),
                             4 => {
                                 transform = transform
                                     .pre_translate(cx, cy)

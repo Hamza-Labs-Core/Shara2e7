@@ -26,6 +26,101 @@ fn millis(text: SharedString) -> Result<u32> {
     Ok(value)
 }
 
+/// The rows of the list after the paths, and what they are in the file.
+const MORE: [u8; 4] = [Effect::SPLIT, Effect::SPIN, Effect::GROW, Effect::TEETER];
+
+/// The effect that the inspector shows, without its object and times: kinds 0
+/// to 4, a ready path at 5 to 8, a path of its own at 9, and then `MORE`.
+fn chosen(ui: &EditorWindow) -> Result<Effect> {
+    let choice = ui.get_effect_kind().max(0) as usize;
+    let direction = ui.get_effect_direction().clamp(0, 3) as u8;
+    let phase = ui.get_effect_phase().clamp(0, 2) as u8;
+    let mut effect = Effect {
+        kind: choice.min(5) as u8,
+        phase,
+        ..Default::default()
+    };
+    match choice {
+        0..5 => {}
+        5 => effect.path = Effect::LINES[usize::from(direction)].into(),
+        6..9 => effect.path = Effect::PATHS[choice - 5].into(),
+        9 => effect.path = ui.get_effect_path().to_string(),
+        _ => {
+            effect.kind = *MORE.get(choice - 10).context("unknown effect")?;
+            // A split comes or goes; the others move what is there.
+            effect.phase = match (effect.kind, phase) {
+                (Effect::SPLIT, 2) => 2,
+                (Effect::SPLIT, _) => 0,
+                _ => 1,
+            };
+        }
+    }
+    if effect.kind == Effect::PATH {
+        effect.phase = 1;
+    } else {
+        effect.delivery = ui.get_effect_delivery().clamp(0, 2) as u8;
+    }
+    if effect.has_side() || effect.kind == Effect::SPLIT {
+        effect.direction = direction;
+    }
+    Ok(effect)
+}
+
+/// The row of an effect in the list, and its direction there.
+fn choice(e: &Effect) -> (i32, i32) {
+    if e.kind != Effect::PATH {
+        let row = MORE
+            .iter()
+            .position(|kind| *kind == e.kind)
+            .map_or(i32::from(e.kind), |i| 10 + i as i32);
+        return (row, e.direction.into());
+    }
+    if let Some(way) = Effect::LINES.iter().position(|p| *p == e.path) {
+        return (5, way as i32);
+    }
+    let ready = Effect::PATHS.iter().position(|p| *p == e.path);
+    (ready.map_or(9, |i| 5 + i as i32), 1)
+}
+
+/// What the list calls an effect.
+fn title(e: &Effect, rtl: bool) -> String {
+    let (ar, en) = match (e.phase, e.kind) {
+        (_, Effect::PATH) => ("مسار", "Motion path"),
+        (_, Effect::SPIN) => ("دوران", "Spin"),
+        (_, Effect::GROW) => ("تكبير وتصغير", "Grow and shrink"),
+        (_, Effect::TEETER) => ("تأرجح", "Teeter"),
+        (1, _) => ("نبض", "Pulse"),
+        (2, 0) => ("اختفاء", "Disappear"),
+        (2, 1) => ("تلاشٍ للخارج", "Fade out"),
+        (2, 2) => ("طيران للخارج", "Fly out"),
+        (2, 3) => ("مسح للخارج", "Wipe out"),
+        (2, 4) => ("انكماش", "Shrink out"),
+        (2, _) => ("انقسام للخارج", "Split out"),
+        (_, 0) => ("ظهور", "Appear"),
+        (_, 1) => ("تلاشٍ", "Fade"),
+        (_, 2) => ("طيران للداخل", "Fly in"),
+        (_, 3) => ("مسح", "Wipe"),
+        (_, 4) => ("تكبير", "Zoom"),
+        _ => ("انقسام", "Split"),
+    };
+    let mut title = if rtl { ar } else { en }.to_owned();
+    if e.has_side() {
+        let sides = if rtl {
+            ["يسار", "يمين", "أعلى", "أسفل"]
+        } else {
+            ["left", "right", "top", "bottom"]
+        };
+        let side = sides[usize::from(e.direction.min(3))];
+        title.push_str(&match (rtl, e.phase) {
+            (true, 2) => format!(" إلى {side}"),
+            (true, _) => format!(" من {side}"),
+            (false, 2) => format!(" to the {side}"),
+            (false, _) => format!(" from the {side}"),
+        });
+    }
+    title
+}
+
 fn load(ui: &EditorWindow, s: &State) {
     let rtl = ui.get_ui_rtl();
     let slide = s.current();
@@ -42,6 +137,7 @@ fn load(ui: &EditorWindow, s: &State) {
     ui.set_effect_trigger(0);
     ui.set_effect_delivery(0);
     ui.set_effect_kind(0);
+    ui.set_effect_direction(0);
     ui.set_effect_phase(0);
     ui.set_effect_start(0);
     ui.set_effect_path("M 0 0".into());
@@ -247,12 +343,7 @@ fn timeline(ui: &EditorWindow, s: &State, pos: usize) {
         .enumerate()
         .map(|(i, e)| {
             let object = ordinal(e.target);
-            let kind = if rtl {
-                ["ظهور", "تلاشي", "طيران", "مسح", "تكبير", "مسار"]
-            } else {
-                ["Appear", "Fade", "Fly", "Wipe", "Zoom", "Path"]
-            };
-            let kind = kind[e.kind as usize];
+            let kind = title(e, rtl);
             let start = starts[e.start as usize];
             let trigger = e.trigger.map_or_else(String::new, |id| {
                 if rtl {
@@ -279,11 +370,9 @@ fn timeline(ui: &EditorWindow, s: &State, pos: usize) {
         })
         .collect();
     if let Some(e) = effects.get(pos) {
-        ui.set_effect_kind(if e.kind == 5 {
-            5 + Effect::PATHS.iter().position(|p| *p == e.path).unwrap_or(4) as i32
-        } else {
-            e.kind.into()
-        });
+        let (row, direction) = choice(e);
+        ui.set_effect_kind(row);
+        ui.set_effect_direction(direction);
         ui.set_effect_phase(e.phase.into());
         ui.set_effect_start(e.start.into());
         ui.set_effect_delivery(e.delivery.into());
@@ -411,11 +500,15 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) {
                 if !update(&ui, &state, false, |s| {
                     let i = s.index;
                     if matches!(action, "apply" | "all") {
+                        let kind = ui.get_transition_kind().max(0) as u8;
+                        // The corners belong to covering and uncovering.
+                        let most = Transition::directions(kind).max(4) - 1;
+                        let direction = ui.get_transition_direction().max(0) as u8;
                         return s.deck.set_transition(
                             i,
                             Transition {
-                                kind: ui.get_transition_kind() as u8,
-                                direction: ui.get_transition_direction() as u8,
+                                kind,
+                                direction: if direction > most { 0 } else { direction },
                                 ms: duration(ui.get_transition_speed()),
                             },
                             action == "all",
@@ -457,17 +550,6 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) {
                             } else {
                                 effects[pos].target
                             };
-                            let choice = ui.get_effect_kind() as usize;
-                            let path = if choice == 9 {
-                                ui.get_effect_path().to_string()
-                            } else if choice >= 5 {
-                                Effect::PATHS
-                                    .get(choice - 5)
-                                    .context("path preset")?
-                                    .to_string()
-                            } else {
-                                String::new()
-                            };
                             let trigger = match ui.get_effect_trigger() {
                                 n if n > 0 => Some(
                                     s.current()
@@ -480,22 +562,11 @@ pub(super) fn install(ui: &EditorWindow, state: SharedState) {
                             };
                             let effect = Effect {
                                 target,
-                                kind: choice.min(5) as u8,
-                                phase: if choice >= 5 {
-                                    1
-                                } else {
-                                    ui.get_effect_phase() as u8
-                                },
                                 start: ui.get_effect_start() as u8,
                                 ms: millis(ui.get_effect_length())?,
                                 delay: millis(ui.get_effect_delay())?,
-                                delivery: if choice >= 5 {
-                                    0
-                                } else {
-                                    ui.get_effect_delivery() as u8
-                                },
-                                path,
                                 trigger,
+                                ..chosen(&ui)?
                             };
                             if action == "add" {
                                 pos = effects.len();
@@ -535,6 +606,34 @@ pub(super) fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffe
     let h = next.height() as usize;
     let a = old.as_slice();
     let b = next.as_slice();
+    if let Some(travel) = t.travel(p) {
+        // Whole pixels, so that the edges of the two meet.
+        let shift = |[x, y]: [f32; 2]| {
+            [
+                (x * w as f32).round() as isize,
+                (y * h as f32).round() as isize,
+            ]
+        };
+        let (old_at, new_at) = (shift(travel.old), shift(travel.new));
+        let at = |i: usize, [x, y]: [isize; 2]| {
+            let u = (i % w).checked_add_signed(-x).filter(|u| *u < w)?;
+            let v = (i / w).checked_add_signed(-y).filter(|v| *v < h)?;
+            Some(v * w + u)
+        };
+        for (i, pixel) in result.make_mut_slice().iter_mut().enumerate() {
+            let before = at(i, old_at).map(|j| a[j]);
+            let after = at(i, new_at).map(|j| b[j]);
+            let shown = if travel.old_above {
+                before.or(after)
+            } else {
+                after.or(before)
+            };
+            if let Some(shown) = shown {
+                *pixel = shown;
+            }
+        }
+        return result;
+    }
     let vertical = t.direction >= 2;
     let size = if vertical { h } else { w };
     let offset = (size as f32 * p) as usize;
@@ -574,16 +673,6 @@ pub(super) fn blend(old: &Buffer, next: &Buffer, t: Transition, p: f32) -> Buffe
                 } else {
                     i / w * w + v
                 }];
-            }
-            2 => {
-                let source = (x + offset) % size;
-                let v = if reversed { size - 1 - source } else { source };
-                let j = if vertical {
-                    v * w + i % w
-                } else {
-                    i / w * w + v
-                };
-                *pixel = if x + offset < size { a[j] } else { b[j] };
             }
             3 if x + offset < size => *pixel = a[i],
             3 => {}

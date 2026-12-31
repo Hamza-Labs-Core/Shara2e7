@@ -629,3 +629,198 @@ pub(super) fn drop_object(parts: &mut Parts, path: &str, id: u32) -> Result<()> 
     }
     Ok(())
 }
+
+/// The presentation with one page that has the objects of a design as its own, to edit them
+/// with every tool there is for a slide. The page has the layout, or the first one of the
+/// master, and does not show its artwork twice.
+pub(crate) fn sheet(parts: &Parts, path: &str) -> Result<Parts> {
+    let designs = list(parts)?;
+    let design = designs
+        .iter()
+        .find(|d| d.path == path)
+        .context("unknown design")?;
+    let layout = if design.master {
+        let mut layouts = targets(parts, path, "slideLayout")?.into_iter();
+        layouts.next().context("missing layout")?
+    } else {
+        path.to_owned()
+    };
+    let doc = parse(parts, path)?;
+    let root = doc.root_element();
+    let tree = artwork(root);
+    ensure!(tree.is_element(), "missing shapes");
+    let mut rels = relations(parts, path)?;
+    let next = next_id(&rels);
+    let used: HashSet<&str> = tree
+        .descendants()
+        .flat_map(rel_ids)
+        .map(|(_, id)| id)
+        .collect();
+    ensure!(
+        rels.iter()
+            .all(|rel| follows(rel) || !used.contains(rel.id.as_str())),
+        "an object leads outside of a design"
+    );
+    rels.retain(follows);
+    rels.push(super::super::super::link(
+        format!("rId{next}"),
+        "slideLayout",
+        layout.clone(),
+    ));
+
+    let mut names = String::new();
+    for (prefix, uri) in [("a", NS_A), ("r", NS_R), ("p", NS_P)] {
+        match tree.lookup_namespace_uri(Some(prefix)) {
+            None => write!(names, r#" xmlns:{prefix}="{uri}""#)?,
+            Some(known) => ensure!(known == uri, "conflicting namespace"),
+        }
+    }
+    for ns in tree.namespaces() {
+        match ns.name() {
+            Some("xml") => {}
+            Some(name) => write!(names, r#" xmlns:{name}="{}""#, escape(ns.uri()))?,
+            None => write!(names, r#" xmlns="{}""#, escape(ns.uri()))?,
+        }
+    }
+    let text = doc.input_text();
+    let paper = root.child("cSld").child("bg");
+    let (paper, hidden) = if design.master {
+        let paper = if paper.is_element() {
+            &text[paper.range()]
+        } else {
+            ""
+        };
+        (paper, r#" showMasterSp="0""#)
+    } else {
+        ("", "")
+    };
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld{names}{hidden}><p:cSld>{paper}{}</p:cSld></p:sld>"#,
+        &text[tree.range()]
+    );
+    let mut sheet = single(parts)?;
+    let page = slides(&sheet)?
+        .into_iter()
+        .next()
+        .context("missing slide")?;
+    sheet.insert(page.clone(), xml.into_bytes().into());
+    save_rels(&mut sheet, &page, &rels);
+    // The page has them now. A placeholder stays, for the page takes its looks from there.
+    change(&mut sheet, &layout, |patch, root| {
+        // A layout can use the colours in its own way, which is not the way of its master.
+        let own = root.child("clrMapOvr");
+        if design.master && own.is_element() {
+            patch.remove(own);
+        }
+        for n in artwork(root)
+            .children()
+            .filter(|n| n.is_element() && !matches!(n.tag(), "nvGrpSpPr" | "grpSpPr" | "extLst"))
+        {
+            if !ph(n).is_element() {
+                patch.remove(n);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(sheet)
+}
+
+/// Whether two presentations have the same part, and the same behind it.
+fn same_part(parts: &Parts, other: &Parts, path: &str, depth: usize) -> Result<bool> {
+    if depth > 8 || parts.get(path) != other.get(path) || !parts.contains_key(path) {
+        return Ok(false);
+    }
+    let sort = |parts: &Parts| -> Result<Vec<_>> {
+        let mut all: Vec<_> = relations(parts, path)?
+            .into_iter()
+            .map(|rel| (rel.id, rel.kind, rel.target, rel.part))
+            .collect();
+        all.sort();
+        Ok(all)
+    };
+    let (here, there) = (sort(parts)?, sort(other)?);
+    if here != there {
+        return Ok(false);
+    }
+    for (.., part) in here {
+        if let Some(part) = part
+            && !same_part(parts, other, &part, depth + 1)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Give a design the objects of the page that [`sheet`] made of it. False if they are the
+/// ones it has.
+pub(crate) fn from_sheet(parts: &mut Parts, path: &str, sheet: &Parts) -> Result<bool> {
+    let page = slides(sheet)?.into_iter().next().context("missing slide")?;
+    let doc = parse(sheet, &page)?;
+    let tree = artwork(doc.root_element());
+    ensure!(tree.is_element(), "missing shapes");
+    let before = reach(parts);
+    let mut types = Types::read(parts)?;
+    let kinds = Types::read(sheet)?;
+
+    // The numbers of the links are those of the design, and new ones come after all of them.
+    let mut rels = relations(parts, path)?;
+    let old: HashSet<String> = rels
+        .iter()
+        .filter(|rel| follows(rel))
+        .filter_map(|rel| rel.part.clone())
+        .collect();
+    rels.retain(|rel| !follows(rel));
+    let mut names = HashMap::new();
+    for mut rel in relations(sheet, &page)?.into_iter().filter(follows) {
+        if let Some(part) = &rel.part
+            && !(old.contains(part) && same_part(parts, sheet, part, 0)?)
+        {
+            let from = (sheet, &kinds, true);
+            rel.part = Some(bring(parts, &mut types, from, part, &mut names)?);
+        }
+        ensure!(
+            rels.iter().all(|known| known.id != rel.id),
+            "relationship number"
+        );
+        rels.push(rel);
+    }
+
+    let text = doc.input_text();
+    let mut patch = Patch::new(text);
+    {
+        let design = parse(parts, path)?;
+        let root = design.root_element();
+        let tag = text[tree.range()].split('>').next().unwrap_or("");
+        for ns in tree.namespaces() {
+            let declared = match ns.name() {
+                Some("xml") => true,
+                Some(name) => tag.contains(&format!("xmlns:{name}=")),
+                None => tag.contains("xmlns="),
+            };
+            if !declared && root.lookup_namespace_uri(ns.name()) != Some(ns.uri()) {
+                patch.declare(tree, ns.name(), ns.uri());
+            }
+        }
+    }
+    let xml = patch.finish(tree.range());
+    let was = parts.get(path).cloned();
+    change(parts, path, |patch, root| {
+        let tree = artwork(root);
+        ensure!(tree.is_element(), "missing shapes");
+        patch.replace(tree.range(), xml);
+        Ok(())
+    })?;
+    if was == parts.get(path).cloned() && names.is_empty() {
+        return Ok(false);
+    }
+    save_rels(parts, path, &rels);
+    let after = reach(parts);
+    for gone in before.difference(&after) {
+        parts.remove(gone);
+        parts.remove(&rels_path(gone));
+        types.parts.remove(gone);
+    }
+    parts.insert(TYPES.into(), types.xml().into_bytes().into());
+    Ok(true)
+}

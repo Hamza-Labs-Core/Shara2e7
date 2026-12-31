@@ -61,7 +61,7 @@ fn content(el: &SlideElement) -> String {
             .join(" | "),
         ElementKind::Image { alt, .. } => alt.clone(),
         ElementKind::Kept { name, .. } => name.clone(),
-        ElementKind::Chart(_) => el
+        ElementKind::Chart(_) | ElementKind::SmartArt(_) => el
             .regions
             .iter()
             .map(|r| r.text.as_str())

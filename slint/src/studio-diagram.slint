@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: MPL-2.0
+// SmartArt as an outline: one row for every label, the four layouts, and the
+// picture they make.
+import { ScrollView } from "std-widgets.slint";
+import { Tokens, EditIcons } from "@maktab-kit/kit.slint";
+import { Strip } from "editor-controls.slint";
+import { Letters } from "letters.slint";
+import { Studio, StudioLabel, StudioText, StudioTool, StudioChip, StudioButton, StudioField } from "studio.slint";
+
+/// A label, how deep it is, and what can be done with it.
+export struct DiagramRow { words: string, level: int, up: bool, down: bool, promote: bool, demote: bool }
+
+export global DiagramStudio {
+    in-out property <bool> open;
+    /// The diagram is not on the slide yet.
+    in-out property <bool> fresh;
+    in-out property <int> family;
+    in-out property <bool> right-to-left;
+    in property <[DiagramRow]> rows;
+    in-out property <int> row;
+    /// Goes up when the keyboard belongs in the chosen row again.
+    in-out property <int> focus-row;
+    in property <image> picture;
+    in property <string> status;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    /// Open with a new diagram, or with the one that is chosen on the slide.
+    /// Then: "add", "below", "remove", "up", "down", "promote", "demote", "undo",
+    /// "redo", "family" and "direction", for the row or with the number.
+    callback begin(bool);
+    callback change(string, int);
+    callback relabel(int, string);
+    /// Put it on the slide, or leave the slide as it was.
+    callback finish(bool);
+}
+
+export component DiagramPanel inherits FocusScope {
+    x: 0px;
+    y: 0px;
+    width: parent.width;
+    height: parent.height;
+    private property <DiagramRow> now: DiagramStudio.rows[DiagramStudio.row];
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { DiagramStudio.finish(false); return accept; }
+        if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt {
+            if e.text == Key.Return { DiagramStudio.finish(true); return accept; }
+            let key = Letters.key(e.text);
+            if key == "z" { DiagramStudio.change(e.modifiers.shift ? "redo" : "undo", 0); return accept; }
+            if key == "y" { DiagramStudio.change("redo", 0); return accept; }
+        }
+        if e.modifiers.alt && e.modifiers.shift && !e.modifiers.control {
+            if e.text == Key.UpArrow { DiagramStudio.change("up", DiagramStudio.row); return accept; }
+            if e.text == Key.DownArrow { DiagramStudio.change("down", DiagramStudio.row); return accept; }
+            // The deeper level is where the lines begin farther in.
+            if e.text == Key.LeftArrow { DiagramStudio.change(Tokens.rtl ? "demote" : "promote", DiagramStudio.row); return accept; }
+            if e.text == Key.RightArrow { DiagramStudio.change(Tokens.rtl ? "promote" : "demote", DiagramStudio.row); return accept; }
+        }
+        if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && first.focused { cancel.take-focus(); return accept; }
+        if e.text == Key.Tab && !e.modifiers.shift && cancel.focused { first.take-focus(); return accept; }
+        return reject;
+    }
+    Rectangle { background: Tokens.scrim; TouchArea {} }
+    Rectangle {
+        width: min(820px, parent.width - 24px);
+        height: min(520px, parent.height - 24px);
+        background: Studio.panel;
+        border-radius: Studio.radius;
+        border-width: 1px;
+        border-color: Studio.edge;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            StudioText {
+                text: DiagramStudio.fresh ? (Tokens.rtl ? "رسم SmartArt جديد" : "New SmartArt") : (Tokens.rtl ? "تعديل SmartArt" : "Edit SmartArt");
+                font-size: 12px;
+                font-weight: 500;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                outline-side := VerticalLayout {
+                    x: Tokens.rtl ? parent.width - self.width : 0px;
+                    width: 312px;
+                    height: 100%;
+                    spacing: 8px;
+                    StudioLabel { label: Tokens.rtl ? "التخطيط" : "Layout"; }
+                    Strip {
+                        height: 30px;
+                        gap: 6px;
+                        distribute: true;
+                        first := StudioChip {
+                            name: Tokens.rtl ? "هرمي" : "Hierarchy";
+                            icon: "M7 3 H13 V7 H7 Z M3 13 H8 V17 H3 Z M12 13 H17 V17 H12 Z M10 7 V10 M5.5 13 V10 H14.5 V13";
+                            active: DiagramStudio.family == 0;
+                            trigger => { DiagramStudio.change("family", 0); }
+                        }
+                        StudioChip {
+                            name: Tokens.rtl ? "قائمة" : "List";
+                            icon: "M3 3.5 H17 V7 H3 Z M3 8.5 H17 V12 H3 Z M3 13.5 H17 V17 H3 Z";
+                            active: DiagramStudio.family == 1;
+                            trigger => { DiagramStudio.change("family", 1); }
+                        }
+                    }
+                    Strip {
+                        height: 30px;
+                        gap: 6px;
+                        distribute: true;
+                        StudioChip {
+                            name: Tokens.rtl ? "خطوات" : "Process";
+                            icon: "M2 7 H7 V13 H2 Z M13 7 H18 V13 H13 Z M8.5 10 H11.5 M10.2 8.4 L11.8 10 L10.2 11.6";
+                            active: DiagramStudio.family == 2;
+                            trigger => { DiagramStudio.change("family", 2); }
+                        }
+                        StudioChip {
+                            name: Tokens.rtl ? "دورة" : "Cycle";
+                            icon: "M15.5 7 A6.5 6.5 0 0 0 4 7.5 M4 3.8 V7.8 H8 M4.5 13 A6.5 6.5 0 0 0 16 12.5 M16 16.2 V12.2 H12";
+                            active: DiagramStudio.family == 3;
+                            trigger => { DiagramStudio.change("family", 3); }
+                        }
+                    }
+                    StudioLabel { label: Tokens.rtl ? "العناصر" : "Outline"; }
+                    Strip {
+                        height: 24px;
+                        gap: 3px;
+                        StudioTool {
+                            icon: "M10 4 V16 M4 10 H16";
+                            name: Tokens.rtl ? "إضافة عنصر" : "Add item";
+                            trigger => { DiagramStudio.change("add", DiagramStudio.row); }
+                        }
+                        StudioTool {
+                            icon: "M4 3 V11 H9 M13 8 V14 M10 11 H16";
+                            name: Tokens.rtl ? "إضافة عنصر فرعي" : "Add item below";
+                            trigger => { DiagramStudio.change("below", DiagramStudio.row); }
+                        }
+                        StudioTool {
+                            icon: EditIcons.delete.path;
+                            destructive: true;
+                            enabled: DiagramStudio.rows.length > 1;
+                            name: Tokens.rtl ? "حذف العنصر" : "Delete item";
+                            trigger => { DiagramStudio.change("remove", DiagramStudio.row); }
+                        }
+                        Rectangle { width: 1px; height: 14px; background: Studio.line; }
+                        StudioTool {
+                            icon: "M10 16 V4 M5 9 L10 4 L15 9";
+                            enabled: root.now.up;
+                            name: Tokens.rtl ? "نقل لأعلى" : "Move up";
+                            trigger => { DiagramStudio.change("up", DiagramStudio.row); }
+                        }
+                        StudioTool {
+                            icon: "M10 4 V16 M5 11 L10 16 L15 11";
+                            enabled: root.now.down;
+                            name: Tokens.rtl ? "نقل لأسفل" : "Move down";
+                            trigger => { DiagramStudio.change("down", DiagramStudio.row); }
+                        }
+                        StudioTool {
+                            icon: Tokens.rtl ? "M3 4 H17 M3 16 H17 M3 10 H10 M13 7 L16 10 L13 13" : "M3 4 H17 M3 16 H17 M10 10 H17 M7 7 L4 10 L7 13";
+                            enabled: root.now.promote;
+                            name: Tokens.rtl ? "رفع المستوى" : "Promote";
+                            trigger => { DiagramStudio.change("promote", DiagramStudio.row); }
+                        }
+                        StudioTool {
+                            icon: Tokens.rtl ? "M3 4 H17 M3 16 H17 M3 10 H10 M16 7 L13 10 L16 13" : "M3 4 H17 M3 16 H17 M10 10 H17 M4 7 L7 10 L4 13";
+                            enabled: root.now.demote;
+                            name: Tokens.rtl ? "خفض المستوى" : "Demote";
+                            trigger => { DiagramStudio.change("demote", DiagramStudio.row); }
+                        }
+                        Rectangle { width: 1px; height: 14px; background: Studio.line; }
+                        StudioTool {
+                            icon: "M7.5 4 L4 7.5 L7.5 11 M4 7.5 H12 A4 4 0 0 1 12 15.5 H8";
+                            enabled: DiagramStudio.can-undo;
+                            name: Tokens.rtl ? "تراجع" : "Undo";
+                            trigger => { DiagramStudio.change("undo", 0); }
+                        }
+                        StudioTool {
+                            icon: "M12.5 4 L16 7.5 L12.5 11 M16 7.5 H8 A4 4 0 0 0 8 15.5 H12";
+                            enabled: DiagramStudio.can-redo;
+                            name: Tokens.rtl ? "إعادة" : "Redo";
+                            trigger => { DiagramStudio.change("redo", 0); }
+                        }
+                    }
+                    list := ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        content-height: DiagramStudio.rows.length * 29px;
+                        property <int> chosen: DiagramStudio.row;
+                        changed chosen => {
+                            let at = self.chosen * 29px;
+                            if at + self.content-y < 0px { self.content-y = -at; }
+                            else if at + 29px + self.content-y > self.visible-height { self.content-y = min(0px, self.visible-height - at - 29px); }
+                        }
+                        for one[i] in DiagramStudio.rows: Rectangle {
+                            property <length> inset: 8px + one.level * 16px;
+                            property <int> wanted: DiagramStudio.focus-row;
+                            y: i * 29px;
+                            width: list.visible-width;
+                            height: 28px;
+                            border-radius: Studio.radius;
+                            border-width: DiagramStudio.row == i ? 1px : 0px;
+                            border-color: Studio.chosen;
+                            background: DiagramStudio.row == i ? Studio.chosen-tint : transparent;
+                            init => { if DiagramStudio.row == i { words.focus(); } }
+                            changed wanted => { if DiagramStudio.row == i { words.focus(); } }
+                            Rectangle {
+                                x: Tokens.rtl ? parent.width - parent.inset - 6px : parent.inset;
+                                y: 11px;
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: one.level == 0 ? Studio.chosen : Studio.label;
+                            }
+                            words := StudioField {
+                                x: Tokens.rtl ? 0px : parent.inset + 8px;
+                                width: parent.width - parent.inset - 8px;
+                                plain: true;
+                                name: (Tokens.rtl ? "العنصر " : "Item ") + (i + 1);
+                                text: one.words;
+                                changed has-focus => { if self.has-focus { DiagramStudio.row = i; } }
+                                edited(value) => { DiagramStudio.relabel(i, value); }
+                                accepted => { DiagramStudio.change("add", i); }
+                                pressed(e) => {
+                                    if e.text == Key.UpArrow && i > 0 { DiagramStudio.row = i - 1; DiagramStudio.focus-row += 1; return accept; }
+                                    if e.text == Key.DownArrow && i + 1 < DiagramStudio.rows.length { DiagramStudio.row = i + 1; DiagramStudio.focus-row += 1; return accept; }
+                                    return reject;
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    x: Tokens.rtl ? 0px : 324px;
+                    width: parent.width - 324px;
+                    height: 100%;
+                    background: Studio.canvas;
+                    border-radius: Studio.radius;
+                    border-width: 1px;
+                    border-color: Studio.line;
+                    clip: true;
+                    // The page keeps its paper: the diagram has the colours of the design.
+                    Rectangle {
+                        width: min(parent.width - 24px, (parent.height - 24px) * 16 / 9);
+                        height: self.width * 9 / 16;
+                        background: #ffffff;
+                        Image {
+                            width: 100%;
+                            height: 100%;
+                            source: DiagramStudio.picture;
+                            image-fit: contain;
+                            accessible-role: image;
+                            accessible-label: DiagramStudio.status;
+                        }
+                    }
+                }
+            }
+            Strip {
+                height: 28px;
+                gap: 8px;
+                distribute: true;
+                StudioTool {
+                    icon: "M8 4 V16 M12 4 V16 M15 4 H7.5 A3 3 0 0 0 7.5 10 H8 M4 14 L2.5 15.5 L4 17 M2.5 15.5 H6";
+                    choice: true;
+                    active: DiagramStudio.right-to-left;
+                    name: Tokens.rtl ? "من اليمين إلى اليسار" : "Right to left";
+                    trigger => { DiagramStudio.change("direction", DiagramStudio.right-to-left ? 0 : 1); }
+                }
+                StudioText {
+                    height: 28px;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: DiagramStudio.status;
+                    overflow: elide;
+                    accessible-live-region: polite;
+                }
+                StudioButton {
+                    primary: true;
+                    name: DiagramStudio.fresh ? (Tokens.rtl ? "إدراج" : "Insert") : (Tokens.rtl ? "تطبيق" : "Apply");
+                    trigger => { DiagramStudio.finish(true); }
+                }
+                cancel := StudioButton { name: Tokens.rtl ? "إلغاء" : "Cancel"; trigger => { DiagramStudio.finish(false); } }
+            }
+        }
+    }
+}

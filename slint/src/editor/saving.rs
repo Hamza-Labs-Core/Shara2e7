@@ -2,6 +2,7 @@
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
 use crate::store::{Stop, replace};
+use shara2e7_core::edit::{EditableSlide, PictureEffects};
 use shara2e7_core::loss::{Loss, LossKind};
 use shara2e7_core::write::{
     OdpFormat, PowerPointFormat, odp_design_losses, odp_rewrites, patch_powerpoint,
@@ -254,7 +255,11 @@ impl State {
                 "• الصوت المسجّل وشاشة الجمهور",
             );
         }
-        if slides.iter().any(|s| s.fade || s.advance_ms.is_some())
+        // Morph, vortex and prism have no name in this format.
+        let unnamed = |s: &EditableSlide| matches!(s.motion.transition.kind, 6..=8);
+        if slides
+            .iter()
+            .any(|s| s.fade || s.advance_ms.is_some() || unnamed(s))
             || self.deck.show_settings() != &Default::default()
         {
             add(
@@ -266,6 +271,12 @@ impl State {
             add(
                 "• Embedded objects, charts, connectors and media kept only in PowerPoint",
                 "• الكائنات المضمّنة والمخططات والموصلات والوسائط المحفوظة في PowerPoint فقط",
+            );
+        }
+        if elements().any(|e| matches!(e.kind, ElementKind::SmartArt(_))) {
+            add(
+                "• SmartArt editing (diagrams become ordinary shapes)",
+                "• تعديل رسومات SmartArt (تصبح أشكالًا عادية)",
             );
         }
         if rewritten.as_ref().is_some_and(|found| found.embedded) {
@@ -292,7 +303,7 @@ impl State {
                 "• مقاطع الصوت والفيديو المضمّنة (لا تحفظ صيغة Flat ODF وسائط الحزمة)",
             );
         }
-        if elements().any(|e|!e.groups.is_empty() || !e.flip.is_none() || matches!(&e.kind, ElementKind::Image{crop,effects,..} if *crop!=Default::default() || *effects!=Default::default())){
+        if elements().any(|e|!e.groups.is_empty() || !e.flip.is_none() || matches!(&e.kind, ElementKind::Image{crop,effects,..} if *crop!=Default::default() || PictureEffects{mask:Default::default(),..*effects}!=Default::default())){
             add("• Grouping, flips, picture cropping and effects","• التجميع والانعكاس واقتصاص الصور وتأثيراتها");
         }
         if elements().any(|e| {

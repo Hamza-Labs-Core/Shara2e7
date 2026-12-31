@@ -121,11 +121,11 @@ impl Scan<'_, '_> {
         }
         let start = self.out.0.len();
         if let Ok(rels) = Relations::load(self.parts, path, self.budget, &mut vec![], &doc) {
-            let id = doc.root_element().find("dataModelExt").a("relId");
-            let drawing = rels
-                .ids
-                .get(id)
-                .filter(|_| !rels.external.contains(id))
+            let id = crate::diagram::drawing_id(doc.root_element());
+            let drawing = [&rels, self.rels]
+                .into_iter()
+                .filter(|rels| !rels.external.contains(id))
+                .find_map(|rels| rels.ids.get(id).filter(|path| path.contains("drawing")))
                 .map_or_else(|| rels.path("diagramDrawing"), String::as_str);
             if let Ok(tree) = xml(self.parts, drawing, self.budget) {
                 self.text(tree.root_element(), Source::SmartArt, area);

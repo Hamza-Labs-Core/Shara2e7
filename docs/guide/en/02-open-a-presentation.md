@@ -34,7 +34,7 @@ The list stays on your computer. It holds names and folders only. **Delete my da
 
 ## Read-only objects on an editable slide
 
-A notice lists the kinds of content you cannot edit on the current slide, such as charts, SmartArt, embedded OLE objects and 3D models. Press <kbd>F6</kbd> to focus the notice and <kbd>Esc</kbd> to dismiss it. Select an object to see its details in the Inspector.
+A notice lists the kinds of content you cannot edit on the current slide, such as charts without data, some kinds of SmartArt, embedded OLE objects and 3D models. Press <kbd>F6</kbd> to focus the notice and <kbd>Esc</kbd> to dismiss it. Select an object to see its details in the Inspector.
 
 You can still edit text, shapes, tables, pictures and groups around these objects. If only an outline or effect is read-only, you can still edit the text of the shape. An object may appear as a placeholder. Leave it in place and save as PowerPoint to keep the original content.
 

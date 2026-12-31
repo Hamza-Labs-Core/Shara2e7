@@ -343,6 +343,10 @@ impl Theme {
                 .take(64)
                 .collect::<Vec<_>>();
             stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if stops.len() > 1 && g.child("path").is_element() {
+                let focus = crate::edit::Radial::place(g.child("path"));
+                return Some(radial(b, focus, stops));
+            }
             if stops.len() > 1 {
                 let angle = (g.child("lin").num("ang", 0.) / 60000.).to_radians();
                 let (dy, dx) = angle.sin_cos();
@@ -412,6 +416,18 @@ impl Theme {
             compound: pen.compound.unwrap_or_default(),
             ends: pen.ends.map(|end| end.filter(End::is_seen)),
         })
+    }
+}
+
+/// Circles around a place in the box, given in parts of it. The last colour is at the
+/// farthest corner.
+pub(crate) fn radial(b: Box2, (fx, fy): (f32, f32), stops: Vec<(f32, Color)>) -> Fill {
+    let (x, y) = (b.x + b.w * fx, b.y + b.h * fy);
+    let far = |at: f32, from: f32, size: f32| (at - from).abs().max((from + size - at).abs());
+    Fill::Radial {
+        center: (x, y),
+        radius: far(x, b.x, b.w).hypot(far(y, b.y, b.h)).max(0.01),
+        stops,
     }
 }
 
