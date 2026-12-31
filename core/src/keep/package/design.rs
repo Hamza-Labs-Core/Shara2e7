@@ -916,8 +916,8 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
     let mut parents = HashMap::new();
     let mut layouts = HashMap::new();
     // The whole objects of each master, by the names they have on the first of its layouts,
-    // and whether its theme is there.
-    let mut whole = HashMap::new();
+    // and whether that says what the colours are.
+    let mut whole: HashMap<&str, (BTreeMap<&str, usize>, bool)> = HashMap::new();
     let mut themes = frames::Themes::new();
     let initial = targets(parts, PRESENTATION, "slideMaster")?
         .into_iter()
@@ -967,20 +967,29 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
                 })?;
             }
         }
-        if !own(page, "map").is_empty() {
-            set_layout_color_map(parts, &layout, own(page, "map"))?;
+        let theme = |n: N| n.has_tag_name((NS_DESIGN, "design-theme"));
+        // A file of an earlier version has no theme, and no object that has colours of one.
+        let promised = if first {
+            own(page, "themed") == "1" || page.children().any(theme)
+        } else {
+            whole[group].1
+        };
+        match page.attribute((NS_DESIGN, "map")) {
+            None => ensure!(!promised, "missing color map"),
+            Some("master") => {}
+            Some(map) => set_layout_color_map(parts, &layout, map)?,
         }
         let mut names: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut dressed = false;
-        // A file of an earlier version has no theme, and no object that has colours of one.
-        let mut themed = own(page, "themed") == "1";
+        // The others have the theme of the first one.
+        let mut dressed = promised && !first;
+        let mut themed = promised;
         for node in page.children().filter(|n| n.is_element()) {
             // Without this object the design would not look the same.
             ensure!(
                 own(node, "drawn") != "only",
                 "a design object is only drawn"
             );
-            if node.has_tag_name((NS_DESIGN, "design-theme")) {
+            if theme(node) {
                 ensure!(first && !dressed, "damaged design theme");
                 dressed = true;
                 set_color_map(parts, &master, own(node, "map"))?;
@@ -1045,16 +1054,14 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             };
             put(parts, path, obj, logo)?;
         }
+        ensure!(dressed || !themed, "missing design theme");
         // The others only name what the first one has. Any other name would hide the drawing
         // of an object that is nowhere else.
         if first {
-            whole.insert(group, (names, dressed));
+            whole.insert(group, (names, promised));
         } else {
-            let (known, theme) = &whole[group];
-            ensure!(*known == names, "damaged design object");
-            dressed = *theme;
+            ensure!(whole[group].0 == names, "damaged design object");
         }
-        ensure!(dressed || !themed, "missing design theme");
         layouts.insert(page.a("name"), layout);
     }
     ensure!(!layouts.is_empty(), "missing layouts");

@@ -84,9 +84,9 @@ fn logo<'a>(parts: &'a Parts, path: &str, n: crate::N) -> Result<Option<Logo<'a>
     Ok(image.and_then(|bytes| Some((crate::edit::ImageFormat::of(bytes)?, bytes))))
 }
 
-/// A group or frame as ODF draws it, and the part of the package it has whole.
+/// A group or frame of a design as a package, and the part of the file that has it whole.
 struct Carried {
-    drawing: String,
+    package: Option<std::sync::Arc<[u8]>>,
     source: Option<String>,
     /// What the other layouts of a master call an object that the first one has whole.
     key: usize,
@@ -108,44 +108,43 @@ fn outline(own: &mut Writer, rect: &str) -> String {
     format!(r#"<draw:rect draw:style-name="{style}" {rect}/>"#)
 }
 
-/// A group or frame of a design, whole if that can be, and else at least as a drawing.
-/// `sheet` has the parts of the presentation with one slide, to draw it on.
-fn carry(
-    own: &mut Writer,
-    (parts, sheet): (&Parts, &Parts),
-    (layer, layout): (&str, &str),
-    object: &keep::design::DesignObject,
-    rect: &str,
-    count: usize,
-) -> Carried {
-    let packed = keep::design::detach(parts, layer, object.id, false);
-    let whole = packed.is_ok();
-    let packed = packed.or_else(|_| keep::design::detach(parts, layer, object.id, true));
-    let mut inside = String::new();
-    let mut source = None;
-    if let Ok(bytes) = packed {
-        inside = draw(own, sheet, layout, &bytes, count).unwrap_or_default();
-        if whole {
-            let kind = ("zip", "application/zip");
-            let name = format!("design{count}");
-            source = Some(own.store.add(SOURCE_FOLDER, &name, kind, &bytes.into()));
-        }
-    }
-    if inside.is_empty() {
-        inside = outline(own, rect);
-    }
-    let drawing = if source.is_some() {
-        format!(
-            r#"<draw:g draw:name="{}">{inside}</draw:g>"#,
-            escape(&object.name)
-        )
-    } else {
-        only_drawn(&object.name, &inside)
-    };
+/// The object `id` of the design at `layer`, whole if that can be, and else at least to draw.
+fn carry(own: &mut Writer, parts: &Parts, (layer, id): (&str, u32), key: usize) -> Carried {
+    let whole = keep::design::detach(parts, layer, id, false).ok();
+    let is_whole = whole.is_some();
+    let package: Option<std::sync::Arc<[u8]>> = whole
+        .or_else(|| keep::design::detach(parts, layer, id, true).ok())
+        .map(std::sync::Arc::from);
+    let source = package.as_ref().filter(|_| is_whole).map(|bytes| {
+        let kind = ("zip", "application/zip");
+        let name = format!("design{key}");
+        own.store.add(SOURCE_FOLDER, &name, kind, bytes)
+    });
     Carried {
-        drawing,
+        package,
         source,
-        key: count,
+        key,
+    }
+}
+
+/// The object as ODF draws it with the colours of `layout`. `sheet` has the parts of the
+/// presentation with one slide, to draw it on.
+fn drawing(
+    own: &mut Writer,
+    (sheet, layout): (&Parts, &str),
+    carried: &Carried,
+    (name, rect): (&str, &str),
+    count: usize,
+) -> String {
+    let package = carried.package.as_ref();
+    let inside = package.and_then(|bytes| draw(own, sheet, layout, bytes, count).ok());
+    let inside = inside
+        .filter(|inside| !inside.is_empty())
+        .unwrap_or_else(|| outline(own, rect));
+    if carried.source.is_some() {
+        format!(r#"<draw:g draw:name="{}">{inside}</draw:g>"#, escape(name))
+    } else {
+        only_drawn(name, &inside)
     }
 }
 
@@ -215,6 +214,8 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
         ..Default::default()
     };
     let mut carried: HashMap<(String, u32), Carried> = HashMap::new();
+    // An object of a master looks different on a layout with another use of the colours.
+    let mut drawings: HashMap<(String, u32, String), String> = HashMap::new();
     let mut lost: HashSet<(String, u32)> = HashSet::new();
     let mut unlisted: HashMap<&str, usize> = HashMap::new();
     let mut lost_themes = 0;
@@ -247,10 +248,15 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
             r#"<style:style style:name="B{key}" style:family="drawing-page"><style:drawing-page-properties {fill}/></style:style>"#
         )?;
         // The first one also says that the theme is there, to miss it when it is not.
-        let mut colors = if first { r#" shr:themed="1""# } else { "" }.to_owned();
-        if let Some(map) = keep::design::layout_color_map(&parts, &d.path)? {
-            write!(colors, r#" shr:map="{map}""#)?;
-        }
+        // Each one says which colours it uses, for the same reason.
+        let themed = if first { r#" shr:themed="1""# } else { "" };
+        let other = keep::design::layout_color_map(&parts, &d.path)?;
+        let map = other.as_deref().unwrap_or("master");
+        let colors = format!(r#"{themed} shr:map="{map}""#);
+        let map = match other {
+            Some(map) => map,
+            None => keep::design::color_map(&parts, &base.path)?,
+        };
         write!(
             masters,
             r#"<style:master-page style:name="{key}" style:display-name="{}" style:page-layout-name="Layout" draw:style-name="B{key}" shr:group="{group}" shr:parent="{}" shr:paper="{}" shr:back="{}"{colors}>"#,
@@ -296,10 +302,16 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
                 if node.is_some_and(keep::design::carried) {
                     let count = carried.len();
                     let object = carried.entry(place.clone()).or_insert_with(|| {
-                        let paths = (layer.path.as_str(), d.path.as_str());
-                        carry(&mut own, (&parts, &sheet), paths, obj, &rect, count)
+                        carry(&mut own, &parts, (layer.path.as_str(), obj.id), count)
                     });
-                    masters.push_str(&object.drawing);
+                    let count = drawings.len();
+                    let drawn = drawings
+                        .entry((layer.path.clone(), obj.id, map.clone()))
+                        .or_insert_with(|| {
+                            let look = (obj.name.as_str(), rect.as_str());
+                            drawing(&mut own, (&sheet, d.path.as_str()), object, look, count)
+                        });
+                    masters.push_str(drawn);
                     let Some(source) = &object.source else {
                         lost.insert(place);
                         continue;
