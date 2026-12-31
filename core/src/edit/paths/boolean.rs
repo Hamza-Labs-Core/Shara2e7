@@ -239,8 +239,37 @@ mod tests {
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<P> {
         vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
     }
+    type Polygons = Vec<Vec<Vec<P>>>;
+
+    fn straight(operand: usize, rings: &[Vec<P>]) -> Member {
+        let side = |ring: &[P], i: usize| Side {
+            from: ring[i],
+            handles: vec![],
+            to: ring[(i + 1) % ring.len()],
+        };
+        let rings = rings
+            .iter()
+            .map(|ring| (0..ring.len()).map(|i| side(ring, i)).collect())
+            .collect();
+        Member { operand, rings }
+    }
+    fn corners(parts: Vec<Vec<Ring>>) -> Polygons {
+        let ring = |ring: Ring| {
+            assert!(ring.sides.iter().all(|(handles, _)| handles.is_empty()));
+            ring.sides.into_iter().map(|(_, end)| end).collect()
+        };
+        parts
+            .into_iter()
+            .map(|region| region.into_iter().map(ring).collect())
+            .collect()
+    }
     fn run(op: Merge, rings: Vec<Vec<P>>) -> Polygons {
-        combine(rings.into_iter().map(|r| Ok(vec![r])), op).unwrap()
+        let members: Vec<_> = rings
+            .into_iter()
+            .enumerate()
+            .map(|(i, ring)| straight(i, &[ring]))
+            .collect();
+        corners(combine(&members, op).unwrap())
     }
     fn coverage(parts: &Polygons) -> f64 {
         parts
@@ -278,12 +307,103 @@ mod tests {
         let pieces = run(Fragment, pair);
         assert_eq!(pieces.len(), 2);
         assert_eq!(coverage(&pieces), 100.);
-        let inside = combine(
-            [Ok(cut[0].clone()), Ok(vec![rect(-1., -1., 2., 2.)])].into_iter(),
-            Intersect,
-        )
-        .unwrap();
-        assert!(inside.is_empty());
+        let members = [straight(0, &cut[0]), straight(1, &[rect(-1., -1., 2., 2.)])];
+        assert!(combine(&members, Intersect).unwrap().is_empty());
+    }
+    #[test]
+    fn members_of_one_operand_act_together() {
+        let members = [
+            straight(0, &[rect(0., 0., 30., 10.)]),
+            straight(1, &[rect(5., 2., 5., 5.)]),
+            straight(1, &[rect(8., 2., 5., 5.)]),
+        ];
+        let run = |op| corners(combine(&members, op).unwrap());
+        assert_eq!(coverage(&run(Subtract)), 260.);
+        assert_eq!(coverage(&run(Intersect)), 40.);
+        assert_eq!(coverage(&run(Xor)), 260.);
+        assert_eq!(run(Fragment).len(), 2);
+    }
+    /// Four arcs around `x`, 0.
+    fn circle(operand: usize, x: f32, r: f32) -> Member {
+        let k = r * 0.552_284_8;
+        let at = [[r, 0.], [0., r], [-r, 0.], [0., -r]];
+        let handles = [
+            [[r, k], [k, r]],
+            [[-k, r], [-r, k]],
+            [[-r, -k], [-k, -r]],
+            [[k, -r], [r, -k]],
+        ];
+        let go = |p: P| [p[0] + x, p[1]];
+        let ring = (0..4)
+            .map(|i| Side {
+                from: go(at[i]),
+                handles: handles[i].map(go).to_vec(),
+                to: go(at[(i + 1) % 4]),
+            })
+            .collect();
+        Member {
+            operand,
+            rings: vec![ring],
+        }
+    }
+    /// The area inside of a boundary of curves, by Green's theorem on many points.
+    fn extent(ring: &Ring) -> f64 {
+        let mut from = ring.start;
+        let mut sum = 0.;
+        for (handles, to) in &ring.sides {
+            let side = Side {
+                from,
+                handles: handles.clone(),
+                to: *to,
+            };
+            let mut p = from.map(f64::from);
+            for i in 1..=2000 {
+                let q = side.polar(std::iter::repeat(f64::from(i) / 2000.));
+                sum += p[0] * q[1] - p[1] * q[0];
+                p = q;
+            }
+            from = *to;
+        }
+        assert_eq!(from, ring.start);
+        sum / 2.
+    }
+    #[test]
+    fn parts_of_curves_are_curves_with_the_same_area() {
+        let members = [circle(0, 0., 100.), circle(1, 100., 100.)];
+        // Two circles through the centre of each other.
+        let lens = 1e4 * (2. * std::f64::consts::PI / 3. - 3f64.sqrt() / 2.);
+        let disc = 1e4 * std::f64::consts::PI;
+        for (op, count, want) in [
+            (Union, 1, 2. * disc - lens),
+            (Intersect, 1, lens),
+            (Subtract, 1, disc - lens),
+            (Xor, 2, 2. * (disc - lens)),
+            (Fragment, 3, 2. * disc - lens),
+        ] {
+            let parts = combine(&members, op).unwrap();
+            assert_eq!(parts.len(), count, "{op:?}");
+            let sides = parts.iter().flatten().flat_map(|ring| &ring.sides);
+            assert!(sides.clone().all(|(handles, _)| handles.len() == 2));
+            // An arc is cut at most once by the other circle.
+            assert!(sides.count() <= 20, "{op:?}");
+            let got: f64 = parts.iter().flatten().map(extent).sum();
+            // The arcs themselves are 0.03 % larger than a circle.
+            assert!((got / want - 1.).abs() < 1e-3, "{op:?}: {got}, not {want}");
+        }
+    }
+    #[test]
+    fn a_curve_cut_and_joined_again_is_the_same_curve() {
+        let whole = circle(0, 0., 100.);
+        let cover = straight(1, &[rect(-200., -200., 400., 400.)]);
+        let same = combine(&[whole, cover], Intersect).unwrap();
+        assert_eq!(same.len(), 1);
+        assert_eq!(same[0][0].sides.len(), 4);
+        for (handles, _) in &same[0][0].sides {
+            for p in handles {
+                let far = p[0].abs().max(p[1].abs());
+                assert!((far - 100.).abs() < 1e-3, "{p:?}");
+            }
+        }
     }
     #[test]
     fn crossing_diagonals_and_three_operands() {

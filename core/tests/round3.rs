@@ -982,7 +982,7 @@ fn editor_uses_viewer_for_unsupported_picture_effects_insets_and_masks() {
 
 #[test]
 fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
-    use shara2e7_core::edit::{DeckSession, MAX_DECK_MEDIA_BYTES, MAX_ELEMENTS_PER_SLIDE};
+    use shara2e7_core::edit::{DeckSession, MAX_DECK_PICTURE_BYTES, MAX_ELEMENTS_PER_SLIDE};
     let shape = format!(r#"<sp><spPr>{BOX}<prstGeom prst="rect"/><noFill/></spPr></sp>"#);
     let tree = shape.repeat(MAX_ELEMENTS_PER_SLIDE + 1);
     let d = open(&deck(
@@ -998,7 +998,7 @@ fn editor_rejects_limits_before_unsupported_artwork_can_flatten() {
     // Different pictures add up; each is counted when a slide first uses it.
     let mut seed = 7u32;
     let mut data = png(16, 16);
-    data.extend((0..MAX_DECK_MEDIA_BYTES / 4 + 1).map(|_| {
+    data.extend((0..MAX_DECK_PICTURE_BYTES / 4 + 1).map(|_| {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 24) as u8
     }));

@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: MPL-2.0
+#![cfg(not(target_arch = "wasm32"))]
+//! What the app knows of a clip without any other program, and how much of them a
+//! presentation holds.
+use samples::{unzip, zip_up};
+use shara2e7_core::{
+    MAX_INPUT,
+    edit::{
+        DeckSession, MAX_DECK_MEDIA_BYTES, MAX_DECK_PICTURE_BYTES, Picture, SlideAspect,
+        media::{Clip, ClipInfo, MAX_CLIP_BYTES},
+    },
+    open,
+    write::{write_odp_bytes, write_pptx_bytes},
+};
+use std::collections::HashSet;
+
+#[cfg(not(feature = "bundled-fonts"))]
+mod common;
+#[allow(dead_code)]
+mod samples;
+
+const MIB: usize = 1024 * 1024;
+
+fn blank() -> DeckSession {
+    #[cfg(not(feature = "bundled-fonts"))]
+    common::register_test_font();
+    DeckSession::new_blank(SlideAspect::Widescreen16x9).unwrap()
+}
+
+fn read(bytes: &[u8]) -> DeckSession {
+    let deck = open(bytes).unwrap();
+    DeckSession::import(&deck, |_| panic!("a slide became a picture"))
+        .unwrap()
+        .0
+}
+
+fn clip(kind: &str, bytes: Vec<u8>) -> Clip {
+    Clip::new(kind, bytes.into()).unwrap()
+}
+
+fn info(kind: &str, bytes: &[u8]) -> ClipInfo {
+    clip(kind, bytes.to_vec()).inspect().unwrap()
+}
+
+// MP4
+
+fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = (body.len() as u32 + 8).to_be_bytes().to_vec();
+    out.extend(kind);
+    out.extend(body);
+    out
+}
+
+/// The header of a film, in the first version or the one with long times.
+fn film_head(long: bool, rate: u32, units: u64) -> Vec<u8> {
+    let mut body = vec![u8::from(long), 0, 0, 0];
+    body.extend(vec![0; if long { 16 } else { 8 }]);
+    body.extend(rate.to_be_bytes());
+    if long {
+        body.extend(units.to_be_bytes());
+    } else {
+        body.extend((units as u32).to_be_bytes());
+    }
+    body.extend([0; 80]);
+    atom(b"mvhd", &body)
+}
+
+fn track(long: bool, handler: &[u8; 4], [w, h]: [u32; 2], upright: bool) -> Vec<u8> {
+    const ONE: u32 = 0x1_0000;
+    let mut head = vec![u8::from(long), 0, 0, 0];
+    head.extend(vec![0; if long { 48 } else { 36 }]);
+    let matrix = if upright {
+        [0, ONE, 0, ONE.wrapping_neg(), 0, 0, 0, 0, 1 << 30]
+    } else {
+        [ONE, 0, 0, 0, ONE, 0, 0, 0, 1 << 30]
+    };
+    head.extend(matrix.into_iter().flat_map(u32::to_be_bytes));
+    head.extend((w << 16).to_be_bytes());
+    head.extend((h << 16).to_be_bytes());
+    let mut names = vec![0; 8];
+    names.extend(handler);
+    names.extend([0; 13]);
+    let media = atom(b"mdia", &atom(b"hdlr", &names));
+    atom(b"trak", &[atom(b"tkhd", &head), media].concat())
+}
+
+fn mp4(boxes: &[Vec<u8>]) -> Vec<u8> {
+    [
+        atom(b"ftyp", b"isom\0\0\x02\0isom"),
+        // The film itself can come before its header.
+        atom(b"mdat", &[7; 64]),
+        atom(b"moov", &boxes.concat()),
+    ]
+    .concat()
+}
+
+#[test]
+fn mp4_says_its_length_and_size() {
+    for long in [false, true] {
+        let film = mp4(&[
+            film_head(long, 600, 3150),
+            track(long, b"soun", [0, 0], false),
+            track(long, b"vide", [1920, 1080], false),
+        ]);
+        let want = ClipInfo {
+            duration: 5250,
+            width: 1920,
+            height: 1080,
+            video: true,
+            audio: true,
+        };
+        assert_eq!(info("mp4", &film), want, "{long}");
+        // A phone that was held upright.
+        let film = mp4(&[
+            film_head(long, 1000, 900),
+            track(long, b"vide", [1920, 1080], true),
+        ]);
+        let turned = info("mp4", &film);
+        assert_eq!((turned.width, turned.height), (1080, 1920));
+        assert!(!turned.audio);
+    }
+    let sound = mp4(&[
+        film_head(false, 44_100, 88_200),
+        track(false, b"soun", [0, 0], false),
+    ]);
+    assert_eq!(info("m4a", &sound).duration, 2000);
+    // A film without a picture, and no film.
+    assert!(clip("mp4", sound).inspect().is_err());
+    assert!(
+        clip("mp4", b"not a film at all".to_vec())
+            .inspect()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_fragmented_mp4_has_its_length_elsewhere() {
+    let mut length = vec![0; 4];
+    length.extend(4200u32.to_be_bytes());
+    let film = mp4(&[
+        film_head(false, 1000, 0),
+        track(false, b"vide", [640, 480], false),
+        atom(b"mvex", &atom(b"mehd", &length)),
+    ]);
+    assert_eq!(info("mp4", &film).duration, 4200);
+    let unknown = mp4(&[
+        film_head(false, 1000, 0),
+        track(false, b"vide", [640, 480], false),
+    ]);
+    assert!(clip("mp4", unknown).inspect().is_err());
+}
+
+// WebM
+
+fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = id.to_vec();
+    out.extend((body.len() as u64 | (1 << 56)).to_be_bytes());
+    out.extend(body);
+    out
+}
+
+fn webm(length: Option<f64>, live: bool) -> Vec<u8> {
+    let mut about = element(&[0x2a, 0xd7, 0xb1], &1_000_000u32.to_be_bytes());
+    if let Some(ms) = length {
+        about.extend(element(&[0x44, 0x89], &ms.to_be_bytes()));
+    }
+    let size = [
+        element(&[0xb0], &854u16.to_be_bytes()),
+        element(&[0xba], &480u16.to_be_bytes()),
+    ]
+    .concat();
+    let picture = [element(&[0x83], &[1]), element(&[0xe0], &size)].concat();
+    let tracks = [
+        element(&[0xae], &picture),
+        element(&[0xae], &element(&[0x83], &[2])),
+    ]
+    .concat();
+    let cluster = |at: u16, after: i16| {
+        let [high, low] = after.to_be_bytes();
+        let body = [
+            element(&[0xe7], &at.to_be_bytes()),
+            element(&[0xa3], &[0x81, high, low, 0x80, 1, 2, 3]),
+        ]
+        .concat();
+        element(&[0x1f, 0x43, 0xb6, 0x75], &body)
+    };
+    let inside = [
+        element(&[0x15, 0x49, 0xa9, 0x66], &about),
+        element(&[0x16, 0x54, 0xae, 0x6b], &tracks),
+        cluster(0, 40),
+        cluster(3000, 120),
+        cluster(3500, -400),
+    ]
+    .concat();
+    let mut out = element(&[0x1a, 0x45, 0xdf, 0xa3], &element(&[0x42, 0x82], b"webm"));
+    let segment = [0x18, 0x53, 0x80, 0x67];
+    if live {
+        out.extend(segment);
+        out.extend([1, 255, 255, 255, 255, 255, 255, 255]);
+        out.extend(inside);
+    } else {
+        out.extend(element(&segment, &inside));
+    }
+    out
+}
+
+#[test]
+fn webm_says_its_length_and_size() {
+    let want = |duration| ClipInfo {
+        duration,
+        width: 854,
+        height: 480,
+        video: true,
+        audio: true,
+    };
+    assert_eq!(info("webm", &webm(Some(7300.4), false)), want(7300));
+    // Browsers record without a length. The last block is what there is.
+    assert_eq!(info("webm", &webm(None, false)), want(3120));
+    assert_eq!(info("webm", &webm(None, true)), want(3120));
+    assert_eq!(info("webm", &webm(Some(f64::NAN), true)), want(3120));
+}
+
+// Sound and GIF
+
+fn wav(bytes: usize) -> Vec<u8> {
+    let mut out = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    out.extend(8000u32.to_le_bytes());
+    out.extend(16_000u32.to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    // A chunk of an odd size, with its extra byte.
+    out.extend(b"LIST\x03\0\0\0abc\0");
+    out.extend(b"data");
+    out.extend((bytes as u32).to_le_bytes());
+    out.extend(vec![0; bytes]);
+    out
+}
+
+fn gif(delays: &[u32]) -> Vec<u8> {
+    use image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+    let mut out = vec![];
+    let mut encoder = GifEncoder::new(&mut out);
+    for (i, ms) in delays.iter().enumerate() {
+        let look = image::Rgba([40 * i as u8, 90, 160, 255]);
+        let frame = RgbaImage::from_pixel(40, 30, look);
+        let delay = Delay::from_numer_denom_ms(*ms, 1);
+        encoder
+            .encode_frame(Frame::from_parts(frame, 0, 0, delay))
+            .unwrap();
+    }
+    drop(encoder);
+    out
+}
+
+#[test]
+fn wav_and_gif_say_their_length() {
+    let sound = info("wav", &wav(24_000));
+    assert_eq!(
+        (sound.duration, sound.audio, sound.video),
+        (1500, true, false)
+    );
+    // A recorder that was stopped wrote a size that never came.
+    let mut cut = wav(24_000);
+    cut.truncate(cut.len() - 8000);
+    assert_eq!(info("wav", &cut).duration, 1000);
+
+    let film = info("gif", &gif(&[200, 300, 500]));
+    assert_eq!((film.duration, film.width, film.height), (1000, 40, 30));
+    assert!(film.video && !film.audio);
+    // The formats that need a decoder say so.
+    for kind in ["mp3", "ogg", "flac"] {
+        assert!(clip(kind, vec![1; 100]).inspect().is_err());
+    }
+}
+
+#[test]
+fn damaged_headers_are_errors() {
+    let film = mp4(&[
+        film_head(true, 600, 3150),
+        track(true, b"vide", [1920, 1080], false),
+    ]);
+    let mut drawn = HashSet::new();
+    for (kind, bytes) in [
+        ("mp4", film),
+        ("webm", webm(None, true)),
+        ("wav", wav(16)),
+        ("gif", gif(&[100, 100])),
+    ] {
+        for end in 1..bytes.len() {
+            let _ = clip(kind, bytes[..end].to_vec()).inspect();
+        }
+        for at in 0..bytes.len() {
+            for value in [0, 0x7f, 0xff] {
+                let mut broken = bytes.clone();
+                broken[at] = value;
+                let broken = clip(kind, broken);
+                if let Ok(info) = broken.inspect() {
+                    assert!(info.duration > 0 && info.width <= 32_768 && info.height <= 32_768);
+                    if drawn.insert((info.width, info.height)) {
+                        broken.poster(&info).unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_clip_has_a_poster_in_its_shape() {
+    let film = |width, height| ClipInfo {
+        duration: 1000,
+        width,
+        height,
+        video: true,
+        audio: false,
+    };
+    let video = clip("mp4", vec![1]);
+    let look = |info: ClipInfo| -> Picture { video.poster(&info).unwrap() };
+    for (size, want) in [
+        ((1920, 1080), (640, 360)),
+        ((1080, 1920), (360, 640)),
+        ((320, 240), (320, 240)),
+        ((0, 0), (640, 360)),
+        ((32_768, 1), (640, 16)),
+    ] {
+        let poster = look(film(size.0, size.1));
+        assert_eq!((poster.width, poster.height), want);
+    }
+    // The play mark is in the middle, on a dark card.
+    let poster = look(film(640, 360));
+    let pixels = image::load_from_memory(&poster.bytes).unwrap().to_rgba8();
+    assert!(pixels.get_pixel(320, 180).0.iter().all(|v| *v > 240));
+    assert!(pixels.get_pixel(5, 5).0[..3].iter().all(|v| *v < 60));
+}
+
+#[test]
+fn a_long_clip_is_kept_once_and_leaves_the_pictures_their_room() {
+    assert_eq!(MAX_CLIP_BYTES, 128 * MIB);
+    assert_eq!(MAX_DECK_MEDIA_BYTES, 512 * MIB);
+    const { assert!(MAX_INPUT >= MAX_DECK_MEDIA_BYTES) };
+    // More than any other part of a file may have.
+    let mut film = mp4(&[
+        film_head(false, 1000, 60_000),
+        track(false, b"vide", [1280, 720], false),
+    ]);
+    film.extend(atom(b"free", &vec![0; 17 * MIB]));
+    let film = clip("mp4", film);
+    let poster = film.poster(&film.inspect().unwrap()).unwrap();
+    let mut s = blank();
+    let id = s
+        .insert_clip(0, film.clone(), poster.clone(), "film".into())
+        .unwrap();
+    let all = film.bytes.len() + poster.bytes.len();
+    assert_eq!(s.total_media_bytes(), all);
+    assert_eq!(
+        s.remaining_media_bytes(),
+        MAX_DECK_PICTURE_BYTES - poster.bytes.len()
+    );
+    // Steps to undo share the bytes, and so does the clip on another slide.
+    for i in 0..12 {
+        let mut play = film.play.clone();
+        play.volume = 1000 * i;
+        s.set_playback(0, id, play, None).unwrap();
+    }
+    s.duplicate_slide(0).unwrap();
+    s.insert_clip(1, film.clone(), poster, "again".into())
+        .unwrap();
+    assert_eq!(s.total_media_bytes(), all);
+    assert_eq!(s.retained_media_bytes(), all);
+
+    let odp = write_odp_bytes(&s, None).unwrap();
+    let pptx = write_pptx_bytes(&s).unwrap();
+    for bytes in [&pptx, &odp] {
+        let again = read(bytes);
+        let clips: Vec<_> = again
+            .slides()
+            .iter()
+            .flat_map(|slide| &slide.elements)
+            .filter_map(|el| el.clip())
+            .collect();
+        assert_eq!(clips.len(), 3);
+        assert!(clips.iter().all(|clip| clip.bytes == film.bytes));
+        assert_eq!(again.total_media_bytes(), all);
+    }
+
+    // The same film packed until almost nothing is left is no film.
+    let bomb = zip_up(&unzip(&pptx));
+    assert!(bomb.len() < 2 * MIB);
+    assert!(open(&bomb).is_err());
+}
+
+#[test]
+fn a_clip_over_the_limit_is_refused() {
+    assert!(Clip::new("mp4", vec![0; MAX_CLIP_BYTES + 1].into()).is_err());
+}

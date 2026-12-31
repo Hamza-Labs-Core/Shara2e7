@@ -337,3 +337,52 @@ fn seeking_preserves_fade_time() {
     let filter = audio_filter(&p, 750, 3500, 40000);
     assert!(filter.contains("t+0.250") && filter.contains("2.750-t") && filter.contains("0.4*"));
 }
+
+#[cfg(test)]
+fn film(handler: &[u8; 4]) -> Vec<u8> {
+    let atom = |kind: &[u8; 4], body: &[u8]| {
+        let size = (body.len() as u32 + 8).to_be_bytes();
+        [&size[..], &kind[..], body].concat()
+    };
+    let mut head = vec![0; 12];
+    head.extend(1000u32.to_be_bytes());
+    head.extend(4500u32.to_be_bytes());
+    let mut track = vec![0; 76];
+    // Not turned: the first number of the matrix is one.
+    track[41] = 1;
+    track.extend((1280u32 << 16).to_be_bytes());
+    track.extend((720u32 << 16).to_be_bytes());
+    let media = atom(b"hdlr", &[&[0; 8][..], &handler[..]].concat());
+    let track = [atom(b"tkhd", &track), atom(b"mdia", &media)].concat();
+    let moov = [atom(b"mvhd", &head), atom(b"trak", &track)].concat();
+    [atom(b"moov", &moov), atom(b"mdat", &[3; 32])].concat()
+}
+
+// These pass with and without FFmpeg: no program finds a picture in such a file.
+#[test]
+fn a_film_goes_on_a_slide_by_its_header_alone() {
+    let clip = Clip::new("mp4", film(b"vide").into()).unwrap();
+    let source = Source::open(&clip).unwrap();
+    assert_eq!(source.duration, 4500);
+    assert_eq!((source.info.width, source.info.height), (1280, 720));
+    assert!(source.still(&clip, 0).is_err());
+    let poster = source.poster(&clip, 0).unwrap();
+    assert_eq!((poster.width, poster.height), (640, 360));
+
+    let sound = Clip::new("m4a", film(b"soun").into()).unwrap();
+    let source = Source::open(&sound).unwrap();
+    assert_eq!(source.duration, 4500);
+    assert!(source.poster(&sound, 0).is_ok());
+    // Muted, it runs for its captions and needs nobody.
+    let stream = source.play(&sound, 0, 0).unwrap();
+    assert_eq!(stream.missing, Missing::default());
+    assert!(source.play(&sound, 4500, 0).is_err());
+}
+
+#[test]
+fn what_no_header_explains_is_refused() {
+    for kind in ["mp4", "webm", "wav", "gif", "mp3"] {
+        let clip = Clip::new(kind, vec![1; 64].into()).unwrap();
+        assert!(Source::open(&clip).is_err(), "{kind}");
+    }
+}
