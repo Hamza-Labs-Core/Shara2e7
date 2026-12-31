@@ -285,6 +285,79 @@ fn the_diagram_beside_a_deleted_one_keeps_its_drawing() {
     assert_eq!(diagram_parts(&saved, "Tenant"), 2);
 }
 
+/// Some programs give two diagrams the same picture.
+#[test]
+fn a_picture_that_two_diagrams_have_stays_for_the_other_one() {
+    let (mut s, _) = with(list_of(CANARY));
+    s.add_element(0, FRAME, list_of("Neighbour")).unwrap();
+    let mut parts = unzip(&write_pptx_bytes(&s).unwrap());
+    let outline = |parts: &Parts, label: &str| {
+        let mut paths = parts.keys().filter(|path| path.contains("diagrams/data"));
+        let path = paths.find(|path| text(parts, path).contains(label));
+        path.unwrap().clone()
+    };
+    let picture = |xml: &str| {
+        let id = xml.split(r#"relId=""#).nth(1).unwrap();
+        id.split('"').next().unwrap().to_owned()
+    };
+    const LINKS: &str = "ppt/slides/_rels/slide1.xml.rels";
+    /// What the slide says of a link.
+    fn link<'a>(links: &'a str, id: &str) -> Option<&'a str> {
+        let named = format!(r#"Id="{id}""#);
+        links.split('<').find(|one| one.contains(&named))
+    }
+    let shared = picture(&text(&parts, &outline(&parts, CANARY)));
+    let path = outline(&parts, "Neighbour");
+    let xml = text(&parts, &path);
+    let own = picture(&xml);
+    assert_ne!(own, shared);
+    let xml = xml.replace(
+        &format!(r#"relId="{own}""#),
+        &format!(r#"relId="{shared}""#),
+    );
+    parts.insert(path, xml.into_bytes());
+    let links = text(&parts, LINKS);
+    let left = links.replace(&format!("<{}", link(&links, &own).unwrap()), "");
+    parts.insert(LINKS.to_owned(), left.into_bytes());
+    let bytes = samples::zip_up(&parts);
+
+    for at in [0, 1] {
+        for resize in [false, true] {
+            let mut again = read(&bytes);
+            let id = again.slides()[0].elements[at].id;
+            let mut art = again.smart_art(0, id).unwrap().clone();
+            art.relabel(1, "Tenant").unwrap();
+            again.set_smart_art(0, id, art).unwrap();
+            if resize {
+                let to = Box2::new(50., 40., 500., 300.);
+                again.fit_elements(0, &[id], to).unwrap();
+            }
+            let saved = write_pptx_bytes(&again).unwrap();
+            let parts = unzip(&saved);
+            let links = text(&parts, LINKS);
+            // The one nobody touched still names the picture, and the slide leads to it.
+            let kept = outline(&parts, [CANARY, "Neighbour"][1 - at]);
+            assert_eq!(picture(&text(&parts, &kept)), shared);
+            let said = link(&links, &shared).expect("the link is gone");
+            assert!(said.contains("diagramDrawing"), "{said}");
+            let target = said.split(r#"Target="../"#).nth(1).unwrap();
+            let target = format!("ppt/{}", target.split('"').next().unwrap());
+            assert!(parts.contains_key(&target), "{target}");
+            assert_eq!(links.matches("diagramDrawing").count(), 2);
+            // When both have a new one, nobody needs the old one.
+            let mut again = read(&saved);
+            let id = again.slides()[0].elements[1 - at].id;
+            let mut art = again.smart_art(0, id).unwrap().clone();
+            art.relabel(1, "Owner").unwrap();
+            again.set_smart_art(0, id, art).unwrap();
+            let parts = unzip(&write_pptx_bytes(&again).unwrap());
+            let links = text(&parts, LINKS);
+            assert_eq!(links.matches("diagramDrawing").count(), 2);
+            assert!(!parts.contains_key(&target), "{target}");
+        }
+    }
+}
+
 #[test]
 fn a_diagram_goes_from_each_copy_of_its_slide() {
     let (s, _) = with(list_of(CANARY));
@@ -656,6 +729,34 @@ fn modern_charts_are_drawn_edited_and_saved_as_such() {
             let saved = read(&write_pptx_bytes(&again).unwrap());
             assert_eq!(chart(&saved).categories, next.categories, "{name}");
             assert_eq!(chart(&saved).totals, next.totals, "{name}");
+        }
+    }
+}
+
+/// The kind that a series had in a combined chart says nothing about a newer chart.
+#[test]
+fn the_older_form_of_a_modern_chart_has_a_kind_of_its_own() {
+    let families = [
+        (Kind::Waterfall, "<c:barChart>", r#"<c:barDir val="col"/>"#),
+        (Kind::Funnel, "<c:barChart>", r#"<c:barDir val="bar"/>"#),
+        (Kind::Treemap, "<c:pieChart>", "<c:pieChart>"),
+    ];
+    for (kind, plot, way) in families {
+        for before in [Kind::Line, Kind::Area, Kind::Bar, Kind::Column] {
+            let mut c = Chart::starter(false);
+            c.kind = kind;
+            c.series[0].kind = Some(before);
+            c.series[1].secondary = true;
+            let (s, _) = with(ElementKind::Chart(c));
+            let parts = unzip(&write_pptx_bytes(&s).unwrap());
+            let xml = text(&parts, "ppt/charts/chart1.xml");
+            assert!(
+                xml.contains(plot) && xml.contains(way),
+                "{kind:?} {before:?}"
+            );
+            for other in ["<c:lineChart>", "<c:areaChart>"] {
+                assert!(!xml.contains(other), "{kind:?} {before:?}");
+            }
         }
     }
 }
@@ -1167,6 +1268,54 @@ fn radial_fills_are_radial_in_opendocument() {
     let xml = text(&unzip(&pptx), "ppt/slides/slide1.xml");
     assert!(xml.contains(r#"<a:path path="circle"><a:fillToRect l="100000" t="100000""#));
     assert_eq!(xml.matches("<a:gs pos=").count(), 3);
+}
+
+/// Two stops at one place are an edge, also when only their opacity is different.
+#[test]
+fn sharp_edges_of_opacity_survive_opendocument() {
+    let ink = |alpha: u8| Ink::Rgb([200, 40, 90, alpha]);
+    let stops = vec![
+        (0, ink(255)),
+        (50000, ink(230)),
+        (50000, ink(26)),
+        (100000, ink(128)),
+    ];
+    let rings = Rings::Circle;
+    let focus = Focus::Center;
+    for brush in [
+        Brush::Linear(0, stops.clone()),
+        Brush::Linear(90, stops.clone()),
+        Brush::Radial(Radial { focus, rings }, stops),
+    ] {
+        let (mut s, id) = with(shape([255; 4]));
+        s.decorate(0, id, Decoration::Fill(brush)).unwrap();
+        let colors = |s: &DeckSession| {
+            let parts = unzip(&write_pptx_bytes(s).unwrap());
+            let xml = text(&parts, "ppt/slides/slide1.xml");
+            let list = xml.split("<a:gsLst>").nth(1).unwrap();
+            let list = list.split("</a:gsLst>").next().unwrap();
+            let value = |stop: &str, key: &str| {
+                let after = stop.split(key).nth(1).unwrap_or_default();
+                let digits = after.split('"').next().unwrap_or_default();
+                // A colour that says no opacity hides all.
+                digits.parse::<u32>().unwrap_or(100000)
+            };
+            let stops = list.split("<a:gs ").skip(1);
+            stops
+                .map(|stop| {
+                    let shown = value(stop, r#"<a:alpha val=""#) * 255;
+                    (value(stop, r#"pos=""#), (shown + 50000) / 100000)
+                })
+                .collect::<Vec<_>>()
+        };
+        let made = colors(&s);
+        let expected = [(0, 255), (50000, 230), (50000, 26), (100000, 128)];
+        assert_eq!(made, expected);
+        let once = read(&write_odp_bytes(&s, None).unwrap());
+        assert_eq!(colors(&once), expected);
+        let twice = read(&write_odp_bytes(&once, None).unwrap());
+        assert_eq!(colors(&twice), expected);
+    }
 }
 
 #[test]

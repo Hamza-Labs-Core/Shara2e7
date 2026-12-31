@@ -132,3 +132,42 @@ fn columns_and_bars_of_two_axes_stand_side_by_side() {
         }
     }
 }
+
+/// An area of the second axis is behind the columns and lines of the first.
+#[test]
+fn an_area_hides_no_columns_or_lines_of_the_other_axis() {
+    const RED: [u8; 3] = [200, 20, 30];
+    const GREEN: [u8; 3] = [10, 140, 60];
+    let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 255];
+    for (area_second, rtl) in [(true, false), (true, true), (false, false)] {
+        let mut c = Chart::starter(rtl);
+        c.kind = Kind::Column;
+        c.legend = false;
+        c.title.clear();
+        let mut line = c.series[0].clone();
+        c.series[0].values = vec![0., 1., 0., 1.];
+        c.series[0].color = opaque(RED);
+        c.series[0].secondary = !area_second;
+        c.series[1].values = vec![100.; 4];
+        c.series[1].kind = Some(Kind::Area);
+        c.series[1].secondary = area_second;
+        line.values = vec![0.8, 0.3, 0.6, 0.4];
+        line.kind = Some(Kind::Line);
+        line.color = opaque(GREEN);
+        line.secondary = !area_second;
+        c.series.push(line);
+        assert_ne!(c.on_second(0), c.on_second(1));
+        let mut seen = |alpha: u8| {
+            c.series[1].color = [20, 40, 210, alpha];
+            let pix = render(&preview(&c), 1280).unwrap();
+            [RED, GREEN].map(|ink| painted(&pix, ink))
+        };
+        // As much is seen of them as with an area that is clear.
+        let (clear, covered) = (seen(0), seen(255));
+        for (clear, covered) in clear.into_iter().zip(covered) {
+            let what = format!("second: {area_second} rtl: {rtl} {clear} {covered}");
+            assert!(clear > 60, "{what}");
+            assert!(covered * 10 >= clear * 9, "{what}");
+        }
+    }
+}

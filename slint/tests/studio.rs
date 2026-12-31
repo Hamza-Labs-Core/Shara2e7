@@ -315,22 +315,36 @@ fn a_master_is_edited_on_its_own_canvas() {
     assert!(ui.get_can_undo());
 }
 
+fn middle(of: &ElementHandle) -> LogicalPosition {
+    let (at, size) = (of.absolute_position(), of.size());
+    LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.)
+}
+
+/// Press at a place of the window, move the pointer and let go. It is a click when the
+/// pointer does not move.
+fn drag(ui: &EditorWindow, position: LogicalPosition, by: (f32, f32)) {
+    let button = PointerEventButton::Left;
+    let to = LogicalPosition::new(position.x + by.0, position.y + by.1);
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerMoved { position: to },
+        WindowEvent::PointerReleased {
+            position: to,
+            button,
+        },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    settle();
+}
+
 /// Click in the middle of a field, and type after what is in it, or instead of it.
 fn type_in(ui: &EditorWindow, field: &str, text: &str) {
     let found = ElementHandle::find_by_accessible_label(ui, field)
         .find(|e| e.size().width > 0. && e.size().height > 0.)
         .unwrap();
-    let (at, size) = (found.absolute_position(), found.size());
-    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
-    let button = PointerEventButton::Left;
-    for event in [
-        WindowEvent::PointerMoved { position },
-        WindowEvent::PointerPressed { position, button },
-        WindowEvent::PointerReleased { position, button },
-    ] {
-        ui.window().dispatch_event(event);
-    }
-    settle();
+    drag(ui, middle(&found), (0., 0.));
     press(ui, &[Key::Control.into(), "a".into()]);
     for letter in text.chars() {
         press(ui, &[letter.into()]);
@@ -376,6 +390,112 @@ fn text_and_fill_typed_before_done_are_both_applied() {
     press(&ui, &[Key::Return.into()]);
     assert_eq!(studio.get_words(), "Final");
     assert_eq!(studio.get_fill(), "AA3300");
+}
+
+fn labelled(ui: &EditorWindow, label: &str) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.size().width > 0. && e.size().height > 0.)
+        .unwrap()
+}
+
+#[test]
+fn a_draft_that_is_not_possible_stays_with_its_object() {
+    let ui = window(blank(), false);
+    let studio = ui.global::<MasterStudio>();
+    studio.invoke_begin(0);
+    studio.invoke_action("rect".into());
+    studio.invoke_fit(0.02, 0.02, 0.1, 0.1);
+    studio.invoke_action("ellipse".into());
+    studio.invoke_fit(0.8, 0.8, 0.15, 0.15);
+    let count = studio.get_objects().row_count();
+    let (rect, ellipse) = (count - 2, count - 1);
+    studio.invoke_pick(-1, false);
+    studio.invoke_pick(rect as i32, false);
+    settle();
+    let chosen = |at: usize| studio.get_objects().row_data(at).unwrap().chosen;
+    assert!(chosen(rect) && !chosen(ellipse));
+    type_in(&ui, "Object text", "Draft");
+    type_in(&ui, "Fill color", "nocolour");
+    let stays = |what: &str| {
+        let value = |label: &str| labelled(&ui, label).accessible_value().unwrap();
+        assert!(chosen(rect) && !chosen(ellipse), "{what}");
+        assert_eq!(value("Object text"), "Draft", "{what}");
+        assert_eq!(value("Fill color"), "nocolour", "{what}");
+        assert_eq!((studio.get_design(), studio.get_words()), (0, "".into()));
+        assert!(studio.get_status().contains("not possible"), "{what}");
+    };
+    // On the page: another object, a move of it, and nothing.
+    let canvas = labelled(&ui, "Design canvas");
+    let (at, size) = (canvas.absolute_position(), canvas.size());
+    let on_page =
+        |x: f32, y: f32| LogicalPosition::new(at.x + x * size.width, at.y + y * size.height);
+    let left = studio.get_left();
+    drag(&ui, on_page(0.875, 0.875), (0., 0.));
+    stays("a click on another object");
+    drag(&ui, on_page(0.875, 0.875), (-40., -20.));
+    stays("a move of another object");
+    assert_eq!(studio.get_left(), left);
+    drag(&ui, on_page(0.005, 0.5), (0., 0.));
+    stays("a click beside the objects");
+    // In the list. The names can be the same, and the last one is the ellipse.
+    let name = studio.get_objects().row_data(ellipse).unwrap().name;
+    let press_last = || {
+        let rows = ElementHandle::find_by_accessible_label(&ui, &name);
+        let rows = rows.filter(|e| e.accessible_checkable() == Some(true));
+        rows.last().unwrap().invoke_accessible_default_action();
+        settle();
+    };
+    press_last();
+    stays("the list");
+    // Another layout.
+    let designs = || labelled(&ui, "Master or layout");
+    let shown = designs().accessible_value();
+    let next_design = || {
+        drag(&ui, middle(&designs()), (0., 0.));
+        press(&ui, &[Key::DownArrow.into()]);
+        press(&ui, &[Key::Return.into()]);
+    };
+    next_design();
+    stays("another layout");
+    assert_eq!(designs().accessible_value(), shown);
+
+    // With a colour that is one, all of them go on, and nothing is lost.
+    type_in(&ui, "Fill color", "204080");
+    press_last();
+    assert!(!chosen(rect) && chosen(ellipse));
+    next_design();
+    assert_eq!(studio.get_design(), 1);
+    assert_ne!(designs().accessible_value(), shown);
+    studio.invoke_begin(0);
+    studio.invoke_pick(rect as i32, false);
+    assert_eq!(studio.get_words(), "Draft");
+    assert_eq!(studio.get_fill(), "204080");
+}
+
+#[test]
+fn a_table_cell_that_could_not_be_written_is_tried_again() {
+    let ui = window(blank(), false);
+    let studio = ui.global::<MasterStudio>();
+    studio.invoke_begin(0);
+    studio.invoke_action("table".into());
+    settle();
+    let table = studio.get_objects().row_count() as i32 - 1;
+    type_in(&ui, "Row 1, column 2", "Total");
+    let done = || {
+        labelled(&ui, "Done").invoke_accessible_default_action();
+        settle();
+    };
+    // Nothing can be written for now.
+    ui.set_read_only(true);
+    done();
+    assert!(studio.get_open());
+    ui.set_read_only(false);
+    done();
+    assert!(!studio.get_open());
+    studio.invoke_begin(0);
+    studio.invoke_pick(table, false);
+    let cell = studio.get_cells().row_data(0).unwrap().row_data(1);
+    assert_eq!(cell, Some("Total".into()));
 }
 
 #[test]
