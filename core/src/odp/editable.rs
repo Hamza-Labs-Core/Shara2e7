@@ -48,39 +48,48 @@ impl<'a> Styles<'a> {
             down: geometry.yes("mirror-vertical"),
         };
         if matches!(n.tag(), "line" | "connector") {
-            let [x, y, u, v] = ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)));
-            b = Box2::new(
-                x.min(u),
-                y.min(v),
-                (u - x).abs().max(1.),
-                (v - y).abs().max(1.),
-            );
+            let [x, y, u, v] = line_ends(n);
+            b = line_box([x, y, u, v]);
             flip.across = x > u;
             flip.down = y > v;
         }
         if matches!(n.tag(), "g" | "a") {
-            let mut union: Option<Box2> = None;
-            for child in n.descendants().skip(1).filter(Node::is_element) {
-                let r = self.bounds(child, n);
-                if r.w > 0. && r.h > 0. {
-                    union = Some(if let Some(a) = union {
-                        let (x, y) = (a.x.min(r.x), a.y.min(r.y));
-                        Box2::new(
-                            x,
-                            y,
-                            (a.x + a.w).max(r.x + r.w) - x,
-                            (a.y + a.h).max(r.y + r.h) - y,
-                        )
-                    } else {
-                        r
-                    });
-                }
-            }
-            if let Some(rect) = union {
-                b = rect
+            if let Some(all) = self.group_bounds(n, Transform::identity(), 0) {
+                b = all
             }
         }
         (b.w > 0. && b.h > 0.).then_some((n, b, flip))
+    }
+
+    /// The box around the objects of a group where the viewer draws them. What is in a frame,
+    /// such as the document of a chart, has places of its own and says nothing about that.
+    fn group_bounds(&self, group: N<'a>, outer: Transform, depth: usize) -> Option<Box2> {
+        if depth > 16 {
+            return None;
+        }
+        group
+            .children()
+            .filter(|n| n.is_element() && is_drawing(*n))
+            .filter(|n| !n.yes("placeholder") && !self.3.hides(*n))
+            .filter_map(|n| {
+                let t = outer.pre_concat(transform(n.a("transform")));
+                let b = match n.tag() {
+                    "g" | "a" => return self.group_bounds(n, t, depth + 1),
+                    "line" | "connector" => line_box(line_ends(n)),
+                    _ => self.bounds(n, group),
+                };
+                if b.w <= 0. || b.h <= 0. {
+                    return None;
+                }
+                let r = usvg::tiny_skia_path::Rect::from_xywh(b.x, b.y, b.w, b.h)?.transform(t)?;
+                Some(Box2::new(r.left(), r.top(), r.width(), r.height()))
+            })
+            .reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                let right = (a.x + a.w).max(b.x + b.w);
+                let bottom = (a.y + a.h).max(b.y + b.h);
+                Box2::new(x, y, right - x, bottom - y)
+            })
     }
 
     fn list_mark(&self, p: N<'a>, para: &mut TextParagraph) {
@@ -579,7 +588,9 @@ impl OdpSource {
                             dim(lookup.get(n, "stroke-width")).clamp(1., 256.),
                         )),
                     }
-                } else if let Some(data) = crate::chart::Chart::odp(n, &self.parts) {
+                } else if let Some(data) =
+                    chart_host(n).and_then(|host| crate::chart::Chart::odp(host, &self.parts))
+                {
                     ElementKind::Chart(data)
                 } else if let Some((format, bytes)) = n
                     .children()
@@ -796,6 +807,31 @@ fn regions(
         out.add(source, &text, frame, area, room);
     }
     out.0.into()
+}
+
+fn line_ends(n: N) -> [f32; 4] {
+    ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)))
+}
+
+fn line_box([x, y, u, v]: [f32; 4]) -> Box2 {
+    Box2::new(
+        x.min(u),
+        y.min(v),
+        (u - x).abs().max(1.),
+        (v - y).abs().max(1.),
+    )
+}
+
+/// The object to look for a chart in: this one, or the frame that a group has and nothing
+/// else. With other objects in the group, the chart alone would leave them out.
+fn chart_host(n: N) -> Option<N> {
+    if n.tag() != "g" {
+        return Some(n);
+    }
+    let mut inside = n.children().filter(|c| c.is_element() && is_drawing(*c));
+    let only = inside.next().filter(|c| c.tag() == "frame")?;
+    let moved = [n, only].iter().any(|n| !n.a("transform").is_empty());
+    (inside.next().is_none() && !moved).then_some(only)
 }
 
 /// Whether this group of a master page also comes whole, as a package right after it.
