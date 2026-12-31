@@ -442,6 +442,7 @@ fn a_draft_that_is_not_possible_stays_with_its_object() {
     let press_last = || {
         let rows = ElementHandle::find_by_accessible_label(&ui, &name);
         let rows = rows.filter(|e| e.accessible_checkable() == Some(true));
+        let rows: Vec<_> = rows.collect();
         rows.last().unwrap().invoke_accessible_default_action();
         settle();
     };
@@ -496,6 +497,95 @@ fn a_table_cell_that_could_not_be_written_is_tried_again() {
     studio.invoke_pick(table, false);
     let cell = studio.get_cells().row_data(0).unwrap().row_data(1);
     assert_eq!(cell, Some("Total".into()));
+}
+
+#[test]
+fn letters_in_another_cell_do_not_replace_those_that_wait() {
+    let ui = window(blank(), false);
+    let studio = ui.global::<MasterStudio>();
+    studio.invoke_begin(0);
+    studio.invoke_action("table".into());
+    settle();
+    let table = studio.get_objects().row_count() as i32 - 1;
+    let (first, second) = ("Row 2, column 2", "Row 3, column 1");
+    let value = |label: &str| labelled(&ui, label).accessible_value().unwrap();
+    let plain = value(second);
+    type_in(&ui, first, "Total");
+    // The first cell cannot be applied when the caret leaves it.
+    ui.set_read_only(true);
+    type_in(&ui, second, "Lost");
+    assert_eq!(value(first), "Total");
+    assert_eq!(value(second), plain);
+    // Now it can, and the letters of the second cell are all there as well.
+    ui.set_read_only(false);
+    type_in(&ui, second, "Kept");
+    assert_eq!(value(first), "Total");
+    assert_eq!(value(second), "Kept");
+    labelled(&ui, "Done").invoke_accessible_default_action();
+    settle();
+    assert!(!studio.get_open());
+    studio.invoke_begin(0);
+    studio.invoke_pick(table, false);
+    let cell = |row: usize, column: usize| {
+        let row = studio.get_cells().row_data(row).unwrap();
+        row.row_data(column).unwrap()
+    };
+    assert_eq!(cell(1, 1), "Total");
+    assert_eq!(cell(2, 0), "Kept");
+}
+
+#[test]
+fn a_cell_given_up_with_escape_is_not_there_the_next_time() {
+    let ui = window(blank(), false);
+    let studio = ui.global::<MasterStudio>();
+    studio.invoke_begin(0);
+    studio.invoke_action("table".into());
+    settle();
+    let table = studio.get_objects().row_count() as i32 - 1;
+    let cell = || {
+        let row = studio.get_cells().row_data(1).unwrap();
+        row.row_data(1).unwrap()
+    };
+    let plain = cell();
+    // Once while it could be applied, and once after it could not.
+    for refused in [false, true] {
+        type_in(&ui, "Row 2, column 2", "Gone");
+        if refused {
+            ui.set_read_only(true);
+            type_in(&ui, "Row 3, column 1", "x");
+            ui.set_read_only(false);
+        }
+        press(&ui, &[Key::Escape.into()]);
+        assert!(!studio.get_open());
+        assert!(!studio.get_status().contains("not possible"));
+        studio.invoke_begin(0);
+        studio.invoke_pick(table, false);
+        settle();
+        assert_eq!(cell(), plain, "refused: {refused}");
+    }
+    // The keys of undo and redo are those of the canvas again.
+    studio.invoke_action("rect".into());
+    settle();
+    let count = || studio.get_objects().row_count() as i32;
+    assert_eq!(count(), table + 2);
+    press(&ui, &[Key::Control.into(), "z".into()]);
+    assert_eq!(count(), table + 1);
+    press(&ui, &[Key::Control.into(), "y".into()]);
+    assert_eq!(count(), table + 2);
+    // Words for a shape take no cell along.
+    studio.invoke_pick(-1, false);
+    studio.invoke_pick(table + 1, false);
+    settle();
+    type_in(&ui, "Object text", "Words");
+    labelled(&ui, "Done").invoke_accessible_default_action();
+    settle();
+    assert!(!studio.get_open());
+    studio.invoke_begin(0);
+    studio.invoke_pick(table + 1, false);
+    assert_eq!(studio.get_words(), "Words");
+    studio.invoke_pick(-1, false);
+    studio.invoke_pick(table, false);
+    assert_eq!(cell(), plain);
 }
 
 #[test]
@@ -623,7 +713,7 @@ fn a_radial_gradient_takes_its_place_and_its_colours() {
         "#102040".into(),
         "".into(),
     );
-    assert!(ui.get_error().is_empty());
+    assert_eq!(ui.get_error(), "Slide background changed");
 }
 
 /// How far apart two colours are for the eye, from 1 to 21.

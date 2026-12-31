@@ -76,8 +76,7 @@ fn logged(work: impl FnOnce()) -> String {
         work();
     });
     tracing::callsite::rebuild_interest_cache();
-    let text = log.0.lock().unwrap().clone();
-    text
+    log.0.lock().unwrap().clone()
 }
 
 /// Words that are in the presentation and nowhere in the app.
