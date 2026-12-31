@@ -4,6 +4,7 @@
 //! named and removed as a whole, and both kinds of files keep all they are made of.
 use samples::{Page, Parts, deck, frame, line, png, shape, text, unzip, zip_up};
 use shara2e7_core::{
+    Fill, Item, Slide,
     edit::{DeckSession, DesignEdit, DesignObject, MasterDesign, SlideAspect},
     open,
     write::{
@@ -818,16 +819,53 @@ fn masters_that_share_a_theme_still_share_it() {
     }
 }
 
-/// The slide shows the objects, and the shape on the master has the colour of its theme.
-fn has_drawn_in_color(bytes: &[u8], what: &str) {
+/// The colours of the shape that the master has at the left edge, 12 by 540 pixels.
+fn edge(slide: &Slide) -> Vec<[u8; 4]> {
+    let of = |item: &Item| {
+        let Item::Shape(shape) = item else {
+            return None;
+        };
+        let size = shape.path.bounds();
+        let there = (size.width() - 12.).abs() < 0.5 && (size.height() - 540.).abs() < 0.5;
+        match &shape.fill {
+            Some(Fill::Solid(color)) if there => Some(*color),
+            _ => None,
+        }
+    };
+    slide.page.items.iter().filter_map(of).collect()
+}
+
+/// What the viewer shows has this colour at the left edge.
+fn is_edged(bytes: &[u8], color: [u8; 4], what: &str) {
+    let deck = open(bytes).unwrap();
+    assert_eq!(edge(&deck.slide(0).unwrap()), [color], "{what}");
+}
+
+/// The slide shows the objects as they are drawn, in the viewer and as the pictures that the
+/// editor has of them.
+fn has_drawn_in_color(bytes: &[u8], color: [u8; 4], what: &str) {
     has_drawn(bytes, what);
-    for s in read_drawn(bytes) {
-        let parts = unzip(&write_pptx_bytes(&s).unwrap());
-        let slide = text(&parts, "ppt/slides/slide1.xml").to_uppercase();
-        assert!(slide.contains("AA3366"), "{what}: {slide}");
-        assert!(!slide.contains("2563EB"), "{what}: {slide}");
+    is_edged(bytes, color, what);
+    let deck = open(bytes).unwrap();
+    for apart in [false, true] {
+        let seen = std::cell::RefCell::new(vec![]);
+        let picture = |slide: &Slide| {
+            seen.borrow_mut().extend(edge(slide));
+            anyhow::Ok(png(3))
+        };
+        if apart {
+            DeckSession::import_apart(&deck, picture).unwrap();
+        } else {
+            DeckSession::import(&deck, picture).unwrap();
+        }
+        let seen = seen.borrow();
+        assert!(!seen.is_empty(), "{what}");
+        assert!(seen.iter().all(|c| *c == color), "{what}: {seen:?}");
     }
 }
+
+/// The first colour of the theme of [`themed`].
+const ACCENT: [u8; 4] = [0xaa, 0x33, 0x66, 255];
 
 #[test]
 fn a_file_without_its_theme_keeps_the_colours_as_drawn() {
@@ -843,7 +881,7 @@ fn a_file_without_its_theme_keeps_the_colours_as_drawn() {
         let mut parts = parts.clone();
         let styles = styles.replacen(theme, other, 1);
         parts.insert("styles.xml".into(), styles.into_bytes());
-        has_drawn_in_color(&zip_up(&parts), what);
+        has_drawn_in_color(&zip_up(&parts), ACCENT, what);
     }
     // A flat file has the theme in the element.
     let flat = write_odp_format_bytes(&s, OdpFormat::FlatXml, None).unwrap();
@@ -852,7 +890,7 @@ fn a_file_without_its_theme_keeps_the_colours_as_drawn() {
     let inside = start + flat[start..].find("<office:binary-data>").unwrap();
     let end = start + flat[start..].find("</shr:design-theme>").unwrap();
     let empty = [&flat[..inside], &flat[end..]].concat();
-    has_drawn_in_color(empty.as_bytes(), "no data");
+    has_drawn_in_color(empty.as_bytes(), ACCENT, "no data");
 }
 
 #[test]
@@ -879,51 +917,103 @@ fn designs_of_an_older_file_need_no_theme() {
     for s in read_drawn(&zip_up(&parts)) {
         assert_eq!(on_slide(&s, "Banner"), 1);
     }
-    let old = gone.replace(r#" shr:themed="1""#, "");
+    let old = gone
+        .replace(r#" shr:themed="1""#, "")
+        .replace(r#" shr:map="master""#, "");
+    assert!(!old.contains("shr:map"));
     parts.insert("styles.xml".into(), old.into_bytes());
     let opened = read(&zip_up(&parts));
     assert_eq!(on_slide(&opened, "Banner"), 0);
     assert_eq!(object(&opened.designs().unwrap(), "Banner").1.kind, "rect");
 }
 
-#[test]
-fn a_layout_keeps_its_own_use_of_the_colours() {
+/// The file of [`themed`], whose second layout uses the colours in its own way.
+fn overridden(own: &str) -> Parts {
     let mut parts = themed();
-    let own = r#"<a:overrideClrMapping bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent2" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>"#;
     let layout = text(&parts, LAYOUT);
     assert!(layout.contains("<a:masterClrMapping/>"));
     let layout = layout.replace("<a:masterClrMapping/>", own);
     parts.insert(LAYOUT.into(), layout.into_bytes());
-    let s = read(&zip_up(&parts));
+    parts
+}
+
+const OWN: &str = r#"<a:overrideClrMapping bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent2" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>"#;
+
+#[test]
+fn a_layout_keeps_its_own_use_of_the_colours() {
+    let s = read(&zip_up(&overridden(OWN)));
     let colors = s.theme_colors(0);
     assert_eq!(colors[0], read(&zip_up(&themed())).theme_colors(0)[1]);
     assert_eq!(colors[4], colors[5]);
-    assert_eq!(odp_design_losses(&s), 0);
-    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
-        let what = format!("{format:?}");
-        let opened = read(&write_odp_format_bytes(&s, format, None).unwrap());
-        has_whole(&opened, &what);
-        assert_eq!(opened.theme_colors(0), colors, "{what}");
-        let bytes = write_pptx_bytes(&opened).unwrap();
-        assert_eq!(read(&bytes).theme_colors(0), colors, "{what}");
-        // Only this layout has them, right after what is on it.
-        let parts = unzip(&bytes);
-        let layouts = parts
-            .iter()
-            .filter(|(path, _)| path.starts_with("ppt/slideLayouts/slideLayout"));
-        let with: Vec<_> = layouts
-            .map(|(_, xml)| std::str::from_utf8(xml).unwrap())
-            .filter(|xml| xml.contains("overrideClrMapping"))
-            .collect();
-        assert_eq!(with.len(), 1, "{what}");
-        let after = format!("</p:cSld><p:clrMapOvr>{own}</p:clrMapOvr>");
-        assert!(with[0].contains(&after), "{}", with[0]);
+    // The rest is as on the master.
+    let part = read(&zip_up(&overridden(
+        r#"<a:overrideClrMapping accent1="accent3"/>"#,
+    )));
+    let some = part.theme_colors(0);
+    assert_eq!((some[4], some[5]), (some[6], some[7]));
+    let filled = r#"<a:overrideClrMapping bg1="lt1" tx1="dk1" bg2="dk2" tx2="lt2" accent1="accent3" accent2="accent4" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>"#;
+    for (s, colors, own) in [(&s, colors, OWN), (&part, some, filled)] {
+        assert_ne!(colors[4], ACCENT);
+        assert_eq!(odp_design_losses(s), 0);
+        for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+            let what = format!("{format:?}: {own}");
+            let odp = write_odp_format_bytes(s, format, None).unwrap();
+            is_edged(&odp, colors[4], &what);
+            let opened = read(&odp);
+            has_whole(&opened, &what);
+            assert_eq!(opened.theme_colors(0), colors, "{what}");
+            let bytes = write_pptx_bytes(&opened).unwrap();
+            assert_eq!(read(&bytes).theme_colors(0), colors, "{what}");
+            // Only this layout has them, right after what is on it.
+            let parts = unzip(&bytes);
+            let layouts = parts
+                .iter()
+                .filter(|(path, _)| path.starts_with("ppt/slideLayouts/slideLayout"));
+            let with: Vec<_> = layouts
+                .map(|(_, xml)| std::str::from_utf8(xml).unwrap())
+                .filter(|xml| xml.contains("overrideClrMapping"))
+                .collect();
+            assert_eq!(with.len(), 1, "{what}");
+            let after = format!("</p:cSld><p:clrMapOvr>{own}</p:clrMapOvr>");
+            assert!(with[0].contains(&after), "{}", with[0]);
+        }
+        let mut parts = unzip(&write_odp_bytes(s, None).unwrap());
+        let first = sources(&parts)[0].clone();
+        parts.insert(first, b"no package".to_vec());
+        has_drawn_in_color(&zip_up(&parts), colors[4], own);
+        // The same objects on the other layout have the colours of the master.
+        let mut other = s.clone();
+        other.apply_from_layout(&[0], 0, false).unwrap();
+        is_edged(&write_odp_bytes(&other, None).unwrap(), ACCENT, own);
     }
-    let mut parts = unzip(&write_odp_bytes(&s, None).unwrap());
+}
+
+#[test]
+fn a_layout_without_its_use_of_the_colours_is_shown_as_drawn() {
+    let s = read(&zip_up(&overridden(OWN)));
+    let color = s.theme_colors(0)[4];
+    let bytes = write_odp_bytes(&s, None).unwrap();
+    has_whole(&read(&bytes), "whole");
+    let parts = unzip(&bytes);
     let styles = text(&parts, "styles.xml");
-    let map = r#" shr:map="dk1 lt1 "#;
-    assert_eq!(styles.matches(map).count(), 1, "{styles}");
-    let styles = styles.replace(map, r#" shr:map="dk1 phClr "#);
-    parts.insert("styles.xml".into(), styles.into_bytes());
-    has_drawn(&zip_up(&parts), "an unknown colour");
+    let start = styles.find(r#" shr:map="dk1 lt1 "#).unwrap();
+    let value = start + r#" shr:map=""#.len();
+    let end = value + styles[value..].find('"').unwrap() + 1;
+    let own = &styles[start..end];
+    let unknown = own.replace("dk1 lt1", "dk1 phClr");
+    let short = own.replace("dk1 lt1", "dk1");
+    let master = r#" shr:map="master""#;
+    assert_eq!(styles.matches(master).count(), 1, "{styles}");
+    for (what, old, new) in [
+        ("an unknown colour", own, unknown.as_str()),
+        ("a colour less", own, short.as_str()),
+        ("nothing in it", own, r#" shr:map="""#),
+        ("not there", own, ""),
+        ("not there on the other", master, ""),
+    ] {
+        let mut parts = parts.clone();
+        let styles = styles.replacen(old, new, 1);
+        parts.insert("styles.xml".into(), styles.into_bytes());
+        has_drawn_in_color(&zip_up(&parts), color, what);
+    }
 }
