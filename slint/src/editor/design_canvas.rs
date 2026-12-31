@@ -10,6 +10,14 @@ use shara2e7_core::{
 };
 use slint::{Model, ModelRc, VecModel};
 
+/// What was typed beside the canvas and is not applied yet.
+struct Typed<'a> {
+    words: Option<&'a str>,
+    fill: Option<&'a str>,
+    /// A row, a column and the text of that cell.
+    cell: Option<(usize, usize, &'a str)>,
+}
+
 /// The master or layout on the canvas.
 pub(super) struct Sheet {
     path: String,
@@ -106,6 +114,37 @@ impl State {
                 Ok(chosen.to_vec())
             }
             None => place(deck, 0.5, 0.5, ElementKind::Chart(chart)),
+        })
+    }
+
+    /// Apply all that was typed as one step. Nothing changes when a part of it is not
+    /// possible.
+    fn write_design(&mut self, typed: &Typed, rtl: bool) -> Result<()> {
+        let fill = typed.fill.map(paint).transpose()?;
+        self.design(|deck, chosen| {
+            deck.together(|deck| {
+                let id = *chosen.first().context("nothing chosen")?;
+                if let Some(words) = typed.words {
+                    let el = deck.slide(0).and_then(|s| s.element(id));
+                    let Some(ElementKind::Shape { paragraphs, .. }) = el.map(|el| &el.kind) else {
+                        bail!("select a shape")
+                    };
+                    let lines = TextParagraph::reconcile(paragraphs, words, 24., rtl)?;
+                    deck.set_shape_paragraphs(0, id, lines)?;
+                }
+                if let Some(fill) = fill {
+                    let el = deck.slide(0).and_then(|s| s.element(id));
+                    let Some(ElementKind::Shape { stroke, .. }) = el.map(|el| &el.kind) else {
+                        bail!("select a shape")
+                    };
+                    let stroke = *stroke;
+                    deck.set_shape_paint(0, id, fill, stroke)?;
+                }
+                if let Some((row, column, text)) = typed.cell {
+                    deck.set_table_cell_text(0, id, row, column, text.to_owned(), rtl)?;
+                }
+                Ok(chosen.to_vec())
+            })
         })
     }
 
@@ -461,47 +500,25 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         let rtl = ui.get_ui_rtl();
         run(&ui, &state, |s| s.design_action(&action, rtl));
     });
-    bind!(on_write, |ui, state, text| {
-        let rtl = ui.get_ui_rtl();
-        run(&ui, &state, |s| {
-            s.design(|deck, chosen| {
-                let el = deck.slide(0).and_then(|s| s.element(*chosen.first()?));
-                let Some(ElementKind::Shape { paragraphs, .. }) = el.map(|el| &el.kind) else {
-                    bail!("select a shape")
-                };
-                let lines = TextParagraph::reconcile(paragraphs, &text, 24., rtl)?;
-                deck.set_shape_paragraphs(0, chosen[0], lines)?;
-                Ok(chosen.to_vec())
-            })
-        });
-    });
-    bind!(on_write_cell, |ui, state, row, column, text| {
-        let rtl = ui.get_ui_rtl();
-        run(&ui, &state, |s| {
-            s.design(|deck, chosen| {
-                let id = *chosen.first().context("select a table")?;
-                let (row, column) = (row.max(0) as usize, column.max(0) as usize);
-                deck.set_table_cell_text(0, id, row, column, text.to_string(), rtl)?;
-                Ok(chosen.to_vec())
-            })
-        });
-    });
-    bind!(on_paint, |ui, state, text| {
-        run(&ui, &state, |s| {
-            let fill = paint(&text)?;
-            s.design(|deck, chosen| {
-                deck.together(|deck| {
-                    for id in chosen {
-                        let el = deck.slide(0).and_then(|s| s.element(*id));
-                        if let Some(ElementKind::Shape { stroke, .. }) = el.map(|el| &el.kind) {
-                            let stroke = *stroke;
-                            deck.set_shape_paint(0, *id, fill, stroke)?;
-                        }
-                    }
-                    Ok(chosen.to_vec())
-                })
-            })
-        });
+    let (weak, shared) = (ui.as_weak(), state.clone());
+    studio.on_apply(move |writes, words, paints, fill, row, column, text| {
+        let Some(ui) = weak.upgrade() else {
+            return false;
+        };
+        let place = usize::try_from(row).ok().zip(usize::try_from(column).ok());
+        let typed = Typed {
+            words: writes.then_some(words.as_str()),
+            fill: paints.then_some(fill.as_str()),
+            cell: place.map(|(row, column)| (row, column, text.as_str())),
+        };
+        let (rtl, studio) = (ui.get_ui_rtl(), ui.global::<MasterStudio>());
+        let before = studio.get_revision();
+        let done = run(&ui, &shared, |s| s.write_design(&typed, rtl));
+        if !done {
+            // The fields keep what was typed.
+            studio.set_revision(before);
+        }
+        done
     });
     bind!(on_backdrop, |ui, state, way, focus, first, second| {
         run(&ui, &state, |s| s.backdrop(way, focus, &first, &second));

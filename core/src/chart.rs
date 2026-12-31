@@ -179,7 +179,7 @@ impl Chart {
         let (rows, columns) = (self.categories.len(), self.series.len());
         if !(1..=512).contains(&rows) || !(1..=24).contains(&columns) {
             *self = before;
-            bail!("chart too large or empty");
+            anyhow::bail!("chart too large or empty");
         }
         Ok(())
     }
@@ -703,9 +703,43 @@ impl Chart {
             .skip(1)
             .map(|n| n.a("name"))
             .collect();
+        // What says how the series and the parts of a pie look.
+        let looks: HashMap<&str, N> = document
+            .descendants()
+            .filter(|n| n.tag() == "style" && n.a("family") == "chart")
+            .map(|n| (n.a("name"), n))
+            .collect();
+        let rows: Vec<N> = root
+            .descendants()
+            .filter(|n| n.tag() == "series")
+            .take(24)
+            .collect();
+        let labelled = |look: &N<'_>| {
+            matches!(
+                look.child("chart-properties").a("data-label-number"),
+                "value" | "percentage" | "value-and-percentage"
+            )
+        };
+        let named = |name: &str| looks.get(name).is_some_and(labelled);
+        data.labels = named(style) || rows.iter().any(|s| named(s.a("style-name")));
+        let painted = |n: &N<'_>, line: bool| -> Option<Color> {
+            let look = looks.get(n.a("style-name"))?.child("graphic-properties");
+            let ink = |kind: &str, color: &str, opacity: &str| {
+                let mut ink = paint::hex(look.a(color)).filter(|_| look.a(kind) != "none")?;
+                let shown = look.a(opacity).trim_end_matches('%');
+                ink[3] = (number(shown, 100.).clamp(0., 100.) * 255. / 100.).round() as u8;
+                Some(ink)
+            };
+            let fill = ink("fill", "fill-color", "opacity");
+            if line {
+                ink("stroke", "stroke-color", "stroke-opacity").or(fill)
+            } else {
+                fill
+            }
+        };
         let mut drawn = vec![];
         if data.kind.combines() {
-            for s in root.descendants().filter(|n| n.tag() == "series") {
+            for s in rows.iter().copied() {
                 let kind = if s.a("class").is_empty() {
                     data.kind
                 } else {
@@ -758,7 +792,13 @@ impl Chart {
                     data.series.push(Series {
                         name: v.into(),
                         values: vec![],
-                        color: accent(j),
+                        color: rows
+                            .get(j)
+                            .and_then(|s| {
+                                let kind = drawn.get(j).map_or(data.kind, |(kind, _)| *kind);
+                                painted(s, matches!(kind, Kind::Line | Kind::Scatter))
+                            })
+                            .unwrap_or_else(|| accent(j)),
                         kind: drawn
                             .get(j)
                             .map(|(kind, _)| *kind)
@@ -768,6 +808,23 @@ impl Chart {
                 } else {
                     data.series.get_mut(j)?.values.push(v.parse().unwrap_or(0.))
                 }
+            }
+        }
+        if matches!(data.kind, Kind::Pie | Kind::Doughnut | Kind::Treemap)
+            && let Some(first) = rows.first()
+        {
+            let mut slices: Vec<Option<Color>> = vec![];
+            for point in first.children().filter(|n| n.tag() == "data-point") {
+                let times = point.a("repeated").parse().unwrap_or(1);
+                let left = data.categories.len().saturating_sub(slices.len());
+                slices.extend(std::iter::repeat_n(painted(&point, false), left.min(times)));
+            }
+            if slices.iter().any(Option::is_some) {
+                slices.resize(data.categories.len(), None);
+                let colors = slices.into_iter().enumerate();
+                data.slices = colors
+                    .map(|(i, color)| color.unwrap_or_else(|| accent(i)))
+                    .collect();
             }
         }
         let title_style = root.child("title").find("p").a("style-name");

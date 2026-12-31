@@ -68,17 +68,12 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// The display that was chosen, if it is still there: the one at the same
-    /// place, or else the one of that number with the same size.
+    /// The display that was chosen, if it is still there: one of the same size at the same
+    /// place. The number and the size alone could be those of another display.
     fn among(&self, displays: &[Display]) -> Option<usize> {
         displays
             .iter()
             .find(|d| d.position == self.position && d.size == self.size)
-            .or_else(|| {
-                displays
-                    .iter()
-                    .find(|d| d.index == self.index && d.size == self.size)
-            })
             .map(|d| d.index)
     }
 

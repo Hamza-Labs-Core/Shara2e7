@@ -151,7 +151,8 @@ impl Focus {
             .unwrap_or_default()
     }
 }
-/// The lines of equal colour. The editor draws all of them as circles.
+/// The lines of equal colour: circles, rectangles like the box, or the form of the shape,
+/// which is an oval in an ellipse and a rectangle in all others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Rings {
     #[default]

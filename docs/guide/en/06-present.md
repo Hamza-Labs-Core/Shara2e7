@@ -13,7 +13,7 @@ A second window, the audience window, shows the slides. With a second monitor, i
 
 With more than one display, you can say which one the audience sees. Press <kbd>Ctrl+F5</kbd> and choose it under **Audience display**. The list shows the number and size of each display and marks the primary one, like **Display 1 (1920×1080) — Primary**. **Automatic** uses a display other than the one with the presenter view.
 
-You can also change it during the show, in the list below the presenter buttons. The slides move there at once. Shara2e7 remembers your choice for the next show. If that display is not connected, the show opens on another one and a line in the presenter view says so.
+You can also change it during the show, in the list below the presenter buttons. The slides move there at once. Shara2e7 remembers your choice for the next show. If that display is not connected, the show opens on another one and a line in the presenter view says so. A display that has moved on the desktop, or a different one in its place, counts as new, so choose it again.
 
 Your first window turns into the presenter view. It shows:
 

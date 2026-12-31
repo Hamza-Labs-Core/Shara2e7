@@ -35,10 +35,6 @@ export global DiagramStudio {
 }
 
 export component DiagramPanel inherits FocusScope {
-    x: 0px;
-    y: 0px;
-    width: parent.width;
-    height: parent.height;
     private property <DiagramRow> now: DiagramStudio.rows[DiagramStudio.row];
     capture-key-pressed(e) => {
         if e.text == Key.Escape { DiagramStudio.finish(false); return accept; }

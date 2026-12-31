@@ -177,8 +177,8 @@ impl Writer {
                 stops.reverse();
                 stops.iter_mut().for_each(|stop| stop.0 = 100000 - stop.0);
                 let style = match radial.rings {
-                    crate::edit::Rings::Rect => "rectangular",
-                    _ => "radial",
+                    crate::edit::Rings::Circle => "radial",
+                    _ => "rectangular",
                 };
                 let (x, y) = radial.focus.place();
                 let place = format!(
@@ -895,7 +895,27 @@ impl Writer {
                         )
                     }
                 };
-                write!(out,r#"<draw:frame {pos}><draw:object><office:document xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" office:mimetype="application/vnd.oasis.opendocument.chart" office:version="1.3"><office:automatic-styles><style:style style:name="chartTitle" style:family="paragraph"><style:paragraph-properties style:writing-mode="{}"/></style:style><style:style style:name="plot" style:family="chart"><style:chart-properties chart:vertical="{}" chart:stacked="{}" chart:percentage="{}"/></style:style></office:automatic-styles><office:body><office:chart><chart:chart{own} chart:class="chart:{}" svg:width="{}" svg:height="{}"><chart:title><text:p text:style-name="chartTitle">{}</text:p></chart:title>"#,direction(c.rtl),vertical,c.stacked,c.percent,class(first),length(b.w),length(b.h),escape(&c.title)).unwrap();
+                let labels = if c.labels {
+                    r#" chart:data-label-number="value""#
+                } else {
+                    ""
+                };
+                let look = |name: &str, line: bool, color: crate::Color| {
+                    let (ink, shown) = (rgb(color), f32::from(color[3]) * 100. / 255.);
+                    let stroke = if line { "solid" } else { "none" };
+                    format!(
+                        r#"<style:style style:name="{name}" style:family="chart"><style:chart-properties{labels}/><style:graphic-properties draw:fill="solid" draw:fill-color="{ink}" draw:opacity="{shown:.1}%" draw:stroke="{stroke}" svg:stroke-color="{ink}" svg:stroke-opacity="{shown:.1}%"/></style:style>"#
+                    )
+                };
+                let mut looks = String::new();
+                for (i, s) in c.series.iter().enumerate() {
+                    let line = matches!(c.kind_of(i), Kind::Line | Kind::Scatter);
+                    looks.push_str(&look(&format!("series{i}"), line, s.color));
+                }
+                for (i, color) in c.slices.iter().enumerate() {
+                    looks.push_str(&look(&format!("slice{i}"), false, *color));
+                }
+                write!(out,r#"<draw:frame {pos}><draw:object><office:document xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" office:mimetype="application/vnd.oasis.opendocument.chart" office:version="1.3"><office:automatic-styles><style:style style:name="chartTitle" style:family="paragraph"><style:paragraph-properties style:writing-mode="{}"/></style:style><style:style style:name="plot" style:family="chart"><style:chart-properties chart:vertical="{}" chart:stacked="{}" chart:percentage="{}"{labels}/></style:style>{looks}</office:automatic-styles><office:body><office:chart><chart:chart{own} chart:class="chart:{}" svg:width="{}" svg:height="{}"><chart:title><text:p text:style-name="chartTitle">{}</text:p></chart:title>"#,direction(c.rtl),vertical,c.stacked,c.percent,class(first),length(b.w),length(b.h),escape(&c.title)).unwrap();
                 if c.legend {
                     out.push_str(r#"<chart:legend chart:legend-position="bottom"/>"#)
                 }
@@ -916,7 +936,18 @@ impl Writer {
                         more.push_str(r#" chart:attached-axis="secondary-y""#);
                     }
                     let class = class(kind);
-                    write!(out,r#"<chart:series{more} chart:class="chart:{class}" chart:values-cell-range-address="local-table.{col}2:.{col}{end}" chart:label-cell-address="local-table.{col}1"/>"#).unwrap();
+                    write!(out,r#"<chart:series{more} chart:style-name="series{i}" chart:class="chart:{class}" chart:values-cell-range-address="local-table.{col}2:.{col}{end}" chart:label-cell-address="local-table.{col}1">"#).unwrap();
+                    if i == 0 {
+                        // The parts of a pie and the tiles of a treemap have their own colours.
+                        for slice in 0..c.slices.len() {
+                            write!(
+                                out,
+                                r#"<chart:data-point chart:style-name="slice{slice}"/>"#
+                            )
+                            .unwrap();
+                        }
+                    }
+                    out.push_str("</chart:series>");
                 }
                 out.push_str(r#"</chart:plot-area><table:table table:name="local-table"><table:table-header-rows><table:table-row><table:table-cell/>"#);
                 for s in &c.series {

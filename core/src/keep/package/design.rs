@@ -62,9 +62,36 @@ fn targets(parts: &Parts, path: &str, kind: &str) -> Result<Vec<String>> {
         .filter_map(|r| r.part)
         .collect())
 }
+/// The frame of a chart of a newer form, such as a waterfall. The file has it beside
+/// something older, for programs that do not know it.
+fn modern(n: N<'_>) -> Option<N<'_>> {
+    if n.tag() != "AlternateContent" {
+        return None;
+    }
+    n.children()
+        .filter(|branch| branch.tag() == "Choice")
+        .flat_map(|branch| branch.children())
+        .find(|n| n.tag() == "graphicFrame" && frames::kind(*n) == "chart")
+}
+/// What says the name, the place and the kind of an object.
+fn shown(n: N<'_>) -> N<'_> {
+    modern(n).unwrap_or(n)
+}
+/// The object in each form that the file has of it.
+fn forms(n: N<'_>) -> Vec<N<'_>> {
+    if modern(n).is_none() {
+        return vec![n];
+    }
+    n.children()
+        .filter(|branch| matches!(branch.tag(), "Choice" | "Fallback"))
+        .flat_map(shapes)
+        .collect()
+}
+fn listed(n: N<'_>) -> bool {
+    matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame") || modern(n).is_some()
+}
 fn shapes(tree: N<'_>) -> impl Iterator<Item = N<'_>> {
-    tree.children()
-        .filter(|n| matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame"))
+    tree.children().filter(|n| listed(*n))
 }
 /// The object `id` of a design. What is in a group has no number of its own here, and a
 /// damaged file can use one twice.
@@ -77,9 +104,11 @@ pub(crate) fn unlisted(root: N<'_>) -> usize {
         .child("spTree")
         .children()
         .filter(|n| matches!(n.tag(), "cxnSp" | "contentPart" | "AlternateContent"))
+        .filter(|n| !listed(*n))
         .count()
 }
 fn props(n: N<'_>) -> N<'_> {
+    let n = shown(n);
     n.child(match n.tag() {
         "pic" => "nvPicPr",
         "grpSp" => "nvGrpSpPr",
@@ -548,8 +577,10 @@ fn put(parts: &mut Parts, path: &str, obj: DesignObject, logo: Option<String>) -
         if obj.id != 0
             && let Some(n) = shapes(tree).find(|n| number(*n) == obj.id && frames::composed(*n))
         {
-            place(patch, n, obj.bounds)?;
-            patch.attr(props(n).child("cNvPr"), "name", Some(&obj.name));
+            for form in forms(n) {
+                place(patch, form, obj.bounds)?;
+                patch.attr(props(form).child("cNvPr"), "name", Some(&obj.name));
+            }
             return Ok(());
         }
         let fill = paint(&obj.color)?;

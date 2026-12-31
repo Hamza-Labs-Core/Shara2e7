@@ -11,10 +11,6 @@ import { Studio, StudioLabel, StudioText, StudioTool, StudioChip, StudioSegments
 export struct ChartSeries { kind: int, second: bool, fixed: bool, swatch: color }
 
 export component ChartPanel inherits FocusScope {
-    x: 0px;
-    y: 0px;
-    width: parent.width;
-    height: parent.height;
     in-out property <string> title;
     in-out property <int> kind;
     in-out property <bool> legend;

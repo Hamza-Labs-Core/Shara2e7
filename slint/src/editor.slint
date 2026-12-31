@@ -5873,11 +5873,13 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
-            if DiagramStudio.open: DiagramPanel {}
+            if DiagramStudio.open: DiagramPanel { width: 100%; height: 100%; }
             if MasterStudio.open: MasterPanel {
+                width: 100%; height: 100%;
                 edit-chart(fresh) => { root.chart-open = root.load-chart(fresh); }
             }
             if root.chart-open: ChartPanel {
+                width: 100%; height: 100%;
                 title <=> root.chart-title;
                 kind <=> root.chart-type;
                 legend <=> root.chart-legend;

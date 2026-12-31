@@ -342,8 +342,9 @@ impl Chart {
                 if kind == Kind::Treemap {
                     data.slices = (0..values.len()).map(palette).collect();
                     for point in s.children().filter(|n| n.tag() == "dataPt") {
-                        if let Some(slot) =
-                            data.slices.get_mut(point.a("idx").parse::<usize>().ok()?)
+                        // One that says no number that can be is left out.
+                        if let Ok(at) = point.a("idx").parse::<usize>()
+                            && let Some(slot) = data.slices.get_mut(at)
                             && let Some(color) = theme.color(point.find("solidFill"))
                         {
                             *slot = color;

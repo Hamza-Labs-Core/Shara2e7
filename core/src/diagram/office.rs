@@ -3,7 +3,10 @@
 //! programs show, and how PowerPoint lays the outline out again.
 use super::{Family, Kept, MAX_LEVEL, MAX_NODES, Mark, Node, Part, SmartArt};
 use crate::{Box2, Element, N, Parts, keep::escape, write::px_to_emu};
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
 
 pub(crate) const NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -11,12 +14,60 @@ const NS_DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
 /// The relationship from a slide to the picture, which is Microsoft's own.
 pub(crate) const DRAWING_RELATION: &str =
     "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
+/// The style and the colors new diagrams get.
 const STYLE_ID: &str = "urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1";
 const COLORS_ID: &str = "urn:microsoft.com/office/officeart/2005/8/colors/accent1_2";
 /// The number of the outline as a whole, which is nobody's label.
 const DOCUMENT: usize = 1;
 /// The number of its presentation, which knows the direction.
 const PRESENTATION: usize = 2;
+
+/// A style or a set of colors, as the outline names it.
+pub(crate) struct Look {
+    id: String,
+    category: String,
+}
+
+impl Look {
+    /// The one of a part, or None when it has no name.
+    pub(crate) fn read(xml: &[u8]) -> Option<Self> {
+        let options = roxmltree::ParsingOptions {
+            nodes_limit: 100_000,
+            ..Default::default()
+        };
+        let text = std::str::from_utf8(xml).ok()?;
+        let doc = roxmltree::Document::parse_with_options(text, options).ok()?;
+        let root = doc.root_element();
+        let id = root.a("uniqueId");
+        (!id.is_empty()).then(|| Self {
+            id: id.to_owned(),
+            category: root.child("catLst").child("cat").a("type").to_owned(),
+        })
+    }
+
+    pub(crate) fn style() -> Self {
+        Self {
+            id: STYLE_ID.to_owned(),
+            category: "simple".to_owned(),
+        }
+    }
+
+    pub(crate) fn colors() -> Self {
+        Self {
+            id: COLORS_ID.to_owned(),
+            category: "accent1".to_owned(),
+        }
+    }
+
+    /// What the outline says of it. `kind` is "qs" or "cs".
+    fn attributes(&self, kind: &str) -> String {
+        let mut s = format!(r#" {kind}TypeId="{}""#, escape(&self.id));
+        if !self.category.is_empty() {
+            write!(s, r#" {kind}CatId="{}""#, escape(&self.category)).unwrap();
+        }
+        s
+    }
+}
 
 /// The layout of a family that new diagrams get.
 pub(super) fn layout_id(family: Family) -> &'static str {
@@ -111,6 +162,7 @@ impl SmartArt {
             children.sort_by_key(|(order, _)| *order);
         }
         let mut nodes = vec![];
+        let mut seen = HashSet::from([*start]);
         let mut left: Vec<(usize, &str)> = below
             .get(start)?
             .iter()
@@ -118,8 +170,9 @@ impl SmartArt {
             .map(|(_, id)| (0, *id))
             .collect();
         while let Some((level, id)) = left.pop() {
-            // Also ends an outline that leads back to itself.
-            if nodes.len() >= MAX_NODES || level > MAX_LEVEL {
+            // A label that is reached twice is no outline: it belongs to two others,
+            // or leads back to itself.
+            if nodes.len() >= MAX_NODES || level > MAX_LEVEL || !seen.insert(id) {
                 return None;
             }
             let point = *points.get(id)?;
@@ -182,15 +235,17 @@ impl SmartArt {
 
     /// The outline part. `drawing` is the relationship from the slide to the
     /// picture.
-    pub(crate) fn data_xml(&self, drawing: &str) -> String {
+    pub(crate) fn data_xml(&self, drawing: &str, style: &Look, colors: &Look) -> String {
         // Every label has a number, and so have the two gaps after it.
         let id = |i: usize| 10 + 3 * i;
         let category = self.family.id();
         let empty =
             r#"<dgm:t><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></dgm:t>"#;
         let mut s = format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel xmlns:dgm="{NS}" xmlns:a="{NS_A}"><dgm:ptLst><dgm:pt modelId="{DOCUMENT}" type="doc"><dgm:prSet loTypeId="{}" loCatId="{category}" qsTypeId="{STYLE_ID}" qsCatId="simple" csTypeId="{COLORS_ID}" csCatId="accent1"/><dgm:spPr/>{empty}</dgm:pt>"#,
-            escape(&self.layout)
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel xmlns:dgm="{NS}" xmlns:a="{NS_A}"><dgm:ptLst><dgm:pt modelId="{DOCUMENT}" type="doc"><dgm:prSet loTypeId="{}" loCatId="{category}"{}{}/><dgm:spPr/>{empty}</dgm:pt>"#,
+            escape(&self.layout),
+            style.attributes("qs"),
+            colors.attributes("cs")
         );
         for (i, node) in self.nodes.iter().enumerate() {
             let kind = if node.assistant {

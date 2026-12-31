@@ -6,13 +6,14 @@ use super::{
     comments::{self, Remarks},
     content::{self, NEW_PICTURE, Spell},
     link,
-    package::{NS_A, NS_P, NS_R, next_id, plain, rel_ids, role},
+    package::{NS_A, NS_P, NS_R, drawn, keep_drawn, next_id, plain, rel_ids, role},
     patch::{Patch, escape},
     relations,
     timing::{self, Moved},
 };
 use crate::{
     Box2, Deck, Element, N, Parts,
+    diagram::Look,
     edit::{DeckSession, EditableSlide, ElementKind, SlideElement},
     loss::LossKind,
     ppt::Placement,
@@ -33,6 +34,15 @@ fn direction_extension(rtl: bool) -> String {
         super::DIRECTION_NS,
         u8::from(rtl)
     )
+}
+
+/// The relationships to the parts a diagram had: its layout, and its style and colors with
+/// their names.
+#[derive(Default)]
+struct Looks {
+    layout: Option<String>,
+    style: Option<(String, Look)>,
+    colors: Option<(String, Look)>,
 }
 
 const SLIDE_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
@@ -280,7 +290,9 @@ pub(super) fn write<'a>(
         // Pictures and charts of deleted objects leave the file.
         let before = named(raw)?;
         let now = named(&xml)?;
+        let (drawings, _) = drawn(&writer.package.parts, &rels);
         rels.retain(|rel| now.contains(&rel.id) || !before.contains(&rel.id));
+        keep_drawn(&writer.package.parts, &drawings, &mut rels);
     }
     let remarks = rels.iter().filter(|rel| role(&rel.kind) == "comments");
     for part in remarks.filter_map(|rel| rel.part.clone()) {
@@ -1504,7 +1516,7 @@ impl<'a> Writer<'a, '_> {
         object: N,
         origin: &'a super::ElementOrigin,
         own: bool,
-    ) -> Result<[Option<String>; 3]> {
+    ) -> Result<Looks> {
         let parts = origin.deck.parts().context("no parts")?;
         let rels = relations(parts, &origin.path)?;
         let ids = object.find("relIds");
@@ -1521,13 +1533,24 @@ impl<'a> Writer<'a, '_> {
         if art.layout != old.layout {
             return Ok(Default::default());
         }
-        let mut looks = [const { None }; 3];
-        for (look, key) in looks.iter_mut().zip(["lo", "qs", "cs"]) {
-            *look = match find(key) {
-                Some(rel) if own => Some(rel.id.clone()),
-                Some(rel) => self.bring(&origin.deck, rel, &mut Copies::new())?,
-                None => None,
-            };
+        let mut bring = |rel: &Rel| {
+            anyhow::Ok(if own {
+                Some(rel.id.clone())
+            } else {
+                self.bring(&origin.deck, rel, &mut Copies::new())?
+            })
+        };
+        let mut looks = Looks::default();
+        if let Some(rel) = find("lo") {
+            looks.layout = bring(rel)?;
+        }
+        for (look, key) in [(&mut looks.style, "qs"), (&mut looks.colors, "cs")] {
+            // The outline has to name what is in the part, which can be anybody's own.
+            let Some(rel) = find(key) else { continue };
+            let part = rel.part.as_ref().and_then(|part| parts.get(part));
+            if let Some(name) = part.and_then(|xml| Look::read(xml)) {
+                *look = bring(rel)?.map(|id| (id, name));
+            }
         }
         Ok(looks)
     }
@@ -1539,7 +1562,7 @@ impl<'a> Writer<'a, '_> {
         art: &crate::diagram::SmartArt,
         frame: &str,
         size: crate::Box2,
-        looks: [Option<String>; 3],
+        looks: Looks,
     ) -> Result<String> {
         use crate::diagram::{colors_xml, style_xml};
         art.validate()?;
@@ -1555,25 +1578,26 @@ impl<'a> Writer<'a, '_> {
             "application/vnd.ms-office.drawingml.diagramDrawing+xml",
             "diagramDrawing",
         );
-        let data = part(
-            "data",
-            art.data_xml(&drawing),
-            &format!("{OFFICE}.diagramData+xml"),
-            "diagramData",
-        );
-        let [layout, style, colors] = looks;
-        let layout = layout.unwrap_or_else(|| {
+        let layout = looks.layout.unwrap_or_else(|| {
             let content = format!("{OFFICE}.diagramLayout+xml");
             part("layout", art.layout_xml(), &content, "diagramLayout")
         });
-        let style = style.unwrap_or_else(|| {
+        let (style, style_name) = looks.style.unwrap_or_else(|| {
             let content = format!("{OFFICE}.diagramStyle+xml");
-            part("quickStyle", style_xml(), &content, "diagramQuickStyle")
+            let id = part("quickStyle", style_xml(), &content, "diagramQuickStyle");
+            (id, Look::style())
         });
-        let colors = colors.unwrap_or_else(|| {
+        let (colors, colors_name) = looks.colors.unwrap_or_else(|| {
             let content = format!("{OFFICE}.diagramColors+xml");
-            part("colors", colors_xml(), &content, "diagramColors")
+            let id = part("colors", colors_xml(), &content, "diagramColors");
+            (id, Look::colors())
         });
+        let data = part(
+            "data",
+            art.data_xml(&drawing, &style_name, &colors_name),
+            &format!("{OFFICE}.diagramData+xml"),
+            "diagramData",
+        );
         let ids = format!(
             r#"<a:graphicData uri="{uri}"><dgm:relIds xmlns:dgm="{uri}" xmlns:r="{NS_R}" r:dm="{data}" r:lo="{layout}" r:qs="{style}" r:cs="{colors}"/></a:graphicData>"#,
             uri = crate::diagram::NS

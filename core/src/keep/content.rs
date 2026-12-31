@@ -1042,10 +1042,16 @@ pub(super) fn write(
                 use crate::write::{picture_fx, picture_geom, picture_line};
                 let pr = object.child("spPr");
                 if effects.mask != old_effects.mask {
-                    let geom = pr.child("prstGeom");
+                    // A shape of its own is a geometry too, and there can be only one.
+                    let mut forms = pr
+                        .children()
+                        .filter(|n| matches!(n.tag(), "prstGeom" | "custGeom"));
                     let xml = picture_geom(*effects);
-                    if geom.is_element() {
-                        patch.replace(geom.range(), xml);
+                    if let Some(form) = forms.next() {
+                        patch.replace(form.range(), xml);
+                        for more in forms {
+                            patch.remove(more);
+                        }
                     } else {
                         patch.insert(
                             pr,

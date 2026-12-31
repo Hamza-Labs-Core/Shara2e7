@@ -9,7 +9,7 @@ use std::sync::Arc;
 mod layout;
 mod office;
 use layout::{Mark, Part};
-pub(crate) use office::{DRAWING_RELATION, NS, colors_xml, drawing_id, style_xml};
+pub(crate) use office::{DRAWING_RELATION, Look, NS, colors_xml, drawing_id, style_xml};
 
 /// More than this many boxes can't be read on a slide.
 pub const MAX_NODES: usize = 64;

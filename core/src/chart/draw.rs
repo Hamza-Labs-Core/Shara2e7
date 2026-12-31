@@ -126,7 +126,7 @@ fn readable([r, g, b, _]: Color) -> Color {
 /// come back with the numbers of their values.
 fn tiles(values: &[f64], area: Box2) -> Vec<(usize, Box2)> {
     let total: f64 = values.iter().map(|v| v.abs()).sum();
-    if total <= 0. || area.w <= 0. || area.h <= 0. {
+    if !total.is_finite() || total <= 0. || area.w <= 0. || area.h <= 0. {
         return vec![];
     }
     let mut items: Vec<(usize, f32)> = values
@@ -160,9 +160,13 @@ fn tiles(values: &[f64], area: Box2) -> Vec<(usize, Box2)> {
         }
         let wide = left.w >= left.h;
         let depth = sum / short;
+        // What is left is too small to see beside the others.
+        if !depth.is_finite() || depth <= 0. {
+            break;
+        }
         let mut along = 0.;
         for &(i, size) in &items[from..to] {
-            let length = size / depth;
+            let length = (size / depth).min(short);
             out.push((
                 i,
                 if wide {
@@ -469,22 +473,29 @@ impl Chart {
             let range = ranges[usize::from(group.second)];
             let y = |v: f64| bottom - h * range.at(v);
             let stacked = self.stacks(group.kind);
-            let count = group.series.len();
+            // Bars of both axes stand side by side, for one could hide the other. A stack
+            // is as one bar.
+            let cluster: Vec<usize> = if stacked {
+                let same = |i: &usize| groups[*i].kind == group.kind;
+                (0..groups.len()).filter(same).collect()
+            } else {
+                let same = |i: &usize| self.kind_of(*i) == group.kind;
+                (0..self.series.len()).filter(same).collect()
+            };
+            let count = cluster.len().max(1);
             let step = (if group.kind == Kind::Bar { h } else { w }) / n as f32;
+            let width = step * 0.74 / count as f32;
             let mut bases = vec![[0.; 2]; n];
-            for (j, r) in group.series.iter().map(|i| &self.series[*i]).enumerate() {
+            for (j, r) in group.series.iter().map(|i| (*i, &self.series[*i])) {
+                let bar = if stacked { at } else { j };
+                let slot = cluster.iter().position(|i| *i == bar).unwrap_or(0);
+                let shift = (self.place(slot, count) as f32 + 0.5 - count as f32 / 2.) * width;
                 let mut previous: Option<(Point, Point)> = None;
                 for (i, &raw) in r.values.iter().enumerate() {
                     let v = value(raw, i, at);
                     let base = &mut bases[i][usize::from(v >= 0.)];
                     let end = *base + v;
                     let mut point = (x(pos(i)), y(end));
-                    let width = step * 0.74 / if stacked { 1. } else { count as f32 };
-                    let shift = if stacked {
-                        0.
-                    } else {
-                        (self.place(j, count) as f32 + 0.5 - count as f32 / 2.) * width
-                    };
                     match group.kind {
                         Kind::Bar => {
                             point = (x(range.at(end)), top + pos(i) * h + shift);

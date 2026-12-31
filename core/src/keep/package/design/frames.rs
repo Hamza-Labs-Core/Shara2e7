@@ -11,7 +11,7 @@ const MAX_FRAME_PARTS: usize = 256;
 
 /// A group or a frame, which has no look of its own to edit.
 pub(super) fn composed(n: N<'_>) -> bool {
-    matches!(n.tag(), "grpSp" | "graphicFrame")
+    matches!(shown(n).tag(), "grpSp" | "graphicFrame")
 }
 
 /// Whether an OpenDocument file needs the XML of the object: it is composed, or
@@ -64,19 +64,21 @@ fn plainly(n: N<'_>) -> bool {
 }
 
 pub(super) fn kind<'a>(n: N<'a>) -> &'a str {
+    let n = shown(n);
     if n.tag() == "grpSp" {
         return "group";
     }
     let data = n.child("graphic").child("graphicData");
     match data.a("uri").rsplit('/').next() {
         Some("table") => "table",
-        Some("chart") => "chart",
+        Some("chart" | "chartex") => "chart",
         _ => "frame",
     }
 }
 
 /// Where the size and place of an object are.
 pub(super) fn frame_of<'a>(n: N<'a>) -> N<'a> {
+    let n = shown(n);
     match n.tag() {
         "graphicFrame" => n,
         "grpSp" => n.child("grpSpPr"),
@@ -88,10 +90,7 @@ pub(super) fn frame_of<'a>(n: N<'a>) -> N<'a> {
 /// What the children of a group without a size of its own take.
 pub(super) fn around(n: N<'_>) -> [f32; 4] {
     let mut edges: Option<[f32; 4]> = None;
-    for child in n
-        .children()
-        .filter(|c| matches!(c.tag(), "sp" | "pic" | "grpSp" | "graphicFrame" | "cxnSp"))
-    {
+    for child in n.children().filter(|c| listed(*c) || c.tag() == "cxnSp") {
         let [x, y, w, h] = bounds(child);
         if w <= 0. && h <= 0. {
             continue;
@@ -526,6 +525,12 @@ pub(super) fn graft(
         .unwrap_or(1);
     let mut numbers: HashMap<&str, String> = HashMap::new();
     for part in n.descendants().filter(|n| n.tag() == "cNvPr") {
+        // Both forms of a chart are the same object.
+        let same = part.ancestors().any(|a| a.tag() == "Fallback");
+        if let Some(known) = numbers.get(plain(part, "id")).filter(|_| same) {
+            patch.attr(part, "id", Some(known));
+            continue;
+        }
         last = last.checked_add(1).context("shape limit")?;
         patch.attr(part, "id", Some(&last.to_string()));
         numbers.insert(plain(part, "id"), last.to_string());
@@ -623,7 +628,11 @@ pub(super) fn drop_object(parts: &mut Parts, path: &str, id: u32) -> Result<()> 
     drop(doc);
     let mut rels = relations(parts, path)?;
     let before = rels.len();
-    rels.retain(|rel| used.contains(&rel.id) || !follows(rel));
+    let (drawings, _) = drawn(parts, &rels);
+    rels.retain(|rel| {
+        used.contains(&rel.id) || !follows(rel) || role(&rel.kind) == "diagramDrawing"
+    });
+    keep_drawn(parts, &drawings, &mut rels);
     if rels.len() != before {
         save_rels(parts, path, &rels);
     }

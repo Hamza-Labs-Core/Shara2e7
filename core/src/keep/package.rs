@@ -133,6 +133,35 @@ pub(crate) fn relations(parts: &Parts, path: &str) -> Result<Vec<Rel>> {
         .collect())
 }
 
+/// The links to the pictures of diagrams that the outlines among `rels` name: only an
+/// outline says which one is its own. Also whether an outline does not say it.
+pub(super) fn drawn(parts: &Parts, rels: &[Rel]) -> (HashSet<String>, bool) {
+    let (mut named, mut silent) = (HashSet::new(), false);
+    for rel in rels.iter().filter(|rel| role(&rel.kind) == "diagramData") {
+        let doc = rel.part.as_ref().and_then(|part| parse(parts, part).ok());
+        let id = doc
+            .as_ref()
+            .map_or("", |doc| crate::diagram::drawing_id(doc.root_element()));
+        if id.is_empty() {
+            silent = true;
+        } else {
+            named.insert(id.to_owned());
+        }
+    }
+    (named, silent)
+}
+
+/// Leave out the pictures of the diagrams that are gone. `before` has the pictures that
+/// were named when all of them were there.
+pub(super) fn keep_drawn(parts: &Parts, before: &HashSet<String>, rels: &mut Vec<Rel>) {
+    let (named, silent) = drawn(parts, rels);
+    rels.retain(|rel| {
+        role(&rel.kind) != "diagramDrawing"
+            || named.contains(&rel.id)
+            || (silent && !before.contains(&rel.id))
+    });
+}
+
 /// The target of a relationship, as seen from the part that has it.
 fn relative(from: &str, to: &str) -> String {
     let from: Vec<_> = from.split('/').collect();
@@ -289,7 +318,8 @@ pub(super) struct Package<'a> {
     /// the slide whose look they keep. None for those without a description. Also
     /// whether a picture in it stays behind.
     pub(super) styles: HashMap<(usize, String, String), (Option<String>, bool)>,
-    reachable: HashSet<String>,
+    /// The parts of the opened file nothing led to.
+    loose: HashSet<String>,
     /// The slide that is being written, by its place.
     pub(super) slide: Option<usize>,
     pub(super) lost: Vec<Lost>,
@@ -323,6 +353,11 @@ impl<'a> Package<'a> {
     pub(super) fn new(base: Option<usize>, parts: Parts) -> Result<Self> {
         let types = Types::read(&parts)?;
         let reachable = reach(&parts);
+        let loose = parts
+            .keys()
+            .filter(|path| !reachable.contains(*path))
+            .cloned()
+            .collect();
         let notes_master = relations(&parts, PRESENTATION)?
             .into_iter()
             .find(|rel| role(&rel.kind) == "notesMaster")
@@ -341,7 +376,7 @@ impl<'a> Package<'a> {
             away: super::Places::new(),
             masters: vec![],
             styles: HashMap::new(),
-            reachable,
+            loose,
             slide: None,
             lost: vec![],
             moved: HashSet::new(),
@@ -654,11 +689,13 @@ impl<'a> Package<'a> {
         super::comments::fit(&mut self, remarks)?;
 
         let reachable = reach(&self.parts);
-        let before = std::mem::take(&mut self.reachable);
-        // Parts nothing led to in the opened file stay as they are.
-        let gone: Vec<_> = before
-            .iter()
-            .filter(|part| !reachable.contains(*part))
+        // Parts nothing led to in the opened file stay as they are. Those copied for
+        // an object that was deleted do not.
+        let gone: Vec<_> = self
+            .parts
+            .keys()
+            .filter(|part| !reachable.contains(*part) && !self.loose.contains(*part))
+            .filter(|part| *part != TYPES && !part.ends_with(".rels"))
             .cloned()
             .collect();
         for part in gone {

@@ -641,18 +641,40 @@ impl DeckSession {
                 && fresh.estimate_snapshot_bytes() <= MAX_UNDO_BYTES,
             "design exceeds undo limit"
         );
+        let pages: HashMap<u64, u64> = fresh
+            .slides
+            .iter()
+            .zip(&self.slides)
+            .map(|(slide, old)| (slide.id, old.id))
+            .collect();
+        let mut next_id = self.next_id.max(fresh.next_id);
         for (slide, old) in fresh.slides.iter_mut().zip(&self.slides) {
             slide.id = old.id;
             slide.opened = old.opened;
-            for (el, prev) in slide.elements.iter_mut().zip(&old.elements) {
-                el.id = prev.id;
+            let mut ids = HashMap::with_capacity(slide.elements.len());
+            for (i, el) in slide.elements.iter_mut().enumerate() {
+                let id = old.elements.get(i).map_or(next_id, |prev| prev.id);
+                next_id = next_id.max(id.saturating_add(1));
+                ids.insert(std::mem::replace(&mut el.id, id), id);
+            }
+            // Effects, their triggers and zooms go on to name the same objects,
+            // and zooms the same slides.
+            slide.motion.remap(&ids);
+            for zoom in &mut slide.motion.zooms {
+                if let Some(id) = pages.get(&zoom.destination) {
+                    zoom.destination = *id;
+                }
             }
             slide.paint_order.clone_from(&old.paint_order);
             slide.fit_paint_order();
             slide.resolve_connections();
         }
+        if let Some(parts) = fresh.origin.as_ref().and_then(crate::Deck::parts) {
+            // Links between slides, too.
+            keep::read_links(parts, &mut fresh.slides)?;
+        }
         self.push_undo();
-        self.next_id = self.next_id.max(fresh.next_id);
+        self.next_id = next_id;
         self.slides = fresh.slides;
         self.origin = fresh.origin;
         self.group_origins = fresh.group_origins;

@@ -49,7 +49,19 @@ impl State {
             let room = |size: f32| ((8. - size) / 2.).max(0.);
             let (dx, dy) = (room(b.w), room(b.h));
             let b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
-            !el.kind.is_hidden() && b.contains(x, y)
+            if el.kind.is_hidden() || !b.contains(x, y) {
+                return false;
+            }
+            // What is behind the cut corners of a picture can be reached through them.
+            match &el.kind {
+                ElementKind::Image { effects, .. } if dx == 0. && dy == 0. => {
+                    let (cx, cy) = el.bounds.center();
+                    let x = if el.flip.across { 2. * cx - x } else { x };
+                    let y = if el.flip.down { 2. * cy - y } else { y };
+                    effects.mask.covers(el.bounds, x, y)
+                }
+                _ => true,
+            }
         })?;
         let (x, y) = local(el, x, y);
         Some((el.id, cells::at(el, x, y)))

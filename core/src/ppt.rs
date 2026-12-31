@@ -602,6 +602,7 @@ fn picture_effects(fill: N, theme: &Theme) -> crate::edit::PictureEffects {
         recolor,
         background,
         mask: match pr.child("prstGeom").a("prst") {
+            "" if pr.child("custGeom").is_element() => crate::edit::Mask::Other,
             "" => Default::default(),
             id => crate::edit::Mask::find(id).unwrap_or(crate::edit::Mask::Other),
         },

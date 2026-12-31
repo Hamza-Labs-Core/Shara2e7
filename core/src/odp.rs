@@ -750,14 +750,17 @@ fn page_fill(bg: Background, b: Box2, budget: &mut Budget) -> Option<Fill> {
                     .collect(),
             }
         }
-        Background::Radial { radial, stops } => paint::radial(
-            b,
-            radial.focus.place(),
-            stops
+        Background::Radial { radial, stops } => {
+            let stops = stops
                 .into_iter()
                 .map(|(pos, c)| (pos as f32 / 100000., c))
-                .collect(),
-        ),
+                .collect();
+            let focus = radial.focus.place();
+            match radial.rings {
+                crate::edit::Rings::Circle => paint::radial(b, focus, stops),
+                _ => paint::rings(b, false, focus, stops),
+            }
+        }
         Background::Picture {
             bytes,
             mode,
@@ -1214,6 +1217,15 @@ impl<'a> Styles<'a> {
                 matches!(self.get(n, "fill"), "gradient" | "bitmap")
                     .then(|| self.background(n, parts, None))
                     .flatten()
+                    .map(|mut look| {
+                        // Only circles stay what they are when the shape is turned.
+                        if let Background::Radial { radial, .. } = &mut look
+                            && (transform.kx != 0. || transform.ky != 0.)
+                        {
+                            radial.rings = crate::edit::Rings::Circle;
+                        }
+                        look
+                    })
                     .and_then(|look| page_fill(look, b, budget))
                     .or_else(|| hex(self.get(n, "fill-color")).map(Fill::Solid))
             };

@@ -50,19 +50,16 @@ export global MasterStudio {
     /// "text", "rect", "round", "ellipse", "diamond", "table", "group",
     /// "ungroup", "front", "back", "delete", "undo" and "redo".
     callback action(string);
-    callback write(string);
-    callback write-cell(int, int, string);
-    callback paint(string);
+    /// What was typed, as one step to undo: whether there are new words and the
+    /// words, whether there is a new fill and the fill, and the row (or -1), the
+    /// column and the text of a table cell. False when it is not possible.
+    callback apply(bool, string, bool, string, int, int, string) -> bool;
     /// The background: 0 one colour, 1 linear and 2 radial, where a radial one
     /// begins, and both colours.
     callback backdrop(int, int, string, string);
 }
 
 export component MasterPanel inherits FocusScope {
-    x: 0px;
-    y: 0px;
-    width: parent.width;
-    height: parent.height;
     /// A new chart, or the chosen one.
     callback edit-chart(bool);
     /// The background to apply.
@@ -72,14 +69,22 @@ export component MasterPanel inherits FocusScope {
     private property <int> cell-row: -1;
     private property <int> cell-column;
     private property <string> cell-text;
-    /// Apply what was typed and not entered, before the choice changes.
-    function commit() {
-        if MasterStudio.writable && words.text != MasterStudio.words { MasterStudio.write(words.text); }
-        else if MasterStudio.writable && fill.text != MasterStudio.fill { MasterStudio.paint(fill.text); }
-        else if root.cell-row >= 0 { MasterStudio.write-cell(root.cell-row, root.cell-column, root.cell-text); }
+    /// Apply all that was typed and not entered, before the choice changes.
+    /// What is not possible stays in its field, and the answer is false.
+    function commit() -> bool {
+        let row = root.cell-row;
+        let writes = MasterStudio.writable && words.text != MasterStudio.words;
+        let paints = MasterStudio.writable && fill.text != MasterStudio.fill;
         root.cell-row = -1;
+        if !writes && !paints && row < 0 { return true; }
+        if !MasterStudio.apply(writes, words.text, paints, fill.text, row, root.cell-column, root.cell-text) { return false; }
+        words.text = MasterStudio.words;
+        fill.text = MasterStudio.fill;
+        return true;
     }
-    function act(what: string) { root.commit(); MasterStudio.action(what); }
+    function act(what: string) {
+        if root.commit() { MasterStudio.action(what); }
+    }
     private property <int> wanted: MasterStudio.focus-canvas;
     /// Letters have an undo of their own.
     private property <bool> typing: words.has-focus || fill.has-focus || root.cell-row >= 0;
@@ -127,7 +132,7 @@ export component MasterPanel inherits FocusScope {
                 StudioTool { icon: "M10 4 A7 6 0 1 0 10 16 A7 6 0 1 0 10 4 Z"; name: Tokens.rtl ? "إدراج شكل بيضاوي" : "Insert ellipse"; trigger => { root.act("ellipse"); } }
                 StudioTool { icon: "M10 3 L17 10 L10 17 L3 10 Z"; name: Tokens.rtl ? "إدراج معيّن" : "Insert diamond"; trigger => { root.act("diamond"); } }
                 StudioTool { icon: "M3 4 H17 V16 H3 Z M3 8 H17 M3 12 H17 M10 4 V16"; name: Tokens.rtl ? "إدراج جدول" : "Insert table"; trigger => { root.act("table"); } }
-                StudioTool { icon: SlideIcons.chart.path; name: Tokens.rtl ? "إدراج مخطط بياني" : "Insert chart"; trigger => { root.commit(); root.edit-chart(true); } }
+                StudioTool { icon: SlideIcons.chart.path; name: Tokens.rtl ? "إدراج مخطط بياني" : "Insert chart"; trigger => { if root.commit() { root.edit-chart(true); } } }
                 Rectangle { width: 1px; height: 14px; background: Studio.line; }
                 StudioTool { icon: SlideIcons.group.path; enabled: MasterStudio.can-group; name: Tokens.rtl ? "تجميع" : "Group"; trigger => { root.act("group"); } }
                 StudioTool { icon: SlideIcons.ungroup.path; enabled: MasterStudio.can-ungroup; name: Tokens.rtl ? "فك التجميع" : "Ungroup"; trigger => { root.act("ungroup"); } }
@@ -352,6 +357,7 @@ export component MasterPanel inherits FocusScope {
                     if MasterStudio.writable: StudioLabel { label: Tokens.rtl ? "النص" : "Text"; }
                     words := StudioField {
                         visible: MasterStudio.writable;
+                        enabled: MasterStudio.writable;
                         height: MasterStudio.writable ? 28px : 0px;
                         name: Tokens.rtl ? "نص العنصر" : "Object text";
                         text: MasterStudio.words;
@@ -362,6 +368,7 @@ export component MasterPanel inherits FocusScope {
                     if MasterStudio.writable: StudioLabel { label: Tokens.rtl ? "لون التعبئة (RRGGBB)" : "Fill color (RRGGBB)"; }
                     fill := StudioField {
                         visible: MasterStudio.writable;
+                        enabled: MasterStudio.writable;
                         height: MasterStudio.writable ? 28px : 0px;
                         name: Tokens.rtl ? "لون التعبئة" : "Fill color";
                         text: MasterStudio.fill;
@@ -373,7 +380,7 @@ export component MasterPanel inherits FocusScope {
                     if MasterStudio.chart: StudioButton {
                         width: 240px;
                         name: Tokens.rtl ? "تعديل بيانات المخطط" : "Edit Chart Data";
-                        trigger => { root.commit(); root.edit-chart(false); }
+                        trigger => { if root.commit() { root.edit-chart(false); } }
                     }
                     if MasterStudio.cells.length > 0: StudioLabel { label: Tokens.rtl ? "خلايا الجدول" : "Table cells"; }
                     if MasterStudio.cells.length > 0: ScrollView {
@@ -419,7 +426,7 @@ export component MasterPanel inherits FocusScope {
                     overflow: elide;
                     accessible-live-region: polite;
                 }
-                done := StudioButton { primary: true; name: Tokens.rtl ? "تم" : "Done"; trigger => { root.commit(); MasterStudio.close(); } }
+                done := StudioButton { primary: true; name: Tokens.rtl ? "تم" : "Done"; trigger => { if root.commit() { MasterStudio.close(); } } }
             }
         }
     }
