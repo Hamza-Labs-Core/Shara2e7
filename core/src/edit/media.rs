@@ -290,6 +290,7 @@ impl DeckSession {
     ) -> Result<u64> {
         clip.validate()?;
         clip.bytes = self.shared(clip.bytes);
+        clip.captions = clip.captions.map(|track| self.shared_track(track));
         ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "clip name");
         ensure!(
             unique_media_bytes(
@@ -310,6 +311,15 @@ impl DeckSession {
         })
     }
 
+    /// The track with the bytes that the deck has already, if they are the same.
+    fn shared_track(&self, mut track: Arc<Captions>) -> Arc<Captions> {
+        let vtt = self.shared(track.vtt.clone());
+        if !Arc::ptr_eq(&vtt, &track.vtt) {
+            Arc::make_mut(&mut track).vtt = vtt;
+        }
+        track
+    }
+
     pub fn set_playback(
         &mut self,
         index: usize,
@@ -322,7 +332,7 @@ impl DeckSession {
             .and_then(|s| s.element(id))
             .and_then(|el| el.clip.as_ref())
             .context("select media")?;
-        let next = Clip {
+        let mut next = Clip {
             play,
             captions,
             ..(**old).clone()
@@ -331,11 +341,13 @@ impl DeckSession {
         if old.as_ref() == &next {
             return Ok(());
         }
-        if let Some(track) = &next.captions {
-            ensure!(
-                self.media_bytes_with(&track.vtt) <= MAX_DECK_MEDIA_BYTES,
-                "caption limit"
-            );
+        if let Some(track) = next.captions.take() {
+            let track = self.shared_track(track);
+            // The old track makes room for this one.
+            let gone = |i: usize| (i == index).then_some(Gone::Captions(id));
+            let (_, media) = self.bytes_after(gone, &track.vtt);
+            ensure!(media <= MAX_DECK_MEDIA_BYTES, "caption limit");
+            next.captions = Some(track);
         }
         self.push_undo();
         self.slides[index].element_mut(id)?.clip = Some(Arc::new(next));

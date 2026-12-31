@@ -22,7 +22,8 @@ pub struct OdpRewrites<'a> {
     /// Whether a clip in the package is still on a page. A flat file has no place for it.
     pub media: bool,
     /// How many objects of the designs are not whole in the file, as
-    /// [`odp_design_losses`](super::odp_design_losses) counts them.
+    /// [`odp_design_losses`](super::odp_design_losses) counts them, if the save writes the
+    /// designs again.
     pub designs: usize,
 }
 
@@ -40,8 +41,13 @@ pub fn odp_rewrites<'a>(
     let objects = crate::odp::page_objects(&parts)?;
     let file = File::new(source, &parts, format);
     let places = by_id(baseline);
+    let redesigned = super::designs::wanted(deck, Some((&parts, baseline)));
     let mut found = OdpRewrites {
-        designs: super::odp_design_losses(deck),
+        designs: if redesigned {
+            super::odp_design_losses(deck)
+        } else {
+            0
+        },
         ..Default::default()
     };
     for slide in deck.slides() {
@@ -49,7 +55,7 @@ pub fn odp_rewrites<'a>(
             .get(&slide.id)
             .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)))
             .map(|(before, page, objects)| {
-                let exact = !deck.designs_edited;
+                let exact = !redesigned;
                 Original::new(&file, before, page, &objects.children, slide, exact)
             });
         let Some(original) = original else {
@@ -59,7 +65,7 @@ pub fn odp_rewrites<'a>(
         found.embedded |= original.loses_embedded(slide);
         found.rasterized |= original.loses_drawing(slide);
         found.media |= original.has_clips(slide);
-        let own_master = original.changes_master(slide) || deck.designs_edited;
+        let own_master = original.changes_master(slide) || redesigned;
         let elements = slide.elements.iter().enumerate();
         found.elements.extend(
             elements

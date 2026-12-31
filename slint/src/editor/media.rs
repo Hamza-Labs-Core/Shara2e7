@@ -13,6 +13,29 @@ use std::{
 mod decoder;
 mod form;
 
+/// What goes on of a clip when a part of it stopped before the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    Nothing,
+    WithoutPicture,
+    WithoutSound,
+}
+
+impl Rest {
+    /// `lost` is what stopped now. Something else can have stopped long before.
+    fn of(clip: &Clip, stream: Option<&decoder::Stream>, lost: decoder::Missing) -> Self {
+        let pictures = stream.is_some_and(|stream| stream.pictures());
+        let sounds = stream.is_some_and(|stream| stream.sounds());
+        if clip.audio() || !(pictures || sounds || clip.captions.is_some()) {
+            Self::Nothing
+        } else if lost.picture || !pictures {
+            Self::WithoutPicture
+        } else {
+            Self::WithoutSound
+        }
+    }
+}
+
 struct Player {
     id: u64,
     slide: usize,
@@ -120,24 +143,22 @@ impl Player {
     }
     /// Say what stopped before the clip did, and stop too when nothing is left of it.
     fn stopped(&mut self, lost: decoder::Missing) {
-        let sounds = self.stream.as_ref().is_some_and(|stream| stream.sounds());
-        let captions = self.clip.captions.is_some();
-        if self.clip.audio() || (lost.picture && !sounds && !captions) {
-            self.pause();
-            self.say(
-                "Playback stopped. This clip can't be decoded here.",
-                "توقف التشغيل. لا يمكن فك ترميز هذا المقطع هنا.",
-            );
-        } else if lost.picture {
-            self.say(
+        match Rest::of(&self.clip, self.stream.as_ref(), lost) {
+            Rest::Nothing => {
+                self.pause();
+                self.say(
+                    "Playback stopped. This clip can't be decoded here.",
+                    "توقف التشغيل. لا يمكن فك ترميز هذا المقطع هنا.",
+                );
+            }
+            Rest::WithoutPicture => self.say(
                 "The video stopped. It can't be decoded here.",
                 "توقف الفيديو. لا يمكن فك ترميزه هنا.",
-            );
-        } else {
-            self.say(
+            ),
+            Rest::WithoutSound => self.say(
                 "Playing without sound. It can't be decoded here.",
                 "التشغيل من دون صوت. لا يمكن فك ترميزه هنا.",
-            );
+            ),
         }
     }
     fn position(&mut self) {

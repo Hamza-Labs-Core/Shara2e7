@@ -337,12 +337,10 @@ impl Source {
         }
         // This app plays that kind itself. Another program is for one it can't read, or
         // when it finds no loudspeaker.
-        if clip.extension == "wav" {
-            stream.voice = Voice::speak(clip, at, volume).ok();
-        }
-        if stream.voice.is_none() {
+        let native = || Voice::speak(clip, at, volume);
+        let program = || {
             let filter = audio_filter(p, at, range.end, volume);
-            let sound = command("ffplay", clip)
+            let player = command("ffplay", clip)
                 .args([
                     "-nostats",
                     "-nodisp",
@@ -355,18 +353,30 @@ impl Source {
                     "-af",
                     &filter,
                 ])
-                .arg(held.path()?)
+                .arg(held.path().ok()?)
                 .spawn();
-            if let Ok(sound) = sound {
-                stream.sound = Some(Job(sound));
-            } else {
-                without(clip, ClipStep::Sound);
-                // A sound nobody hears is no playback.
-                ensure!(!clip.audio(), "no local player");
-                stream.missing.sound = true;
-            }
+            player.ok().map(Job)
+        };
+        (stream.voice, stream.sound) = sound(clip.extension == "wav", native, program);
+        if !stream.sounds() {
+            without(clip, ClipStep::Sound);
+            // A sound nobody hears is no playback.
+            ensure!(!clip.audio(), "no local player");
+            stream.missing.sound = true;
         }
         Ok(stream)
+    }
+}
+
+/// The voice of this app for a clip that it can read, and else another program.
+fn sound<V, J>(
+    readable: bool,
+    native: impl FnOnce() -> Result<V>,
+    program: impl FnOnce() -> Option<J>,
+) -> (Option<V>, Option<J>) {
+    match readable.then(native) {
+        Some(Ok(voice)) => (Some(voice), None),
+        _ => (None, program()),
     }
 }
 fn seconds(ms: u32) -> String {
@@ -458,8 +468,9 @@ impl Stream {
         })
     }
 
-    /// What stopped by itself since the last time, long before the end. A damaged file
-    /// does that to a program that is there. A film whose sound is shorter is no such one.
+    /// What stopped by itself since the last time, with an error or long before the end. A
+    /// damaged file does that to a program that is there. A film whose sound is shorter is no
+    /// such one.
     pub fn lost(&mut self, elapsed: u32) -> Missing {
         let ended = |job: &mut Option<Job>| {
             let status = job.as_mut()?.0.try_wait().ok()??;
@@ -470,12 +481,11 @@ impl Stream {
         if self.dry
             && let Some(good) = ended(&mut self.picture)
         {
-            let early = self.frame.saturating_add(20).saturating_mul(50) < self.length;
-            lost.picture = self.frame == 0 || (!good && early);
+            lost.picture = self.frame == 0 || !good;
         }
         if let Some(good) = ended(&mut self.sound) {
             let early = elapsed.saturating_add(1000) < self.length;
-            lost.sound = early && (!good || self.only_sound || elapsed < 1000);
+            lost.sound = !good || (early && (self.only_sound || elapsed < 1000));
         }
         if lost != Missing::default() {
             let (kind, step) = (self.kind, ClipStep::Stopped);
@@ -484,6 +494,11 @@ impl Stream {
         self.missing.picture |= lost.picture;
         self.missing.sound |= lost.sound;
         lost
+    }
+
+    /// Whether there are still pictures to come.
+    pub fn pictures(&self) -> bool {
+        self.animation.is_some() || self.picture.is_some()
     }
 
     /// Whether anybody still hears it.

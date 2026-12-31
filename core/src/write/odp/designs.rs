@@ -13,15 +13,74 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Export {
     pub(super) pages: Vec<String>,
     pub(super) styles: Option<String>,
-    /// How many objects are not whole.
-    lost: usize,
 }
 
-/// How many objects of the designs an OpenDocument file can't keep whole. It still shows
+/// Whether a save writes the designs of the presentation. The file that it was opened from
+/// already has them, until they are edited or a slide gets another one of them.
+pub(super) fn wanted(deck: &DeckSession, original: Option<(&Parts, &[EditableSlide])>) -> bool {
+    if deck.designs_edited {
+        return true;
+    }
+    let design = |slide: &EditableSlide| {
+        let layout = slide.layout.get()?;
+        Some((layout.deck.key(), layout.path.clone()))
+    };
+    let Some((parts, baseline)) = original else {
+        return deck.slides().iter().any(|slide| design(slide).is_some());
+    };
+    // Without designs of this app, the slides are all there is to such a file.
+    if !keep::design::saved(parts) {
+        return false;
+    }
+    let before: HashMap<_, _> = baseline.iter().map(|s| (s.id, design(s))).collect();
+    deck.slides().iter().any(|slide| {
+        let now = design(slide);
+        now.is_some() && before.get(&slide.id) != Some(&now)
+    })
+}
+
+/// How many objects of the designs a new OpenDocument file can't keep whole. It still shows
 /// one that leads to something that has no place in it, such as the sheet of another file,
 /// but leaves out lines that join two shapes.
 pub fn odp_design_losses(deck: &DeckSession) -> usize {
-    export(deck, &mut Writer::default()).map_or(0, |designs| designs.lost)
+    if !wanted(deck, None) {
+        return 0;
+    }
+    // Designs that can't be read are left out of the file.
+    count_losses(deck).unwrap_or(1)
+}
+
+/// The same as [`export`] finds, without drawing anything.
+fn count_losses(deck: &DeckSession) -> Result<usize> {
+    let parts = assemble(deck)?;
+    let mut lost = 0;
+    for layer in keep::design::list(&parts)? {
+        let doc = keep::parse(&parts, &layer.path)?;
+        lost += keep::design::unlisted(doc.root_element());
+        let mut seen = HashSet::new();
+        for object in layer.objects.iter().filter(|object| seen.insert(object.id)) {
+            let Some(n) = keep::design::object(doc.root_element(), object.id) else {
+                continue;
+            };
+            let whole = if keep::design::carried(n) {
+                keep::design::detach(&parts, &layer.path, object.id, false).is_ok()
+            } else {
+                object.kind != "logo" || logo(&parts, &layer.path, n)?.is_some()
+            };
+            lost += usize::from(!whole);
+        }
+    }
+    Ok(lost)
+}
+
+/// The picture of a logo. None for one on the web, or of a kind that no part can be.
+fn logo<'a>(
+    parts: &'a Parts,
+    path: &str,
+    n: crate::N,
+) -> Result<Option<(crate::edit::ImageFormat, &'a std::sync::Arc<[u8]>)>> {
+    let image = keep::design::image(parts, path, n.find("blip").a("embed"))?;
+    Ok(image.and_then(|bytes| Some((crate::edit::ImageFormat::of(bytes)?, bytes))))
 }
 
 /// A group or frame as ODF draws it, and the part of the package it has whole.
@@ -47,9 +106,10 @@ fn outline(own: &mut Writer, rect: &str) -> String {
 }
 
 /// A group or frame of a design, whole if that can be, and else at least as a drawing.
+/// `sheet` has the parts of the presentation with one slide, to draw it on.
 fn carry(
     own: &mut Writer,
-    parts: &Parts,
+    (parts, sheet): (&Parts, &Parts),
     (layer, layout): (&str, &str),
     object: &keep::design::DesignObject,
     rect: &str,
@@ -57,19 +117,17 @@ fn carry(
 ) -> Carried {
     let packed = keep::design::detach(parts, layer, object.id, false);
     let whole = packed.is_ok();
-    let drawn = packed
-        .or_else(|_| keep::design::detach(parts, layer, object.id, true))
-        .and_then(|bytes| Ok((draw(own, parts, layout, &bytes, count)?, bytes)));
-    let (mut inside, source) = match drawn {
-        Ok((inside, bytes)) if whole => {
+    let packed = packed.or_else(|_| keep::design::detach(parts, layer, object.id, true));
+    let mut inside = String::new();
+    let mut source = None;
+    if let Ok(bytes) = packed {
+        inside = draw(own, sheet, layout, &bytes, count).unwrap_or_default();
+        if whole {
             let kind = ("zip", "application/zip");
             let name = format!("design{count}");
-            let source = own.store.add(SOURCE_FOLDER, &name, kind, &bytes.into());
-            (inside, Some(source))
+            source = Some(own.store.add(SOURCE_FOLDER, &name, kind, &bytes.into()));
         }
-        Ok((inside, _)) => (inside, None),
-        Err(_) => (String::new(), None),
-    };
+    }
     if inside.is_empty() {
         inside = outline(own, rect);
     }
@@ -88,12 +146,12 @@ fn carry(
 /// in the same part as the page, so they do not go with those of the slides.
 fn draw(
     writer: &mut Writer,
-    parts: &Parts,
+    sheet: &Parts,
     layout: &str,
     bytes: &[u8],
     count: usize,
 ) -> Result<String> {
-    let deck = crate::from_parts(keep::design::on_page(parts, layout, bytes)?)?;
+    let deck = crate::from_parts(keep::design::on_page(sheet, layout, bytes)?)?;
     let crate::DeckSource::Pptx(package) = &deck.inner.source else {
         anyhow::bail!("not a PowerPoint package");
     };
@@ -114,11 +172,10 @@ fn draw(
     Ok(drawing)
 }
 
+/// The designs of a presentation as master pages, for a save that [`wanted`] them.
 pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> {
-    if !deck.designs_edited {
-        return Ok(Export::default());
-    }
     let parts = assemble(deck)?;
+    let sheet = keep::design::single(&parts)?;
     let designs = keep::design::list(&parts)?;
     let mut masters = String::new();
     let mut layouts = String::new();
@@ -201,7 +258,7 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
                     let count = carried.len();
                     let object = carried.entry(place.clone()).or_insert_with(|| {
                         let paths = (layer.path.as_str(), d.path.as_str());
-                        carry(&mut own, &parts, paths, obj, &rect, count)
+                        carry(&mut own, (&parts, &sheet), paths, obj, &rect, count)
                     });
                     masters.push_str(&object.drawing);
                     let Some(source) = &object.source else {
@@ -230,12 +287,8 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
                         )?;
                     }
                     "logo" => {
-                        let rid = node.context("missing picture")?.find("blip").a("embed");
-                        let image = keep::design::image(&parts, &layer.path, rid)?;
-                        let Some((format, bytes)) = image
-                            .and_then(|bytes| Some((crate::edit::ImageFormat::of(bytes)?, bytes)))
-                        else {
-                            // A picture on the web, or of a kind that no part can be.
+                        let node = node.context("missing picture")?;
+                        let Some((format, bytes)) = logo(&parts, &layer.path, node)? else {
                             let place_only = outline(&mut own, &rect);
                             masters.push_str(&only_drawn(&obj.name, &place_only));
                             lost.insert(place);
@@ -335,6 +388,5 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
     Ok(Export {
         pages,
         styles: Some(xml),
-        lost,
     })
 }

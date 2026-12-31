@@ -3,7 +3,7 @@
 use super::*;
 use crate::write::{build_layout_xml, build_master_xml, px_to_emu};
 mod frames;
-pub(crate) use frames::{carried, detach, on_page};
+pub(crate) use frames::{carried, detach, on_page, single};
 
 /// The shapes the design editor makes, by their names in the file.
 const DRAWN: [&str; 4] = ["rect", "ellipse", "roundRect", "triangle"];
@@ -796,13 +796,23 @@ pub(crate) fn image<'a>(parts: &'a Parts, path: &str, rid: &str) -> Result<Optio
         .and_then(|p| parts.get(&p)))
 }
 
+/// The namespace of what this app adds to the designs of an OpenDocument file.
+const NS_DESIGN: &str = "urn:shara2e7:design:1";
+
+/// What an element of such a file says in this namespace, or nothing.
+fn own<'a>(n: N<'a>, name: &str) -> &'a str {
+    n.attribute((NS_DESIGN, name)).unwrap_or("")
+}
+
 /// Whether an OpenDocument file has the designs of this app.
 pub(crate) fn saved(odp: &Parts) -> bool {
     odp.get("styles.xml")
         .and_then(|styles| std::str::from_utf8(styles).ok())
-        .is_some_and(|styles| styles.contains("urn:shara2e7:design:1"))
+        .is_some_and(|styles| styles.contains(NS_DESIGN))
 }
 
+/// Put the designs of an OpenDocument file into a presentation. It is an error if one of
+/// them, or an object of one, is not whole: the slides then show what the file has drawn.
 pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
     let mut left = frames::Allowance::beside(parts);
     let doc = parse(odp, "styles.xml")?;
@@ -814,14 +824,15 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
         .next()
         .context("missing default")?;
     let mut count = 0;
-    for page in doc.descendants().filter(|n| {
-        n.tag() == "master-page" && n.attribute(("urn:shara2e7:design:1", "group")).is_some()
-    }) {
+    for page in doc
+        .descendants()
+        .filter(|n| n.tag() == "master-page" && n.attribute((NS_DESIGN, "group")).is_some())
+    {
         ensure!(layouts.len() < 512, "layout limit");
-        let group = page.a("group");
+        let group = own(page, "group");
         let first = !parents.contains_key(group);
         let master = if first {
-            let path = add(parts, &mut types, PRESENTATION, None, page.a("parent"))?;
+            let path = add(parts, &mut types, PRESENTATION, None, own(page, "parent"))?;
             parents.insert(group, path.clone());
             path
         } else {
@@ -841,8 +852,8 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             add(parts, &mut types, &master, None, page.a("display-name"))?
         };
         for (path, key) in [(&master, "paper"), (&layout, "back")] {
-            if !page.a(key).is_empty() {
-                let fill = paint(page.a(key))?;
+            if !own(page, key).is_empty() {
+                let fill = paint(own(page, key))?;
                 change(parts, path, |p, r| {
                     let c = r.child("cSld");
                     if !c.child("bg").is_element() {
@@ -858,34 +869,44 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
         }
         for node in page.children().filter(|n| n.is_element()) {
             // Without this object the design would not look the same.
-            ensure!(node.a("drawn") != "only", "a design object is only drawn");
-            let path = match node.a("owner") {
+            ensure!(
+                own(node, "drawn") != "only",
+                "a design object is only drawn"
+            );
+            let source = |n: N| n.has_tag_name((NS_DESIGN, "design-source"));
+            // The object itself comes right after this drawing of it.
+            if node.tag() == "g" && node.next_sibling_element().is_some_and(source) {
+                continue;
+            }
+            let path = match own(node, "owner") {
                 "master" if !first => continue,
                 "master" => &master,
                 "layout" => &layout,
-                _ => continue,
+                // An object of the master that the first of its layouts has.
+                "" if !first && source(node) && node.a("href").is_empty() => continue,
+                _ => anyhow::bail!("damaged design object"),
             };
             count += 1;
             ensure!(count <= 4096, "design object limit");
-            if node.tag() == "design-source" {
+            if source(node) {
                 let bytes = odp.get(node.a("href")).context("missing design object")?;
                 frames::graft(parts, &mut types, path, bytes, &mut left)?;
                 continue;
             }
-            let kind = node.a("kind");
+            let kind = own(node, "kind");
             let obj = DesignObject {
                 id: 0,
                 kind: kind.into(),
                 name: node.a("name").into(),
                 bounds: ["x", "y", "width", "height"].map(|k| crate::odp::dim(node.a(k))),
-                color: if node.a("rgb").is_empty() {
+                color: if own(node, "rgb").is_empty() {
                     "1C2026"
                 } else {
-                    node.a("rgb")
+                    own(node, "rgb")
                 }
                 .into(),
-                points: node.a("points").parse()?,
-                rtl: node.yes("rtl"),
+                points: own(node, "points").parse()?,
+                rtl: own(node, "rtl") == "true",
             };
             let logo = if kind == "logo" {
                 let bytes = odp

@@ -3528,6 +3528,22 @@ impl DeckSession {
             .unwrap_or(bytes)
     }
 
+    /// The bytes of the pictures, and of all media, once an edit has put `new` where `gone`
+    /// says what leaves the slide with that index. What goes can still be elsewhere.
+    fn bytes_after(&self, gone: impl Fn(usize) -> Option<Gone>, new: &Arc<[u8]>) -> (usize, usize) {
+        let gone = &gone;
+        let slides = || {
+            let slides = self.slides.iter().enumerate();
+            slides.map(move |(i, slide)| (slide, gone(i)))
+        };
+        let pictures = slides().flat_map(|(slide, gone)| slide_pictures_but(slide, gone));
+        let media = slides().flat_map(|(slide, gone)| slide_media_but(slide, gone));
+        (
+            unique_media_bytes(pictures.chain([new])),
+            unique_media_bytes(media.chain([new])),
+        )
+    }
+
     /// The media of the deck with one more use of `bytes`. A clip used
     /// again is stored once.
     fn media_bytes_with(&self, bytes: &Arc<[u8]>) -> usize {
@@ -3704,19 +3720,31 @@ fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
     slide_pictures_but(slide, None)
 }
 
-/// Those pictures without the one that the element `gone` is.
+/// What an edit takes from a slide to put something else there.
+#[derive(Clone, Copy, PartialEq)]
+enum Gone {
+    /// The picture of the element with this ID.
+    Picture(u64),
+    Background,
+    /// The captions of the clip with this ID.
+    Captions(u64),
+}
+
+/// Those pictures without the one that is `gone`.
 fn slide_pictures_but(
     slide: &EditableSlide,
-    gone: Option<u64>,
+    gone: Option<Gone>,
 ) -> impl Iterator<Item = &Arc<[u8]>> {
     let background = match &slide.background_fill {
-        Some(Background::Picture { bytes, .. }) => Some(bytes),
+        Some(Background::Picture { bytes, .. }) if gone != Some(Gone::Background) => Some(bytes),
         _ => None,
     };
     background
         .into_iter()
         .chain(slide.elements.iter().filter_map(move |el| match &el.kind {
-            ElementKind::Image { bytes, .. } => (gone != Some(el.id)).then_some(bytes),
+            ElementKind::Image { bytes, .. } => {
+                (gone != Some(Gone::Picture(el.id))).then_some(bytes)
+            }
             _ => el.appearance.picture().map(|(bytes, _)| bytes),
         }))
 }
@@ -3725,7 +3753,7 @@ fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
     slide_media_but(slide, None)
 }
 
-fn slide_media_but(slide: &EditableSlide, gone: Option<u64>) -> impl Iterator<Item = &Arc<[u8]>> {
+fn slide_media_but(slide: &EditableSlide, gone: Option<Gone>) -> impl Iterator<Item = &Arc<[u8]>> {
     let recorded = slide
         .recording
         .iter()
@@ -3734,8 +3762,12 @@ fn slide_media_but(slide: &EditableSlide, gone: Option<u64>) -> impl Iterator<It
         slide
             .elements
             .iter()
-            .filter_map(SlideElement::clip)
-            .flat_map(|clip| clip.payloads()),
+            .filter_map(|el| Some((el.id, el.clip()?)))
+            .flat_map(move |(id, clip)| {
+                let captions = clip.captions.as_ref();
+                let captions = captions.filter(|_| gone != Some(Gone::Captions(id)));
+                std::iter::once(&clip.bytes).chain(captions.map(|track| &track.vtt))
+            }),
     )
 }
 

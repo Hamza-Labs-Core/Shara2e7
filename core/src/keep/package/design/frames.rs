@@ -15,12 +15,52 @@ pub(super) fn composed(n: N<'_>) -> bool {
 }
 
 /// Whether an OpenDocument file needs the XML of the object: it is composed, or
-/// a shape the design editor can't draw.
+/// a shape or picture with more to it than the design editor can make.
 pub(crate) fn carried(n: N<'_>) -> bool {
-    composed(n)
-        || n.tag() == "sp"
-            && !ph(n).is_element()
-            && !DRAWN.contains(&n.child("spPr").child("prstGeom").a("prst"))
+    composed(n) || matches!(n.tag(), "sp" | "pic") && !ph(n).is_element() && !plainly(n)
+}
+
+/// Whether the place, the kind and the colour of a shape, or the bytes of a picture, are all
+/// there is to it.
+fn plainly(n: N<'_>) -> bool {
+    let look = n.child("spPr");
+    let xf = look.child("xfrm");
+    let kind = look.child("prstGeom");
+    let upright = ["rot", "flipH", "flipV"]
+        .iter()
+        .all(|key| matches!(xf.a(key), "" | "0" | "false"));
+    if !upright || kind.find("gd").is_element() || n.find("hlinkClick").is_element() {
+        return false;
+    }
+    let mut looks = look.children().filter(Node::is_element);
+    if n.tag() == "pic" {
+        let fill = n.child("blipFill");
+        let blip = fill.child("blip");
+        let mut effects = blip.children().filter(Node::is_element);
+        let all_of_it = |part: N| part.attributes().next().is_none();
+        return kind.a("prst") == "rect"
+            && blip.is_element()
+            && effects.all(|part| part.tag() == "extLst")
+            && fill.child("stretch").is_element()
+            && all_of_it(fill.child("srcRect"))
+            && all_of_it(fill.child("stretch").child("fillRect"))
+            && looks.all(|part| match part.tag() {
+                "xfrm" | "prstGeom" | "noFill" | "extLst" => true,
+                "ln" => part.child("noFill").is_element(),
+                _ => false,
+            });
+    }
+    let color = look.child("solidFill").child("srgbClr");
+    DRAWN.contains(&kind.a("prst"))
+        && color.is_element()
+        && color.first_element_child().is_none()
+        && !n.child("style").is_element()
+        && !n.child("txBody").find("t").is_element()
+        && looks.all(|part| match part.tag() {
+            "xfrm" | "prstGeom" | "solidFill" | "extLst" => true,
+            "ln" => part.child("noFill").is_element(),
+            _ => false,
+        })
 }
 
 pub(super) fn kind<'a>(n: N<'a>) -> &'a str {
@@ -183,18 +223,18 @@ fn artwork<'a>(root: N<'a>) -> N<'a> {
 }
 
 /// The links of a part that can go along with it, and whether that is all it needs. Its XML
-/// names those that it does; what other parts need is not known.
+/// names those that it does, also when no link has that name; what other parts need is not
+/// known.
 fn along(parts: &Parts, path: &str) -> Result<(Vec<Rel>, bool)> {
     let (kept, left): (Vec<_>, Vec<_>) = relations(parts, path)?.into_iter().partition(follows);
-    if left.is_empty() {
-        return Ok((kept, true));
+    let kind = path.rsplit_once('.').map_or("", |(_, kind)| kind);
+    if !["xml", "vml"].iter().any(|k| kind.eq_ignore_ascii_case(k)) {
+        return Ok((kept, left.is_empty()));
     }
-    if ![".xml", ".vml"].iter().any(|kind| path.ends_with(kind)) {
-        return Ok((kept, false));
-    }
-    let doc = parse(parts, path)?;
-    let mut used = doc.descendants().flat_map(rel_ids);
-    let whole = !used.any(|(_, id)| left.iter().any(|rel| rel.id == id));
+    let whole = parse(parts, path).is_ok_and(|doc| {
+        let mut used = doc.descendants().flat_map(rel_ids);
+        used.all(|(_, id)| kept.iter().any(|rel| rel.id == id))
+    });
     Ok((kept, whole))
 }
 
@@ -257,12 +297,12 @@ pub(crate) fn detach(parts: &Parts, path: &str, id: u32, loose: bool) -> Result<
     crate::write::zip_parts(&out, zip::CompressionMethod::Deflated)
 }
 
-/// Bring a part, and all it leads to, under names that are free here.
+/// Bring a part, and all it leads to, under names that are free here. `from` is what
+/// [`detach`] made, and `loose` the same as there.
 fn bring(
     parts: &mut Parts,
     types: &mut Types,
-    from: &Parts,
-    kinds: &Types,
+    (from, kinds, loose): (&Parts, &Types, bool),
     path: &str,
     names: &mut HashMap<String, String>,
 ) -> Result<String> {
@@ -283,10 +323,10 @@ fn bring(
     }
     names.insert(path.to_owned(), to.clone());
     let (mut rels, whole) = along(from, path)?;
-    ensure!(whole, "a part leads outside of a design");
+    ensure!(whole || loose, "a part leads outside of a design");
     for rel in &mut rels {
         if let Some(part) = &rel.part {
-            rel.part = Some(bring(parts, types, from, kinds, part, names)?);
+            rel.part = Some(bring(parts, types, (from, kinds, loose), part, names)?);
         }
     }
     if !rels.is_empty() {
@@ -300,6 +340,8 @@ fn bring(
 pub(super) struct Allowance {
     bytes: usize,
     parts: usize,
+    /// Whether an object can come without something that a part of it needs, to be drawn.
+    loose: bool,
 }
 
 impl Allowance {
@@ -312,6 +354,7 @@ impl Allowance {
                 .total
                 .saturating_sub(held.fold(0, usize::saturating_add)),
             parts: crate::USUAL.entries.saturating_sub(parts.len()),
+            loose: false,
         }
     }
 }
@@ -373,7 +416,8 @@ pub(super) fn graft(
     let mut ids: HashMap<String, String> = HashMap::new();
     for mut rel in relations(&from, FRAME)?.into_iter().filter(follows) {
         if let Some(part) = &rel.part {
-            rel.part = Some(bring(parts, types, &from, &kinds, part, &mut names)?);
+            let from = (&from, &kinds, left.loose);
+            rel.part = Some(bring(parts, types, from, part, &mut names)?);
         }
         let id = format!("rId{}", next_id(&rels));
         ids.insert(std::mem::replace(&mut rel.id, id.clone()), id);
@@ -416,6 +460,37 @@ pub(super) fn graft(
     })
 }
 
+/// The presentation with its first slide alone, for [`on_page`]. Each object is opened on its
+/// own, and the other slides would be read again for every one.
+pub(crate) fn single(parts: &Parts) -> Result<Parts> {
+    let mut sheet = parts.clone();
+    let mut kept = None;
+    let mut gone = HashSet::new();
+    change(&mut sheet, PRESENTATION, |patch, root| {
+        let all = root.child("sldIdLst").children();
+        for page in all.filter(|n| n.tag() == "sldId") {
+            let id = page.attribute((NS_R, "id")).unwrap_or("").to_owned();
+            if kept.is_none() {
+                kept = Some(id);
+            } else {
+                patch.remove(page);
+                gone.insert(id);
+            }
+        }
+        // These name the other slides.
+        for list in ["custShowLst", "extLst"].map(|name| root.child(name)) {
+            if list.is_element() {
+                patch.remove(list);
+            }
+        }
+        Ok(())
+    })?;
+    let mut rels = relations(&sheet, PRESENTATION)?;
+    rels.retain(|rel| Some(&rel.id) == kept.as_ref() || !gone.contains(&rel.id));
+    save_rels(&mut sheet, PRESENTATION, &rels);
+    Ok(sheet)
+}
+
 /// The presentation with only this object on its first slide, to see what the
 /// object is made of. `layout` gives it its theme.
 pub(crate) fn on_page(parts: &Parts, layout: &str, bytes: &[u8]) -> Result<Parts> {
@@ -434,6 +509,7 @@ pub(crate) fn on_page(parts: &Parts, layout: &str, bytes: &[u8]) -> Result<Parts
     let mut left = Allowance {
         bytes: 32 * crate::MIB,
         parts: 2 * MAX_FRAME_PARTS + 2,
+        loose: true,
     };
     graft(&mut sheet, &mut types, &page, bytes, &mut left)?;
     sheet.insert(TYPES.into(), types.xml().into_bytes().into());

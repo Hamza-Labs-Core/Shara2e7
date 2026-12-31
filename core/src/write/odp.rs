@@ -42,9 +42,41 @@ struct Store {
     parts: Parts,
     entries: String,
     known: std::collections::HashMap<(&'static str, String, crate::edit::Print), Vec<String>>,
+    /// Pictures and clips of the file that is written over, by path.
+    old: Parts,
+    /// The ones of those that new objects use as well, with their media types.
+    reused: std::collections::BTreeMap<String, String>,
 }
 
 impl Store {
+    /// Know the pictures and clips of the file that is written over. All of its parts stay,
+    /// so an object that is written again can lead to the same one.
+    fn reuse(&mut self, parts: &Parts) {
+        let mut old: Vec<_> = parts.iter().collect();
+        old.sort_unstable_by_key(|(path, _)| *path);
+        for (path, bytes) in old {
+            let Some((folder, ending)) = ["Pictures", "Media"].iter().find_map(|folder| {
+                let name = path.strip_prefix(folder)?.strip_prefix('/')?;
+                Some((*folder, name.rsplit_once('.')?.1))
+            }) else {
+                continue;
+            };
+            // Any other name would have to be written in another way in a link.
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+            if !path.chars().all(plain) {
+                continue;
+            }
+            // This is the extension that a new part with these bytes would have.
+            let extension = match crate::edit::ImageFormat::of(bytes) {
+                Some(format) if folder == "Pictures" => format.extension().to_owned(),
+                _ => ending.to_ascii_lowercase(),
+            };
+            let key = (folder, extension, crate::edit::fingerprint(bytes));
+            self.known.entry(key).or_default().push(path.clone());
+            self.old.insert(path.clone(), bytes.clone());
+        }
+    }
+
     /// The path of a part with these bytes. What is there already in the same folder and
     /// with the same extension is not stored again, whoever used it first.
     fn add(
@@ -59,10 +91,14 @@ impl Store {
             .known
             .entry((folder, extension.to_owned(), print))
             .or_default();
-        let same = known
-            .iter()
-            .find(|path| self.parts.get(*path).is_some_and(|part| part == bytes));
+        let same = known.iter().find(|path| {
+            let part = self.parts.get(*path).or_else(|| self.old.get(*path));
+            part.is_some_and(|part| part == bytes)
+        });
         if let Some(path) = same {
+            if self.old.contains_key(path) {
+                self.reused.insert(path.clone(), kind.to_owned());
+            }
             return path.clone();
         }
         let path = format!("{folder}/{name}.{extension}");
@@ -82,8 +118,11 @@ struct Writer {
     index: usize,
     styles: String,
     resources: String,
-    // All slides in a session keep their image Arcs alive throughout export.
-    background_images: std::collections::HashMap<(*const u8, crate::edit::PictureMode), String>,
+    /// The names of the background pictures so far, by what they are of.
+    background_images: std::collections::HashMap<
+        (crate::edit::Print, crate::edit::PictureMode),
+        Vec<(std::sync::Arc<[u8]>, String)>,
+    >,
     prefix: String,
     names: std::collections::HashMap<String, String>,
     store: Store,
@@ -154,10 +193,13 @@ impl Writer {
                 opacity,
                 mode,
             }) => {
-                let key = (bytes.as_ptr(), *mode);
-                let name = if let Some(existing) = self.background_images.get(&key) {
+                let key = (crate::edit::fingerprint(bytes), *mode);
+                let known = self.background_images.get(&key);
+                let known = known.and_then(|all| all.iter().find(|(other, _)| other == bytes));
+                let name = if let Some((_, existing)) = known {
                     existing.clone()
                 } else {
+                    let whole = bytes.clone();
                     let (format, bytes) = if let PictureMode::Fill([l, t, r, b]) = *mode {
                         let img = format.decode(bytes)?;
                         let edge = |v: i32, size: u32| {
@@ -185,7 +227,8 @@ impl Writer {
                         self.resources,
                         r#"<draw:fill-image {NS} draw:name="{name}" xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
                     )?;
-                    self.background_images.insert(key, name.clone());
+                    let known = self.background_images.entry(key).or_default();
+                    known.push((whole, name.clone()));
                     name
                 };
                 let repeat = if *mode == PictureMode::Tile {
@@ -791,12 +834,32 @@ pub fn write_fodp_bytes(
 }
 
 /// Serialize a [`DeckSession`] into `.odp`, `.otp`, or `.fodp`.
+///
+/// A new file gets the designs of a PowerPoint presentation. Over the original, they are
+/// only written again when they were edited, or when a slide has another one now.
 pub fn write_odp_format_bytes(
     deck: &DeckSession,
     format: OdpFormat,
     original: Option<(&[u8], &[EditableSlide])>,
 ) -> Result<Vec<u8>> {
     ensure!(!deck.slides().is_empty(), "cannot export empty deck");
+    let saved = save(deck, format, original, true);
+    if saved.is_ok() || original.is_some() || deck.designs_edited || !designs::wanted(deck, None) {
+        return saved;
+    }
+    // Nobody edited these designs, and the slides are whole without them.
+    let plain = save(deck, format, original, false)?;
+    crate::diagnostics::Event::DesignObjects { whole: 0, lost: 1 }.record();
+    Ok(plain)
+}
+
+/// `with_designs` is false for a file without the designs, whatever they are.
+fn save(
+    deck: &DeckSession,
+    format: OdpFormat,
+    original: Option<(&[u8], &[EditableSlide])>,
+    with_designs: bool,
+) -> Result<Vec<u8>> {
     let mime = match format {
         OdpFormat::Presentation | OdpFormat::FlatXml => MIME_ODP,
         OdpFormat::Template => MIME_OTP,
@@ -872,14 +935,21 @@ pub fn write_odp_format_bytes(
             break;
         }
     }
-    let designs = designs::export(deck, &mut writer)?;
+    writer.store.reuse(&parts);
+    let before = original.map(|(_, slides)| (&parts, slides));
+    let redesigned = with_designs && designs::wanted(deck, before);
+    let designs = if redesigned {
+        designs::export(deck, &mut writer)?
+    } else {
+        designs::Export::default()
+    };
     let file = pages::File::new(source, &parts, format);
     let places = pages::by_id(baseline);
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
         let name = places
             .get(&slide.id)
-            .filter(|_| !deck.designs_edited)
+            .filter(|_| !redesigned)
             .and_then(|&i| pages.get(i))
             .and_then(|p| attr(*p, "name"))
             .map_or_else(|| format!("Slide {}", index + 1), str::to_owned);
@@ -894,7 +964,7 @@ pub fn write_odp_format_bytes(
             .get(&slide.id)
             .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)));
         let old = was
-            .filter(|_| !deck.designs_edited)
+            .filter(|_| !redesigned)
             .map(|(before, page, _)| (before, page));
         let original = was.map(|(before, page, objects)| {
             pages::Original::new(&file, before, page, &objects.children, slide, old.is_some())
@@ -1056,6 +1126,7 @@ pub fn write_odp_format_bytes(
     let manifest = source_part(&parts, "META-INF/manifest.xml")?;
     let mut extra = String::new();
     let mut manifest_ns = String::new();
+    let mut reused = writer.store.reused;
     if !manifest.is_empty() {
         let doc = Document::parse(manifest)?;
         for ns in doc.root_element().namespaces() {
@@ -1071,8 +1142,19 @@ pub fn write_odp_format_bytes(
                 && !(designs.styles.is_some() && path.is_some_and(|path| path.starts_with(SOURCES)))
             {
                 extra.push_str(&manifest[node.range()]);
+                // One entry is enough for a part that new objects lead to as well.
+                if let Some(path) = path {
+                    reused.remove(path);
+                }
             }
         }
+    }
+    for (path, kind) in &reused {
+        write!(
+            extra,
+            r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{}"/>"#,
+            escape(kind)
+        )?;
     }
     let manifest = format!(
         r#"<manifest:manifest{manifest_ns} xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{extra}{}</manifest:manifest>"#,

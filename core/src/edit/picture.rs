@@ -909,19 +909,12 @@ impl DeckSession {
             });
         // What the deck holds after that. The new picture can be in it already, and the
         // old one can be there again elsewhere.
-        let others = || {
-            let slides = self.slides.iter().enumerate();
-            slides.map(move |(i, slide)| (slide, instead.filter(|_| i == slide_index)))
-        };
-        let pictures = unique_media_bytes(
-            others()
-                .flat_map(|(slide, gone)| slide_pictures_but(slide, gone))
-                .chain([&picture.bytes]),
-        );
-        let media = unique_media_bytes(
-            others()
-                .flat_map(|(slide, gone)| slide_media_but(slide, gone))
-                .chain([&picture.bytes]),
+        let (pictures, media) = self.bytes_after(
+            |i| {
+                let here = instead.filter(|_| i == slide_index);
+                here.map(Gone::Picture)
+            },
+            &picture.bytes,
         );
         let mut pixels =
             slide_image_pixels(slide)?.saturating_add(drawn_pixels(picture.width, picture.height));

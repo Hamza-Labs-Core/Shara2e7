@@ -581,7 +581,7 @@ impl DeckSession {
             slide.paint_order = arrange::renamed(&old.paint_order, |id| ids.get(&id).copied());
             slide.fit_paint_order();
         }
-        fresh.designs_edited = true;
+        // The file has these designs already, so a save over it leaves them as they are.
         fresh.source_format = self.source_format;
         fresh.theme = self.theme.clone().or(fresh.theme);
         Ok(fresh)

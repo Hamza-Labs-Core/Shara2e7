@@ -123,6 +123,8 @@ These are lost:
 
 An OpenDocument file also keeps the objects you did not edit, in their place between the others. An embedded spreadsheet, a 3D scene or a drawing shown only as a picture becomes a picture when you change it, and Shara2e7 says so first. A flat OpenDocument file (`.fodp`) has no place for sound and video clips. Only their pictures stay, and Shara2e7 says that first too.
 
+An OpenDocument copy of a PowerPoint file has its master slides and layouts, with their groups, tables and charts. When one of these can't stay whole, Shara2e7 says so first. LibreOffice Impress shows them as drawings.
+
 A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design and animations, for example.
 
 When something is lost, Shara2e7 says so before it saves or exports, with the slides it is on. Keep the original file if you need any of it.

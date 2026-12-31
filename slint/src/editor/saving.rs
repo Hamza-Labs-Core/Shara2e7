@@ -237,7 +237,12 @@ impl State {
             None => slides.iter().flat_map(|s| &s.elements).collect(),
         };
         let elements = || elements.iter();
-        if slides.iter().any(|s| s.is_kept()) || self.source.as_deref().is_some_and(|p| !odp(p)) {
+        // An OpenDocument file can have the designs of this app. Its own slides lose nothing.
+        if slides
+            .iter()
+            .any(|s| s.is_kept() && !(original && baseline_by_id.contains_key(&s.id)))
+            || self.source.as_deref().is_some_and(|p| !odp(p))
+        {
             add(
                 "• PowerPoint design, master slides, animations, links and comments",
                 "• التصميم وشرائح القالب والحركات والروابط والتعليقات في PowerPoint",
