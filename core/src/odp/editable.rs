@@ -53,10 +53,10 @@ impl<'a> Styles<'a> {
             flip.across = x > u;
             flip.down = y > v;
         }
-        if matches!(n.tag(), "g" | "a") {
-            if let Some(all) = self.group_bounds(n, Transform::identity(), 0) {
-                b = all
-            }
+        if matches!(n.tag(), "g" | "a")
+            && let Some(all) = self.group_bounds(n, Transform::identity(), 0)
+        {
+            b = all;
         }
         (b.w > 0. && b.h > 0.).then_some((n, b, flip))
     }
@@ -73,10 +73,15 @@ impl<'a> Styles<'a> {
             .filter(|n| !n.yes("placeholder") && !self.3.hides(*n))
             .filter_map(|n| {
                 let t = outer.pre_concat(transform(n.a("transform")));
-                let b = match n.tag() {
+                let (b, t) = match n.tag() {
                     "g" | "a" => return self.group_bounds(n, t, depth + 1),
-                    "line" | "connector" => line_box(line_ends(n)),
-                    _ => self.bounds(n, group),
+                    // The box of a turned line is not its box from before, turned.
+                    "line" | "connector" => {
+                        let [x, y, u, v] = line_ends(n);
+                        let ((x, y), (u, v)) = (point(t, (x, y)), point(t, (u, v)));
+                        (line_box([x, y, u, v]), Transform::identity())
+                    }
+                    _ => (self.bounds(n, group), t),
                 };
                 if b.w <= 0. || b.h <= 0. {
                     return None;
@@ -519,10 +524,18 @@ impl OdpSource {
                 let w = b.w * t.sx.hypot(t.ky);
                 let h = b.h * t.sy.hypot(t.kx);
                 let mut bounds = Box2::new(cx - w / 2., cy - h / 2., w, h);
+                let host = chart_host(n);
+                // A frame alone in a group says what the group itself does not.
+                let words = |key: &str| {
+                    let all = [Some(n), host].into_iter().flatten();
+                    all.filter_map(|n| n.child(key).text())
+                        .find(|text| !text.is_empty())
+                        .unwrap_or("")
+                };
                 let info = crate::edit::ObjectInfo {
                     name: (!n.a("name").is_empty()).then(|| n.a("name").into()),
-                    description: n.child("desc").text().unwrap_or("").into(),
-                    title: n.child("title").text().unwrap_or("").into(),
+                    description: words("desc").into(),
+                    title: words("title").into(),
                     ..Default::default()
                 };
                 let alt = if info.description.is_empty() {
@@ -589,7 +602,7 @@ impl OdpSource {
                         )),
                     }
                 } else if let Some(data) =
-                    chart_host(n).and_then(|host| crate::chart::Chart::odp(host, &self.parts))
+                    host.and_then(|host| crate::chart::Chart::odp(host, &self.parts))
                 {
                     ElementKind::Chart(data)
                 } else if let Some((format, bytes)) = n
