@@ -5,7 +5,7 @@
 use samples::{Page, Parts, deck, frame, line, png, shape, text, unzip, zip_up};
 use shara2e7_core::{
     Fill, Item, Slide,
-    edit::{DeckSession, DesignEdit, DesignObject, MasterDesign, SlideAspect},
+    edit::{DeckSession, DesignEdit, DesignObject, ElementKind, MasterDesign, SlideAspect},
     open,
     write::{
         OdpFormat, odp_design_losses, odp_rewrites, write_odp_bytes, write_odp_format_bytes,
@@ -107,6 +107,18 @@ fn has_drawn(bytes: &[u8], what: &str) {
         for name in ["Crest", "Legend", "Share"] {
             assert_eq!(on_slide(&s, name), 1, "{what}: {name}");
         }
+        // The chart is still one, and where the layout has it.
+        let slide = &s.slides()[0];
+        let named = |id| slide.object_info(&[id]).and_then(|info| info.name);
+        let share = slide
+            .elements
+            .iter()
+            .find(|el| named(el.id).as_deref() == Some("Share"))
+            .unwrap();
+        assert!(matches!(share.kind, ElementKind::Chart(_)), "{what}");
+        let b = share.bounds;
+        let off = [b.x - 500., b.y - 300., b.w - 200., b.h - 150.];
+        assert!(off.iter().all(|v| v.abs() < 0.5), "{what}: {b:?}");
     }
 }
 

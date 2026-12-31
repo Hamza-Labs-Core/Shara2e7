@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #![cfg(not(target_arch = "wasm32"))]
 //! Comments and master pages the way LibreOffice Impress writes and reads them.
-use samples::{text, unzip};
+use samples::{png, text, unzip, zip_up};
 use shara2e7_core::{
-    Box2,
+    Box2, Fill, Item, Slide,
     edit::{
         Background, Comment, DeckSession, DesignEdit, DesignObject, EditableSlide, ElementKind,
         ShapeKind, SlideAspect, SlideElement, TextParagraph,
@@ -415,4 +415,121 @@ fn saved_masters_have_standard_backgrounds_and_footers() {
         .flat_map(|d| d.objects.iter().map(|o| o.kind.as_str()))
         .collect();
     assert_eq!(kinds, ["ftr", "dt", "sldNum", "title"]);
+}
+
+// Groups
+
+/// A chart the way a program has it in a file of its own, or in the object of a flat file.
+fn chart() -> String {
+    format!(
+        r#"<office:document {NAMES} xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:mimetype="application/vnd.oasis.opendocument.chart" office:version="1.3"><office:body><office:chart><chart:chart chart:class="chart:bar" svg:width="4in" svg:height="2in"><chart:plot-area/><table:table table:name="local-table"><table:table-row><table:table-cell/><table:table-cell office:value-type="string"><text:p>Riders</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell office:value-type="string"><text:p>May</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="3"/></table:table-row></table:table></chart:chart></office:chart></office:body></office:document>"#
+    )
+}
+
+/// A frame of 4 by 2 inches, 2 inches from the left and 3 from the top.
+fn chart_frame(object: &str) -> String {
+    format!(
+        r#"<draw:frame svg:x="2in" svg:y="3in" svg:width="4in" svg:height="2in">{object}</draw:frame>"#
+    )
+}
+
+/// The only object of the first slide with this name, and what the pictures were made of.
+/// Both ways to import have to agree about it.
+fn named(bytes: &[u8], name: &str) -> (SlideElement, Vec<Slide>) {
+    font();
+    let deck = open(bytes).unwrap();
+    let [(first, art), (second, _)] = [false, true].map(|apart| {
+        let art = std::cell::RefCell::new(vec![]);
+        let picture = |slide: &Slide| {
+            art.borrow_mut().push(slide.clone());
+            anyhow::Ok(png(3))
+        };
+        let (s, _) = if apart {
+            DeckSession::import_apart(&deck, picture).unwrap()
+        } else {
+            DeckSession::import(&deck, picture).unwrap()
+        };
+        let slide = &s.slides()[0];
+        let is_named = |el: &&SlideElement| {
+            let info = slide.object_info(&[el.id]);
+            info.is_some_and(|info| info.name.as_deref() == Some(name))
+        };
+        let found: Vec<_> = slide.elements.iter().filter(is_named).cloned().collect();
+        assert_eq!(found.len(), 1, "{name}");
+        (found[0].clone(), art.into_inner())
+    });
+    assert_eq!(first.bounds, second.bounds, "{name}");
+    assert_eq!(first.kind, second.kind, "{name}");
+    (first, art)
+}
+
+fn is_at(b: Box2, [x, y, w, h]: [f32; 4]) {
+    let off = [b.x - x, b.y - y, b.w - w, b.h - h];
+    assert!(off.iter().all(|v| v.abs() < 0.5), "{b:?}");
+}
+
+#[test]
+fn a_chart_alone_in_a_group_is_a_chart_where_its_frame_is() {
+    let group = |object: &str| {
+        let frame = chart_frame(object);
+        format!(r#"<draw:g draw:name="Share">{frame}</draw:g>"#)
+    };
+    let inside = group(&format!("<draw:object>{}</draw:object>", chart()));
+    let link = r#"<draw:object xlink:href="./Object1" xlink:type="simple"/>"#;
+    let mut parts = unzip(&write_odp_bytes(&blank(), None).unwrap());
+    let end = "</draw:page>";
+    let content = text(&parts, "content.xml").replacen(end, &(group(link) + end), 1);
+    parts.insert("content.xml".into(), content.into_bytes());
+    parts.insert("Object1/content.xml".into(), chart().into_bytes());
+    for (what, bytes) in [
+        ("flat", flat("", "", &page(&inside))),
+        ("package", zip_up(&parts)),
+    ] {
+        let (el, art) = named(&bytes, "Share");
+        let ElementKind::Chart(data) = &el.kind else {
+            panic!("{what}: no chart");
+        };
+        assert_eq!(data.categories, ["May"], "{what}");
+        assert!(art.is_empty(), "{what}");
+        is_at(el.bounds, [192., 288., 384., 192.]);
+    }
+}
+
+#[test]
+fn a_group_with_a_chart_keeps_what_is_next_to_it() {
+    let red = r##"<style:style style:name="red" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#c00000"/></style:style>"##;
+    let frame = chart_frame(&format!("<draw:object>{}</draw:object>", chart()));
+    let rect = r#"<draw:rect draw:style-name="red" svg:x="7in" svg:y="1in" svg:width="1in" svg:height="1in"/>"#;
+    for inside in [
+        format!("{frame}{rect}"),
+        format!("{rect}<draw:g>{frame}</draw:g>"),
+    ] {
+        let group = format!(r#"<draw:g draw:name="Both">{inside}</draw:g>"#);
+        let (el, art) = named(&flat(red, "", &page(&group)), "Both");
+        assert!(matches!(el.kind, ElementKind::Image { .. }), "{inside}");
+        is_at(el.bounds, [192., 96., 576., 384.]);
+        // The picture has the chart, and the shape at its place in the group.
+        let [art] = &art[..] else {
+            panic!("{} pictures", art.len());
+        };
+        let of = |item: &Item| match item {
+            Item::Shape(shape) if matches!(shape.fill, Some(Fill::Solid([0xc0, 0, 0, 255]))) => {
+                let b = shape.path.bounds();
+                Some(Box2::new(b.left(), b.top(), b.width(), b.height()))
+            }
+            _ => None,
+        };
+        let shapes: Vec<_> = art.page.items.iter().filter_map(of).collect();
+        assert_eq!(shapes.len(), 1, "{inside}");
+        is_at(shapes[0], [480., 0., 96., 96.]);
+        assert!(art.page.items.len() > 1, "{inside}");
+    }
+}
+
+#[test]
+fn a_group_is_as_large_as_its_objects_where_they_are_drawn() {
+    // Other programs place a turned object with a transform alone, and a line by its ends.
+    let group = r#"<draw:g draw:name="Pier"><svg:title>Pier</svg:title><draw:rect svg:width="1in" svg:height="1in" draw:transform="translate(3in 2in)"/><draw:g draw:transform="translate(1in 0in)"><draw:line svg:x1="5in" svg:y1="5in" svg:x2="6in" svg:y2="4in"/></draw:g></draw:g>"#;
+    let (el, _) = named(&flat("", "", &page(group)), "Pier");
+    is_at(el.bounds, [288., 192., 384., 288.]);
 }
