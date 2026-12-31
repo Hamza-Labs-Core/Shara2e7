@@ -533,3 +533,47 @@ fn a_group_is_as_large_as_its_objects_where_they_are_drawn() {
     let (el, _) = named(&flat("", "", &page(group)), "Pier");
     is_at(el.bounds, [288., 192., 384., 288.]);
 }
+
+#[test]
+fn a_turned_line_makes_a_group_no_larger_than_the_line() {
+    // From (2, 2) to (4, 4) inches, turned to be level and then moved.
+    let ends = r#"svg:x1="2in" svg:y1="2in" svg:x2="4in" svg:y2="4in""#;
+    let turned = r#"draw:transform="rotate(0.7853982) translate(1in 3in)""#;
+    for inside in [
+        format!("<draw:line {ends} {turned}/>"),
+        format!("<draw:g {turned}><draw:connector {ends}/></draw:g>"),
+    ] {
+        let group = format!(r#"<draw:g draw:name="Pier">{inside}</draw:g>"#);
+        let (el, _) = named(&flat("", "", &page(&group)), "Pier");
+        let long = 192. * 2f32.sqrt();
+        is_at(el.bounds, [96. + long, 288., long, 1.]);
+    }
+}
+
+#[test]
+fn a_chart_in_a_group_keeps_the_words_of_its_frame() {
+    let object = format!("<draw:object>{}</draw:object>", chart());
+    let frame = chart_frame(&format!(
+        "{object}<svg:title>Frame</svg:title><svg:desc>Riders in May</svg:desc>"
+    ));
+    for (own, title, description) in [
+        ("", "Frame", "Riders in May"),
+        ("<svg:title>Group</svg:title>", "Group", "Riders in May"),
+        (
+            "<svg:title>Group</svg:title><svg:desc>All riders</svg:desc>",
+            "Group",
+            "All riders",
+        ),
+    ] {
+        let group = format!(r#"<draw:g draw:name="Share">{own}{frame}</draw:g>"#);
+        let s = read(&flat("", "", &page(&group)));
+        let slide = &s.slides()[0];
+        let [el] = &slide.elements[..] else {
+            panic!("{} objects", slide.elements.len());
+        };
+        assert!(matches!(el.kind, ElementKind::Chart(_)));
+        let info = slide.object_info(&[el.id]).unwrap();
+        assert_eq!(info.name.as_deref(), Some("Share"));
+        assert_eq!((&*info.title, &*info.description), (title, description));
+    }
+}
