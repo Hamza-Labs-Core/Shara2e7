@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::picker::{self, Choice, Owner};
+use shara2e7_core::edit::MAX_PICTURE_FILE_BYTES;
 use std::io::Read;
 
 fn digits(text: &str) -> String {
@@ -133,7 +134,7 @@ fn apply(ui: &EditorWindow, s: &mut State, f: MediaForm) -> Result<()> {
     }
     let poster = ui.get_poster_path();
     let picture = if !poster.trim().is_empty() {
-        Some(Picture::read(&local(&poster, MAX_CLIP_BYTES)?)?)
+        Some(Picture::read(&local(&poster, MAX_PICTURE_FILE_BYTES)?)?)
     } else if inserting || f.first_frame {
         Some(source.poster(&clip, clip.play.start)?)
     } else {
@@ -220,9 +221,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             let Ok(source) = decoder::Source::open(clip) else {
                 ui.set_error(
                     if ui.get_ui_rtl() {
-                        "تعذّرت قراءة مدة المقطع. تحقّق من ffprobe."
+                        "تعذّرت قراءة مدة المقطع. تحقّق من المقطع أو ثبّت FFmpeg لهذا النوع من الملفات."
                     } else {
-                        "Cannot read duration. Check ffprobe."
+                        "Cannot read the duration. Check the clip, or install FFmpeg for this kind of file."
                     }
                     .into(),
                 );
@@ -236,8 +237,13 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
             };
             ui.set_media_message(
                 format!(
-                    "{label} · {} ms{}",
+                    "{label} · {} ms{}{}",
                     source.duration,
+                    if source.info.width > 0 {
+                        format!(" · {}×{}", source.info.width, source.info.height)
+                    } else {
+                        String::new()
+                    },
                     if clip.captions.is_some() {
                         " · CC"
                     } else {
@@ -259,9 +265,9 @@ pub(super) fn install(ui: &EditorWindow, state: &SharedState) {
         if !ok {
             ui.set_media_message(
                 if ui.get_ui_rtl() {
-                    "تحقّق من الملفات والأوقات وحد الحجم (١٦ م.ب) وأدوات FFmpeg."
+                    "تحقّق من الملفات والأوقات وحد الحجم (١٢٨ م.ب). تحتاج ملفات MP3 وOGG وFLAC إلى أدوات FFmpeg."
                 } else {
-                    "Check files, times, the 16 MiB limit and local FFmpeg tools."
+                    "Check files, times and the 128 MiB limit. MP3, OGG and FLAC files need local FFmpeg tools."
                 }
                 .into(),
             );

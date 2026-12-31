@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+mod annotations;
 mod editable;
+mod fields;
 mod index;
 pub(crate) use editable::page_objects;
 pub(crate) use index::pages;
@@ -156,8 +158,9 @@ impl OdpSource {
             let page_xml = self.index.page(&self.parts, index)?;
             let doc = parse_xml(page_xml.as_bytes(), &mut budget)?;
             let styles = xml(&self.parts, "styles.xml", &mut budget)?;
-            let lookup = build_styles(&doc, &styles);
+            let mut lookup = build_styles(&doc, &styles);
             let page = index::pages(&doc).next().context("missing ODP slide")?;
+            lookup.3 = fields::Fields::of(&lookup, page, index);
 
             let master = lookup
                 .lookup(styles.root(), "master-page", page.a("master-page-name"))
@@ -174,36 +177,7 @@ impl OdpSource {
                 lookup.get(page, "visibility") == "hidden",
             )?;
             s.page.name = page.a("name").into();
-            for annotation in page.children().filter(|n| n.tag() == "annotation") {
-                let post = edit::Message {
-                    author: annotation
-                        .child("creator")
-                        .text()
-                        .unwrap_or_default()
-                        .into(),
-                    created: annotation.child("date").text().unwrap_or_default().into(),
-                    text: annotation
-                        .children()
-                        .filter(|n| n.tag() == "p")
-                        .map(content)
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    ..Default::default()
-                };
-                if annotation.a("reply-to") == "previous"
-                    && let Some(last) = s.annotations.last_mut()
-                {
-                    last.replies.push(post);
-                } else {
-                    s.annotations.push(edit::Comment {
-                        post,
-                        x: dim(annotation.a("x")),
-                        y: dim(annotation.a("y")),
-                        resolved: annotation.yes("resolved"),
-                        ..Default::default()
-                    });
-                }
-            }
+            s.annotations = annotations::read(page, &mut budget)?;
             if page.child("notes").is_element() {
                 s.notes = page
                     .child("notes")
@@ -213,13 +187,7 @@ impl OdpSource {
                     .collect::<Vec<_>>()
                     .join("\n");
             }
-            let background = if !lookup.get(page, "fill").is_empty()
-                || !lookup.get(page, "fill-color").is_empty()
-            {
-                page
-            } else {
-                master
-            };
+            let background = lookup.background_of(page, master);
             let b = s.canvas();
             if let Some(fill) = lookup
                 .background(background, &self.parts, None)
@@ -245,9 +213,10 @@ impl OdpSource {
                 }
                 if layer == master {
                     let key = format!(
-                        "{}:{}",
+                        "{}:{}:{}",
                         std::ptr::eq(master.document(), doc.root().document()),
-                        master.a("name")
+                        master.a("name"),
+                        lookup.3.key(master)
                     );
                     let cached = if let Some(hit) = cache.odp_masters.get(&key) {
                         hit
@@ -319,7 +288,7 @@ impl OdpSource {
 }
 
 fn build_styles<'a>(doc: &'a Xml<'a>, styles: &'a Xml<'a>) -> Styles<'a> {
-    let mut lookup = Styles(HashMap::new(), doc.root(), None);
+    let mut lookup = Styles(HashMap::new(), doc.root(), None, Default::default());
     for (local, d) in [(false, styles), (true, doc)] {
         for n in d.descendants().filter(|n| {
             matches!(
@@ -548,15 +517,17 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
 
     let mut patch = crate::keep::Patch::new(text);
     let mut parts = Parts::new();
-    let mut remaining = crate::edit::MAX_DECK_MEDIA_BYTES.min(crate::USUAL.total);
+    let mut remaining = crate::edit::MAX_DECK_PICTURE_BYTES.min(crate::USUAL.total);
     let part_cap = crate::edit::MAX_IMAGE_BYTES.min(crate::USUAL.part);
     let mut manifest_entries = String::new();
     let mut bin_idx = 0usize;
 
-    for n in root
-        .descendants()
-        .filter(|n| matches!(n.tag(), "image" | "fill-image"))
-    {
+    for n in root.descendants().filter(|n| {
+        matches!(
+            n.tag(),
+            "image" | "fill-image" | "design-source" | "design-theme"
+        )
+    }) {
         let Some(bin) = n.children().find(|c| c.tag() == "binary-data") else {
             continue;
         };
@@ -749,12 +720,13 @@ pub(crate) fn dim(s: &str) -> f32 {
     }
     number(s, 0.)
 }
-// ODF style names are only unique within a part and family. The last field has the slides
-// by their names, for links.
+// ODF style names are only unique within a part and family. The third field has the slides
+// by their names, for links, and the last what the slide being read says on its master.
 struct Styles<'a>(
     HashMap<(bool, &'a str, &'a str), N<'a>>,
     N<'a>,
     Option<&'a HashMap<String, usize>>,
+    fields::Fields,
 );
 fn page_fill(bg: Background, b: Box2, budget: &mut Budget) -> Option<Fill> {
     Some(match bg {
@@ -893,6 +865,17 @@ impl<'a> Styles<'a> {
     fn hides_master(&self, page: N<'a>) -> bool {
         matches!(self.get(page, "background-objects-visible"), "false" | "0")
     }
+    /// The one that says how the page is filled: itself or its master.
+    fn background_of(&self, page: N<'a>, master: N<'a>) -> N<'a> {
+        let own = ["fill", "fill-color"]
+            .iter()
+            .any(|key| !self.get(page, key).is_empty());
+        if own || matches!(self.get(page, "background-visible"), "false" | "0") {
+            page
+        } else {
+            master
+        }
+    }
     fn property(&self, n: N<'a>, key: &str, depth: usize) -> &'a str {
         if depth >= 10 {
             return "";
@@ -968,7 +951,9 @@ impl<'a> Styles<'a> {
                     || prop("direction") == "rtl"
                     || prop("writing-mode").is_empty()
                         && prop("direction").is_empty()
-                        && content(p)
+                        && self
+                            .3
+                            .content(p)
                             .chars()
                             .any(|c| ('\u{600}'..='\u{8ff}').contains(&c)),
             );
@@ -1000,10 +985,7 @@ impl<'a> Styles<'a> {
                 para.push(&label, Font::resolve("Arial", false, false), size, INK, 0);
                 para.bullet_end = label.len();
             }
-            for t in p
-                .descendants()
-                .filter(|t| t.is_text() || matches!(t.tag(), "s" | "tab" | "line-break"))
-            {
+            for t in p.descendants().filter(|t| self.3.says(*t)) {
                 let rtl = para.rtl;
                 let spaces;
                 let text = match t.tag() {
@@ -1013,7 +995,13 @@ impl<'a> Styles<'a> {
                     }
                     "line-break" => "\n",
                     "tab" => "\t",
-                    _ => t.text().unwrap_or(""),
+                    _ => match self.3.text(t) {
+                        Some(text) => {
+                            budget.spend(text.len())?;
+                            text
+                        }
+                        None => t.text().unwrap_or(""),
+                    },
                 };
                 let parent = t.parent().unwrap_or(p);
                 let style = |k: &str| {
@@ -1080,7 +1068,8 @@ impl<'a> Styles<'a> {
         }
         for n in nodes {
             budget.spend(2048)?;
-            if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
+            if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") || self.3.hides(n)
+            {
                 continue;
             }
             let start = s.page.items.len();

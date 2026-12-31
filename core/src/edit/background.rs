@@ -56,9 +56,14 @@ impl Background {
 }
 
 impl DeckSession {
-    pub fn set_background(&mut self, index: usize, fill: Background, all: bool) -> Result<()> {
+    pub fn set_background(&mut self, index: usize, mut fill: Background, all: bool) -> Result<()> {
         ensure!(index < self.slides.len(), "slide index out of range");
-        match &fill {
+        let range = if all {
+            0..self.slides.len()
+        } else {
+            index..index + 1
+        };
+        match &mut fill {
             Background::Linear { angle, stops } => ensure!(
                 *angle < 21600000
                     && (2..=64).contains(&stops.len())
@@ -84,20 +89,22 @@ impl DeckSession {
                 }
                 ensure!(
                     bytes.len() <= MAX_IMAGE_BYTES
-                        && self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES
                         && ImageFormat::of(bytes) == Some(*format)
                         && format.can_read(bytes),
                     "invalid background picture"
-                )
+                );
+                // The old backgrounds make room for this one.
+                let (pictures, media) =
+                    self.bytes_after(|i| range.contains(&i).then_some(Gone::Background), bytes);
+                ensure!(
+                    pictures <= MAX_DECK_PICTURE_BYTES && media <= MAX_DECK_MEDIA_BYTES,
+                    PictureError::DeckFull
+                );
+                *bytes = self.shared(bytes.clone());
             }
             _ => {}
         }
         let color = fill.swatch();
-        let range = if all {
-            0..self.slides.len()
-        } else {
-            index..index + 1
-        };
         if self.slides[range.clone()].iter().all(|s| {
             s.background_fill.as_ref() == Some(&fill)
                 || (s.background_fill.is_none()

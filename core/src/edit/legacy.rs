@@ -351,7 +351,7 @@ fn blip(record: &Record<'_>, remaining: &mut usize) -> Result<Option<Blip>> {
 type Pictures = HashMap<u32, Blip>;
 fn pictures(doc: &Record<'_>, data: &[u8]) -> Result<Pictures> {
     let mut result = Pictures::new();
-    let mut remaining = MAX_DECK_MEDIA_BYTES;
+    let mut remaining = MAX_DECK_PICTURE_BYTES;
     if let Some(store) = doc.find(0xf001) {
         for (index, entry) in store.children.iter().enumerate() {
             if entry.kind != 0xf007 || entry.u32(20)? == 0 {

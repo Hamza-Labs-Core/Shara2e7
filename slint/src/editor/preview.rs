@@ -872,6 +872,31 @@ impl Stopwatch {
 mod tools;
 
 mod capture;
+/// The sound of a WAV clip on a computer without a player. It ends when dropped.
+pub(super) struct Voice {
+    _speaker: capture::Playback,
+}
+
+impl Voice {
+    /// Start at `at` of the clip, with the fades and the end its author chose.
+    pub(super) fn speak(
+        clip: &shara2e7_core::edit::media::Clip,
+        at: u32,
+        volume: u32,
+    ) -> Result<Self> {
+        let mut sound = shara2e7_core::Sound::from(clip.bytes.clone());
+        sound.play = clip.play.clone();
+        sound.play.volume = volume;
+        sound.play.muted = false;
+        let mut samples = capture::mix(&[sound])?;
+        let before = at.saturating_sub(clip.play.start) as usize * (mp4::RATE / 1000) as usize;
+        ensure!(before < samples.len(), "nothing left to hear");
+        samples.drain(..before);
+        Ok(Self {
+            _speaker: capture::speak(samples)?,
+        })
+    }
+}
 mod motion;
 mod movie;
 mod moving;

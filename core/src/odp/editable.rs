@@ -31,9 +31,14 @@ impl<'a> Styles<'a> {
     }
 
     /// The object that a child of a page or master is for the editor, without its link,
-    /// and where it is. None for one the editor leaves alone.
-    fn object(&self, n: N<'a>, layer: N<'a>) -> Option<(N<'a>, Box2, crate::edit::Flip)> {
-        if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
+    /// and where it is before the transform. The box of a group has that already.
+    /// None for one the editor leaves alone.
+    fn object(
+        &self,
+        n: N<'a>,
+        layer: N<'a>,
+    ) -> Option<(N<'a>, Box2, Transform, crate::edit::Flip)> {
+        if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") || self.3.hides(n) {
             return None;
         }
         let n = if n.tag() == "a" && n.children().filter(Node::is_element).count() == 1 {
@@ -48,39 +53,54 @@ impl<'a> Styles<'a> {
             down: geometry.yes("mirror-vertical"),
         };
         if matches!(n.tag(), "line" | "connector") {
-            let [x, y, u, v] = ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)));
-            b = Box2::new(
-                x.min(u),
-                y.min(v),
-                (u - x).abs().max(1.),
-                (v - y).abs().max(1.),
-            );
+            let [x, y, u, v] = line_ends(n);
+            b = line_box([x, y, u, v]);
             flip.across = x > u;
             flip.down = y > v;
         }
-        if matches!(n.tag(), "g" | "a") {
-            let mut union: Option<Box2> = None;
-            for child in n.descendants().skip(1).filter(Node::is_element) {
-                let r = self.bounds(child, n);
-                if r.w > 0. && r.h > 0. {
-                    union = Some(if let Some(a) = union {
-                        let (x, y) = (a.x.min(r.x), a.y.min(r.y));
-                        Box2::new(
-                            x,
-                            y,
-                            (a.x + a.w).max(r.x + r.w) - x,
-                            (a.y + a.h).max(r.y + r.h) - y,
-                        )
-                    } else {
-                        r
-                    });
-                }
-            }
-            if let Some(rect) = union {
-                b = rect
-            }
+        let mut t = transform(n.a("transform"));
+        if matches!(n.tag(), "g" | "a")
+            && let Some(all) = self.group_bounds(n, t, 0)
+        {
+            b = all;
+            t = Transform::identity();
         }
-        (b.w > 0. && b.h > 0.).then_some((n, b, flip))
+        (b.w > 0. && b.h > 0.).then_some((n, b, t, flip))
+    }
+
+    /// The box around the objects of a group where the viewer draws them. What is in a frame,
+    /// such as the document of a chart, has places of its own and says nothing about that.
+    fn group_bounds(&self, group: N<'a>, outer: Transform, depth: usize) -> Option<Box2> {
+        if depth > 16 {
+            return None;
+        }
+        group
+            .children()
+            .filter(|n| n.is_element() && is_drawing(*n))
+            .filter(|n| !n.yes("placeholder") && !self.3.hides(*n))
+            .filter_map(|n| {
+                let t = outer.pre_concat(transform(n.a("transform")));
+                let (b, t) = match n.tag() {
+                    "g" | "a" => return self.group_bounds(n, t, depth + 1),
+                    // The box of a turned line is not its box from before, turned.
+                    "line" | "connector" => {
+                        let [x, y, u, v] = line_ends(n);
+                        let ((x, y), (u, v)) = (point(t, (x, y)), point(t, (u, v)));
+                        let mut b = line_box([x, y, u, v]);
+                        // The least thickness is as much on both sides of the line.
+                        b.x -= (b.w - (u - x).abs()) / 2.;
+                        b.y -= (b.h - (v - y).abs()) / 2.;
+                        (b, Transform::identity())
+                    }
+                    _ => (self.bounds(n, group), t),
+                };
+                if b.w <= 0. || b.h <= 0. {
+                    return None;
+                }
+                let r = usvg::tiny_skia_path::Rect::from_xywh(b.x, b.y, b.w, b.h)?.transform(t)?;
+                Some(Box2::new(r.left(), r.top(), r.width(), r.height()))
+            })
+            .reduce(around)
     }
 
     fn list_mark(&self, p: N<'a>, para: &mut TextParagraph) {
@@ -141,7 +161,8 @@ impl<'a> Styles<'a> {
                     },
                 )
                 .unwrap_or_else(|| {
-                    content(p)
+                    self.3
+                        .content(p)
                         .chars()
                         .any(|c| ('\u{590}'..='\u{8ff}').contains(&c))
                 });
@@ -155,15 +176,12 @@ impl<'a> Styles<'a> {
                 "end" => TextAlign::Right,
                 _ => para.align,
             };
-            for t in p
-                .descendants()
-                .filter(|t| t.is_text() || matches!(t.tag(), "s" | "tab" | "line-break"))
-            {
+            for t in p.descendants().filter(|t| self.3.says(*t)) {
                 let text = match t.tag() {
                     "s" => " ".repeat(t.num("c", 1.).clamp(1., 1024.) as usize),
                     "tab" => "\t".into(),
                     "line-break" => "\u{b}".into(),
-                    _ => t.text().unwrap_or("").to_owned(),
+                    _ => self.3.text(t).or_else(|| t.text()).unwrap_or("").to_owned(),
                 };
                 *remaining = remaining
                     .checked_sub(text.len())
@@ -189,6 +207,9 @@ impl<'a> Styles<'a> {
                 }
                 if parent.tag() == "date" {
                     run.origin = run.origin.with_field("datetime1");
+                }
+                if let Some(field) = self.3.live(t) {
+                    run.origin = run.origin.with_field(field);
                 }
                 run.spacing = crate::spacing::read(prop("letter-spacing")).unwrap_or_default();
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
@@ -446,7 +467,8 @@ pub(crate) fn page_objects(parts: &Parts) -> Result<Vec<PageObjects>> {
 impl OdpSource {
     pub(crate) fn editable(
         &self,
-        index: usize,
+        // With `whole` its designs are put back after that, with all their objects.
+        (index, whole): (usize, bool),
         mut slide: EditableSlide,
         media: &mut ppt::Media,
         remaining: &mut usize,
@@ -463,6 +485,7 @@ impl OdpSource {
         let mut lookup = build_styles(&doc, &styles);
         lookup.2 = Some(&self.page_names);
         let page = index::pages(&doc).next().context("missing ODP slide")?;
+        lookup.3 = super::fields::Fields::of(&lookup, page, index);
         slide.layout_rtl = match lookup.get(page, "writing-mode") {
             "rl-tb" | "rl" => Some(true),
             "lr-tb" | "lr" => Some(false),
@@ -472,12 +495,7 @@ impl OdpSource {
             .lookup(styles.root(), "master-page", page.a("master-page-name"))
             .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
             .unwrap_or(doc.root());
-        let bg = if lookup.get(page, "fill").is_empty() && lookup.get(page, "fill-color").is_empty()
-        {
-            master
-        } else {
-            page
-        };
+        let bg = lookup.background_of(page, master);
         let style = lookup.get(page, "transition-style");
         slide.motion.transition =
             crate::edit::Transition::from_odp(style, lookup.get(page, "transition-speed"));
@@ -493,8 +511,11 @@ impl OdpSource {
         let layers = [master, page].into_iter();
         for layer in layers.filter(|n| n.is_element() && (!hidden || *n != master)) {
             for (i, n) in painted(layer) {
+                if whole && layer == master && whole_elsewhere(n) {
+                    continue;
+                }
                 let hyperlink = lookup.link(n);
-                let Some((n, b, flip)) = lookup.object(n, layer) else {
+                let Some((n, b, t, flip)) = lookup.object(n, layer) else {
                     if layer == page && is_drawing(n) {
                         order.push(PaintSlot::Foreign(foreign));
                         foreign += 1;
@@ -504,15 +525,22 @@ impl OdpSource {
                 if slide.elements.len() >= MAX_ELEMENTS_PER_SLIDE {
                     return Ok(None);
                 }
-                let t = transform(n.a("transform"));
                 let (cx, cy) = point(t, (b.x + b.w / 2., b.y + b.h / 2.));
                 let w = b.w * t.sx.hypot(t.ky);
                 let h = b.h * t.sy.hypot(t.kx);
                 let mut bounds = Box2::new(cx - w / 2., cy - h / 2., w, h);
+                let host = chart_host(n);
+                // A frame alone in a group says what the group itself does not.
+                let words = |key: &str| {
+                    let all = [Some(n), host].into_iter().flatten();
+                    all.filter_map(|n| n.child(key).text())
+                        .find(|text| !text.is_empty())
+                        .unwrap_or("")
+                };
                 let info = crate::edit::ObjectInfo {
                     name: (!n.a("name").is_empty()).then(|| n.a("name").into()),
-                    description: n.child("desc").text().unwrap_or("").into(),
-                    title: n.child("title").text().unwrap_or("").into(),
+                    description: words("desc").into(),
+                    title: words("title").into(),
                     ..Default::default()
                 };
                 let alt = if info.description.is_empty() {
@@ -578,7 +606,9 @@ impl OdpSource {
                             dim(lookup.get(n, "stroke-width")).clamp(1., 256.),
                         )),
                     }
-                } else if let Some(data) = crate::chart::Chart::odp(n, &self.parts) {
+                } else if let Some(data) =
+                    host.and_then(|host| crate::chart::Chart::odp(host, &self.parts))
+                {
                     ElementKind::Chart(data)
                 } else if let Some((format, bytes)) = n
                     .children()
@@ -616,6 +646,13 @@ impl OdpSource {
                     // before a placeholder or raster can hide missing artwork.
                     budget.finalize(&mut art);
                     ensure!(!art.truncated, "incomplete ODP object");
+                    if matches!(n.tag(), "g" | "a")
+                        && let Some(strokes) = stroke_bounds(&art.page.items)
+                    {
+                        bounds = around(bounds, strokes);
+                        art.page.width = bounds.w.max(1.);
+                        art.page.height = bounds.h.max(1.);
+                    }
                     if art.page.items.is_empty() {
                         art.page.items.push(Item::Placeholder {
                             bounds,
@@ -795,6 +832,80 @@ fn regions(
         out.add(source, &text, frame, area, room);
     }
     out.0.into()
+}
+
+fn line_ends(n: N) -> [f32; 4] {
+    ["x1", "y1", "x2", "y2"].map(|key| dim(n.a(key)))
+}
+
+fn line_box([x, y, u, v]: [f32; 4]) -> Box2 {
+    Box2::new(
+        x.min(u),
+        y.min(v),
+        (u - x).abs().max(1.),
+        (v - y).abs().max(1.),
+    )
+}
+
+fn around(a: Box2, b: Box2) -> Box2 {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    let right = (a.x + a.w).max(b.x + b.w);
+    let bottom = (a.y + a.h).max(b.y + b.h);
+    Box2::new(x, y, right - x, bottom - y)
+}
+
+/// The box around the strokes of a drawing. They reach over the edges of its objects, by as
+/// much as the viewer draws them: a transform does not change how thick they are.
+fn stroke_bounds(items: &[Item]) -> Option<Box2> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let line;
+            let (path, stroke) = match item {
+                Item::Shape(shape) => (&shape.path, shape.stroke.as_ref()?),
+                Item::Connector { points, stroke } => {
+                    let (first, rest) = points.split_first()?;
+                    let mut path = PathBuilder::new();
+                    path.move_to(first.0, first.1);
+                    for (x, y) in rest {
+                        path.line_to(*x, *y);
+                    }
+                    line = path.finish()?;
+                    (&line, stroke)
+                }
+                _ => return None,
+            };
+            let pen = usvg::tiny_skia_path::Stroke {
+                width: stroke.width,
+                miter_limit: stroke.miter,
+                line_cap: stroke.cap,
+                line_join: stroke.join,
+                dash: None,
+            };
+            let r = path.stroke(&pen, 1.)?.bounds();
+            Some(Box2::new(r.left(), r.top(), r.width(), r.height()))
+        })
+        .reduce(around)
+}
+
+/// The object to look for a chart in: this one, or the frame that a group has and nothing
+/// else. With other objects in the group, the chart alone would leave them out.
+fn chart_host(n: N) -> Option<N> {
+    if n.tag() != "g" {
+        return Some(n);
+    }
+    let mut inside = n.children().filter(|c| c.is_element() && is_drawing(*c));
+    let only = inside.next().filter(|c| c.tag() == "frame")?;
+    let moved = [n, only].iter().any(|n| !n.a("transform").is_empty());
+    (inside.next().is_none() && !moved).then_some(only)
+}
+
+/// Whether this group of a master page also comes whole, as a package right after it.
+/// Then its drawing here is only for other programs, and for when the package is damaged.
+fn whole_elsewhere(n: N) -> bool {
+    n.tag() == "g"
+        && n.next_sibling_element()
+            .is_some_and(|next| next.tag() == "design-source")
 }
 
 fn odp_label(p: N) -> String {

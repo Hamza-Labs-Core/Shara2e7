@@ -5,7 +5,7 @@ use std::io::Read;
 
 pub(super) fn read(path: &str) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
-    let limit = 32 * 1024 * 1024;
+    let limit = shara2e7_core::MAX_INPUT as u64;
     ensure!(file.metadata()?.is_file(), "expected file");
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;

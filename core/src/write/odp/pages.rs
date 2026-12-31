@@ -21,6 +21,10 @@ pub struct OdpRewrites<'a> {
     pub rasterized: bool,
     /// Whether a clip in the package is still on a page. A flat file has no place for it.
     pub media: bool,
+    /// How many objects of the designs are not whole in the file, as
+    /// [`odp_design_losses`](super::odp_design_losses) counts them, if the save writes the
+    /// designs again.
+    pub designs: usize,
 }
 
 /// Compare a presentation with the file it came from. The arguments are those of
@@ -37,13 +41,21 @@ pub fn odp_rewrites<'a>(
     let objects = crate::odp::page_objects(&parts)?;
     let file = File::new(source, &parts, format);
     let places = by_id(baseline);
-    let mut found = OdpRewrites::default();
+    let redesigned = super::designs::wanted(deck, Some((&parts, baseline)));
+    let mut found = OdpRewrites {
+        designs: if redesigned {
+            super::odp_design_losses(deck)
+        } else {
+            0
+        },
+        ..Default::default()
+    };
     for slide in deck.slides() {
         let original = places
             .get(&slide.id)
             .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)))
             .map(|(before, page, objects)| {
-                let exact = !deck.designs_edited;
+                let exact = !redesigned;
                 Original::new(&file, before, page, &objects.children, slide, exact)
             });
         let Some(original) = original else {
@@ -53,7 +65,7 @@ pub fn odp_rewrites<'a>(
         found.embedded |= original.loses_embedded(slide);
         found.rasterized |= original.loses_drawing(slide);
         found.media |= original.has_clips(slide);
-        let own_master = original.changes_master(slide) || deck.designs_edited;
+        let own_master = original.changes_master(slide) || redesigned;
         let elements = slide.elements.iter().enumerate();
         found.elements.extend(
             elements
@@ -469,6 +481,36 @@ impl<'a> Original<'a> {
 
 /// The attributes of a page that the editor has no say in, and the names they and the
 /// objects on the page need. A new style says whether the master is shown.
+/// For a page that shows no footer of its master.
+pub(super) const NO_FOOTERS: &str = r#" presentation:display-header="false" presentation:display-footer="false" presentation:display-page-number="false" presentation:display-date-time="false""#;
+
+/// Which footers of its master the page says it shows, for its new style.
+pub(super) fn shown(page: Node) -> String {
+    let style = page
+        .document()
+        .root_element()
+        .children()
+        .filter(|n| n.tag_name().name() == "automatic-styles")
+        .flat_map(|n| n.children())
+        .find(|n| {
+            attr(*n, "name").is_some_and(|name| Some(name) == attr(page, "style-name"))
+                && attr(*n, "family") == Some("drawing-page")
+        });
+    let Some(style) = style else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for a in style.children().flat_map(|n| n.attributes()) {
+        if matches!(
+            a.name(),
+            "display-header" | "display-footer" | "display-page-number" | "display-date-time"
+        ) {
+            write!(out, r#" presentation:{}="{}""#, a.name(), escape(a.value())).unwrap();
+        }
+    }
+    out
+}
+
 pub(super) fn attributes(source: &str, page: Node, designed: bool, styled: bool) -> String {
     let root = page.document().root_element();
     let mut out = String::new();

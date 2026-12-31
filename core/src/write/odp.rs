@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 //! ODF presentation package and automatic styles.
 use super::*;
+mod annotations;
 mod designs;
 mod pages;
+/// Where the groups, frames and themes of the designs are, as packages of their own.
+const SOURCE_FOLDER: &str = "Shara2e7";
+const SOURCES: [&str; 2] = ["Shara2e7/design", "Shara2e7/theme"];
+fn is_source(path: &str) -> bool {
+    SOURCES.iter().any(|start| path.starts_with(start))
+}
 use crate::edit::{Mark, Merged, ShapeKind};
 use crate::odp::{MIME_ODP, MIME_OTP, Object};
 use base64::Engine as _;
+pub use designs::odp_design_losses;
 pub use pages::{OdpRewrites, odp_rewrites};
 use roxmltree::{Document, Node};
 
@@ -31,6 +39,84 @@ fn direction(rtl: bool) -> &'static str {
     if rtl { "rl-tb" } else { "lr-tb" }
 }
 
+/// The new parts of a file, with their entries in its manifest.
+#[derive(Default)]
+struct Store {
+    parts: Parts,
+    entries: String,
+    known: std::collections::HashMap<(&'static str, String, crate::edit::Print), Vec<String>>,
+    /// Pictures and clips of the file that is written over, by path.
+    old: Parts,
+    /// The ones of those that new objects use as well, with their media types.
+    reused: std::collections::BTreeMap<String, String>,
+}
+
+impl Store {
+    /// Know the pictures and clips of the file that is written over. All of its parts stay,
+    /// so an object that is written again can lead to the same one.
+    fn reuse(&mut self, parts: &Parts) {
+        let mut old: Vec<_> = parts.iter().collect();
+        old.sort_unstable_by_key(|(path, _)| *path);
+        for (path, bytes) in old {
+            let Some((folder, ending)) = ["Pictures", "Media"].iter().find_map(|folder| {
+                let name = path.strip_prefix(folder)?.strip_prefix('/')?;
+                Some((*folder, name.rsplit_once('.')?.1))
+            }) else {
+                continue;
+            };
+            // Any other name would have to be written in another way in a link.
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+            if !path.chars().all(plain) {
+                continue;
+            }
+            // This is the extension that a new part with these bytes would have.
+            let extension = match crate::edit::ImageFormat::of(bytes) {
+                Some(format) if folder == "Pictures" => format.extension().to_owned(),
+                _ => ending.to_ascii_lowercase(),
+            };
+            let key = (folder, extension, crate::edit::fingerprint(bytes));
+            self.known.entry(key).or_default().push(path.clone());
+            self.old.insert(path.clone(), bytes.clone());
+        }
+    }
+
+    /// The path of a part with these bytes. What is there already in the same folder and
+    /// with the same extension is not stored again, whoever used it first.
+    fn add(
+        &mut self,
+        folder: &'static str,
+        name: &str,
+        (extension, kind): (&str, &str),
+        bytes: &std::sync::Arc<[u8]>,
+    ) -> String {
+        let print = crate::edit::fingerprint(bytes);
+        let known = self
+            .known
+            .entry((folder, extension.to_owned(), print))
+            .or_default();
+        let same = known.iter().find(|path| {
+            let part = self.parts.get(*path).or_else(|| self.old.get(*path));
+            part.is_some_and(|part| part == bytes)
+        });
+        if let Some(path) = same {
+            if self.old.contains_key(path) {
+                self.reused.insert(path.clone(), kind.to_owned());
+            }
+            return path.clone();
+        }
+        let path = format!("{folder}/{name}.{extension}");
+        known.push(path.clone());
+        self.parts.insert(path.clone(), bytes.clone());
+        self.entries.push_str(&format!(
+            r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{kind}"/>"#
+        ));
+        path
+    }
+}
+
+/// Pictures that look the same at first, with their names.
+type Named = Vec<(std::sync::Arc<[u8]>, String)>;
+
 #[derive(Default)]
 struct Writer {
     destinations: std::collections::HashMap<u64, String>,
@@ -38,12 +124,12 @@ struct Writer {
     index: usize,
     styles: String,
     resources: String,
-    // All slides in a session keep their image Arcs alive throughout export.
-    background_images: std::collections::HashMap<(*const u8, crate::edit::PictureMode), String>,
+    /// The names of the background pictures so far, by what they are of.
+    background_images:
+        std::collections::HashMap<(crate::edit::Print, crate::edit::PictureMode), Named>,
     prefix: String,
     names: std::collections::HashMap<String, String>,
-    media: Parts,
-    entries: String,
+    store: Store,
     lists: usize,
     line_resources: std::collections::BTreeMap<String, String>,
 }
@@ -111,10 +197,13 @@ impl Writer {
                 opacity,
                 mode,
             }) => {
-                let key = (bytes.as_ptr(), *mode);
-                let name = if let Some(existing) = self.background_images.get(&key) {
+                let key = (crate::edit::fingerprint(bytes), *mode);
+                let known = self.background_images.get(&key);
+                let known = known.and_then(|all| all.iter().find(|(other, _)| other == bytes));
+                let name = if let Some((_, existing)) = known {
                     existing.clone()
                 } else {
+                    let whole = bytes.clone();
                     let (format, bytes) = if let PictureMode::Fill([l, t, r, b]) = *mode {
                         let img = format.decode(bytes)?;
                         let edge = |v: i32, size: u32| {
@@ -136,18 +225,14 @@ impl Writer {
                     } else {
                         (*format, bytes.clone())
                     };
-                    let path = format!("Pictures/{name}.{}", format.extension());
-                    self.media.insert(path.clone(), bytes);
-                    write!(
-                        self.entries,
-                        r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{}"/>"#,
-                        format.media_type()
-                    )?;
+                    let kind = (format.extension(), format.media_type());
+                    let path = self.store.add("Pictures", &name, kind, &bytes);
                     write!(
                         self.resources,
                         r#"<draw:fill-image {NS} draw:name="{name}" xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
                     )?;
-                    self.background_images.insert(key, name.clone());
+                    let known = self.background_images.entry(key).or_default();
+                    known.push((whole, name.clone()));
                     name
                 };
                 let repeat = if *mode == PictureMode::Tile {
@@ -384,14 +469,9 @@ impl Writer {
         let Some(clip) = &el.clip else {
             return String::new();
         };
+        let name = format!("{}{}", self.prefix, el.id);
         let mut store = |extension: &str, mime: &str, bytes: &std::sync::Arc<[u8]>| {
-            let path = format!("Media/{}{}.{}", self.prefix, el.id, extension);
-            self.media.insert(path.clone(), bytes.clone());
-            let _ = write!(
-                self.entries,
-                r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{mime}"/>"#
-            );
-            path
+            self.store.add("Media", &name, (extension, mime), bytes)
         };
         let path = store(clip.extension, clip.mime, &clip.bytes);
         let mut xml = format!(
@@ -547,9 +627,9 @@ impl Writer {
                     (effects.border > 0).then_some(([r, g, b, 255], f32::from(effects.border))),
                 );
                 let style=self.style("graphic",format!(r#"<style:graphic-properties {stroke} draw:image-opacity="{}%" draw:luminance="{}%" draw:contrast="{}%"/>"#,100-effects.transparency,effects.brightness,effects.contrast));
-                let name = format!("Pictures/{}{}.{}", self.prefix, el.id, format.extension());
-                self.media.insert(name.clone(), bytes.clone());
-                write!(self.entries,r#"<manifest:file-entry manifest:full-path="{name}" manifest:media-type="{}"/>"#,format.media_type()).unwrap();
+                let name = format!("{}{}", self.prefix, el.id);
+                let kind = (format.extension(), format.media_type());
+                let name = self.store.add("Pictures", &name, kind, bytes);
                 let plugin = self.plugin(el);
                 write!(out,r#"<draw:frame draw:style-name="{style}" {pos}>{plugin}<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
             }
@@ -758,6 +838,10 @@ pub fn write_fodp_bytes(
 }
 
 /// Serialize a [`DeckSession`] into `.odp`, `.otp`, or `.fodp`.
+///
+/// A new file gets the designs of a PowerPoint presentation. Over the original, they are
+/// only written again when they were edited, or when a slide has another one now. It is an
+/// error if they do not fit in the file: they are never left out without a word.
 pub fn write_odp_format_bytes(
     deck: &DeckSession,
     format: OdpFormat,
@@ -839,14 +923,21 @@ pub fn write_odp_format_bytes(
             break;
         }
     }
-    let designs = designs::export(deck, &mut writer)?;
+    writer.store.reuse(&parts);
+    let before = original.map(|(_, slides)| (&parts, slides));
+    let redesigned = designs::wanted(deck, before);
+    let designs = if redesigned {
+        designs::export(deck, &mut writer)?
+    } else {
+        designs::Export::default()
+    };
     let file = pages::File::new(source, &parts, format);
     let places = pages::by_id(baseline);
     let mut body = String::new();
     for (index, slide) in deck.slides().iter().enumerate() {
         let name = places
             .get(&slide.id)
-            .filter(|_| !deck.designs_edited)
+            .filter(|_| !redesigned)
             .and_then(|&i| pages.get(i))
             .and_then(|p| attr(*p, "name"))
             .map_or_else(|| format!("Slide {}", index + 1), str::to_owned);
@@ -861,7 +952,7 @@ pub fn write_odp_format_bytes(
             .get(&slide.id)
             .and_then(|&i| Some((&baseline[i], *pages.get(i)?, objects.get(i)?)));
         let old = was
-            .filter(|_| !deck.designs_edited)
+            .filter(|_| !redesigned)
             .map(|(before, page, _)| (before, page));
         let original = was.map(|(before, page, objects)| {
             pages::Original::new(&file, before, page, &objects.children, slide, old.is_some())
@@ -918,10 +1009,16 @@ pub fn write_odp_format_bytes(
                     r#" presentation:transition-style="{name}" presentation:transition-speed="{speed}""#
                 )
             };
+            // The slide has its footers as objects of its own, unless it still is the page
+            // that shows those of its master.
+            let shown = match old {
+                Some((_, page)) => pages::shown(page),
+                None => pages::NO_FOOTERS.to_owned(),
+            };
             let style = writer.style(
                 "drawing-page",
                 format!(
-                    r#"<style:drawing-page-properties{hide}{motion} {fill} style:writing-mode="{}"/>"#,
+                    r#"<style:drawing-page-properties{hide}{shown}{motion} {fill} style:writing-mode="{}"/>"#,
                     direction(rtl)
                 ),
             );
@@ -988,23 +1085,9 @@ pub fn write_odp_format_bytes(
             body.extend(page.annotations.iter().copied());
         }
         if old.is_none_or(|(before, _)| before.comments != slide.comments) {
-            for thread in deck.comments(index) {
-                for (i, m) in thread.messages().enumerate() {
-                    let reply = if i == 0 {
-                        ""
-                    } else {
-                        r#" shr:reply-to="previous""#
-                    };
-                    write!(body,r#"<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:shr="urn:shara2e7:comments:1.0" svg:x="{}" svg:y="{}" shr:resolved="{}"{reply}><dc:creator>{}</dc:creator>"#,length(thread.x),length(thread.y),thread.resolved,escape(&m.author)).unwrap();
-                    if !m.created.is_empty() {
-                        write!(body, "<dc:date>{}</dc:date>", escape(&m.created)).unwrap();
-                    }
-                    for line in m.text.split('\n') {
-                        write!(body, "<text:p>{}</text:p>", escape(line)).unwrap();
-                    }
-                    body.push_str("</office:annotation>");
-                }
-            }
+            // The pages that stay as they were can have names of an earlier save.
+            let names = format!("{}c{index}", writer.prefix);
+            annotations::write(&mut body, &names, deck.comments(index));
         }
         if let Some(page) = &original {
             body.extend(page.last.iter().copied());
@@ -1031,6 +1114,7 @@ pub fn write_odp_format_bytes(
     let manifest = source_part(&parts, "META-INF/manifest.xml")?;
     let mut extra = String::new();
     let mut manifest_ns = String::new();
+    let mut reused = writer.store.reused;
     if !manifest.is_empty() {
         let doc = Document::parse(manifest)?;
         for ns in doc.root_element().namespaces() {
@@ -1041,21 +1125,36 @@ pub fn write_odp_format_bytes(
             }
         }
         for node in doc.root_element().children().filter(Node::is_element) {
-            if !matches!(
-                attr(node, "full-path"),
-                Some("/" | "content.xml" | "styles.xml" | "meta.xml")
-            ) {
+            let path = attr(node, "full-path");
+            if !matches!(path, Some("/" | "content.xml" | "styles.xml" | "meta.xml"))
+                && !(designs.styles.is_some() && path.is_some_and(is_source))
+            {
                 extra.push_str(&manifest[node.range()]);
+                // One entry is enough for a part that new objects lead to as well.
+                if let Some(path) = path {
+                    reused.remove(path);
+                }
             }
         }
     }
+    for (path, kind) in &reused {
+        write!(
+            extra,
+            r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{}"/>"#,
+            escape(kind)
+        )?;
+    }
     let manifest = format!(
         r#"<manifest:manifest{manifest_ns} xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{extra}{}</manifest:manifest>"#,
-        writer.entries
+        writer.store.entries
     );
     Document::parse(&manifest)?;
     parts.remove("mimetype");
-    parts.extend(writer.media);
+    if designs.styles.is_some() {
+        // Those of the file it was opened from have new names now.
+        parts.retain(|path, _| !is_source(path));
+    }
+    parts.extend(writer.store.parts);
     parts.insert("content.xml".into(), content.into_bytes().into());
     parts.insert("META-INF/manifest.xml".into(), manifest.into_bytes().into());
     parts
@@ -1126,7 +1225,7 @@ pub fn write_odp_format_bytes(
     };
     ensure!(
         bytes.len() <= crate::MAX_INPUT,
-        "serialized presentation exceeds reader 32 MiB input limit"
+        "serialized presentation exceeds the input limit of the reader"
     );
     let opened = crate::open(&bytes)?;
     let expected_format = match format {
@@ -1172,7 +1271,13 @@ fn inline_parts(path: &str, parts: &Parts, depth: usize, remaining: &mut usize) 
     for n in doc.descendants().filter(|n| {
         matches!(
             n.tag_name().name(),
-            "image" | "fill-image" | "object" | "object-ole" | "plugin"
+            "image"
+                | "fill-image"
+                | "object"
+                | "object-ole"
+                | "plugin"
+                | "design-source"
+                | "design-theme"
         )
     }) {
         let Some(target) =

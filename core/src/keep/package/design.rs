@@ -2,6 +2,11 @@
 //! Edit the design graph in a private package, then validate before publishing it.
 use super::*;
 use crate::write::{build_layout_xml, build_master_xml, px_to_emu};
+mod frames;
+pub(crate) use frames::{carried, detach, on_page, single, theme};
+
+/// The shapes the design editor makes, by their names in the file.
+const DRAWN: [&str; 4] = ["rect", "ellipse", "roundRect", "triangle"];
 
 #[derive(Clone, Debug)]
 pub struct MasterDesign {
@@ -14,6 +19,8 @@ pub struct MasterDesign {
 #[derive(Clone, Debug)]
 pub struct DesignObject {
     pub id: u32,
+    /// A placeholder, a shape or "logo". "group", "table", "chart" and "frame"
+    /// are objects of the file that move and get names as a whole.
     pub kind: String,
     pub name: String,
     /// Left, top, width and height in slide pixels.
@@ -22,6 +29,17 @@ pub struct DesignObject {
     pub points: u32,
     pub rtl: bool,
 }
+
+impl MasterDesign {
+    /// The object in front at a point of the page, in slide pixels.
+    pub fn object_at(&self, x: f32, y: f32) -> Option<&DesignObject> {
+        self.objects.iter().rev().find(|object| {
+            let [left, top, width, height] = object.bounds;
+            (left..=left + width).contains(&x) && (top..=top + height).contains(&y)
+        })
+    }
+}
+
 pub enum DesignEdit {
     Rename(String),
     AddMaster(String),
@@ -44,13 +62,29 @@ fn targets(parts: &Parts, path: &str, kind: &str) -> Result<Vec<String>> {
         .collect())
 }
 fn shapes(tree: N<'_>) -> impl Iterator<Item = N<'_>> {
-    tree.children().filter(|n| matches!(n.tag(), "sp" | "pic"))
+    tree.children()
+        .filter(|n| matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame"))
+}
+/// The object `id` of a design. What is in a group has no number of its own here, and a
+/// damaged file can use one twice.
+pub(crate) fn object<'a>(root: N<'a>, id: u32) -> Option<N<'a>> {
+    shapes(root.child("cSld").child("spTree")).find(|n| number(*n) == id)
+}
+/// How many objects of a design are no shapes here, such as lines that join two of them.
+pub(crate) fn unlisted(root: N<'_>) -> usize {
+    root.child("cSld")
+        .child("spTree")
+        .children()
+        .filter(|n| matches!(n.tag(), "cxnSp" | "contentPart" | "AlternateContent"))
+        .count()
 }
 fn props(n: N<'_>) -> N<'_> {
-    n.child(if n.tag() == "pic" {
-        "nvPicPr"
-    } else {
-        "nvSpPr"
+    n.child(match n.tag() {
+        "pic" => "nvPicPr",
+        "grpSp" => "nvGrpSpPr",
+        "graphicFrame" => "nvGraphicFramePr",
+        "cxnSp" => "nvCxnSpPr",
+        _ => "nvSpPr",
     })
 }
 fn ph(n: N<'_>) -> N<'_> {
@@ -60,7 +94,10 @@ fn number(n: N<'_>) -> u32 {
     props(n).child("cNvPr").a("id").parse().unwrap_or_default()
 }
 fn bounds(n: N<'_>) -> [f32; 4] {
-    let x = n.child("spPr").child("xfrm");
+    let x = frames::frame_of(n);
+    if n.tag() == "grpSp" && !x.child("ext").is_element() {
+        return frames::around(n);
+    }
     let v = |node: N, key: &str| node.a(key).parse::<f32>().unwrap_or_default() / 9525.;
     let o = x.child("off");
     let e = x.child("ext");
@@ -102,6 +139,8 @@ pub(crate) fn list(parts: &Parts) -> Result<Vec<MasterDesign>> {
                 let p = ph(n);
                 let kind = if n.tag() == "pic" {
                     "logo"
+                } else if frames::composed(n) {
+                    frames::kind(n)
                 } else if !p.is_element() {
                     n.child("spPr").child("prstGeom").a("prst")
                 } else if p.a("type").is_empty() {
@@ -352,6 +391,9 @@ fn transform([x, y, w, h]: [f32; 4]) -> Result<String> {
     ))
 }
 fn place(patch: &mut Patch, n: N, rect: [f32; 4]) -> Result<()> {
+    if frames::composed(n) {
+        return frames::place(patch, n, rect);
+    }
     let sp = n.child("spPr");
     ensure!(sp.is_element(), "missing properties");
     let xf = sp.child("xfrm");
@@ -463,6 +505,14 @@ fn put(parts: &mut Parts, path: &str, obj: DesignObject, logo: Option<String>) -
             patch.insert(tree,&["extLst"],&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{name}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{xf}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#));
             return Ok(());
         }
+        // A group or a frame keeps the looks of what is in it.
+        if obj.id != 0
+            && let Some(n) = shapes(tree).find(|n| number(*n) == obj.id && frames::composed(*n))
+        {
+            place(patch, n, obj.bounds)?;
+            patch.attr(props(n).child("cNvPr"), "name", Some(&obj.name));
+            return Ok(());
+        }
         let fill = paint(&obj.color)?;
         ensure!((1..=400).contains(&obj.points), "font size");
         let sz = obj.points * 100;
@@ -517,7 +567,7 @@ fn put(parts: &mut Parts, path: &str, obj: DesignObject, logo: Option<String>) -
             return Ok(());
         }
         let kind = obj.kind.as_str();
-        let graphic = matches!(kind, "rect" | "ellipse" | "roundRect" | "triangle");
+        let graphic = DRAWN.contains(&kind);
         ensure!(
             graphic
                 || matches!(
@@ -714,13 +764,7 @@ pub(crate) fn apply(parts: &mut Parts, path: &str, edit: DesignEdit, width: f32)
             let rid = attach(parts, path, "image", &file)?;
             put(parts, path, obj, Some(rid))?;
         }
-        DesignEdit::Remove(id) => change(parts, path, |patch, root| {
-            let n = shapes(root.child("cSld").child("spTree"))
-                .find(|n| number(*n) == id)
-                .context("missing shape")?;
-            patch.remove(n);
-            Ok(())
-        })?,
+        DesignEdit::Remove(id) => frames::drop_object(parts, path, id)?,
         DesignEdit::Apply(index) => {
             ensure!(!design.master, "choose a layout");
             let pages = slides(parts)?;
@@ -752,24 +796,143 @@ pub(crate) fn image<'a>(parts: &'a Parts, path: &str, rid: &str) -> Result<Optio
         .and_then(|p| parts.get(&p)))
 }
 
+/// The namespace of what this app adds to the designs of an OpenDocument file.
+const NS_DESIGN: &str = "urn:shara2e7:design:1";
+
+/// What an element of such a file says in this namespace, or nothing.
+fn own<'a>(n: N<'a>, name: &str) -> &'a str {
+    n.attribute((NS_DESIGN, name)).unwrap_or("")
+}
+
+/// The names that objects have for the colours of the theme, each with the one that it is
+/// on a master of this app.
+const COLOR_MAP: [(&str, &str); 12] = [
+    ("bg1", "lt1"),
+    ("tx1", "dk1"),
+    ("bg2", "lt2"),
+    ("tx2", "dk2"),
+    ("accent1", "accent1"),
+    ("accent2", "accent2"),
+    ("accent3", "accent3"),
+    ("accent4", "accent4"),
+    ("accent5", "accent5"),
+    ("accent6", "accent6"),
+    ("hlink", "hlink"),
+    ("folHlink", "folHlink"),
+];
+
+fn is_theme_color(name: &str) -> bool {
+    COLOR_MAP.iter().any(|(_, color)| *color == name)
+}
+
+/// The colours of the theme that a master has for the names in [`COLOR_MAP`], in that order.
+pub(crate) fn color_map(parts: &Parts, master: &str) -> Result<String> {
+    let doc = parse(parts, master)?;
+    let map = doc.root_element().child("clrMap");
+    let colors = COLOR_MAP.map(|(name, usual)| {
+        let color = map.a(name);
+        if is_theme_color(color) { color } else { usual }
+    });
+    Ok(colors.join(" "))
+}
+
+/// The same for a layout that does not use the colours like its master. None if it does.
+pub(crate) fn layout_color_map(parts: &Parts, layout: &str) -> Result<Option<String>> {
+    let doc = parse(parts, layout)?;
+    let map = doc
+        .root_element()
+        .child("clrMapOvr")
+        .child("overrideClrMapping");
+    if !map.is_element() {
+        return Ok(None);
+    }
+    let master = super::super::lead(parts, layout, "slideMaster").context("missing master")?;
+    let usual = color_map(parts, &master)?;
+    let colors: Vec<_> = COLOR_MAP
+        .iter()
+        .zip(usual.split(' '))
+        .map(|((name, _), usual)| {
+            let color = map.a(name);
+            if is_theme_color(color) { color } else { usual }
+        })
+        .collect();
+    Ok(Some(colors.join(" ")))
+}
+
+/// What [`color_map`] or [`layout_color_map`] found, one by one.
+fn mapped_colors(map: &str) -> Result<Vec<&str>> {
+    let colors: Vec<_> = map.split(' ').collect();
+    ensure!(
+        colors.len() == COLOR_MAP.len() && colors.iter().all(|color| is_theme_color(color)),
+        "damaged color map"
+    );
+    Ok(colors)
+}
+
+/// Give a layout what [`layout_color_map`] found.
+fn set_layout_color_map(parts: &mut Parts, layout: &str, map: &str) -> Result<()> {
+    let mut colors = String::new();
+    for ((name, _), color) in COLOR_MAP.iter().zip(mapped_colors(map)?) {
+        write!(colors, r#" {name}="{color}""#)?;
+    }
+    let xml = format!("<p:clrMapOvr><a:overrideClrMapping{colors}/></p:clrMapOvr>");
+    change(parts, layout, |patch, root| {
+        let old = root.child("clrMapOvr");
+        if old.is_element() {
+            patch.replace(old.range(), xml);
+        } else {
+            patch.insert(root, &["transition", "timing", "hf", "extLst"], &xml);
+        }
+        Ok(())
+    })
+}
+
+/// Give a master what [`color_map`] found.
+fn set_color_map(parts: &mut Parts, master: &str, map: &str) -> Result<()> {
+    let colors = mapped_colors(map)?;
+    change(parts, master, |patch, root| {
+        let map = root.child("clrMap");
+        ensure!(map.is_element(), "missing color map");
+        for ((name, _), color) in COLOR_MAP.iter().zip(&colors) {
+            patch.attr(map, name, Some(color));
+        }
+        Ok(())
+    })
+}
+
+/// Whether an OpenDocument file has the designs of this app.
+pub(crate) fn saved(odp: &Parts) -> bool {
+    odp.get("styles.xml")
+        .and_then(|styles| std::str::from_utf8(styles).ok())
+        .is_some_and(|styles| styles.contains(NS_DESIGN))
+}
+
+/// Put the designs of an OpenDocument file into a presentation. It is an error if one of
+/// them, or an object of one, is not whole: the slides then show what the file has drawn.
 pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
+    let mut left = frames::Allowance::beside(parts);
     let doc = parse(odp, "styles.xml")?;
     let mut types = Types::read(parts)?;
     let mut parents = HashMap::new();
     let mut layouts = HashMap::new();
+    // The whole objects of each master, by the names they have on the first of its layouts,
+    // and whether that says what the colours are.
+    let mut whole: HashMap<&str, (BTreeMap<&str, usize>, bool)> = HashMap::new();
+    let mut themes = frames::Themes::new();
     let initial = targets(parts, PRESENTATION, "slideMaster")?
         .into_iter()
         .next()
         .context("missing default")?;
     let mut count = 0;
-    for page in doc.descendants().filter(|n| {
-        n.tag() == "master-page" && n.attribute(("urn:shara2e7:design:1", "group")).is_some()
-    }) {
+    for page in doc
+        .descendants()
+        .filter(|n| n.tag() == "master-page" && n.attribute((NS_DESIGN, "group")).is_some())
+    {
         ensure!(layouts.len() < 512, "layout limit");
-        let group = page.a("group");
+        let group = own(page, "group");
         let first = !parents.contains_key(group);
         let master = if first {
-            let path = add(parts, &mut types, PRESENTATION, None, page.a("parent"))?;
+            let path = add(parts, &mut types, PRESENTATION, None, own(page, "parent"))?;
             parents.insert(group, path.clone());
             path
         } else {
@@ -789,8 +952,8 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             add(parts, &mut types, &master, None, page.a("display-name"))?
         };
         for (path, key) in [(&master, "paper"), (&layout, "back")] {
-            if !page.a(key).is_empty() {
-                let fill = paint(page.a(key))?;
+            if !own(page, key).is_empty() {
+                let fill = paint(own(page, key))?;
                 change(parts, path, |p, r| {
                     let c = r.child("cSld");
                     if !c.child("bg").is_element() {
@@ -804,29 +967,78 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
                 })?;
             }
         }
+        let theme = |n: N| n.has_tag_name((NS_DESIGN, "design-theme"));
+        // A file of an earlier version has no theme, and no object that has colours of one.
+        let promised = if first {
+            own(page, "themed") == "1" || page.children().any(theme)
+        } else {
+            whole[group].1
+        };
+        match page.attribute((NS_DESIGN, "map")) {
+            None => ensure!(!promised, "missing color map"),
+            Some("master") => {}
+            Some(map) => set_layout_color_map(parts, &layout, map)?,
+        }
+        let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+        // The others have the theme of the first one.
+        let mut dressed = promised && !first;
+        let mut themed = promised;
         for node in page.children().filter(|n| n.is_element()) {
-            let path = match node.a("owner") {
+            // Without this object the design would not look the same.
+            ensure!(
+                own(node, "drawn") != "only",
+                "a design object is only drawn"
+            );
+            if theme(node) {
+                ensure!(first && !dressed, "damaged design theme");
+                dressed = true;
+                set_color_map(parts, &master, own(node, "map"))?;
+                if own(node, "theme") != "none" {
+                    let bytes = odp.get(node.a("href")).context("missing design theme")?;
+                    let to = (master.as_str(), &mut themes);
+                    frames::dress(parts, &mut types, to, bytes, &mut left)?;
+                }
+                continue;
+            }
+            let source = |n: N| n.has_tag_name((NS_DESIGN, "design-source"));
+            // The object itself comes right after this drawing of it.
+            if node.tag() == "g" && node.next_sibling_element().is_some_and(source) {
+                continue;
+            }
+            themed |= source(node);
+            let owner = own(node, "owner");
+            if owner == "master" && source(node) {
+                let name = own(node, if first { "key" } else { "of" });
+                ensure!(!name.is_empty(), "damaged design object");
+                *names.entry(name).or_default() += 1;
+            }
+            let path = match owner {
                 "master" if !first => continue,
                 "master" => &master,
                 "layout" => &layout,
-                _ => continue,
+                _ => anyhow::bail!("damaged design object"),
             };
             count += 1;
             ensure!(count <= 4096, "design object limit");
-            let kind = node.a("kind");
+            if source(node) {
+                let bytes = odp.get(node.a("href")).context("missing design object")?;
+                frames::graft(parts, &mut types, path, bytes, &mut left)?;
+                continue;
+            }
+            let kind = own(node, "kind");
             let obj = DesignObject {
                 id: 0,
                 kind: kind.into(),
                 name: node.a("name").into(),
                 bounds: ["x", "y", "width", "height"].map(|k| crate::odp::dim(node.a(k))),
-                color: if node.a("rgb").is_empty() {
+                color: if own(node, "rgb").is_empty() {
                     "1C2026"
                 } else {
-                    node.a("rgb")
+                    own(node, "rgb")
                 }
                 .into(),
-                points: node.a("points").parse()?,
-                rtl: node.yes("rtl"),
+                points: own(node, "points").parse()?,
+                rtl: own(node, "rtl") == "true",
             };
             let logo = if kind == "logo" {
                 let bytes = odp
@@ -841,6 +1053,14 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
                 None
             };
             put(parts, path, obj, logo)?;
+        }
+        ensure!(dressed || !themed, "missing design theme");
+        // The others only name what the first one has. Any other name would hide the drawing
+        // of an object that is nowhere else.
+        if first {
+            whole.insert(group, (names, promised));
+        } else {
+            ensure!(whole[group].0 == names, "damaged design object");
         }
         layouts.insert(page.a("name"), layout);
     }
@@ -863,7 +1083,13 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             .part = Some(layout.clone());
         save_rels(parts, slide, &rels);
     }
+    let spare = super::super::lead(parts, &initial, "theme");
     remove(parts, &mut types, PRESENTATION, &initial)?;
+    if let Some(spare) = spare.filter(|theme| !reach(parts).contains(theme)) {
+        parts.remove(&spare);
+        parts.remove(&rels_path(&spare));
+        types.parts.remove(&spare);
+    }
     parts.insert(TYPES.into(), types.xml().into_bytes().into());
     Ok(())
 }

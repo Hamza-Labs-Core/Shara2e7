@@ -103,7 +103,7 @@ To comment on an object, select it first. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>
 
 Use **Next** and **Previous** to move between discussions across slides. Choose **Reply** to answer, **Edit** to change a message, or **Resolve** to mark the discussion as finished. **Reopen** keeps the replies. **Delete reply** removes one message. **Delete thread** removes the original comment and all its replies. Undo and redo work for each of these changes.
 
-New discussions use modern PowerPoint comments. Replying to or resolving a classic discussion converts that thread to the modern format. OpenDocument stores each message as an annotation. Other applications may show replies separately and omit the resolved state.
+New discussions use modern PowerPoint comments. Replying to or resolving a classic discussion converts that thread to the modern format. OpenDocument stores each message as an annotation, with its replies and resolved state in an extension of the format that comes from LibreOffice Writer. LibreOffice Impress shows each message as a comment of its own, in order, and does not show which ones are replies or resolved. Other applications may do the same. Shara2e7 reads both again.
 
 Saving keeps both older and threaded PowerPoint comments, including Arabic text and names, dates, times, positions and resolution status. Moving a slide moves its comments. Deleting the slide removes them. Undo restores both the slide and its comments. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide. When you change the words a comment is about, the comment stays on their object.
 
@@ -122,6 +122,8 @@ These are lost:
 - **Slides that opened as pictures.** If a save would replace the original slide with a picture, choose **Save a copy** or **Cancel**. See [Slides that open as pictures](02-open-a-presentation.md#slides-that-open-as-pictures).
 
 An OpenDocument file also keeps the objects you did not edit, in their place between the others. An embedded spreadsheet, a 3D scene or a drawing shown only as a picture becomes a picture when you change it, and Shara2e7 says so first. A flat OpenDocument file (`.fodp`) has no place for sound and video clips. Only their pictures stay, and Shara2e7 says that first too.
+
+An OpenDocument copy of a PowerPoint file has its master slides and layouts, with their groups, tables and charts. When one of these can't stay whole, Shara2e7 says so first. LibreOffice Impress shows them as drawings.
 
 A PowerPoint file that is built in an unusual way, such as one saved as "Strict Open XML Presentation", or an OpenDocument file converted to PowerPoint, loses more: its design and animations, for example.
 

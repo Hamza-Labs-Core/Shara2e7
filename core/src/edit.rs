@@ -101,12 +101,17 @@ pub const MAX_UNDO_STEPS: usize = 100;
 pub const MAX_UNDO_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum raw bytes for a single embedded image (8 MiB).
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum total embedded media bytes across the entire deck (24 MiB, inside
-/// the reader's 32 MiB file limit).
-pub const MAX_DECK_MEDIA_BYTES: usize = 24 * 1024 * 1024;
-/// Maximum image bytes held by the deck and its undo history together (96 MiB),
-/// so that a full deck can still undo a replaced picture.
-pub const MAX_RETAINED_MEDIA_BYTES: usize = 4 * MAX_DECK_MEDIA_BYTES;
+/// Maximum bytes of all pictures and posters of the deck (24 MiB, inside the
+/// reader's [limit](crate::MAX_PLAIN_INPUT) for everything but sound and video).
+pub const MAX_DECK_PICTURE_BYTES: usize = 24 * 1024 * 1024;
+/// Maximum total embedded media bytes across the entire deck (512 MiB): the
+/// pictures, sounds and videos. One used many times counts once.
+pub const MAX_DECK_MEDIA_BYTES: usize = 512 * 1024 * 1024;
+/// Maximum bytes of what a presenter records in one go (24 MiB).
+pub const MAX_RECORDING_BYTES: usize = 24 * 1024 * 1024;
+/// Maximum media bytes held by the deck and its undo history together, so that
+/// a full deck can still undo a replaced clip. Snapshots share their media.
+pub const MAX_RETAINED_MEDIA_BYTES: usize = MAX_DECK_MEDIA_BYTES + media::MAX_CLIP_BYTES;
 /// Maximum speaker notes bytes per slide (64 KiB; safely under the 6 MiB XML part limit).
 pub const MAX_SLIDE_NOTES_BYTES: usize = 64 * 1024;
 /// Maximum body text bytes per slide (64 KiB; safely under reader's 32 MiB typography work budget).
@@ -1506,9 +1511,64 @@ pub struct DeckSession {
 struct Counted {
     slides: usize,
     text: usize,
-    /// The media by their addresses.
-    media: HashSet<usize>,
-    media_bytes: usize,
+    media: Tally,
+    pictures: Tally,
+}
+
+/// Payloads by what is in them. The same file can have been inserted twice, or be there
+/// as two parts: that is one.
+#[derive(Clone, Default)]
+struct Payloads {
+    /// By their addresses, so what is shared already is not compared. They stay alive here,
+    /// for no other one to get the same address.
+    seen: HashMap<usize, Arc<[u8]>>,
+    known: HashMap<Print, Vec<Arc<[u8]>>>,
+}
+
+impl Payloads {
+    fn has(&self, bytes: &Arc<[u8]>) -> bool {
+        self.seen.contains_key(&address(bytes))
+            || self
+                .known
+                .get(&fingerprint(bytes))
+                .is_some_and(|known| known.contains(bytes))
+    }
+
+    /// Whether it is a new one.
+    fn add(&mut self, bytes: &Arc<[u8]>) -> bool {
+        if self.seen.insert(address(bytes), bytes.clone()).is_some() {
+            return false;
+        }
+        let known = self.known.entry(fingerprint(bytes)).or_default();
+        let new = !known.contains(bytes);
+        if new {
+            known.push(bytes.clone());
+        }
+        new
+    }
+}
+
+/// Payloads, and the bytes of all of them.
+#[derive(Clone, Default)]
+struct Tally {
+    payloads: Payloads,
+    bytes: usize,
+}
+
+impl Tally {
+    fn add(&mut self, bytes: &Arc<[u8]>) {
+        if self.payloads.add(bytes) {
+            self.bytes = self.bytes.saturating_add(bytes.len());
+        }
+    }
+
+    /// The bytes with `more`, each payload once.
+    fn with<'a>(this: Option<&Self>, more: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
+        unique_media(more)
+            .filter(|bytes| this.is_none_or(|this| !this.payloads.has(bytes)))
+            .map(|bytes| bytes.len())
+            .fold(this.map_or(0, |this| this.bytes), usize::saturating_add)
+    }
 }
 
 /// An object the editor only keeps, by its place in the opened file. Copies of it have the
@@ -1703,14 +1763,24 @@ impl DeckSession {
         {
             return Ok(opened);
         }
-        let opened = Self::read(deck, &raster, crate::keep::Import::Objects)?;
         if let crate::DeckSource::Odp(src) = &deck.inner.source
-            && !opened.1
-            && let Ok(Some(restored)) = opened.0.restore_designs(&src.parts)
+            && crate::keep::design::saved(&src.parts)
         {
-            return Ok((restored, false));
+            let restored = Self::read(deck, &raster, crate::keep::Import::Designs).and_then(
+                |(plain, flattened)| {
+                    ensure!(!flattened, "a slide became a picture");
+                    plain.restore_designs(&src.parts)
+                },
+            );
+            // Not the error: it can have the name of a part.
+            let whole = restored.is_ok();
+            crate::diagnostics::Event::DesignsRestored { whole }.record();
+            if let Ok(restored) = restored {
+                return Ok((restored, false));
+            }
+            // The slides still show what the file has drawn of its designs.
         }
-        Ok(opened)
+        Self::read(deck, &raster, crate::keep::Import::Objects)
     }
 
     /// Import a presentation the way one is that can't be put together again.
@@ -1835,7 +1905,7 @@ impl DeckSession {
                     }
                 }
                 crate::DeckSource::Odp(src) => src.editable(
-                    i,
+                    (i, source == crate::keep::Import::Designs),
                     session.slides[i].clone(),
                     &mut media,
                     &mut remaining_text,
@@ -2752,7 +2822,7 @@ impl DeckSession {
                 if let Some((bytes, format)) = el.appearance.picture() {
                     let pixels = validate_image_payload(format, bytes)?;
                     ensure!(
-                        self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES
+                        self.picture_fits(bytes)
                             && slide_image_pixels(&self.slides[slide_index])?
                                 .saturating_add(pixels)
                                 <= MAX_SLIDE_IMAGE_PIXELS,
@@ -2780,10 +2850,7 @@ impl DeckSession {
                         "media limit"
                     );
                 }
-                ensure!(
-                    self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES,
-                    "deck media budget exceeded"
-                );
+                ensure!(self.picture_fits(bytes), "deck media budget exceeded");
                 let existing_pixels = slide_image_pixels(&self.slides[slide_index])?;
                 ensure!(
                     existing_pixels.saturating_add(new_pixels) <= MAX_SLIDE_IMAGE_PIXELS,
@@ -3431,11 +3498,53 @@ impl DeckSession {
         }
     }
 
-    fn total_media_bytes(&self) -> usize {
+    /// The bytes of all pictures, clips, captions and recordings of the slides. What is
+    /// there more than once counts once.
+    pub fn total_media_bytes(&self) -> usize {
         unique_media_bytes(self.slides.iter().flat_map(slide_media))
     }
 
-    /// The media of the deck with one more use of `bytes`. A picture used
+    /// The bytes of the pictures among them.
+    pub fn total_picture_bytes(&self) -> usize {
+        unique_media_bytes(self.slides.iter().flat_map(slide_pictures))
+    }
+
+    /// Whether the deck is inside both of its budgets.
+    fn media_fits(&self) -> bool {
+        self.total_picture_bytes() <= MAX_DECK_PICTURE_BYTES
+            && self.total_media_bytes() <= MAX_DECK_MEDIA_BYTES
+    }
+
+    /// The payload the deck has already, if one is the same, and else this one. So a file
+    /// that is inserted again takes no memory.
+    fn shared(&self, bytes: Arc<[u8]>) -> Arc<[u8]> {
+        let history = self.undo.iter().chain(&self.redo);
+        self.slides
+            .iter()
+            .flat_map(slide_media)
+            .chain(history.flat_map(|snap| &snap.media))
+            .find(|known| **known == bytes)
+            .cloned()
+            .unwrap_or(bytes)
+    }
+
+    /// The bytes of the pictures, and of all media, once an edit has put `new` where `gone`
+    /// says what leaves the slide with that index. What goes can still be elsewhere.
+    fn bytes_after(&self, gone: impl Fn(usize) -> Option<Gone>, new: &Arc<[u8]>) -> (usize, usize) {
+        let gone = &gone;
+        let slides = || {
+            let slides = self.slides.iter().enumerate();
+            slides.map(move |(i, slide)| (slide, gone(i)))
+        };
+        let pictures = slides().flat_map(|(slide, gone)| slide_pictures_but(slide, gone));
+        let media = slides().flat_map(|(slide, gone)| slide_media_but(slide, gone));
+        (
+            unique_media_bytes(pictures.chain([new])),
+            unique_media_bytes(media.chain([new])),
+        )
+    }
+
+    /// The media of the deck with one more use of `bytes`. A clip used
     /// again is stored once.
     fn media_bytes_with(&self, bytes: &Arc<[u8]>) -> usize {
         self.media_bytes_and(std::iter::once(bytes))
@@ -3445,12 +3554,20 @@ impl DeckSession {
         let counted = self.counted.as_ref();
         let first = counted.map_or(0, |counted| counted.slides);
         let rest = self.slides[first..].iter().flat_map(slide_media);
-        let new = unique_media(rest.chain(more))
-            .filter(|bytes| counted.is_none_or(|counted| !counted.media.contains(&address(bytes))));
-        new.map(|bytes| bytes.len()).fold(
-            counted.map_or(0, |counted| counted.media_bytes),
-            usize::saturating_add,
-        )
+        Tally::with(counted.map(|counted| &counted.media), rest.chain(more))
+    }
+
+    /// Whether the deck can hold one more use of the picture `bytes`. Clips
+    /// have their own room, so a long film leaves the pictures theirs.
+    fn picture_fits(&self, bytes: &Arc<[u8]>) -> bool {
+        let counted = self.counted.as_ref();
+        let first = counted.map_or(0, |counted| counted.slides);
+        let rest = self.slides[first..].iter().flat_map(slide_pictures);
+        let pictures = Tally::with(
+            counted.map(|counted| &counted.pictures),
+            rest.chain(std::iter::once(bytes)),
+        );
+        pictures <= MAX_DECK_PICTURE_BYTES && self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES
     }
 
     /// The first `count` slides are read and stay as they are.
@@ -3460,11 +3577,8 @@ impl DeckSession {
         };
         for slide in &self.slides[counted.slides..count] {
             counted.text = counted.text.saturating_add(slide.text_bytes());
-            for bytes in slide_media(slide) {
-                if counted.media.insert(address(bytes)) {
-                    counted.media_bytes = counted.media_bytes.saturating_add(bytes.len());
-                }
-            }
+            slide_media(slide).for_each(|bytes| counted.media.add(bytes));
+            slide_pictures(slide).for_each(|bytes| counted.pictures.add(bytes));
         }
         counted.slides = count;
     }
@@ -3603,41 +3717,85 @@ impl DeckSession {
 
 /// The renderer draws the poster of a clip as an ordinary picture.
 fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide_pictures_but(slide, None)
+}
+
+/// What an edit takes from a slide to put something else there.
+#[derive(Clone, Copy, PartialEq)]
+enum Gone {
+    /// The picture of the element with this ID.
+    Picture(u64),
+    Background,
+    /// The captions of the clip with this ID.
+    Captions(u64),
+}
+
+/// Those pictures without the one that is `gone`.
+fn slide_pictures_but(
+    slide: &EditableSlide,
+    gone: Option<Gone>,
+) -> impl Iterator<Item = &Arc<[u8]>> {
     let background = match &slide.background_fill {
-        Some(Background::Picture { bytes, .. }) => Some(bytes),
+        Some(Background::Picture { bytes, .. }) if gone != Some(Gone::Background) => Some(bytes),
         _ => None,
     };
     background
         .into_iter()
-        .chain(slide.elements.iter().filter_map(|el| match &el.kind {
-            ElementKind::Image { bytes, .. } => Some(bytes),
+        .chain(slide.elements.iter().filter_map(move |el| match &el.kind {
+            ElementKind::Image { bytes, .. } => {
+                (gone != Some(Gone::Picture(el.id))).then_some(bytes)
+            }
             _ => el.appearance.picture().map(|(bytes, _)| bytes),
         }))
 }
 
 fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide_media_but(slide, None)
+}
+
+fn slide_media_but(slide: &EditableSlide, gone: Option<Gone>) -> impl Iterator<Item = &Arc<[u8]>> {
     let recorded = slide
         .recording
         .iter()
         .flat_map(|r| std::iter::once(&r.wav).chain(r.screen.iter()));
-    slide_pictures(slide).chain(recorded).chain(
+    slide_pictures_but(slide, gone).chain(recorded).chain(
         slide
             .elements
             .iter()
-            .filter_map(SlideElement::clip)
-            .flat_map(|clip| clip.payloads()),
+            .filter_map(|el| Some((el.id, el.clip()?)))
+            .flat_map(move |(id, clip)| {
+                let captions = clip.captions.as_ref();
+                let captions = captions.filter(|_| gone != Some(Gone::Captions(id)));
+                std::iter::once(&clip.bytes).chain(captions.map(|track| &track.vtt))
+            }),
     )
 }
 
 fn unique_media<'a>(
     media: impl Iterator<Item = &'a Arc<[u8]>>,
 ) -> impl Iterator<Item = &'a Arc<[u8]>> {
-    let mut seen = HashSet::new();
-    media.filter(move |bytes| seen.insert(address(bytes)))
+    let mut known = Payloads::default();
+    media.filter(move |bytes| known.add(bytes))
 }
 
 fn address(bytes: &Arc<[u8]>) -> usize {
     bytes.as_ptr() as usize
+}
+
+/// How long a payload is, and a hash of a little of it.
+pub(crate) type Print = (usize, u64);
+
+/// Payloads with different ones are different. Those with the same one still have to be
+/// compared, which is fast for all others: a long film is not read for it.
+pub(crate) fn fingerprint(bytes: &[u8]) -> Print {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    const SHARE: usize = 256;
+    let len = bytes.len();
+    let mut hasher = DefaultHasher::new();
+    for at in [0, len / 2, len.saturating_sub(SHARE)] {
+        bytes[at..len.min(at + SHARE)].hash(&mut hasher);
+    }
+    (len, hasher.finish())
 }
 
 fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {

@@ -5,6 +5,7 @@ use super::*;
 use crate::usvg::tiny_skia_path::PathSegment;
 use crate::{Element, N, paint::MAX_PATH_POINTS};
 mod boolean;
+use boolean::{Member, Ring, Side};
 use std::fmt::Write;
 
 type P = [f32; 2];
@@ -373,53 +374,108 @@ impl SlideElement {
     }
 }
 
-type Polygons = Vec<Vec<Vec<P>>>;
 impl Outline {
-    fn polygons(&self) -> Result<Vec<Vec<P>>> {
-        let mut paths = vec![];
+    /// The boundaries for the operations with shapes. One that is open gets a line back
+    /// to its start, as when it is filled.
+    fn sides(&self) -> Result<Vec<Vec<Side>>> {
+        self.0
+            .iter()
+            .map(|c| {
+                let curved = c.nodes[1..].iter().any(|k| !k.incoming.is_empty());
+                ensure!(curved || c.nodes.len() >= 3, "need an area");
+                let mut ring: Vec<_> = c
+                    .nodes
+                    .windows(2)
+                    .map(|pair| Side {
+                        from: pair[0].at,
+                        handles: pair[1].incoming.clone(),
+                        to: pair[1].at,
+                    })
+                    .collect();
+                ring.push(Side {
+                    from: c.nodes[c.nodes.len() - 1].at,
+                    handles: vec![],
+                    to: c.nodes[0].at,
+                });
+                Ok(ring)
+            })
+            .collect()
+    }
+
+    fn close(&mut self, ring: Ring) -> Option<()> {
+        self.start();
+        self.push(ring.start, vec![])?;
+        let last = ring.sides.len().checked_sub(1)?;
+        for (i, (handles, at)) in ring.sides.into_iter().enumerate() {
+            // A line back to the start is what closing makes.
+            if i < last || !handles.is_empty() {
+                self.push(at, handles)?;
+            }
+        }
+        self.0.last_mut()?.closed = true;
+        Some(())
+    }
+
+    /// The smallest and largest coordinates the curves reach. Their handles can be
+    /// farther out.
+    fn reach(&self) -> [P; 2] {
+        let mut lo = [f32::INFINITY; 2];
+        let mut hi = [f32::NEG_INFINITY; 2];
+        let mut add = |axis: usize, v: f32| {
+            lo[axis] = lo[axis].min(v);
+            hi[axis] = hi[axis].max(v);
+        };
         for c in &self.0 {
-            let mut ring = vec![c.nodes[0].at];
+            for k in &c.nodes {
+                add(0, k.at[0]);
+                add(1, k.at[1]);
+            }
             for pair in c.nodes.windows(2) {
-                let (a, k) = (pair[0].at, &pair[1]);
-                let b = k.at;
-                if k.incoming.is_empty() {
-                    ring.push(b);
-                    continue;
-                }
-                for i in 1..=24 {
-                    let t = i as f32 / 24.;
-                    let u = k.incoming[0];
-                    let x = mix(a, u, t);
-                    ring.push(if k.incoming.len() == 1 {
-                        mix(x, mix(u, b, t), t)
-                    } else {
-                        let v = k.incoming[1];
-                        let y = mix(u, v, t);
-                        mix(mix(x, y, t), mix(y, mix(v, b, t), t), t)
-                    });
+                for axis in 0..2 {
+                    let [a, b] = [pair[0].at[axis], pair[1].at[axis]];
+                    // Where the curve turns back, its derivative is 0.
+                    let (turns, handles) = match pair[1].incoming[..] {
+                        [] => continue,
+                        [u] => (
+                            [(a - u[axis]) / (a - 2. * u[axis] + b), f32::NAN],
+                            [u[axis]; 2],
+                        ),
+                        [u, v, ..] => {
+                            let (u, v) = (u[axis], v[axis]);
+                            let (p, q, r) = (b - a + 3. * (u - v), 2. * (a - 2. * u + v), u - a);
+                            let root = (q * q - 4. * p * r).sqrt();
+                            let turns = if p.abs() < 1e-6 * (q.abs() + r.abs()) {
+                                [-r / q, f32::NAN]
+                            } else {
+                                [(-q + root) / (2. * p), (-q - root) / (2. * p)]
+                            };
+                            (turns, [u, v])
+                        }
+                    };
+                    for t in turns.into_iter().filter(|t| *t > 0. && *t < 1.) {
+                        let s = 1. - t;
+                        let [u, v] = handles;
+                        add(
+                            axis,
+                            if pair[1].incoming.len() == 1 {
+                                s * s * a + 2. * s * t * u + t * t * b
+                            } else {
+                                s * s * s * a
+                                    + 3. * s * s * t * u
+                                    + 3. * s * t * t * v
+                                    + t * t * t * b
+                            },
+                        );
+                    }
                 }
             }
-            ensure!(ring.len() >= 3, "need an area");
-            paths.push(ring)
         }
-        Ok(paths)
+        [lo, hi]
     }
 
     fn fitted(mut self) -> Result<(Box2, ShapeKind)> {
         ensure!(self.valid(), "invalid path");
-        let mut lo = [f32::INFINITY; 2];
-        let mut hi = [f32::NEG_INFINITY; 2];
-        for p in self
-            .0
-            .iter()
-            .flat_map(|c| &c.nodes)
-            .flat_map(|k| k.incoming.iter().chain([&k.at]))
-        {
-            for i in 0..2 {
-                lo[i] = lo[i].min(p[i]);
-                hi[i] = hi[i].max(p[i]);
-            }
-        }
+        let [lo, hi] = self.reach();
         let b = Box2::new(
             lo[0],
             lo[1],
@@ -468,19 +524,51 @@ impl DeckSession {
         Ok(())
     }
 
+    /// Make new shapes from the areas of others. A group counts as one of them, with all
+    /// its shapes together; a group that is chosen alone gives its parts. The result has
+    /// the look of the first one of `ids`, and stays in the group that all are part of.
     pub fn merge_paths(&mut self, index: usize, ids: &[u64], op: Merge) -> Result<Vec<u64>> {
+        let slide = self.slide(index).context("missing slide")?;
+        let first = ids.first().context("select two or more shapes")?;
+        let first = slide.element(*first).context("missing shape")?;
+        for id in ids {
+            slide.element(*id).context("missing shape")?;
+        }
+        let scope = slide.scope(ids).to_vec();
+        let mut units = slide.units(ids);
+        for depth in scope.len() + 1..=MAX_GROUP_DEPTH {
+            if units.len() > 1 {
+                break;
+            }
+            let group = units.concat();
+            units = slide.units_of(depth, |el| group.contains(&el.id));
+        }
         ensure!(
-            ids.len() >= 2 && ids.len() <= 128,
+            units.len() >= 2 && units.len() <= 128,
             "select two or more shapes"
         );
-        let slide = self.slide(index).context("missing slide")?;
-        let inputs = ids.iter().map(|id| {
-            let el = slide.element(*id).context("missing shape")?;
-            ensure!(el.groups.is_empty(), "ungroup first");
-            el.points()?.polygons()
+        // The first one that was chosen is what others are taken from.
+        units.sort_by_key(|unit| {
+            let chosen = ids.iter().position(|id| unit.contains(id));
+            chosen.unwrap_or(usize::MAX)
         });
-        let result = boolean::combine(inputs, op)?;
+        let mut members = vec![];
+        for (operand, unit) in units.iter().enumerate() {
+            for id in unit {
+                let el = slide.element(*id).context("missing shape")?;
+                let rings = el.points()?.sides()?;
+                members.push(Member { operand, rings });
+            }
+        }
+        let result = boolean::combine(&members, op)?;
         ensure!(!result.is_empty(), "empty result");
+        let mut sides = members.iter().flat_map(|m| m.rings.iter().flatten());
+        crate::diagnostics::Event::ShapesMerged {
+            operands: units.len(),
+            curved: sides.any(|side| !side.handles.is_empty()),
+            regions: result.len(),
+        }
+        .record();
         let mut drafts = vec![];
         for region in result {
             if drafts.is_empty() || op == Merge::Fragment {
@@ -488,37 +576,44 @@ impl DeckSession {
             }
             let path = drafts.last_mut().context("no region")?;
             for ring in region {
-                path.start();
-                for p in ring {
-                    path.push(p, vec![]).context("invalid ring")?
-                }
-                path.0.last_mut().context("no ring")?.closed = true;
+                path.close(ring).context("invalid ring")?;
             }
         }
-        let ElementKind::Shape { fill, stroke, .. } =
-            &slide.element(ids[0]).context("missing shape")?.kind
-        else {
+        let ElementKind::Shape { fill, stroke, .. } = &first.kind else {
             bail!("choose shapes")
         };
         let (fill, stroke) = (*fill, *stroke);
+        let mut look = first.sampled_appearance();
+        if let Some(fx) = &mut look.original_fx {
+            // The new shapes have no text of the first one.
+            let fx = Arc::make_mut(fx);
+            fx.runs.clear();
+            fx.body.clear();
+        }
+        let around = first.group_info[..scope.len()].to_vec();
+        let whole = units.concat();
         self.together(|s| {
-            s.delete_elements(index, ids)?;
-            drafts
+            let made = drafts
                 .into_iter()
                 .map(|draft| {
-                    let (bounds, outline) = draft.fitted()?;
-                    s.add_element(
-                        index,
-                        bounds,
-                        ElementKind::Shape {
-                            shape: outline,
-                            fill,
-                            stroke,
-                            paragraphs: vec![TextParagraph::plain("", 22., false)],
-                        },
-                    )
+                    let (bounds, shape) = draft.fitted()?;
+                    let kind = ElementKind::Shape {
+                        shape,
+                        fill,
+                        stroke,
+                        paragraphs: vec![TextParagraph::plain("", 22., false)],
+                    };
+                    let mut el = SlideElement::fresh(bounds, kind);
+                    el.appearance = look.clone();
+                    el.groups.clone_from(&scope);
+                    el.group_info.clone_from(&around);
+                    s.add(index, el)
                 })
-                .collect()
+                .collect::<Result<Vec<_>>>()?;
+            // While they are in the group, it can't lose its last object.
+            s.slides[index].settle(&scope, &made);
+            s.delete_elements(index, &whole)?;
+            Ok(made)
         })
     }
 }

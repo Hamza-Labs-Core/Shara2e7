@@ -326,12 +326,16 @@ impl Chart {
         data.validate().ok()?;
         Some(data)
     }
+    /// The chart in the object of a frame, inside it or in a part of its own.
     pub(crate) fn odp(n: N, parts: &Parts) -> Option<Self> {
         let object = n.child("object");
+        if !object.is_element() {
+            return None;
+        }
         let doc;
         let chart_node = |node: N<'_>| node.tag() == "chart" && !node.a("class").is_empty();
         let root = if object.a("href").is_empty() {
-            n.descendants().find(|v| chart_node(*v))?
+            object.descendants().find(|v| chart_node(*v))?
         } else {
             let key = resolve(
                 "content.xml",

@@ -623,6 +623,40 @@ fn diagnostics_rotating_file_logger_redacts_canary_strings_and_rotates() {
             slides: 3,
         });
     }
+    {
+        use shara2e7_core::diagnostics::ClipStep;
+        let kinds = dir.join("kinds");
+        let mut logger = RotatingLog::open(&kinds, 4096).unwrap();
+        for event in [
+            DiagnosticEvent::ClipFallback {
+                kind: "webm",
+                step: ClipStep::Sound,
+            },
+            DiagnosticEvent::DesignObjects { whole: 3, lost: 1 },
+            DiagnosticEvent::DesignsRestored { whole: false },
+            DiagnosticEvent::ShapesMerged {
+                operands: 2,
+                curved: true,
+                regions: 1,
+            },
+        ] {
+            logger.record_event(&event);
+        }
+        let log = std::fs::read_to_string(logger.active_path()).unwrap();
+        let lines: Vec<_> = log
+            .lines()
+            .map(|line| line.split_once(' ').unwrap().1)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                r#"ClipFallback { kind: "webm", step: Sound }"#,
+                "DesignObjects { whole: 3, lost: 1 }",
+                "DesignsRestored { whole: false }",
+                "ShapesMerged { operands: 2, curved: true, regions: 1 }",
+            ]
+        );
+    }
     assert!(logger.active_path().exists());
     assert!(logger.rotated_path().exists());
     assert!(std::fs::metadata(logger.active_path()).unwrap().len() <= 180);

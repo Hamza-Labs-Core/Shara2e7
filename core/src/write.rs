@@ -27,7 +27,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 mod odp;
 pub use crate::markdown::write_markdown_deck;
 pub use odp::{
-    OdpFormat, OdpRewrites, odp_rewrites, write_fodp_bytes, write_odp_bytes,
+    OdpFormat, OdpRewrites, odp_design_losses, odp_rewrites, write_fodp_bytes, write_odp_bytes,
     write_odp_format_bytes, write_otp_bytes,
 };
 
@@ -241,6 +241,8 @@ const MAX_XML_PART_BYTES: usize = 6 * 1024 * 1024;
 const MAX_XML_NODES: usize = 95_000;
 const MAX_ARCHIVE_UNCOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SAFE_RATIO: u64 = 180;
+/// A longer sound is stored as it is, for the reader refuses one that is packed far.
+const MAX_SHORT_CLIP_BYTES: usize = 16 * 1024 * 1024;
 
 const NS_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
@@ -449,7 +451,7 @@ fn pack(session: &DeckSession, parts: &Parts) -> Result<Vec<u8>> {
     };
     ensure!(
         final_bytes.len() <= crate::MAX_INPUT,
-        "serialized presentation exceeds reader 32 MiB input limit"
+        "serialized presentation exceeds the input limit of the reader"
     );
     // Validate full materialized reload compatibility (glyphs, layout work, and image pixels).
     let reopened =
@@ -474,10 +476,25 @@ fn check_parts(parts: &Parts, opened: Option<&Parts>) -> Result<()> {
         parts.len() <= crate::MAX_ENTRIES,
         "archive entry count exceeds reader limit"
     );
-    let size: usize = parts.values().map(|bytes| bytes.len()).sum();
+    let (mut size, mut clips) = (0usize, 0usize);
+    for (path, bytes) in parts {
+        if crate::clip_part(path) {
+            ensure!(
+                bytes.len() <= crate::edit::media::MAX_CLIP_BYTES,
+                "clip exceeds reader limit"
+            );
+            clips = clips.saturating_add(bytes.len());
+        } else {
+            size = size.saturating_add(bytes.len());
+        }
+    }
     ensure!(
         size <= MAX_ARCHIVE_UNCOMPRESSED_BYTES,
         "archive expanded size exceeds 64 MiB reader limit"
+    );
+    ensure!(
+        clips <= crate::edit::MAX_DECK_MEDIA_BYTES,
+        "clips exceed reader limit"
     );
     for (path, bytes) in parts {
         let same = opened
@@ -515,9 +532,14 @@ pub(crate) fn zip_parts(parts: &Parts, method: CompressionMethod) -> Result<Vec<
         "_rels/.rels" => (1, path.as_str()),
         _ => (2, path.as_str()),
     });
+    // Clips are packed by their own formats already. Only a short WAV gains.
+    let stored = opts.compression_method(CompressionMethod::Stored);
     for path in paths {
-        zip.start_file(path.as_str(), opts)?;
-        zip.write_all(&parts[path])?;
+        let bytes = &parts[path];
+        let packed = crate::clip_part(path)
+            && (bytes.len() > MAX_SHORT_CLIP_BYTES || !path.ends_with(".wav"));
+        zip.start_file(path.as_str(), if packed { stored } else { opts })?;
+        zip.write_all(bytes)?;
     }
     Ok(zip.finish()?.into_inner())
 }

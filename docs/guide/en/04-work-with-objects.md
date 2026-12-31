@@ -68,7 +68,7 @@ An arrow keeps its direction when you work in Arabic. To turn it around, [flip i
 ## Insert video or sound
 
 1. Choose **Video or sound** in **More**, or run **Insert video or sound** from the command field.
-2. Choose a local MP4, WebM, animated GIF, WAV, MP3, OGG, FLAC or M4A file. You can also type its path. Each clip can be up to 16 MiB. Pictures, captions and clips together have 24 MiB per presentation.
+2. Choose a local MP4, WebM, animated GIF, WAV, MP3, OGG, FLAC or M4A file. You can also type its path. Each clip can be up to 128 MiB, and clips and pictures together up to 512 MiB per presentation. Pictures alone have 24 MiB.
 3. Set **Start** and **End** in milliseconds from the beginning of the original file. For a five-second clip, enter 1200 and 4100 to play 2.9 seconds. Leave the end empty to use the rest. The original stays intact.
 4. Enter the sound fade times in milliseconds and the volume as a percentage. Choose **Start automatically** to play on entry. Otherwise click the poster during the show. You can loop the trimmed range until stopped, continue the sound across slides or hide the icon during the show.
 5. Choose a poster picture or use the first frame at the start of the trim. Choose **Apply** or press <kbd>Ctrl+Enter</kbd>. Press <kbd>Esc</kbd> to cancel.
@@ -398,9 +398,9 @@ To change a path or convert a preset, select the shape and choose **Shape → Ed
 
 ## Join or cut shapes
 
-Select two or more ungrouped shapes, then open **Shape**. **Union** keeps the whole area. **Combine** removes areas covered an even number of times. **Fragment** creates separate pieces along intersections. **Intersect** keeps only the shared area. **Subtract** cuts the other shapes out of the first selection.
+Select two or more shapes or groups, then open **Shape**. A group counts as one shape. If you select one group alone, its parts are joined or cut. **Union** keeps the whole area. **Combine** removes areas covered an even number of times. **Fragment** creates separate pieces along intersections. **Intersect** keeps only the shared area. **Subtract** cuts the other shapes out of the first selection.
 
-These operations use the first shape’s colors and replace the selected objects, including their text. Curves become short straight segments. Use <kbd>Ctrl+Z</kbd> to restore the originals or <kbd>Ctrl+Y</kbd> to redo the operation. Save as PowerPoint to continue with **Edit Points** in PowerPoint.
+These operations use the first shape’s colors, outline and effects and replace the selected objects, including their text. Curves stay curves. Use <kbd>Ctrl+Z</kbd> to restore the originals or <kbd>Ctrl+Y</kbd> to redo the operation. Save as PowerPoint to continue with **Edit Points** in PowerPoint.
 
 ## Save an embedded file
 

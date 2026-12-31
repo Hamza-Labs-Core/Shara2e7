@@ -566,10 +566,7 @@ impl DeckSession {
                             s.slides[at].id = slide.id;
                         }
                         if let Some(Background::Picture { bytes, .. }) = &slide.background_fill {
-                            ensure!(
-                                s.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES,
-                                "media limit"
-                            );
+                            ensure!(s.picture_fits(bytes), "media limit");
                         }
                         targets.insert(slide.id, s.slides[at].id);
                         s.slides[at].background = slide.background;
@@ -588,7 +585,7 @@ impl DeckSession {
                         s.slides[at].fade = slide.fade;
                         s.slides[at].advance_ms = slide.advance_ms;
                         s.slides[at].recording = slide.recording;
-                        ensure!(s.total_media_bytes() <= MAX_DECK_MEDIA_BYTES, "media limit");
+                        ensure!(s.media_fits(), "media limit");
                         s.slides[at].opened = slide.opened;
                         s.slides[at].missed = slide.missed;
                         s.slides[at].moved = true;

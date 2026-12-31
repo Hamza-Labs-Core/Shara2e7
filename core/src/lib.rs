@@ -549,7 +549,10 @@ impl Slide {
     }
 }
 const MIB: usize = 1024 * 1024;
-pub const MAX_INPUT: usize = 32 * MIB;
+/// What a file may hold besides its sounds and videos.
+pub const MAX_PLAIN_INPUT: usize = 32 * MIB;
+/// What a file may be. Only clips can take more than [`MAX_PLAIN_INPUT`].
+pub const MAX_INPUT: usize = MAX_PLAIN_INPUT + edit::MAX_DECK_MEDIA_BYTES;
 pub const MAX_SLIDE_POINTS: usize = 16_384;
 type Parts = HashMap<String, Arc<[u8]>>;
 
@@ -666,11 +669,37 @@ pub fn open(bytes: &[u8]) -> Result<Deck> {
 /// How much a file may hold.
 struct Room {
     bytes: usize,
+    /// The bytes of the file besides its clips.
+    plain: usize,
     entries: usize,
     part: usize,
     total: usize,
     /// How far a part may be packed.
     ratio: u64,
+    /// One sound or video, and all of them. They are not part of `total`.
+    clip: usize,
+    clips: usize,
+}
+
+/// How far a sound or video that is larger than any other part may be packed.
+/// They are packed by their own formats, so more than that is an attack.
+const CLIP_RATIO: u64 = 20;
+
+/// Whether the part of a package is a sound or a video. The folders are those of
+/// PowerPoint, and of LibreOffice and this app.
+pub(crate) fn clip_part(path: &str) -> bool {
+    let inside = path
+        .strip_prefix("ppt/media/")
+        .or_else(|| path.strip_prefix("Media/"));
+    let kind = inside.and_then(|name| name.rsplit_once('.'));
+    kind.is_some_and(|(_, kind)| {
+        [
+            "mp4", "m4v", "mov", "webm", "avi", "wmv", "mpg", "mpeg", "gif", "wav", "mp3", "m4a",
+            "aac", "ogg", "flac", "wma",
+        ]
+        .iter()
+        .any(|known| kind.eq_ignore_ascii_case(known))
+    })
 }
 
 /// The parts of a file. A slide with notes has four, so this is room for the most slides
@@ -680,22 +709,28 @@ pub(crate) const MAX_ENTRIES: usize = 16_384;
 /// For a file from anywhere.
 const USUAL: Room = Room {
     bytes: MAX_INPUT,
+    plain: MAX_PLAIN_INPUT,
     entries: MAX_ENTRIES,
     part: 16 * MIB,
     total: 64 * MIB,
     ratio: 250,
+    clip: edit::media::MAX_CLIP_BYTES,
+    clips: edit::MAX_DECK_MEDIA_BYTES,
 };
 
 /// Open a recovery copy. This app wrote it, and a save would have refused to if it is
 /// larger than a file may be.
 pub(crate) fn open_roomy(bytes: &[u8]) -> Result<Deck> {
     let room = Room {
-        bytes: 512 * MIB,
+        bytes: 1536 * MIB,
+        plain: 512 * MIB,
         entries: 65_535,
         part: 256 * MIB,
         total: 1024 * MIB,
         // Deflate reaches about 1000.
         ratio: 2000,
+        clip: 256 * MIB,
+        clips: 1024 * MIB,
     };
     from_parts(unpack(bytes, None, &room)?)
 }
@@ -704,6 +739,7 @@ pub(crate) fn open_roomy(bytes: &[u8]) -> Result<Deck> {
 pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
     ensure!(bytes.len() <= MAX_INPUT, "oversized input");
     if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+        ensure!(bytes.len() <= MAX_PLAIN_INPUT, "oversized input");
         let converted = edit::legacy::convert(bytes)?;
         let mut deck = from_parts(unpack(&converted, None, &USUAL)?)?;
         deck.set_source_format(DeckFormat::Ppt);
@@ -725,6 +761,8 @@ pub(crate) fn open_beside(bytes: &[u8], known: Option<&Deck>) -> Result<Deck> {
         }
         return Ok(deck);
     }
+    // Only a package has clips.
+    ensure!(bytes.len() <= MAX_PLAIN_INPUT, "oversized input");
     if odp::looks_like_fodp(bytes) {
         return odp::open_fodp(bytes);
     }
@@ -740,6 +778,8 @@ fn unpack(bytes: &[u8], known: Option<&Parts>, room: &Room) -> Result<Parts> {
     ensure!(zip.len() <= room.entries, "too many entries");
     let mut parts = Parts::new();
     let mut remaining = room.total;
+    let mut clips = room.clips;
+    let mut packed_clips = 0u64;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
         let path = f.name()?.into_owned();
@@ -755,9 +795,20 @@ fn unpack(bytes: &[u8], known: Option<&Parts>, room: &Room) -> Result<Parts> {
         if f.is_dir() {
             continue;
         }
-        let limit = remaining.min(room.part);
+        let (left, most) = if clip_part(&path) {
+            packed_clips = packed_clips.saturating_add(f.compressed_size());
+            (&mut clips, room.clip)
+        } else {
+            (&mut remaining, room.part)
+        };
+        let limit = (*left).min(most);
+        let ratio = if f.size() > room.part as u64 {
+            room.ratio.min(CLIP_RATIO)
+        } else {
+            room.ratio
+        };
         ensure!(
-            f.size() <= limit as u64 && f.size() <= f.compressed_size().saturating_mul(room.ratio),
+            f.size() <= limit as u64 && f.size() <= f.compressed_size().saturating_mul(ratio),
             "part limit"
         );
         let mut data = vec![];
@@ -766,7 +817,7 @@ fn unpack(bytes: &[u8], known: Option<&Parts>, room: &Room) -> Result<Parts> {
             data.len() <= limit && data.len() as u64 == f.size(),
             "invalid part size"
         );
-        remaining -= data.len();
+        *left -= data.len();
         let same = known
             .and_then(|known| known.get(&path))
             .filter(|known| ***known == *data)
@@ -774,6 +825,10 @@ fn unpack(bytes: &[u8], known: Option<&Parts>, room: &Room) -> Result<Parts> {
         let data = same.unwrap_or_else(|| data.into());
         ensure!(parts.insert(path, data).is_none(), "duplicate part");
     }
+    ensure!(
+        (bytes.len() as u64).saturating_sub(packed_clips) <= room.plain as u64,
+        "oversized input"
+    );
     Ok(parts)
 }
 

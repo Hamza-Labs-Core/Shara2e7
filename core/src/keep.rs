@@ -452,6 +452,8 @@ pub(crate) enum Import {
     Package,
     Slides,
     Objects,
+    /// The objects of an OpenDocument file whose designs are put back after that.
+    Designs,
 }
 
 pub(crate) fn source(deck: &Deck) -> Result<Import> {
