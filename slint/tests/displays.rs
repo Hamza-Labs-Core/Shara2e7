@@ -97,10 +97,6 @@ fn a_chosen_display_is_used_and_a_missing_one_replaced() {
         display.index = index;
     }
     assert_eq!(place_audience(&turned, Some(1), Some(&television)), on(0));
-    // It stands on the other side of the desk now.
-    let mut moved = all;
-    moved[2].position = (4800, 0);
-    assert_eq!(place_audience(&moved, Some(0), Some(&television)), on(2));
     // It is gone, so the slides go where they would without a choice.
     let gone = place_audience(&all[..2], Some(0), Some(&television));
     let instead = Placement {
@@ -108,6 +104,17 @@ fn a_chosen_display_is_used_and_a_missing_one_replaced() {
         fallback: true,
     };
     assert_eq!(gone, instead);
+    // One of the same size and number somewhere else can be another one, so the presenter
+    // hears of it.
+    let mut other = all;
+    other[2].position = (4800, 0);
+    let placed = place_audience(&other, Some(0), Some(&television));
+    assert_eq!(placed, instead);
+    let projector = kept(&all[1]);
+    let mut swapped = [all[0], all[1]];
+    swapped[1].position = (0, 1800);
+    let placed = place_audience(&swapped, Some(0), Some(&projector));
+    assert_eq!(placed, instead);
     let window = Placement {
         display: None,
         fallback: true,

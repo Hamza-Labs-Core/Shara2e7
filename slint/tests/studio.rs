@@ -2,11 +2,14 @@
 //! The studio dialogs in the window: SmartArt, combined charts, the canvas of
 //! a master, crop shapes and radial gradients, in both languages and themes.
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
-use shara2e7_core::edit::{DeckSession, Picture, SlideAspect};
+use shara2e7_core::{
+    Box2,
+    edit::{DeckSession, ElementKind, Picture, ShapeKind, SlideAspect},
+};
 use shara2e7_slint::{Command, DiagramStudio, EditorWindow, MasterStudio, Studio, editor};
 use slint::{
-    Color, ComponentHandle, LogicalSize, Model, SharedString,
-    platform::{Key, WindowEvent},
+    Color, ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
 };
 use std::time::Duration;
 
@@ -250,12 +253,39 @@ fn a_master_is_edited_on_its_own_canvas() {
 
     // Text, a colour and a cell.
     act("rect");
-    studio.invoke_write("Confidential".into());
-    studio.invoke_paint("204080".into());
+    let plain = studio.get_fill();
+    let write = |words: Option<&str>, fill: Option<&str>, cell: (i32, i32, &str)| {
+        let done = studio.invoke_apply(
+            words.is_some(),
+            words.unwrap_or_default().into(),
+            fill.is_some(),
+            fill.unwrap_or_default().into(),
+            cell.0,
+            cell.1,
+            cell.2.into(),
+        );
+        settle();
+        done
+    };
+    let none = (-1, 0, "");
+    assert!(write(Some("Confidential"), Some("204080"), none));
     assert_eq!(studio.get_words(), "Confidential");
     assert_eq!(studio.get_fill(), "204080");
+    // Both are one step.
+    act("undo");
+    assert_eq!((studio.get_words(), studio.get_fill()), ("".into(), plain));
+    act("redo");
+    assert_eq!(studio.get_words(), "Confidential");
+    assert_eq!(studio.get_fill(), "204080");
+    // When one of them is not possible, neither is made, and the fields stay as they are.
+    let revision = studio.get_revision();
+    assert!(!write(Some("Public"), Some("blue"), none));
+    assert_eq!(studio.get_words(), "Confidential");
+    assert_eq!(studio.get_revision(), revision);
+    assert!(studio.get_status().contains("not possible"));
     act("table");
-    studio.invoke_write_cell(0, 1, "Total".into());
+    assert!(!studio.get_writable());
+    assert!(write(None, None, (0, 1, "Total")));
     let cell = studio.get_cells().row_data(0).unwrap().row_data(1);
     assert_eq!(cell, Some("Total".into()));
 
@@ -283,6 +313,92 @@ fn a_master_is_edited_on_its_own_canvas() {
     press(&ui, &[Key::Escape.into()]);
     assert!(!studio.get_open() && !ui.get_modal());
     assert!(ui.get_can_undo());
+}
+
+/// Click in the middle of a field, and type after what is in it, or instead of it.
+fn type_in(ui: &EditorWindow, field: &str, text: &str) {
+    let found = ElementHandle::find_by_accessible_label(ui, field)
+        .find(|e| e.size().width > 0. && e.size().height > 0.)
+        .unwrap();
+    let (at, size) = (found.absolute_position(), found.size());
+    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    settle();
+    press(ui, &[Key::Control.into(), "a".into()]);
+    for letter in text.chars() {
+        press(ui, &[letter.into()]);
+    }
+}
+
+#[test]
+fn text_and_fill_typed_before_done_are_both_applied() {
+    let ui = window(blank(), false);
+    let studio = ui.global::<MasterStudio>();
+    studio.invoke_begin(0);
+    studio.invoke_action("rect".into());
+    settle();
+    let at = studio.get_objects().row_count() as i32 - 1;
+    let plain = studio.get_fill();
+    type_in(&ui, "Object text", "Draft");
+    type_in(&ui, "Fill color", "204080");
+    let done = || {
+        let mut buttons = ElementHandle::find_by_accessible_label(&ui, "Done");
+        let button = buttons.find(|e| e.size().width > 0.).unwrap();
+        button.invoke_accessible_default_action();
+        settle();
+    };
+    done();
+    assert!(!studio.get_open());
+    let read = || {
+        studio.invoke_begin(0);
+        studio.invoke_pick(at, false);
+        settle();
+        (studio.get_words(), studio.get_fill())
+    };
+    assert_eq!(read(), ("Draft".into(), "204080".into()));
+    // One step back is before both, and the shape is still there.
+    studio.invoke_action("undo".into());
+    assert_eq!(read(), ("".into(), plain));
+    // A colour that is none keeps the panel open, with the words that were typed.
+    type_in(&ui, "Object text", "Final");
+    type_in(&ui, "Fill color", "nocolour");
+    done();
+    assert!(studio.get_open() && studio.get_status().contains("not possible"));
+    assert_eq!(studio.get_words(), "");
+    type_in(&ui, "Fill color", "AA3300");
+    press(&ui, &[Key::Return.into()]);
+    assert_eq!(studio.get_words(), "Final");
+    assert_eq!(studio.get_fill(), "AA3300");
+}
+
+#[test]
+fn hidden_fields_of_the_master_canvas_take_no_letters() {
+    let ui = window(blank(), false);
+    let studio = ui.global::<MasterStudio>();
+    studio.invoke_begin(0);
+    studio.invoke_action("table".into());
+    settle();
+    assert!(studio.get_any() && !studio.get_writable());
+    let count = studio.get_objects().row_count();
+    // Around the whole panel and further: no letter goes into a field that is not there.
+    for _ in 0..60 {
+        press(&ui, &[Key::Tab.into()]);
+        press(&ui, &["x".into()]);
+    }
+    for field in ["Object text", "Fill color"] {
+        let fields = ElementHandle::find_by_accessible_label(&ui, field);
+        for value in fields.filter_map(|e| e.accessible_value()) {
+            assert!(!value.contains('x'), "{field}: {value}");
+        }
+    }
+    assert_eq!(studio.get_objects().row_count(), count);
 }
 
 #[test]
@@ -326,6 +442,37 @@ fn pictures_have_twelve_crop_shapes() {
     }
     ui.invoke_action(Command::Undo);
     assert_eq!(ui.get_selection().mask, 0);
+}
+
+#[test]
+fn a_click_beside_a_cropped_picture_reaches_what_is_behind() {
+    let mut deck = blank();
+    let place = Box2::new(200., 100., 300., 300.);
+    let behind = ElementKind::Shape {
+        shape: ShapeKind::Rect,
+        fill: Some([30, 60, 90, 255]),
+        stroke: None,
+        paragraphs: vec![],
+    };
+    deck.add_element(0, place, behind).unwrap();
+    let pixels = [200, 80, 40, 255].repeat(64);
+    let picture = Picture::from_rgba(8, 8, pixels).unwrap();
+    let id = deck.insert_picture(0, picture).unwrap();
+    deck.fit_elements(0, &[id], place).unwrap();
+    let ui = window(deck, false);
+    let chosen = |x: f32, y: f32| {
+        ui.invoke_hit(2., 530.);
+        ui.invoke_hit(x, y);
+        let s = ui.get_selection();
+        (s.active, s.shape)
+    };
+    assert_eq!(chosen(204., 104.), (true, false), "the whole picture");
+    for shape in [2, 3, 4, 8, 11] {
+        assert_eq!(chosen(350., 240.), (true, false), "{shape}");
+        ui.invoke_crop_to_shape(shape);
+        assert_eq!(chosen(204., 104.), (true, true), "{shape}");
+        assert_eq!(chosen(350., 240.), (true, false), "{shape}");
+    }
 }
 
 #[test]

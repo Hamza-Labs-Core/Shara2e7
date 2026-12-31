@@ -9,11 +9,12 @@ use shara2e7_core::{
     chart::{Chart, Kind},
     diagram::{Family, Node, SmartArt},
     edit::{
-        Background, Brush, DeckSession, Decoration, DesignEdit, Effect, ElementKind, Focus, Ink,
-        Mask, Picture, Radial, Rings, ShapeKind, SlideAspect, Transition,
+        Background, Brush, DeckSession, Decoration, DesignEdit, Effect, ElementKind, Focus,
+        Hyperlink, Ink, Mask, Picture, Radial, Rings, ShapeKind, SlideAspect, SlideLayoutKind,
+        Transition, ZoomKind,
     },
     open,
-    write::{write_odp_bytes, write_pptx_bytes},
+    write::{odp_design_losses, write_odp_bytes, write_pptx_bytes},
 };
 
 #[cfg(not(feature = "bundled-fonts"))]
@@ -212,6 +213,190 @@ fn an_edited_diagram_keeps_its_place_in_the_file() {
     assert!(!drawing.contains("Item 2") && !data.contains("Item 2"));
     let slides = text(&parts, "ppt/slides/slide1.xml");
     assert_eq!(slides.matches("<p:graphicFrame>").count(), 1);
+}
+
+/// The parts of a file that say a word.
+fn who_says(bytes: &[u8], word: &str) -> Vec<String> {
+    let says = |data: &[u8]| data.windows(word.len()).any(|w| w == word.as_bytes());
+    let parts = unzip(bytes).into_iter();
+    parts
+        .filter(|(_, data)| says(data))
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// How many of them belong to a diagram.
+fn diagram_parts(bytes: &[u8], word: &str) -> usize {
+    let parts = who_says(bytes, word);
+    parts.iter().filter(|p| p.contains("/diagrams/")).count()
+}
+
+const CANARY: &str = "Canary7421";
+
+fn list_of(label: &str) -> ElementKind {
+    let nodes = vec![Node::new(label, 0), Node::new("Open", 0)];
+    ElementKind::SmartArt(SmartArt::new(Family::List, nodes, false).unwrap())
+}
+
+#[test]
+fn a_deleted_diagram_leaves_no_words_in_the_file() {
+    let (s, _) = with(list_of(CANARY));
+    let bytes = write_pptx_bytes(&s).unwrap();
+    // The outline and the drawing for other programs.
+    assert_eq!(diagram_parts(&bytes, CANARY), 2);
+    let mut again = read(&bytes);
+    let id = again.slides()[0].elements[0].id;
+    again.delete_elements(0, &[id]).unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    publish("smartart-deleted.pptx", &saved);
+    assert_eq!(who_says(&saved, CANARY), [""; 0]);
+    let parts = unzip(&saved);
+    assert!(parts.keys().all(|path| !path.contains("diagrams/")));
+    assert!(!text(&parts, "[Content_Types].xml").contains("diagrams/"));
+    assert!(!text(&parts, "ppt/slides/_rels/slide1.xml.rels").contains("diagram"));
+    assert!(again.undo());
+    let back = write_pptx_bytes(&again).unwrap();
+    assert_eq!(diagram_parts(&back, CANARY), 2);
+}
+
+#[test]
+fn the_diagram_beside_a_deleted_one_keeps_its_drawing() {
+    let (mut s, _) = with(list_of(CANARY));
+    s.add_element(0, FRAME, list_of("Neighbour")).unwrap();
+    let mut again = read(&write_pptx_bytes(&s).unwrap());
+    let id = again.slides()[0].elements[0].id;
+    again.delete_elements(0, &[id]).unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    assert_eq!(who_says(&saved, CANARY), [""; 0]);
+    let left = who_says(&saved, "Neighbour");
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().any(|path| path.contains("drawing")));
+    let page = open(&saved).unwrap().slide(0).unwrap();
+    assert!(page.paragraphs.iter().any(|p| p.text.contains("Neighbour")));
+
+    // Another diagram in its place takes the old words away too.
+    let mut again = read(&saved);
+    let id = again.slides()[0].elements[0].id;
+    let mut art = again.smart_art(0, id).unwrap().clone();
+    art.relabel(0, "Tenant").unwrap();
+    again.set_smart_art(0, id, art).unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    assert_eq!(who_says(&saved, "Neighbour"), [""; 0]);
+    assert_eq!(diagram_parts(&saved, "Tenant"), 2);
+}
+
+#[test]
+fn a_diagram_goes_from_each_copy_of_its_slide() {
+    let (s, _) = with(list_of(CANARY));
+    let mut again = read(&write_pptx_bytes(&s).unwrap());
+    let copy = again.duplicate_slide(0).unwrap();
+    let id = again.slides()[copy].elements[0].id;
+    again.delete_elements(copy, &[id]).unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    assert_eq!(diagram_parts(&saved, CANARY), 2);
+    let id = again.slides()[0].elements[0].id;
+    again.delete_elements(0, &[id]).unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    assert_eq!(who_says(&saved, CANARY), [""; 0]);
+}
+
+#[test]
+fn a_diagram_on_a_master_goes_with_its_words() {
+    let mut s = blank();
+    let master = master_of(&s);
+    let mut sheet = s.design_sheet(&master).unwrap();
+    let id = sheet.add_element(0, FRAME, list_of(CANARY)).unwrap();
+    sheet.add_element(0, FRAME, list_of("Neighbour")).unwrap();
+    s.set_design_sheet(&master, &sheet).unwrap();
+    let bytes = write_pptx_bytes(&s).unwrap();
+    assert_eq!(diagram_parts(&bytes, CANARY), 2);
+    sheet.delete_elements(0, &[id]).unwrap();
+    s.set_design_sheet(&master, &sheet).unwrap();
+    let saved = write_pptx_bytes(&s).unwrap();
+    assert_eq!(who_says(&saved, CANARY), [""; 0]);
+    assert_eq!(diagram_parts(&saved, "Neighbour"), 2);
+
+    // The same from the list of the designs, which deletes one object by its number.
+    let mut again = read(&bytes);
+    let designs = again.designs().unwrap();
+    let design = designs.iter().find(|d| d.master).unwrap();
+    let frames = design.objects.iter().filter(|o| o.kind == "frame");
+    let first = frames.map(|o| o.id).next().unwrap();
+    again
+        .edit_design(&design.path, DesignEdit::Remove(first))
+        .unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    assert_eq!(who_says(&saved, CANARY), [""; 0]);
+    assert_eq!(diagram_parts(&saved, "Neighbour"), 2);
+}
+
+#[test]
+fn a_diagram_goes_on_to_name_its_own_style_and_colors() {
+    const STYLE: &str = "urn:example:style:own";
+    const COLORS: &str = "urn:example:colors:own";
+    let (s, _) = with(list_of("One"));
+    let mut parts = unzip(&write_pptx_bytes(&s).unwrap());
+    for (path, data) in &mut parts {
+        if !path.starts_with("ppt/diagrams/") || !path.ends_with(".xml") {
+            continue;
+        }
+        let office = "urn:microsoft.com/office/officeart/2005/8/";
+        let xml = String::from_utf8(data.clone()).unwrap();
+        *data = xml
+            .replace(&format!("{office}quickstyle/simple1"), STYLE)
+            .replace(&format!("{office}colors/accent1_2"), COLORS)
+            .replace(r#"cat type="simple""#, r#"cat type="3D""#)
+            .into_bytes();
+    }
+    let mut again = read(&samples::zip_up(&parts));
+    let id = again.slides()[0].elements[0].id;
+    let mut art = again.smart_art(0, id).unwrap().clone();
+    art.relabel(0, "Two").unwrap();
+    again.set_smart_art(0, id, art).unwrap();
+    let saved = write_pptx_bytes(&again).unwrap();
+    publish("smartart-own-style.pptx", &saved);
+    let parts = unzip(&saved);
+    let data = all_text(&parts, "ppt/diagrams/data", ".xml");
+    assert!(data.contains("Two"));
+    for said in [
+        format!(r#"qsTypeId="{STYLE}""#),
+        r#"qsCatId="3D""#.to_owned(),
+        format!(r#"csTypeId="{COLORS}""#),
+    ] {
+        assert!(data.contains(&said), "{said}");
+    }
+    for (part, id) in [("quickStyle", STYLE), ("colors", COLORS)] {
+        let xml = all_text(&parts, &format!("ppt/diagrams/{part}"), ".xml");
+        assert_eq!(xml.matches("uniqueId=").count(), 1);
+        assert!(xml.contains(&format!(r#"uniqueId="{id}""#)), "{part}");
+    }
+}
+
+#[test]
+fn an_outline_that_reaches_a_label_twice_is_not_ours_to_edit() {
+    let nodes = [("Top", 0), ("Left", 1), ("Right", 1), ("Last", 1)];
+    let nodes = nodes.map(|(text, level)| Node::new(text, level)).to_vec();
+    let art = SmartArt::new(Family::Hierarchy, nodes, false).unwrap();
+    let (s, _) = with(ElementKind::SmartArt(art));
+    let parts = unzip(&write_pptx_bytes(&s).unwrap());
+    let path = parts.keys().find(|p| p.starts_with("ppt/diagrams/data"));
+    let path = path.unwrap().clone();
+    let data = text(&parts, &path);
+    // The links of the outline, by the numbers of the labels: 10, 13, 16 and 19.
+    let last = r#"srcId="10" destId="19" srcOrd="2""#;
+    assert!(data.contains(last));
+    for wrong in [
+        // One label below two others, and as many labels as before.
+        r#"srcId="13" destId="16" srcOrd="0""#,
+        r#"srcId="16" destId="16" srcOrd="0""#,
+        r#"srcId="16" destId="10" srcOrd="0""#,
+    ] {
+        let mut parts = parts.clone();
+        parts.insert(path.clone(), data.replace(last, wrong).into_bytes());
+        let again = read(&samples::zip_up(&parts));
+        let id = again.slides()[0].elements[0].id;
+        assert!(again.smart_art(0, id).is_none(), "{wrong}");
+    }
 }
 
 /// OpenDocument has no diagrams, so the boxes are shapes with the same words.
@@ -422,9 +607,15 @@ fn modern_charts_are_drawn_edited_and_saved_as_such() {
         c.kind = kind;
         c.series.truncate(1);
         c.series[0].values = vec![120., 60., 30., 210.];
+        c.series[0].color = [10, 120, 90, 255];
         c.labels = true;
         if kind == Kind::Waterfall {
             c.totals = vec![3];
+        }
+        if kind == Kind::Treemap {
+            c.slices = [[10, 20, 30], [200, 40, 30], [30, 160, 90], [90, 60, 180]]
+                .map(|[r, g, b]| [r, g, b, 255])
+                .to_vec();
         }
         assert!(kind.modern() && !kind.combines());
         let preview = c.preview().unwrap();
@@ -448,6 +639,12 @@ fn modern_charts_are_drawn_edited_and_saved_as_such() {
             assert_eq!(got.categories, c.categories, "{name}");
             assert_eq!(got.series[0].values, c.series[0].values, "{name}");
             assert_eq!(got.totals, c.totals, "{name}");
+            assert!(got.labels, "{name} {kind:?}");
+            if kind == Kind::Treemap {
+                assert_eq!(got.slices, c.slices, "{name}");
+            } else {
+                assert_eq!(got.series[0].color, c.series[0].color, "{name} {kind:?}");
+            }
             // It is edited like any other chart.
             let mut again = read(&bytes);
             let id = again.slides()[0].elements[0].id;
@@ -460,6 +657,110 @@ fn modern_charts_are_drawn_edited_and_saved_as_such() {
             assert_eq!(chart(&saved).categories, next.categories, "{name}");
             assert_eq!(chart(&saved).totals, next.totals, "{name}");
         }
+    }
+}
+
+#[test]
+fn labels_and_colours_of_a_chart_survive_opendocument() {
+    let colors = [[12, 34, 56, 255], [210, 90, 20, 128]];
+    for kind in [
+        Kind::Column,
+        Kind::Bar,
+        Kind::Line,
+        Kind::Area,
+        Kind::Scatter,
+        Kind::Pie,
+        Kind::Doughnut,
+    ] {
+        for labels in [false, true] {
+            let mut c = Chart::starter(false);
+            c.kind = kind;
+            c.labels = labels;
+            for (series, color) in c.series.iter_mut().zip(colors) {
+                series.color = color;
+            }
+            let round = matches!(kind, Kind::Pie | Kind::Doughnut);
+            if round {
+                c.series.truncate(1);
+                c.slices = vec![colors[0], colors[1], [9, 9, 9, 255], [70, 80, 90, 255]];
+            }
+            let (s, _) = with(ElementKind::Chart(c.clone()));
+            let bytes = write_odp_bytes(&s, None).unwrap();
+            // Twice, for a second save must not change them either.
+            let bytes = write_odp_bytes(&read(&bytes), None).unwrap();
+            let again = read(&bytes);
+            let got = chart(&again);
+            assert_eq!(got.kind, kind);
+            assert_eq!(got.labels, labels, "{kind:?}");
+            assert_eq!(got.slices, c.slices, "{kind:?}");
+            let paint = |c: &Chart| c.series.iter().map(|s| s.color).collect::<Vec<_>>();
+            assert_eq!(paint(got), paint(&c), "{kind:?}");
+        }
+    }
+    // A line among columns has the colour of its line.
+    let mut c = Chart::starter(false);
+    c.series[1].kind = Some(Kind::Line);
+    c.series[1].color = colors[0];
+    let (s, _) = with(ElementKind::Chart(c));
+    let again = read(&write_odp_bytes(&s, None).unwrap());
+    assert_eq!(chart(&again).series[1].color, colors[0]);
+}
+
+#[test]
+fn a_treemap_of_huge_and_tiny_values_stays_on_its_slide() {
+    for values in [
+        vec![1e15, 1e-25, 1e-25, 1e-25],
+        vec![1e99, 1., 1e-300, 0.],
+        vec![1e-300, 1e-310, 1e-300, 1e-320],
+        vec![0.; 4],
+    ] {
+        let mut c = Chart::starter(false);
+        c.kind = Kind::Treemap;
+        c.series.truncate(1);
+        c.labels = true;
+        c.series[0].values = values.clone();
+        let page = c.preview().unwrap();
+        assert!(!page.truncated, "{values:?}");
+        for item in &page.page.items {
+            let Item::Shape(shape) = item else { continue };
+            let b = shape.path.bounds();
+            let inside = b.left() >= -1. && b.right() <= 641. && b.bottom() <= 361.;
+            assert!(inside && b.top() >= -1., "{values:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wrong_number_in_a_treemap_costs_only_its_colour() {
+    let mut c = Chart::starter(false);
+    c.kind = Kind::Treemap;
+    c.series.truncate(1);
+    c.slices = vec![
+        [1, 2, 3, 255],
+        [4, 5, 6, 255],
+        [7, 8, 9, 255],
+        [9, 8, 7, 255],
+    ];
+    let (s, _) = with(ElementKind::Chart(c.clone()));
+    let parts = unzip(&write_pptx_bytes(&s).unwrap());
+    let path = parts
+        .keys()
+        .find(|p| p.contains("chartEx") && p.ends_with(".xml"));
+    let path = path.unwrap().clone();
+    let xml = text(&parts, &path);
+    assert!(xml.contains(r#"<cx:dataPt idx="0">"#));
+    for wrong in ["x", "-1", "", "99999999999999999999999", "77"] {
+        let mut parts = parts.clone();
+        let damaged = xml.replace(
+            r#"<cx:dataPt idx="0">"#,
+            &format!(r#"<cx:dataPt idx="{wrong}">"#),
+        );
+        parts.insert(path.clone(), damaged.into_bytes());
+        let again = read(&samples::zip_up(&parts));
+        let got = chart(&again);
+        assert_eq!(got.kind, Kind::Treemap, "{wrong}");
+        assert_eq!(got.series[0].values, c.series[0].values);
+        assert_eq!(got.slices[1..], c.slices[1..], "{wrong}");
     }
 }
 
@@ -483,6 +784,207 @@ fn rows_and_series_of_a_chart_come_and_go_with_what_belongs_to_them() {
 }
 
 // Masters
+
+fn master_of(s: &DeckSession) -> String {
+    let designs = s.designs().unwrap();
+    designs.iter().find(|d| d.master).unwrap().path.clone()
+}
+
+/// What the first slide does and leads to, by the numbers of its objects and slides.
+type Moves = (
+    Vec<(u64, Option<u64>, u8)>,
+    Vec<(u64, u64)>,
+    Vec<Option<Hyperlink>>,
+);
+type Places = (Vec<(usize, Option<usize>, u8)>, Vec<(usize, usize)>);
+
+fn moves(s: &DeckSession) -> Moves {
+    let slide = &s.slides()[0];
+    let effects = slide.motion.effects.iter();
+    let zooms = slide.motion.zooms.iter();
+    let shapes = slide.elements.iter();
+    let shapes = shapes.filter(|el| matches!(el.kind, ElementKind::Shape { .. }));
+    (
+        effects.map(|e| (e.target, e.trigger, e.kind)).collect(),
+        zooms.map(|z| (z.object, z.destination)).collect(),
+        shapes.map(|el| el.hyperlink.clone()).collect(),
+    )
+}
+
+/// The same with their places instead of numbers, to compare with another session.
+fn places(s: &DeckSession) -> Places {
+    let elements = &s.slides()[0].elements;
+    let object = |id: u64| elements.iter().position(|el| el.id == id).unwrap();
+    let page = |id: u64| s.slides().iter().position(|page| page.id == id).unwrap();
+    let (effects, zooms, _) = moves(s);
+    (
+        effects
+            .into_iter()
+            .map(|(target, trigger, kind)| (object(target), trigger.map(object), kind))
+            .collect(),
+        zooms
+            .into_iter()
+            .map(|(tile, to)| (object(tile), page(to)))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_master_edit_leaves_animations_zooms_and_links_where_they_were() {
+    let mut s = blank();
+    // What is deleted leaves gaps in the numbers.
+    for i in 0..4 {
+        s.add_slide(Some(i), SlideLayoutKind::Blank, false).unwrap();
+    }
+    s.delete_slide(1).unwrap();
+    let ids: Vec<u64> = (0..6)
+        .map(|i| {
+            let place = Box2::new(20. + 90. * i as f32, 30., 60., 40.);
+            s.add_element(0, place, shape([40, 90, 200, 255])).unwrap()
+        })
+        .collect();
+    s.delete_elements(0, &[ids[0], ids[2]]).unwrap();
+    let (a, b, c) = (ids[1], ids[3], ids[5]);
+    let effect = |target: u64, trigger: Option<u64>, kind: u8| Effect {
+        target,
+        trigger,
+        kind,
+        ms: 500,
+        ..Default::default()
+    };
+    s.set_effects(0, vec![effect(c, None, 1), effect(a, Some(b), 2)])
+        .unwrap();
+    let tile = Picture::from_rgba(4, 4, [200, 60, 30, 255].repeat(16)).unwrap();
+    s.set_zoom(0, None, ZoomKind::Slide, 2, true, tile).unwrap();
+    let far = s.slides()[3].id;
+    s.set_shape_link(0, b, Hyperlink::Slide(far)).unwrap();
+
+    let (was, at) = (moves(&s), places(&s));
+    assert_eq!((was.0.len(), was.1.len()), (2, 1));
+    let ids_of = |s: &DeckSession| -> Vec<Vec<u64>> {
+        let slides = s.slides().iter();
+        slides
+            .map(|p| p.elements.iter().map(|el| el.id).chain([p.id]).collect())
+            .collect()
+    };
+    let numbers = ids_of(&s);
+    let master = master_of(&s);
+    let paint = DesignEdit::Background("EEF4FF".into());
+    s.edit_design(&master, paint).unwrap();
+    assert_eq!((moves(&s), ids_of(&s)), (was.clone(), numbers.clone()));
+    let mut sheet = s.design_sheet(&master).unwrap();
+    sheet
+        .add_element(0, Box2::new(5., 5., 20., 20.), shape([9, 9, 9, 255]))
+        .unwrap();
+    s.set_design_sheet(&master, &sheet).unwrap();
+    assert_eq!((moves(&s), ids_of(&s)), (was.clone(), numbers));
+    assert!(s.undo() && s.undo());
+    assert_eq!(moves(&s), was);
+    assert!(s.redo() && s.redo());
+    assert_eq!(moves(&s), was);
+
+    let bytes = write_pptx_bytes(&s).unwrap();
+    publish("master-with-motion.pptx", &bytes);
+    let again = read(&bytes);
+    assert_eq!(places(&again), at);
+    let link = again.slides()[0].elements[1].hyperlink.clone();
+    assert_eq!(link, Some(Hyperlink::Slide(again.slides()[3].id)));
+    // New objects get numbers nobody has.
+    let new = s.add_element(0, FRAME, shape([1; 4])).unwrap();
+    let all = ids_of(&s).concat();
+    assert_eq!(all.iter().filter(|id| **id == new).count(), 1);
+}
+
+#[test]
+fn modern_charts_of_masters_and_layouts_stay_in_both_formats() {
+    let designs = blank().designs().unwrap();
+    let path_of = |master: bool| {
+        let design = designs.iter().find(|d| d.master == master);
+        design.unwrap().path.clone()
+    };
+    for kind in [Kind::Waterfall, Kind::Funnel, Kind::Treemap] {
+        for master in [true, false] {
+            let what = format!("{kind:?} master: {master}");
+            let path = path_of(master);
+            let mut c = Chart::starter(false);
+            c.kind = kind;
+            c.series.truncate(1);
+            c.title = "Backdrop".into();
+            let mut s = blank();
+            let mut sheet = s.design_sheet(&path).unwrap();
+            sheet
+                .add_element(0, FRAME, ElementKind::Chart(c.clone()))
+                .unwrap();
+            s.set_design_sheet(&path, &sheet).unwrap();
+            // The design has it as a chart, with its place and its name.
+            let object = |s: &DeckSession| {
+                let designs = s.designs().unwrap();
+                let design = designs.into_iter().find(|d| d.master == master);
+                let charts = design.unwrap().objects.into_iter();
+                charts.filter(|o| o.kind == "chart").collect::<Vec<_>>()
+            };
+            let made = object(&s);
+            assert_eq!(made.len(), 1, "{what}");
+            assert!((made[0].bounds[2] - FRAME.w).abs() < 0.1, "{what}");
+
+            assert_eq!(odp_design_losses(&s), 0, "{what}");
+            let odp = write_odp_bytes(&s, None).unwrap();
+            // Any other program has a chart to show.
+            let styles = text(&unzip(&odp), "styles.xml");
+            assert!(styles.contains("<chart:chart"), "{what}");
+            assert!(styles.contains("Backdrop"), "{what}");
+            let page = open(&odp).unwrap().slide(0).unwrap();
+            let titled = page.paragraphs.iter().any(|p| p.text == "Backdrop");
+            assert!(titled, "{what}");
+            // The way back has all of it.
+            let again = read(&odp);
+            assert_eq!(object(&again).len(), 1, "{what}");
+            let pptx = write_pptx_bytes(&again).unwrap();
+            publish(&format!("modern-design-{}-{master}.pptx", kind.id()), &pptx);
+            assert!(!who_says(&pptx, "<cx:chartSpace").is_empty(), "{what}");
+            let again = read(&pptx);
+            let design = again.designs().unwrap();
+            let design = design.iter().find(|d| d.master == master).unwrap();
+            let sheet = again.design_sheet(&design.path).unwrap();
+            let kinds = sheet.slides()[0].elements.iter().map(|el| &el.kind);
+            let found = kinds.filter_map(|kind| match kind {
+                ElementKind::Chart(chart) => Some(chart.kind),
+                _ => None,
+            });
+            assert_eq!(found.collect::<Vec<_>>(), [kind], "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_modern_chart_of_a_master_moves_in_both_of_its_forms() {
+    let mut s = blank();
+    let master = master_of(&s);
+    let mut c = Chart::starter(false);
+    c.kind = Kind::Funnel;
+    c.series.truncate(1);
+    let mut sheet = s.design_sheet(&master).unwrap();
+    sheet.add_element(0, FRAME, ElementKind::Chart(c)).unwrap();
+    s.set_design_sheet(&master, &sheet).unwrap();
+    let object = |s: &DeckSession| {
+        let designs = s.designs().unwrap();
+        let objects = designs.into_iter().find(|d| d.master).unwrap().objects;
+        objects.into_iter().find(|o| o.kind == "chart")
+    };
+    let mut chart = object(&s).unwrap();
+    chart.bounds = [40., 50., 300., 200.];
+    chart.name = "Pipeline".into();
+    let id = chart.id;
+    s.edit_design(&master, DesignEdit::Put(chart)).unwrap();
+    let xml = text(&unzip(&write_pptx_bytes(&s).unwrap()), &master);
+    assert_eq!(xml.matches(r#"name="Pipeline""#).count(), 2);
+    assert_eq!(xml.matches(r#"<a:off x="381000" y="476250"/>"#).count(), 2);
+    s.edit_design(&master, DesignEdit::Remove(id)).unwrap();
+    assert!(object(&s).is_none());
+    let bytes = write_pptx_bytes(&s).unwrap();
+    assert!(!text(&unzip(&bytes), &master).contains("AlternateContent"));
+    assert!(who_says(&bytes, "<cx:chartSpace").is_empty());
+}
 
 #[test]
 fn objects_made_on_a_master_show_on_its_slides_and_can_be_undone() {
@@ -747,4 +1249,55 @@ fn a_picture_is_cut_to_every_shape_in_both_formats() {
             assert_eq!(effects(&s).mask, Mask::Rectangle);
         }
     }
+}
+
+#[test]
+fn a_picture_has_one_geometry_after_another_shape_is_chosen() {
+    const OWN: &str = r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="100"/></a:moveTo><a:lnTo><a:pt x="50" y="0"/></a:lnTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
+    const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
+    const SLIDE: &str = "ppt/slides/slide1.xml";
+    let mut s = blank();
+    let pixels = [200, 60, 30, 255].repeat(16);
+    s.insert_picture(0, Picture::from_rgba(4, 4, pixels).unwrap())
+        .unwrap();
+    let parts = unzip(&write_pptx_bytes(&s).unwrap());
+    let xml = text(&parts, SLIDE);
+    assert_eq!(xml.matches(RECT).count(), 1);
+    for before in [OWN.to_owned(), format!("{OWN}{RECT}")] {
+        let mut parts = parts.clone();
+        parts.insert(SLIDE.into(), xml.replace(RECT, &before).into_bytes());
+        let mut again = read(&samples::zip_up(&parts));
+        let el = &again.slides()[0].elements[0];
+        let ElementKind::Image { effects, .. } = &el.kind else {
+            panic!("no picture")
+        };
+        let (id, mut effects) = (el.id, *effects);
+        // Only the file knows a shape of its own.
+        if before == OWN {
+            assert_eq!(effects.mask, Mask::Other);
+        }
+        effects.mask = Mask::Heart;
+        again.set_picture_effects(0, id, effects).unwrap();
+        let saved = text(&unzip(&write_pptx_bytes(&again).unwrap()), SLIDE);
+        assert!(!saved.contains("custGeom"), "{saved}");
+        assert_eq!(saved.matches("<a:prstGeom").count(), 1, "{saved}");
+        assert!(saved.contains(r#"prst="heart""#));
+    }
+}
+
+#[test]
+fn a_crop_shape_covers_what_it_shows() {
+    let b = Box2::new(100., 50., 200., 100.);
+    // Places in it as parts of its width and height.
+    let covers = |mask: Mask, x: f32, y: f32| mask.covers(b, b.x + b.w * x, b.y + b.h * y);
+    for mask in Mask::ALL {
+        let whole = mask == Mask::Rectangle;
+        // Every other shape has no top left corner, or not all of it.
+        assert_eq!(covers(mask, 0.002, 0.012), whole, "{mask:?}");
+        assert!(covers(mask, 0.6, 0.45), "{mask:?}");
+    }
+    assert!(covers(Mask::Other, 0.002, 0.012));
+    assert!(!covers(Mask::Heart, 0.5, 0.05) && !covers(Mask::Triangle, 0.2, 0.3));
+    assert!(covers(Mask::Triangle, 0.2, 0.9) && !covers(Mask::Star5, 0.5, 0.95));
+    assert!(!covers(Mask::RightArrow, 0.2, 0.1) && !covers(Mask::Chevron, 0.05, 0.5));
 }
