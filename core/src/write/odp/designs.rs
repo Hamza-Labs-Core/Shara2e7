@@ -160,7 +160,7 @@ fn dress(own: &mut Writer, parts: &Parts, master: &str, count: usize) -> Result<
             let path = own.store.add(SOURCE_FOLDER, &name, kind, &bytes.into());
             format!(r#" xlink:href="{path}" xlink:type="simple""#)
         }
-        Ok(None) => String::new(),
+        Ok(None) => r#" shr:theme="none""#.to_owned(),
         Err(_) => return Ok(None),
     };
     Ok(Some(format!(
@@ -246,9 +246,14 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
             styles,
             r#"<style:style style:name="B{key}" style:family="drawing-page"><style:drawing-page-properties {fill}/></style:style>"#
         )?;
+        // The first one also says that the theme is there, to miss it when it is not.
+        let mut colors = if first { r#" shr:themed="1""# } else { "" }.to_owned();
+        if let Some(map) = keep::design::layout_color_map(&parts, &d.path)? {
+            write!(colors, r#" shr:map="{map}""#)?;
+        }
         write!(
             masters,
-            r#"<style:master-page style:name="{key}" style:display-name="{}" style:page-layout-name="Layout" draw:style-name="B{key}" shr:group="{group}" shr:parent="{}" shr:paper="{}" shr:back="{}">"#,
+            r#"<style:master-page style:name="{key}" style:display-name="{}" style:page-layout-name="Layout" draw:style-name="B{key}" shr:group="{group}" shr:parent="{}" shr:paper="{}" shr:back="{}"{colors}>"#,
             escape(&d.name),
             escape(&base.name),
             escape(&base.background),

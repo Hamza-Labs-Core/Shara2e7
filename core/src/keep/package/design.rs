@@ -836,13 +836,60 @@ pub(crate) fn color_map(parts: &Parts, master: &str) -> Result<String> {
     Ok(colors.join(" "))
 }
 
-/// Give a master what [`color_map`] found.
-fn set_color_map(parts: &mut Parts, master: &str, map: &str) -> Result<()> {
+/// The same for a layout that does not use the colours like its master. None if it does.
+pub(crate) fn layout_color_map(parts: &Parts, layout: &str) -> Result<Option<String>> {
+    let doc = parse(parts, layout)?;
+    let map = doc
+        .root_element()
+        .child("clrMapOvr")
+        .child("overrideClrMapping");
+    if !map.is_element() {
+        return Ok(None);
+    }
+    let master = super::super::lead(parts, layout, "slideMaster").context("missing master")?;
+    let usual = color_map(parts, &master)?;
+    let colors: Vec<_> = COLOR_MAP
+        .iter()
+        .zip(usual.split(' '))
+        .map(|((name, _), usual)| {
+            let color = map.a(name);
+            if is_theme_color(color) { color } else { usual }
+        })
+        .collect();
+    Ok(Some(colors.join(" ")))
+}
+
+/// What [`color_map`] or [`layout_color_map`] found, one by one.
+fn mapped_colors(map: &str) -> Result<Vec<&str>> {
     let colors: Vec<_> = map.split(' ').collect();
     ensure!(
         colors.len() == COLOR_MAP.len() && colors.iter().all(|color| is_theme_color(color)),
         "damaged color map"
     );
+    Ok(colors)
+}
+
+/// Give a layout what [`layout_color_map`] found.
+fn set_layout_color_map(parts: &mut Parts, layout: &str, map: &str) -> Result<()> {
+    let mut colors = String::new();
+    for ((name, _), color) in COLOR_MAP.iter().zip(mapped_colors(map)?) {
+        write!(colors, r#" {name}="{color}""#)?;
+    }
+    let xml = format!("<p:clrMapOvr><a:overrideClrMapping{colors}/></p:clrMapOvr>");
+    change(parts, layout, |patch, root| {
+        let old = root.child("clrMapOvr");
+        if old.is_element() {
+            patch.replace(old.range(), xml);
+        } else {
+            patch.insert(root, &["transition", "timing", "hf", "extLst"], &xml);
+        }
+        Ok(())
+    })
+}
+
+/// Give a master what [`color_map`] found.
+fn set_color_map(parts: &mut Parts, master: &str, map: &str) -> Result<()> {
+    let colors = mapped_colors(map)?;
     change(parts, master, |patch, root| {
         let map = root.child("clrMap");
         ensure!(map.is_element(), "missing color map");
@@ -868,8 +915,10 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
     let mut types = Types::read(parts)?;
     let mut parents = HashMap::new();
     let mut layouts = HashMap::new();
-    // The whole objects of each master, by the names they have on the first of its layouts.
+    // The whole objects of each master, by the names they have on the first of its layouts,
+    // and whether its theme is there.
     let mut whole = HashMap::new();
+    let mut themes = frames::Themes::new();
     let initial = targets(parts, PRESENTATION, "slideMaster")?
         .into_iter()
         .next()
@@ -918,8 +967,13 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
                 })?;
             }
         }
+        if !own(page, "map").is_empty() {
+            set_layout_color_map(parts, &layout, own(page, "map"))?;
+        }
         let mut names: BTreeMap<&str, usize> = BTreeMap::new();
         let mut dressed = false;
+        // A file of an earlier version has no theme, and no object that has colours of one.
+        let mut themed = own(page, "themed") == "1";
         for node in page.children().filter(|n| n.is_element()) {
             // Without this object the design would not look the same.
             ensure!(
@@ -930,9 +984,10 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
                 ensure!(first && !dressed, "damaged design theme");
                 dressed = true;
                 set_color_map(parts, &master, own(node, "map"))?;
-                if !node.a("href").is_empty() {
+                if own(node, "theme") != "none" {
                     let bytes = odp.get(node.a("href")).context("missing design theme")?;
-                    frames::dress(parts, &mut types, &master, bytes, &mut left)?;
+                    let to = (master.as_str(), &mut themes);
+                    frames::dress(parts, &mut types, to, bytes, &mut left)?;
                 }
                 continue;
             }
@@ -941,6 +996,7 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             if node.tag() == "g" && node.next_sibling_element().is_some_and(source) {
                 continue;
             }
+            themed |= source(node);
             let owner = own(node, "owner");
             if owner == "master" && source(node) {
                 let name = own(node, if first { "key" } else { "of" });
@@ -992,10 +1048,13 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
         // The others only name what the first one has. Any other name would hide the drawing
         // of an object that is nowhere else.
         if first {
-            whole.insert(group, names);
+            whole.insert(group, (names, dressed));
         } else {
-            ensure!(whole.get(group) == Some(&names), "damaged design object");
+            let (known, theme) = &whole[group];
+            ensure!(*known == names, "damaged design object");
+            dressed = *theme;
         }
+        ensure!(dressed || !themed, "missing design theme");
         layouts.insert(page.a("name"), layout);
     }
     ensure!(!layouts.is_empty(), "missing layouts");

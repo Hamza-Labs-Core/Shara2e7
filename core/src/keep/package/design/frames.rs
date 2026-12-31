@@ -330,14 +330,43 @@ pub(crate) fn theme(parts: &Parts, master: &str) -> Result<Option<Vec<u8>>> {
     crate::write::zip_parts(&out, zip::CompressionMethod::Deflated).map(Some)
 }
 
-/// Give a master the theme that [`theme`] made a package of.
+/// The packages of themes that are here already, with the names the themes have now. Those
+/// with the same print still have to be compared.
+pub(super) type Themes = HashMap<crate::edit::Print, Vec<(Arc<[u8]>, String)>>;
+
+/// Give a master the theme that [`theme`] made a package of. Masters that share one still do,
+/// and it takes room once.
 pub(super) fn dress(
     parts: &mut Parts,
     types: &mut Types,
-    master: &str,
-    bytes: &[u8],
+    (master, themes): (&str, &mut Themes),
+    bytes: &Arc<[u8]>,
     left: &mut Allowance,
 ) -> Result<()> {
+    let known = themes.entry(crate::edit::fingerprint(bytes)).or_default();
+    let path = if let Some((_, path)) = known.iter().find(|(package, _)| package == bytes) {
+        path.clone()
+    } else {
+        let path = bring_theme(parts, types, bytes, left)?;
+        known.push((bytes.clone(), path.clone()));
+        path
+    };
+    let mut rels = relations(parts, master)?;
+    rels.iter_mut()
+        .find(|rel| role(&rel.kind) == "theme")
+        .context("missing theme")?
+        .part = Some(path);
+    save_rels(parts, master, &rels);
+    Ok(())
+}
+
+/// Put the theme of a package into the presentation, and say what it is called there.
+fn bring_theme(
+    parts: &mut Parts,
+    types: &mut Types,
+    bytes: &[u8],
+    left: &mut Allowance,
+) -> Result<String> {
     let from = left.unpack(bytes)?;
     let kinds = Types::read(&from)?;
     let path = super::super::super::lead(&from, "", "theme").context("missing theme")?;
@@ -348,13 +377,7 @@ pub(super) fn dress(
         &path,
         "application/vnd.openxmlformats-officedocument.theme+xml",
     );
-    let mut rels = relations(parts, master)?;
-    rels.iter_mut()
-        .find(|rel| role(&rel.kind) == "theme")
-        .context("missing theme")?
-        .part = Some(path);
-    save_rels(parts, master, &rels);
-    Ok(())
+    Ok(path)
 }
 
 /// Bring a part, and all it leads to, under names that are free here. `from` is what
