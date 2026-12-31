@@ -33,7 +33,7 @@ impl<'a> Styles<'a> {
     /// The object that a child of a page or master is for the editor, without its link,
     /// and where it is. None for one the editor leaves alone.
     fn object(&self, n: N<'a>, layer: N<'a>) -> Option<(N<'a>, Box2, crate::edit::Flip)> {
-        if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") {
+        if matches!(n.tag(), "notes" | "annotation") || n.yes("placeholder") || self.3.hides(n) {
             return None;
         }
         let n = if n.tag() == "a" && n.children().filter(Node::is_element).count() == 1 {
@@ -141,7 +141,8 @@ impl<'a> Styles<'a> {
                     },
                 )
                 .unwrap_or_else(|| {
-                    content(p)
+                    self.3
+                        .content(p)
                         .chars()
                         .any(|c| ('\u{590}'..='\u{8ff}').contains(&c))
                 });
@@ -155,15 +156,12 @@ impl<'a> Styles<'a> {
                 "end" => TextAlign::Right,
                 _ => para.align,
             };
-            for t in p
-                .descendants()
-                .filter(|t| t.is_text() || matches!(t.tag(), "s" | "tab" | "line-break"))
-            {
+            for t in p.descendants().filter(|t| self.3.says(*t)) {
                 let text = match t.tag() {
                     "s" => " ".repeat(t.num("c", 1.).clamp(1., 1024.) as usize),
                     "tab" => "\t".into(),
                     "line-break" => "\u{b}".into(),
-                    _ => t.text().unwrap_or("").to_owned(),
+                    _ => self.3.text(t).or_else(|| t.text()).unwrap_or("").to_owned(),
                 };
                 *remaining = remaining
                     .checked_sub(text.len())
@@ -189,6 +187,9 @@ impl<'a> Styles<'a> {
                 }
                 if parent.tag() == "date" {
                     run.origin = run.origin.with_field("datetime1");
+                }
+                if let Some(field) = self.3.live(t) {
+                    run.origin = run.origin.with_field(field);
                 }
                 run.spacing = crate::spacing::read(prop("letter-spacing")).unwrap_or_default();
                 run.bold = script("font-weight", "font-weight-complex") == "bold";
@@ -463,6 +464,7 @@ impl OdpSource {
         let mut lookup = build_styles(&doc, &styles);
         lookup.2 = Some(&self.page_names);
         let page = index::pages(&doc).next().context("missing ODP slide")?;
+        lookup.3 = super::fields::Fields::of(&lookup, page, index);
         slide.layout_rtl = match lookup.get(page, "writing-mode") {
             "rl-tb" | "rl" => Some(true),
             "lr-tb" | "lr" => Some(false),
@@ -472,12 +474,7 @@ impl OdpSource {
             .lookup(styles.root(), "master-page", page.a("master-page-name"))
             .or_else(|| lookup.lookup(page, "master-page", page.a("master-page-name")))
             .unwrap_or(doc.root());
-        let bg = if lookup.get(page, "fill").is_empty() && lookup.get(page, "fill-color").is_empty()
-        {
-            master
-        } else {
-            page
-        };
+        let bg = lookup.background_of(page, master);
         let style = lookup.get(page, "transition-style");
         slide.motion.transition =
             crate::edit::Transition::from_odp(style, lookup.get(page, "transition-speed"));
@@ -493,6 +490,9 @@ impl OdpSource {
         let layers = [master, page].into_iter();
         for layer in layers.filter(|n| n.is_element() && (!hidden || *n != master)) {
             for (i, n) in painted(layer) {
+                if layer == master && whole_elsewhere(n, &self.parts) {
+                    continue;
+                }
                 let hyperlink = lookup.link(n);
                 let Some((n, b, flip)) = lookup.object(n, layer) else {
                     if layer == page && is_drawing(n) {
@@ -795,6 +795,16 @@ fn regions(
         out.add(source, &text, frame, area, room);
     }
     out.0.into()
+}
+
+/// Whether this group of a master page also comes whole, as a package right after it.
+/// Then its drawing here is only for other programs.
+fn whole_elsewhere(n: N, parts: &Parts) -> bool {
+    n.tag() == "g"
+        && n.next_sibling_element().is_some_and(|next| {
+            let part = next.a("href");
+            next.tag() == "design-source" && (part.is_empty() || parts.contains_key(part))
+        })
 }
 
 fn odp_label(p: N) -> String {

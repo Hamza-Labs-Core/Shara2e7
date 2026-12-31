@@ -98,16 +98,24 @@ impl Player {
         } else {
             (self.view.volume * 1000.).round() as u32
         };
-        self.stream = Some(
-            self.source
-                .as_ref()
-                .context("media")?
-                .play(&self.clip, self.at, volume)?,
-        );
+        let source = self.source.as_ref().context("media")?;
+        let stream = source.play(&self.clip, self.at, volume)?;
+        let missing = stream.missing;
+        self.stream = Some(stream);
         self.offset = self.at;
         self.since = Instant::now();
         self.view.playing = true;
-        self.say("Playing", "قيد التشغيل");
+        match (missing.picture, missing.sound) {
+            (false, false) => self.say("Playing", "قيد التشغيل"),
+            (false, true) => self.say(
+                "Playing without sound. Install FFmpeg to hear it.",
+                "التشغيل من دون صوت. ثبّت FFmpeg لسماعه.",
+            ),
+            (true, _) => self.say(
+                "Showing the poster. Install FFmpeg to play the video.",
+                "تظهر صورة الغلاف. ثبّت FFmpeg لتشغيل الفيديو.",
+            ),
+        }
         Ok(())
     }
     fn position(&mut self) {
@@ -223,8 +231,9 @@ impl Player {
                     self.play()?;
                 } else if !self.clip.audio()
                     && let Some(source) = &self.source
+                    // Without a decoder the poster on the slide stays.
+                    && let Ok(poster) = source.still(&self.clip, self.at)
                 {
-                    let poster = source.poster(&self.clip, self.at)?;
                     let frame = poster.format.decode(&poster.bytes)?.into_rgba8();
                     self.view.frame =
                         Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(

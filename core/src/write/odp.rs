@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! ODF presentation package and automatic styles.
 use super::*;
+mod annotations;
 mod designs;
 mod pages;
+/// Where the groups and frames of the designs are, as packages of their own.
+const SOURCES: &str = "Shara2e7/design";
 use crate::edit::{Mark, Merged, ShapeKind};
 use crate::odp::{MIME_ODP, MIME_OTP, Object};
 use base64::Engine as _;
@@ -918,10 +921,16 @@ pub fn write_odp_format_bytes(
                     r#" presentation:transition-style="{name}" presentation:transition-speed="{speed}""#
                 )
             };
+            // The slide has its footers as objects of its own, unless it still is the page
+            // that shows those of its master.
+            let shown = match old {
+                Some((_, page)) => pages::shown(page),
+                None => pages::NO_FOOTERS.to_owned(),
+            };
             let style = writer.style(
                 "drawing-page",
                 format!(
-                    r#"<style:drawing-page-properties{hide}{motion} {fill} style:writing-mode="{}"/>"#,
+                    r#"<style:drawing-page-properties{hide}{shown}{motion} {fill} style:writing-mode="{}"/>"#,
                     direction(rtl)
                 ),
             );
@@ -988,23 +997,9 @@ pub fn write_odp_format_bytes(
             body.extend(page.annotations.iter().copied());
         }
         if old.is_none_or(|(before, _)| before.comments != slide.comments) {
-            for thread in deck.comments(index) {
-                for (i, m) in thread.messages().enumerate() {
-                    let reply = if i == 0 {
-                        ""
-                    } else {
-                        r#" shr:reply-to="previous""#
-                    };
-                    write!(body,r#"<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:shr="urn:shara2e7:comments:1.0" svg:x="{}" svg:y="{}" shr:resolved="{}"{reply}><dc:creator>{}</dc:creator>"#,length(thread.x),length(thread.y),thread.resolved,escape(&m.author)).unwrap();
-                    if !m.created.is_empty() {
-                        write!(body, "<dc:date>{}</dc:date>", escape(&m.created)).unwrap();
-                    }
-                    for line in m.text.split('\n') {
-                        write!(body, "<text:p>{}</text:p>", escape(line)).unwrap();
-                    }
-                    body.push_str("</office:annotation>");
-                }
-            }
+            // The pages that stay as they were can have names of an earlier save.
+            let names = format!("{}c{index}", writer.prefix);
+            annotations::write(&mut body, &names, deck.comments(index));
         }
         if let Some(page) = &original {
             body.extend(page.last.iter().copied());
@@ -1041,10 +1036,10 @@ pub fn write_odp_format_bytes(
             }
         }
         for node in doc.root_element().children().filter(Node::is_element) {
-            if !matches!(
-                attr(node, "full-path"),
-                Some("/" | "content.xml" | "styles.xml" | "meta.xml")
-            ) {
+            let path = attr(node, "full-path");
+            if !matches!(path, Some("/" | "content.xml" | "styles.xml" | "meta.xml"))
+                && !(designs.styles.is_some() && path.is_some_and(|path| path.starts_with(SOURCES)))
+            {
                 extra.push_str(&manifest[node.range()]);
             }
         }
@@ -1055,6 +1050,10 @@ pub fn write_odp_format_bytes(
     );
     Document::parse(&manifest)?;
     parts.remove("mimetype");
+    if designs.styles.is_some() {
+        // Those of the file it was opened from have new names now.
+        parts.retain(|path, _| !path.starts_with(SOURCES));
+    }
     parts.extend(writer.media);
     parts.insert("content.xml".into(), content.into_bytes().into());
     parts.insert("META-INF/manifest.xml".into(), manifest.into_bytes().into());
@@ -1126,7 +1125,7 @@ pub fn write_odp_format_bytes(
     };
     ensure!(
         bytes.len() <= crate::MAX_INPUT,
-        "serialized presentation exceeds reader 32 MiB input limit"
+        "serialized presentation exceeds the input limit of the reader"
     );
     let opened = crate::open(&bytes)?;
     let expected_format = match format {
@@ -1172,7 +1171,7 @@ fn inline_parts(path: &str, parts: &Parts, depth: usize, remaining: &mut usize) 
     for n in doc.descendants().filter(|n| {
         matches!(
             n.tag_name().name(),
-            "image" | "fill-image" | "object" | "object-ole" | "plugin"
+            "image" | "fill-image" | "object" | "object-ole" | "plugin" | "design-source"
         )
     }) {
         let Some(target) =

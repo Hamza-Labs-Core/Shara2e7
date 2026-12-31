@@ -287,7 +287,7 @@ impl DeckSession {
                             .transpose()?
                             .unwrap_or(0);
                         ensure!(
-                            self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES
+                            self.picture_fits(bytes)
                                 && slide_image_pixels(&self.slides[index])?
                                     .saturating_sub(old)
                                     .saturating_add(pixels)

@@ -5,10 +5,10 @@
 use super::*;
 use crate::edit::{
     Crop, EditableSlide, ElementKind, Flip, ImageFormat, MAX_ALT_TEXT_BYTES,
-    MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_IMAGE_BYTES, MAX_PARAGRAPHS_PER_BOX,
-    MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES, MAX_SLIDE_GLYPHS, Merged,
-    Proofing, Ready, ShapeKind, SlideElement, Source, TableCell, TableRow, TextAlign,
-    TextParagraph, TextRun,
+    MAX_DECK_PICTURE_BYTES, MAX_ELEMENTS_PER_SLIDE, MAX_GROUP_DEPTH, MAX_IMAGE_BYTES,
+    MAX_PARAGRAPHS_PER_BOX, MAX_RUNS_PER_BOX, MAX_RUNS_PER_PARAGRAPH, MAX_SLIDE_BODY_TEXT_BYTES,
+    MAX_SLIDE_GLYPHS, Merged, Proofing, Ready, ShapeKind, SlideElement, Source, TableCell,
+    TableRow, TextAlign, TextParagraph, TextRun,
 };
 use crate::{lists, paragraph};
 
@@ -16,8 +16,10 @@ use crate::{lists, paragraph};
 /// slides is kept once.
 pub(crate) struct Media {
     remaining: usize,
-    /// The keys of `kept`, oldest first.
-    order: Vec<String>,
+    /// What is left of it for pictures. Clips can be much larger.
+    pictures: usize,
+    /// The keys of `kept`, oldest first, and whether each is a picture.
+    order: Vec<(String, bool)>,
     kept: HashMap<String, Arc<[u8]>>,
     readable: HashMap<String, bool>,
     tracks: HashMap<String, Option<Arc<crate::edit::media::Captions>>>,
@@ -27,6 +29,7 @@ impl Media {
     pub(crate) fn new(budget: usize) -> Self {
         Self {
             remaining: budget,
+            pictures: budget.min(MAX_DECK_PICTURE_BYTES),
             order: vec![],
             kept: HashMap::new(),
             readable: HashMap::new(),
@@ -41,10 +44,13 @@ impl Media {
 
     /// Give up what was read since the mark.
     pub(crate) fn back_to(&mut self, mark: usize) {
-        for key in self.order.drain(mark..) {
+        for (key, picture) in self.order.drain(mark..) {
             self.tracks.remove(&key);
             if let Some(bytes) = self.kept.remove(&key) {
                 self.remaining += bytes.len();
+                if picture {
+                    self.pictures += bytes.len();
+                }
             }
         }
     }
@@ -87,18 +93,29 @@ impl Media {
             parts.get(key).is_some_and(|b| b.len() <= MAX_IMAGE_BYTES),
             "image limit"
         );
-        self.payload(parts, key)
+        self.take(parts, key, true)
     }
+    /// The bytes of a clip or of its captions.
     pub(crate) fn payload(&mut self, parts: &Parts, key: &str) -> Result<Arc<[u8]>> {
+        self.take(parts, key, false)
+    }
+    fn take(&mut self, parts: &Parts, key: &str, picture: bool) -> Result<Arc<[u8]>> {
         if let Some(kept) = self.kept.get(key) {
             return Ok(kept.clone());
         }
         let bytes = parts.get(key).context("missing media")?.clone();
-        self.remaining = self
+        let remaining = self
             .remaining
             .checked_sub(bytes.len())
             .context("media limit")?;
-        self.order.push(key.to_owned());
+        if picture {
+            self.pictures = self
+                .pictures
+                .checked_sub(bytes.len())
+                .context("media limit")?;
+        }
+        self.remaining = remaining;
+        self.order.push((key.to_owned(), picture));
         self.kept.insert(key.to_owned(), bytes.clone());
         Ok(bytes)
     }

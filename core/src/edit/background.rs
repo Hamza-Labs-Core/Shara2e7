@@ -84,7 +84,7 @@ impl DeckSession {
                 }
                 ensure!(
                     bytes.len() <= MAX_IMAGE_BYTES
-                        && self.media_bytes_with(bytes) <= MAX_DECK_MEDIA_BYTES
+                        && self.picture_fits(bytes)
                         && ImageFormat::of(bytes) == Some(*format)
                         && format.can_read(bytes),
                     "invalid background picture"

@@ -3,7 +3,11 @@
 //! transform, clipboard and undo history. No path, URL or decoder in the deck.
 use super::*;
 
-pub const MAX_CLIP_BYTES: usize = 16 * 1024 * 1024;
+mod inspect;
+pub use inspect::ClipInfo;
+
+/// One sound or video. The deck has [a limit](MAX_DECK_MEDIA_BYTES) for all.
+pub const MAX_CLIP_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_CAPTION_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -293,7 +297,8 @@ impl DeckSession {
                     .flat_map(slide_media)
                     .chain(clip.payloads())
                     .chain([&poster.bytes])
-            ) <= MAX_DECK_MEDIA_BYTES,
+            ) <= MAX_DECK_MEDIA_BYTES
+                && self.picture_fits(&poster.bytes),
             "media limit"
         );
         self.together(|deck| {

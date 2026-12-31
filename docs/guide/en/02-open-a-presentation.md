@@ -10,7 +10,7 @@ Every presentation opens in a window of its own. The one you had open stays as i
 
 Some Linux desktops have no such window. There, a box asks for the path of the file.
 
-Shara2e7 reads files up to 32 MB.
+Shara2e7 reads files up to 32 MB. Embedded video and sound do not count, up to 512 MB.
 
 ## Recent files
 

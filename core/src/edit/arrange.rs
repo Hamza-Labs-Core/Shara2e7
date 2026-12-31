@@ -213,7 +213,11 @@ impl EditableSlide {
 
     /// The objects at this depth that one of these elements is part of, each with all of its
     /// elements, in slide order.
-    fn units_of(&self, depth: usize, chosen: impl Fn(&SlideElement) -> bool) -> Vec<Vec<u64>> {
+    pub(super) fn units_of(
+        &self,
+        depth: usize,
+        chosen: impl Fn(&SlideElement) -> bool,
+    ) -> Vec<Vec<u64>> {
         let mut groups: HashMap<&[u64], Vec<u64>> = HashMap::new();
         for el in &self.elements {
             if let Some(group) = el.groups.get(..=depth) {
@@ -298,6 +302,24 @@ impl EditableSlide {
         }
         out.extend(order[next..].iter().filter(is_foreign));
         self.paint_order = Arc::new(out);
+    }
+
+    /// The objects `ids` were added last, as parts of a group. Put them in front of the
+    /// others in that group, and not of the whole slide.
+    pub(super) fn settle(&mut self, scope: &[u64], ids: &[u64]) {
+        let old = self.elements.len().saturating_sub(ids.len());
+        let last = self.elements[..old]
+            .iter()
+            .rposition(|el| el.groups.starts_with(scope));
+        let Some(last) = last.filter(|_| !scope.is_empty()) else {
+            return;
+        };
+        self.elements[last + 1..].rotate_right(ids.len());
+        if !self.paint_order.is_empty() {
+            Arc::make_mut(&mut self.paint_order)
+                .retain(|slot| !matches!(slot, PaintSlot::Editable(id) if ids.contains(id)));
+            self.fit_paint_order();
+        }
     }
 
     /// Take back the object that was added last.

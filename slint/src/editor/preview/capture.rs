@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 mod audio;
 mod device;
 pub(super) use audio::{CompressedAudio, mix, wav};
-pub(super) use device::{Playback, play};
-use shara2e7_core::edit::{GifFrames, MAX_DECK_MEDIA_BYTES, MAX_IMAGE_BYTES, Recording};
+pub(super) use device::{Playback, play, speak};
+use shara2e7_core::edit::{GifFrames, MAX_IMAGE_BYTES, MAX_RECORDING_BYTES, Recording};
 use slint::ComponentHandle;
 use std::{
     collections::HashMap,
@@ -173,7 +173,7 @@ impl Session {
             .values()
             .map(|(_, r)| r.wav.len() + r.screen.as_ref().map_or(0, |s| s.len()))
             .sum();
-        ensure!(size <= MAX_DECK_MEDIA_BYTES, "recording too large");
+        ensure!(size <= MAX_RECORDING_BYTES, "recording too large");
         Ok(())
     }
     pub(super) fn failed(&self) -> bool {

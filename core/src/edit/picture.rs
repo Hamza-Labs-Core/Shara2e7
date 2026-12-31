@@ -888,8 +888,11 @@ impl DeckSession {
         }
     }
 
+    /// What is left for one more picture.
     pub fn remaining_media_bytes(&self) -> usize {
-        MAX_DECK_MEDIA_BYTES.saturating_sub(self.total_media_bytes())
+        MAX_DECK_PICTURE_BYTES
+            .saturating_sub(self.total_picture_bytes())
+            .min(MAX_DECK_MEDIA_BYTES.saturating_sub(self.total_media_bytes()))
     }
 
     /// Whether the slide and the deck can hold one more picture, or this one
@@ -902,6 +905,7 @@ impl DeckSession {
                 ElementKind::Image { bytes, .. } => Some(bytes.clone()),
                 _ => None,
             });
+        let mut pictures = self.total_picture_bytes() + picture.bytes.len();
         let mut media = self.total_media_bytes() + picture.bytes.len();
         let mut pixels = slide_image_pixels(slide)? + drawn_pixels(picture.width, picture.height);
         if let Some(old) = old {
@@ -913,10 +917,14 @@ impl DeckSession {
                 .count();
             if uses == 1 {
                 media -= old.len();
+                pictures -= old.len();
             }
             pixels = pixels.saturating_sub(image_pixels(&old)?);
         }
-        ensure!(media <= MAX_DECK_MEDIA_BYTES, PictureError::DeckFull);
+        ensure!(
+            pictures <= MAX_DECK_PICTURE_BYTES && media <= MAX_DECK_MEDIA_BYTES,
+            PictureError::DeckFull
+        );
         ensure!(pixels <= MAX_SLIDE_IMAGE_PIXELS, PictureError::SlideFull);
         Ok(())
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Split boundaries into a planar graph, then trace the edges separating
 //! different result regions. All operands participate in one arrangement.
-use super::{MAX_PATH_POINTS, Merge, P, Polygons};
+use super::{MAX_PATH_POINTS, Merge, P};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,8 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 const SCALE: f64 = 65536.;
 type V = [i64; 2];
 type Edge = (V, V);
+fn snap(p: [f64; 2]) -> V {
+    p.map(|x| (x * SCALE).round() as i64)
+}
 fn vertex(p: P) -> V {
-    p.map(|x| (f64::from(x) * SCALE).round() as i64)
+    snap(p.map(f64::from))
+}
+fn point(v: V) -> P {
+    v.map(|x| (x as f64 / SCALE) as f32)
 }
 fn sub(a: V, b: V) -> V {
     [a[0] - b[0], a[1] - b[1]]
@@ -47,12 +53,26 @@ fn split((a, b): Edge, (c, d): Edge, mut add: impl FnMut(V)) {
 
 struct Segment {
     edge: Edge,
-    operand: usize,
+    member: usize,
     sign: i32,
+    /// The side it is a chord of, and where on it its two ends are.
+    source: usize,
+    places: (f64, f64),
+}
+
+impl Segment {
+    /// Where on its side a point of the chord is.
+    fn place(&self, v: V) -> f64 {
+        let (a, b) = self.edge;
+        let [d, e] = [sub(b, a), sub(v, a)].map(|v| v.map(|x| x as f64));
+        let share = (d[0] * e[0] + d[1] * e[1]) / (d[0] * d[0] + d[1] * d[1]);
+        let (s, t) = self.places;
+        s + (t - s) * share.clamp(0., 1.)
+    }
 }
 
 // Half-open ray crossings implement nonzero winding independently for
-// each input. The bit mask also identifies every distinct fragment.
+// each member. The bit mask also identifies every distinct fragment.
 // Use twice the midpoint plus an infinitesimal step along the normal.
 // Only exact ties need the step, so narrow faces need no epsilon tuning.
 fn membership(edges: &[Segment], mid: V, normal: V) -> u128 {
@@ -69,9 +89,9 @@ fn membership(edges: &[Segment], mid: V, normal: V) -> u128 {
         let side = cross(direction, sub(mid, [2 * a[0], 2 * a[1]]));
         let left = side > 0 || (side == 0 && cross(direction, normal) > 0);
         if left == (dy > 0) {
-            winding[e.operand] += if dy > 0 { e.sign } else { -e.sign };
-            let bit = 1u128 << e.operand;
-            if winding[e.operand] == 0 {
+            winding[e.member] += if dy > 0 { e.sign } else { -e.sign };
+            let bit = 1u128 << e.member;
+            if winding[e.member] == 0 {
                 mask &= !bit
             } else {
                 mask |= bit
@@ -91,28 +111,143 @@ fn label(mask: u128, all: u128, op: Merge) -> u128 {
     }
 }
 
-pub(super) fn combine(
-    inputs: impl Iterator<Item = Result<Vec<Vec<P>>>>,
-    op: Merge,
-) -> Result<Polygons> {
-    let mut segments = vec![];
-    let mut all = 0u128;
-    for (operand, input) in inputs.enumerate() {
-        ensure!(operand < 128, "too many shapes");
-        all |= 1u128 << operand;
-        for ring in input? {
-            for (&p, &q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                let (a, b) = (vertex(p), vertex(q));
-                if a == b {
-                    continue;
-                }
-                segments.push(Segment {
-                    edge: (a.min(b), a.max(b)),
-                    operand,
-                    sign: if a < b { 1 } else { -1 },
-                });
-                ensure!(segments.len() <= MAX_PATH_POINTS, "too many input edges")
+/// A side of an operand: a line, or a curve with one or two handles.
+#[derive(Clone)]
+pub(super) struct Side {
+    pub from: P,
+    pub handles: Vec<P>,
+    pub to: P,
+}
+
+/// A shape, and which operand it is part of. A group has many.
+pub(super) struct Member {
+    pub operand: usize,
+    pub rings: Vec<Vec<Side>>,
+}
+
+/// A closed boundary: where it starts, and the handles and the end of each side.
+pub(super) struct Ring {
+    pub start: P,
+    pub sides: Vec<(Vec<P>, P)>,
+}
+
+/// How far a chord may be from its curve while the crossings are looked for.
+const TOLERANCE: f64 = 0.02;
+const MAX_STEPS: usize = 64;
+
+impl Side {
+    /// Into how many chords the curve goes.
+    fn steps(&self, tolerance: f64) -> usize {
+        let bend = |a: P, b: P, c: P| {
+            let [x, y] = [0, 1].map(|i| f64::from(a[i]) - 2. * f64::from(b[i]) + f64::from(c[i]));
+            x.hypot(y)
+        };
+        // The second derivative of a curve is largest at one of its ends.
+        let most = match self.handles[..] {
+            [] => return 1,
+            [u] => 2. * bend(self.from, u, self.to),
+            [u, v, ..] => 6. * bend(self.from, u, v).max(bend(u, v, self.to)),
+        };
+        ((most / (8. * tolerance)).sqrt().ceil() as usize).clamp(2, MAX_STEPS)
+    }
+
+    /// The polar form of the curve, with one place on it for each degree. With the same
+    /// place each time it is the point there; with two different places it is a handle
+    /// of the part between them.
+    fn polar(&self, places: impl Iterator<Item = f64>) -> [f64; 2] {
+        let mut points: Vec<[f64; 2]> = std::iter::once(&self.from)
+            .chain(&self.handles)
+            .chain([&self.to])
+            .map(|p| p.map(f64::from))
+            .collect();
+        for t in places.take(self.degree()) {
+            for i in 1..points.len() {
+                let (a, b) = (points[i - 1], points[i]);
+                points[i - 1] = [0, 1].map(|k| a[k] + (b[k] - a[k]) * t);
             }
+            points.pop();
+        }
+        points[0]
+    }
+
+    fn degree(&self) -> usize {
+        self.handles.len() + 1
+    }
+
+    /// The part from `s` to `t`, which can be the smaller one. Its ends go to `a` and `b`
+    /// on the grid, and its handles go along.
+    fn part(&self, (s, t): (f64, f64), a: V, b: V) -> (Vec<P>, P) {
+        let degree = self.degree();
+        let at = |j: usize| self.polar((0..degree).map(|i| if i < degree - j { s } else { t }));
+        let [a, b] = [a, b].map(|v| v.map(|x| x as f64 / SCALE));
+        let (start, end) = (at(0), at(degree));
+        let handles = (1..degree)
+            .map(|j| {
+                let p = at(j);
+                let along = j as f64 / degree as f64;
+                [0, 1].map(|k| {
+                    let shift = (a[k] - start[k]) * (1. - along) + (b[k] - end[k]) * along;
+                    (p[k] + shift) as f32
+                })
+            })
+            .collect();
+        (handles, b.map(|x| x as f32))
+    }
+}
+
+/// The operands of the members in `mask`.
+fn owners(members: &[Member], mask: u128) -> u128 {
+    members
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (mask >> i) & 1 == 1)
+        .fold(0, |all, (_, member)| all | (1 << member.operand))
+}
+
+/// The regions of the result, each a shell with its holes. The crossings come from
+/// chords, but the sides between them are parts of the original curves.
+pub(super) fn combine(members: &[Member], op: Merge) -> Result<Vec<Vec<Ring>>> {
+    ensure!(members.len() <= 128, "too many shapes");
+    let mut all = 0u128;
+    for member in members {
+        ensure!(member.operand < 128, "too many shapes");
+        all |= 1 << member.operand;
+    }
+    let sides: Vec<(usize, &Side)> = members
+        .iter()
+        .enumerate()
+        .flat_map(|(i, member)| member.rings.iter().flatten().map(move |side| (i, side)))
+        .collect();
+    let mut tolerance = TOLERANCE;
+    let chords = |tolerance: f64| -> usize { sides.iter().map(|s| s.1.steps(tolerance)).sum() };
+    // Many curves together get fewer chords each, down to two.
+    while chords(tolerance) > MAX_PATH_POINTS * 3 / 4 && tolerance < 1e4 {
+        tolerance *= 2.;
+    }
+
+    let mut segments = vec![];
+    for (source, (member, side)) in sides.iter().enumerate() {
+        let steps = side.steps(tolerance);
+        let (mut p, mut s) = (vertex(side.from), 0.);
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            let q = if i == steps {
+                vertex(side.to)
+            } else {
+                snap(side.polar(std::iter::repeat(t)))
+            };
+            if p == q {
+                continue;
+            }
+            segments.push(Segment {
+                edge: (p.min(q), p.max(q)),
+                member: *member,
+                sign: if p < q { 1 } else { -1 },
+                source,
+                places: if p < q { (s, t) } else { (t, s) },
+            });
+            ensure!(segments.len() <= MAX_PATH_POINTS, "too many input edges");
+            (p, s) = (q, t);
         }
     }
     let mut cuts: Vec<_> = segments
@@ -129,24 +264,30 @@ pub(super) fn combine(
         }
     }
     let mut edges = Vec::with_capacity(count);
-    let mut unique = BTreeSet::new();
+    // What each edge is a part of. Where sides lie on each other any of them does.
+    let mut unique: BTreeMap<Edge, Origin> = BTreeMap::new();
     for (s, points) in segments.iter().zip(cuts) {
         for (&a, &b) in points.iter().zip(points.iter().skip(1)) {
             edges.push(Segment {
                 edge: (a, b),
-                operand: s.operand,
-                sign: s.sign,
+                places: (s.place(a), s.place(b)),
+                ..*s
             });
-            unique.insert((a, b));
+            unique
+                .entry((a, b))
+                .or_insert((s.source, s.place(a), s.place(b)));
         }
     }
     // Probe either side of each unique edge. Shared edges disappear if
     // both sides have the same label, regardless of input direction.
     let mut borders: BTreeMap<u128, BTreeSet<Edge>> = BTreeMap::new();
-    for (a, b) in unique {
+    for &(a, b) in unique.keys() {
         let [dx, dy] = sub(b, a);
         let mid = [a[0] + b[0], a[1] + b[1]];
-        let side = |normal| label(membership(&edges, mid, normal), all, op);
+        let side = |normal| {
+            let inside = owners(members, membership(&edges, mid, normal));
+            label(inside, all, op)
+        };
         let (left, right) = (side([-dy, dx]), side([dy, -dx]));
         if left != right {
             if left != 0 {
@@ -166,7 +307,59 @@ pub(super) fn combine(
         trace(border, &mut result)?
     }
     ensure!(result.len() <= 1024, "too many fragments");
-    Ok(result)
+    Ok(result
+        .iter()
+        .map(|region| {
+            region
+                .iter()
+                .map(|ring| rebuild(ring, &unique, &sides))
+                .collect()
+        })
+        .collect())
+}
+
+/// Which side an edge is a part of, and where on it the smaller and the larger end are.
+type Origin = (usize, f64, f64);
+
+/// Put the chords of one side together again, as a part of the side.
+fn rebuild(ring: &[V], unique: &BTreeMap<Edge, Origin>, sides: &[(usize, &Side)]) -> Ring {
+    let n = ring.len();
+    let vertex_at = |i: usize| ring[i % n];
+    let chords: Vec<Origin> = (0..n)
+        .map(|i| {
+            let (a, b) = (vertex_at(i), vertex_at(i + 1));
+            let (source, s, t) = unique[&(a.min(b), a.max(b))];
+            if a < b {
+                (source, s, t)
+            } else {
+                (source, t, s)
+            }
+        })
+        .collect();
+    let goes_on = |i: usize| {
+        let (before, after) = (chords[(i + n - 1) % n], chords[i % n]);
+        before.0 == after.0
+            && (before.2 - after.1).abs() < 1e-6
+            && (before.2 - before.1) * (after.2 - after.1) > 0.
+    };
+    let first = (0..n).find(|i| !goes_on(*i)).unwrap_or(0);
+    let mut out = Ring {
+        start: point(vertex_at(first)),
+        sides: vec![],
+    };
+    let mut i = 0;
+    while i < n {
+        let mut end = i + 1;
+        while end < n && goes_on(first + end) {
+            end += 1;
+        }
+        let (source, s, _) = chords[(first + i) % n];
+        let t = chords[(first + end - 1) % n].2;
+        let (a, b) = (vertex_at(first + i), vertex_at(first + end));
+        out.sides.push(sides[source].1.part((s, t), a, b));
+        i = end;
+    }
+    out
 }
 
 fn area(ring: &[V]) -> i128 {
@@ -184,7 +377,7 @@ fn contains(ring: &[V], p: V) -> bool {
     }
     inside
 }
-fn trace(mut edges: BTreeSet<Edge>, result: &mut Polygons) -> Result<()> {
+fn trace(mut edges: BTreeSet<Edge>, result: &mut Vec<Vec<Vec<V>>>) -> Result<()> {
     let mut shells = vec![];
     let mut holes = vec![];
     while let Some((start, mut at)) = edges.pop_first() {
@@ -212,21 +405,16 @@ fn trace(mut edges: BTreeSet<Edge>, result: &mut Polygons) -> Result<()> {
         }
     }
     shells.sort_by_key(|s| s.0);
-    let to_path = |ring: &[V]| {
-        ring.iter()
-            .map(|v| v.map(|x| (x as f64 / SCALE) as f32))
-            .collect::<Vec<P>>()
-    };
     let base = result.len();
     for (_, ring) in &shells {
-        result.push(vec![to_path(ring)])
+        result.push(vec![ring.clone()])
     }
     for hole in holes {
         let owner = shells
             .iter()
             .position(|(_, ring)| contains(ring, hole[0]))
             .context("hole outside shape")?;
-        result[base + owner].push(to_path(&hole));
+        result[base + owner].push(hole);
     }
     Ok(())
 }

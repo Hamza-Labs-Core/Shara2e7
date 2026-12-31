@@ -2,7 +2,7 @@
 //! Offline mono PCM for narration and the MP4 sound track.
 use super::super::mp4::RATE;
 use anyhow::{Context, Result, bail, ensure};
-use shara2e7_core::{Sound, edit::MAX_DECK_MEDIA_BYTES};
+use shara2e7_core::{Sound, edit::media::MAX_CLIP_BYTES};
 use std::{
     io::{Read, Write},
     process::{Command, Stdio},
@@ -79,7 +79,7 @@ fn pcm(bytes: &[u8]) -> Result<Vec<i16>> {
         "invalid WAV block"
     );
     let count = (data.len() / stride) as u64 * u64::from(RATE) / u64::from(rate);
-    ensure!(count <= MAX_DECK_MEDIA_BYTES as u64, "sound too long");
+    ensure!(count <= MAX_CLIP_BYTES as u64, "sound too long");
     let mut mono = Vec::with_capacity(count as usize);
     let mut phase = 0;
     for frame in data.chunks_exact(stride) {
@@ -168,7 +168,7 @@ fn compressed(bytes: &Arc<[u8]>) -> Result<Vec<i16>> {
     let source = bytes.clone();
     let feed = std::thread::spawn(move || input.write_all(&source));
     let mut raw = Vec::new();
-    let limit = MAX_DECK_MEDIA_BYTES * 2;
+    let limit = MAX_CLIP_BYTES * 2;
     let read = output.take(limit as u64 + 1).read_to_end(&mut raw);
     if read.is_err() || raw.len() > limit {
         let _ = child.kill();

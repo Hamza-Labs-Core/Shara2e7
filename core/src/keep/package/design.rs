@@ -2,6 +2,11 @@
 //! Edit the design graph in a private package, then validate before publishing it.
 use super::*;
 use crate::write::{build_layout_xml, build_master_xml, px_to_emu};
+mod frames;
+pub(crate) use frames::{carried, detach, on_page};
+
+/// The shapes the design editor makes, by their names in the file.
+const DRAWN: [&str; 4] = ["rect", "ellipse", "roundRect", "triangle"];
 
 #[derive(Clone, Debug)]
 pub struct MasterDesign {
@@ -14,6 +19,8 @@ pub struct MasterDesign {
 #[derive(Clone, Debug)]
 pub struct DesignObject {
     pub id: u32,
+    /// A placeholder, a shape or "logo". "group", "table", "chart" and "frame"
+    /// are objects of the file that move and get names as a whole.
     pub kind: String,
     pub name: String,
     /// Left, top, width and height in slide pixels.
@@ -22,6 +29,17 @@ pub struct DesignObject {
     pub points: u32,
     pub rtl: bool,
 }
+
+impl MasterDesign {
+    /// The object in front at a point of the page, in slide pixels.
+    pub fn object_at(&self, x: f32, y: f32) -> Option<&DesignObject> {
+        self.objects.iter().rev().find(|object| {
+            let [left, top, width, height] = object.bounds;
+            (left..=left + width).contains(&x) && (top..=top + height).contains(&y)
+        })
+    }
+}
+
 pub enum DesignEdit {
     Rename(String),
     AddMaster(String),
@@ -44,13 +62,16 @@ fn targets(parts: &Parts, path: &str, kind: &str) -> Result<Vec<String>> {
         .collect())
 }
 fn shapes(tree: N<'_>) -> impl Iterator<Item = N<'_>> {
-    tree.children().filter(|n| matches!(n.tag(), "sp" | "pic"))
+    tree.children()
+        .filter(|n| matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame"))
 }
 fn props(n: N<'_>) -> N<'_> {
-    n.child(if n.tag() == "pic" {
-        "nvPicPr"
-    } else {
-        "nvSpPr"
+    n.child(match n.tag() {
+        "pic" => "nvPicPr",
+        "grpSp" => "nvGrpSpPr",
+        "graphicFrame" => "nvGraphicFramePr",
+        "cxnSp" => "nvCxnSpPr",
+        _ => "nvSpPr",
     })
 }
 fn ph(n: N<'_>) -> N<'_> {
@@ -60,7 +81,10 @@ fn number(n: N<'_>) -> u32 {
     props(n).child("cNvPr").a("id").parse().unwrap_or_default()
 }
 fn bounds(n: N<'_>) -> [f32; 4] {
-    let x = n.child("spPr").child("xfrm");
+    let x = frames::frame_of(n);
+    if n.tag() == "grpSp" && !x.child("ext").is_element() {
+        return frames::around(n);
+    }
     let v = |node: N, key: &str| node.a(key).parse::<f32>().unwrap_or_default() / 9525.;
     let o = x.child("off");
     let e = x.child("ext");
@@ -102,6 +126,8 @@ pub(crate) fn list(parts: &Parts) -> Result<Vec<MasterDesign>> {
                 let p = ph(n);
                 let kind = if n.tag() == "pic" {
                     "logo"
+                } else if frames::composed(n) {
+                    frames::kind(n)
                 } else if !p.is_element() {
                     n.child("spPr").child("prstGeom").a("prst")
                 } else if p.a("type").is_empty() {
@@ -352,6 +378,9 @@ fn transform([x, y, w, h]: [f32; 4]) -> Result<String> {
     ))
 }
 fn place(patch: &mut Patch, n: N, rect: [f32; 4]) -> Result<()> {
+    if frames::composed(n) {
+        return frames::place(patch, n, rect);
+    }
     let sp = n.child("spPr");
     ensure!(sp.is_element(), "missing properties");
     let xf = sp.child("xfrm");
@@ -463,6 +492,14 @@ fn put(parts: &mut Parts, path: &str, obj: DesignObject, logo: Option<String>) -
             patch.insert(tree,&["extLst"],&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{name}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{xf}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#));
             return Ok(());
         }
+        // A group or a frame keeps the looks of what is in it.
+        if obj.id != 0
+            && let Some(n) = shapes(tree).find(|n| number(*n) == obj.id && frames::composed(*n))
+        {
+            place(patch, n, obj.bounds)?;
+            patch.attr(props(n).child("cNvPr"), "name", Some(&obj.name));
+            return Ok(());
+        }
         let fill = paint(&obj.color)?;
         ensure!((1..=400).contains(&obj.points), "font size");
         let sz = obj.points * 100;
@@ -517,7 +554,7 @@ fn put(parts: &mut Parts, path: &str, obj: DesignObject, logo: Option<String>) -
             return Ok(());
         }
         let kind = obj.kind.as_str();
-        let graphic = matches!(kind, "rect" | "ellipse" | "roundRect" | "triangle");
+        let graphic = DRAWN.contains(&kind);
         ensure!(
             graphic
                 || matches!(
@@ -714,13 +751,7 @@ pub(crate) fn apply(parts: &mut Parts, path: &str, edit: DesignEdit, width: f32)
             let rid = attach(parts, path, "image", &file)?;
             put(parts, path, obj, Some(rid))?;
         }
-        DesignEdit::Remove(id) => change(parts, path, |patch, root| {
-            let n = shapes(root.child("cSld").child("spTree"))
-                .find(|n| number(*n) == id)
-                .context("missing shape")?;
-            patch.remove(n);
-            Ok(())
-        })?,
+        DesignEdit::Remove(id) => frames::drop_object(parts, path, id)?,
         DesignEdit::Apply(index) => {
             ensure!(!design.master, "choose a layout");
             let pages = slides(parts)?;
@@ -813,6 +844,11 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             };
             count += 1;
             ensure!(count <= 4096, "design object limit");
+            if node.tag() == "design-source" {
+                let bytes = odp.get(node.a("href")).context("missing design object")?;
+                frames::graft(parts, &mut types, path, bytes)?;
+                continue;
+            }
             let kind = node.a("kind");
             let obj = DesignObject {
                 id: 0,

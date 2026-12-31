@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Groups, tables, charts and drawn shapes of a design. The editor moves and
+//! names them as a whole. OpenDocument has no place for all they are made of, so
+//! such a file has them twice: drawn for any program, and as a small package
+//! with their own XML and the parts it refers to.
+use super::*;
+
+const FRAME: &str = "frame.xml";
+/// The parts one object can take along.
+const MAX_FRAME_PARTS: usize = 256;
+
+/// A group or a frame, which has no look of its own to edit.
+pub(super) fn composed(n: N<'_>) -> bool {
+    matches!(n.tag(), "grpSp" | "graphicFrame")
+}
+
+/// Whether an OpenDocument file needs the XML of the object: it is composed, or
+/// a shape the design editor can't draw.
+pub(crate) fn carried(n: N<'_>) -> bool {
+    composed(n)
+        || n.tag() == "sp"
+            && !ph(n).is_element()
+            && !DRAWN.contains(&n.child("spPr").child("prstGeom").a("prst"))
+}
+
+pub(super) fn kind<'a>(n: N<'a>) -> &'a str {
+    if n.tag() == "grpSp" {
+        return "group";
+    }
+    let data = n.child("graphic").child("graphicData");
+    match data.a("uri").rsplit('/').next() {
+        Some("table") => "table",
+        Some("chart") => "chart",
+        _ => "frame",
+    }
+}
+
+/// Where the size and place of an object are.
+pub(super) fn frame_of<'a>(n: N<'a>) -> N<'a> {
+    match n.tag() {
+        "graphicFrame" => n,
+        "grpSp" => n.child("grpSpPr"),
+        _ => n.child("spPr"),
+    }
+    .child("xfrm")
+}
+
+/// What the children of a group without a size of its own take.
+pub(super) fn around(n: N<'_>) -> [f32; 4] {
+    let mut edges: Option<[f32; 4]> = None;
+    for child in n
+        .children()
+        .filter(|c| matches!(c.tag(), "sp" | "pic" | "grpSp" | "graphicFrame" | "cxnSp"))
+    {
+        let [x, y, w, h] = bounds(child);
+        if w <= 0. && h <= 0. {
+            continue;
+        }
+        let (right, bottom) = (x + w, y + h);
+        edges = Some(match edges {
+            None => [x, y, right, bottom],
+            Some([l, t, r, b]) => [l.min(x), t.min(y), r.max(right), b.max(bottom)],
+        });
+    }
+    edges.map_or([0.; 4], |[l, t, r, b]| [l, t, r - l, b - t])
+}
+
+/// Give a group or a frame another place and size. The children of a group keep
+/// their coordinates, for the group scales them.
+pub(super) fn place(patch: &mut Patch, n: N, rect: [f32; 4]) -> Result<()> {
+    transform(rect)?;
+    let old = bounds(n);
+    let emu = rect.map(px_to_emu);
+    let group = n.tag() == "grpSp";
+    let xf = frame_of(n);
+    let (off, ext) = (xf.child("off"), xf.child("ext"));
+    if off.is_element() && ext.is_element() {
+        for (node, key, value) in [
+            (off, "x", emu[0]),
+            (off, "y", emu[1]),
+            (ext, "cx", emu[2]),
+            (ext, "cy", emu[3]),
+        ] {
+            patch.attr(node, key, Some(&value.to_string()));
+        }
+        if group && !(xf.child("chOff").is_element() && xf.child("chExt").is_element()) {
+            for name in ["chOff", "chExt"] {
+                if xf.child(name).is_element() {
+                    patch.remove(xf.child(name));
+                }
+            }
+            patch.append(xf, &inside(old));
+        }
+    } else {
+        let [x, y, w, h] = emu;
+        let prefix = if group { "a" } else { "p" };
+        let children = if group { inside(old) } else { String::new() };
+        let xml = format!(
+            r#"<{prefix}:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/>{children}</{prefix}:xfrm>"#
+        );
+        if xf.is_element() {
+            patch.replace(xf.range(), xml);
+        } else if group {
+            let look = n.child("grpSpPr");
+            ensure!(look.is_element(), "missing properties");
+            patch.insert(
+                look,
+                &[
+                    "noFill",
+                    "solidFill",
+                    "gradFill",
+                    "blipFill",
+                    "pattFill",
+                    "grpFill",
+                    "effectLst",
+                    "effectDag",
+                    "scene3d",
+                    "extLst",
+                ],
+                &xml,
+            );
+        } else {
+            patch.insert(n, &["graphic", "extLst"], &xml);
+        }
+    }
+    // A table is as large as its columns and rows, whatever its frame says.
+    let table = n.child("graphic").child("graphicData").child("tbl");
+    if table.is_element() && old[2] > 0. && old[3] > 0. {
+        let grid = table.child("tblGrid").children();
+        let sizes = grid
+            .filter(|c| c.tag() == "gridCol")
+            .map(|c| (c, "w", rect[2] / old[2]))
+            .chain(
+                table
+                    .children()
+                    .filter(|c| c.tag() == "tr")
+                    .map(|c| (c, "h", rect[3] / old[3])),
+            );
+        for (node, key, by) in sizes {
+            let size = node.a(key).parse::<f64>().unwrap_or_default();
+            if (f64::from(by) - 1.).abs() > 1e-4 && size > 0. {
+                let size = (size * f64::from(by)).round().clamp(1., 1e10);
+                patch.attr(node, key, Some(&(size as i64).to_string()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The coordinates the children of a group have now.
+fn inside(rect: [f32; 4]) -> String {
+    let [x, y, w, h] = rect.map(px_to_emu);
+    format!(r#"<a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/>"#)
+}
+
+/// What an object of a design may lead to. Macros and other slides stay out.
+fn follows(rel: &Rel) -> bool {
+    if rel.external {
+        return role(&rel.kind) == "hyperlink";
+    }
+    rel.part.is_some()
+        && matches!(
+            role(&rel.kind),
+            "image"
+                | "chart"
+                | "chartEx"
+                | "chartStyle"
+                | "chartColorStyle"
+                | "chartUserShapes"
+                | "themeOverride"
+                | "package"
+                | "oleObject"
+                | "diagramData"
+                | "diagramLayout"
+                | "diagramQuickStyle"
+                | "diagramColors"
+                | "diagramDrawing"
+        )
+}
+
+fn artwork<'a>(root: N<'a>) -> N<'a> {
+    root.child("cSld").child("spTree")
+}
+
+/// The object `id` of the design at `path` as a package of its own.
+pub(crate) fn detach(parts: &Parts, path: &str, id: u32) -> Result<Vec<u8>> {
+    let doc = parse(parts, path)?;
+    let n = shapes(artwork(doc.root_element()))
+        .find(|n| number(*n) == id)
+        .context("missing object")?;
+    let used: HashSet<&str> = n
+        .descendants()
+        .flat_map(rel_ids)
+        .map(|(_, id)| id)
+        .collect();
+    let types = Types::read(parts)?;
+    let mut kinds = Types::default();
+    let mut out = Parts::new();
+    let mut xml = String::from("<shr:frame xmlns:shr=\"urn:shara2e7:design:1\"");
+    for ns in n.namespaces() {
+        match ns.name() {
+            Some("xml" | "shr") => {}
+            Some(name) => write!(xml, r#" xmlns:{name}="{}""#, escape(ns.uri()))?,
+            None => write!(xml, r#" xmlns="{}""#, escape(ns.uri()))?,
+        }
+    }
+    write!(xml, ">{}</shr:frame>", &doc.input_text()[n.range()])?;
+    out.insert(FRAME.into(), xml.into_bytes().into());
+    kinds.set(FRAME, "application/xml");
+
+    let mut rels = relations(parts, path)?;
+    rels.retain(|rel| used.contains(rel.id.as_str()) && follows(rel));
+    ensure!(
+        rels.len() == used.len(),
+        "an object leads outside of a design"
+    );
+    let mut open: Vec<String> = rels.iter().filter_map(|rel| rel.part.clone()).collect();
+    save_rels(&mut out, FRAME, &rels);
+    while let Some(part) = open.pop() {
+        if out.contains_key(&part) {
+            continue;
+        }
+        ensure!(out.len() < MAX_FRAME_PARTS, "part limit");
+        out.insert(
+            part.clone(),
+            parts.get(&part).context("missing part")?.clone(),
+        );
+        if let Some(kind) = types.of(&part) {
+            kinds.set(&part, kind);
+        }
+        let mut rels = relations(parts, &part)?;
+        rels.retain(follows);
+        if !rels.is_empty() {
+            open.extend(rels.iter().filter_map(|rel| rel.part.clone()));
+            save_rels(&mut out, &part, &rels);
+        }
+    }
+    out.insert(TYPES.into(), kinds.xml().into_bytes().into());
+    crate::write::zip_parts(&out, zip::CompressionMethod::Deflated)
+}
+
+/// Bring a part, and all it leads to, under names that are free here.
+fn bring(
+    parts: &mut Parts,
+    types: &mut Types,
+    from: &Parts,
+    kinds: &Types,
+    path: &str,
+    names: &mut HashMap<String, String>,
+) -> Result<String> {
+    if let Some(name) = names.get(path) {
+        return Ok(name.clone());
+    }
+    ensure!(names.len() < MAX_FRAME_PARTS, "part limit");
+    let bytes = from.get(path).context("missing part")?.clone();
+    let (stem, extension) = path.rsplit_once('.').context("part name")?;
+    let stem = stem
+        .strip_prefix("ppt/")
+        .unwrap_or(stem)
+        .trim_end_matches(|c: char| c.is_ascii_digit());
+    let to = fresh(parts, stem, extension)?;
+    parts.insert(to.clone(), bytes);
+    if let Some(kind) = kinds.of(path) {
+        types.set(&to, kind);
+    }
+    names.insert(path.to_owned(), to.clone());
+    let mut rels = relations(from, path)?;
+    rels.retain(follows);
+    for rel in &mut rels {
+        if let Some(part) = &rel.part {
+            rel.part = Some(bring(parts, types, from, kinds, part, names)?);
+        }
+    }
+    if !rels.is_empty() {
+        save_rels(parts, &to, &rels);
+    }
+    Ok(to)
+}
+
+/// Put what [`detach`] made in front of the artwork of `path`.
+pub(super) fn graft(parts: &mut Parts, types: &mut Types, path: &str, bytes: &[u8]) -> Result<()> {
+    let room = crate::Room {
+        bytes: crate::MAX_PLAIN_INPUT,
+        plain: crate::MAX_PLAIN_INPUT,
+        entries: 2 * MAX_FRAME_PARTS + 2,
+        part: 16 * crate::MIB,
+        total: 32 * crate::MIB,
+        // Long tables are the same few tags again and again.
+        ratio: 1200,
+        clip: 0,
+        clips: 0,
+    };
+    let from = crate::unpack(bytes, None, &room)?;
+    let kinds = Types::read(&from)?;
+    let doc = parse(&from, FRAME)?;
+    let root = doc.root_element();
+    let mut objects = root.children().filter(Node::is_element);
+    let n = objects.next().context("empty object")?;
+    ensure!(objects.next().is_none() && carried(n), "not one object");
+
+    let text = doc.input_text();
+    let mut patch = Patch::new(text);
+    let tag = text[n.range()].split('>').next().unwrap_or("").to_owned();
+    for ns in root.namespaces() {
+        let declared = match ns.name() {
+            Some("xml" | "shr") => true,
+            Some(name) => tag.contains(&format!("xmlns:{name}=")),
+            None => tag.contains("xmlns="),
+        };
+        if !declared {
+            patch.declare(n, ns.name(), ns.uri());
+        }
+    }
+
+    let mut rels = relations(parts, path)?;
+    let mut names = HashMap::new();
+    let mut ids: HashMap<String, String> = HashMap::new();
+    for mut rel in relations(&from, FRAME)?.into_iter().filter(follows) {
+        if let Some(part) = &rel.part {
+            rel.part = Some(bring(parts, types, &from, &kinds, part, &mut names)?);
+        }
+        let id = format!("rId{}", next_id(&rels));
+        ids.insert(std::mem::replace(&mut rel.id, id.clone()), id);
+        rels.push(rel);
+    }
+    for (range, id) in n.descendants().flat_map(rel_ids) {
+        let id = ids.get(id).context("missing relationship")?;
+        patch.replace(range, id.as_str());
+    }
+    save_rels(parts, path, &rels);
+
+    let mut last = parse(parts, path)?
+        .descendants()
+        .filter(|n| n.tag() == "cNvPr")
+        .filter_map(|n| n.a("id").parse::<u32>().ok())
+        .max()
+        .unwrap_or(1);
+    let mut numbers: HashMap<&str, String> = HashMap::new();
+    for part in n.descendants().filter(|n| n.tag() == "cNvPr") {
+        last = last.checked_add(1).context("shape limit")?;
+        patch.attr(part, "id", Some(&last.to_string()));
+        numbers.insert(plain(part, "id"), last.to_string());
+    }
+    // A line goes on to join the same two shapes of its group.
+    for end in n
+        .descendants()
+        .filter(|n| matches!(n.tag(), "stCxn" | "endCxn"))
+    {
+        match numbers.get(plain(end, "id")) {
+            Some(id) => patch.attr(end, "id", Some(id)),
+            None => patch.remove(end),
+        }
+    }
+    let xml = patch.finish(n.range());
+    change(parts, path, |patch, root| {
+        let tree = artwork(root);
+        ensure!(tree.is_element(), "missing shapes");
+        patch.insert(tree, &["extLst"], &xml);
+        Ok(())
+    })
+}
+
+/// The presentation with only this object on its first slide, to see what the
+/// object is made of. `layout` gives it its theme.
+pub(crate) fn on_page(parts: &Parts, layout: &str, bytes: &[u8]) -> Result<Parts> {
+    let mut sheet = parts.clone();
+    let mut types = Types::read(&sheet)?;
+    let page = slides(&sheet)?
+        .into_iter()
+        .next()
+        .context("missing slide")?;
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sld>"#
+    );
+    sheet.insert(page.clone(), xml.into_bytes().into());
+    let layout = super::super::super::link("rId1".into(), "slideLayout", layout.into());
+    save_rels(&mut sheet, &page, &[layout]);
+    graft(&mut sheet, &mut types, &page, bytes)?;
+    sheet.insert(TYPES.into(), types.xml().into_bytes().into());
+    Ok(sheet)
+}
+
+/// Take an object out of a design, with the links only it has.
+pub(super) fn drop_object(parts: &mut Parts, path: &str, id: u32) -> Result<()> {
+    change(parts, path, |patch, root| {
+        let n = shapes(artwork(root))
+            .find(|n| number(*n) == id)
+            .context("missing shape")?;
+        patch.remove(n);
+        Ok(())
+    })?;
+    let doc = parse(parts, path)?;
+    let used: HashSet<String> = doc
+        .descendants()
+        .flat_map(rel_ids)
+        .map(|(_, id)| id.to_owned())
+        .collect();
+    drop(doc);
+    let mut rels = relations(parts, path)?;
+    let before = rels.len();
+    rels.retain(|rel| used.contains(&rel.id) || !follows(rel));
+    if rels.len() != before {
+        save_rels(parts, path, &rels);
+    }
+    Ok(())
+}

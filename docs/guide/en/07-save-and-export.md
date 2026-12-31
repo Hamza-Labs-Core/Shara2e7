@@ -103,7 +103,7 @@ To comment on an object, select it first. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>
 
 Use **Next** and **Previous** to move between discussions across slides. Choose **Reply** to answer, **Edit** to change a message, or **Resolve** to mark the discussion as finished. **Reopen** keeps the replies. **Delete reply** removes one message. **Delete thread** removes the original comment and all its replies. Undo and redo work for each of these changes.
 
-New discussions use modern PowerPoint comments. Replying to or resolving a classic discussion converts that thread to the modern format. OpenDocument stores each message as an annotation. Other applications may show replies separately and omit the resolved state.
+New discussions use modern PowerPoint comments. Replying to or resolving a classic discussion converts that thread to the modern format. OpenDocument stores each message as an annotation, with its replies and resolved state in the form that LibreOffice uses. Other applications may show replies separately and omit the resolved state.
 
 Saving keeps both older and threaded PowerPoint comments, including Arabic text and names, dates, times, positions and resolution status. Moving a slide moves its comments. Deleting the slide removes them. Undo restores both the slide and its comments. A slide you copy in the same presentation gets its own copy of them. When you delete an object that has a comment, the comment stays on the slide. When you change the words a comment is about, the comment stays on their object.
 

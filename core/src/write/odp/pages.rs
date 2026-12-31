@@ -469,6 +469,36 @@ impl<'a> Original<'a> {
 
 /// The attributes of a page that the editor has no say in, and the names they and the
 /// objects on the page need. A new style says whether the master is shown.
+/// For a page that shows no footer of its master.
+pub(super) const NO_FOOTERS: &str = r#" presentation:display-header="false" presentation:display-footer="false" presentation:display-page-number="false" presentation:display-date-time="false""#;
+
+/// Which footers of its master the page says it shows, for its new style.
+pub(super) fn shown(page: Node) -> String {
+    let style = page
+        .document()
+        .root_element()
+        .children()
+        .filter(|n| n.tag_name().name() == "automatic-styles")
+        .flat_map(|n| n.children())
+        .find(|n| {
+            attr(*n, "name").is_some_and(|name| Some(name) == attr(page, "style-name"))
+                && attr(*n, "family") == Some("drawing-page")
+        });
+    let Some(style) = style else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for a in style.children().flat_map(|n| n.attributes()) {
+        if matches!(
+            a.name(),
+            "display-header" | "display-footer" | "display-page-number" | "display-date-time"
+        ) {
+            write!(out, r#" presentation:{}="{}""#, a.name(), escape(a.value())).unwrap();
+        }
+    }
+    out
+}
+
 pub(super) fn attributes(source: &str, page: Node, designed: bool, styled: bool) -> String {
     let root = page.document().root_element();
     let mut out = String::new();

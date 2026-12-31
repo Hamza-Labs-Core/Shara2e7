@@ -2,8 +2,15 @@
 //! A private seekable file for the embedded bytes. Neither a file name from
 //! the package nor a user-supplied URL is passed to a player. Force a single
 //! demuxer, disallow playlists and network protocols, and bound the frame queue.
+//!
+//! Without these programs a clip still goes into a presentation, and shows there:
+//! the length and the shape are in its header, GIF and WAV need no other program,
+//! and a film keeps its poster while its captions run.
 use super::*;
+use crate::editor::preview::Voice;
+use shara2e7_core::edit::media::ClipInfo;
 use std::{
+    cell::OnceCell,
     io::{Read, Write},
     process::{Child, Command as Process, Stdio},
     sync::mpsc::{self, Receiver},
@@ -54,6 +61,24 @@ fn output(cmd: &mut Process, limit: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// The first picture of a GIF that is too large to hold as a whole.
+fn first_frame(clip: &Clip) -> Result<Picture> {
+    use ::image::{AnimationDecoder, ImageDecoder, codecs::gif::GifDecoder};
+    let gif = GifDecoder::new(std::io::Cursor::new(clip.bytes.as_ref()))?;
+    let (w, h) = gif.dimensions();
+    ensure!(
+        u64::from(w) * u64::from(h) * 4 <= 64 * 1024 * 1024,
+        "large animation"
+    );
+    let frame = gif.into_frames().next().context("no GIF frames")??;
+    let frame = frame.into_buffer();
+    Ok(Picture::from_rgba(
+        frame.width() as usize,
+        frame.height() as usize,
+        frame.into_raw(),
+    )?)
+}
+
 struct Animation {
     frames: Vec<(u32, ::image::RgbaImage)>,
 }
@@ -83,7 +108,13 @@ impl Animation {
         Ok(Source {
             input: Input::Animation(Arc::new(Self { frames })),
             duration,
-            sound: false,
+            info: ClipInfo {
+                duration,
+                width: w,
+                height: h,
+                video: true,
+                audio: false,
+            },
         })
     }
     fn at(&self, at: u32) -> &::image::RgbaImage {
@@ -92,15 +123,76 @@ impl Animation {
     }
 }
 
+/// The clip for another program. It is written when one first needs it.
+struct Held {
+    bytes: Arc<[u8]>,
+    path: OnceCell<TempPath>,
+}
+
+impl Held {
+    fn path(&self) -> Result<&Path> {
+        if self.path.get().is_none() {
+            let mut file = tempfile::NamedTempFile::new()?;
+            file.write_all(&self.bytes)?;
+            let _ = self.path.set(file.into_temp_path());
+        }
+        Ok(self.path.get().context("clip file")?)
+    }
+}
+
 enum Input {
     Animation(Arc<Animation>),
-    File(TempPath),
+    File(Held),
+}
+
+/// What of a clip that plays nobody sees or hears, for lack of a program.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Missing {
+    pub picture: bool,
+    pub sound: bool,
+}
+
+/// Only the kind of clip and what is missing. Never its name or a path.
+fn without(clip: &Clip, step: &'static str) {
+    tracing::warn!(kind = clip.extension, step, "no local decoder for the clip");
+}
+
+/// The length and the streams as ffprobe sees them, for a kind of clip or a file
+/// whose header does not tell.
+fn probe(clip: &Clip, held: &Held) -> Result<ClipInfo> {
+    let bytes = output(
+        command("ffprobe", clip)
+            .args([
+                "-show_entries",
+                "stream=codec_type:format=duration",
+                "-of",
+                "default=nw=1",
+            ])
+            .arg(held.path()?),
+        8192,
+    )
+    .inspect_err(|_| without(clip, "probe"))?;
+    let info = std::str::from_utf8(&bytes)?;
+    let duration = info
+        .lines()
+        .find_map(|l| l.strip_prefix("duration=")?.parse::<f64>().ok())
+        .context("unknown duration")?;
+    ensure!(duration > 0. && duration <= 86400., "duration out of range");
+    let has = |kind: &str| info.lines().any(|s| s == kind);
+    let (audio, video) = (has("codec_type=audio"), has("codec_type=video"));
+    ensure!(if clip.audio() { audio } else { video }, "missing stream");
+    Ok(ClipInfo {
+        duration: (duration * 1000.).round() as u32,
+        audio,
+        video,
+        ..Default::default()
+    })
 }
 
 pub(super) struct Source {
     input: Input,
     pub duration: u32,
-    sound: bool,
+    pub info: ClipInfo,
 }
 
 impl Source {
@@ -110,42 +202,40 @@ impl Source {
         {
             return Ok(source);
         }
-        let mut file = tempfile::NamedTempFile::new()?;
-        file.write_all(&clip.bytes)?;
-        let path = file.into_temp_path();
-        let bytes = output(
-            command("ffprobe", clip)
-                .args([
-                    "-show_entries",
-                    "stream=codec_type:format=duration",
-                    "-of",
-                    "default=nw=1",
-                ])
-                .arg(&path),
-            8192,
-        )?;
-        let info = std::str::from_utf8(&bytes)?;
-        let duration = info
-            .lines()
-            .find_map(|l| l.strip_prefix("duration=")?.parse::<f64>().ok())
-            .context("unknown duration")?;
-        ensure!(duration > 0. && duration <= 86400., "duration out of range");
-        let sound = info.lines().any(|s| s == "codec_type=audio");
-        ensure!(
-            if clip.audio() {
-                sound
-            } else {
-                info.lines().any(|s| s == "codec_type=video")
-            },
-            "missing stream"
+        let held = Held {
+            bytes: clip.bytes.clone(),
+            path: OnceCell::new(),
+        };
+        let native = clip.inspect();
+        tracing::debug!(
+            kind = clip.extension,
+            bytes = clip.bytes.len(),
+            native = native.is_ok(),
+            "clip header"
         );
+        let info = match native {
+            Ok(info) => info,
+            Err(_) => probe(clip, &held)?,
+        };
         Ok(Self {
-            input: Input::File(path),
-            duration: (duration * 1000.).round() as u32,
-            sound,
+            input: Input::File(held),
+            duration: info.duration,
+            info,
         })
     }
+    /// The picture for the slide. It never keeps a clip out of a presentation:
+    /// what can't be decoded here gets a card with a play mark.
     pub fn poster(&self, clip: &Clip, at: u32) -> Result<Picture> {
+        self.still(clip, at)
+            .or_else(|_| {
+                without(clip, "poster");
+                ensure!(clip.extension == "gif", "no frame");
+                first_frame(clip)
+            })
+            .or_else(|_| clip.poster(&self.info))
+    }
+    /// The picture at `at`, if it can be decoded.
+    pub fn still(&self, clip: &Clip, at: u32) -> Result<Picture> {
         if clip.audio() {
             return clip.icon();
         }
@@ -158,7 +248,7 @@ impl Source {
                     frame.as_raw().clone(),
                 )?);
             }
-            Input::File(path) => path,
+            Input::File(held) => held.path()?,
         };
         let bytes = output(
             command("ffmpeg", clip)
@@ -191,14 +281,16 @@ impl Source {
                     ..Default::default()
                 });
             }
-            Input::File(path) => path,
+            Input::File(held) => held.path()?,
         };
         let length = seconds(range.end - at);
         let offset = seconds(at);
         let mut jobs = vec![];
         let mut frames = None;
+        let mut missing = Missing::default();
+        let mut voice = None;
         if !clip.audio() {
-            let mut video = Job(command("ffmpeg", clip)
+            let video = command("ffmpeg", clip)
                 .args(["-nostdin", "-ss", &offset, "-i"])
                 .arg(path)
                 .args([
@@ -214,23 +306,29 @@ impl Source {
                     "pipe:1",
                 ])
                 .stdout(Stdio::piped())
-                .spawn()?);
-            let mut pipe = video.0.stdout.take().context("frames")?;
-            let (send, read) = mpsc::sync_channel(2);
-            std::thread::spawn(move || {
-                loop {
-                    let mut frame = vec![0; FRAME];
-                    if pipe.read_exact(&mut frame).is_err() || send.send(frame).is_err() {
-                        break;
+                .spawn();
+            if let Ok(video) = video {
+                let mut video = Job(video);
+                let mut pipe = video.0.stdout.take().context("frames")?;
+                let (send, read) = mpsc::sync_channel(2);
+                std::thread::spawn(move || {
+                    loop {
+                        let mut frame = vec![0; FRAME];
+                        if pipe.read_exact(&mut frame).is_err() || send.send(frame).is_err() {
+                            break;
+                        }
                     }
-                }
-            });
-            frames = Some(read);
-            jobs.push(video);
+                });
+                frames = Some(read);
+                jobs.push(video);
+            } else {
+                without(clip, "picture");
+                missing.picture = true;
+            }
         }
-        if self.sound && volume > 0 {
+        if self.info.audio && volume > 0 {
             let filter = audio_filter(p, at, range.end, volume);
-            jobs.push(Job(command("ffplay", clip)
+            let sound = command("ffplay", clip)
                 .args([
                     "-nostats",
                     "-nodisp",
@@ -244,13 +342,24 @@ impl Source {
                     &filter,
                 ])
                 .arg(path)
-                .spawn()?));
+                .spawn();
+            if let Ok(sound) = sound {
+                jobs.push(Job(sound));
+            } else if clip.extension == "wav" {
+                voice = Some(Voice::speak(clip, at, volume)?);
+            } else {
+                without(clip, "sound");
+                // A sound nobody hears is no playback.
+                ensure!(!clip.audio(), "no local player");
+                missing.sound = true;
+            }
         }
         Ok(Stream {
-            animation: None,
             _jobs: jobs,
+            _voice: voice,
             frames,
-            frame: 0,
+            missing,
+            ..Default::default()
         })
     }
 }
@@ -290,6 +399,8 @@ impl Drop for Job {
 pub(super) struct Stream {
     animation: Option<(Arc<Animation>, u32)>,
     _jobs: Vec<Job>,
+    _voice: Option<Voice>,
+    pub missing: Missing,
     frames: Option<Receiver<Vec<u8>>>,
     frame: u32,
 }
