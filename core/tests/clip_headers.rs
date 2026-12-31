@@ -9,7 +9,7 @@ use shara2e7_core::{
         Background, DeckSession, DesignEdit, DesignObject, ElementKind, ImageFormat,
         MAX_DECK_MEDIA_BYTES, MAX_DECK_PICTURE_BYTES, Picture, PictureMode, SlideAspect,
         SlideLayoutKind,
-        media::{Clip, ClipInfo, MAX_CLIP_BYTES},
+        media::{Captions, Clip, ClipInfo, MAX_CLIP_BYTES},
     },
     open,
     write::{write_odp_bytes, write_pptx_bytes},
@@ -513,6 +513,160 @@ fn a_full_deck_takes_a_picture_it_has_already() {
     s.insert_picture(2, heavy(4)).unwrap();
     assert!(s.replace_picture(0, ids[0], heavy(5)).is_err());
     assert_eq!(s.total_media_bytes(), full);
+}
+
+/// The look of a slide with this picture, which is read again each time.
+fn backdrop(seed: u8) -> Background {
+    let picture = heavy(seed);
+    Background::Picture {
+        format: picture.format,
+        bytes: picture.bytes,
+        opacity: 255,
+        mode: PictureMode::Stretch,
+    }
+}
+
+fn behind(s: &DeckSession, index: usize) -> &Arc<[u8]> {
+    match &s.slides()[index].background_fill {
+        Some(Background::Picture { bytes, .. }) => bytes,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_background_makes_room_for_the_next_one() {
+    let mut s = blank();
+    for _ in 0..2 {
+        s.add_slide(None, SlideLayoutKind::Blank, false).unwrap();
+    }
+    let one = heavy(0).bytes.len();
+    s.set_background(0, backdrop(0), false).unwrap();
+    s.set_background(1, backdrop(0), false).unwrap();
+    assert!(Arc::ptr_eq(behind(&s, 0), behind(&s, 1)));
+    assert_eq!(s.total_picture_bytes(), one);
+    s.insert_picture(2, heavy(1)).unwrap();
+    s.insert_picture(2, heavy(2)).unwrap();
+    assert_eq!(s.total_picture_bytes(), 3 * one);
+    // The old one is still on the other slide.
+    assert!(s.set_background(0, backdrop(3), false).is_err());
+    assert_eq!(s.total_picture_bytes(), 3 * one);
+    // Now it goes from both, and then it is on one alone.
+    s.set_background(0, backdrop(3), true).unwrap();
+    let white = Background::Solid([255; 4]);
+    s.set_background(1, white.clone(), false).unwrap();
+    s.set_background(2, white, false).unwrap();
+    s.set_background(0, backdrop(4), false).unwrap();
+    assert_eq!(s.total_picture_bytes(), 3 * one);
+    assert_eq!(**behind(&s, 0), *heavy(4).bytes);
+    assert!(s.set_background(1, backdrop(5), false).is_err());
+}
+
+#[test]
+fn captions_make_room_for_the_next_ones() {
+    let track = |words: &str| {
+        let cue = format!("1\n00:00:00,000 --> 00:00:01,000\n{words}\n");
+        Captions::parse(cue.as_bytes()).unwrap()
+    };
+    let film = |seed: u8, size: usize| {
+        let mut bytes = vec![0; size];
+        bytes[0] = seed;
+        clip("mp4", bytes)
+    };
+    let look = ClipInfo {
+        duration: 1000,
+        video: true,
+        ..Default::default()
+    };
+    let small = film(9, 100);
+    let poster = small.poster(&look).unwrap();
+    let mut s = blank();
+    let id = s
+        .insert_clip(0, small.clone(), poster.clone(), "film".into())
+        .unwrap();
+    let without = s.total_media_bytes();
+    let play = small.play.clone();
+    s.set_playback(0, id, play.clone(), Some(track("Ebb")))
+        .unwrap();
+    let words = s.total_media_bytes() - without;
+
+    // Four long films, their poster and one track are all that a deck can hold.
+    let mut s = blank();
+    let rest = MAX_CLIP_BYTES - poster.bytes.len() - words;
+    let mut last = 0;
+    for (seed, size) in [
+        (1, MAX_CLIP_BYTES),
+        (2, MAX_CLIP_BYTES),
+        (3, MAX_CLIP_BYTES),
+        (4, rest),
+    ] {
+        let film = film(seed, size);
+        last = s
+            .insert_clip(0, film, poster.clone(), "film".into())
+            .unwrap();
+    }
+    for text in ["Ebb", "Low", "Sea"] {
+        s.set_playback(0, last, play.clone(), Some(track(text)))
+            .unwrap();
+        assert_eq!(s.total_media_bytes(), MAX_DECK_MEDIA_BYTES, "{text}");
+    }
+    let longer = s.set_playback(0, last, play.clone(), Some(track("Tide")));
+    assert!(longer.is_err());
+    // Another film can have the same words, but no others.
+    let first = s.slides()[0].elements.iter().find(|el| el.clip().is_some());
+    let first = first.unwrap().id;
+    s.set_playback(0, first, play.clone(), Some(track("Sea")))
+        .unwrap();
+    assert!(s.set_playback(0, first, play, Some(track("Ebb"))).is_err());
+    assert_eq!(s.total_media_bytes(), MAX_DECK_MEDIA_BYTES);
+}
+
+#[test]
+fn a_film_is_stored_once_however_often_its_file_is_saved() {
+    let film = clip("mp4", vec![7; MIB]);
+    let look = ClipInfo {
+        duration: 1000,
+        video: true,
+        ..Default::default()
+    };
+    let poster = film.poster(&look).unwrap();
+    let mut s = blank();
+    s.insert_clip(0, film, poster, "film".into()).unwrap();
+    let all = s.total_media_bytes();
+    let words = b"1\n00:00:00,000 --> 00:00:01,000\nTide\n";
+    let mut bytes = write_odp_bytes(&s, None).unwrap();
+    let mut held = [1, 1];
+    for volume in [20_000, 35_000, 50_000] {
+        let mut s = read(&bytes);
+        let before = s.slides().to_vec();
+        let el = s.slides()[0].elements.iter().find(|el| el.clip().is_some());
+        let el = el.unwrap();
+        let (id, mut play) = (el.id, el.clip().unwrap().play.clone());
+        play.volume = volume;
+        // The words come with the second save, and are another part.
+        let track = (volume > 20_000).then(|| Captions::parse(words).unwrap());
+        if track.is_some() {
+            held[0] = 2;
+        }
+        s.set_playback(0, id, play, track).unwrap();
+        bytes = write_odp_bytes(&s, Some((&bytes, &before))).unwrap();
+        let parts = unzip(&bytes);
+        let manifest = text(&parts, "META-INF/manifest.xml");
+        for (folder, count) in ["Media/", "Pictures/"].into_iter().zip(&held) {
+            let paths: Vec<_> = parts.keys().filter(|p| p.starts_with(folder)).collect();
+            assert_eq!(paths.len(), *count, "{volume}: {paths:?}");
+            for path in paths {
+                let entry = format!(r#"full-path="{path}""#);
+                assert_eq!(manifest.matches(&entry).count(), 1, "{volume}: {manifest}");
+            }
+        }
+        let again = read(&bytes);
+        let clip = again.slides()[0].elements.iter().find_map(|el| el.clip());
+        let clip = clip.unwrap();
+        assert_eq!(clip.play.volume, volume);
+        let captions = again.total_media_bytes() - all;
+        assert_eq!(captions > 0, held[0] == 2, "{volume}: {captions}");
+        assert!(captions < 100, "{volume}: {captions}");
+    }
 }
 
 #[test]

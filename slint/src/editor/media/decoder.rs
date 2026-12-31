@@ -584,6 +584,97 @@ fn a_program_that_ends_early_is_noticed_once() {
     assert_eq!(stream.lost(0), Missing::default());
 }
 
+/// Set for the program that [`fails_when_its_input_ends`] is then.
+#[cfg(test)]
+const CHILD: &str = "SHARA2E7_TEST_CHILD";
+
+#[test]
+#[ignore = "a program for the test below"]
+fn fails_when_its_input_ends() {
+    if std::env::var_os(CHILD).is_some() {
+        let _ = std::io::stdin().read_to_end(&mut vec![]);
+        std::process::exit(3);
+    }
+}
+
+#[test]
+fn a_clip_ends_with_the_last_of_its_programs() {
+    let (_, here) = module_path!().split_once("::").unwrap();
+    let name = format!("{here}::fails_when_its_input_ends");
+    let program = || {
+        let mut cmd = Process::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--exact", &name]).env(CHILD, "1");
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null());
+        let mut job = Job(cmd.stderr(Stdio::null()).spawn().unwrap());
+        let input = job.0.stdin.take().unwrap();
+        (job, input)
+    };
+    let clip = Clip::new("mp4", film(b"vide").into()).unwrap();
+    for picture_first in [true, false] {
+        let ((picture, for_picture), (sound, for_sound)) = (program(), program());
+        let (send, frames) = mpsc::channel();
+        drop(send);
+        // Less than a second, of which some pictures were shown.
+        let mut stream = Stream {
+            kind: "mp4",
+            length: 800,
+            picture: Some(picture),
+            sound: Some(sound),
+            frames: Some(frames),
+            frame: 3,
+            ..Default::default()
+        };
+        assert!(stream.next(300).is_none());
+        assert_eq!(stream.lost(300), Missing::default());
+        assert!(stream.pictures() && stream.sounds());
+        let (first, second) = if picture_first {
+            (for_picture, for_sound)
+        } else {
+            (for_sound, for_picture)
+        };
+        for (input, picture, rest) in [
+            (
+                first,
+                picture_first,
+                if picture_first {
+                    Rest::WithoutPicture
+                } else {
+                    Rest::WithoutSound
+                },
+            ),
+            (second, !picture_first, Rest::Nothing),
+        ] {
+            drop(input);
+            let start = Instant::now();
+            let lost = loop {
+                let lost = stream.lost(300);
+                if lost != Missing::default() || start.elapsed() > Duration::from_secs(20) {
+                    break lost;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!((lost.picture, lost.sound), (picture, !picture));
+            assert_eq!(Rest::of(&clip, Some(&stream), lost), rest);
+        }
+        assert!(!stream.pictures() && !stream.sounds());
+        assert!(stream.missing.picture && stream.missing.sound);
+    }
+}
+
+#[test]
+fn another_program_is_only_for_what_this_one_cannot_play() {
+    let other = || -> Option<&str> { panic!("there is no need for it") };
+    assert_eq!(sound(true, || Ok(1), other), (Some(1), None));
+    // It finds no loudspeaker, or does not know the kind.
+    let silent = || -> Result<i32> { anyhow::bail!("no loudspeaker") };
+    assert_eq!(sound(true, silent, || Some("other")), (None, Some("other")));
+    let unknown = || -> Result<i32> { panic!("it can't read this") };
+    assert_eq!(
+        sound(false, unknown, || Some("other")),
+        (None, Some("other"))
+    );
+}
+
 #[test]
 fn what_no_header_explains_is_refused() {
     for kind in ["mp4", "webm", "wav", "gif", "mp3"] {

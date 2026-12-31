@@ -293,10 +293,19 @@ fn a_slide_fills_in_the_footers_of_its_master() {
     let second = s.footers(1);
     assert!(!second.number && second.date.is_none());
 
-    // The viewer draws the same: each slide has other words on the same master.
+    // The viewer shows the same: each slide has other words on the same master, in whatever
+    // order they are read. What it draws of them depends on the font.
     let deck = open(&file).unwrap();
-    let count = |i: usize| deck.slide(i).unwrap().page.items.len();
-    assert!(count(0) > count(1), "{} and {}", count(0), count(1));
+    let shown = |i: usize| -> Vec<String> {
+        let slide = deck.slide(i).unwrap();
+        slide.paragraphs.iter().map(|p| p.text.clone()).collect()
+    };
+    for i in [2, 0, 1, 0] {
+        assert_eq!(shown(i), texts(&s, i), "{i}");
+    }
+    assert_eq!(shown(0), ["Harbour", "1 May 2026", "Page 1", "Tide"]);
+    assert_eq!(shown(1), ["الميناء", "Tide"]);
+    assert_eq!(shown(2), ["Page 3", "Tide"]);
 }
 
 #[test]

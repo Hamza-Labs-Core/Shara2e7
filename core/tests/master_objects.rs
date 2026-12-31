@@ -7,7 +7,8 @@ use shara2e7_core::{
     edit::{DeckSession, DesignEdit, DesignObject, MasterDesign, SlideAspect},
     open,
     write::{
-        OdpFormat, odp_design_losses, write_odp_bytes, write_odp_format_bytes, write_pptx_bytes,
+        OdpFormat, odp_design_losses, odp_rewrites, write_odp_bytes, write_odp_format_bytes,
+        write_pptx_bytes,
     },
 };
 
@@ -19,7 +20,10 @@ mod samples;
 const MASTER: &str = "ppt/slideMasters/slideMaster1.xml";
 const LAYOUT: &str = "ppt/slideLayouts/slideLayout2.xml";
 const LAYOUT_RELS: &str = "ppt/slideLayouts/_rels/slideLayout2.xml.rels";
+const CHART: &str = "ppt/charts/chart1.xml";
+const CHART_RELS: &str = "ppt/charts/_rels/chart1.xml.rels";
 const URI: &str = "http://schemas.openxmlformats.org/drawingml/2006";
+const SLIDES: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 
 fn blank() -> DeckSession {
     #[cfg(not(feature = "bundled-fonts"))]
@@ -68,6 +72,45 @@ fn edited(parts: &Parts) -> DeckSession {
 fn into_tree(parts: &mut Parts, path: &str, art: &str) {
     let xml = text(parts, path).replacen("</p:spTree>", &format!("{art}</p:spTree>"), 1);
     parts.insert(path.into(), xml.into_bytes());
+}
+
+/// How many elements with this name the XML parts of a folder have, whatever their prefix.
+fn count(parts: &Parts, folder: &str, (uri, name): (&str, &str)) -> usize {
+    let parts = parts.iter().filter(|(path, _)| path.starts_with(folder));
+    let parts = parts.filter(|(path, _)| path.ends_with(".xml"));
+    parts
+        .map(|(_, xml)| {
+            let doc = roxmltree::Document::parse(std::str::from_utf8(xml).unwrap()).unwrap();
+            let all = doc.descendants();
+            all.filter(|n| n.has_tag_name((uri, name))).count()
+        })
+        .sum()
+}
+
+/// The three objects of [`file`] are in the designs once each, and not on the slide.
+fn has_whole(s: &DeckSession, what: &str) {
+    let designs = s.designs().unwrap();
+    for (name, kind) in [("Crest", "group"), ("Legend", "table"), ("Share", "chart")] {
+        let all = designs.iter().flat_map(|d| &d.objects);
+        let kinds: Vec<_> = all.filter(|o| o.name == name).map(|o| &o.kind).collect();
+        assert_eq!(kinds, [kind], "{what}: {name}");
+        assert_eq!(on_slide(s, name), 0, "{what}: {name}");
+    }
+}
+
+/// The slide shows them as they are drawn, for the designs did not come back whole.
+fn has_drawn(bytes: &[u8], what: &str) {
+    for s in read_drawn(bytes) {
+        for name in ["Crest", "Legend", "Share"] {
+            assert_eq!(on_slide(&s, name), 1, "{what}: {name}");
+        }
+    }
+}
+
+fn sources(parts: &Parts) -> Vec<&String> {
+    let all = parts.keys();
+    all.filter(|path| path.starts_with("Shara2e7/design"))
+        .collect()
 }
 
 /// A group and a table on the master, a chart on the layout of the only slide.
@@ -299,60 +342,138 @@ fn opendocument_files_show_them_and_keep_them_whole() {
         }
         // And back to PowerPoint, with nothing flattened.
         let parts = unzip(&write_pptx_bytes(&opened).unwrap());
-        let of = |folder: &str| -> String {
-            parts
-                .iter()
-                .filter(|(path, _)| path.starts_with(folder) && path.ends_with(".xml"))
-                .map(|(_, xml)| String::from_utf8_lossy(xml).into_owned())
-                .collect()
-        };
-        let masters = of("ppt/slideMasters/");
-        assert_eq!(masters.matches("<p:grpSp>").count(), 1, "{what}: {masters}");
-        assert!(masters.contains("Harbour") && masters.contains("star5"));
-        assert_eq!(masters.matches("<a:tbl>").count(), 1, "{what}: {masters}");
-        let layouts = of("ppt/slideLayouts/");
-        assert_eq!(layouts.matches("<c:chart ").count(), 1, "{what}: {layouts}");
-        assert!(of("ppt/charts/").contains("barChart"), "{what}");
+        let (masters, main) = ("ppt/slideMasters/", format!("{URI}/main"));
+        let words: String = parts
+            .iter()
+            .filter(|(path, _)| path.starts_with(masters) && path.ends_with(".xml"))
+            .map(|(_, xml)| String::from_utf8_lossy(xml).into_owned())
+            .collect();
+        assert!(words.contains("Harbour") && words.contains("star5"));
+        assert_eq!(count(&parts, masters, (SLIDES, "grpSp")), 1, "{what}");
+        assert_eq!(count(&parts, masters, (&main, "tbl")), 1, "{what}");
+        let chart = format!("{URI}/chart");
+        let layouts = count(&parts, "ppt/slideLayouts/", (&chart, "chart"));
+        assert_eq!(layouts, 1, "{what}");
+        let bars = count(&parts, "ppt/charts/", (&chart, "barChart"));
+        assert!(bars >= 1, "{what}");
     }
 }
 
 #[test]
 fn an_object_that_leads_outside_is_drawn_and_reported() {
-    let whole = edited(&file());
-    assert_eq!(odp_design_losses(&whole), 0);
-    // The numbers of the chart are in a sheet on somebody's computer.
+    assert_eq!(odp_design_losses(&edited(&file())), 0);
+    assert_eq!(odp_design_losses(&read(&zip_up(&file()))), 0);
+    // The numbers of the chart are in a sheet on somebody's computer, or nothing says where.
     let mut parts = file();
-    let chart = "ppt/charts/chart1.xml";
-    let xml = text(&parts, chart).replace(
-        "</c:chartSpace>",
-        r#"<c:externalData r:id="rId77"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>"#,
-    );
-    parts.insert(chart.into(), xml.into_bytes());
-    parts.insert(
-        "ppt/charts/_rels/chart1.xml.rels".into(),
-        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId77" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="file:///sheet.xlsx" TargetMode="External"/></Relationships>"#.to_vec(),
-    );
-    let s = edited(&parts);
-    assert_eq!(odp_design_losses(&s), 1);
-    let bytes = write_odp_bytes(&s, None).unwrap();
-    let parts = unzip(&bytes);
-    let styles = text(&parts, "styles.xml");
-    let doc = roxmltree::Document::parse(&styles).unwrap();
-    let only: Vec<_> = doc
-        .descendants()
-        .filter(|n| n.attribute(("urn:shara2e7:design:1", "drawn")) == Some("only"))
-        .collect();
-    assert_eq!(only.len(), 1, "{styles}");
-    assert!(only[0].attributes().any(|a| a.value() == "Share"));
-    assert!(only[0].has_children());
-    // The two others are whole, and nothing leads to a part without all it needs.
-    let sources = parts.keys().filter(|p| p.starts_with("Shara2e7/design"));
-    assert_eq!(sources.count(), 2);
-    for s in read_drawn(&bytes) {
-        for name in ["Crest", "Legend", "Share"] {
-            assert_eq!(on_slide(&s, name), 1, "{name}");
+    for (what, rels) in [
+        ("a sheet elsewhere", Some(sheet("rId77"))),
+        ("another name", Some(sheet("rId78"))),
+        ("no links", None),
+    ] {
+        parts.insert(CHART.into(), with_numbers_elsewhere(&parts).into_bytes());
+        parts.remove(CHART_RELS);
+        if let Some(rels) = rels {
+            parts.insert(CHART_RELS.into(), rels.into_bytes());
+        }
+        // Also when nobody edited the designs.
+        for s in [edited(&parts), read(&zip_up(&parts))] {
+            assert_eq!(odp_design_losses(&s), 1, "{what}");
+            let bytes = write_odp_bytes(&s, None).unwrap();
+            let parts = unzip(&bytes);
+            let styles = text(&parts, "styles.xml");
+            let doc = roxmltree::Document::parse(&styles).unwrap();
+            let only: Vec<_> = doc
+                .descendants()
+                .filter(|n| n.attribute(("urn:shara2e7:design:1", "drawn")) == Some("only"))
+                .collect();
+            assert_eq!(only.len(), 1, "{what}: {styles}");
+            assert!(only[0].attributes().any(|a| a.value() == "Share"));
+            assert!(only[0].has_children());
+            // The two others are whole, and nothing leads to a part without all it needs.
+            assert_eq!(sources(&parts).len(), 2, "{what}");
+            has_drawn(&bytes, what);
         }
     }
+}
+
+/// The chart of [`file`], which now leads to a sheet by a link with the name rId77.
+fn with_numbers_elsewhere(parts: &Parts) -> String {
+    let xml = text(parts, CHART);
+    if xml.contains("externalData") {
+        return xml;
+    }
+    xml.replace(
+        "</c:chartSpace>",
+        r#"<c:externalData r:id="rId77"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>"#,
+    )
+}
+
+fn sheet(id: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="file:///sheet.xlsx" TargetMode="External"/></Relationships>"#
+    )
+}
+
+#[test]
+fn a_presentation_nobody_edited_keeps_its_master_objects() {
+    let mut parts = file();
+    // A shape with words, in a colour of the theme: more than the design editor makes.
+    let fill = r#"<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>"#;
+    let sign = shape(50, [20, 20, 200, 40], fill, &line("Quay"));
+    into_tree(&mut parts, MASTER, &sign);
+    let s = read(&zip_up(&parts));
+    assert_eq!(odp_design_losses(&s), 0);
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let what = format!("{format:?}");
+        let first = write_odp_format_bytes(&s, format, None).unwrap();
+        let mut opened = read(&first);
+        has_whole(&opened, &what);
+        let before = opened.slides().to_vec();
+        opened.set_slide_notes(0, "Tide tables".into()).unwrap();
+        // A save over the file has nothing of them to write again.
+        let found = odp_rewrites(&opened, format, (&first, &before)).unwrap();
+        assert_eq!(found.designs, 0, "{what}");
+        assert!(found.elements.is_empty(), "{what}: {:?}", found.elements);
+        let second = write_odp_format_bytes(&opened, format, Some((&first, &before))).unwrap();
+        let again = read(&second);
+        has_whole(&again, &what);
+        assert_eq!(again.slides()[0].notes, "Tide tables", "{what}");
+        if format == OdpFormat::Presentation {
+            let (first, second) = (unzip(&first), unzip(&second));
+            let styles = text(&first, "styles.xml");
+            assert!(styles.contains("Quay") && styles.contains("Harbour"));
+            assert_eq!(sources(&first).len(), 4);
+            assert_eq!(sources(&first), sources(&second));
+        }
+        let back = unzip(&write_pptx_bytes(&again).unwrap());
+        let masters = back
+            .iter()
+            .filter(|(path, _)| path.starts_with("ppt/slideMasters/slideMaster"));
+        let masters: String = masters
+            .map(|(_, xml)| String::from_utf8_lossy(xml).into_owned())
+            .collect();
+        assert_eq!(masters.matches("Quay").count(), 1, "{what}: {masters}");
+        assert!(masters.contains(r#"<a:schemeClr val="accent2"/>"#));
+    }
+}
+
+#[test]
+fn another_layout_is_saved_over_an_opendocument_file() {
+    let first = write_odp_bytes(&read(&zip_up(&file())), None).unwrap();
+    let mut opened = read(&first);
+    let before = opened.slides().to_vec();
+    let names = opened.layout_names().unwrap();
+    assert!(names.len() > 1);
+    let mut used = std::collections::BTreeSet::new();
+    for (i, name) in names.iter().enumerate() {
+        opened.apply_from_layout(&[0], i, false).unwrap();
+        let bytes = write_odp_bytes(&opened, Some((&first, &before))).unwrap();
+        has_whole(&read(&bytes), name);
+        let content = text(&unzip(&bytes), "content.xml");
+        let (_, after) = content.split_once("draw:master-page-name=\"").unwrap();
+        used.insert(after.split('"').next().unwrap().to_owned());
+    }
+    assert_eq!(used.len(), names.len(), "{used:?}");
 }
 
 #[test]
@@ -385,8 +506,52 @@ fn a_damaged_object_leaves_the_drawing_of_it() {
             }
         }
     }
+    // A part of the chart leads to a sheet that did not come along.
+    let chart = sources(&parts)
+        .into_iter()
+        .find(|path| unzip(&parts[*path]).contains_key(CHART))
+        .unwrap();
+    for (what, rels) in [("another name", Some(sheet("rId78"))), ("no links", None)] {
+        let mut inside = unzip(&parts[chart]);
+        inside.insert(CHART.into(), with_numbers_elsewhere(&inside).into_bytes());
+        inside.remove(CHART_RELS);
+        if let Some(rels) = rels {
+            inside.insert(CHART_RELS.into(), rels.into_bytes());
+        }
+        let mut parts = parts.clone();
+        parts.insert(chart.clone(), zip_up(&inside));
+        has_drawn(&zip_up(&parts), what);
+    }
     // A program that reads the slides alone sees them too.
     assert_eq!(on_slide(&read_drawn(&bytes)[1], "Crest"), 1);
+}
+
+#[test]
+fn an_object_without_its_notes_leaves_the_drawing_of_it() {
+    let bytes = write_odp_bytes(&read(&zip_up(&file())), None).unwrap();
+    has_whole(&read(&bytes), "whole");
+    let parts = unzip(&bytes);
+    let styles = text(&parts, "styles.xml");
+    let damaged = |what: &str, styles: String| {
+        assert_ne!(styles, text(&parts, "styles.xml"), "{what}");
+        let mut parts = parts.clone();
+        parts.insert("styles.xml".into(), styles.into_bytes());
+        has_drawn(&zip_up(&parts), what);
+    };
+    for owner in ["master", "layout"] {
+        let start = format!(r#"<shr:design-source shr:owner="{owner}""#);
+        let no_owner = styles.replacen(&start, "<shr:design-source", 1);
+        damaged(&format!("no {owner}"), no_owner);
+        let other = r#"<shr:design-source shr:owner="somebody""#;
+        damaged("another owner", styles.replacen(&start, other, 1));
+        // An owner that is no word of this app.
+        let foreign = format!(r#"<shr:design-source owner="{owner}""#);
+        damaged("a plain owner", styles.replacen(&start, &foreign, 1));
+        let from = styles.find(&start).unwrap();
+        let to = from + styles[from..].find("/>").unwrap() + 2;
+        let gone = [&styles[..from], &styles[to..]].concat();
+        damaged(&format!("no object of the {owner}"), gone);
+    }
 }
 
 #[test]
