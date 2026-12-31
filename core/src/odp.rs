@@ -522,10 +522,12 @@ pub(crate) fn unpack_fodp(bytes: &[u8]) -> Result<Parts> {
     let mut manifest_entries = String::new();
     let mut bin_idx = 0usize;
 
-    for n in root
-        .descendants()
-        .filter(|n| matches!(n.tag(), "image" | "fill-image" | "design-source"))
-    {
+    for n in root.descendants().filter(|n| {
+        matches!(
+            n.tag(),
+            "image" | "fill-image" | "design-source" | "design-theme"
+        )
+    }) {
         let Some(bin) = n.children().find(|c| c.tag() == "binary-data") else {
             continue;
         };

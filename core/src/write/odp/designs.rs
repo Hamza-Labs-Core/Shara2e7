@@ -4,7 +4,8 @@
 //!
 //! A group, table or chart of a design is there twice: as objects of ODF that any
 //! program shows, and after them the whole object, which only this app reads. One that
-//! can't be there whole is still drawn, and the save says so before.
+//! can't be there whole is still drawn, and the save says so before. Their colours are those
+//! of the theme of the master, so the file has that as well.
 use super::*;
 use crate::{Element, keep};
 use std::collections::{HashMap, HashSet};
@@ -46,7 +47,7 @@ pub fn odp_design_losses(deck: &DeckSession) -> usize {
     if !wanted(deck, None) {
         return 0;
     }
-    // Designs that can't be read are left out of the file.
+    // A save of designs that can't be read is an error.
     count_losses(deck).unwrap_or(1)
 }
 
@@ -57,6 +58,7 @@ fn count_losses(deck: &DeckSession) -> Result<usize> {
     for layer in keep::design::list(&parts)? {
         let doc = keep::parse(&parts, &layer.path)?;
         lost += keep::design::unlisted(doc.root_element());
+        lost += usize::from(layer.master && keep::design::theme(&parts, &layer.path).is_err());
         let mut seen = HashSet::new();
         for object in layer.objects.iter().filter(|object| seen.insert(object.id)) {
             let Some(n) = keep::design::object(doc.root_element(), object.id) else {
@@ -86,6 +88,8 @@ fn logo<'a>(parts: &'a Parts, path: &str, n: crate::N) -> Result<Option<Logo<'a>
 struct Carried {
     drawing: String,
     source: Option<String>,
+    /// What the other layouts of a master call an object that the first one has whole.
+    key: usize,
 }
 
 /// An object that is only drawn. The attribute keeps the designs of the file from being
@@ -138,7 +142,30 @@ fn carry(
     } else {
         only_drawn(&object.name, &inside)
     };
-    Carried { drawing, source }
+    Carried {
+        drawing,
+        source,
+        key: count,
+    }
+}
+
+/// The theme of a master and the use it makes of the colours. None if it can't come along
+/// whole: the objects would then have other colours.
+fn dress(own: &mut Writer, parts: &Parts, master: &str, count: usize) -> Result<Option<String>> {
+    let map = keep::design::color_map(parts, master)?;
+    let source = match keep::design::theme(parts, master) {
+        Ok(Some(bytes)) => {
+            let kind = ("zip", "application/zip");
+            let name = format!("theme{count}");
+            let path = own.store.add(SOURCE_FOLDER, &name, kind, &bytes.into());
+            format!(r#" xlink:href="{path}" xlink:type="simple""#)
+        }
+        Ok(None) => String::new(),
+        Err(_) => return Ok(None),
+    };
+    Ok(Some(format!(
+        r#"<shr:design-theme shr:map="{map}"{source}/>"#
+    )))
 }
 
 /// Draw what is in a group or frame of a design. The styles of a master page are
@@ -190,6 +217,7 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
     let mut carried: HashMap<(String, u32), Carried> = HashMap::new();
     let mut lost: HashSet<(String, u32)> = HashSet::new();
     let mut unlisted: HashMap<&str, usize> = HashMap::new();
+    let mut lost_themes = 0;
     // Only the first layout of a master has the whole objects of the master.
     let mut first = true;
     for (index, d) in designs.iter().enumerate() {
@@ -226,6 +254,13 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
             escape(&base.background),
             escape(&d.background)
         )?;
+        if first {
+            let theme = dress(&mut own, &parts, &base.path, group)?;
+            lost_themes += usize::from(theme.is_none());
+            // Like an object that is only drawn, this keeps the designs from being read.
+            let none = r#"<shr:design-theme shr:drawn="only"/>"#;
+            masters.push_str(theme.as_deref().unwrap_or(none));
+        }
         write!(
             layouts,
             r#"<style:presentation-page-layout style:name="L{key}">"#
@@ -264,12 +299,16 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
                         lost.insert(place);
                         continue;
                     };
+                    let key = object.key;
                     let whole = if layer.master && !first {
-                        String::new()
+                        format!(r#"shr:of="{key}""#)
                     } else {
-                        format!(r#" shr:owner="{side}" xlink:href="{source}" xlink:type="simple""#)
+                        format!(r#"shr:key="{key}" xlink:href="{source}" xlink:type="simple""#)
                     };
-                    write!(masters, "<shr:design-source{whole}/>")?;
+                    write!(
+                        masters,
+                        r#"<shr:design-source shr:owner="{side}" {whole}/>"#
+                    )?;
                     continue;
                 }
                 match k.as_str() {
@@ -361,7 +400,7 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
     writer.store = own.store;
     writer.resources.push_str(&own.resources);
     writer.line_resources.extend(own.line_resources);
-    let lost = lost.len() + unlisted.values().sum::<usize>();
+    let lost = lost.len() + lost_themes + unlisted.values().sum::<usize>();
     if !carried.is_empty() || lost > 0 {
         let whole = carried.values().filter(|c| c.source.is_some()).count();
         crate::diagnostics::Event::DesignObjects { whole, lost }.record();

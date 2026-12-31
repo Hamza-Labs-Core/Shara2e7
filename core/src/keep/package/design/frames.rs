@@ -251,7 +251,6 @@ pub(crate) fn detach(parts: &Parts, path: &str, id: u32, loose: bool) -> Result<
         .flat_map(rel_ids)
         .map(|(_, id)| id)
         .collect();
-    let types = Types::read(parts)?;
     let mut kinds = Types::default();
     let mut out = Parts::new();
     let mut xml = String::from("<shr:frame xmlns:shr=\"urn:shara2e7:design:1\"");
@@ -272,8 +271,21 @@ pub(crate) fn detach(parts: &Parts, path: &str, id: u32, loose: bool) -> Result<
         rels.len() == used.len(),
         "an object leads outside of a design"
     );
-    let mut open: Vec<String> = rels.iter().filter_map(|rel| rel.part.clone()).collect();
+    let open = rels.iter().filter_map(|rel| rel.part.clone()).collect();
     save_rels(&mut out, FRAME, &rels);
+    gather(parts, open, loose, (&mut out, &mut kinds))?;
+    out.insert(TYPES.into(), kinds.xml().into_bytes().into());
+    crate::write::zip_parts(&out, zip::CompressionMethod::Deflated)
+}
+
+/// Copy these parts, and all they lead to. `loose` is the same as in [`detach`].
+fn gather(
+    parts: &Parts,
+    mut open: Vec<String>,
+    loose: bool,
+    (out, kinds): (&mut Parts, &mut Types),
+) -> Result<()> {
+    let types = Types::read(parts)?;
     while let Some(part) = open.pop() {
         if out.contains_key(&part) {
             continue;
@@ -290,11 +302,59 @@ pub(crate) fn detach(parts: &Parts, path: &str, id: u32, loose: bool) -> Result<
         ensure!(whole || loose, "a part leads outside of a design");
         if !rels.is_empty() {
             open.extend(rels.iter().filter_map(|rel| rel.part.clone()));
-            save_rels(&mut out, &part, &rels);
+            save_rels(out, &part, &rels);
         }
     }
+    Ok(())
+}
+
+/// Whether a part is a theme at all.
+fn is_theme(parts: &Parts, path: &str) -> Result<bool> {
+    Ok(parse(parts, path)?.root_element().tag() == "theme")
+}
+
+/// The theme of a master as a package of its own, with its pictures. None if it has no theme,
+/// and an error when a part of it needs something that can't go along.
+pub(crate) fn theme(parts: &Parts, master: &str) -> Result<Option<Vec<u8>>> {
+    let theme = super::super::super::lead(parts, master, "theme");
+    let Some(path) = theme.filter(|path| parts.contains_key(path)) else {
+        return Ok(None);
+    };
+    ensure!(is_theme(parts, &path)?, "not a theme");
+    let mut out = Parts::new();
+    let mut kinds = Types::default();
+    let main = super::super::super::link("rId1".into(), "theme", path.clone());
+    save_rels(&mut out, "", &[main]);
+    gather(parts, vec![path], false, (&mut out, &mut kinds))?;
     out.insert(TYPES.into(), kinds.xml().into_bytes().into());
-    crate::write::zip_parts(&out, zip::CompressionMethod::Deflated)
+    crate::write::zip_parts(&out, zip::CompressionMethod::Deflated).map(Some)
+}
+
+/// Give a master the theme that [`theme`] made a package of.
+pub(super) fn dress(
+    parts: &mut Parts,
+    types: &mut Types,
+    master: &str,
+    bytes: &[u8],
+    left: &mut Allowance,
+) -> Result<()> {
+    let from = left.unpack(bytes)?;
+    let kinds = Types::read(&from)?;
+    let path = super::super::super::lead(&from, "", "theme").context("missing theme")?;
+    ensure!(is_theme(&from, &path)?, "not a theme");
+    let package = (&from, &kinds, false);
+    let path = bring(parts, types, package, &path, &mut HashMap::new())?;
+    types.set(
+        &path,
+        "application/vnd.openxmlformats-officedocument.theme+xml",
+    );
+    let mut rels = relations(parts, master)?;
+    rels.iter_mut()
+        .find(|rel| role(&rel.kind) == "theme")
+        .context("missing theme")?
+        .part = Some(path);
+    save_rels(parts, master, &rels);
+    Ok(())
 }
 
 /// Bring a part, and all it leads to, under names that are free here. `from` is what
@@ -357,6 +417,34 @@ impl Allowance {
             loose: false,
         }
     }
+
+    /// Open a package of the designs, and take what it holds off this.
+    fn unpack(&mut self, bytes: &[u8]) -> Result<Parts> {
+        let total = self.bytes.min(32 * crate::MIB);
+        let room = crate::Room {
+            bytes: crate::MAX_PLAIN_INPUT,
+            plain: crate::MAX_PLAIN_INPUT,
+            entries: self.parts.min(2 * MAX_FRAME_PARTS + 2),
+            part: 16 * crate::MIB,
+            total,
+            // Long tables are the same few tags again and again.
+            ratio: 1200,
+            // A moving picture counts as a clip.
+            clip: 16 * crate::MIB,
+            clips: total,
+        };
+        let from = crate::unpack(bytes, None, &room)?;
+        let size = from.values().map(|part| part.len());
+        self.bytes = self
+            .bytes
+            .checked_sub(size.fold(0, usize::saturating_add))
+            .context("too many design objects")?;
+        self.parts = self
+            .parts
+            .checked_sub(from.len())
+            .context("too many design objects")?;
+        Ok(from)
+    }
 }
 
 /// Put what [`detach`] made in front of the artwork of `path`.
@@ -367,29 +455,7 @@ pub(super) fn graft(
     bytes: &[u8],
     left: &mut Allowance,
 ) -> Result<()> {
-    let total = left.bytes.min(32 * crate::MIB);
-    let room = crate::Room {
-        bytes: crate::MAX_PLAIN_INPUT,
-        plain: crate::MAX_PLAIN_INPUT,
-        entries: left.parts.min(2 * MAX_FRAME_PARTS + 2),
-        part: 16 * crate::MIB,
-        total,
-        // Long tables are the same few tags again and again.
-        ratio: 1200,
-        // A moving picture counts as a clip.
-        clip: 16 * crate::MIB,
-        clips: total,
-    };
-    let from = crate::unpack(bytes, None, &room)?;
-    let size = from.values().map(|part| part.len());
-    left.bytes = left
-        .bytes
-        .checked_sub(size.fold(0, usize::saturating_add))
-        .context("too many design objects")?;
-    left.parts = left
-        .parts
-        .checked_sub(from.len())
-        .context("too many design objects")?;
+    let from = left.unpack(bytes)?;
     let kinds = Types::read(&from)?;
     let doc = parse(&from, FRAME)?;
     let root = doc.root_element();

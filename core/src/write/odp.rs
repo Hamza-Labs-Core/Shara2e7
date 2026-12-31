@@ -4,9 +4,12 @@ use super::*;
 mod annotations;
 mod designs;
 mod pages;
-/// Where the groups and frames of the designs are, as packages of their own.
+/// Where the groups, frames and themes of the designs are, as packages of their own.
 const SOURCE_FOLDER: &str = "Shara2e7";
-const SOURCES: &str = "Shara2e7/design";
+const SOURCES: [&str; 2] = ["Shara2e7/design", "Shara2e7/theme"];
+fn is_source(path: &str) -> bool {
+    SOURCES.iter().any(|start| path.starts_with(start))
+}
 use crate::edit::{Mark, Merged, ShapeKind};
 use crate::odp::{MIME_ODP, MIME_OTP, Object};
 use base64::Engine as _;
@@ -837,30 +840,14 @@ pub fn write_fodp_bytes(
 /// Serialize a [`DeckSession`] into `.odp`, `.otp`, or `.fodp`.
 ///
 /// A new file gets the designs of a PowerPoint presentation. Over the original, they are
-/// only written again when they were edited, or when a slide has another one now.
+/// only written again when they were edited, or when a slide has another one now. It is an
+/// error if they do not fit in the file: they are never left out without a word.
 pub fn write_odp_format_bytes(
     deck: &DeckSession,
     format: OdpFormat,
     original: Option<(&[u8], &[EditableSlide])>,
 ) -> Result<Vec<u8>> {
     ensure!(!deck.slides().is_empty(), "cannot export empty deck");
-    let saved = save(deck, format, original, true);
-    if saved.is_ok() || original.is_some() || deck.designs_edited || !designs::wanted(deck, None) {
-        return saved;
-    }
-    // Nobody edited these designs, and the slides are whole without them.
-    let plain = save(deck, format, original, false)?;
-    crate::diagnostics::Event::DesignObjects { whole: 0, lost: 1 }.record();
-    Ok(plain)
-}
-
-/// `with_designs` is false for a file without the designs, whatever they are.
-fn save(
-    deck: &DeckSession,
-    format: OdpFormat,
-    original: Option<(&[u8], &[EditableSlide])>,
-    with_designs: bool,
-) -> Result<Vec<u8>> {
     let mime = match format {
         OdpFormat::Presentation | OdpFormat::FlatXml => MIME_ODP,
         OdpFormat::Template => MIME_OTP,
@@ -938,7 +925,7 @@ fn save(
     }
     writer.store.reuse(&parts);
     let before = original.map(|(_, slides)| (&parts, slides));
-    let redesigned = with_designs && designs::wanted(deck, before);
+    let redesigned = designs::wanted(deck, before);
     let designs = if redesigned {
         designs::export(deck, &mut writer)?
     } else {
@@ -1140,7 +1127,7 @@ fn save(
         for node in doc.root_element().children().filter(Node::is_element) {
             let path = attr(node, "full-path");
             if !matches!(path, Some("/" | "content.xml" | "styles.xml" | "meta.xml"))
-                && !(designs.styles.is_some() && path.is_some_and(|path| path.starts_with(SOURCES)))
+                && !(designs.styles.is_some() && path.is_some_and(is_source))
             {
                 extra.push_str(&manifest[node.range()]);
                 // One entry is enough for a part that new objects lead to as well.
@@ -1165,7 +1152,7 @@ fn save(
     parts.remove("mimetype");
     if designs.styles.is_some() {
         // Those of the file it was opened from have new names now.
-        parts.retain(|path, _| !path.starts_with(SOURCES));
+        parts.retain(|path, _| !is_source(path));
     }
     parts.extend(writer.store.parts);
     parts.insert("content.xml".into(), content.into_bytes().into());
@@ -1284,7 +1271,13 @@ fn inline_parts(path: &str, parts: &Parts, depth: usize, remaining: &mut usize) 
     for n in doc.descendants().filter(|n| {
         matches!(
             n.tag_name().name(),
-            "image" | "fill-image" | "object" | "object-ole" | "plugin" | "design-source"
+            "image"
+                | "fill-image"
+                | "object"
+                | "object-ole"
+                | "plugin"
+                | "design-source"
+                | "design-theme"
         )
     }) {
         let Some(target) =
