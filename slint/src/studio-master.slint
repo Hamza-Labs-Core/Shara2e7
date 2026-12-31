@@ -75,9 +75,9 @@ export component MasterPanel inherits FocusScope {
         let row = root.cell-row;
         let writes = MasterStudio.writable && words.text != MasterStudio.words;
         let paints = MasterStudio.writable && fill.text != MasterStudio.fill;
-        root.cell-row = -1;
         if !writes && !paints && row < 0 { return true; }
         if !MasterStudio.apply(writes, words.text, paints, fill.text, row, root.cell-column, root.cell-text) { return false; }
+        root.cell-row = -1;
         words.text = MasterStudio.words;
         fill.text = MasterStudio.fill;
         return true;
@@ -93,8 +93,8 @@ export component MasterPanel inherits FocusScope {
         if e.text == Key.Escape { MasterStudio.close(); return accept; }
         if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && !root.typing {
             let key = Letters.key(e.text);
-            if key == "z" { MasterStudio.action(e.modifiers.shift ? "redo" : "undo"); return accept; }
-            if key == "y" { MasterStudio.action("redo"); return accept; }
+            if key == "z" { root.act(e.modifiers.shift ? "redo" : "undo"); return accept; }
+            if key == "y" { root.act("redo"); return accept; }
         }
         if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) && page-keys.has-focus { done.take-focus(); return accept; }
         if e.text == Key.Tab && !e.modifiers.shift && done.focused { page-keys.focus(); return accept; }
@@ -123,7 +123,13 @@ export component MasterPanel inherits FocusScope {
                     model: MasterStudio.designs;
                     current-index: MasterStudio.design;
                     accessible-label: Tokens.rtl ? "الشريحة الرئيسية أو التخطيط" : "Master or layout";
-                    selected(value) => { root.commit(); MasterStudio.begin(self.current-index); }
+                    selected(value) => {
+                        let to = self.current-index;
+                        if root.commit() { MasterStudio.begin(to); }
+                        // It can still be the one before.
+                        self.current-index = MasterStudio.design;
+                        self.current-value = MasterStudio.designs[MasterStudio.design];
+                    }
                 }
                 Rectangle { width: 6px; height: 1px; }
                 StudioTool { icon: "M3 4 H17 V16 H3 Z M7 8 H13 M10 8 V13"; name: Tokens.rtl ? "إدراج مربع نص" : "Insert text box"; trigger => { root.act("text"); } }
@@ -154,7 +160,7 @@ export component MasterPanel inherits FocusScope {
                     border-width: 1px;
                     border-color: Studio.line;
                     clip: true;
-                    TouchArea { clicked => { root.commit(); page-keys.focus(); MasterStudio.pick(-1, false); } }
+                    TouchArea { clicked => { if root.commit() { page-keys.focus(); MasterStudio.pick(-1, false); } } }
                     page := Rectangle {
                         width: min(parent.width - 32px, (parent.height - 32px) * MasterStudio.page-width / max(1, MasterStudio.page-height));
                         height: self.width * MasterStudio.page-height / max(1, MasterStudio.page-width);
@@ -165,15 +171,18 @@ export component MasterPanel inherits FocusScope {
                         property <length> dy;
                         property <length> dw;
                         property <length> dh;
+                        // Whether the pointer took hold of an object.
+                        property <bool> held;
                         function drop() {
-                            if self.dx != 0px || self.dy != 0px || self.dw != 0px || self.dh != 0px {
+                            // What was typed comes first, for a move fills the fields again.
+                            if (self.dx != 0px || self.dy != 0px || self.dw != 0px || self.dh != 0px) && root.commit() {
                                 let left = MasterStudio.left + self.dx / self.width;
                                 let top = MasterStudio.top + self.dy / self.height;
                                 let wide = max(0.004, MasterStudio.wide + self.dw / self.width);
                                 let high = max(0.004, MasterStudio.high + self.dh / self.height);
-                                self.clear();
                                 MasterStudio.fit(left, top, wide, high);
                             }
+                            self.clear();
                         }
                         function clear() { self.dx = 0px; self.dy = 0px; self.dw = 0px; self.dh = 0px; }
                         page-keys := FocusScope {
@@ -184,31 +193,31 @@ export component MasterPanel inherits FocusScope {
                             key-pressed(e) => {
                                 let step = e.modifiers.shift ? 10 : 1;
                                 if e.text == Key.LeftArrow || e.text == Key.RightArrow {
-                                    if MasterStudio.any { MasterStudio.nudge(e.text == Key.LeftArrow ? -step : step, 0); }
+                                    if MasterStudio.any && root.commit() { MasterStudio.nudge(e.text == Key.LeftArrow ? -step : step, 0); }
                                     return accept;
                                 }
                                 if e.text == Key.UpArrow || e.text == Key.DownArrow {
-                                    if MasterStudio.any { MasterStudio.nudge(0, e.text == Key.UpArrow ? -step : step); }
+                                    if MasterStudio.any && root.commit() { MasterStudio.nudge(0, e.text == Key.UpArrow ? -step : step); }
                                     return accept;
                                 }
                                 if e.text == Key.Delete || e.text == Key.Backspace {
-                                    if MasterStudio.any { MasterStudio.action("delete"); }
+                                    if MasterStudio.any { root.act("delete"); }
                                     return accept;
                                 }
                                 if e.modifiers.control || e.modifiers.meta {
                                     let key = Letters.key(e.text);
-                                    if key == "a" { MasterStudio.pick-all(); return accept; }
+                                    if key == "a" { if root.commit() { MasterStudio.pick-all(); } return accept; }
                                     if key == "g" {
-                                        if e.modifiers.shift { if MasterStudio.can-ungroup { MasterStudio.action("ungroup"); } }
-                                        else if MasterStudio.can-group { MasterStudio.action("group"); }
+                                        if e.modifiers.shift { if MasterStudio.can-ungroup { root.act("ungroup"); } }
+                                        else if MasterStudio.can-group { root.act("group"); }
                                         return accept;
                                     }
                                 }
                                 return reject;
                             }
                         }
-                        Image { width: 100%; height: 100%; source: MasterStudio.picture; image-fit: fill; accessible-role: none; }
-                        TouchArea { clicked => { root.commit(); page-keys.focus(); MasterStudio.pick(-1, false); } }
+                        Image { width: 100%; height: 100%; source: MasterStudio.picture; image-fit: ImageFit.fill; accessible-role: none; }
+                        TouchArea { clicked => { if root.commit() { page-keys.focus(); MasterStudio.pick(-1, false); } } }
                         for one[i] in MasterStudio.objects: Rectangle {
                             x: one.left * page.width;
                             y: one.top * page.height;
@@ -220,16 +229,18 @@ export component MasterPanel inherits FocusScope {
                                 mouse-cursor: MouseCursor.move;
                                 pointer-event(e) => {
                                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                        root.commit();
-                                        page-keys.focus();
                                         page.clear();
-                                        MasterStudio.pick(i, e.modifiers.shift || e.modifiers.control || e.modifiers.meta);
+                                        page.held = root.commit();
+                                        if page.held {
+                                            page-keys.focus();
+                                            MasterStudio.pick(i, e.modifiers.shift || e.modifiers.control || e.modifiers.meta);
+                                        }
                                     }
                                     if e.kind == PointerEventKind.up { page.drop(); }
                                     if e.kind == PointerEventKind.cancel { page.clear(); }
                                 }
                                 moved => {
-                                    if self.pressed && MasterStudio.any {
+                                    if self.pressed && page.held && MasterStudio.any {
                                         page.dx = self.mouse-x - self.pressed-x;
                                         page.dy = self.mouse-y - self.pressed-y;
                                     }
@@ -316,7 +327,7 @@ export component MasterPanel inherits FocusScope {
                                 active: one.chosen;
                                 border-width: 0px;
                                 background: one.chosen ? Studio.chosen-tint : self.hot ? Studio.hover : transparent;
-                                trigger => { root.commit(); MasterStudio.pick(-1, false); MasterStudio.pick(i, false); }
+                                trigger => { if root.commit() { MasterStudio.pick(-1, false); MasterStudio.pick(i, false); } }
                                 StudioText {
                                     x: 8px;
                                     width: parent.width - 16px;

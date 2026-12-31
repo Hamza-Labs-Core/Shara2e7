@@ -339,7 +339,9 @@ impl Chart {
             font,
         } = plot;
         let n = self.categories.len();
-        let groups = self.groups();
+        let mut groups = self.groups();
+        // An area of the second axis would hide the columns and lines of the first.
+        groups.sort_by_key(|g| g.depth());
         let lies = |second: bool| {
             groups
                 .iter()
@@ -395,7 +397,7 @@ impl Chart {
                 .filter(|(_, g)| g.second == second)
             {
                 let stacked = self.stacks(group.kind);
-                for i in 0..n {
+                for (i, _) in self.categories.iter().enumerate() {
                     let mut signs = [0.; 2];
                     for j in &group.series {
                         let v = value(self.series[*j].values[i], i, at);

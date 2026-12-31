@@ -1521,15 +1521,8 @@ impl<'a> Writer<'a, '_> {
         let rels = relations(parts, &origin.path)?;
         let ids = object.find("relIds");
         let find = |key: &str| rels.iter().find(|rel| rel.id == ids.a(key));
-        if own
-            && let Some(data) = find("dm").and_then(|rel| rel.part.as_deref())
-            && let Some(text) = parts.get(data).and_then(|b| std::str::from_utf8(b).ok())
-        {
-            let doc = parse_text(text)?;
-            let id = crate::diagram::drawing_id(doc.root_element());
-            self.rels
-                .retain(|rel| rel.id != id || role(&rel.kind) != "diagramDrawing");
-        }
+        // The link to the old picture goes when the whole slide is written: another diagram
+        // can have the same one.
         if art.layout != old.layout {
             return Ok(Default::default());
         }

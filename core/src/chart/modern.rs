@@ -216,6 +216,10 @@ impl Chart {
             _ => Kind::Column,
         };
         older.series.truncate(1);
+        // What is left can have a kind from a time when the chart was a combined one.
+        for series in &mut older.series {
+            series.kind = None;
+        }
         older.stacked = false;
         older.percent = false;
         older

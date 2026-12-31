@@ -817,8 +817,19 @@ fn veiled(stops: &mut [(u32, [u8; 4])], veil: N) {
     if marks.len() < 2 {
         marks = vec![(0, whole("start")), (100000, whole("end"))];
     }
+    // Two at one place are a sharp edge: the first is before it and the second after it.
+    let mut last = None;
+    let mut turn = 0;
     for (at, color) in stops {
+        turn = if last == Some(*at) { turn + 1 } else { 0 };
+        last = Some(*at);
         let after = marks.partition_point(|mark| mark.0 < *at);
+        let here = marks.partition_point(|mark| mark.0 <= *at) - after;
+        if here > 0 {
+            let shown = marks[after + turn.min(here - 1)].1;
+            color[3] = (shown.clamp(0., 1.) * 255.).round() as u8;
+            continue;
+        }
         let to = marks[after.min(marks.len() - 1)];
         let from = marks[after.saturating_sub(1)];
         let part = if to.0 > from.0 {

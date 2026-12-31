@@ -96,6 +96,16 @@ pub(crate) struct Group {
     pub second: bool,
     pub series: Vec<usize>,
 }
+impl Group {
+    /// Areas are behind columns and bars, and lines before them.
+    fn depth(&self) -> u8 {
+        match self.kind {
+            Kind::Area => 0,
+            Kind::Line => 2,
+            _ => 1,
+        }
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chart {
     pub kind: Kind,
@@ -260,7 +270,8 @@ impl Chart {
     fn stacks(&self, kind: Kind) -> bool {
         self.stacked && kind.combines() && (kind != Kind::Line || !self.combined())
     }
-    /// What is drawn together, from the back to the front.
+    /// What is drawn together, axis by axis, as a file has it: the first group there says
+    /// which axis is the first.
     pub(crate) fn groups(&self) -> Vec<Group> {
         let mut groups: Vec<Group> = vec![];
         for i in 0..self.series.len() {
@@ -277,14 +288,7 @@ impl Chart {
                 }),
             }
         }
-        groups.sort_by_key(|g| {
-            let depth = match g.kind {
-                Kind::Area => 0,
-                Kind::Line => 2,
-                _ => 1,
-            };
-            (g.second, depth)
-        });
+        groups.sort_by_key(|g| (g.second, g.depth()));
         groups
     }
     /// What changed, for the logs: counts and kinds only.
