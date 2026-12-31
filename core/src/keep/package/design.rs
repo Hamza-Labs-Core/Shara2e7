@@ -65,6 +65,19 @@ fn shapes(tree: N<'_>) -> impl Iterator<Item = N<'_>> {
     tree.children()
         .filter(|n| matches!(n.tag(), "sp" | "pic" | "grpSp" | "graphicFrame"))
 }
+/// The object `id` of a design. What is in a group has no number of its own here, and a
+/// damaged file can use one twice.
+pub(crate) fn object<'a>(root: N<'a>, id: u32) -> Option<N<'a>> {
+    shapes(root.child("cSld").child("spTree")).find(|n| number(*n) == id)
+}
+/// How many objects of a design are no shapes here, such as lines that join two of them.
+pub(crate) fn unlisted(root: N<'_>) -> usize {
+    root.child("cSld")
+        .child("spTree")
+        .children()
+        .filter(|n| matches!(n.tag(), "cxnSp" | "contentPart" | "AlternateContent"))
+        .count()
+}
 fn props(n: N<'_>) -> N<'_> {
     n.child(match n.tag() {
         "pic" => "nvPicPr",
@@ -783,7 +796,15 @@ pub(crate) fn image<'a>(parts: &'a Parts, path: &str, rid: &str) -> Result<Optio
         .and_then(|p| parts.get(&p)))
 }
 
+/// Whether an OpenDocument file has the designs of this app.
+pub(crate) fn saved(odp: &Parts) -> bool {
+    odp.get("styles.xml")
+        .and_then(|styles| std::str::from_utf8(styles).ok())
+        .is_some_and(|styles| styles.contains("urn:shara2e7:design:1"))
+}
+
 pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
+    let mut left = frames::Allowance::beside(parts);
     let doc = parse(odp, "styles.xml")?;
     let mut types = Types::read(parts)?;
     let mut parents = HashMap::new();
@@ -836,6 +857,8 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             }
         }
         for node in page.children().filter(|n| n.is_element()) {
+            // Without this object the design would not look the same.
+            ensure!(node.a("drawn") != "only", "a design object is only drawn");
             let path = match node.a("owner") {
                 "master" if !first => continue,
                 "master" => &master,
@@ -846,7 +869,7 @@ pub(crate) fn restore(parts: &mut Parts, odp: &Parts) -> Result<()> {
             ensure!(count <= 4096, "design object limit");
             if node.tag() == "design-source" {
                 let bytes = odp.get(node.a("href")).context("missing design object")?;
-                frames::graft(parts, &mut types, path, bytes)?;
+                frames::graft(parts, &mut types, path, bytes, &mut left)?;
                 continue;
             }
             let kind = node.a("kind");

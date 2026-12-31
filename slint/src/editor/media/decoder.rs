@@ -8,12 +8,15 @@
 //! and a film keeps its poster while its captions run.
 use super::*;
 use crate::editor::preview::Voice;
-use shara2e7_core::edit::media::ClipInfo;
+use shara2e7_core::{
+    diagnostics::{ClipStep, Event},
+    edit::media::ClipInfo,
+};
 use std::{
     cell::OnceCell,
     io::{Read, Write},
     process::{Child, Command as Process, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::{self, Receiver, TryRecvError},
 };
 use tempfile::TempPath;
 
@@ -153,8 +156,9 @@ pub(super) struct Missing {
 }
 
 /// Only the kind of clip and what is missing. Never its name or a path.
-fn without(clip: &Clip, step: &'static str) {
-    tracing::warn!(kind = clip.extension, step, "no local decoder for the clip");
+fn without(clip: &Clip, step: ClipStep) {
+    let kind = clip.extension;
+    Event::ClipFallback { kind, step }.record();
 }
 
 /// The length and the streams as ffprobe sees them, for a kind of clip or a file
@@ -171,7 +175,7 @@ fn probe(clip: &Clip, held: &Held) -> Result<ClipInfo> {
             .arg(held.path()?),
         8192,
     )
-    .inspect_err(|_| without(clip, "probe"))?;
+    .inspect_err(|_| without(clip, ClipStep::Probe))?;
     let info = std::str::from_utf8(&bytes)?;
     let duration = info
         .lines()
@@ -228,7 +232,7 @@ impl Source {
     pub fn poster(&self, clip: &Clip, at: u32) -> Result<Picture> {
         self.still(clip, at)
             .or_else(|_| {
-                without(clip, "poster");
+                without(clip, ClipStep::Poster);
                 ensure!(clip.extension == "gif", "no frame");
                 first_frame(clip)
             })
@@ -274,25 +278,27 @@ impl Source {
         let p = &clip.play;
         let range = p.range(self.duration)?;
         ensure!(range.contains(&at), "seek outside clip");
-        let path = match &self.input {
+        let held = match &self.input {
             Input::Animation(gif) => {
                 return Ok(Stream {
                     animation: Some((gif.clone(), at)),
                     ..Default::default()
                 });
             }
-            Input::File(held) => held.path()?,
+            Input::File(held) => held,
         };
         let length = seconds(range.end - at);
         let offset = seconds(at);
-        let mut jobs = vec![];
-        let mut frames = None;
-        let mut missing = Missing::default();
-        let mut voice = None;
+        let mut stream = Stream {
+            kind: clip.extension,
+            length: range.end - at,
+            only_sound: clip.audio(),
+            ..Default::default()
+        };
         if !clip.audio() {
             let video = command("ffmpeg", clip)
                 .args(["-nostdin", "-ss", &offset, "-i"])
-                .arg(path)
+                .arg(held.path()?)
                 .args([
                     "-t",
                     &length,
@@ -319,14 +325,22 @@ impl Source {
                         }
                     }
                 });
-                frames = Some(read);
-                jobs.push(video);
+                stream.frames = Some(read);
+                stream.picture = Some(video);
             } else {
-                without(clip, "picture");
-                missing.picture = true;
+                without(clip, ClipStep::Picture);
+                stream.missing.picture = true;
             }
         }
-        if self.info.audio && volume > 0 {
+        if !self.info.audio || volume == 0 {
+            return Ok(stream);
+        }
+        // This app plays that kind itself. Another program is for one it can't read, or
+        // when it finds no loudspeaker.
+        if clip.extension == "wav" {
+            stream.voice = Voice::speak(clip, at, volume).ok();
+        }
+        if stream.voice.is_none() {
             let filter = audio_filter(p, at, range.end, volume);
             let sound = command("ffplay", clip)
                 .args([
@@ -341,26 +355,18 @@ impl Source {
                     "-af",
                     &filter,
                 ])
-                .arg(path)
+                .arg(held.path()?)
                 .spawn();
             if let Ok(sound) = sound {
-                jobs.push(Job(sound));
-            } else if clip.extension == "wav" {
-                voice = Some(Voice::speak(clip, at, volume)?);
+                stream.sound = Some(Job(sound));
             } else {
-                without(clip, "sound");
+                without(clip, ClipStep::Sound);
                 // A sound nobody hears is no playback.
                 ensure!(!clip.audio(), "no local player");
-                missing.sound = true;
+                stream.missing.sound = true;
             }
         }
-        Ok(Stream {
-            _jobs: jobs,
-            _voice: voice,
-            frames,
-            missing,
-            ..Default::default()
-        })
+        Ok(stream)
     }
 }
 fn seconds(ms: u32) -> String {
@@ -398,10 +404,18 @@ impl Drop for Job {
 #[derive(Default)]
 pub(super) struct Stream {
     animation: Option<(Arc<Animation>, u32)>,
-    _jobs: Vec<Job>,
-    _voice: Option<Voice>,
+    kind: &'static str,
+    /// How long it goes on, if nothing stops it.
+    length: u32,
+    only_sound: bool,
+    /// The programs that decode it.
+    picture: Option<Job>,
+    sound: Option<Job>,
+    voice: Option<Voice>,
     pub missing: Missing,
     frames: Option<Receiver<Vec<u8>>>,
+    /// No more of them come.
+    dry: bool,
     frame: u32,
 }
 impl Stream {
@@ -425,15 +439,56 @@ impl Stream {
         let frames = self.frames.as_ref()?;
         let mut latest = None;
         while self.frame <= elapsed / 50 {
-            let Ok(frame) = frames.try_recv() else { break };
-            self.frame += 1;
-            latest = Some(frame);
+            match frames.try_recv() {
+                Ok(frame) => {
+                    self.frame += 1;
+                    latest = Some(frame);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.dry = true;
+                    break;
+                }
+            }
         }
         latest.map(|frame| {
             Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
                 &frame, WIDTH, HEIGHT,
             ))
         })
+    }
+
+    /// What stopped by itself since the last time, long before the end. A damaged file
+    /// does that to a program that is there. A film whose sound is shorter is no such one.
+    pub fn lost(&mut self, elapsed: u32) -> Missing {
+        let ended = |job: &mut Option<Job>| {
+            let status = job.as_mut()?.0.try_wait().ok()??;
+            *job = None;
+            Some(status.success())
+        };
+        let mut lost = Missing::default();
+        if self.dry
+            && let Some(good) = ended(&mut self.picture)
+        {
+            let early = self.frame.saturating_add(20).saturating_mul(50) < self.length;
+            lost.picture = self.frame == 0 || (!good && early);
+        }
+        if let Some(good) = ended(&mut self.sound) {
+            let early = elapsed.saturating_add(1000) < self.length;
+            lost.sound = early && (!good || self.only_sound || elapsed < 1000);
+        }
+        if lost != Missing::default() {
+            let (kind, step) = (self.kind, ClipStep::Stopped);
+            Event::ClipFallback { kind, step }.record();
+        }
+        self.missing.picture |= lost.picture;
+        self.missing.sound |= lost.sound;
+        lost
+    }
+
+    /// Whether anybody still hears it.
+    pub fn sounds(&self) -> bool {
+        self.sound.is_some() || self.voice.is_some()
     }
 }
 

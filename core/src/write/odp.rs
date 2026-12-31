@@ -5,10 +5,12 @@ mod annotations;
 mod designs;
 mod pages;
 /// Where the groups and frames of the designs are, as packages of their own.
+const SOURCE_FOLDER: &str = "Shara2e7";
 const SOURCES: &str = "Shara2e7/design";
 use crate::edit::{Mark, Merged, ShapeKind};
 use crate::odp::{MIME_ODP, MIME_OTP, Object};
 use base64::Engine as _;
+pub use designs::odp_design_losses;
 pub use pages::{OdpRewrites, odp_rewrites};
 use roxmltree::{Document, Node};
 
@@ -34,6 +36,45 @@ fn direction(rtl: bool) -> &'static str {
     if rtl { "rl-tb" } else { "lr-tb" }
 }
 
+/// The new parts of a file, with their entries in its manifest.
+#[derive(Default)]
+struct Store {
+    parts: Parts,
+    entries: String,
+    known: std::collections::HashMap<(&'static str, String, crate::edit::Print), Vec<String>>,
+}
+
+impl Store {
+    /// The path of a part with these bytes. What is there already in the same folder and
+    /// with the same extension is not stored again, whoever used it first.
+    fn add(
+        &mut self,
+        folder: &'static str,
+        name: &str,
+        (extension, kind): (&str, &str),
+        bytes: &std::sync::Arc<[u8]>,
+    ) -> String {
+        let print = crate::edit::fingerprint(bytes);
+        let known = self
+            .known
+            .entry((folder, extension.to_owned(), print))
+            .or_default();
+        let same = known
+            .iter()
+            .find(|path| self.parts.get(*path).is_some_and(|part| part == bytes));
+        if let Some(path) = same {
+            return path.clone();
+        }
+        let path = format!("{folder}/{name}.{extension}");
+        known.push(path.clone());
+        self.parts.insert(path.clone(), bytes.clone());
+        self.entries.push_str(&format!(
+            r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{kind}"/>"#
+        ));
+        path
+    }
+}
+
 #[derive(Default)]
 struct Writer {
     destinations: std::collections::HashMap<u64, String>,
@@ -45,8 +86,7 @@ struct Writer {
     background_images: std::collections::HashMap<(*const u8, crate::edit::PictureMode), String>,
     prefix: String,
     names: std::collections::HashMap<String, String>,
-    media: Parts,
-    entries: String,
+    store: Store,
     lists: usize,
     line_resources: std::collections::BTreeMap<String, String>,
 }
@@ -139,13 +179,8 @@ impl Writer {
                     } else {
                         (*format, bytes.clone())
                     };
-                    let path = format!("Pictures/{name}.{}", format.extension());
-                    self.media.insert(path.clone(), bytes);
-                    write!(
-                        self.entries,
-                        r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{}"/>"#,
-                        format.media_type()
-                    )?;
+                    let kind = (format.extension(), format.media_type());
+                    let path = self.store.add("Pictures", &name, kind, &bytes);
                     write!(
                         self.resources,
                         r#"<draw:fill-image {NS} draw:name="{name}" xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
@@ -387,14 +422,9 @@ impl Writer {
         let Some(clip) = &el.clip else {
             return String::new();
         };
+        let name = format!("{}{}", self.prefix, el.id);
         let mut store = |extension: &str, mime: &str, bytes: &std::sync::Arc<[u8]>| {
-            let path = format!("Media/{}{}.{}", self.prefix, el.id, extension);
-            self.media.insert(path.clone(), bytes.clone());
-            let _ = write!(
-                self.entries,
-                r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="{mime}"/>"#
-            );
-            path
+            self.store.add("Media", &name, (extension, mime), bytes)
         };
         let path = store(clip.extension, clip.mime, &clip.bytes);
         let mut xml = format!(
@@ -550,9 +580,9 @@ impl Writer {
                     (effects.border > 0).then_some(([r, g, b, 255], f32::from(effects.border))),
                 );
                 let style=self.style("graphic",format!(r#"<style:graphic-properties {stroke} draw:image-opacity="{}%" draw:luminance="{}%" draw:contrast="{}%"/>"#,100-effects.transparency,effects.brightness,effects.contrast));
-                let name = format!("Pictures/{}{}.{}", self.prefix, el.id, format.extension());
-                self.media.insert(name.clone(), bytes.clone());
-                write!(self.entries,r#"<manifest:file-entry manifest:full-path="{name}" manifest:media-type="{}"/>"#,format.media_type()).unwrap();
+                let name = format!("{}{}", self.prefix, el.id);
+                let kind = (format.extension(), format.media_type());
+                let name = self.store.add("Pictures", &name, kind, bytes);
                 let plugin = self.plugin(el);
                 write!(out,r#"<draw:frame draw:style-name="{style}" {pos}>{plugin}<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>{description}<svg:desc>{}</svg:desc></draw:frame>"#,escape(alt)).unwrap();
             }
@@ -1046,7 +1076,7 @@ pub fn write_odp_format_bytes(
     }
     let manifest = format!(
         r#"<manifest:manifest{manifest_ns} xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>{extra}{}</manifest:manifest>"#,
-        writer.entries
+        writer.store.entries
     );
     Document::parse(&manifest)?;
     parts.remove("mimetype");
@@ -1054,7 +1084,7 @@ pub fn write_odp_format_bytes(
         // Those of the file it was opened from have new names now.
         parts.retain(|path, _| !path.starts_with(SOURCES));
     }
-    parts.extend(writer.media);
+    parts.extend(writer.store.parts);
     parts.insert("content.xml".into(), content.into_bytes().into());
     parts.insert("META-INF/manifest.xml".into(), manifest.into_bytes().into());
     parts

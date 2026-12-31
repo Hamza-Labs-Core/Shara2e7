@@ -558,13 +558,9 @@ impl DeckSession {
 }
 
 impl DeckSession {
-    pub(super) fn restore_designs(&self, odp: &crate::Parts) -> Result<Option<Self>> {
-        let Some(styles) = odp.get("styles.xml") else {
-            return Ok(None);
-        };
-        if !std::str::from_utf8(styles)?.contains("urn:shara2e7:design:1") {
-            return Ok(None);
-        }
+    /// The presentation with the designs that an OpenDocument file has whole, for one
+    /// where [`keep::design::saved`] found some.
+    pub(super) fn restore_designs(&self, odp: &crate::Parts) -> Result<Self> {
         let mut plain = self.clone();
         for slide in &mut plain.slides {
             slide
@@ -588,6 +584,6 @@ impl DeckSession {
         fresh.designs_edited = true;
         fresh.source_format = self.source_format;
         fresh.theme = self.theme.clone().or(fresh.theme);
-        Ok(Some(fresh))
+        Ok(fresh)
     }
 }

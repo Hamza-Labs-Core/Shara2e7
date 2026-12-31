@@ -27,7 +27,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 mod odp;
 pub use crate::markdown::write_markdown_deck;
 pub use odp::{
-    OdpFormat, OdpRewrites, odp_rewrites, write_fodp_bytes, write_odp_bytes,
+    OdpFormat, OdpRewrites, odp_design_losses, odp_rewrites, write_fodp_bytes, write_odp_bytes,
     write_odp_format_bytes, write_otp_bytes,
 };
 

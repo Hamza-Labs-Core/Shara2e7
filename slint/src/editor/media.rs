@@ -118,6 +118,28 @@ impl Player {
         }
         Ok(())
     }
+    /// Say what stopped before the clip did, and stop too when nothing is left of it.
+    fn stopped(&mut self, lost: decoder::Missing) {
+        let sounds = self.stream.as_ref().is_some_and(|stream| stream.sounds());
+        let captions = self.clip.captions.is_some();
+        if self.clip.audio() || (lost.picture && !sounds && !captions) {
+            self.pause();
+            self.say(
+                "Playback stopped. This clip can't be decoded here.",
+                "توقف التشغيل. لا يمكن فك ترميز هذا المقطع هنا.",
+            );
+        } else if lost.picture {
+            self.say(
+                "The video stopped. It can't be decoded here.",
+                "توقف الفيديو. لا يمكن فك ترميزه هنا.",
+            );
+        } else {
+            self.say(
+                "Playing without sound. It can't be decoded here.",
+                "التشغيل من دون صوت. لا يمكن فك ترميزه هنا.",
+            );
+        }
+    }
     fn position(&mut self) {
         if self.end == 0 {
             return;
@@ -156,7 +178,8 @@ impl Player {
                 self.say("Finished", "انتهى التشغيل");
             }
         } else {
-            if let Some(frame) = stream.next(elapsed)
+            let (frame, lost) = (stream.next(elapsed), stream.lost(elapsed));
+            if let Some(frame) = frame
                 && self.remaining == self.clip.play.slides
             {
                 self.view.frame = frame;
@@ -169,6 +192,9 @@ impl Player {
                 .find(|(ms, _)| *ms > old && *ms <= self.at)
             {
                 self.view.status = name.as_str().into();
+            }
+            if lost != decoder::Missing::default() {
+                self.stopped(lost);
             }
         }
         self.position();

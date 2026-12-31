@@ -562,12 +562,13 @@ impl DeckSession {
         }
         let result = boolean::combine(&members, op)?;
         ensure!(!result.is_empty(), "empty result");
-        tracing::debug!(
-            operands = units.len(),
-            shapes = members.len(),
-            regions = result.len(),
-            "shapes combined"
-        );
+        let mut sides = members.iter().flat_map(|m| m.rings.iter().flatten());
+        crate::diagnostics::Event::ShapesMerged {
+            operands: units.len(),
+            curved: sides.any(|side| !side.handles.is_empty()),
+            regions: result.len(),
+        }
+        .record();
         let mut drafts = vec![];
         for region in result {
             if drafts.is_empty() || op == Merge::Fragment {

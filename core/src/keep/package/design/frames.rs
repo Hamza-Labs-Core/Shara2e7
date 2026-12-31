@@ -182,8 +182,26 @@ fn artwork<'a>(root: N<'a>) -> N<'a> {
     root.child("cSld").child("spTree")
 }
 
-/// The object `id` of the design at `path` as a package of its own.
-pub(crate) fn detach(parts: &Parts, path: &str, id: u32) -> Result<Vec<u8>> {
+/// The links of a part that can go along with it, and whether that is all it needs. Its XML
+/// names those that it does; what other parts need is not known.
+fn along(parts: &Parts, path: &str) -> Result<(Vec<Rel>, bool)> {
+    let (kept, left): (Vec<_>, Vec<_>) = relations(parts, path)?.into_iter().partition(follows);
+    if left.is_empty() {
+        return Ok((kept, true));
+    }
+    if ![".xml", ".vml"].iter().any(|kind| path.ends_with(kind)) {
+        return Ok((kept, false));
+    }
+    let doc = parse(parts, path)?;
+    let mut used = doc.descendants().flat_map(rel_ids);
+    let whole = !used.any(|(_, id)| left.iter().any(|rel| rel.id == id));
+    Ok((kept, whole))
+}
+
+/// The object `id` of the design at `path` as a package of its own. It is an error when a
+/// part of it needs something that can't go along; `loose` leaves that out, for a package
+/// that is only drawn.
+pub(crate) fn detach(parts: &Parts, path: &str, id: u32, loose: bool) -> Result<Vec<u8>> {
     let doc = parse(parts, path)?;
     let n = shapes(artwork(doc.root_element()))
         .find(|n| number(*n) == id)
@@ -228,8 +246,8 @@ pub(crate) fn detach(parts: &Parts, path: &str, id: u32) -> Result<Vec<u8>> {
         if let Some(kind) = types.of(&part) {
             kinds.set(&part, kind);
         }
-        let mut rels = relations(parts, &part)?;
-        rels.retain(follows);
+        let (rels, whole) = along(parts, &part)?;
+        ensure!(whole || loose, "a part leads outside of a design");
         if !rels.is_empty() {
             open.extend(rels.iter().filter_map(|rel| rel.part.clone()));
             save_rels(&mut out, &part, &rels);
@@ -264,8 +282,8 @@ fn bring(
         types.set(&to, kind);
     }
     names.insert(path.to_owned(), to.clone());
-    let mut rels = relations(from, path)?;
-    rels.retain(follows);
+    let (mut rels, whole) = along(from, path)?;
+    ensure!(whole, "a part leads outside of a design");
     for rel in &mut rels {
         if let Some(part) = &rel.part {
             rel.part = Some(bring(parts, types, from, kinds, part, names)?);
@@ -277,20 +295,58 @@ fn bring(
     Ok(to)
 }
 
+/// What the objects may still hold that are put into a presentation. A small file can name
+/// the same package thousands of times.
+pub(super) struct Allowance {
+    bytes: usize,
+    parts: usize,
+}
+
+impl Allowance {
+    /// What a file from anywhere may hold, without what is there.
+    pub(super) fn beside(parts: &Parts) -> Self {
+        let held = parts.iter().filter(|(path, _)| !crate::clip_part(path));
+        let held = held.map(|(_, bytes)| bytes.len());
+        Self {
+            bytes: crate::USUAL
+                .total
+                .saturating_sub(held.fold(0, usize::saturating_add)),
+            parts: crate::USUAL.entries.saturating_sub(parts.len()),
+        }
+    }
+}
+
 /// Put what [`detach`] made in front of the artwork of `path`.
-pub(super) fn graft(parts: &mut Parts, types: &mut Types, path: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn graft(
+    parts: &mut Parts,
+    types: &mut Types,
+    path: &str,
+    bytes: &[u8],
+    left: &mut Allowance,
+) -> Result<()> {
+    let total = left.bytes.min(32 * crate::MIB);
     let room = crate::Room {
         bytes: crate::MAX_PLAIN_INPUT,
         plain: crate::MAX_PLAIN_INPUT,
-        entries: 2 * MAX_FRAME_PARTS + 2,
+        entries: left.parts.min(2 * MAX_FRAME_PARTS + 2),
         part: 16 * crate::MIB,
-        total: 32 * crate::MIB,
+        total,
         // Long tables are the same few tags again and again.
         ratio: 1200,
-        clip: 0,
-        clips: 0,
+        // A moving picture counts as a clip.
+        clip: 16 * crate::MIB,
+        clips: total,
     };
     let from = crate::unpack(bytes, None, &room)?;
+    let size = from.values().map(|part| part.len());
+    left.bytes = left
+        .bytes
+        .checked_sub(size.fold(0, usize::saturating_add))
+        .context("too many design objects")?;
+    left.parts = left
+        .parts
+        .checked_sub(from.len())
+        .context("too many design objects")?;
     let kinds = Types::read(&from)?;
     let doc = parse(&from, FRAME)?;
     let root = doc.root_element();
@@ -375,7 +431,11 @@ pub(crate) fn on_page(parts: &Parts, layout: &str, bytes: &[u8]) -> Result<Parts
     sheet.insert(page.clone(), xml.into_bytes().into());
     let layout = super::super::super::link("rId1".into(), "slideLayout", layout.into());
     save_rels(&mut sheet, &page, &[layout]);
-    graft(&mut sheet, &mut types, &page, bytes)?;
+    let mut left = Allowance {
+        bytes: 32 * crate::MIB,
+        parts: 2 * MAX_FRAME_PARTS + 2,
+    };
+    graft(&mut sheet, &mut types, &page, bytes, &mut left)?;
     sheet.insert(TYPES.into(), types.xml().into_bytes().into());
     Ok(sheet)
 }

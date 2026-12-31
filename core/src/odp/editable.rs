@@ -447,7 +447,8 @@ pub(crate) fn page_objects(parts: &Parts) -> Result<Vec<PageObjects>> {
 impl OdpSource {
     pub(crate) fn editable(
         &self,
-        index: usize,
+        // With `whole` its designs are put back after that, with all their objects.
+        (index, whole): (usize, bool),
         mut slide: EditableSlide,
         media: &mut ppt::Media,
         remaining: &mut usize,
@@ -490,7 +491,7 @@ impl OdpSource {
         let layers = [master, page].into_iter();
         for layer in layers.filter(|n| n.is_element() && (!hidden || *n != master)) {
             for (i, n) in painted(layer) {
-                if layer == master && whole_elsewhere(n, &self.parts) {
+                if whole && layer == master && whole_elsewhere(n) {
                     continue;
                 }
                 let hyperlink = lookup.link(n);
@@ -798,13 +799,11 @@ fn regions(
 }
 
 /// Whether this group of a master page also comes whole, as a package right after it.
-/// Then its drawing here is only for other programs.
-fn whole_elsewhere(n: N, parts: &Parts) -> bool {
+/// Then its drawing here is only for other programs, and for when the package is damaged.
+fn whole_elsewhere(n: N) -> bool {
     n.tag() == "g"
-        && n.next_sibling_element().is_some_and(|next| {
-            let part = next.a("href");
-            next.tag() == "design-source" && (part.is_empty() || parts.contains_key(part))
-        })
+        && n.next_sibling_element()
+            .is_some_and(|next| next.tag() == "design-source")
 }
 
 fn odp_label(p: N) -> String {

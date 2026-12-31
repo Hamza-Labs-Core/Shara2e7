@@ -35,6 +35,18 @@ impl From<crate::DeckFormat> for Format {
     }
 }
 
+/// What of a clip needed another program, or another way than the usual one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipStep {
+    /// Its length and streams.
+    Probe,
+    Poster,
+    Picture,
+    Sound,
+    /// A program that played it ended long before the clip.
+    Stopped,
+}
+
 /// Only fixed categories go to disk. Never pass document contents, paths,
 /// error strings or clipboard data to this sink.
 #[derive(Debug)]
@@ -72,6 +84,28 @@ pub enum Event {
     /// Complex objects that somebody deleted and the save takes out of the file.
     ObjectsDeleted {
         kinds: usize,
+    },
+    /// No decoder for a part of a clip. The kind is one of the fixed names of formats.
+    ClipFallback {
+        kind: &'static str,
+        step: ClipStep,
+    },
+    /// The groups, charts and other objects of designs that an OpenDocument file has
+    /// whole, and those it only shows or leaves out.
+    DesignObjects {
+        whole: usize,
+        lost: usize,
+    },
+    /// Whether the designs of an OpenDocument file came back whole. Else its slides show
+    /// what the file has drawn of them.
+    DesignsRestored {
+        whole: bool,
+    },
+    /// Shapes that were joined or cut.
+    ShapesMerged {
+        operands: usize,
+        curved: bool,
+        regions: usize,
     },
     SaveError(std::io::ErrorKind),
     OpenFormat {
@@ -185,6 +219,28 @@ impl Event {
             }
             Self::ObjectsDeleted { kinds } => {
                 tracing::warn!(kinds, "deleted objects before save");
+            }
+            Self::ClipFallback { kind, step } => {
+                tracing::warn!(kind, ?step, "no local decoder for the clip");
+            }
+            Self::DesignObjects { whole, lost: 0 } => {
+                tracing::info!(whole, "OpenDocument design objects");
+            }
+            Self::DesignObjects { whole, lost } => {
+                tracing::warn!(whole, lost, "OpenDocument design objects not whole");
+            }
+            Self::DesignsRestored { whole: true } => {
+                tracing::info!("OpenDocument designs restored");
+            }
+            Self::DesignsRestored { whole: false } => {
+                tracing::warn!("OpenDocument designs shown as they are drawn");
+            }
+            Self::ShapesMerged {
+                operands,
+                curved,
+                regions,
+            } => {
+                tracing::info!(operands, curved, regions, "shapes combined");
             }
             Self::OpenFormat { format, slides } => {
                 let span = tracing::info_span!(

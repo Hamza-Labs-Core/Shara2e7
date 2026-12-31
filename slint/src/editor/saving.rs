@@ -4,8 +4,8 @@ use super::*;
 use crate::store::{Stop, replace};
 use shara2e7_core::loss::{Loss, LossKind};
 use shara2e7_core::write::{
-    OdpFormat, PowerPointFormat, odp_rewrites, patch_powerpoint, write_bytes_atomic,
-    write_markdown_deck, write_odp_format_bytes, write_powerpoint_bytes,
+    OdpFormat, PowerPointFormat, odp_design_losses, odp_rewrites, patch_powerpoint,
+    write_bytes_atomic, write_markdown_deck, write_odp_format_bytes, write_powerpoint_bytes,
 };
 use std::collections::HashMap;
 
@@ -185,6 +185,10 @@ impl State {
         });
         let baseline_by_id: HashMap<_, _> = self.baseline.iter().map(|s| (s.id, s)).collect();
         let original = original.is_some();
+        let designs = match &rewritten {
+            Some(found) => found.designs,
+            None => odp_design_losses(&self.deck),
+        };
         let clips = format == OdpFormat::FlatXml
             && (rewritten.as_ref().is_some_and(|found| found.media)
                 || slides
@@ -193,6 +197,7 @@ impl State {
                     .any(|el| el.clip().is_some()));
         if animated == 0
             && !clips
+            && designs == 0
             && let Some(rewritten) = &rewritten
             && rewritten.elements.is_empty()
             && !rewritten.embedded
@@ -268,6 +273,12 @@ impl State {
             add(
                 "• Drawings you changed or deleted that the editor shows only as pictures",
                 "• الرسوم التي عدّلتها أو حذفتها ولا يعرضها المحرّر إلا كصور",
+            );
+        }
+        if designs > 0 {
+            add(
+                "• Groups, charts, lines or other master slide objects that this format can't keep whole",
+                "• مجموعات أو مخططات أو خطوط أو كائنات أخرى في شرائح القالب لا تحفظها هذه الصيغة كاملة",
             );
         }
         if clips {

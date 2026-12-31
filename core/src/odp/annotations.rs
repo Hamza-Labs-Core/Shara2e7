@@ -4,6 +4,10 @@
 use super::*;
 use crate::edit::{Comment, Message};
 
+const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const LIBREOFFICE: &str = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
+const OWN: &str = "urn:shara2e7:comments:1.0";
+
 /// The words of a paragraph, with the spaces and tabs that ODF has as elements.
 fn words(p: N, budget: &mut Budget) -> Result<String> {
     let mut out = String::new();
@@ -45,15 +49,27 @@ pub(super) fn read(page: N, budget: &mut Budget) -> Result<Vec<Comment>> {
             text: lines.join("\n"),
             ..Default::default()
         };
-        let parent = if n.a("reply-to") == "previous" {
-            out.len().checked_sub(1)
-        } else {
-            threads.get(n.a("parent-name")).copied()
+        // A program that moves a comment knows its name, but not what this app says of
+        // the one before.
+        let before = || {
+            (n.attribute((OWN, "reply-to")) == Some("previous"))
+                .then(|| out.len().checked_sub(1))
+                .flatten()
         };
+        let parent = n
+            .attribute((LIBREOFFICE, "parent-name"))
+            .and_then(|name| threads.get(name).copied())
+            .or_else(before);
         let thread = parent.unwrap_or(out.len());
-        if !n.a("name").is_empty() {
-            threads.entry(n.a("name")).or_insert(thread);
+        if let Some(name) = n
+            .attribute((OFFICE, "name"))
+            .filter(|name| !name.is_empty())
+        {
+            threads.entry(name).or_insert(thread);
         }
+        let resolved = [LIBREOFFICE, OWN]
+            .into_iter()
+            .find_map(|space| n.attribute((space, "resolved")));
         if let Some(comment) = out.get_mut(thread) {
             comment.replies.push(post);
             replies += 1;
@@ -62,7 +78,7 @@ pub(super) fn read(page: N, budget: &mut Budget) -> Result<Vec<Comment>> {
                 post,
                 x: dim(n.a("x")),
                 y: dim(n.a("y")),
-                resolved: n.yes("resolved"),
+                resolved: matches!(resolved, Some("true" | "1")),
                 ..Default::default()
             });
         }

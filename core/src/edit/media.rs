@@ -284,11 +284,12 @@ impl DeckSession {
     pub fn insert_clip(
         &mut self,
         index: usize,
-        clip: Clip,
+        mut clip: Clip,
         poster: Picture,
         alt: String,
     ) -> Result<u64> {
         clip.validate()?;
+        clip.bytes = self.shared(clip.bytes);
         ensure!(alt.len() <= MAX_ALT_TEXT_BYTES, "clip name");
         ensure!(
             unique_media_bytes(

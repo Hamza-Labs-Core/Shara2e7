@@ -1515,16 +1515,49 @@ struct Counted {
     pictures: Tally,
 }
 
-/// Payloads by their addresses, and the bytes of all of them.
+/// Payloads by what is in them. The same file can have been inserted twice, or be there
+/// as two parts: that is one.
+#[derive(Clone, Default)]
+struct Payloads {
+    /// By their addresses, so what is shared already is not compared. They stay alive here,
+    /// for no other one to get the same address.
+    seen: HashMap<usize, Arc<[u8]>>,
+    known: HashMap<Print, Vec<Arc<[u8]>>>,
+}
+
+impl Payloads {
+    fn has(&self, bytes: &Arc<[u8]>) -> bool {
+        self.seen.contains_key(&address(bytes))
+            || self
+                .known
+                .get(&fingerprint(bytes))
+                .is_some_and(|known| known.contains(bytes))
+    }
+
+    /// Whether it is a new one.
+    fn add(&mut self, bytes: &Arc<[u8]>) -> bool {
+        if self.seen.insert(address(bytes), bytes.clone()).is_some() {
+            return false;
+        }
+        let known = self.known.entry(fingerprint(bytes)).or_default();
+        let new = !known.contains(bytes);
+        if new {
+            known.push(bytes.clone());
+        }
+        new
+    }
+}
+
+/// Payloads, and the bytes of all of them.
 #[derive(Clone, Default)]
 struct Tally {
-    seen: HashSet<usize>,
+    payloads: Payloads,
     bytes: usize,
 }
 
 impl Tally {
     fn add(&mut self, bytes: &Arc<[u8]>) {
-        if self.seen.insert(address(bytes)) {
+        if self.payloads.add(bytes) {
             self.bytes = self.bytes.saturating_add(bytes.len());
         }
     }
@@ -1532,7 +1565,7 @@ impl Tally {
     /// The bytes with `more`, each payload once.
     fn with<'a>(this: Option<&Self>, more: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {
         unique_media(more)
-            .filter(|bytes| this.is_none_or(|this| !this.seen.contains(&address(bytes))))
+            .filter(|bytes| this.is_none_or(|this| !this.payloads.has(bytes)))
             .map(|bytes| bytes.len())
             .fold(this.map_or(0, |this| this.bytes), usize::saturating_add)
     }
@@ -1730,14 +1763,24 @@ impl DeckSession {
         {
             return Ok(opened);
         }
-        let opened = Self::read(deck, &raster, crate::keep::Import::Objects)?;
         if let crate::DeckSource::Odp(src) = &deck.inner.source
-            && !opened.1
-            && let Ok(Some(restored)) = opened.0.restore_designs(&src.parts)
+            && crate::keep::design::saved(&src.parts)
         {
-            return Ok((restored, false));
+            let restored = Self::read(deck, &raster, crate::keep::Import::Designs).and_then(
+                |(plain, flattened)| {
+                    ensure!(!flattened, "a slide became a picture");
+                    plain.restore_designs(&src.parts)
+                },
+            );
+            // Not the error: it can have the name of a part.
+            let whole = restored.is_ok();
+            crate::diagnostics::Event::DesignsRestored { whole }.record();
+            if let Ok(restored) = restored {
+                return Ok((restored, false));
+            }
+            // The slides still show what the file has drawn of its designs.
         }
-        Ok(opened)
+        Self::read(deck, &raster, crate::keep::Import::Objects)
     }
 
     /// Import a presentation the way one is that can't be put together again.
@@ -1862,7 +1905,7 @@ impl DeckSession {
                     }
                 }
                 crate::DeckSource::Odp(src) => src.editable(
-                    i,
+                    (i, source == crate::keep::Import::Designs),
                     session.slides[i].clone(),
                     &mut media,
                     &mut remaining_text,
@@ -3455,11 +3498,14 @@ impl DeckSession {
         }
     }
 
-    fn total_media_bytes(&self) -> usize {
+    /// The bytes of all pictures, clips, captions and recordings of the slides. What is
+    /// there more than once counts once.
+    pub fn total_media_bytes(&self) -> usize {
         unique_media_bytes(self.slides.iter().flat_map(slide_media))
     }
 
-    fn total_picture_bytes(&self) -> usize {
+    /// The bytes of the pictures among them.
+    pub fn total_picture_bytes(&self) -> usize {
         unique_media_bytes(self.slides.iter().flat_map(slide_pictures))
     }
 
@@ -3467,6 +3513,19 @@ impl DeckSession {
     fn media_fits(&self) -> bool {
         self.total_picture_bytes() <= MAX_DECK_PICTURE_BYTES
             && self.total_media_bytes() <= MAX_DECK_MEDIA_BYTES
+    }
+
+    /// The payload the deck has already, if one is the same, and else this one. So a file
+    /// that is inserted again takes no memory.
+    fn shared(&self, bytes: Arc<[u8]>) -> Arc<[u8]> {
+        let history = self.undo.iter().chain(&self.redo);
+        self.slides
+            .iter()
+            .flat_map(slide_media)
+            .chain(history.flat_map(|snap| &snap.media))
+            .find(|known| **known == bytes)
+            .cloned()
+            .unwrap_or(bytes)
     }
 
     /// The media of the deck with one more use of `bytes`. A clip used
@@ -3642,24 +3701,36 @@ impl DeckSession {
 
 /// The renderer draws the poster of a clip as an ordinary picture.
 fn slide_pictures(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide_pictures_but(slide, None)
+}
+
+/// Those pictures without the one that the element `gone` is.
+fn slide_pictures_but(
+    slide: &EditableSlide,
+    gone: Option<u64>,
+) -> impl Iterator<Item = &Arc<[u8]>> {
     let background = match &slide.background_fill {
         Some(Background::Picture { bytes, .. }) => Some(bytes),
         _ => None,
     };
     background
         .into_iter()
-        .chain(slide.elements.iter().filter_map(|el| match &el.kind {
-            ElementKind::Image { bytes, .. } => Some(bytes),
+        .chain(slide.elements.iter().filter_map(move |el| match &el.kind {
+            ElementKind::Image { bytes, .. } => (gone != Some(el.id)).then_some(bytes),
             _ => el.appearance.picture().map(|(bytes, _)| bytes),
         }))
 }
 
 fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
+    slide_media_but(slide, None)
+}
+
+fn slide_media_but(slide: &EditableSlide, gone: Option<u64>) -> impl Iterator<Item = &Arc<[u8]>> {
     let recorded = slide
         .recording
         .iter()
         .flat_map(|r| std::iter::once(&r.wav).chain(r.screen.iter()));
-    slide_pictures(slide).chain(recorded).chain(
+    slide_pictures_but(slide, gone).chain(recorded).chain(
         slide
             .elements
             .iter()
@@ -3671,12 +3742,28 @@ fn slide_media(slide: &EditableSlide) -> impl Iterator<Item = &Arc<[u8]>> {
 fn unique_media<'a>(
     media: impl Iterator<Item = &'a Arc<[u8]>>,
 ) -> impl Iterator<Item = &'a Arc<[u8]>> {
-    let mut seen = HashSet::new();
-    media.filter(move |bytes| seen.insert(address(bytes)))
+    let mut known = Payloads::default();
+    media.filter(move |bytes| known.add(bytes))
 }
 
 fn address(bytes: &Arc<[u8]>) -> usize {
     bytes.as_ptr() as usize
+}
+
+/// How long a payload is, and a hash of a little of it.
+pub(crate) type Print = (usize, u64);
+
+/// Payloads with different ones are different. Those with the same one still have to be
+/// compared, which is fast for all others: a long film is not read for it.
+pub(crate) fn fingerprint(bytes: &[u8]) -> Print {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    const SHARE: usize = 256;
+    let len = bytes.len();
+    let mut hasher = DefaultHasher::new();
+    for at in [0, len / 2, len.saturating_sub(SHARE)] {
+        bytes[at..len.min(at + SHARE)].hash(&mut hasher);
+    }
+    (len, hasher.finish())
 }
 
 fn unique_media_bytes<'a>(media: impl Iterator<Item = &'a Arc<[u8]>>) -> usize {

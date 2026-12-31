@@ -3,35 +3,97 @@
 //! retaining the parent name and object ownership for subsequent edits.
 //!
 //! A group, table or chart of a design is there twice: as objects of ODF that any
-//! program shows, and after them the whole object, which only this app reads.
+//! program shows, and after them the whole object, which only this app reads. One that
+//! can't be there whole is still drawn, and the save says so before.
 use super::*;
 use crate::{Element, keep};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(super) struct Export {
     pub(super) pages: Vec<String>,
     pub(super) styles: Option<String>,
+    /// How many objects are not whole.
+    lost: usize,
+}
+
+/// How many objects of the designs an OpenDocument file can't keep whole. It still shows
+/// one that leads to something that has no place in it, such as the sheet of another file,
+/// but leaves out lines that join two shapes.
+pub fn odp_design_losses(deck: &DeckSession) -> usize {
+    export(deck, &mut Writer::default()).map_or(0, |designs| designs.lost)
 }
 
 /// A group or frame as ODF draws it, and the part of the package it has whole.
 struct Carried {
     drawing: String,
-    source: String,
+    source: Option<String>,
+}
+
+/// An object that is only drawn. The attribute keeps the designs of the file from being
+/// read without it.
+fn only_drawn(name: &str, inside: &str) -> String {
+    format!(
+        r#"<draw:g draw:name="{}" shr:drawn="only">{inside}</draw:g>"#,
+        escape(name)
+    )
+}
+
+/// The place of an object that can't be drawn.
+fn outline(own: &mut Writer, rect: &str) -> String {
+    let look = r##"<style:graphic-properties draw:fill="none" draw:stroke="solid" svg:stroke-color="#808080" svg:stroke-width="0.03cm"/>"##;
+    let style = own.style("graphic", look.to_owned());
+    format!(r#"<draw:rect draw:style-name="{style}" {rect}/>"#)
+}
+
+/// A group or frame of a design, whole if that can be, and else at least as a drawing.
+fn carry(
+    own: &mut Writer,
+    parts: &Parts,
+    (layer, layout): (&str, &str),
+    object: &keep::design::DesignObject,
+    rect: &str,
+    count: usize,
+) -> Carried {
+    let packed = keep::design::detach(parts, layer, object.id, false);
+    let whole = packed.is_ok();
+    let drawn = packed
+        .or_else(|_| keep::design::detach(parts, layer, object.id, true))
+        .and_then(|bytes| Ok((draw(own, parts, layout, &bytes, count)?, bytes)));
+    let (mut inside, source) = match drawn {
+        Ok((inside, bytes)) if whole => {
+            let kind = ("zip", "application/zip");
+            let name = format!("design{count}");
+            let source = own.store.add(SOURCE_FOLDER, &name, kind, &bytes.into());
+            (inside, Some(source))
+        }
+        Ok((inside, _)) => (inside, None),
+        Err(_) => (String::new(), None),
+    };
+    if inside.is_empty() {
+        inside = outline(own, rect);
+    }
+    let drawing = if source.is_some() {
+        format!(
+            r#"<draw:g draw:name="{}">{inside}</draw:g>"#,
+            escape(&object.name)
+        )
+    } else {
+        only_drawn(&object.name, &inside)
+    };
+    Carried { drawing, source }
 }
 
 /// Draw what is in a group or frame of a design. The styles of a master page are
 /// in the same part as the page, so they do not go with those of the slides.
-fn carry(
+fn draw(
     writer: &mut Writer,
     parts: &Parts,
-    layer: &str,
     layout: &str,
-    object: &keep::design::DesignObject,
+    bytes: &[u8],
     count: usize,
-) -> Result<Carried> {
-    let bytes = keep::design::detach(parts, layer, object.id)?;
-    let deck = crate::from_parts(keep::design::on_page(parts, layout, &bytes)?)?;
+) -> Result<String> {
+    let deck = crate::from_parts(keep::design::on_page(parts, layout, bytes)?)?;
     let crate::DeckSource::Pptx(package) = &deck.inner.source else {
         anyhow::bail!("not a PowerPoint package");
     };
@@ -43,20 +105,13 @@ fn carry(
     let opened = package
         .kept(&deck, 0, &mut media, &mut text, &mut room)?
         .context("unusual package")?;
-    let mut drawing = format!(r#"<draw:g draw:name="{}">"#, escape(&object.name));
+    let mut drawing = String::new();
     for (i, mut element) in opened.slide.elements.into_iter().enumerate() {
         // Pictures get their names from it.
         element.id = (count * crate::edit::MAX_ELEMENTS_PER_SLIDE + i) as u64;
         writer.element(&mut drawing, &element);
     }
-    drawing.push_str("</draw:g>");
-    let source = format!("{SOURCES}{count}.zip");
-    writer.media.insert(source.clone(), bytes.into());
-    write!(
-        writer.entries,
-        r#"<manifest:file-entry manifest:full-path="{source}" manifest:media-type="application/zip"/>"#
-    )?;
-    Ok(Carried { drawing, source })
+    Ok(drawing)
 }
 
 pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> {
@@ -70,12 +125,15 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
     let mut styles = String::new();
     let mut mapping = HashMap::new();
     let mut parent = None;
-    // The styles for the slides wait while the masters get theirs.
+    // The styles for the slides wait while the masters get theirs. The parts are the same.
     let mut own = Writer {
         prefix: format!("{}M", writer.prefix),
+        store: std::mem::take(&mut writer.store),
         ..Default::default()
     };
-    let mut carried: HashMap<(String, u32), Option<Carried>> = HashMap::new();
+    let mut carried: HashMap<(String, u32), Carried> = HashMap::new();
+    let mut lost: HashSet<(String, u32)> = HashSet::new();
+    let mut unlisted: HashMap<&str, usize> = HashMap::new();
     // Only the first layout of a master has the whole objects of the master.
     let mut first = true;
     for (index, d) in designs.iter().enumerate() {
@@ -118,6 +176,7 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
         )?;
         for layer in [base, d] {
             let doc = keep::parse(&parts, &layer.path)?;
+            unlisted.insert(&layer.path, keep::design::unlisted(doc.root_element()));
             for (i, obj) in layer.objects.iter().enumerate() {
                 let [x, y, w, h] = obj.bounds.map(length);
                 let rect = format!(r#"svg:x="{x}" svg:y="{y}" svg:width="{w}" svg:height="{h}""#);
@@ -136,35 +195,25 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
                     obj.rtl
                 );
                 let style = format!("S{key}{side}{i}");
-                let node = doc
-                    .descendants()
-                    .find(|n| n.tag() == "cNvPr" && n.a("id") == obj.id.to_string())
-                    .and_then(|n| n.parent()?.parent());
-                if let Some(node) = node
-                    && keep::design::carried(node)
-                {
+                let node = keep::design::object(doc.root_element(), obj.id);
+                let place = (layer.path.clone(), obj.id);
+                if node.is_some_and(keep::design::carried) {
                     let count = carried.len();
-                    let known = carried
-                        .entry((layer.path.clone(), obj.id))
-                        .or_insert_with(|| {
-                            carry(&mut own, &parts, &layer.path, &d.path, obj, count)
-                                .inspect_err(|_| {
-                                    // Not the error: it can have the name of a part.
-                                    tracing::warn!("design object without OpenDocument form");
-                                })
-                                .ok()
-                        });
-                    if let Some(object) = known {
-                        let whole = if layer.master && !first {
-                            String::new()
-                        } else {
-                            format!(
-                                r#" shr:owner="{side}" xlink:href="{}" xlink:type="simple""#,
-                                object.source
-                            )
-                        };
-                        write!(masters, "{}<shr:design-source{whole}/>", object.drawing)?;
-                    }
+                    let object = carried.entry(place.clone()).or_insert_with(|| {
+                        let paths = (layer.path.as_str(), d.path.as_str());
+                        carry(&mut own, &parts, paths, obj, &rect, count)
+                    });
+                    masters.push_str(&object.drawing);
+                    let Some(source) = &object.source else {
+                        lost.insert(place);
+                        continue;
+                    };
+                    let whole = if layer.master && !first {
+                        String::new()
+                    } else {
+                        format!(r#" shr:owner="{side}" xlink:href="{source}" xlink:type="simple""#)
+                    };
+                    write!(masters, "<shr:design-source{whole}/>")?;
                     continue;
                 }
                 match k.as_str() {
@@ -181,35 +230,20 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
                         )?;
                     }
                     "logo" => {
-                        let n = doc
-                            .descendants()
-                            .find(|n| n.tag() == "cNvPr" && n.a("id") == obj.id.to_string())
-                            .context("missing picture")?;
-                        let rid = n
-                            .parent()
-                            .and_then(|p| p.parent())
-                            .context("missing picture")?
-                            .find("blip")
-                            .a("embed");
-                        let Some(bytes) = keep::design::image(&parts, &layer.path, rid)? else {
+                        let rid = node.context("missing picture")?.find("blip").a("embed");
+                        let image = keep::design::image(&parts, &layer.path, rid)?;
+                        let Some((format, bytes)) = image
+                            .and_then(|bytes| Some((crate::edit::ImageFormat::of(bytes)?, bytes)))
+                        else {
+                            // A picture on the web, or of a kind that no part can be.
+                            let place_only = outline(&mut own, &rect);
+                            masters.push_str(&only_drawn(&obj.name, &place_only));
+                            lost.insert(place);
                             continue;
                         };
-                        let Some(format) = crate::edit::ImageFormat::of(bytes) else {
-                            continue;
-                        };
-                        let dest = format!(
-                            "Pictures/{}Design{}.{}",
-                            writer.prefix,
-                            writer.media.len(),
-                            format.extension()
-                        );
-
-                        writer.media.insert(dest.clone(), bytes.clone());
-                        write!(
-                            writer.entries,
-                            r#"<manifest:file-entry manifest:full-path="{dest}" manifest:media-type="{}"/>"#,
-                            format.media_type()
-                        )?;
+                        let name = format!("{}Design{}", writer.prefix, own.store.parts.len());
+                        let kind = (format.extension(), format.media_type());
+                        let dest = own.store.add("Pictures", &name, kind, bytes);
                         write!(
                             masters,
                             r#"<draw:frame {rect} {meta}><draw:image xlink:href="{dest}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>"#
@@ -272,15 +306,14 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
         })
         .collect::<Result<Vec<_>>>()?;
     styles.push_str(&own.styles);
-    writer.media.extend(own.media);
-    writer.entries.push_str(&own.entries);
+    writer.store = own.store;
     writer.resources.push_str(&own.resources);
     writer.line_resources.extend(own.line_resources);
-    tracing::debug!(
-        designs = designs.len(),
-        carried = carried.len(),
-        "OpenDocument designs"
-    );
+    let lost = lost.len() + unlisted.values().sum::<usize>();
+    if !carried.is_empty() || lost > 0 {
+        let whole = carried.values().filter(|c| c.source.is_some()).count();
+        crate::diagnostics::Event::DesignObjects { whole, lost }.record();
+    }
     let xml = layout(deck)
         .replace(
             "<office:styles/>",
@@ -302,5 +335,6 @@ pub(super) fn export(deck: &DeckSession, writer: &mut Writer) -> Result<Export> 
     Ok(Export {
         pages,
         styles: Some(xml),
+        lost,
     })
 }

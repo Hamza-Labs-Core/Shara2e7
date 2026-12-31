@@ -623,6 +623,7 @@ impl DeckSession {
             .slide(slide_index)
             .context("slide index out of range")?;
         self.room_for(slide_index, &picture, None)?;
+        let bytes = self.shared(picture.bytes.clone());
         let (w, h) = picture.fit(self.width * 0.75, self.height * 0.75, false);
         let step = (slide.elements.len() % 7) as f32 * self.width.min(self.height) * 0.025;
         let bounds = Box2::new(
@@ -636,7 +637,7 @@ impl DeckSession {
             bounds,
             ElementKind::Image {
                 format: picture.format,
-                bytes: picture.bytes,
+                bytes,
                 alt: String::new(),
                 crop: Crop::default(),
                 effects: Default::default(),
@@ -657,6 +658,7 @@ impl DeckSession {
         let (cx, cy) = old.center();
         let bounds = Box2::new(cx - w / 2., cy - h / 2., w, h);
         validate_bounds(bounds)?;
+        let shared = self.shared(picture.bytes);
         self.push_undo();
         let el = self.slides[slide_index].element_mut(id)?;
         el.bounds = bounds;
@@ -671,7 +673,7 @@ impl DeckSession {
         {
             el.regions = Default::default();
             *format = picture.format;
-            *bytes = picture.bytes;
+            *bytes = shared;
             alt.clear();
             *effects = PictureEffects::default();
             *crop = Crop::default();
@@ -902,24 +904,29 @@ impl DeckSession {
         let old = instead
             .and_then(|id| slide.element(id))
             .and_then(|el| match &el.kind {
-                ElementKind::Image { bytes, .. } => Some(bytes.clone()),
+                ElementKind::Image { bytes, .. } => Some(bytes),
                 _ => None,
             });
-        let mut pictures = self.total_picture_bytes() + picture.bytes.len();
-        let mut media = self.total_media_bytes() + picture.bytes.len();
-        let mut pixels = slide_image_pixels(slide)? + drawn_pixels(picture.width, picture.height);
+        // What the deck holds after that. The new picture can be in it already, and the
+        // old one can be there again elsewhere.
+        let others = || {
+            let slides = self.slides.iter().enumerate();
+            slides.map(move |(i, slide)| (slide, instead.filter(|_| i == slide_index)))
+        };
+        let pictures = unique_media_bytes(
+            others()
+                .flat_map(|(slide, gone)| slide_pictures_but(slide, gone))
+                .chain([&picture.bytes]),
+        );
+        let media = unique_media_bytes(
+            others()
+                .flat_map(|(slide, gone)| slide_media_but(slide, gone))
+                .chain([&picture.bytes]),
+        );
+        let mut pixels =
+            slide_image_pixels(slide)?.saturating_add(drawn_pixels(picture.width, picture.height));
         if let Some(old) = old {
-            let uses = self
-                .slides
-                .iter()
-                .flat_map(slide_media)
-                .filter(|bytes| Arc::ptr_eq(bytes, &old))
-                .count();
-            if uses == 1 {
-                media -= old.len();
-                pictures -= old.len();
-            }
-            pixels = pixels.saturating_sub(image_pixels(&old)?);
+            pixels = pixels.saturating_sub(image_pixels(old)?);
         }
         ensure!(
             pictures <= MAX_DECK_PICTURE_BYTES && media <= MAX_DECK_MEDIA_BYTES,

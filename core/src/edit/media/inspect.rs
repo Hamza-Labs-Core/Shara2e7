@@ -9,8 +9,12 @@ use super::*;
 const MAX_CLIP_MS: u64 = 86_400_000;
 /// No film of today is larger than that. A larger number is damage.
 const MAX_FRAME_EDGE: u32 = 32_768;
-/// The boxes looked at in one box of an MP4 file.
+/// The boxes looked at in one box of an MP4 file, and the elements in the header of a
+/// WebM file.
 const MAX_BOXES: usize = 65_536;
+/// The blocks of a WebM file that does not say how long it is: more than a day of sound
+/// and pictures has in 128 MiB.
+const MAX_BLOCKS: usize = 1 << 23;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ClipInfo {
@@ -204,16 +208,17 @@ fn variable(data: &[u8], at: usize, id: bool) -> Option<(u64, usize)> {
     Some((value, at + len))
 }
 
-/// The elements of `data`, and those inside of the ones `open` names. What has no
-/// size, as in a film that was recorded live, is gone into anyway.
+/// The elements of `data`, and those inside of the ones `open` names. Another one that has
+/// no size, as in a film that was recorded live, is the last: nobody knows where it ends,
+/// and what looks like an element in it can be a part of a picture.
 fn elements(data: &[u8], open: impl Fn(u64) -> bool) -> impl Iterator<Item = (u64, &[u8])> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let (id, next) = variable(data, at, true)?;
         let (size, start) = variable(data, next, false)?;
         let rest = data.get(start..)?;
-        if size == u64::MAX || open(id) {
-            at = start;
+        if open(id) || size == u64::MAX {
+            at = if open(id) { start } else { data.len() };
             return Some((id, rest.get(..size.min(rest.len() as u64) as usize)?));
         }
         let body = rest.get(..usize::try_from(size).ok()?)?;
@@ -249,7 +254,7 @@ fn webm(data: &[u8]) -> Result<ClipInfo> {
     let head = elements(data, |id| {
         matches!(id, SEGMENT | INFO | TRACKS | TRACK | VIDEO)
     });
-    for (i, (id, body)) in head.enumerate() {
+    for (i, (id, body)) in head.take(MAX_BOXES).enumerate() {
         ensure!(i > 0 || id == HEADER, "not a WebM file");
         match id {
             SCALE => scale = number(body),
@@ -278,7 +283,9 @@ fn webm(data: &[u8]) -> Result<ClipInfo> {
             // header. The last block tells when it comes.
             let mut cluster = 0u64;
             let mut last = 0u64;
-            for (id, body) in elements(data, |id| matches!(id, SEGMENT | CLUSTER | GROUP)) {
+            let blocks = elements(data, |id| matches!(id, SEGMENT | CLUSTER | GROUP));
+            for (i, (id, body)) in blocks.enumerate() {
+                ensure!(i < MAX_BLOCKS, "too many blocks");
                 match id {
                     TIME => cluster = number(body),
                     BLOCK | SIMPLE => {
@@ -313,7 +320,7 @@ fn wav(data: &[u8]) -> Result<ClipInfo> {
         // A recorder that was stopped leaves a size that is not true.
         let size = (size as usize).min(body.len());
         match kind {
-            b"fmt " => speed = little(body, 8, 4),
+            b"fmt " => speed = little(&body[..size], 8, 4),
             b"data" => {
                 return Ok(ClipInfo {
                     duration: length(size as u64, speed.context("missing WAV format")?)?,

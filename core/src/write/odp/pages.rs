@@ -21,6 +21,9 @@ pub struct OdpRewrites<'a> {
     pub rasterized: bool,
     /// Whether a clip in the package is still on a page. A flat file has no place for it.
     pub media: bool,
+    /// How many objects of the designs are not whole in the file, as
+    /// [`odp_design_losses`](super::odp_design_losses) counts them.
+    pub designs: usize,
 }
 
 /// Compare a presentation with the file it came from. The arguments are those of
@@ -37,7 +40,10 @@ pub fn odp_rewrites<'a>(
     let objects = crate::odp::page_objects(&parts)?;
     let file = File::new(source, &parts, format);
     let places = by_id(baseline);
-    let mut found = OdpRewrites::default();
+    let mut found = OdpRewrites {
+        designs: super::odp_design_losses(deck),
+        ..Default::default()
+    };
     for slide in deck.slides() {
         let original = places
             .get(&slide.id)
