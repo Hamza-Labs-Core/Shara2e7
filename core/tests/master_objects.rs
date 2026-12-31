@@ -20,6 +20,8 @@ mod samples;
 const MASTER: &str = "ppt/slideMasters/slideMaster1.xml";
 const LAYOUT: &str = "ppt/slideLayouts/slideLayout2.xml";
 const LAYOUT_RELS: &str = "ppt/slideLayouts/_rels/slideLayout2.xml.rels";
+const THEME: &str = "ppt/theme/theme1.xml";
+const THEME_RELS: &str = "ppt/theme/_rels/theme1.xml.rels";
 const CHART: &str = "ppt/charts/chart1.xml";
 const CHART_RELS: &str = "ppt/charts/_rels/chart1.xml.rels";
 const URI: &str = "http://schemas.openxmlformats.org/drawingml/2006";
@@ -318,7 +320,8 @@ fn opendocument_files_show_them_and_keep_them_whole() {
         .keys()
         .filter(|path| path.starts_with("Shara2e7/design"))
         .collect();
-    assert_eq!(sources.len(), 3);
+    // The three, and a shape in a colour of the theme on the master and on the layout.
+    assert_eq!(sources.len(), 5);
     assert!(sources.iter().all(|path| manifest.contains(*path)));
 
     let flat = write_odp_format_bytes(&s, OdpFormat::FlatXml, None).unwrap();
@@ -389,8 +392,8 @@ fn an_object_that_leads_outside_is_drawn_and_reported() {
             assert_eq!(only.len(), 1, "{what}: {styles}");
             assert!(only[0].attributes().any(|a| a.value() == "Share"));
             assert!(only[0].has_children());
-            // The two others are whole, and nothing leads to a part without all it needs.
-            assert_eq!(sources(&parts).len(), 2, "{what}");
+            // The others are whole, and nothing leads to a part without all it needs.
+            assert_eq!(sources(&parts).len(), 4, "{what}");
             has_drawn(&bytes, what);
         }
     }
@@ -442,7 +445,7 @@ fn a_presentation_nobody_edited_keeps_its_master_objects() {
             let (first, second) = (unzip(&first), unzip(&second));
             let styles = text(&first, "styles.xml");
             assert!(styles.contains("Quay") && styles.contains("Harbour"));
-            assert_eq!(sources(&first).len(), 4);
+            assert_eq!(sources(&first).len(), 6);
             assert_eq!(sources(&first), sources(&second));
         }
         let back = unzip(&write_pptx_bytes(&again).unwrap());
@@ -554,9 +557,8 @@ fn an_object_without_its_notes_leaves_the_drawing_of_it() {
     }
 }
 
-#[test]
-fn one_package_named_many_times_does_not_fill_the_memory() {
-    // A picture of 7 MiB that can't be made smaller.
+/// The file with a picture of 7 MiB in the group, which can't be made smaller.
+fn heavy() -> Parts {
     let mut noise = png(5);
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     while noise.len() < 7 << 20 {
@@ -576,18 +578,206 @@ fn one_package_named_many_times_does_not_fill_the_memory() {
         r#"<Relationship Id="rId70" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/noise.png"/></Relationships>"#,
     );
     parts.insert(path.into(), rels.into_bytes());
-    let bytes = write_odp_bytes(&edited(&parts), None).unwrap();
+    parts
+}
+
+/// The first element that leads to a whole object and has `what` in it.
+fn marker(styles: &str, what: &str) -> std::ops::Range<usize> {
+    let all = styles.match_indices("<shr:design-source");
+    all.map(|(start, _)| start..start + styles[start..].find("/>").unwrap() + 2)
+        .find(|range| styles[range.clone()].contains(what))
+        .unwrap_or_else(|| panic!("no {what}: {styles}"))
+}
+
+#[test]
+fn one_package_named_many_times_does_not_fill_the_memory() {
+    let bytes = write_odp_bytes(&edited(&heavy()), None).unwrap();
     let opened = read(&bytes);
     assert_eq!(object(&opened.designs().unwrap(), "Crest").1.kind, "group");
 
     let mut parts = unzip(&bytes);
     let styles = text(&parts, "styles.xml");
-    let start = styles.find("<shr:design-source ").unwrap();
-    let end = start + styles[start..].find("/>").unwrap() + 2;
-    let again = styles[start..end].repeat(10);
-    let styles = [&styles[..start], &again, &styles[end..]].concat();
+    // The one with the picture, and not a shape in a colour of the theme.
+    let crest = sources(&parts)
+        .into_iter()
+        .find(|path| parts[*path].len() > 6 << 20)
+        .unwrap();
+    let range = marker(&styles, &format!(r#"xlink:href="{crest}""#));
+    let again = styles[range.clone()].repeat(10);
+    let styles = [&styles[..range.start], &again, &styles[range.end..]].concat();
     parts.insert("styles.xml".into(), styles.into_bytes());
     for s in read_drawn(&zip_up(&parts)) {
         assert_eq!(on_slide(&s, "Crest"), 1);
     }
+}
+
+#[test]
+fn designs_with_no_room_in_a_flat_file_are_not_left_out_in_silence() {
+    let s = read(&zip_up(&heavy()));
+    // Nothing says that something would be lost, so nothing may be.
+    assert_eq!(odp_design_losses(&s), 0);
+    has_whole(&read(&write_odp_bytes(&s, None).unwrap()), "packed");
+    assert!(write_odp_format_bytes(&s, OdpFormat::FlatXml, None).is_err());
+}
+
+#[test]
+fn an_object_that_nothing_brings_back_leaves_the_drawing_of_it() {
+    let bytes = write_odp_bytes(&read(&zip_up(&file())), None).unwrap();
+    has_whole(&read(&bytes), "whole");
+    let parts = unzip(&bytes);
+    let styles = text(&parts, "styles.xml");
+    let chart = sources(&parts)
+        .into_iter()
+        .find(|path| unzip(&parts[*path]).contains_key(CHART))
+        .unwrap();
+    // The chart is on the second layout, where the objects of the master are named again.
+    let share = marker(&styles, &format!(r#"xlink:href="{chart}""#));
+    let again = &styles[marker(&styles, " shr:of=")];
+    assert!(again.contains(r#"shr:owner="master""#), "{again}");
+    for (what, other) in [
+        ("nothing", "<shr:design-source/>"),
+        ("no name", r#"<shr:design-source shr:owner="master"/>"#),
+        (
+            "an unknown name",
+            r#"<shr:design-source shr:owner="master" shr:of="99"/>"#,
+        ),
+        ("a name twice", again),
+    ] {
+        let styles = [&styles[..share.start], other, &styles[share.end..]].concat();
+        let mut parts = parts.clone();
+        parts.insert("styles.xml".into(), styles.into_bytes());
+        has_drawn(&zip_up(&parts), what);
+    }
+    // Each layout names all of them.
+    let gone = styles.replacen(again, "", 1);
+    let mut parts = parts.clone();
+    parts.insert("styles.xml".into(), gone.into_bytes());
+    has_drawn(&zip_up(&parts), "one name less");
+}
+
+/// The file, whose theme has a colour of its own, with another use of the colours on the
+/// master, and a picture that the theme has for backgrounds.
+fn themed() -> Parts {
+    let mut parts = file();
+    let paper = format!(
+        r#"<a:blipFill xmlns:r="{}"><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:bgFillStyleLst>"#,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    );
+    let theme = text(&parts, THEME);
+    assert!(theme.contains("AA3366") && theme.contains("</a:bgFillStyleLst>"));
+    let theme = theme.replace("</a:bgFillStyleLst>", &paper);
+    parts.insert(THEME.into(), theme.into_bytes());
+    parts.insert(
+        THEME_RELS.into(),
+        paper_rels(r#"Target="../media/paper.png""#),
+    );
+    parts.insert("ppt/media/paper.png".into(), png(7));
+    let master = text(&parts, MASTER);
+    let other = master
+        .replacen(r#"bg2="lt2" tx2="dk2""#, r#"bg2="dk2" tx2="lt2""#, 1)
+        .replacen(r#"accent2="accent2""#, r#"accent2="accent4""#, 1);
+    assert_ne!(other, master);
+    parts.insert(MASTER.into(), other.into_bytes());
+    parts
+}
+
+fn paper_rels(target: &str) -> Vec<u8> {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" {target}/></Relationships>"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn a_master_keeps_the_colours_of_its_theme() {
+    let s = read(&zip_up(&themed()));
+    let colors = s.theme_colors(0);
+    assert_eq!(colors[4], [0xaa, 0x33, 0x66, 255]);
+    // The second accent of this master is the fourth of the theme.
+    assert_eq!(colors[5], colors[7]);
+    assert_eq!(odp_design_losses(&s), 0);
+    for format in [OdpFormat::Presentation, OdpFormat::FlatXml] {
+        let what = format!("{format:?}");
+        let first = write_odp_format_bytes(&s, format, None).unwrap();
+        let mut opened = read(&first);
+        has_whole(&opened, &what);
+        assert_eq!(opened.theme_colors(0), colors, "{what}");
+        // Also after a save over the file, and one that writes the designs again.
+        let before = opened.slides().to_vec();
+        opened.set_slide_notes(0, "Tide tables".into()).unwrap();
+        let second = write_odp_format_bytes(&opened, format, Some((&first, &before))).unwrap();
+        let mut opened = read(&second);
+        assert_eq!(opened.theme_colors(0), colors, "{what}");
+        let before = opened.slides().to_vec();
+        let designs = opened.designs().unwrap();
+        let (design, crest) = object(&designs, "Crest");
+        let mut crest = crest.clone();
+        crest.bounds = [100., 40., 400., 50.];
+        opened
+            .edit_design(&design.path, DesignEdit::Put(crest))
+            .unwrap();
+        let third = write_odp_format_bytes(&opened, format, Some((&second, &before))).unwrap();
+        if format == OdpFormat::Presentation {
+            let parts = unzip(&third);
+            let manifest = text(&parts, "META-INF/manifest.xml");
+            let themes: Vec<_> = parts
+                .keys()
+                .filter(|path| path.starts_with("Shara2e7/theme"))
+                .collect();
+            assert_eq!(themes.len(), 1);
+            assert_eq!(manifest.matches(themes[0].as_str()).count(), 1);
+        }
+        let opened = read(&third);
+        has_whole(&opened, &what);
+        assert_eq!(opened.theme_colors(0), colors, "{what}");
+
+        let bytes = write_pptx_bytes(&opened).unwrap();
+        assert_eq!(read(&bytes).theme_colors(0), colors, "{what}");
+        let parts = unzip(&bytes);
+        let masters: Vec<_> = parts
+            .keys()
+            .filter_map(|path| path.strip_prefix("ppt/slideMasters/"))
+            .filter(|name| name.ends_with(".xml"))
+            .collect();
+        assert!(!masters.is_empty(), "{what}");
+        for name in masters {
+            let xml = text(&parts, &format!("ppt/slideMasters/{name}"));
+            assert!(xml.contains(r#"<a:schemeClr val="accent1"/>"#), "{xml}");
+            assert!(xml.contains(r#"accent2="accent4""#), "{xml}");
+            assert!(xml.contains(r#"bg2="dk2""#), "{xml}");
+            let rels = text(&parts, &format!("ppt/slideMasters/_rels/{name}.rels"));
+            let (_, theme) = rels.split_once("../theme/").unwrap();
+            let theme = theme.split('"').next().unwrap();
+            let xml = text(&parts, &format!("ppt/theme/{theme}"));
+            assert!(xml.contains("AA3366") && !xml.contains("2563EB"), "{xml}");
+            let rels = text(&parts, &format!("ppt/theme/_rels/{theme}.rels"));
+            let (_, paper) = rels.split_once("../media/").unwrap();
+            let paper = paper.split('"').next().unwrap();
+            assert!(parts[&format!("ppt/media/{paper}")] == png(7), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_theme_that_does_not_come_along_is_reported() {
+    let mut parts = themed();
+    let elsewhere = r#"Target="file:///paper.png" TargetMode="External""#;
+    parts.insert(THEME_RELS.into(), paper_rels(elsewhere));
+    let s = read(&zip_up(&parts));
+    assert_eq!(odp_design_losses(&s), 1);
+    has_drawn(&write_odp_bytes(&s, None).unwrap(), "a picture elsewhere");
+    // A damaged one does not give the objects other colours.
+    let bytes = write_odp_bytes(&read(&zip_up(&themed())), None).unwrap();
+    has_whole(&read(&bytes), "whole");
+    let parts = unzip(&bytes);
+    let theme = parts
+        .keys()
+        .find(|path| path.starts_with("Shara2e7/theme"))
+        .unwrap();
+    let mut damaged = parts.clone();
+    damaged.insert(theme.clone(), b"no package".to_vec());
+    has_drawn(&zip_up(&damaged), "damaged");
+    let mut damaged = parts.clone();
+    damaged.remove(theme);
+    has_drawn(&zip_up(&damaged), "missing");
 }
