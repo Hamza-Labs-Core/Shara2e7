@@ -539,14 +539,109 @@ fn a_turned_line_makes_a_group_no_larger_than_the_line() {
     // From (2, 2) to (4, 4) inches, turned to be level and then moved.
     let ends = r#"svg:x1="2in" svg:y1="2in" svg:x2="4in" svg:y2="4in""#;
     let turned = r#"draw:transform="rotate(0.7853982) translate(1in 3in)""#;
-    for inside in [
-        format!("<draw:line {ends} {turned}/>"),
-        format!("<draw:g {turned}><draw:connector {ends}/></draw:g>"),
+    for (outer, inside) in [
+        ("", format!("<draw:line {ends} {turned}/>")),
+        (
+            "",
+            format!("<draw:g {turned}><draw:connector {ends}/></draw:g>"),
+        ),
+        (turned, format!("<draw:line {ends}/>")),
+        (turned, format!("<draw:g><draw:connector {ends}/></draw:g>")),
     ] {
-        let group = format!(r#"<draw:g draw:name="Pier">{inside}</draw:g>"#);
-        let (el, _) = named(&flat("", "", &page(&group)), "Pier");
+        let group = format!(r#"<draw:g draw:name="Pier" {outer}>{inside}</draw:g>"#);
+        let (el, art) = named(&flat("", "", &page(&group)), "Pier");
         let long = 192. * 2f32.sqrt();
-        is_at(el.bounds, [96. + long, 288., long, 1.]);
+        // The line is a pixel thick, with its ends in the middle of that.
+        is_at(el.bounds, [96. + long, 287.5, long, 1.]);
+        is_whole(&art, long);
+    }
+}
+
+/// How many pixels the strokes of a picture fill, with this much more room on each side.
+fn ink(slide: &Slide, margin: f32) -> f32 {
+    use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+    let side = |size: f32| (size + 2. * margin).ceil() as u32;
+    let mut pixels = Pixmap::new(side(slide.page.width), side(slide.page.height)).unwrap();
+    for item in &slide.page.items {
+        let (path, stroke) = match item {
+            Item::Shape(shape) => (shape.path.clone(), shape.stroke.as_ref()),
+            Item::Connector { points, stroke } => {
+                let mut path = PathBuilder::new();
+                path.move_to(points[0].0, points[0].1);
+                for &(x, y) in &points[1..] {
+                    path.line_to(x, y);
+                }
+                (path.finish().unwrap(), Some(stroke))
+            }
+            _ => continue,
+        };
+        let Some(stroke) = stroke else {
+            continue;
+        };
+        let pen = Stroke {
+            width: stroke.width,
+            miter_limit: stroke.miter,
+            ..Default::default()
+        };
+        let at = Transform::from_translate(margin, margin);
+        // Filled, for a line of one pixel to be as exact as the others.
+        let line = path.stroke(&pen, 1.).unwrap();
+        pixels.fill_path(&line, &Paint::default(), FillRule::Winding, at, None);
+    }
+    let all = pixels.pixels().iter();
+    all.map(|p| f32::from(p.alpha()) / 255.).sum()
+}
+
+/// The only picture has strokes over this many pixels, and cuts nothing off.
+fn is_whole(art: &[Slide], area: f32) {
+    let [art] = art else {
+        panic!("{} pictures", art.len());
+    };
+    let (shown, all) = (ink(art, 0.), ink(art, 20.));
+    assert!((all - area).abs() < area * 0.02, "{all} of {area}");
+    assert!((shown - all).abs() < area * 0.02, "{shown} of {all}");
+}
+
+#[test]
+fn a_group_has_room_for_thick_strokes() {
+    // 6 points are 8 pixels.
+    let thick = r##"<style:style style:name="thick" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-width="6pt" svg:stroke-color="#c00000"/></style:style>"##;
+    let line = |ends: [u8; 4]| {
+        let [x, y, u, v] = ends;
+        format!(
+            r#"<draw:line draw:style-name="thick" svg:x1="{x}in" svg:y1="{y}in" svg:x2="{u}in" svg:y2="{v}in"/>"#
+        )
+    };
+    let square = r#"<draw:rect draw:style-name="thick" svg:x="2in" svg:y="2in" svg:width="1in" svg:height="1in"/>"#;
+    let turned = "rotate(0.7853982) translate(1in 3in)";
+    let long = 192. * 2f32.sqrt();
+    // The corners of the turned square, from its middle.
+    let far = 52. * 2f32.sqrt();
+    let middle = 96. + 240. * 2f32.sqrt();
+    for (moved, inside, bounds, length) in [
+        ("", line([2, 3, 4, 3]), [192., 284., 192., 8.], 192.),
+        ("", line([2, 3, 2, 5]), [188., 288., 8., 192.], 192.),
+        (
+            turned,
+            line([2, 2, 4, 4]),
+            [96. + long, 284., long, 8.],
+            long,
+        ),
+        // The viewer makes the line longer, but not thicker.
+        ("scale(2)", line([1, 1, 2, 1]), [192., 188., 192., 8.], 192.),
+        ("", square.to_owned(), [188., 188., 104., 104.], 384.),
+        (
+            turned,
+            square.to_owned(),
+            [middle - far, 288. - far, 2. * far, 2. * far],
+            384.,
+        ),
+    ] {
+        let group =
+            format!(r#"<draw:g draw:name="Pier" draw:transform="{moved}">{inside}</draw:g>"#);
+        let (el, art) = named(&flat(thick, "", &page(&group)), "Pier");
+        is_at(el.bounds, bounds);
+        is_whole(&art, 8. * length);
     }
 }
 
