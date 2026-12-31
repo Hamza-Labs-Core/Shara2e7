@@ -136,6 +136,7 @@ fn build_rich_session() -> (DeckSession, Vec<u8>) {
             name: "الإيرادات".into(),
             values: vec![12.5, 19.0],
             color: [17, 99, 68, 255],
+            ..Default::default()
         }],
         legend: true,
         rtl: true,
@@ -144,6 +145,7 @@ fn build_rich_session() -> (DeckSession, Vec<u8>) {
         percent: false,
         slices: vec![],
         axes: Default::default(),
+        ..Default::default()
     };
     session
         .add_element(

@@ -953,7 +953,7 @@ fn editor_keeps_transparency_and_oval_crop_editable() {
     };
     assert_eq!(bytes.as_ref(), source.as_slice());
     assert_eq!(effects.transparency, 60);
-    assert!(effects.oval);
+    assert_eq!(effects.mask, shara2e7_core::edit::Mask::Oval);
 }
 
 #[test]
@@ -962,7 +962,7 @@ fn editor_uses_viewer_for_unsupported_picture_effects_insets_and_masks() {
     for (effect, inset, mask) in [
         (r#"<blur rad="12700"/>"#, "", "rect"),
         ("", r#"l="20000""#, "rect"),
-        ("", "", "triangle"),
+        ("", "", "cloud"),
     ] {
         let pic = format!(
             r#"<pic><blipFill><blip embed="p0">{effect}</blip><stretch><fillRect {inset}/></stretch></blipFill><spPr>{BOX}<prstGeom prst="{mask}"/></spPr></pic>"#
